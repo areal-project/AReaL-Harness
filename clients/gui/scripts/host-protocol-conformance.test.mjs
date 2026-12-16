@@ -254,6 +254,21 @@ if (!process.env.RC12_TLS_HOME) {
       expectedGeneration: ticket.generation,
     });
     assert.deepEqual(negotiated.negotiatedCapabilities, ["gui-read-v1"]);
+    const watch = {
+      version: 1,
+      id: randomUUID(),
+      method: "session.watch",
+      context: { projectId: "project" },
+      params: { threadId: "child", view: "conversation", mode: "persisted" },
+    };
+    const watchRequest = methodRef("loopback", watch.method, "request");
+    conforms(watchRequest, watch);
+    conforms(watchRequest, { ...watch, params: { ...watch.params, mode: "auto" } }, false);
+    conforms(
+      methodRef("loopback", "session.openPersisted", "request"),
+      { ...watch, method: "session.openPersisted" },
+      false,
+    );
     const subscribed = await rpc("shell.subscribe", {});
     assert.ok(subscribed.snapshot.projects.length > 0);
     assert.ok(subscribed.snapshot.projects.every((project) => project.summaries.state !== "fresh"));

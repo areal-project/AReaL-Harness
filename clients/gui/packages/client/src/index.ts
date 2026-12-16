@@ -68,6 +68,7 @@ export type ReadConnectionIdentity = {
   gatewayGeneration: string;
   preferredSourceId?: string;
   persistedHistory?: boolean;
+  persistedWatch?: boolean;
   sessionOpenAuto?: boolean;
   writeMethods?: readonly string[];
   /** 与桌面输入框一致的上限：正文、附件、引用与 MCP 内容。 */
@@ -307,6 +308,9 @@ export class HostClient {
     for (const listener of this.#readListeners) listener();
   }
   /** 在选中会话之外再观察一个会话（如侧边讨论）；返回的函数结束观察。 */
+  watchedLease(target: { projectId: string; threadId: string }) {
+    return this.#watched.lease(target);
+  }
   watchSession(target: { projectId: string; threadId: string }) {
     return this.#watched.watch(target);
   }
@@ -449,6 +453,7 @@ export class HostClient {
       const changedHost =
         this.#connectedHost !== undefined && this.#connectedHost !== connectedHost;
       this.#connectedHost = connectedHost;
+      if (changedHost) this.#watched.resetOwner();
       this.#publish({
         connection: "ready",
         freshness: connection.status ? "fresh" : "unavailable",
@@ -459,7 +464,6 @@ export class HostClient {
         this.#publishReads({ shell: { state: "loading" }, session: { state: "loading" } });
       const selection = this.#selection;
       await this.#subscribeShell();
-      if (current()) this.#watched.reopen();
       if (current() && selection === this.#selection && this.#target)
         await this.#openSession().catch(() => {});
     })().catch(() => {
@@ -549,7 +553,12 @@ export class HostClient {
     this.#watched.reopen((id) => {
       const a = find(old, id),
         b = find(value, id);
-      return a?.serviceGeneration !== b?.serviceGeneration || a?.state !== b?.state;
+      return (
+        old?.connectionId !== value.connectionId ||
+        old?.gatewayGeneration !== value.gatewayGeneration ||
+        a?.serviceGeneration !== b?.serviceGeneration ||
+        a?.state !== b?.state
+      );
     });
     const canReadPersisted =
       this.#state.connection === "ready" && this.#state.identity.persistedHistory === true;

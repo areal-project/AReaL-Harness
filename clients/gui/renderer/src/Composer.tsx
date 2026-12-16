@@ -18,7 +18,7 @@ import {
   safeWritePreference,
   writeSubmissionIdentity,
 } from "./resilience/safeStorage.js";
-import { UiMessageError } from "./i18n/IntlProvider.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { presentError, type PresentedError } from "./errors/errorCopy.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { wasReported } from "./errors/reported.js";
@@ -160,7 +160,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         ? requestTurnStart(project.id, thread.id, thread.turns?.at(-1)?.id)
         : undefined;
     const controller =
-      context.stageSend && turnStart && !approvePlan && !isSide ? new AbortController() : undefined;
+      context.stageSend && turnStart && !approvePlan ? new AbortController() : undefined;
     let cancelTimeout: (() => void) | undefined;
     if (!sideCommand && !draft.creatingGoal && !enqueue) {
       setPendingMessage(key, {
@@ -249,7 +249,9 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         configurationRequestId = undefined;
       }
       const sendRequestId = crypto.randomUUID();
-      const dispatch = () => {
+      const dispatch = (
+        previousUserIds: readonly string[] = userMessageIds(session.threadRef.current.turns),
+      ) => {
         controller?.signal.throwIfAborted();
         if (draftVersion() !== submittedDraftVersion)
           throw new UiMessageError({ id: "chat.submission.retained" });
@@ -264,11 +266,19 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           setPendingMessage(key, {
             ...preview,
             cancel: undefined,
-            previousUserIds: userMessageIds(session.threadRef.current.turns),
+            previousUserIds,
           });
       };
       const release =
-        controller && context.stageSend?.(project.id, thread.id, sendRequestId, dispatch);
+        controller &&
+        context.stageSend?.(
+          project.id,
+          thread.id,
+          sendRequestId,
+          dispatch,
+          controller.signal,
+          isSide,
+        );
       const submission = submitMessage(action, project.id, thread.id, value, [...draft.files], {
         requestId: sendRequestId,
         onSendStart: () => {
@@ -335,12 +345,18 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         // 插件、技能和附件准备失败时保留具体原因，不能按附件数量推断唤醒失败。
         (controller.signal.aborted || submissionPrepared || error.activationIntent === "submit")
       ) {
-        if (!controller.signal.aborted || controller.signal.reason.name === "TimeoutError")
+        if (
+          !wasReported(error) &&
+          (!controller.signal.aborted || controller.signal.reason.name === "TimeoutError")
+        ) {
+          const presented = presentError(t, error);
           setDeliveryNotice({
             inline: true,
-            message: t("chat.submission.retained"),
-            detail: presentError(t, error).detail,
+            message:
+              error instanceof UiMessageError ? presented.message : t("chat.submission.retained"),
+            detail: presented.detail,
           });
+        }
       } else if (draft.creatingGoal) draft.setGoalError(goalControlError(error));
       else if (!(isUnknown && resolvedRequestId)) {
         if (draft.files.length > 0) {

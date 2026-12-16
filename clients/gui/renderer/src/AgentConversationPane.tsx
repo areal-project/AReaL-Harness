@@ -1,6 +1,7 @@
 import { TitleTooltip } from "@areal/ui";
 import { Button } from "@areal/ui";
 import { useCallback, useEffect, useState } from "react";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { Messages } from "./Messages.js";
 import { AgentAvatar, agentName, agentStatus, agentAssignment } from "./AgentIdentity.js";
 import type { Action, Data } from "./services.js";
@@ -34,11 +35,14 @@ export function AgentConversationPane({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [revision, refresh] = useState(0);
-  const thread = project.state?.threads[childId];
-  const connected = thread?.executionConnected ?? !!project.state?.connected;
+  const thread = (reads?.readWatched ? project.state?.watchedThreads : project.state?.threads)?.[
+    childId
+  ];
+  const readable =
+    !!reads?.readWatched || (thread?.executionConnected ?? !!project.state?.connected);
   useEffect(
-    () => reads?.watch?.({ projectId: project.id, threadId: childId }),
-    [reads, project.id, childId],
+    () => reads?.watch?.({ projectId: project.id, threadId: childId, parentThreadId: parentId }),
+    [reads, project.id, childId, parentId],
   );
   // Reading a comparison refreshes the snapshot. Preserve the reader identity
   // across that refresh so file summaries can accept the pending result.
@@ -57,13 +61,14 @@ export function AgentConversationPane({
     let live = true;
     setLoading(true);
     setError("");
-    if (!connected) {
+    if (!readable) {
       setLoading(false);
       return;
     }
-    void action("open", { projectId: project.id, threadId: childId })
+    const target = { projectId: project.id, threadId: childId };
+    void (reads?.readWatched?.({ ...target, parentThreadId: parentId }) ?? action("open", target))
       .catch((cause) => {
-        if (live) setError((cause as Error).message);
+        if (live) setError(currentErrorText(cause));
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -71,7 +76,7 @@ export function AgentConversationPane({
     return () => {
       live = false;
     };
-  }, [project.id, childId, connected, action, revision]);
+  }, [project.id, childId, parentId, readable, reads, action, revision]);
   // 迟到的旧任务投影不能成为当前标签的内容。
   const owned = thread?.id === childId && thread.parentThreadId === parentId;
   const parent = project.state?.threads[parentId];
@@ -93,7 +98,7 @@ export function AgentConversationPane({
         </div>
         <span role="status">{agentStatus(owned ? thread.turns?.at(-1)?.status : undefined)}</span>
       </div>
-      {!connected && (
+      {!readable && (
         <p className="agent-pane-notice" role="status">
           连接不可用，已显示的历史可能已过期。
         </p>
@@ -105,7 +110,7 @@ export function AgentConversationPane({
             unstyled
             data-slot={undefined}
             type="button"
-            disabled={!connected || loading}
+            disabled={!readable || loading}
             onClick={() => refresh((n) => n + 1)}
           >
             重新读取
@@ -125,9 +130,11 @@ export function AgentConversationPane({
           readTurnReview={readTurnReview}
         />
       ) : (
-        !error && (
+        !error &&
+        !loading &&
+        readable && (
           <p className="agent-pane-notice" role="status">
-            {loading ? "正在读取子对话…" : "子对话不可用。"}
+            子对话不可用。
           </p>
         )
       )}

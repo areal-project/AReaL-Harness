@@ -14001,7 +14001,8 @@
               "browserTransferV1",
               "browserProfileV1",
               "browserRuntimeV1",
-              "browserInteractiveV1"
+              "browserInteractiveV1",
+              "sessionWatchPersistedV1"
             ]
           }
         },
@@ -14948,6 +14949,29 @@
       ],
       "additionalProperties": false
     },
+    "LoopbackSessionWatchParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "view": {
+          "type": "string",
+          "const": "conversation"
+        },
+        "mode": {
+          "type": "string",
+          "const": "persisted"
+        }
+      },
+      "required": [
+        "threadId",
+        "view"
+      ],
+      "additionalProperties": false
+    },
     "LoopbackSessionOpenParams": {
       "type": "object",
       "properties": {
@@ -15598,7 +15622,7 @@
           "const": "session.watch"
         },
         "params": {
-          "$ref": "#/$defs/ConversationOpenParams"
+          "$ref": "#/$defs/LoopbackSessionWatchParams"
         },
         "context": {
           "$ref": "#/$defs/ReadContext"

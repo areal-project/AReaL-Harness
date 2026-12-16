@@ -196,7 +196,10 @@ function retainedSidePanels(
   return sideChats.tabs.flatMap((tab) => {
     const owner = snapshot.projects.find((item) => item.id === tab.projectId);
     if (!owner) return [];
-    const execution = owner.state?.threads?.[tab.childId];
+    const execution =
+      owner.state?.watchedThreads?.[tab.childId] ??
+      owner.state?.threads?.[tab.parentId] ??
+      owner.summaries?.find((item: { id: string }) => item.id === tab.parentId);
     const ownerProject = execution?.worktree?.directory
       ? {
           ...owner,

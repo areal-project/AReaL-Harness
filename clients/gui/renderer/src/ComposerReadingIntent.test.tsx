@@ -289,7 +289,8 @@ describe("Composer reading intent across unknown boundaries", () => {
       try {
         const text = "中文";
         localStorage.setItem(f.key, text);
-        let dispatch!: () => void;
+        let dispatch!: (previousUserIds: string[]) => void;
+        let prior: readonly string[] | undefined;
         let commandId!: string;
         const release = vi.fn();
         f.render((projectId, threadId, id, commit) => {
@@ -305,7 +306,8 @@ describe("Composer reading intent across unknown boundaries", () => {
         const sent = vi.fn();
         f.action.mockImplementationOnce(async () => {
           await wake;
-          dispatch();
+          dispatch(["prior"]);
+          prior = getPendingMessage(f.key)?.previousUserIds;
           sent();
           throw Object.assign(Error("lost"), { submissionUnknown: true, requestId: commandId });
         });
@@ -332,6 +334,7 @@ describe("Composer reading intent across unknown boundaries", () => {
           outcome === "unknown" ? commandId : null,
         );
         if (outcome === "unknown") {
+          expect(prior).toEqual(["prior"]);
           f.render();
           observed.submit!(text);
           await vi.advanceTimersByTimeAsync(1);

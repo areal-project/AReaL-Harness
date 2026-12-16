@@ -4558,11 +4558,25 @@ it("browser Host services apply explicit light/dark theme choices and react to s
   }
 });
 
-it("separates connect vs submit activation messages and wakes the execution worktree project for persisted threads", async () => {
+it.each([
+  "connect and submit",
+  "PERSISTED_HISTORY_UNAVAILABLE",
+  "RESOURCE_BUSY",
+  "CORE_UNAVAILABLE",
+  "UNAUTHORIZED",
+  "cancel",
+  "nativeTaskAgent",
+  "readOnly",
+  "authoritative history",
+])("guards the original execution worktree during staged send: %s", verifyWorktreeSend);
+async function verifyWorktreeSend(scenario: string) {
+  const original = scenario === "connect and submit";
+  const early = /^[A-Z_]+$/.test(scenario) || scenario === "cancel";
+  let failRead!: (error: Error) => void;
   const page = new EventTarget();
   vi.stubGlobal("window", page);
   let worktreePhase: ShellProject["state"] = "stopped";
-  let pendingOnce = true;
+  let pendingOnce = original;
   let shellReads = 0;
   const activated: string[] = [];
   const sent: Array<{ method: string; projectId: string }> = [];
@@ -4601,7 +4615,9 @@ it("separates connect vs submit activation messages and wakes the execution work
     thread: {
       ...observation.thread,
       id: "wt-thread",
-      desktop: { configuration: { revision: 11 } },
+      turns: [{ id: "older", status: "completed", items: [{ type: "userMessage", id: "prior" }] }],
+      ...(scenario === "nativeTaskAgent" ? { source: "nativeTaskAgent" } : {}),
+      desktop: { configuration: { revision: 11, options: { readOnly: scenario === "readOnly" } } },
     },
   };
   const wire = transport(liveObservation);
@@ -4624,7 +4640,9 @@ it("separates connect vs submit activation messages and wakes the execution work
               subscriptionId: "shell",
               snapshot: {
                 projects: [
-                  { ...project, state: "stopped", serviceGeneration: undefined },
+                  original
+                    ? { ...project, state: "stopped", serviceGeneration: undefined }
+                    : project,
                   {
                     ...worktreeProject,
                     state: worktreePhase,
@@ -4635,6 +4653,10 @@ it("separates connect vs submit activation messages and wakes the execution work
               },
             };
           }
+          if (method === "session.openPersisted" && early)
+            return new Promise((_, reject) => {
+              failRead = reject;
+            });
           if (method === "session.openPersisted")
             return {
               ...identity,
@@ -4686,11 +4708,61 @@ it("separates connect vs submit activation messages and wakes the execution work
   const services = createHostReadServices(undefined, options(factory));
   try {
     await until(services);
-    await services.reads!.selectSession({
+    const opening = services.reads!.selectSession({
       projectId: "alias",
       threadId: "wt-thread",
       persisted: true,
     });
+    if (!original) {
+      if (early) await vi.waitFor(() => expect(failRead).toBeDefined());
+      else await opening;
+      const controller = new AbortController();
+      const dispatch = vi.fn();
+      const requestId = crypto.randomUUID();
+      const release = services.writes!.stageSend!(
+        "alias",
+        "wt-thread",
+        requestId,
+        dispatch,
+        controller.signal,
+      );
+      try {
+        const send = services.writes!.route("send", {
+          projectId: "alias",
+          threadId: "wt-thread",
+          text: "hello worktree",
+          requestId,
+        });
+        if (early) {
+          if (scenario === "cancel") controller.abort();
+          const code = scenario === "cancel" ? "RESOURCE_BUSY" : scenario;
+          failRead(Object.assign(new Error(code), { code }));
+          void opening.catch(() => {});
+        }
+        if (scenario === "cancel" || scenario === "UNAUTHORIZED") {
+          await expect(send).rejects.toMatchObject(
+            scenario === "cancel" ? { name: "AbortError" } : { code: scenario },
+          );
+          expect(activated).toEqual([]);
+        } else if (scenario === "nativeTaskAgent" || scenario === "readOnly") {
+          if (scenario === "readOnly")
+            await expect(send).rejects.toMatchObject({ code: "RESYNC_REQUIRED" });
+          else await expect(send).rejects.toThrow();
+        } else {
+          await send;
+          expect(activated).toEqual(["worktree-canonical"]);
+          expect(sent).toEqual([{ method: "session.send", projectId: "worktree-canonical" }]);
+          expect(dispatch).toHaveBeenCalledExactlyOnceWith(["prior"]);
+          return;
+        }
+        expect(sent).toEqual([]);
+        expect(dispatch).not.toHaveBeenCalled();
+        return;
+      } finally {
+        release();
+      }
+    }
+    await opening;
     // connect 预热遇到 pending 不应暴露“消息尚未提交，草稿已保留”。
     const connectError = await services
       .writes!.route("connect", { projectId: "alias", threadId: "wt-thread" })
@@ -4724,7 +4796,7 @@ it("separates connect vs submit activation messages and wakes the execution work
     page.dispatchEvent(new Event("pagehide"));
     vi.unstubAllGlobals();
   }
-});
+}
 
 it("retains loaded Cloud history as stale on disconnect and skips model catalog polling for disconnected Cloud sessions", async () => {
   const cloudId = "cloud-session:source:rec-keep";

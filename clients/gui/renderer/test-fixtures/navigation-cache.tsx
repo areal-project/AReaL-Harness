@@ -241,20 +241,26 @@ Object.assign(window, {
   },
 });
 
+const Panels =
+  location.search === "?panels" ? (await import("./cold-panels")).ColdPanels : undefined;
 const cold =
-  location.search === "?cold"
+  location.search === "?cold" || Panels
     ? (await import("./cold-navigation")).coldNavigation(services)
     : undefined;
 createRoot(document.getElementById("root")!).render(
   <ApplicationIntlProvider>
     <TooltipProvider>
-      <App
-        services={
-          new URLSearchParams(location.search).has("composer")
-            ? composerTransitions(services)
-            : (cold ?? services)
-        }
-      />
+      {Panels && cold ? (
+        <Panels services={cold} />
+      ) : (
+        <App
+          services={
+            new URLSearchParams(location.search).has("composer")
+              ? composerTransitions(services)
+              : (cold ?? services)
+          }
+        />
+      )}
     </TooltipProvider>
   </ApplicationIntlProvider>,
 );

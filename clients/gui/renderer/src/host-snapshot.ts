@@ -103,6 +103,7 @@ export type ReadProject = Record<string, unknown> & {
     hostState?: ShellProject["state"];
     error: null;
     threads: Record<string, Observation["thread"] & ExecutionView>;
+    watchedThreads: Record<string, Observation["thread"] & ExecutionView>;
     queues: Record<string, unknown>;
     interactions: Record<string, unknown>;
     tasks?: Record<string, unknown>;
@@ -742,6 +743,18 @@ export function createHostSnapshotProjector(
             threadTargets.set(`${logicalId}:${threadId}`, project.projectId);
         }
       }
+      // 同一线程也可以同时在主窗口和任务详情中打开；观察者保留自己的历史窗口与代次。
+      const watchedThreads = Object.fromEntries(
+        sideThreads.map((side) => [
+          side.id,
+          {
+            ...side,
+            ...execution,
+            structuralRevision: threadStructuralRevision(side as unknown as JsonObject),
+            rawTurns: side.turns,
+          },
+        ]),
+      );
       const auxiliaryThreads = sideThreads
         .filter((side) => side.id !== thread?.id)
         .map((side) => [side.id, side] as const);
@@ -775,18 +788,9 @@ export function createHostSnapshotProjector(
             fresh && project.state === "ready" && (!desktop || localExecutionReady === true),
           hostState: fresh ? project.state : undefined,
           error: null,
+          watchedThreads,
           threads: {
-            ...Object.fromEntries(
-              auxiliaryThreads.map(([key, side]) => [
-                key,
-                {
-                  ...side,
-                  ...execution,
-                  structuralRevision: threadStructuralRevision(side as unknown as JsonObject),
-                  rawTurns: side.turns,
-                },
-              ]),
-            ),
+            ...watchedThreads,
             ...(thread
               ? {
                   [thread.id]: {
@@ -803,7 +807,9 @@ export function createHostSnapshotProjector(
           queues: {
             ...Object.fromEntries(
               auxiliaryThreads
-                .filter(([, side]) => side.desktop?.queue)
+                .filter(
+                  ([, side]) => !side.persistedHistory && !side.staleHistory && side.desktop?.queue,
+                )
                 .map(([key, side]) => [key, side.desktop!.queue]),
             ),
             ...(thread && !suppressStaleControls && threadDesktop?.queue
@@ -813,7 +819,10 @@ export function createHostSnapshotProjector(
           interactions: {
             ...Object.fromEntries(
               auxiliaryThreads
-                .filter(([, side]) => side.desktop?.interactions)
+                .filter(
+                  ([, side]) =>
+                    !side.persistedHistory && !side.staleHistory && side.desktop?.interactions,
+                )
                 .map(([key, side]) => [
                   key,
                   {
@@ -959,6 +968,9 @@ export function createHostSnapshotProjector(
                   ),
                 }
               : {}),
+            watchedThreads: Object.fromEntries(
+              owners.flatMap((owner) => Object.entries(owner.state.watchedThreads)),
+            ),
             threads: Object.fromEntries(
               owners.flatMap((owner) => Object.entries(owner.state.threads)),
             ),

@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { connect } from "../../../examples/desktop-api/client.mjs";
 import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 
@@ -19,7 +20,18 @@ const home = join(root, "host"),
   data = join(root, "data");
 for (const path of [home, workspace, data]) await mkdir(path, { mode: 0o700 });
 const config = join(root, "config.toml");
-await writeFile(config, "schema_version=1\n", { mode: 0o600 });
+await writeFile(
+  config,
+  `schema_version=1
+[model]
+provider="fixture"
+name="fixture"
+[model.providers.fixture]
+protocol="chat-completions"
+endpoint="http://127.0.0.1:1/v1/chat/completions"
+`,
+  { mode: 0o600 },
+);
 const env = {
   PATH: process.env.PATH,
   HOME: root,
@@ -116,7 +128,7 @@ try {
   await once(socket, "open");
   const hello = await rpc("hello", {
     protocolVersions: [1],
-    capabilities: ["gui-read-v1", "gui-write-v1"],
+    capabilities: ["gui-read-v1", "gui-write-v1", "persistedHistoryV1", "sessionWatchPersistedV1"],
     ticket: ticket.ticket,
     expectedGeneration: ticket.generation,
   });
@@ -145,9 +157,34 @@ try {
     "cold project wakes through Host with no desktop command",
     "ready activation reuses the same Core generation",
   );
+  const core = await connect(resumed.service.endpoint, resumed.service.authFile);
+  let threadId;
+  try {
+    const parent = await core.call("areal/thread/start", {
+      requestId: randomUUID(),
+      cwd: workspace,
+    });
+    const side = await core.call("areal/side/create", {
+      requestId: randomUUID(),
+      sourceThreadId: parent.thread.id,
+    });
+    threadId = side.thread.id;
+  } finally {
+    core.close();
+  }
   assert.equal(
     (await host.stopProject(randomUUID(), projectId, resumed.service.generation, "ifIdle")).state,
     "completed",
+  );
+  const target = { threadId, view: "conversation" };
+  assert.ok(hello.negotiatedCapabilities.includes("sessionWatchPersistedV1"));
+  const disk = await rpc("session.watch", { ...target, mode: "persisted" }, { projectId });
+  assert.equal(disk.access.kind, "persisted");
+  assert.equal(disk.snapshot.thread.id, threadId);
+  assert.equal(disk.snapshot.thread.conversation.policy.kind, "sideExecutableV2");
+  assert.equal(
+    (await host.status()).projects.find((p) => p.registration.projectId === projectId).state,
+    "stopped",
   );
   const paused = await rpc("project.activate", {}, { projectId });
   assert.equal(paused.state, "ready");
@@ -156,6 +193,18 @@ try {
   assert.equal(online.state, "ready");
   assert.equal(online.service.generation, paused.serviceGeneration);
   assert.equal(online.scheduleActivationSuppressed, true);
+  const live = await rpc("session.watch", target, {
+    projectId,
+    serviceGeneration: paused.serviceGeneration,
+  });
+  assert.equal(live.access, undefined);
+  assert.notEqual(live.subscriptionId, disk.subscriptionId);
+  assert.equal(live.serviceGeneration, paused.serviceGeneration);
+  assert.equal(live.snapshot.thread.id, threadId);
+  assert.deepEqual(live.snapshot.thread.turns, disk.snapshot.thread.turns);
+  evidence.reached.push(
+    "side watch reads a stopped project and reopens live on the new generation",
+  );
   evidence.reached.push("interactive wake starts a new generation without resuming schedules");
   evidence.passed = true;
 } catch (error) {

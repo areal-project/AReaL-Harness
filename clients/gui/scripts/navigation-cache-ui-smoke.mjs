@@ -1,3 +1,4 @@
+import { checkColdPanels } from "./support/cold-panels.mjs";
 import { checkColdSwitch } from "./support/reading-frame-probe.mjs";
 import { checkWorkspaceFrames, observePanelLocks } from "./support/workspace-frames.mjs";
 import { checkComposerPointer } from "./support/composer-pointer.mjs";
@@ -29,6 +30,8 @@ const sources = [
   "renderer/test-fixtures/navigation-cache.tsx",
   "renderer/test-fixtures/composer-transitions.ts",
   "renderer/test-fixtures/cold-navigation.ts",
+  "renderer/test-fixtures/cold-panels.tsx",
+  "scripts/support/cold-panels.mjs",
   "scripts/support/reading-frame-probe.mjs",
   "scripts/support/composer-transitions.mjs",
   "scripts/support/composer-pointer.mjs",
@@ -121,6 +124,7 @@ try {
     headless: true,
   });
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/__navigation-cache.html`;
+  if (!workspaceUX) report.panels = await checkColdPanels(browser, url, evidence);
   if (!workspaceUX) report.cold = await checkColdSwitch(browser, url, evidence);
   if (workspaceUX) {
     const page = await browser.newPage({

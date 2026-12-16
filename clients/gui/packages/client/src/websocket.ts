@@ -125,7 +125,7 @@ export async function connectWebSocket(
       const timeoutMs = isCloudRead ? 150_000 : isSessionOpen ? 35_000 : 15_000;
       const timer = setTimeout(() => {
         pending.delete(id);
-        if (isSessionOpen) {
+        if (isSessionOpen || method === "session.watch") {
           if (timedOutOpens.size >= 32) {
             const oldest = timedOutOpens.keys().next().value;
             if (oldest !== undefined) timedOutOpens.delete(oldest);
@@ -282,6 +282,7 @@ export async function connectWebSocket(
                 ? ["browserFramesV1", ...(options.browserChannel ? ["browserInteractiveV1"] : [])]
                 : []),
               "persistedHistoryV1",
+              "sessionWatchPersistedV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
               "conversationTextAppendV1",
@@ -290,6 +291,7 @@ export async function connectWebSocket(
               "gui-read-v1",
               ...browserOffers,
               "persistedHistoryV1",
+              "sessionWatchPersistedV1",
               "sessionOpenAutoV1",
               "activationErrorV1",
               "conversationTextAppendV1",
@@ -347,6 +349,7 @@ export async function connectWebSocket(
             gatewayGeneration: generation,
             preferredSourceId,
             persistedHistory: value.negotiatedCapabilities.includes("persistedHistoryV1"),
+            persistedWatch: value.negotiatedCapabilities.includes("sessionWatchPersistedV1"),
             sessionOpenAuto: value.negotiatedCapabilities.includes("sessionOpenAutoV1"),
             ...(writable
               ? {

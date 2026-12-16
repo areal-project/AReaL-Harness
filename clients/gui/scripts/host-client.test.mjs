@@ -1408,6 +1408,7 @@ test("desktop writes negotiate gui-write-v1, carry the Gateway context and never
     "gui-read-v1",
     "gui-write-v1",
     "persistedHistoryV1",
+    "sessionWatchPersistedV1",
     "sessionOpenAutoV1",
     "activationErrorV1",
     "conversationTextAppendV1",
@@ -1508,11 +1509,104 @@ test("browser clients never offer gui-write-v1", async (t) => {
   assert.deepEqual(hello.params.capabilities, [
     "gui-read-v1",
     "persistedHistoryV1",
+    "sessionWatchPersistedV1",
     "sessionOpenAutoV1",
     "activationErrorV1",
     "conversationTextAppendV1",
   ]);
   assert.equal(client.writable("session.send"), false);
+});
+
+test("watched sessions negotiate persisted history and replace it with the correct live generation", async (t) => {
+  const connection = { connectionId: "read-connection", gatewayGeneration: generation };
+  const target = { projectId: project.projectId, threadId: "child" };
+  const fixture = await readServer(t, ({ frame, reply, sessionIdentity }) => {
+    if (frame.method === "hello") {
+      reply({
+        version: 1,
+        hostId,
+        generation,
+        ...connection,
+        capabilities: [],
+        negotiatedCapabilities: ["gui-read-v1", "persistedHistoryV1", "sessionWatchPersistedV1"],
+      });
+      return true;
+    }
+    if (frame.method === "session.open") {
+      reply({
+        ...sessionIdentity(frame.params.threadId),
+        serviceGeneration: "core-2",
+        subscriptionId: "main",
+        sequence: 0,
+        snapshot: nativeObservation(frame.params.threadId),
+      });
+      return true;
+    }
+    if (frame.method !== "session.watch") return false;
+    const persisted = frame.params.mode === "persisted";
+    reply({
+      ...sessionIdentity(frame.params.threadId),
+      sequence: 0,
+      subscriptionId: persisted ? "disk" : "live",
+      serviceGeneration:
+        frame.params.threadId === "wrong" ? "foreign" : frame.context.serviceGeneration,
+      ...(persisted ? { access: { kind: "persisted", readOnly: true, snapshotId: "snap" } } : {}),
+      snapshot: nativeObservation(frame.params.threadId),
+    });
+    return true;
+  });
+  const { client, frames, send } = fixture;
+  const shell = (sequence, state, serviceGeneration) =>
+    send({
+      ...connection,
+      subscriptionId: "shell-1",
+      sequence,
+      event: "shell.updated",
+      delta: {
+        projects: { upsert: [{ ...project, state, serviceGeneration }], remove: [] },
+        navigation: { upsert: [], remove: [] },
+      },
+    });
+  shell(1, "stopped", "core-1");
+  await waitReads(client, ({ shell }) => shell.value.snapshot.projects[0].state === "stopped");
+  const watch = () => client.watchedSnapshot().get("canonical-project:child");
+  const release = client.watchSession(target);
+  const capture = () => client.captureWatchedSession(target, watch);
+  assert.equal((await capture()).value.access.readOnly, true);
+  assert.equal(frames.filter((f) => f.method === "session.watch").length, 1);
+  assert.equal(client.readsSnapshot().sessionTarget, undefined);
+  await assert.rejects(
+    client.captureWatchedSession({ ...target, threadId: "wrong" }, () =>
+      assert.fail("foreign generation"),
+    ),
+  );
+  shell(2, "starting", "core-2");
+  await waitReads(client, ({ shell }) => shell.value.snapshot.projects[0].state === "starting");
+  assert.equal(watch().value.subscriptionId, "disk");
+  shell(3, "ready", "core-2");
+  await waitReads(client, () => watch()?.value?.serviceGeneration === "core-2");
+  assert.equal((await capture()).value.access, undefined);
+  send({
+    ...connection,
+    ...target,
+    serviceGeneration: "core-1",
+    subscriptionId: "disk",
+    sequence: 1,
+    event: "session.invalidated",
+  });
+  await client.selectSession({ ...target, threadId: "elsewhere" });
+  assert.equal(watch().value.subscriptionId, "live");
+  assert.equal(watch().value.snapshot.thread.turns.length, 2);
+  assert.deepEqual(
+    frames
+      .filter((f) => f.method === "session.watch" && f.params.threadId === "child")
+      .map((f) => f.params.mode),
+    ["persisted", undefined],
+  );
+  assert.ok(
+    frames.some((f) => f.method === "subscription.close" && f.params.subscriptionId === "disk"),
+  );
+  release();
 });
 
 test("a ready Core selection never reopens a persisted Store reader", async (t) => {

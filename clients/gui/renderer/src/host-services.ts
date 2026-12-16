@@ -1,3 +1,4 @@
+import { userMessageIds } from "./pendingMessage.js";
 import type { Data } from "./services.js";
 import { profile } from "./host-browser/profile.js";
 import { desktopBrowser } from "./host-browser/desktop.js";
@@ -165,6 +166,7 @@ export function createHostReadServices(
     : undefined;
   let shellExtras: ShellSnapshot | undefined;
   const {
+    resolveTarget: watchedTargetFor,
     watchedThreads,
     resolveWatched,
     reservedBytes,
@@ -665,6 +667,22 @@ export function createHostReadServices(
     connectRefreshesProjects: true,
     refreshProjects: () => client.refreshShell().then(() => undefined),
     watch: (target) => watch(target, ids, threadTargets),
+    readWatched(target) {
+      frame.flush();
+      const execution = watchedTargetFor(target, ids, threadTargets);
+      return client.captureWatchedSession(execution, () => {
+        frame.flush();
+        const current = hostTarget(target);
+        const thread = current?.project.state.watchedThreads[target.threadId];
+        if (
+          current?.hostProjectId !== execution.projectId ||
+          thread?.id !== target.threadId ||
+          watchedTargetFor(target, ids, threadTargets).projectId !== execution.projectId
+        )
+          throw new Error("Conversation owner changed");
+        return snapshot;
+      });
+    },
     async selectSession(target) {
       frame.flush();
       if (!target) {
@@ -1264,24 +1282,81 @@ export function createHostReadServices(
       model?.providerId,
       model?.modelId,
       options?.permissionPreset,
+      Boolean(
+        value.readOnly || (object(value.profile) && value.profile.readOnly) || options?.readOnly,
+      ),
       parameters?.reasoningEffort,
       parameters?.serviceTier,
     ]);
   }
+  // 侧聊跨 Core 唤醒保留自己的订阅身份。关闭后再打开同一线程也不能接管旧发送。
+  function sideOwner(project: ReadProject, threadId: string) {
+    const thread = project.state.watchedThreads[threadId];
+    const conversation = thread?.conversation;
+    if (conversation?.kind !== "side") return;
+    const parent = object(conversation.origin) ? conversation.origin.sourceThreadId : undefined;
+    const execution = executionProjectId(project, threadId);
+    const target = { projectId: execution, threadId };
+    const current = client.watchedLease(target);
+    const check = () => {
+      const owner = hostTarget({ projectId: project.id, threadId });
+      const next = owner?.project.state.watchedThreads[threadId];
+      if (
+        !current() ||
+        owner?.hostProjectId !== execution ||
+        next?.id !== threadId ||
+        next.conversation?.kind !== "side" ||
+        !parent ||
+        !object(next.conversation.origin) ||
+        next.conversation.origin.sourceThreadId !== parent ||
+        next.conversation.policy?.kind !== conversation.policy?.kind
+      )
+        throw Object.assign(new Error("Original conversation changed"), {
+          code: "STALE_CONNECTION",
+        });
+    };
+    return {
+      check,
+      async refresh() {
+        check();
+        await client.captureWatchedSession(target, () => {
+          frame.flush();
+          check();
+          const watched = client.watchedSnapshot().get(`${execution}:${threadId}`);
+          if (watched?.state !== "fresh" || watched.value.access?.kind === "persisted")
+            throw backendUnavailable("原会话尚未就绪");
+        });
+      },
+    };
+  }
   const stagedSends = new Map<
     string,
-    { check: (params: Record<string, unknown>) => void; dispatch: (config: unknown) => void }
+    {
+      check: (params: Record<string, unknown>) => void;
+      dispatch: (config: unknown, thread: ReadProject["state"]["threads"][string]) => void;
+      signal?: AbortSignal;
+      side?: ReturnType<typeof sideOwner>;
+    }
   >();
   const writes: NonNullable<PlatformServices["writes"]> = {
-    stageSend(projectId, threadId, requestId, dispatch) {
+    isPreparingSend: (requestId) => stagedSends.has(requestId),
+    stageSend(projectId, threadId, requestId, dispatch, signal, isSide) {
       const owner = client.snapshot();
       const target = hostTarget({ projectId, threadId });
-      const expected = sendChoices(target?.project.configurations[threadId]);
+      const side = isSide && target ? sideOwner(target.project, threadId) : undefined;
+      const expected = sendChoices(
+        isSide
+          ? target?.project.state.watchedThreads[threadId]?.desktop?.configuration
+          : target?.project.configurations[threadId],
+      );
       const check = (params: Record<string, unknown>) => {
+        signal?.throwIfAborted();
         const current = client.snapshot();
         const selected = client.readsSnapshot().sessionTarget;
+        side?.check();
         if (
           !target ||
+          (isSide && !side) ||
           params.projectId !== projectId ||
           params.threadId !== threadId ||
           owner.connection !== "ready" ||
@@ -1290,8 +1365,8 @@ export function createHostReadServices(
           owner.identity.hostGeneration !== current.identity.hostGeneration ||
           owner.identity.connectionId !== current.identity.connectionId ||
           hostTarget({ projectId, threadId })?.hostProjectId !== target.hostProjectId ||
-          selected?.projectId !== target.hostProjectId ||
-          selected.threadId !== threadId ||
+          (!side &&
+            (selected?.projectId !== target.hostProjectId || selected.threadId !== threadId)) ||
           !client.writable("session.send")
         )
           throw Object.assign(new Error("Original conversation changed"), {
@@ -1300,12 +1375,16 @@ export function createHostReadServices(
       };
       stagedSends.set(requestId, {
         check,
-        dispatch(config) {
+        signal,
+        side,
+        dispatch(config, thread) {
+          signal?.throwIfAborted();
           if (expected && expected !== sendChoices(config))
             throw Object.assign(new Error("Conversation configuration changed"), {
               code: "RESYNC_REQUIRED",
             });
-          dispatch();
+          dispatch(userMessageIds(thread.turns));
+          stagedSends.delete(requestId);
         },
       });
       return () => stagedSends.delete(requestId);
@@ -1355,13 +1434,25 @@ export function createHostReadServices(
         const target = hostTarget(params);
         if (!target) throw backendUnavailable("原项目尚未就绪");
         if (
+          !staged.side &&
           !target.project.state.threads[target.threadId] &&
           opening?.projectId === target.hostProjectId &&
           opening.threadId === target.threadId
         ) {
-          await opening.promise;
-          staged.check(params);
+          try {
+            await opening.promise;
+          } catch (error) {
+            staged.signal?.throwIfAborted();
+            if (
+              !object(error) ||
+              !["PERSISTED_HISTORY_UNAVAILABLE", "RESOURCE_BUSY", "CORE_UNAVAILABLE"].includes(
+                String(error.code),
+              )
+            )
+              throw error;
+          }
           frame.flush();
+          staged.check(params);
         }
       }
       if (original.connection !== "ready") return undefined;
@@ -1567,31 +1658,40 @@ export function createHostReadServices(
           : typeof params.sourceThreadId === "string"
             ? params.sourceThreadId
             : undefined;
+      const side = staged
+        ? staged.side
+        : project && persistedThreadId && shouldActivatePersisted(name, params)
+          ? sideOwner(project, persistedThreadId)
+          : undefined;
+      // 冷读失败时工作树仍由目录中的执行项目管理，不能借用已连接的逻辑父项目。
+      const execution =
+        project && persistedThreadId
+          ? ((side ? project.state.watchedThreads : project.state.threads)[persistedThreadId] ??
+            project.summaries.find((item) => item.id === persistedThreadId))
+          : undefined;
       if (
         project &&
         persistedThreadId !== undefined &&
-        (project.state.threads[persistedThreadId]?.persistedHistory === true ||
-          (!(
-            project.state.threads[persistedThreadId]?.executionConnected ?? project.state.connected
-          ) &&
+        ((execution && "persistedHistory" in execution && execution.persistedHistory === true) ||
+          (!(execution?.executionConnected ?? project.state.connected) &&
             ["stopped", "stopping", "starting"].includes(
-              project.state.threads[persistedThreadId]?.executionHostState ??
-                project.state.hostState ??
-                "",
+              execution?.executionHostState ?? project.state.hostState ?? "",
             ))) &&
         shouldActivatePersisted(name, params)
       ) {
-        const original = readingWindow?.session;
+        const activationProjectId = executionProjectId(project, persistedThreadId);
         const connection = client.snapshot();
         const requireOriginal = () => {
+          if (staged) return staged.check(params);
+          if (side) return side.check();
           const selected = client.readsSnapshot().sessionTarget;
           const current = client.snapshot();
           if (
-            !original ||
             connection.connection !== "ready" ||
             current.connection !== "ready" ||
             current.identity.connectionId !== connection.identity.connectionId ||
-            selected?.projectId !== original.projectId ||
+            executionProjectId(project, persistedThreadId) !== activationProjectId ||
+            selected?.projectId !== activationProjectId ||
             selected?.threadId !== persistedThreadId
           )
             throw Object.assign(new Error("会话已切换，输入已保留。"), {
@@ -1646,8 +1746,11 @@ export function createHostReadServices(
           });
           requireOriginal();
         }
-        const activationProjectId = executionProjectId(project, persistedThreadId);
-        const activation = await activateProject(activationProjectId, "submit");
+        requireOriginal();
+        const activation = await activateProject(activationProjectId, "submit").catch((error) => {
+          staged?.signal?.throwIfAborted();
+          throw error;
+        });
         requireOriginal();
         const refreshedShell = client.readsSnapshot().shell;
         if (
@@ -1659,7 +1762,8 @@ export function createHostReadServices(
           throw Object.assign(new Error("Original project activation changed"), {
             code: "RESYNC_REQUIRED",
           });
-        await reads.selectSession({ projectId: project.id, threadId: persistedThreadId });
+        if (side) await side.refresh();
+        else await reads.selectSession({ projectId: project.id, threadId: persistedThreadId });
         requireOriginal();
       }
       const target = hostTarget(params);
@@ -1693,23 +1797,26 @@ export function createHostReadServices(
           (name === "send" && client.writable("session.send")) ||
           (name === "steer" && client.writable("session.control"))
         ) {
-          let thread: ReadProject["state"]["threads"][string] | undefined =
-            target.project.state.threads[target.threadId];
+          let thread: ReadProject["state"]["threads"][string] | undefined = (
+            side ? target.project.state.watchedThreads : target.project.state.threads
+          )[target.threadId];
           // 保留中的 staleHistory / persistedHistory 正文不能提供给 send/steer 当作当前配置 revision；
           // 必须先重读当前执行代际的新鲜基线。
           if (!thread || thread.staleHistory === true || thread.persistedHistory === true) {
-            await reads.selectSession({ projectId: target.project.id, threadId: target.threadId });
-            thread = (
-              snapshot.projects.find((value) => value.id === target.project.id) as
-                | ReadProject
-                | undefined
-            )?.state.threads[target.threadId];
+            if (side) await side.refresh();
+            else
+              await reads.selectSession({
+                projectId: target.project.id,
+                threadId: target.threadId,
+              });
+            const refreshed = hostTarget(params)?.project.state;
+            thread = (side ? refreshed?.watchedThreads : refreshed?.threads)?.[target.threadId];
           }
           if (thread?.staleHistory === true || thread?.persistedHistory === true) {
             throw new Error("会话尚未同步到当前执行状态，请稍后重试。");
           }
           const config = thread?.desktop?.configuration;
-          if (!object(config) || !Number.isSafeInteger(config.revision))
+          if (!thread || !object(config) || !Number.isSafeInteger(config.revision))
             throw new Error("会话配置尚未加载，请刷新后再提交。");
           const input = jsonObject({
             text: params.text ?? "",
@@ -1727,7 +1834,8 @@ export function createHostReadServices(
           if (owner.connection !== "ready") throw new Error("Host unavailable");
           if (staged) {
             staged.check(params);
-            if (thread?.desktop?.archived) throw backendUnavailable("原会话已归档");
+            if (thread.desktop?.archived || thread.source === "nativeTaskAgent")
+              throw backendUnavailable("原会话只读");
           }
           const timeZone = taskDraftTimeZone(config);
           if (name === "send" && timeZone) {
@@ -1739,7 +1847,7 @@ export function createHostReadServices(
               target: { kind: "thread", threadId: target.threadId },
             } as const;
             let result;
-            staged?.dispatch(config);
+            staged?.dispatch(config, thread);
             try {
               result = await client.workbench("desktop.command", {
                 command: "manage",
@@ -1776,7 +1884,7 @@ export function createHostReadServices(
               };
             return { routed: true, value: result };
           }
-          staged?.dispatch(config);
+          staged?.dispatch(config, thread);
           const command = await client.command(
             name === "send" ? "session.send" : "session.control",
             target.hostProjectId,
@@ -1895,6 +2003,7 @@ export function createHostReadServices(
         if (
           error !== null &&
           typeof error === "object" &&
+          !staged &&
           name !== "stop" &&
           !(name === "send" && params.command !== undefined) &&
           HOST_DECLINED.has(String((error as { code?: unknown }).code))

@@ -63,6 +63,7 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
         hostId: "host",
         hostGeneration: "generation",
         persistedHistory: true,
+        persistedWatch: true,
         writeMethods: ["project.activate", "session.send"],
       },
       transport: {
@@ -83,9 +84,20 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
                 navigation: [navigation],
               },
             };
-          if (method === "session.open" || method === "session.openPersisted") {
-            const id = String(context?.projectId);
-            const persisted = method === "session.openPersisted";
+          if (
+            method === "session.open" ||
+            method === "session.openPersisted" ||
+            method === "session.watch"
+          ) {
+            const id = String(_params.threadId);
+            const persisted = method === "session.openPersisted" || _params.mode === "persisted";
+            if (method === "session.watch") {
+              const project = String(context?.projectId);
+              events.push(
+                ["watch", project, id, persisted ? "disk" : context?.serviceGeneration].join(":"),
+              );
+              if (ready.has(project) === persisted) throw Error("Wrong watch mode");
+            }
             events.push(method + ":" + id);
             if (
               persisted &&
@@ -113,6 +125,16 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
                 thread: {
                   id,
                   name: "Session " + id,
+                  ...(id === "agent" ? { parentThreadId: "v2" } : {}),
+                  ...(id === "v2" || id === "v1" || id === "cancel"
+                    ? {
+                        conversation: {
+                          kind: "side",
+                          policy: { kind: id === "v1" ? "sideReadOnlyV1" : "sideExecutableV2" },
+                          origin: { sourceThreadId: context?.projectId },
+                        },
+                      }
+                    : {}),
                   desktop: {
                     configuration: {
                       revision: 1,
@@ -163,11 +185,13 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
             return { projectId: id, state: "ready", serviceGeneration: "live" };
           }
           if (method !== "session.send") throw Error(method);
+          if (location.search === "?panels")
+            events.push(["sent", id, _params.threadId, context?.serviceGeneration].join(":"));
           return {
             admissionState: "accepted",
             commandId,
             method,
-            target: { threadId: id },
+            target: { threadId: _params.threadId },
             nativeRequestId: commandId,
           };
         },

@@ -300,7 +300,14 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
   } = useConversationContext();
   const { project, threadId, library, snapshot, resourceAction } = session;
   // 首帧仅给编辑器绑定草稿归属。历史、工具和执行权限仍由实际会话提供。
-  const thread: NonNullable<typeof session.thread> = session.thread ?? { id: threadId, turns: [] };
+  const thread: NonNullable<typeof session.thread> = session.thread ?? {
+    id: threadId,
+    turns: [],
+    desktop: {
+      archived: project?.summaries?.find((item: { id: string }) => item.id === threadId)?.desktop
+        ?.archived,
+    },
+  };
   const platformReadOnly = useReadOnly();
   const readOnly = platformReadOnly || session.readOnly;
   const conversationSubmitReadOnly = useConversationSubmitReadOnly();

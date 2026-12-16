@@ -593,6 +593,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             .capabilities
             .iter()
             .any(|capability| capability == "persistedHistoryV1");
+    let persisted_watch = persisted_history
+        && hello
+            .capabilities
+            .iter()
+            .any(|cap| cap == "sessionWatchPersistedV1");
     let activation_errors = negotiated
         && hello
             .capabilities
@@ -713,6 +718,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value3);
             }
+            if persisted_watch {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value15);
+            }
             if session_open_auto {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value4);
@@ -821,6 +830,12 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         AbortOnDropHandle<Result<(super::conversation_read::ConversationReader, Value)>>,
     );
     let mut pending_open: Option<PendingOpen> = None;
+    type WatchedOpen = (
+        String,
+        String,
+        Result<(super::conversation_read::ConversationReader, Value)>,
+    );
+    let mut pending_watches: JoinSet<WatchedOpen> = JoinSet::new();
     loop {
         // 业务请求保留同连接顺序与会话状态；等待后台时仍消费读取、事件和撤销授权。
         if command.is_none()
@@ -857,6 +872,22 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 inflight_upload = None;
                 writer = Some(local);
                 ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                send(&mut socket, &response).await?;
+            }
+            Some(completed) = pending_watches.join_next(), if !pending_watches.is_empty() => {
+                let (id, project, result) = completed.context("Host watch task failed")?;
+                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                let response = match result {
+                    Ok((mut active, value)) if active.current(&host) => {
+                        active.set_text_append(conversation_text_append);
+                        watched.push(active);
+                        json!({"version":VERSION,"id":id,"result":keys(&host,&connection_id,value)})
+                    }
+                    other => {
+                        let error = other.err().unwrap_or_else(|| anyhow::anyhow!("RESYNC_REQUIRED"));
+                        json!({"version":VERSION,"id":id,"error":read_error_for_host(Some(&host), &error, "session.watch", Some(&project))})
+                    }
+                };
                 send(&mut socket, &response).await?;
             }
             opened = async { (&mut pending_open.as_mut().unwrap().3).await }, if pending_open.is_some() => {
@@ -986,7 +1017,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                         ensure!(input.id.len() <= 256, "invalid request");
                         let req_method = input.method.clone();
                         let req_project = input.context.as_ref().map(|c| c.project_id.clone());
-                        if matches!(input.method.as_str(), "session.open" | "session.openPersisted") {
+                        let watching = input.method == "session.watch";
+                        if watching || matches!(input.method.as_str(), "session.open" | "session.openPersisted") {
                             let validated: Result<(
                                 ReadContext,
                                 String,
@@ -997,6 +1029,18 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 ensure!(!input.id.is_empty(), wire::error("invalidRequest","id must be nonempty"));
                                 ensure!(METHODS.contains(&input.method.as_str()) && negotiated, wire::error("methodNotFound","method is not available on this connection"));
                                 let context = input.context.context("INVALID_PARAMS")?;
+                                if watching {
+                                    let params: protocol::LoopbackSessionWatchParams = serde_json::from_value(input.params)?;
+                                    let mode = if params.mode.is_some() {
+                                        ensure!(persisted_watch, wire::error("methodNotFound", "persisted watch was not negotiated"));
+                                        super::conversation_read::OpenMode::Persisted
+                                    } else {
+                                        ensure!(context.service_generation.is_some(), "INVALID_PARAMS");
+                                        super::conversation_read::OpenMode::Live
+                                    };
+                                    ensure!(watched.len() + pending_watches.len() < MAX_WATCHED, wire::error("LIMIT_EXCEEDED","close another watched conversation first"));
+                                    return Ok((context, params.thread_id, mode, false));
+                                }
                                 if input.method == "session.openPersisted" {
                                     ensure!(persisted_history, wire::error("methodNotFound", "persisted history was not negotiated"));
                                     let params: protocol::ConversationOpenParams = serde_json::from_value(input.params)?;
@@ -1034,12 +1078,6 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             })();
                             match validated {
                                 Ok((context, thread_id, mode, reconnect)) => {
-                                    if let Some((old_id, old_method, old_project, old_handle)) = pending_open.take() {
-                                        drop(old_handle);
-                                        let cancelled = read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), &old_method, Some(&old_project));
-                                        send(&mut socket, &json!({"version":VERSION,"id":old_id,"error":cancelled})).await?;
-                                    }
-                                    reader = None;
                                     let host_clone = host.clone();
                                     let project_id = context.project_id.clone();
                                     let expected_generation = context.service_generation.clone();
@@ -1050,7 +1088,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         },
                                         None => super::cloud_sessions::CloudActivationAuth::DesktopLocal,
                                     };
-                                    let handle = AbortOnDropHandle::new(tokio::task::spawn_local(async move {
+                                    let open = async move {
                                         super::conversation_read::ConversationReader::open_auto(
                                             &host_clone,
                                             &project_id,
@@ -1062,7 +1100,19 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                             &cloud_auth,
                                         )
                                         .await
-                                    }));
+                                    };
+                                    // 附加观察独立占用配额，等待项目锁时仍允许主会话切换和设备撤权。
+                                    if watching {
+                                        pending_watches.spawn_local(async move { (input.id, context.project_id, open.await) });
+                                        continue;
+                                    }
+                                    if let Some((old_id, old_method, old_project, old_handle)) = pending_open.take() {
+                                        drop(old_handle);
+                                        let cancelled = read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), &old_method, Some(&old_project));
+                                        send(&mut socket, &json!({"version":VERSION,"id":old_id,"error":cancelled})).await?;
+                                    }
+                                    reader = None;
+                                    let handle = AbortOnDropHandle::new(tokio::task::spawn_local(open));
                                     pending_open = Some((input.id, req_method, context.project_id, handle));
                                 }
                                 Err(error) => {
@@ -1097,15 +1147,6 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                     let closed=shell.as_ref().is_some_and(|sub|sub.id()==params.subscription_id);
                                     if closed {shell=None;}
                                     Ok(json!({"closed":closed}))
-                                }
-                                "session.watch" => {
-                                    let context=input.context.context("INVALID_PARAMS")?;
-                                    let generation=context.service_generation.context("INVALID_PARAMS")?;
-                                    let params: protocol::ConversationOpenParams=serde_json::from_value(input.params)?;
-                                    ensure!(watched.len() < MAX_WATCHED, wire::error("LIMIT_EXCEEDED","close another watched conversation first"));
-                                    let (mut opened,value)=super::conversation_read::ConversationReader::open(&host,&context.project_id,&generation,&params.thread_id).await?;
-                                    opened.set_text_append(conversation_text_append);
-                                    watched.push(opened); Ok(keys(&host,&connection_id,value))
                                 }
                                 "session.history" | "artifact.read" => {
                                     let context=input.context.context("INVALID_PARAMS")?;

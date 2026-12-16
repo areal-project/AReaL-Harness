@@ -21,7 +21,7 @@ import { Queue } from "../Queue.js";
 import { SavedPermissionsPane } from "../SavedPermissionsPane.js";
 import { type Action, type PlatformServices } from "../services.js";
 import { McpSettings, TaskSkillsSettings } from "../settings/ResourceSettings.js";
-import { SideChatPane } from "../SideChatPane.js";
+import { SideChatPane, hasSelectedSide } from "../SideChatPane.js";
 import { projectExecutionBlocked } from "../state/projectExecution.js";
 import type { usePanelNavigation } from "../state/usePanelNavigation.js";
 import type { useSessionNavigation } from "../state/useSessionNavigation.js";
@@ -105,14 +105,20 @@ export function WorkspacePanelContent({
   if (
     (panel === "side-chat" || panel === "side-chat-history") &&
     thread &&
-    project.core?.features?.sidePreview === true &&
+    (project.core?.features?.sidePreview === true ||
+      (project.core?.features?.sidePreview === undefined &&
+        snapshot.sideConnectionId &&
+        services.reads?.readWatched &&
+        hasSelectedSide(snapshot.sideConnectionId, project.id, thread.id))) &&
     !thread.parentThreadId &&
     thread.conversation?.kind !== "side"
   ) {
     return (
       <SideChatPane
         onPanel={showPanel}
-        key={`${project.core?.instanceId}:${project.id}:${thread.id}:side`}
+        key={`${snapshot.sideConnectionId ?? project.core?.instanceId}:${project.id}:${thread.id}:side`}
+        ownerId={snapshot.sideConnectionId}
+        stageSend={services.writes?.stageSend}
         project={project}
         source={thread}
         executionBlocked={projectExecutionBlocked(snapshot.lifecycle, project.id)}
