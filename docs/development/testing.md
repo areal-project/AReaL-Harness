@@ -122,6 +122,8 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `scripts/ci-scope.py` 是本地与 CI 共用的检查计划所有者；`check-changed` 解析一次 merge-base，合并暂存、未暂存与未跟踪路径，重命名两侧均纳入，部分暂存相互抵消也保留选检。计划登记命令、依赖、环境能力、平台和 manifest 子测试全集，并绑定 base/source/head 与输入摘要。共享 Rust、schema、锁文件、构建与 CI 变化扩大范围，未知代码保守扩大；比较基准不可用时不得放行。
 
+当选检范围（基线偏移时取 `safetyPaths`）仅含 `clients/cli/` 和可选的 `docs/`，且未触发依赖审计或登记旅程时，GUI 保留使用真实 `areal` 的 Web、Electron、Core 和 Relay 检查及完整构建归档。静态健康、纯前端测试和基于夹具的 macOS 合同跳过。Verify 与发布选检照常执行。符合 `pr-all-macos` 条件的 CLI 源码 PR 可将 Verify 和 GUI 的原生项推迟到合并队列。缺少队列证明、合并候选和主干推送均当场执行适用原生项。
+
 `clients/gui/scripts/journey-manifest.json` 把共享边界映射到关键旅程：Host/Core 请求准入与传输关联提交和 UNKNOWN 恢复；Host 生命周期关联恢复和显式停止／重开；Core 历史在客户端的投影关联提交后阅读与恢复；Host/工作台的模型配置关联提交旅程。修改这些共享路径会复用现有 smoke job 选入 `test:web-journeys`、`test:service-reopen`、`test:stop-reopen` 等已登记 runner，其余既有 smoke 保留。矩阵从同一计划生成；旅程的 `checks` 必须是准确的计划 ID，例如 `smoke:test:web-journeys`，未登记、重复或无法执行的映射会报错。`python3 scripts/check-journeys.py [路径…]` 校验登记并查看影响范围。
 
 旅程 evidence 由 `verification-evidence.py` 统一生成与校验，preflight、最终 gate 和历史分析复用。`requiredChecks`、`observedChecks`、`missingChecks` 逐 ID 对照；未执行项保持 `pending`，失败、阻塞、取消和输入失效保留其状态与原因。`make verification-evidence REPORT=<report.json>` 同时读取相邻 `plan.json`，核对完整的检查与旅程集合、状态、源码/输入/计划身份、平台及 CI run/attempt，拒绝遗漏或与结果不一致的摘要。历史分析只读取经校验且 `sourceRevision` 相符的报告；旧形状或缺计划的报告不能提供通过证据。旅程通过表示本轮所列 runner 通过；`surfaces` 和 `authorities` 是影响范围，不证明手机、中继、安装包或真机已验收。

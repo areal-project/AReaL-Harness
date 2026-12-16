@@ -1934,17 +1934,193 @@ class CiContracts(unittest.TestCase):
                 gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), operation
             )
 
+    def test_cli_diff_keeps_binary_consumers_and_their_build_inputs(self):
+        # PR #331 的文件清单，含新增子命令、共享入口、集成测试与双语指南。
+        paths = [
+            "clients/cli/src/acp/backend.rs",
+            "clients/cli/src/acp/mod.rs",
+            "clients/cli/src/acp/protocol.rs",
+            "clients/cli/src/acp/server.rs",
+            "clients/cli/src/acp/session_ops.rs",
+            "clients/cli/src/acp/tests.rs",
+            "clients/cli/src/main.rs",
+            "clients/cli/src/models.rs",
+            "clients/cli/src/rpc.rs",
+            "clients/cli/tests/acp_conformance.rs",
+            "docs/guides/clients.en.md",
+            "docs/guides/clients.md",
+        ]
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        expected_smokes = {
+            "smoke:" + entry["script"]
+            for entry in manifest
+            if entry.get("ciSmoke") and "core-binary" in entry["requires"]
+        }
+        full, _ = self.gate_fixture(["core/engine/src/lib.rs"])
+        for diff in (paths, ["clients/cli/src/main.rs"], ["clients/cli/assets/help.txt"]):
+            with self.subTest(diff=diff):
+                plan, _ = self.gate_fixture(diff)
+                self.assertTrue(scope.applicable("release", diff))
+                self.assertTrue(scope.applicable("verify", diff))
+                self.assertEqual(plan["affectedJourneys"], [])
+                self.assertEqual(plan["fallbackPaths"], [])
+                items = {item["id"]: item for item in plan["items"]}
+                self.assertEqual(
+                    {name for name in items if name.startswith("smoke:")}, expected_smokes
+                )
+                self.assertEqual(scope.browser_matrix(plan), {"include": []})
+                self.assertEqual(
+                    {item["group"] for item in plan["items"]} & scope.WORKFLOW_GROUPS["gui"],
+                    {
+                        "gui-portable-build",
+                        "gui-web-core-build",
+                        "gui-web-core",
+                        "linux-core-contracts",
+                        "relay",
+                        "gui-build",
+                        "smoke",
+                    },
+                )
+                preserved = scope.WORKFLOW_GROUPS["verify"] | {
+                    "gui-portable-build",
+                    "linux-core-contracts",
+                    "relay",
+                }
+                for item in full["items"]:
+                    if item["group"] in preserved and item["id"] != "gate-delta":
+                        self.assertEqual(items[item["id"]], {**item, "reasons": diff})
+                self.assertEqual("gate-delta" in items, any(p.endswith(".rs") for p in diff))
+                self.assertTrue(all(set(i["dependsOn"]) <= items.keys() for i in items.values()))
+
+    def test_cli_mixed_and_fallback_plans_keep_full_gui(self):
+        cli = "clients/cli/src/main.rs"
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        for other in (
+            "core/host/src/client.rs",
+            "runtime/daemon/src/main.rs",
+            "schemas/example.json",
+            "Cargo.toml",
+            "Cargo.lock",
+            "clients/cli/Cargo.toml",
+            "clients/gui/package.json",
+            "clients/gui/scripts/journey-manifest.json",
+            "scripts/ci-scope.py",
+            ".github/workflows/gui.yml",
+            "unknown/file",
+            "clients/cli/../gui/file",
+        ):
+            with self.subTest(other=other):
+                plan, _ = self.gate_fixture([cli, other])
+                self.assertTrue(
+                    {"gui-health", "gui-unit", "gui-browser", "gui-portable", "gui-native-checks"}
+                    <= {i["group"] for i in plan["items"]}
+                )
+                if other.startswith("core/host/"):
+                    self.assertTrue(plan["affectedJourneys"])
+                    self.assertIn("host-protocol", {i["id"] for i in plan["items"]})
+                if Path(other).name in {"Cargo.toml", "Cargo.lock"}:
+                    self.assertIn("dependency-audit", {i["id"] for i in plan["items"]})
+        for mode in ("conservative-full", "error-fallback"):
+            plan = scope.build_plan([cli], {"baseRevision": "base"}, manifest, selection_mode=mode)
+            self.assertTrue(scope.browser_matrix(plan)["include"])
+
+    def test_cli_scope_preserves_gui_checks_from_stale_event_base(self):
+        owned = ["clients/cli/src/main.rs"]
+        selection = [*owned, "scripts/ci-scope.py"]
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        source = {"baseRevision": "base"}
+        plan = scope.build_plan(owned, source, manifest, safety_paths=selection)
+        expected = scope.build_plan(selection, source, manifest)
+        self.assertIn("gui-manifest-fast", {item["id"] for item in plan["items"]})
+        self.assertEqual(plan["items"], expected["items"])
+
+    def test_cli_event_scope_and_gui_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            path = root / "clients/cli/src/main.rs"
+            path.parent.mkdir(parents=True)
+            path.write_text("fn main() {}\n")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "cli")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            merge = self.merge_checkout(root, base, head)
+            event = Path(directory) / "event.json"
+            pr = {
+                "pull_request": {
+                    "number": 42,
+                    "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                    "head": {"sha": head},
+                }
+            }
+            for name, payload, enabled, proof in (
+                ("pull_request", pr, True, True),
+                ("pull_request", pr, True, False),
+                ("pull_request", pr, False, False),
+                ("merge_group", {"merge_group": {"head_sha": merge, "base_sha": base}}, True, True),
+                ("push", {"before": base, "after": merge}, True, True),
+            ):
+                event.write_text(json.dumps(payload))
+                env = {**self.pr_environment(event, merge), "GITHUB_EVENT_NAME": name}
+                if not proof:
+                    env["MERGE_QUEUE_RULESET"] = ""
+                with (
+                    self.subTest(event=name, enabled=enabled, proof=proof),
+                    patch.dict(os.environ, env),
+                ):
+                    plan = scope.repository_plan(root, merge_queue_all_macos=enabled)
+                    if name == "pull_request":
+                        comparison = plan["source"]["prComparison"]
+                        self.assertEqual(comparison["parents"], [base, head])
+                        self.assertFalse(comparison["fallbackReason"])
+                    deferred = enabled and proof and name == "pull_request"
+                    self.assertEqual(
+                        plan["tiering"]["tier"], "pr-all-macos" if deferred else "full-native"
+                    )
+                    self.assertEqual(
+                        {i["group"] for i in plan["items"] if i["executionTier"] == "merge-queue"},
+                        {"native", "gui-build", "smoke"} if deferred else set(),
+                    )
+                    active = {
+                        "scope",
+                        "gui-linux-build",
+                        "gui-linux-core-build",
+                        "gui-web-core",
+                        "linux-core-contracts",
+                        "relay-contracts",
+                    }
+                    if not deferred:
+                        active.update({"gui", "smoke"})
+                    jobs = {
+                        job: {"result": "success" if job in active else "skipped"}
+                        for job in scope.JOB_GROUPS["gui"]
+                    }
+                    self.assertEqual(gate.validate_jobs(plan, "gui", jobs, event_name=name), [])
+                    for job in active:
+                        broken = {**jobs, job: {"result": "skipped"}}
+                        self.assertTrue(gate.validate_jobs(plan, "gui", broken, event_name=name))
+                    _, reports = self.gate_fixture(plan=plan)
+                    groups = scope.WORKFLOW_GROUPS["gui"]
+                    self.assertEqual(
+                        gate.validate(plan, reports, groups, ("run", "2"), event_name=name), []
+                    )
+                    self.assertTrue(gate.validate(plan, [], groups, ("run", "2"), event_name=name))
+
     def test_docs_only_skip_is_derived_from_an_empty_gui_projection(self):
-        plan, reports = self.gate_fixture(("docs/features.md",))
-        self.assertEqual(reports, [])
         jobs = {
             name: {"result": "success" if name == "scope" else "skipped"}
             for name in scope.JOB_GROUPS["gui"]
         }
-        self.assertEqual(
-            gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
-        )
-        self.assertEqual(gate.validate_jobs(plan, "gui", jobs), [])
+        for path in ("docs/features.md", "tests/perf/perf.py"):
+            with self.subTest(path=path):
+                plan, reports = self.gate_fixture([path])
+                self.assertEqual(reports, [])
+                self.assertEqual(
+                    gate.validate(plan, reports, scope.WORKFLOW_GROUPS["gui"], ("run", "2")), []
+                )
+                self.assertEqual(gate.validate_jobs(plan, "gui", jobs), [])
+                missing_scope = {**jobs, "scope": {"result": "skipped"}}
+                self.assertTrue(gate.validate_jobs(plan, "gui", missing_scope))
 
     def test_gui_plan_preserves_every_current_production_build_prerequisite(self):
         plan, _ = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))

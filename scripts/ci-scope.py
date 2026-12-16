@@ -36,6 +36,7 @@ SCOPES = {
         "uv.lock",
     ],
     "verify": [
+        "clients/cli/**",
         "tests/e2e/**",
         "tests/perf/**",
         "tests/support/**",
@@ -1847,6 +1848,22 @@ def build_plan(
                         tuple(sorted(reqs - {"core-binary", "gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p == "darwin"),
                     )
+    # clients/cli 生成 GUI 用来启动 Host 的 areal。只有新旧差异并集也限于 CLI
+    # 和文档时，才能移除独立前端检查与使用夹具的原生合同。
+    if (
+        selection_mode == "diff"
+        and affected["gui"]
+        and not affected["audit"]
+        and not affected_journeys
+        and all(
+            path.startswith(("clients/cli/", "docs/"))
+            and _normalize_posix_path(path) == path
+            and ".." not in Path(path).parts
+            for path in selection
+        )
+    ):
+        unrelated = {"gui-health", "gui-portable", "gui-unit", "gui-browser", "gui-native-checks"}
+        items = [item for item in items if item["group"] not in unrelated]
     journey_registry.validate_checks(registry, items, affected_journeys)
     for contract in journey_evidence.values():
         item = next(item for item in items if item["id"] == contract["check"])
