@@ -209,7 +209,7 @@
     "report:knip": "knip --no-progress --no-exit-code --reporter compact",
     "test:host-activation": "vp run client-node-build && node scripts/host-activation-smoke.mjs",
     "test:host-scheduled-hibernation": "vp run client-node-build && node scripts/host-scheduled-hibernation-smoke.mjs",
-    "test:cockpit": "node scripts/support/cockpit/cli.mts",
+    "test:cockpit": "node scripts/support/cockpit/test-fixtures/cli.mts",
     "test:cockpit-boot": "node --test scripts/support/cockpit/boot.test.mts scripts/support/cockpit/contracts.test.mts",
     "test:connection-recovery": "node scripts/connection-recovery-smoke.mjs",
     "test:connection-recovery-counterexamples": "node scripts/connection-recovery-counterexample.mjs",

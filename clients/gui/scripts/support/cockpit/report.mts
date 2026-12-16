@@ -17,6 +17,15 @@ import {
 import { duplicateDetected, minimizePlan, reproduces } from "./minimize.mts";
 import { cleanScenario } from "./cleanup.mts";
 import { checkRelease } from "./release.mts";
+import { mutationOutcome, summarize, type Series } from "./scorecard.mts";
+
+export function diagnostic(error: unknown, signal: AbortSignal, fallback: string) {
+  if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return "aborted";
+  return error instanceof Error &&
+    /^(missing-[a-z-]+|production-cockpit-exposure|unprivileged-user-required)$/.test(error.message)
+    ? error.message
+    : fallback;
+}
 
 export function identity() {
   const data = JSON.parse(process.env.AREAL_VERIFICATION_IDENTITY ?? "{}");
@@ -126,10 +135,18 @@ export function detected(name: Fault, result: Result) {
   );
 }
 
-export async function execute(plans: Plan[], signal: AbortSignal, shrink = false) {
+export async function execute(
+  plans: Plan[],
+  signal: AbortSignal,
+  shrink = false,
+  series: Series = { samples: [] },
+) {
+  const started = performance.now();
   const runId = randomUUID();
   const reportPath = resolve(
-    process.env.AREAL_JOURNEY_REPORT ?? join(gui, "../../target/cockpit", runId, "report.json"),
+    series.reportPath ??
+      process.env.AREAL_JOURNEY_REPORT ??
+      join(gui, "../../target/cockpit", runId, "report.json"),
   );
   const out = dirname(reportPath);
   await mkdir(out, { recursive: true, mode: 0o700 });
@@ -227,11 +244,13 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
   try {
     await write("plan.json", inputs[0]);
     await writeFile(events, "", { flag: "wx", mode: 0o600 });
+    signal.throwIfAborted();
     report.build = await builds(report.journeyId);
     for (const [index, plan] of inputs.entries()) {
       stage = plan.variant;
       const name = index === 0 ? "plan.json" : stage + "-plan.json";
       if (index !== 0) await write(name, plan);
+      signal.throwIfAborted();
       report.reached.push(stage);
       report.unreached.shift();
       const fact = facts[index];
@@ -285,13 +304,7 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
     }
     signal.throwIfAborted();
   } catch (error) {
-    const id =
-      error instanceof Error &&
-      /^(missing-[a-z-]+|production-cockpit-exposure|unprivileged-user-required)$/.test(
-        error.message,
-      )
-        ? error.message
-        : "incomplete";
+    const id = diagnostic(error, signal, "incomplete");
     const cause = attempts.at(-1)?.failure;
     report.firstFailure ??=
       cause?.kind === "infrastructure"
@@ -299,11 +312,10 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
         : { kind: "infrastructure", action: stage, assertionId: id };
   }
   await write("cleanup.json", cleanups);
-  const clean =
-    cleanups.length > 0 &&
-    cleanups.every((cleanup) =>
-      cleanScenario(cleanup, inputs[0].case === "host-restart-retirement"),
-    );
+  const cleanupFailures = cleanups.filter(
+    (cleanup) => !cleanScenario(cleanup, report.journeyId === "host-restart-retirement"),
+  ).length;
+  const clean = cleanups.length > 0 && cleanupFailures === 0;
   report.cleanup = { status: clean ? "passed" : "failed", evidence: ["cleanup.json"] };
   report.status =
     report.firstFailure?.kind === "infrastructure"
@@ -311,10 +323,22 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
       : report.firstFailure || !clean
         ? "failed"
         : "passed";
-  await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  series.samples.push({
+    durationMs: Math.round(performance.now() - started),
+    failure: report.firstFailure,
+    mutation: shrink ? mutationOutcome(facts) : "absent",
+    cleanupFailures,
+    releaseExclusionClean: Boolean(report.build?.release),
+  });
+  const scorecard = summarize(series.samples);
+  await writeFile(reportPath, JSON.stringify({ ...report, scorecard }, null, 2) + "\n", {
+    mode: 0o600,
+    flag: "wx",
+  });
   console.log(
     JSON.stringify({
       runId,
+      scorecard,
       mode: report.mode,
       status: report.status,
       firstFailure: report.firstFailure,
