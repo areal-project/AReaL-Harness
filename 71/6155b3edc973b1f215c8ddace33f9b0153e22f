@@ -1,0 +1,85 @@
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_fb4ba9e54963fd::t_0a87fd86740038 191
+  s_fb4ba9e54963fd::t_ff557c4fd45368 167-173,181,211,213-220
+  s_fb4ba9e54963fd::t_4fd2c3ae680e53 16,20,23,208-210,212,221-222
+clients/gui/scripts/support/cockpit/provider.mts
+  s_fb4ba9e54963fd::t_ff557c4fd45368 41-43,82-86
+  s_fb4ba9e54963fd::t_8d43ad7276bfc9 6-7,11,80-81
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_fb4ba9e54963fd::t_f3ae35e60f20db 3-4,8,39,42,77-80,89,94-95,101-103,162,165,167,173,176,180-183
+  s_fb4ba9e54963fd::t_ff557c4fd45368 40-41,43-76,81-88,90-93,96-100,151-161,163-164,166,168-172,174-175,177-179
+  s_fb4ba9e54963fd::t_d09397c068add2 184
+clients/gui/scripts/support/cockpit/router.mts
+  s_fb4ba9e54963fd::t_5152282c7be3a5 40,103-109,116,165,168-177,244,298,300,305-307,313-315,339
+  s_fb4ba9e54963fd::t_9adf59d25fae9f 166-167,211,316
+  s_fb4ba9e54963fd::t_ff557c4fd45368 41-56,65-67,91-102,239-242,264,301-304,308-312
+clients/gui/scripts/support/cockpit/report.mts
+  s_fb4ba9e54963fd::t_2e7642607ec52c 83-84,95,97,112-113,226,233,257,268
+  s_fb4ba9e54963fd::t_ff557c4fd45368 8-16,42,96,98,102-111,169,229,234-238
+  s_fb4ba9e54963fd::t_4fd2c3ae680e53 43,80,93,142,185,190,201,203,215,228,230-232,239-243
+clients/gui/scripts/support/cockpit/worker.mts
+  s_fb4ba9e54963fd::t_5152282c7be3a5 15,65,140-143,150-152
+  s_fb4ba9e54963fd::t_ff557c4fd45368 47-50,58-64,144-149
+clients/gui/scripts/support/cockpit/cleanup.mts
+  s_fb4ba9e54963fd::t_5152282c7be3a5 61-63,66,75,83
+clients/gui/scripts/support/cockpit/cli.mts
+  s_fb4ba9e54963fd::t_8d43ad7276bfc9 4,40,47,53
+  s_fb4ba9e54963fd::t_ff557c4fd45368 45-46
+clients/gui/scripts/support/cockpit/live.mts
+  s_fb4ba9e54963fd::t_4fd2c3ae680e53 57,103-109,162
+clients/gui/scripts/support/cockpit/live-faults.mts
+  s_fb4ba9e54963fd::t_e2ab8717fea575 197
+  s_fb4ba9e54963fd::t_ff557c4fd45368 17-30,34-42,46-53,57-60,63-72,74-75,78-81,83-90,92-101,103-105,107-108,111-114,117-118,120-131,133-147,150,152-153,162-166,168-172,175-177,179,182-183,185-188,190-192,194-196,198,200-209,214,216,218-227,229-233,235-244,248,251,255,259-288,290-295,297-317,321-327,329-341,343-354,357-359,361-367,369-374,376-382,384-389,391-399
+  s_fb4ba9e54963fd::t_c869bb9b01b91c 157-160
+  s_fb4ba9e54963fd::t_5f8c95b554ffd4 342
+  s_fb4ba9e54963fd::t_0a87fd86740038 355-356
+  s_fb4ba9e54963fd::t_b666f5b0e486c8 173-174
+  s_fb4ba9e54963fd::t_252343ed973047 199,210-213,368
+  s_fb4ba9e54963fd::t_22ecc9c5bf5736 1-16,31-33,43-45,54-56,61-62,73,76-77,82,91,102,106,109-110,115-116,119,132,148-149,151,167,178,180-181,184,193,215,217,234,245-247,249-250,252-254,256-258,289,296,318-320,328,360,375,383,390,400-401
+  s_fb4ba9e54963fd::t_993baf2bbc87f8 154-156,161,189
+  s_fb4ba9e54963fd::t_d1105ecff7f744 228
+clients/gui/scripts/support/cockpit/plan.mts
+  s_fb4ba9e54963fd::t_8d43ad7276bfc9 29,54-58,60,92-95,100,106,114-116,120,143-147
+  s_fb4ba9e54963fd::t_ff557c4fd45368 3-10,30-53,83-88,96-99,101-105,107-112
+  s_fb4ba9e54963fd::t_252343ed973047 113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "716155b3edc973b1f215c8ddace33f9b0153e22f",
+  "prompts": {},
+  "sessions": {
+    "s_fb4ba9e54963fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-587d-7e91-aa90-21aa3269830b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a87fd86740038": 1,
+    "t_22ecc9c5bf5736": 1,
+    "t_252343ed973047": 1,
+    "t_280469594a5e32": 1,
+    "t_2e7642607ec52c": 1,
+    "t_4fd2c3ae680e53": 1,
+    "t_5152282c7be3a5": 1,
+    "t_5f8c95b554ffd4": 1,
+    "t_65416745bc5e21": 1,
+    "t_7c858e3991fc0f": 1,
+    "t_8d43ad7276bfc9": 1,
+    "t_8fb4da713d3c58": 1,
+    "t_993baf2bbc87f8": 1,
+    "t_9adf59d25fae9f": 1,
+    "t_b666f5b0e486c8": 1,
+    "t_c869bb9b01b91c": 1,
+    "t_cf72a6ed833077": 1,
+    "t_d1105ecff7f744": 1,
+    "t_e2ab8717fea575": 1,
+    "t_e9db7953bd1b45": 1,
+    "t_f3ae35e60f20db": 1,
+    "t_ff557c4fd45368": 1
+  }
+}
