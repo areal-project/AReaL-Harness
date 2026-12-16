@@ -1,0 +1,19 @@
+clients/gui/scripts/reading-layout.test.mjs
+  s_76fff4ec6f471e::t_c1b4d98122f084 676-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fba01ff4f0a2aaf071dd054f83a26c3e412c62d5",
+  "prompts": {},
+  "sessions": {
+    "s_76fff4ec6f471e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d6a-baab-75e3-9753-0b52620f7f57",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
