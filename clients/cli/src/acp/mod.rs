@@ -35,7 +35,11 @@ pub struct Options {
     pub no_session_name: bool,
 }
 
-pub async fn run(options: Options) -> Result<()> {
+pub async fn run(mut options: Options) -> Result<()> {
+    // 显式配置相对启动目录解析，与各会话的工作区无关。
+    if let Some(path) = &mut options.config {
+        *path = std::path::absolute(&*path)?;
+    }
     if options.setup {
         return setup::run(options.config);
     }

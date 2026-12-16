@@ -356,6 +356,17 @@ fn push_option(
     }
 }
 
+fn core_command(binary: &Path, supervisor_fd: i32, args: &Args) -> Result<TrustedCommand> {
+    let mut command = TrustedCommand::supervised(binary, &[supervisor_fd])?;
+    // 只读降级时受信命令列表已清空，Core 和其子进程仍需隔离任务凭据。
+    if args.history_only || !args.task_credential_command.is_empty() {
+        for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
+            command.env_remove(name);
+        }
+    }
+    Ok(command)
+}
+
 fn runtime_env(
     command: &mut tokio::process::Command,
     credentials: bool,
@@ -925,13 +936,7 @@ async fn launch(
     // 都进入统一回收与清理回执路径，而不按默认信号行为直接退出。
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut core_command = TrustedCommand::supervised(binary, &[supervisor_fd])?;
-    if !args.task_credential_command.is_empty() {
-        // 任务凭据由 Runtime 独占，Core 及其启动的 MCP、插件不能按环境变量名读取。
-        for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
-            core_command.env_remove(name);
-        }
-    }
+    let mut core_command = core_command(binary, supervisor_fd, args)?;
     let mut runtime_child = runtime_command.spawn().await.context("start Runtime")?;
     drop(runtime_command);
     drop(runtime_cleanup);
@@ -1261,6 +1266,23 @@ fn owner_alive(pid: Option<u32>) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn core_command_excludes_task_credentials_even_in_history_only_mode() {
+        for mode in ["--history-only", "--task-credential-command=/opt/bin/task"] {
+            let args = Args::try_parse_from(["launcher", mode]).unwrap();
+            let command = core_command(Path::new("/opt/bin/areal"), 3, &args).unwrap();
+            for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
+                assert!(
+                    command
+                        .as_std()
+                        .get_envs()
+                        .any(|(key, value)| key == name && value.is_none()),
+                    "{name} in {mode}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn runtime_cleanup_requires_receipt_and_supported_exit() {

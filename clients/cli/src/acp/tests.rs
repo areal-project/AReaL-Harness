@@ -2228,6 +2228,10 @@ async fn finding8_9_10_capability_gating_persistent_watchdog_bound_and_auth_refr
         .await;
     assert_eq!(unavail_err["error"]["code"], protocol::ERR_AUTH_REQUIRED);
     assert_eq!(
+        unavail_err["error"]["data"]["methodId"],
+        protocol::SETUP_METHOD
+    );
+    assert_eq!(
         unavail_err["error"]["data"]["code"],
         "authentication_required"
     );
@@ -3468,6 +3472,70 @@ async fn r3_finding7_compaction_rejection_adjacent_ops_and_stalled_close() {
     assert_ne!(op_b_id, op_a_id, "Op B must have a distinct compactionId");
     assert_eq!(b_compactions[0]["params"]["update"]["beforeBytes"], 4096);
 
+    client.close().await;
+}
+
+#[tokio::test]
+async fn session_new_validates_environment_model_against_the_full_catalog() {
+    // 在独立进程设置环境，避免并发测试共享模型覆盖。
+    if std::env::var_os("AREAL_TEST_ACP_MODEL").is_none() {
+        let executable = std::env::current_exe().unwrap();
+        #[cfg(target_os = "macos")]
+        let mut child = {
+            let mut child = std::process::Command::new("/usr/bin/python3");
+            child
+                .args([
+                    "-c",
+                    "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))",
+                ])
+                .arg(executable);
+            child
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut child = std::process::Command::new(executable);
+        let output = child
+            .args([
+                "--exact",
+                "acp::tests::session_new_validates_environment_model_against_the_full_catalog",
+            ])
+            .env("AREAL_TEST_ACP_MODEL", "1")
+            .env("AREAL_HARNESS_MODEL", "temporary")
+            .env("AREAL_HARNESS_MODEL_ENDPOINT", "http://127.0.0.1:1")
+            .env_remove("AREAL_HARNESS_MODEL_PROVIDER")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let (invalid, _) = client
+        .call_collecting(1, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    assert_eq!(invalid["error"]["code"], protocol::ERR_INVALID_PARAMS);
+    assert!(state.threads.lock().await.is_empty());
+
+    state.catalog.lock().await["data"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"providerId": null, "modelId":"temporary", "available":true}));
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd":dir.path()}))
+        .await;
+    assert_eq!(
+        created["result"]["models"]["currentModelId"], "default:temporary",
+        "{created}"
+    );
     client.close().await;
 }
 

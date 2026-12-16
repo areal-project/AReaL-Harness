@@ -468,8 +468,17 @@ impl LaunchSpec {
         components.insert("model".into(), config.model.fingerprint());
         let service_id = storage::digest(data.as_os_str().as_encoded_bytes())[..24].to_owned();
         storage::registry(&root, &service_id)?;
+        let mut launch_context = context.clone();
+        if resolved.history_only {
+            // 降级可能来自部署或配置回退，移除命令后也必须同步撤掉凭据。
+            for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
+                launch_context
+                    .environment
+                    .remove(std::ffi::OsStr::new(name));
+            }
+        }
         Ok(Self {
-            context: Some(context.clone()),
+            context: Some(launch_context),
             recovery_origin: None,
             owner: None,
             args: resolved,
@@ -574,6 +583,50 @@ mod tests {
         );
         for invalid in ["0", "-1", "4294967296"] {
             assert!(Cli::try_parse_from(["areal", "--runtime-max-processes", invalid]).is_err());
+        }
+    }
+
+    #[test]
+    fn history_only_drops_task_credentials_from_launch_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut context = LaunchContext {
+            cwd: root.join("workspace"),
+            home: root.join("service"),
+            homedir: Some(root.clone()),
+            environment: BTreeMap::from([("LANG".into(), "C".into())]),
+        };
+        std::fs::create_dir(&context.cwd).unwrap();
+        for name in [
+            "areal",
+            "areal-runtime",
+            "areal-runtime-fs",
+            "areal-runtime-reaper",
+        ] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
+            context.environment.insert(name.into(), "fixture".into());
+        }
+        let mut args = LocalArgs {
+            data_dir: Some(root.join("data")),
+            task_credential_command: vec![root.join("areal")],
+            ..Default::default()
+        };
+        let active = LaunchSpec::in_context(&args, root.clone(), &context).unwrap();
+        assert!(!active.args.history_only);
+        assert_eq!(active.context.unwrap().environment, context.environment);
+
+        let config = root.join("broken.toml");
+        std::fs::write(&config, "[model").unwrap();
+        args.config = Some(config);
+        for history_only in [false, true] {
+            args.history_only = history_only;
+            let spec = LaunchSpec::in_context(&args, root.clone(), &context).unwrap();
+            assert!(spec.args.history_only);
+            assert!(spec.args.task_credential_command.is_empty());
+            let env = spec.context.unwrap().environment;
+            assert_eq!(env, BTreeMap::from([("LANG".into(), "C".into())]));
         }
     }
 

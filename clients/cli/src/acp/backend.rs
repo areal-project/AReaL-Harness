@@ -67,6 +67,31 @@ struct UnresolvedShutdownMarker {
     message: String,
 }
 
+impl UnresolvedShutdownMarker {
+    fn read(data_dir: &Path) -> Result<Option<Self>> {
+        match std::fs::read(data_dir.join("acp-host-unresolved.json")) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// 只有确认本次连接的代际已停，调用者才需重新连接。
+    async fn recover(
+        &self,
+        api: &dyn HostStopApi,
+        connected_generation: &str,
+        data_dir: &Path,
+    ) -> Result<bool> {
+        if connected_generation != self.generation {
+            std::fs::remove_file(data_dir.join("acp-host-unresolved.json"))?;
+            return Ok(false);
+        }
+        stop_owned_host_and_verify(api, &self.request_id, &self.generation, data_dir).await?;
+        Ok(true)
+    }
+}
+
 pub struct Backend {
     pub options: Options,
     connector: Arc<dyn WorkspaceConnector>,
@@ -657,29 +682,19 @@ impl HostConnector {
             let host_home = data_dir.join("host-home");
             // 若上次隔离停止未确认完成且同代 Host 仍在运行，在接管前先核实并清理残留代际。
             let marker_path = data_dir.join("acp-host-unresolved.json");
-            let marker = match std::fs::read(&marker_path) {
-                Ok(bytes) => Some(serde_json::from_slice::<UnresolvedShutdownMarker>(&bytes)?),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.into()),
-            };
+            let marker = UnresolvedShutdownMarker::read(data_dir)?;
             // 以最终连接的代际为准，瞬时连接失败不能清除旧任务的停止记录。
             let mut client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
             if let Some(marker) = marker {
-                if client.identity().generation == marker.generation {
-                    let api = LiveHostStopApi {
-                        client,
-                        host_home: host_home.clone(),
-                    };
-                    stop_owned_host_and_verify(
-                        &api,
-                        &marker.request_id,
-                        &marker.generation,
-                        data_dir,
-                    )
-                    .await?;
+                let api = LiveHostStopApi {
+                    client: client.clone(),
+                    host_home: host_home.clone(),
+                };
+                if marker
+                    .recover(&api, &client.identity().generation, data_dir)
+                    .await?
+                {
                     client = areal_host::Client::connect_or_start_at(host_home.clone()).await?;
-                } else {
-                    std::fs::remove_file(&marker_path)?;
                 }
             }
             let owned_generation = client.identity().generation.clone();
@@ -1165,6 +1180,7 @@ impl std::fmt::Display for InvalidMcpParams {
 fn mcp_bearer(headers: &Value) -> Result<Option<&str>> {
     const ERROR: &str = "HTTP MCP headers support only one Authorization: Bearer <token>";
     let (name, value) = match headers {
+        Value::Null => return Ok(None),
         Value::Array(list) if list.is_empty() => return Ok(None),
         Value::Object(map) if map.is_empty() => return Ok(None),
         Value::Array(list) if list.len() == 1 => {
@@ -1286,6 +1302,17 @@ fn is_reserved_mcp_env(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::acp::protocol;
+
+    #[test]
+    fn null_http_headers_match_omitted_headers() {
+        let mut server = json!({"name":"remote","type":"http","url":"https://example.org"});
+        let omitted = parse_acp_mcp_servers(Path::new("/"), std::slice::from_ref(&server)).unwrap();
+        server["headers"] = Value::Null;
+        assert_eq!(
+            parse_acp_mcp_servers(Path::new("/"), &[server]).unwrap(),
+            omitted
+        );
+    }
 
     #[test]
     fn rejects_unsupported_http_headers_without_echoing_values() {
@@ -1665,6 +1692,41 @@ models = [{ id = "beta" }]
                 }
             })
         }
+    }
+
+    #[tokio::test]
+    async fn task_active_recovery_stops_only_the_recorded_generation_and_preserves_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let path = data.join("acp-host-unresolved.json");
+        let marker = UnresolvedShutdownMarker {
+            request_id: "original-stop".into(),
+            generation: "old".into(),
+            state: "taskActive".into(),
+            message: String::new(),
+        };
+        let api = MockStopApi {
+            stop_result: Mutex::new(Some(Err(anyhow::anyhow!("lost reply")))),
+            op_result: Mutex::new(Some(json!({"state":"completed"}))),
+            offline_result: Mutex::new(None),
+            release_ok: std::sync::atomic::AtomicBool::new(true),
+            reconciled_ids: Mutex::new(Vec::new()),
+        };
+        write_json_atomic(&path, &marker).unwrap();
+        let recorded = UnresolvedShutdownMarker::read(data).unwrap().unwrap();
+        assert!(!recorded.recover(&api, "new", data).await.unwrap());
+        assert!(!path.exists());
+        assert!(api.stop_result.lock().await.is_some());
+
+        write_json_atomic(&path, &marker).unwrap();
+        let recorded = UnresolvedShutdownMarker::read(data).unwrap().unwrap();
+        assert!(recorded.recover(&api, "old", data).await.unwrap());
+        assert_eq!(*api.reconciled_ids.lock().await, ["original-stop"]);
+        assert!(!path.exists());
+
+        std::fs::write(&path, b"{").unwrap();
+        assert!(UnresolvedShutdownMarker::read(data).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
     }
 
     #[tokio::test]

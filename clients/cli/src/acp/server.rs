@@ -2023,10 +2023,10 @@ fn handle_set_config_option(
                     rpc_id,
                     protocol::ERR_AUTH_REQUIRED,
                     protocol::AUTH_GUIDANCE,
-                    Some(json!({
-                        "code": "authentication_required",
-                        "detail": format!("Model '{}' is unavailable because its provider credential is missing", found.id),
-                    })),
+                    Some(protocol::auth_required_detail(&format!(
+                        "Model '{}' is unavailable because its provider credential is missing",
+                        found.id
+                    ))),
                 ));
                 return;
             }
