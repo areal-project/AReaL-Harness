@@ -7,6 +7,7 @@ import { Box } from "lucide-react";
 import { MessageResponse } from "./components/ai-elements/message.js";
 import { formatSkillMentionDisplayLabel } from "./mentions/mentionMarkdown.js";
 import { DraftAttachment } from "./MessageAttachment.js";
+import { Button } from "./components/ui/button.js";
 import { MessageActions } from "./MessageActions.js";
 
 type UserMessageProjection = {
@@ -190,6 +191,11 @@ export function PendingMessageView({
         <p className="execution-status tabular-nums" role="status">
           {statusLabel}
         </p>
+        {message.cancel && (
+          <Button type="button" variant="ghost" size="sm" onClick={message.cancel}>
+            {t("common.navigation.cancel")}
+          </Button>
+        )}
       </div>
     </section>
   );

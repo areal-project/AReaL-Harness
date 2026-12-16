@@ -1,4 +1,3 @@
-import { Skeleton } from "@areal/ui";
 import { ComposerActionButton } from "@areal/ui/compositions";
 import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
@@ -28,6 +27,7 @@ export function composerLeadingActions({
 }) {
   const { key, config, queueEditor, t, draft } = session;
   const { reconciling, reconcileUnknown } = recovery;
+  const { cachedPermission } = session;
   return (
     <>
       {session.unknown && (
@@ -42,12 +42,15 @@ export function composerLeadingActions({
         </Button>
       )}
       {!session.readOnly && !session.executionPermission && (
-        <Skeleton shape="pill" className="w-20" />
+        <span aria-hidden="true" className="w-20" />
       )}
       {!session.readOnly && session.executionPermission && (
         <ComposerPermissionMenu
-          value={session.executionPermission}
+          value={cachedPermission ?? session.executionPermission}
           configuration={config}
+          capabilitiesPending={
+            !!cachedPermission || (!project.core?.features && !config?.permissions)
+          }
           permissionsSupported={project.core?.features?.permissionPresets === true}
           fullAccessAvailable={project.core?.features?.permissionFullAccess === true}
           disabled={session.controlsDisabled || session.selectorsLocked}

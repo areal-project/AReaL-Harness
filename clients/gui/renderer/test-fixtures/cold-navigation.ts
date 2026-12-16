@@ -1,0 +1,190 @@
+import { createHostReadServices } from "../src/host-services";
+import type { PlatformServices } from "../src/services";
+
+export function coldNavigation(base: PlatformServices): PlatformServices {
+  const identity = { connectionId: "socket", gatewayGeneration: "gateway" };
+  const ready = new Set(["home"]);
+  const events: string[] = [];
+  const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const projects = ["home", "cold", "tree", "early", "fail", "rapid"].map((projectId) => ({
+    projectId,
+    workspace: "/" + projectId,
+    projectless: false,
+    alias: { sourceId: "source", projectId },
+    ...(projectId === "tree"
+      ? {
+          logicalProjectId: "home",
+          worktree: {
+            state: "ready",
+            directory: "/tree",
+            checkoutRoot: "/tree",
+            branch: "feature",
+            base: "main",
+            sourceRoot: "/home",
+            requestId: "request",
+            automatic: true,
+          },
+        }
+      : {}),
+    attention: { state: "unknown" },
+    summaries: {
+      state: "fresh",
+      items: [{ id: projectId, name: "Session " + projectId, desktop: { archived: false } }],
+    },
+  }));
+  const navigation = {
+    sourceId: "source",
+    preferences: { sidebarSort: "manual" },
+    settings: {},
+    state: "available",
+    bindings: projects.map(({ projectId }) => ({
+      projectId,
+      alias: projectId,
+      projectless: false,
+    })),
+    projects: {},
+    threads: {},
+    projectOrder: projects.filter((p) => !p.logicalProjectId).map((p) => p.projectId),
+    sections: [],
+    sidebarThreadOrder: [],
+    sidebarRevision: 1,
+  };
+  localStorage.setItem("areal-gui:project", "home");
+  localStorage.setItem("areal-gui:thread:home", "home");
+  Object.assign(window, { coldEvents: events });
+  const host = createHostReadServices(undefined, {
+    origin: "areal-ui://app",
+    bootstrap: async () => {
+      throw Error("Unexpected bootstrap");
+    },
+    transport: async () => ({
+      identity: {
+        ...identity,
+        hostId: "host",
+        hostGeneration: "generation",
+        persistedHistory: true,
+        writeMethods: ["project.activate", "session.send"],
+      },
+      transport: {
+        close() {},
+        async request(method, _params, context) {
+          if (method === "shell.subscribe")
+            return {
+              ...identity,
+              subscriptionId: "shell",
+              sequence: 0,
+              snapshot: {
+                projects: projects.map((p) => ({
+                  ...p,
+                  ...(ready.has(p.projectId)
+                    ? { state: "ready", serviceGeneration: "live" }
+                    : { state: "stopped" }),
+                })),
+                navigation: [navigation],
+              },
+            };
+          if (method === "session.open" || method === "session.openPersisted") {
+            const id = String(context?.projectId);
+            const persisted = method === "session.openPersisted";
+            events.push(method + ":" + id);
+            if (
+              persisted &&
+              location.hash === "#hold-history" &&
+              (id === "tree" || id === "early")
+            ) {
+              await new Promise<void>((resolve) => {
+                window.addEventListener("release-history:" + id, () => resolve(), { once: true });
+              });
+            } else if (persisted) await delay(300);
+            return {
+              ...identity,
+              ...context,
+              subscriptionId: "sub-" + id,
+              sequence: 0,
+              view: "conversation",
+              threadId: id,
+              ...(persisted
+                ? {
+                    serviceGeneration: "saved",
+                    access: { kind: "persisted", readOnly: true, snapshotId: "saved" },
+                  }
+                : {}),
+              snapshot: {
+                thread: {
+                  id,
+                  name: "Session " + id,
+                  desktop: {
+                    configuration: {
+                      revision: 1,
+                      model: { providerId: "local", modelId: "saved-model" },
+                      options: { permissionPreset: "ask" },
+                      ...(!persisted ? { permissions: { reviewer: "human" } } : {}),
+                    },
+                  },
+                  turns: [
+                    {
+                      id: "turn-" + id,
+                      status: "completed",
+                      items: [
+                        {
+                          id: "prior-" + id,
+                          type: "userMessage",
+                          content: [{ type: "text", text: "Previous request " + id }],
+                        },
+                        {
+                          id: "answer-" + id,
+                          type: "agentMessage",
+                          phase: "final_answer",
+                          text: "History " + id,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            };
+          }
+          return { closed: true };
+        },
+        async write(method, _params, context, commandId) {
+          const id = String(context?.projectId);
+          events.push(method + ":" + id);
+          if (method === "project.activate") {
+            await delay(5000);
+            if (id === "fail")
+              return {
+                projectId: id,
+                state: "pending",
+                reason: "activationIncomplete",
+                activationId: "failed",
+              };
+            ready.add(id);
+            events.push("ready:" + id);
+            return { projectId: id, state: "ready", serviceGeneration: "live" };
+          }
+          if (method !== "session.send") throw Error(method);
+          return {
+            admissionState: "accepted",
+            commandId,
+            method,
+            target: { threadId: id },
+            nativeRequestId: commandId,
+          };
+        },
+      },
+    }),
+  });
+  return {
+    ...base,
+    reads: { ...host.reads!, canPrewarm: () => true },
+    writes: host.writes,
+    snapshot: host.snapshot,
+    onState: host.onState,
+    capabilities: {
+      native: true,
+      mutations: true,
+      conversationSubmit: true,
+      conversationCreate: true,
+    },
+  };
+}

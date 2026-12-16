@@ -4563,6 +4563,7 @@ it("separates connect vs submit activation messages and wakes the execution work
   vi.stubGlobal("window", page);
   let worktreePhase: ShellProject["state"] = "stopped";
   let pendingOnce = true;
+  let shellReads = 0;
   const activated: string[] = [];
   const sent: Array<{ method: string; projectId: string }> = [];
   const worktreeProject: ShellProject = {
@@ -4616,7 +4617,8 @@ it("separates connect vs submit activation messages and wakes the execution work
       transport: {
         ...base.transport,
         async request(method, reqParams, context) {
-          if (method === "shell.subscribe")
+          if (method === "shell.subscribe") {
+            shellReads++;
             return {
               ...identity,
               subscriptionId: "shell",
@@ -4632,6 +4634,7 @@ it("separates connect vs submit activation messages and wakes the execution work
                 navigation: [worktreeNav],
               },
             };
+          }
           if (method === "session.openPersisted")
             return {
               ...identity,
@@ -4702,12 +4705,19 @@ it("separates connect vs submit activation messages and wakes the execution work
     expect(activated).toEqual(["worktree-canonical"]);
 
     // 真实发送必须唤醒工作树对应的执行项目（worktree-canonical），而不是逻辑主项目（canonical）。
-    await services.writes!.route("send", {
-      projectId: "alias",
-      threadId: "wt-thread",
-      text: "hello worktree",
-      requestId: crypto.randomUUID(),
-    });
+    const before = shellReads;
+    const target = { projectId: "alias", threadId: "wt-thread" };
+    await Promise.all([
+      services.writes!.route("connect", target),
+      services.writes!.route("connect", target),
+      services.writes!.route("send", {
+        projectId: "alias",
+        threadId: "wt-thread",
+        text: "hello worktree",
+        requestId: crypto.randomUUID(),
+      }),
+    ]);
+    expect(shellReads - before).toBe(1);
     expect(activated).toEqual(["worktree-canonical", "worktree-canonical"]);
     expect(sent).toEqual([{ method: "session.send", projectId: "worktree-canonical" }]);
   } finally {

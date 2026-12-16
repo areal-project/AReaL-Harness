@@ -85,7 +85,8 @@ export function renderComposerDock({
       )}
       {session.deliveryNotice && (
         <FeedbackNotice
-          transient
+          layout={session.deliveryNotice.inline ? "inline" : undefined}
+          transient={!session.deliveryNotice.inline}
           tone="error"
           message={session.deliveryNotice.message}
           detail={session.deliveryNotice.detail}

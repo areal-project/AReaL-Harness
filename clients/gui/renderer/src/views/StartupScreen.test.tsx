@@ -57,8 +57,8 @@ it("shows clean loading without exposing internal stages or premature actions", 
   const html = renderStartup({ connection: { state: "connecting", stage: "host" } });
   expect(html).toContain('data-testid="startup-loading"');
   expect(html).toContain("AReaL Harness");
-  expect(html).toContain("startup.loading");
-  expect(html).toContain("startup-progress");
+  expect(html).not.toContain("startup.loading");
+  expect(html).not.toContain("startup-progress");
   expect(html).not.toContain("startup.elapsedHint");
   expect(html).not.toContain("startup.stage.");
   expect(html).not.toContain("startup.step.");
@@ -68,11 +68,11 @@ it("shows clean loading without exposing internal stages or premature actions", 
   expect(html).not.toContain("startup.quit");
 });
 
-it("keeps project and conversation preparation as loading", () => {
-  expect(renderStartup({ connection: { state: "ready" }, refreshing: false })).toContain(
+it("keeps the shell quiet during project and conversation preparation", () => {
+  expect(renderStartup({ connection: { state: "ready" }, refreshing: false })).not.toContain(
     "startup.loading",
   );
-  expect(renderStartup({ connection: { state: "ready" }, refreshing: true })).toContain(
+  expect(renderStartup({ connection: { state: "ready" }, refreshing: true })).not.toContain(
     "startup.loading",
   );
 });

@@ -915,3 +915,204 @@ export async function checkPauseFrames(page, name) {
     probe.excursions.peakAbsDrift,
   );
 }
+
+export async function checkColdSwitch(browser, url, evidence) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const reports = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("same key"))
+      errors.push(message.text());
+  });
+  try {
+    await page.goto(url + "?cold#hold-history");
+    const history = (id) =>
+      page
+        .getByTestId("chat-view")
+        .getByText("History " + id, { exact: true })
+        .first();
+    const input = page.getByTestId("chat-input");
+    await history("home").waitFor();
+    const select = async (id) => {
+      await page
+        .getByTestId("task-item-" + id)
+        .first()
+        .evaluate((row, id) => {
+          const probe = (window.coldProbe = { frames: [], running: true });
+          const sample = (ms) => {
+            const pane = document.querySelector('[data-testid="chat-view"]');
+            const editor = pane?.querySelector('[data-testid="chat-input"]');
+            if (!probe.frames.length) {
+              probe.editor = editor;
+              editor?.focus();
+            }
+            probe.frames.push({
+              ms,
+              thread: document.querySelector("[data-thread-id][data-view]")?.dataset.threadId,
+              titled: document
+                .querySelector(".workspace-header")
+                ?.textContent.includes("Session " + id),
+              editor:
+                editor === probe.editor &&
+                (editor?.isContentEditable ||
+                  !!pane?.querySelector('[data-testid="pending-message"]')),
+              noise:
+                /正在启动|正在加载对话|Starting…|Loading conversation/.test(pane?.innerText) ||
+                !!pane?.querySelector(
+                  '.conversation-loading-editor,[data-slot="skeleton"],.animate-spin',
+                ),
+              leak: [
+                ...(pane?.innerText ?? "").matchAll(/(?:History|Previous request) (\w+)/g),
+              ].some((match) => match[1] !== id),
+            });
+            if (probe.running) requestAnimationFrame(sample);
+          };
+          row.click();
+          requestAnimationFrame(sample);
+        }, id);
+      await page.waitForFunction(() => window.coldProbe.frames.length > 0);
+      const first = await page.evaluate(() => window.coldProbe.frames[0]);
+      assert.ok(
+        first.editor && first.thread === id && first.titled && !first.leak && !first.noise,
+        JSON.stringify(first),
+      );
+    };
+    const finish = async (id) => {
+      const frames = await page.evaluate(() => {
+        window.coldProbe.running = false;
+        return window.coldProbe.frames;
+      });
+      const bad = frames.filter(
+        (f) => f.noise || f.leak || !f.editor || !f.titled || f.thread !== id,
+      );
+      reports.push({
+        id,
+        frames: frames.length,
+        ms: frames.at(-1).ms - frames[0].ms,
+        bad: bad.length,
+      });
+      assert.deepEqual(bad.slice(0, 2), []);
+    };
+    const event = (name) => page.waitForFunction((name) => window.coldEvents.includes(name), name);
+    // 以实际读请求为屏障，避免截图或输入较慢时错过取消后的慢读提示。
+    const releaseHistory = async (id) => {
+      await event("session.openPersisted:" + id);
+      await page.evaluate((id) => window.dispatchEvent(new Event("release-history:" + id)), id);
+      await history(id).waitFor();
+    };
+    // 读到 B 后立刻回 A。B 的迟到唤醒贯穿下一次冷切，不能接管前台。
+    await select("rapid");
+    await event("project.activate:rapid");
+    await finish("rapid");
+    await select("home");
+    await history("home").waitFor();
+    await finish("home");
+    const client = await page.context().newCDPSession(page);
+    for (const id of ["cold", "tree", "early", "fail"]) {
+      await select(id);
+      await client.send("Input.imeSetComposition", {
+        text: "中文",
+        selectionStart: 2,
+        selectionEnd: 2,
+      });
+      await input.evaluate((el) =>
+        el.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            isComposing: true,
+            bubbles: true,
+          }),
+        ),
+      );
+      if (id !== "tree" && id !== "early") {
+        await history(id).waitFor();
+        await event("project.activate:" + id);
+        const permission = page.getByRole("button", { name: /请求审批/ });
+        assert.equal(await permission.count(), 1, "persisted permission label");
+        assert.ok(await permission.isDisabled());
+        assert.match(await page.getByTestId("chat-view").innerText(), /saved-model/);
+      }
+      assert.ok(
+        await input.evaluate(
+          (el) => el === document.activeElement && el.textContent.includes("中文"),
+        ),
+      );
+      await client.send("Input.insertText", { text: "中文" });
+      await page.waitForFunction(
+        () => !document.querySelector('[data-testid="chat-send-button"]')?.disabled,
+      );
+      await page.screenshot({ path: evidence + "/cold-" + id + ".png" });
+      if (id === "tree" || id === "early") {
+        assert.equal(await history(id).count(), 0);
+        await page.getByTestId("chat-send-button").click();
+      } else {
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+      }
+      await page.getByTestId("pending-message").waitFor();
+      assert.equal(await page.getByTestId("pending-message").count(), 1);
+      assert.match(await page.getByTestId("pending-message").innerText(), /中文/);
+      if (id === "tree") {
+        await page
+          .getByTestId("pending-message")
+          .getByRole("button", { name: "取消", exact: true })
+          .click();
+        await page.getByTestId("pending-message").waitFor({ state: "hidden" });
+        assert.match(await input.innerText(), /中文/);
+        await page.getByText("历史读取较慢，可先输入").waitFor();
+        await releaseHistory(id);
+      }
+      if (id === "early") {
+        await releaseHistory(id);
+        assert.match(await page.getByTestId("pending-message").innerText(), /中文/);
+        await event("session.send:early");
+      }
+      if (id === "fail") {
+        await page
+          .getByTestId("chat-view")
+          .getByText(/消息尚未提交，草稿已保留/)
+          .first()
+          .waitFor();
+        assert.match(await input.innerText(), /中文/);
+        await history(id).waitFor();
+      } else await event("session.open:" + id);
+      if (id === "cold") {
+        await event("session.send:cold");
+        await event("ready:rapid");
+      }
+      await finish(id);
+      await select("home");
+      await history("home").waitFor();
+      await finish("home");
+    }
+    const events = await page.evaluate(() => window.coldEvents);
+    assert.deepEqual(
+      events.filter((e) => e.startsWith("session.send:")),
+      ["session.send:cold", "session.send:early"],
+    );
+    assert.deepEqual(
+      events.filter((e) => e.startsWith("project.activate:")),
+      [
+        "project.activate:rapid",
+        "project.activate:cold",
+        "project.activate:tree",
+        "project.activate:early",
+        "project.activate:fail",
+      ],
+    );
+    assert.deepEqual(errors, []);
+    return { reports, events };
+  } catch (error) {
+    await page.screenshot({ path: evidence + "/cold-error.png" });
+    console.error(
+      errors,
+      await page.evaluate(() => [document.body.innerText.slice(0, 480), window.coldEvents]),
+    );
+    throw error;
+  } finally {
+    await page.close();
+  }
+}

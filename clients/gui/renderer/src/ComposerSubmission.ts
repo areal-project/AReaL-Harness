@@ -68,6 +68,7 @@ export async function submitMessage(
       : { kind: "send", threadId, enqueue: options.enqueue === true });
   const input = composerInput(text, files);
   const imageSnapshot = snapshotImageAnnotations(input.files);
+  const skills = options.appMessage ? [] : readComposerSkills(key);
   const plugins = options.appMessage
     ? []
     : await revalidateComposerPlugins(
@@ -88,7 +89,7 @@ export async function submitMessage(
         options.skillAction ?? action,
         projectId,
         threadId,
-        mergeComposerPluginSkills(readComposerSkills(key), plugins),
+        mergeComposerPluginSkills(skills, plugins),
       );
   const attachments = await uploadComposerFiles(
     action,

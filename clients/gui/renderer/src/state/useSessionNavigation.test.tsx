@@ -1101,7 +1101,7 @@ it("recovers through persisted fallback when live local open hits CORE_CONNECTIO
   f.navigation.dispose();
 });
 
-it("holds previous thread for up to 60ms on cold local switch and commits atomically when ready", async () => {
+it("commits cold selection immediately and ignores late completion after switching back", async () => {
   vi.useFakeTimers();
   try {
     seed.snapshot = {
@@ -1130,65 +1130,22 @@ it("holds previous thread for up to 60ms on cold local switch and commits atomic
         if (key === `areal-gui:thread:${owner.projectId}`) committedThreads.push(value);
       },
     });
-    const stateListeners = new Set<(next: Snapshot) => void>();
-    (f.services as unknown as { onState: (cb: (next: Snapshot) => void) => () => void }).onState = (
-      cb,
-    ) => {
-      stateListeners.add(cb);
-      return () => stateListeners.delete(cb);
-    };
-    (
-      f.services.reads as unknown as {
-        hasCachedSession: (target: { projectId: string; threadId: string }) => boolean;
-      }
-    ).hasCachedSession = () => false;
-
-    // 场景 1：冷切到 thread-b 在 40ms 到达（< 60ms）-> 期间不提前提交 B，到达后一步原子提交并传 holdPrevious: true
-    let resolveFastB!: () => void;
+    Object.assign(f.services.reads!, { hasCachedSession: () => false });
+    let finish!: () => void;
     f.selectSession.mockImplementationOnce(
-      async (target: { projectId: string; threadId: string; holdPrevious?: boolean } | null) => {
-        expect(target?.holdPrevious).toBe(true);
-        await new Promise<void>((resolve) => {
-          resolveFastB = resolve;
-        });
-      },
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
     );
-    const fastSwitch = f.navigation.selectConversation(owner.projectId, "thread-b");
-    await vi.advanceTimersByTimeAsync(39);
-    expect(committedThreads).toEqual([]);
-    for (const listener of stateListeners) {
-      listener({
-        connection: { state: "ready" },
-        projects: [
-          {
-            id: owner.projectId,
-            root: "/fixture",
-            state: { connected: true, threads: { "thread-b": { id: "thread-b", turns: [] } } },
-          },
-        ],
-      });
-    }
-    resolveFastB();
-    await fastSwitch;
-    expect(committedThreads).toEqual(["thread-b"]);
-
-    // 场景 2：冷切到 thread-c 超过 60ms -> 60ms 到点提交 thread-c 显示加载态，不无限挂起
-    let resolveSlowC!: () => void;
-    f.selectSession.mockImplementationOnce(
-      async (target: { projectId: string; threadId: string; holdPrevious?: boolean } | null) => {
-        expect(target?.holdPrevious).toBe(true);
-        await new Promise<void>((resolve) => {
-          resolveSlowC = resolve;
-        });
-      },
-    );
-    const slowSwitch = f.navigation.selectConversation(owner.projectId, "thread-c");
-    await vi.advanceTimersByTimeAsync(59);
+    const switching = f.navigation.selectConversation(owner.projectId, "thread-b");
     expect(committedThreads).toEqual(["thread-b"]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(committedThreads).toEqual(["thread-b", "thread-c"]);
-    resolveSlowC();
-    await slowSwitch;
+    await f.navigation.selectConversation(owner.projectId, "thread-a");
+    await vi.advanceTimersByTimeAsync(5000);
+    finish();
+    await switching;
+    expect(committedThreads).toEqual(["thread-b", "thread-a"]);
     f.navigation.dispose();
   } finally {
     vi.useRealTimers();

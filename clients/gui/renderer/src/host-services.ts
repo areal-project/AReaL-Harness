@@ -637,6 +637,7 @@ export function createHostReadServices(
     const { watchedTarget } = resolveWatched(target, session, ids, threadTargets);
     return readInheritedHistoryPage(await client.history(options, watchedTarget));
   }
+  let opening: { projectId: string; threadId: string; promise: Promise<void> } | undefined;
   const reads: PlatformReadServices = {
     status: client.serviceStatus,
     canPrewarm: () => {
@@ -655,11 +656,15 @@ export function createHostReadServices(
       return client.hasCachedSession({ projectId: canonical, threadId: target.threadId });
     },
     subscribe: client.subscribe,
+    connectRefreshesProjects: true,
     refreshProjects: () => client.refreshShell().then(() => undefined),
     watch: (target) => watch(target, ids, threadTargets),
     async selectSession(target) {
       frame.flush();
-      if (!target) return client.selectSession(null);
+      if (!target) {
+        opening = undefined;
+        return client.selectSession(null);
+      }
       const canonical =
         threadTargets.get(`${target.projectId}:${target.threadId}`) ??
         [...ids].find(([, alias]) => alias === target.projectId)?.[0] ??
@@ -675,11 +680,17 @@ export function createHostReadServices(
         ) === true;
       // Cloud 会话与自动读取由 Host session.open(mode: "auto") 原子完成连接恢复与观察，
       // 不再由客户端手工先调 30s 的 project.activate 再刷新 Shell。
-      await client.selectSession({
+      const promise = client.selectSession({
         ...target,
         projectId: canonical,
         ...(isCloud ? { mode: "auto", persisted: false } : {}),
       });
+      opening = { projectId: canonical, threadId: target.threadId, promise };
+      try {
+        await promise;
+      } finally {
+        if (opening?.promise === promise) opening = undefined;
+      }
     },
     history,
     async media(source, signal, target) {
@@ -1161,6 +1172,35 @@ export function createHostReadServices(
     const hostProjectId = project ? executionProjectId(project, threadId) : undefined;
     return project && hostProjectId ? { project, hostProjectId, threadId } : undefined;
   }
+  // 只合并同一连接、执行项目与代次的交互唤醒。显式恢复调度仍单独派发。
+  const activations = new Map<string, Promise<unknown>>();
+  function wakeProject(projectId: string) {
+    const owner = client.snapshot();
+    if (owner.connection !== "ready") throw backendUnavailable("原项目尚未就绪");
+    const { hostId, hostGeneration, connectionId } = owner.identity;
+    const shell = client.readsSnapshot().shell;
+    const current = "value" in shell ? shell.value : shell.previous;
+    const generation = current?.snapshot.projects.find(
+      (p) => p.projectId === projectId,
+    )?.serviceGeneration;
+    const key = JSON.stringify([hostId, hostGeneration, connectionId, projectId, generation]);
+    const existing = activations.get(key);
+    if (existing) return existing;
+    const flight = client
+      .query("project.activate", projectId, {})
+      .then(async (result) => {
+        if (object(result) && result.projectId === projectId && result.state === "ready") {
+          const current = client.snapshot();
+          if (current.connection !== "ready" || current.identity.connectionId !== connectionId)
+            throw backendUnavailable("原项目尚未就绪");
+          await client.refreshShell();
+        }
+        return result;
+      })
+      .finally(() => activations.delete(key));
+    activations.set(key, flight);
+    return flight;
+  }
   async function activateProject(
     projectId: string,
     intent: "connect" | "submit",
@@ -1174,7 +1214,7 @@ export function createHostReadServices(
           command: "connect",
           request: { ...resume, resumeScheduling: true },
         })
-      : await client.query("project.activate", projectId, {});
+      : await wakeProject(projectId);
     if (!object(activation) || activation.projectId !== projectId)
       throw new Error("Invalid project activation response");
     if (activation.state !== "ready") {
@@ -1205,7 +1245,62 @@ export function createHostReadServices(
     }
     return activation;
   }
+  // 只比较用户选定的值。切代后 revision 可以不同，命令仍使用已重读的实时 revision。
+  function sendChoices(value: unknown) {
+    if (!object(value)) return;
+    const model = object(value.model) ? value.model : undefined;
+    const options = object(value.options) ? value.options : undefined;
+    const parameters = object(value.parameters) ? value.parameters : undefined;
+    return JSON.stringify([
+      model?.providerId,
+      model?.modelId,
+      options?.permissionPreset,
+      parameters?.reasoningEffort,
+      parameters?.serviceTier,
+    ]);
+  }
+  const stagedSends = new Map<
+    string,
+    { check: (params: Record<string, unknown>) => void; dispatch: (config: unknown) => void }
+  >();
   const writes: NonNullable<PlatformServices["writes"]> = {
+    stageSend(projectId, threadId, requestId, dispatch) {
+      const owner = client.snapshot();
+      const target = hostTarget({ projectId, threadId });
+      const expected = sendChoices(target?.project.configurations[threadId]);
+      const check = (params: Record<string, unknown>) => {
+        const current = client.snapshot();
+        const selected = client.readsSnapshot().sessionTarget;
+        if (
+          !target ||
+          params.projectId !== projectId ||
+          params.threadId !== threadId ||
+          owner.connection !== "ready" ||
+          current.connection !== "ready" ||
+          owner.identity.hostId !== current.identity.hostId ||
+          owner.identity.hostGeneration !== current.identity.hostGeneration ||
+          owner.identity.connectionId !== current.identity.connectionId ||
+          hostTarget({ projectId, threadId })?.hostProjectId !== target.hostProjectId ||
+          selected?.projectId !== target.hostProjectId ||
+          selected.threadId !== threadId ||
+          !client.writable("session.send")
+        )
+          throw Object.assign(new Error("Original conversation changed"), {
+            code: "STALE_CONNECTION",
+          });
+      };
+      stagedSends.set(requestId, {
+        check,
+        dispatch(config) {
+          if (expected && expected !== sendChoices(config))
+            throw Object.assign(new Error("Conversation configuration changed"), {
+              code: "RESYNC_REQUIRED",
+            });
+          dispatch();
+        },
+      });
+      return () => stagedSends.delete(requestId);
+    },
     async route(name, params) {
       frame.flush();
       if (name === "open") {
@@ -1241,7 +1336,25 @@ export function createHostReadServices(
           throw new Error("Project list unavailable");
         return { routed: true, snapshot };
       }
+      const staged =
+        name === "send" && typeof params.requestId === "string"
+          ? stagedSends.get(params.requestId)
+          : undefined;
       const original = client.snapshot();
+      if (staged) {
+        staged.check(params);
+        const target = hostTarget(params);
+        if (!target) throw backendUnavailable("原项目尚未就绪");
+        if (
+          !target.project.state.threads[target.threadId] &&
+          opening?.projectId === target.hostProjectId &&
+          opening.threadId === target.threadId
+        ) {
+          await opening.promise;
+          staged.check(params);
+          frame.flush();
+        }
+      }
       if (original.connection !== "ready") return undefined;
       if (
         name === "projectless" &&
@@ -1267,7 +1380,6 @@ export function createHostReadServices(
             current.identity.connectionId === original.identity.connectionId
           ) {
             await activateProject(owner.hostProjectId, "connect");
-            await client.refreshShell();
           }
         } catch {}
         return { routed: true, value: prepared.value };
@@ -1353,7 +1465,7 @@ export function createHostReadServices(
           }
           throw cause;
         }
-        await client.refreshShell();
+        if (params.resumeScheduling === true) await client.refreshShell();
         const current = client.snapshot();
         const shell = client.readsSnapshot().shell;
         if (
@@ -1375,7 +1487,6 @@ export function createHostReadServices(
           const original = client.snapshot();
           if (original.connection !== "ready") throw new Error("Host unavailable");
           const activation = await activateProject(project.hostProjectId, "connect");
-          await client.refreshShell();
           const current = client.snapshot();
           const shell = client.readsSnapshot().shell;
           if (
@@ -1529,8 +1640,6 @@ export function createHostReadServices(
         const activationProjectId = executionProjectId(project, persistedThreadId);
         const activation = await activateProject(activationProjectId, "submit");
         requireOriginal();
-        await client.refreshShell();
-        requireOriginal();
         const refreshedShell = client.readsSnapshot().shell;
         if (
           refreshedShell.state !== "fresh" ||
@@ -1545,6 +1654,7 @@ export function createHostReadServices(
         requireOriginal();
       }
       const target = hostTarget(params);
+      if (staged && !target) throw backendUnavailable("原项目尚未就绪");
       if (!target) return undefined;
       try {
         if (name === "media" && params.operation === "read" && typeof params.uri === "string") {
@@ -1606,6 +1716,10 @@ export function createHostReadServices(
             typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
           const owner = client.snapshot();
           if (owner.connection !== "ready") throw new Error("Host unavailable");
+          if (staged) {
+            staged.check(params);
+            if (thread?.desktop?.archived) throw backendUnavailable("原会话已归档");
+          }
           const timeZone = taskDraftTimeZone(config);
           if (name === "send" && timeZone) {
             if (params.command !== undefined) throw new Error("定时任务配置草稿不支持插件命令");
@@ -1616,6 +1730,7 @@ export function createHostReadServices(
               target: { kind: "thread", threadId: target.threadId },
             } as const;
             let result;
+            staged?.dispatch(config);
             try {
               result = await client.workbench("desktop.command", {
                 command: "manage",
@@ -1652,6 +1767,7 @@ export function createHostReadServices(
               };
             return { routed: true, value: result };
           }
+          staged?.dispatch(config);
           const command = await client.command(
             name === "send" ? "session.send" : "session.control",
             target.hostProjectId,

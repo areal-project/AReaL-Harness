@@ -47,7 +47,7 @@ export function conversationLoadState(
           retry: true,
           settings: false,
         }
-      : { kind: "starting", message: input.isCloud ? "cloud.connecting" : "startup.loading" };
+      : { kind: "starting", message: input.isCloud ? "cloud.connecting" : "startup.historySlow" };
   if (
     input.attemptSettled &&
     ["fresh", "unavailable"].includes(startup.conversationReadState ?? "")
@@ -59,5 +59,5 @@ export function conversationLoadState(
       retry: true,
       settings: input.settings,
     };
-  return { kind: "reading", message: input.isCloud ? "cloud.connecting" : "startup.loading" };
+  return { kind: "reading", message: input.isCloud ? "cloud.connecting" : "startup.historySlow" };
 }

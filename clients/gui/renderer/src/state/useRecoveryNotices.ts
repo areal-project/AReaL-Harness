@@ -221,7 +221,12 @@ export function useRecoveryNotices(
         return result;
       } catch (cause) {
         const failure = cause as RecoveryFailure;
-        const composerRefusal = name === "send" && failure.outcome?.kind === "rejected";
+        const composerRefusal =
+          name === "send" &&
+          (failure.outcome?.kind === "rejected" ||
+            failure.activationIntent === "submit" ||
+            (cause instanceof DOMException &&
+              (cause.name === "AbortError" || cause.name === "TimeoutError")));
         if (
           !composerRefusal &&
           // 核对请求本身失败不提示：它由下面的自动核对按次数重试。

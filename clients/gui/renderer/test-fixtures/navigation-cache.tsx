@@ -241,6 +241,10 @@ Object.assign(window, {
   },
 });
 
+const cold =
+  location.search === "?cold"
+    ? (await import("./cold-navigation")).coldNavigation(services)
+    : undefined;
 createRoot(document.getElementById("root")!).render(
   <ApplicationIntlProvider>
     <TooltipProvider>
@@ -248,7 +252,7 @@ createRoot(document.getElementById("root")!).render(
         services={
           new URLSearchParams(location.search).has("composer")
             ? composerTransitions(services)
-            : services
+            : (cold ?? services)
         }
       />
     </TooltipProvider>
