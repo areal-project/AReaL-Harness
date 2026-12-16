@@ -30,7 +30,7 @@ export function useSideConversations(
   const { t } = useI18n();
   const { panel, workspaceView } = workspacePanels.view;
   const panelOwner = `${project?.id ?? ""}:${threadId}`;
-  const sideChats = useSideChatTabs(resourceAction, snapshot.projects);
+  const sideChats = useSideChatTabs(resourceAction, snapshot.projects, snapshot.sideConnectionId);
   const coreGeneration = serviceGeneration(project?.core);
   const sideSource = useRef({ owner: panelOwner, instanceId: coreGeneration });
   sideSource.current = { owner: panelOwner, instanceId: coreGeneration };

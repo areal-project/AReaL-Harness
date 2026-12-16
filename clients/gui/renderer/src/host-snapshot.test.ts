@@ -406,5 +406,7 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     // 聚合 freshness 为 cached，但折叠前捕获的 hasUnknownMemberSummaries 必须为 true！
     expect(folded1?.summariesFreshness).toBe("cached");
     expect(folded1?.hasUnknownMemberSummaries).toBe(true);
+    // 网页端与桌面端一致暴露当前 ready 连接 ID，断连后可本地释放旧 Side Chat 标签。
+    expect(first.snapshot.sideConnectionId).toBe("conn-1");
   });
 });

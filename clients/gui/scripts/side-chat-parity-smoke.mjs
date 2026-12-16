@@ -1,3 +1,4 @@
+import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { until as observeUntil } from "./support/desktop-fixture.mjs";
@@ -1035,14 +1036,43 @@ async function multipleTabs() {
   await createProjectConversation(page, "demo");
   await selectConversation(page, parent);
   assert.equal(await sideTabs().count(), 0, "restart restores no ephemeral child tabs");
-  await openSide();
+  // 只断开实际创建这个子会话的连接，保留 Renderer、窗口和 Host。
+  await page.evaluate(installHostTransportBarrier);
+  const disconnect = await page.evaluateHandle(() => {
+    const creation = {};
+    const barrier = globalThis.createHostTransportBarrier((frame) =>
+      frame.method === "desktop.command" &&
+      frame.params.command === "side" &&
+      frame.params.request.operation === "create"
+        ? creation
+        : null,
+    );
+    return () => {
+      barrier.restore();
+      creation.disconnect();
+    };
+  });
+  const { id: disconnected } = await openSide();
   assert.equal(await sideInput().textContent(), "", "restart restores no child draft");
   assert.notEqual(
     await sidePane().getAttribute("data-thread-id"),
     beforeRestart,
     "new entry does not restore old parent-child binding",
   );
+  await disconnect.evaluate((drop) => drop());
+  await disconnect.dispose();
+  await until(
+    async () => (await readCoreThread(disconnected)).desktop.archived === true,
+    "Host archives the disconnected owner's Side",
+  );
+  const staleTab = page.locator(`[data-side-pane-tab-id="side:${disconnected}"]`);
+  await staleTab.locator('button[aria-hidden="true"]').click();
+  await staleTab.waitFor({ state: "detached" });
+  const fresh = await openSide();
+  assert.notEqual(fresh.id, disconnected);
+  await closeTab(fresh.id);
   checks.push(
+    "P3 disconnected Side archived, dismissed via close button and recreated",
     "P3 distinct ephemeral tabs, independent drafts/references, close, parent switching, owning-window close/reopen and cold restart",
   );
 }

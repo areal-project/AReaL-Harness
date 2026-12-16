@@ -2628,6 +2628,7 @@ async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
         "browserServiceV1",
         "browserFramesV1",
         "browserPageV1",
+        "browserProfileV1",
         "browserInteractiveV1"
     ]);
     write(&mut socket, request).await;
@@ -2888,6 +2889,24 @@ enum BrowserHistory {
     Human,
     FrameCrash,
     TakeDisconnect,
+    DevtoolsClear,
+    ClearDisconnect,
+    CloseDisconnect,
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn devtools_clear_cache_preserves_connection_and_reopens_after_provider_loss() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for history in [
+                BrowserHistory::DevtoolsClear,
+                BrowserHistory::ClearDisconnect,
+                BrowserHistory::CloseDisconnect,
+            ] {
+                failed_browser_close(history, 0, false).await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2938,9 +2957,26 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
                 "browser.control.take" if history == BrowserHistory::TakeDisconnect => continue,
                 "browser.control.take" => json!({"confirmed":true,"drained":true}),
                 "frame" => json!({"crashed":true}),
+                "browser.profile.command" if req["params"]["op"] == "devtools" => {
+                    let mut next = req["fence"].clone();
+                    for key in ["pageGeneration","documentGeneration","controlEpoch"] {
+                        next[key] = json!(next[key].as_u64().unwrap()+1);
+                    }
+                    json!({"confirmed":true,"devtools":true,"next":next})
+                }
+                "browser.profile.command" => {
+                    assert_eq!(req["params"]["op"],"clearCache");
+                    if history == BrowserHistory::ClearDisconnect { continue; }
+                    json!({"op":"clearCache","confirmed":true,"busy":false,"profileGeneration":2})
+                }
                 "browser.close" => {
+                    if history == BrowserHistory::DevtoolsClear {
+                        // 让订阅轮询在独占清理期间运行。
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
                     observed.borrow_mut().push(req["fence"]["page"].clone());
                     let n = observed.borrow().len();
+                    if history == BrowserHistory::CloseDisconnect && n == 1 { continue; }
                     if n <= unknown && n % 2 == 0 { continue; }
                     json!({"confirmed":true,"cleanupConfirmed":n > unknown})
                 }
@@ -3006,6 +3042,75 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
         assert_eq!(action().await.unwrap_err().to_string(), "CONTROL_BUSY");
     }
     let fence = &page.snapshot()["fence"];
+    if matches!(
+        history,
+        BrowserHistory::DevtoolsClear
+            | BrowserHistory::ClearDisconnect
+            | BrowserHistory::CloseDisconnect
+    ) {
+        write(
+            &mut socket,
+            request(
+                "browser.profile.command",
+                json!({"op":"devtools","fence":fence}),
+            ),
+        )
+        .await;
+        let inspected = read(&mut socket).await;
+        assert_eq!(
+            inspected["result"]["admissionState"], "accepted",
+            "{inspected}"
+        );
+        let mut show = request(
+            "browser.session.subscribe",
+            json!({"page":fence["page"],"frames":false}),
+        );
+        show.as_object_mut().unwrap().remove("commandId");
+        write(&mut socket, show).await;
+        let sub = read(&mut socket).await;
+        assert!(sub["result"]["subscriptionId"].is_string(), "{sub}");
+        let profile = service.profile("project");
+        write(&mut socket,request("browser.profile.command", json!({"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}))).await;
+        let response = |mut socket: ClientSocket| async move {
+            loop {
+                let msg = read(&mut socket).await;
+                if msg.get("id").is_some() {
+                    return (socket, msg);
+                }
+            }
+        };
+        let (mut socket, cleared) = response(socket).await;
+        assert_eq!(
+            cleared["result"]["admissionState"],
+            if history == BrowserHistory::ClearDisconnect {
+                "unknown"
+            } else {
+                "accepted"
+            },
+            "{cleared}"
+        );
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                initial["page"].clone();
+                if history == BrowserHistory::CloseDisconnect {
+                    2
+                } else {
+                    1
+                }
+            ]
+        );
+        assert_eq!(page.snapshot()["cleanupConfirmed"], true);
+        assert!(profile.exclusive.try_lock().is_ok());
+        write(&mut socket, open()).await;
+        let (_, reopened) = response(socket).await;
+        assert_eq!(reopened["result"]["state"]["owner"], "agent", "{reopened}");
+        assert_ne!(
+            reopened["result"]["state"]["fence"]["page"]["sessionId"],
+            initial["page"]["sessionId"]
+        );
+        return;
+    }
     if history == BrowserHistory::FrameCrash {
         let mut show = request(
             "browser.session.subscribe",
@@ -3113,4 +3218,180 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
         assert_eq!(action().await.unwrap()["success"], true);
     }
     assert_eq!(*calls.borrow(), vec![fence["page"].clone(); unknown + 1]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn clear_cache_keeps_concurrent_frame_subscribers_alive_under_profile_lock() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use super::super::browser_service::{Streams, Subscriptions};
+
+            let mut fixture = Fixture::start().await;
+            let workspace = browser_project(&mut fixture).await;
+            let host = &fixture.host;
+            let dir = host.home.join("host");
+            let generation = uuid::Uuid::new_v4();
+            let listener = UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+            storage::write(
+                &dir.join("browser-deployment.json"),
+                &json!({"generation":generation,"projects":{"project":workspace}}),
+            )
+            .unwrap();
+            storage::write(
+                &dir.join("browser-permissions.json"),
+                &json!({"providerGeneration":generation,"projects":{"project":{"local-desktop":{"view":true,"browse":true,"capture":true,"manage":true}}}}),
+            )
+            .unwrap();
+            host.browsers().init(host);
+
+            let jpeg = STANDARD.encode([255, 216, 255, 192, 0, 7, 8, 2, 88, 3, 32, 255, 217]);
+            fixture.tasks.spawn_local(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut reader = tokio::io::BufReader::new(stream);
+                    let Some(req) = crate::wire::read(&mut reader).await.unwrap() else {
+                        continue;
+                    };
+                    let result = match req["method"].as_str().unwrap() {
+                        "browser.session.open" => json!({"confirmed":true}),
+                        "frame" => json!({"bytes":jpeg,"width":800,"height":600}),
+                        "browser.close" => {
+                            // 保持独占锁跨越多次帧轮询，验证并发帧订阅不会被 CONTROL_BUSY 断开。
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                            json!({"confirmed":true,"cleanupConfirmed":true})
+                        }
+                        "browser.profile.command" => {
+                            assert_eq!(req["params"]["op"], "clearCache");
+                            json!({"op":"clearCache","confirmed":true,"busy":false,"profileGeneration":2})
+                        }
+                        method => panic!("unexpected browser method {method}"),
+                    };
+                    crate::wire::write(
+                        reader.get_mut(),
+                        &json!({"id":req["id"],"generation":generation,"fence":req["fence"],"result":result}),
+                    )
+                    .await
+                    .unwrap();
+                }
+            });
+
+            let client = fixture.client().await;
+            let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let viewer_ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let mut controller = browser_socket(&ticket).await;
+            let mut viewer = browser_socket(&viewer_ticket).await;
+            let request = |method: &str, params: Value| {
+                json!({"version":1,"id":method,"method":method,"commandId":uuid::Uuid::new_v4(),
+                "context":{"projectId":"project","gatewayGeneration":ticket.generation,"serviceGeneration":"service","grantRevision":0},"params":params})
+            };
+            let open = || {
+                request(
+                    "browser.session.open",
+                    json!({"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},"viewport":{"width":800,"height":600,"scale":1}}),
+                )
+            };
+            write(&mut controller, open()).await;
+            let opened = read(&mut controller).await;
+            let fence = opened["result"]["state"]["fence"].clone();
+            let service = host.browsers();
+            let page = service
+                .lookup(&fence["page"], "local-desktop", "project")
+                .unwrap();
+            let profile = service.profile("project");
+
+            // 1. 复现 spawn_local 让出窗口：profile.exclusive 已上锁但 page.begin("browser.close") 尚未执行，
+            //    Frame::current 必须返回 Ok(false) 丢弃帧，不能返回 Err("CONTROL_BUSY") 杀死连接。
+            let mut subs = Subscriptions::default();
+            let mut streams = Streams::default();
+            subs.open(page.clone(), &json!({"frames":true,"maxFps":10}), true)
+                .unwrap();
+            streams.poll(host, &subs);
+            let frame = tokio::time::timeout(Duration::from_secs(2), streams.next())
+                .await
+                .unwrap()
+                .unwrap();
+            {
+                let _lock = profile.exclusive.try_lock().unwrap();
+                assert!(page.validate(&fence).is_ok());
+                assert!(!frame.current(host, &subs).unwrap());
+            }
+            assert!(frame.current(host, &subs).unwrap());
+
+            // 2. 并发双连接场景：viewer 订阅 frames=true，controller 执行 clearCache，viewer 保持存活并收到 closed 事件。
+            let mut show = request(
+                "browser.session.subscribe",
+                json!({"page":fence["page"],"frames":true,"maxFps":10}),
+            );
+            show.as_object_mut().unwrap().remove("commandId");
+            write(&mut viewer, show).await;
+            let sub = read(&mut viewer).await;
+            assert!(sub["result"]["stream"]["streamId"].is_string(), "{sub}");
+
+            // 确认 viewer 已经正常收帧。
+            let first_frame = tokio::time::timeout(Duration::from_secs(2), viewer.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(first_frame.is_binary(), "{first_frame:?}");
+
+            write(
+                &mut controller,
+                request(
+                    "browser.profile.command",
+                    json!({"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}),
+                ),
+            )
+            .await;
+
+            let cleared = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let msg = read(&mut controller).await;
+                    if msg.get("id").is_some() {
+                        return msg;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(cleared["result"]["admissionState"], "accepted", "{cleared}");
+
+            // viewer 在 clearCache 期间不得被断开，并能继续收到 browser.updated(closed) 及发送新请求。
+            let closed_event = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let raw = viewer.next().await.unwrap().unwrap();
+                    if raw.is_binary() {
+                        continue;
+                    }
+                    let msg: Value = serde_json::from_str(raw.to_text().unwrap()).unwrap();
+                    if msg["method"] == "browser.updated"
+                        && msg["params"]["state"]["owner"] == "closed"
+                    {
+                        return msg;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(closed_event["params"]["state"]["cleanupConfirmed"], true);
+
+            write(&mut viewer, open()).await;
+            let reopened = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let raw = viewer.next().await.unwrap().unwrap();
+                    if raw.is_binary() {
+                        continue;
+                    }
+                    let msg: Value = serde_json::from_str(raw.to_text().unwrap()).unwrap();
+                    if msg.get("id").is_some() {
+                        return msg;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(reopened["result"]["state"]["owner"], "agent", "{reopened}");
+        })
+        .await;
 }

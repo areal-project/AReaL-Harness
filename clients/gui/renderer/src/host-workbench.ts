@@ -190,15 +190,25 @@ export function windowSideOwnership(
   let reopening: Promise<void> | undefined;
   let openedEpoch = 0;
   let closeEpoch = 0;
+  let closing = false;
   const current = () => {
     const state = client.snapshot();
     return state.connection === "ready" ? state.identity.connectionId : undefined;
   };
   desktop.onWindowClosing?.(async () => {
+    const wasClosing = closing;
+    closing = true;
     closeEpoch++;
     const epoch = openedEpoch;
     const original = current();
     if (!connection) {
+      emptySettled = true;
+      return true;
+    }
+    // 窗口未处于旧连接关闭结算时，重连到新连接说明旧连接已由 Host disconnect 归档，当前连接没有待清理 Side。
+    if (original && connection !== original && !wasClosing && !reopening) {
+      connection = undefined;
+      settledConnection = undefined;
       emptySettled = true;
       return true;
     }
@@ -264,12 +274,26 @@ export function windowSideOwnership(
     reopening = pending;
   };
   desktop.onWindowOpened?.(() => {
+    closing = false;
     openedEpoch++;
     reopen();
   });
   return (name, params) => {
     if (name === "side" && ["create", "recover", "close"].includes(String(params.operation))) {
       const active = current();
+      // 旧连接的清理由 Host disconnect 负责。新连接只能从新的创建请求开始持有。
+      if (
+        active &&
+        connection !== active &&
+        params.operation === "create" &&
+        !closing &&
+        !reopening &&
+        !emptySettled &&
+        hostReady()
+      ) {
+        connection = active;
+        settledConnection = undefined;
+      }
       if (reopening && active && connection === active) {
         const original = active;
         const epoch = closeEpoch;

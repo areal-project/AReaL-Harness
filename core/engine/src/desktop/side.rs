@@ -839,7 +839,8 @@ impl Engine {
                 if let Some(previous) = data.receipts.iter().find(|r| r.method == method) {
                     return Ok(close_reply(previous.result.clone()));
                 }
-                if data.archived { return Err(invalid("THREAD_ARCHIVED")); }
+                // 已核对原回执且尚未写入，明确拒绝，避免 Host 将归档误记为未决关闭。
+                if data.archived { return Err(Error::Rejected(Box::new(invalid("THREAD_ARCHIVED")))); }
                 let mut candidate = state.thread.clone();
                 let data = candidate.desktop.as_mut().unwrap();
                 data.archived = true;

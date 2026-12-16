@@ -101,26 +101,42 @@ impl BrowserService {
             .filter(|p| p.project == project && p.snapshot()["cleanupConfirmed"] != true)
             .cloned()
             .collect();
-        for page in &users {
+        // 任一页清理中途失败、超时或鉴权失效时，其余已进入 closing 的页必须转为 failed，避免被 closing 永久卡死。
+        struct FailClosing(Vec<Rc<Page>>);
+        impl Drop for FailClosing {
+            fn drop(&mut self) {
+                for page in &self.0 {
+                    if page.snapshot()["phase"] == "closing" {
+                        page.fail();
+                    }
+                }
+            }
+        }
+        let closing = FailClosing(users);
+        for page in &closing.0 {
             page.begin("browser.close");
         }
-        for page in users {
+        for page in &closing.0 {
             if page.busy() {
                 tokio::time::timeout(Duration::from_secs(12), page.drained.notified()).await?;
             }
             authorize()?;
             ensure!(!page.busy(), "CONTROL_BUSY");
             let fence = page.snapshot()["fence"].clone();
-            let result = provider
-                .request_checked("browser.close", &fence, &json!({}), &authorize)
-                .await?;
+            let params = json!({});
+            let close = || provider.request_checked("browser.close", &fence, &params, &authorize);
+            // 监督端按原会话保存退出确认。仅断线时按同一代次再核对一次，绝不重发资料清理。
+            let mut result = close().await;
+            if result.is_err() && page.snapshot()["fence"] == fence {
+                authorize()?;
+                result = close().await;
+            }
             authorize()?;
-            ensure!(
-                result["confirmed"] == true
-                    && result["cleanupConfirmed"] == true
-                    && page.snapshot()["fence"] == fence,
-                "PROVIDER_LOST"
-            );
+            ensure!(page.snapshot()["fence"] == fence, "STALE_GENERATION");
+            if !result.is_ok_and(|r| r["confirmed"] == true && r["cleanupConfirmed"] == true) {
+                page.fail();
+                anyhow::bail!("PROVIDER_LOST");
+            }
             {
                 let mut state = page.state.borrow_mut();
                 state["revision"] =
@@ -130,7 +146,7 @@ impl BrowserService {
                 state["cleanupConfirmed"] = json!(true);
                 page.emit(json!({"state":*state,"cause":"closed"}));
             }
-            self.remove(&page);
+            self.remove(page);
         }
         authorize()?;
         let result = provider

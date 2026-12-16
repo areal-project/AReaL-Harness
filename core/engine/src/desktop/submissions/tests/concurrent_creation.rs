@@ -445,3 +445,53 @@ async fn create_configured_revalidates_live_catalog_under_lifecycle_gate_without
     );
     e.shutdown().await;
 }
+
+#[tokio::test]
+async fn archived_side_without_close_receipt_rejects_before_mutation() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = open(home.path());
+    let parent = source(&engine).await;
+    let request = SideCreate {
+        source_thread_id: parent.id,
+        request_id: "child".into(),
+        first_input: None,
+    };
+    let (child, _) = engine
+        .side_create("owner".into(), request, false)
+        .await
+        .unwrap();
+    let cell = engine.raw_cell(&child.id).await.unwrap();
+    cell.state
+        .lock()
+        .await
+        .thread
+        .desktop
+        .as_mut()
+        .unwrap()
+        .archived = true;
+    let error = engine
+        .side_close(
+            "owner".into(),
+            areal_protocol::desktop::SideClose {
+                thread_id: child.id,
+                request_id: "close".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Rejected(inner) if matches!(*inner,Error::Invalid(ref message) if message == "THREAD_ARCHIVED"))
+    );
+    assert!(
+        cell.state
+            .lock()
+            .await
+            .thread
+            .desktop
+            .as_ref()
+            .unwrap()
+            .receipts
+            .iter()
+            .all(|receipt| receipt.method != "areal/side/close")
+    );
+}

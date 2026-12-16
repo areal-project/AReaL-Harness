@@ -457,3 +457,38 @@ it("backs off and resumes from the signed cursor when attention.read hits LIMIT_
   // 限流重试必须沿当前签名游标继续，而不是退回第 0 页。
   expect(seenCursors).toEqual([undefined, "signed-cursor-1", "signed-cursor-1"]);
 });
+
+it("stops inspecting archived threads even before the archive projection arrives", async () => {
+  vi.useFakeTimers();
+  const workbench = vi.fn(async () => {
+    throw Object.assign(new Error("THREAD_ARCHIVED: history is readable"), {
+      code: "COMMAND_FAILED",
+    });
+  });
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "connection" } }),
+    workbench,
+  } as unknown as HostClient;
+  const configuration = { revision: 2 };
+  const projects = [
+    {
+      id: "p",
+      state: {
+        connected: true,
+        threads: {
+          stale: { desktop: { configuration } },
+          closed: { desktop: { configuration, archived: true } },
+        },
+      },
+    },
+  ];
+  const inspections = new Map();
+  const refresh = () => refreshInspections(client, projects as never, inspections, refresh);
+  refresh();
+  await vi.advanceTimersByTimeAsync(95000);
+  expect(workbench).toHaveBeenCalledTimes(1);
+  expect(workbench).toHaveBeenCalledWith(
+    "desktop.command",
+    expect.objectContaining({ request: expect.objectContaining({ threadId: "stale" }) }),
+  );
+});
