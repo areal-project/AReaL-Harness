@@ -1,0 +1,27 @@
+clients/gui/scripts/browser-candidate-electron.test.mjs
+  s_44843e899c5e2a::t_eca7eec4a29ef8 301
+  s_44843e899c5e2a::t_af8aafd423b242 302-304
+clients/gui/renderer/src/host-browser/HostSelection.tsx
+  s_44843e899c5e2a::t_eca7eec4a29ef8 225,242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "24db8371a1249955c43b51fe9e789a0f4e6ec831",
+  "prompts": {},
+  "sessions": {
+    "s_44843e899c5e2a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ede-bbd6-7093-9524-4cf53aa7d92f",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7aab000abb52a5": 1,
+    "t_af8aafd423b242": 1,
+    "t_eca7eec4a29ef8": 1
+  }
+}
