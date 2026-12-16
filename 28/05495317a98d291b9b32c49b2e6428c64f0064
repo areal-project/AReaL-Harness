@@ -1,0 +1,57 @@
+docs/guides/clients.en.md
+  s_eab9d01864c048::t_74821c813afd30 69-76
+docs/guides/clients.md
+  s_eab9d01864c048::t_74821c813afd30 69-76
+runtime/supervisor/tests/lifecycle.rs
+  s_eab9d01864c048::t_ae7746b61b7da6 2233-2237,2261-2264,2275-2282,2288
+  s_eab9d01864c048::t_8972db610a0dfe 2272-2274,2283-2287
+clients/cli/src/acp/session_ops.rs
+  s_eab9d01864c048::t_03ab81ef3efe6f 50-56,129-149
+clients/cli/src/acp/server.rs
+  s_eab9d01864c048::t_03ab81ef3efe6f 43,167,453,468-469,1044,1072,1390-1391,1414,2025,2234-2235,2634-2640,2643,2658
+clients/cli/src/acp/protocol.rs
+  s_eab9d01864c048::t_03ab81ef3efe6f 125-150,153,940-979,1405-1442
+  s_eab9d01864c048::t_f261a46943d8b6 1443
+clients/cli/src/acp/backend.rs
+  s_eab9d01864c048::t_928dd39bae8a41 673-678
+  s_eab9d01864c048::t_03ab81ef3efe6f 55,660-672,680-683,686-698,700,725,768-769,787,1156-1192,1256-1261,1290-1307,1450
+clients/cli/src/acp/mod.rs
+  s_eab9d01864c048::t_ef2b63b4cb58a0 6,27-32,39-41
+clients/cli/src/acp/setup.rs
+  s_eab9d01864c048::t_c7bd1bf1212aa8 1-91
+clients/cli/src/acp/tests.rs
+  s_eab9d01864c048::t_6220e758dd9ca1 835,1251,1260,1265-1266,1327-1332,2709,3473-3498
+clients/cli/src/main.rs
+  s_eab9d01864c048::t_a36be6a53d5190 43-48,255
+clients/cli/tests/acp_conformance.rs
+  s_eab9d01864c048::t_f238330c248bc8 76,125,216-252
+core/host/src/launch.rs
+  s_eab9d01864c048::t_2b57626bdf555a 105-110
+core/service-host/src/launcher.rs
+  s_eab9d01864c048::t_35a0569621ec2d 929-934
+runtime/host-tools/src/lib.rs
+  s_eab9d01864c048::t_cd854899c60eb3 11-12,19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2805495317a98d291b9b32c49b2e6428c64f0064",
+  "prompts": {},
+  "sessions": {
+    "s_eab9d01864c048": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27e42-10cb-7420-b8ea-d65c7d3ba6cc",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03ab81ef3efe6f": 1,
+    "t_74821c813afd30": 1,
+    "t_8972db610a0dfe": 1,
+    "t_928dd39bae8a41": 1,
+    "t_ae7746b61b7da6": 1
+  }
+}
