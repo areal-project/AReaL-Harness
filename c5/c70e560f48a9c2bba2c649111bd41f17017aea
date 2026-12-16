@@ -1,0 +1,74 @@
+clients/gui/scripts/support/cockpit/report.mts
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 86-89,92-93,122-125,302-306
+  s_fb4ba9e54963fd::t_57e290eca26a54 80-83,90,117
+  s_fb4ba9e54963fd::t_abb526f9495169 91,94,121
+clients/gui/scripts/support/cockpit/live-faults.mts
+  s_fb4ba9e54963fd::t_0d2275980354a7 101,108-112,123-126
+  s_fb4ba9e54963fd::t_5076d2a11b8636 173,179-180,185-189,200
+  s_fb4ba9e54963fd::t_c4470a5b0c8b5a 169-170,177-178,202-205,328,330,334
+  s_fb4ba9e54963fd::t_aa40c62e6e7e3a 13,62,65,74-75,77,81-85,364-365
+  s_fb4ba9e54963fd::t_c4c99f212cd12d 34,45-58,320,327,329,331-333,340-344
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 35-44,78-80,88-99,105-106,206-260,262
+clients/gui/scripts/support/cockpit/live.mts
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 10-16,212,271-272,298-299,303,323
+clients/gui/scripts/support/cockpit/plan.mts
+  s_fb4ba9e54963fd::t_9a08a9d2d29085 9,45-46,52-54
+clients/gui/scripts/support/cockpit/worker.mts
+  s_fb4ba9e54963fd::t_decdcfb4dbb936 11,49-50,60-62,145-151,153
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 51-53
+clients/gui/scripts/support/cockpit/cleanup.mts
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 4-8,57-63
+  s_fb4ba9e54963fd::t_fe35e6237d0c4a 11-12,17,24,29,46-47,53-54,64-70
+clients/gui/scripts/support/cockpit/router.mts
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 163-168,170-172,176-190,198-203,349-355
+  s_fb4ba9e54963fd::t_927d8343104bae 39,46,48-51,95,99-100,103,160-162,169,173-175,191-192,196,208,257-259,338-339,365,367
+  s_fb4ba9e54963fd::t_11730fd97b22db 340
+clients/gui/scripts/support/cockpit/contracts.test.mts
+  s_fb4ba9e54963fd::t_ab18e1d87354cc 66-67,73,156,171,173,181,183-187,189,202-207,262,273,299-301,307-351,426-435,445-448,456-458,463,468-472,476,482-483
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 68-72,147-152,182,190-194,274-298,302-306,436-444,449-455,459-462,464-467,473-475,477-481
+clients/gui/scripts/support/cockpit/provider.mts
+  s_fb4ba9e54963fd::t_72ad8fb0a38596 7
+  s_fb4ba9e54963fd::t_f43a9860ebc570 12,84
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 43-45
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_fb4ba9e54963fd::t_6c0bfff8433cfd 76-77,206-211
+  s_fb4ba9e54963fd::t_5e5fb203649981 23,73-75,176,198-202,205,212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c5c70e560f48a9c2bba2c649111bd41f17017aea",
+  "prompts": {},
+  "sessions": {
+    "s_fb4ba9e54963fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27ea8-587d-7e91-aa90-21aa3269830b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d2275980354a7": 2,
+    "t_14b0d451a8c703": 2,
+    "t_5076d2a11b8636": 2,
+    "t_57e290eca26a54": 2,
+    "t_5e5fb203649981": 2,
+    "t_6c0bfff8433cfd": 2,
+    "t_72ad8fb0a38596": 2,
+    "t_927d8343104bae": 2,
+    "t_9786281b3e1b37": 2,
+    "t_9a08a9d2d29085": 2,
+    "t_a460062fafa215": 2,
+    "t_aa40c62e6e7e3a": 2,
+    "t_ab18e1d87354cc": 2,
+    "t_abb526f9495169": 2,
+    "t_c4470a5b0c8b5a": 2,
+    "t_c4c99f212cd12d": 2,
+    "t_decdcfb4dbb936": 2,
+    "t_eb6b919bef73a1": 2,
+    "t_f43a9860ebc570": 2,
+    "t_fe35e6237d0c4a": 2
+  }
+}
