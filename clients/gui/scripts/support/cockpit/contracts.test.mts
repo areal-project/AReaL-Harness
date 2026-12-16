@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planFor, validatePlan } from "./plan.mts";
-import { startProvider, firstDelta, answer } from "./provider.mts";
+import { planFor, validatePlan, OracleFailure } from "./plan.mts";
+import { cancelHeld, startProvider, firstDelta, answer } from "./provider.mts";
 import { router } from "./router.mts";
 import { scenarioHandles } from "./cleanup.mts";
-import { verdict } from "./report.mts";
+import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
+import { identity, verdict } from "./report.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
 import type { Result } from "./live.mts";
 
@@ -117,7 +118,8 @@ test("frame correlation is local to a connection and passes opaque bytes in both
   assert.equal(wire.stats.hits, 1);
   server.emit(accepted);
   assert(wire.stats.invalid);
-  assert.throws(() => wire.close());
+  assert.doesNotThrow(() => wire.close());
+  assert.equal(verdict({ ...original, stats: wire.stats })?.assertionId, "fault");
 });
 
 test("holds deliver once on explicit release, closed sockets discard late traffic", () => {
@@ -139,6 +141,19 @@ test("holds deliver once on explicit release, closed sockets discard late traffi
     assert.notEqual(server.sent.at(-1), "late");
     assert.notEqual(socket.sent.at(-1), "late");
   }
+});
+
+test("an unaccepted send is a missed injection, not a broken transport", () => {
+  const wire = router();
+  const { socket, server } = connection(wire, "one");
+  wire.arm(target, "drop");
+  socket.emit(send);
+  const frame = JSON.stringify({ id: "7", error: { code: "unavailable" } });
+  server.emit(frame);
+  assert.equal(socket.sent.at(-1), frame);
+  assert.equal(wire.stats.invalid, false);
+  wire.close();
+  assert.equal(verdict({ ...original, stats: wire.stats })?.assertionId, "fault");
 });
 
 test("mismatched reply identity fails closed", () => {
@@ -187,32 +202,268 @@ test("ordinal SSE ignores prompts, finishes or cancels held responses and accoun
   );
 });
 
-test("minimization rejects a changed assertion, action, missing hit and failed cleanup", async () => {
-  const original: Result = {
-    stage: "terminal",
-    passed: false,
-    failure: { kind: "business", assertionId: "singleDispatch", action: "V" },
-    cleanup: {
-      status: "passed",
-      completed: [...scenarioHandles],
-      failures: [],
-      removed: true,
-      processesExited: true,
-      receipt: "completed",
-      locksReleased: 1,
-    },
-    stats: { hits: 1, reads: 1, dispatches: 2, withheld: 0, invalid: false, mutationReply: true },
+const original: Result = {
+  stage: "terminal",
+  passed: false,
+  failure: { kind: "business", assertionId: "singleDispatch", action: "V" },
+  cleanup: {
+    status: "passed",
+    completed: [...scenarioHandles],
+    failures: [],
+    removed: true,
+    processesExited: true,
+    receipt: "completed",
+    locksReleased: 1,
+  },
+  stats: { hits: 1, reads: 1, dispatches: 2, withheld: 0, invalid: false, redispatches: 1 },
+};
+test("Host command.read product failures stay visible and leave the transport healthy", () => {
+  const good = {
+    commandId: "S",
+    method: "session.send",
+    submissionUnknown: false,
+    admissionState: "accepted",
+    threadId: "T",
+    turnId: "U",
   };
+  for (const payload of [
+    { error: { code: "notFound" } },
+    {},
+    { result: { admissionState: "notFound" } },
+    { result: { ...good, admissionState: "unknown" } },
+    { result: { ...good, threadId: "other" } },
+    { result: { ...good, turnId: null } },
+  ]) {
+    const wire = router();
+    const first = connection(wire, "one");
+    wire.arm(target, "drop", true);
+    first.socket.emit(send);
+    first.server.emit(accepted);
+    wire.disconnect();
+    const next = connection(wire, "two");
+    next.socket.emit(
+      JSON.stringify({
+        id: "read",
+        method: "command.read",
+        params: { commandId: "S" },
+        context: { ...target, gatewayGeneration: "H" },
+      }),
+    );
+    const raw = JSON.stringify({ id: "read", ...payload });
+    next.server.emit(raw);
+    assert.equal(next.socket.sent.at(-1), raw);
+    assert.equal(wire.stats.withheld, 0);
+    assert.equal(wire.stats.invalid, false);
+    assert(wire.receipt);
+    assert.throws(
+      () => originalReceipt(wire.receipt!, "U"),
+      (error) => {
+        assert(error instanceof OracleFailure);
+        wire.close();
+        const failure = verdict({
+          ...original,
+          stats: wire.stats,
+          failure: { kind: "business", action: "V", assertionId: error.message },
+        });
+        assert.deepEqual(failure, {
+          kind: "business",
+          action: "V",
+          assertionId: "originalReceipt",
+        });
+        return true;
+      },
+    );
+  }
+});
+
+test("plans accept independent edits, distinct references and either arming order", () => {
+  const plan = planFor(17);
+  plan.steps.splice(2, 0, { op: "edit", ref: "Extra", textKey: "short" });
+  [plan.steps[3], plan.steps[4]] = [plan.steps[4], plan.steps[3]];
+  assert.deepEqual(validatePlan(plan), plan);
+});
+
+test("minimization retains a step needed for the original failure", async () => {
+  const input = planFor(17, "mutation");
+  const changed = structuredClone(original);
+  changed.failure!.assertionId = "visibleAnswer";
+  assert.deepEqual(await minimizePlan(input, original, async () => changed), input);
+});
+
+test("verification identity preserves PR parents and rejects unsafe nested fields", () => {
+  const previous = process.env.AREAL_VERIFICATION_IDENTITY;
+  const pr = {
+    planHash: "local",
+    sourceRevision: "fa226a440a4034f2002c102a44d628acc68ae2c2",
+    baseRevision: "f0fc54a88b90e0e55973980b5a45ad7345a45895",
+    prComparison: {
+      parents: [
+        "f0fc54a88b90e0e55973980b5a45ad7345a45895",
+        "96a53c0605efbede506d48741881810ffa2cacec",
+      ],
+      fallbackReason: null,
+    },
+    ciRunId: null,
+    ciAttempt: null,
+  };
+  try {
+    process.env.AREAL_VERIFICATION_IDENTITY = JSON.stringify(pr);
+    assert.deepEqual(identity(), pr);
+    for (const bad of [["/secret"], [{ token: "bad" }], [["https://invalid.test"]]]) {
+      process.env.AREAL_VERIFICATION_IDENTITY = JSON.stringify({ prComparison: { parents: bad } });
+      assert.throws(() => identity());
+    }
+  } finally {
+    if (previous === undefined) delete process.env.AREAL_VERIFICATION_IDENTITY;
+    else process.env.AREAL_VERIFICATION_IDENTITY = previous;
+  }
+});
+
+test("a withheld recheck timeout is a product failure", () => {
+  assert.throws(
+    () => timedOut("withheld-recheck", true),
+    (error) => error instanceof OracleFailure && error.message === "unknown",
+  );
+  assert.throws(
+    () => timedOut("command-read", true),
+    (error) => !(error instanceof OracleFailure),
+  );
+});
+
+test("cleanup tolerates an already destroyed held response", () => {
+  let calls = 0;
+  const held = new Map([
+    [
+      1,
+      {
+        destroyed: true,
+        destroy() {
+          assert.fail();
+        },
+      },
+    ],
+    [
+      2,
+      {
+        destroyed: false,
+        destroy() {
+          calls++;
+        },
+      },
+    ],
+  ]);
+  cancelHeld(held);
+  cancelHeld(held);
+  assert.equal(calls, 1);
+  assert.equal(held.size, 0);
+});
+
+test("minimization rejects missing hit, transport faults, infrastructure or incomplete cleanup", async () => {
   assert(duplicateDetected(original));
-  for (const key of ["hit", "cleanup", "missing", "action", "assertion"]) {
+  for (const key of ["hit", "transport", "cleanup", "missing", "infrastructure"]) {
     const result = structuredClone(original);
     if (key === "hit") result.stats!.hits = 0;
+    if (key === "transport") result.stats!.invalid = true;
     if (key === "cleanup") result.cleanup.status = "failed";
     if (key === "missing") result.cleanup.completed.pop();
-    if (key === "action") result.failure!.action = "S";
-    if (key === "assertion") result.failure!.assertionId = "other";
-    if (["hit", "cleanup", "missing"].includes(key))
-      assert.equal(verdict(result)?.kind, "infrastructure");
+    if (key === "infrastructure") result.failure!.kind = "infrastructure";
+    assert.equal(verdict(result)?.kind, "infrastructure");
     await assert.rejects(minimizePlan(planFor(1, "mutation"), original, async () => result));
   }
+});
+
+test("non-mutation minimization removes multiple edits and retains necessary steps", async () => {
+  const input = planFor(8);
+  input.steps.splice(
+    2,
+    0,
+    { op: "edit", ref: "Keep", textKey: "short" },
+    { op: "edit", ref: "Extra", textKey: "short" },
+  );
+  input.steps.at(-1)!.ref = "Check";
+  const failed: Result = {
+    ...original,
+    stats: { ...original.stats!, dispatches: 1, redispatches: 0 },
+    failure: { kind: "business", action: "Check", assertionId: "visibleAnswer" },
+  };
+  for (const other of [
+    { ...failed, stage: "done", passed: true, failure: undefined },
+    { ...failed, failure: { ...failed.failure!, action: "H" } },
+    { ...failed, failure: { ...failed.failure!, assertionId: "singleTurn" } },
+  ]) {
+    const smallest = await minimizePlan(input, failed, async (candidate) =>
+      candidate.steps.some((step) => step.ref === "Keep") ? failed : other,
+    );
+    assert.deepEqual(
+      smallest.steps.filter((step) => step.op === "edit").map((step) => step.ref),
+      ["Keep"],
+    );
+    assert.equal(smallest.steps.at(-1)?.ref, "Check");
+    assert.equal(smallest.steps.length, 10);
+  }
+});
+
+test("plan references are ordered, typed and bound to the declared action", () => {
+  const plan = planFor(7);
+  plan.steps[0].ref = "Start";
+  for (const action of plan.steps)
+    if ("target" in action && action.target === "T") action.target = "Start";
+  assert.deepEqual(validatePlan(plan), plan);
+  for (const change of [
+    { target: "S" },
+    { target: "D" },
+    { target: "https://invalid.test" },
+    { ref: "../bad" },
+    { op: "eval" },
+    { textKey: "run()" },
+  ]) {
+    const steps = plan.steps.with(4, {
+      ...plan.steps[4],
+      ...change,
+    } as (typeof plan.steps)[number]);
+    assert.throws(() => validatePlan({ ...plan, steps }));
+  }
+});
+
+test("the client sends exactly one duplicate through reconnect ingress", () => {
+  const events: string[] = [];
+  const wire = router((event) => events.push(event));
+  const first = connection(wire, "one");
+  class Client {
+    url = "ws://localhost/host/socket";
+    ingress: (data: Bytes) => void;
+    constructor(ingress: (data: Bytes) => void) {
+      this.ingress = ingress;
+    }
+    send(data: Parameters<WebSocket["send"]>[0]) {
+      assert(typeof data === "string");
+      this.ingress(data);
+    }
+  }
+  const saved = Client.prototype.send;
+  resendOnRecovery("T", Client.prototype);
+  wire.arm(target, "drop");
+  new Client(first.socket.emit).send(send);
+  first.server.emit(accepted);
+  wire.disconnect();
+  const next = connection(wire, "two");
+  const client = new Client(next.socket.emit);
+  const read = {
+    method: "command.read",
+    params: { commandId: "S" },
+    context: { ...target, gatewayGeneration: "H" },
+  };
+  client.send(JSON.stringify({ ...read, id: "other", params: { commandId: "Z" } }));
+  assert.equal(wire.stats.dispatches, 1);
+  client.send(JSON.stringify({ ...read, id: "read" }));
+  const duplicate = JSON.parse(String(next.server.sent.at(-1)));
+  assert.notEqual(duplicate.id, "7");
+  assert.deepEqual({ ...duplicate, id: "7" }, JSON.parse(send));
+  client.send(JSON.stringify({ ...read, id: "read2" }));
+  assert.equal(Client.prototype.send, saved);
+  assert.equal(wire.stats.dispatches, 2);
+  assert.equal(wire.stats.redispatches, 1);
+  assert.equal(events.filter((e) => e === "dispatch").length, 2);
+  assert.equal(events.filter((e) => e === "redispatch").length, 1);
+  wire.close();
 });

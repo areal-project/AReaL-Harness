@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import type { WebSocketRoute } from "../../../app/node_modules/playwright-core/index.js";
 
 type Bytes = string | Buffer;
@@ -17,7 +16,6 @@ type Pair = {
   closed: boolean;
   identity?: Identity;
   baseline: boolean;
-  forward: (data: Bytes) => void;
 };
 type Request = {
   method: string;
@@ -37,18 +35,17 @@ function parse(data: Bytes) {
 export function router(observe: (name: string) => void = () => {}) {
   const pairs: Pair[] = [];
   let arm: { pair: Pair; target: Target; effect: "hold" | "drop"; withhold: boolean } | undefined;
-  let selected: { pair: Pair; id: string; commandId: string; data: string } | undefined;
+  let selected: { pair: Pair; id: string; commandId: string } | undefined;
   let held: (() => void) | undefined;
-  let mutationId: string | undefined;
   const stats = {
     hits: 0,
     dispatches: 0,
     reads: 0,
     withheld: 0,
-    mutationReply: false,
+    redispatches: 0,
     invalid: false,
   };
-  let receipt: { threadId: string; turnId: string; connectionId: string } | undefined;
+  let receipt: { accepted: boolean; turnId?: string; connectionId: string } | undefined;
 
   function close(pair: Pair) {
     if (pair.closed) return;
@@ -58,7 +55,7 @@ export function router(observe: (name: string) => void = () => {}) {
   }
   function attach(socket: Peer, server: Peer) {
     const pending = new Map<string, Request>();
-    const pair: Pair = { socket, server, closed: false, baseline: false, forward };
+    const pair: Pair = { socket, server, closed: false, baseline: false };
     pairs.push(pair);
     const invalid = () => {
       stats.invalid = true;
@@ -80,6 +77,19 @@ export function router(observe: (name: string) => void = () => {}) {
           frame.context.serviceGeneration === arm.target.serviceGeneration;
         if (sameTarget || (selected && frame.commandId === selected.commandId)) {
           stats.dispatches++;
+          if (
+            selected &&
+            selected.pair.closed &&
+            selected.pair !== pair &&
+            pair.identity &&
+            pair.identity.connectionId !== selected.pair.identity?.connectionId &&
+            frame.id !== selected.id &&
+            frame.commandId === selected.commandId &&
+            sameTarget
+          ) {
+            stats.redispatches++;
+            observe("redispatch");
+          }
           observe("dispatch");
         }
         if (
@@ -91,7 +101,7 @@ export function router(observe: (name: string) => void = () => {}) {
           frame.commandId &&
           typeof data === "string"
         ) {
-          selected = { pair, id: frame.id, commandId: frame.commandId, data };
+          selected = { pair, id: frame.id, commandId: frame.commandId };
         }
       }
       if (["hello", "shell.subscribe", "session.send", "command.read"].includes(method)) {
@@ -148,22 +158,20 @@ export function router(observe: (name: string) => void = () => {}) {
       ) {
         if (
           stats.hits ||
-          frame.error ||
-          value?.admissionState !== "accepted" ||
-          (value.commandId !== undefined && value.commandId !== selected.commandId)
+          (value?.commandId !== undefined && value.commandId !== selected.commandId)
         )
           return invalid();
+        if (frame.error || value?.admissionState !== "accepted") {
+          observe("sendNotAccepted");
+          socket.send(data);
+          return;
+        }
         stats.hits++;
         observe("hit");
         if (arm.effect === "hold")
           held = () => {
             if (!pair.closed) socket.send(data);
           };
-        return;
-      }
-      if (mutationId && frame.id === mutationId && request.method === "session.send") {
-        stats.mutationReply = true;
-        observe("mutationReply");
         return;
       }
       if (
@@ -180,23 +188,28 @@ export function router(observe: (name: string) => void = () => {}) {
           pair.identity.generation !== selected.pair.identity?.generation ||
           request.context?.projectId !== arm.target.projectId ||
           request.context.serviceGeneration !== arm.target.serviceGeneration ||
-          request.context.gatewayGeneration !== pair.identity.gatewayGeneration ||
-          value?.commandId !== selected.commandId ||
-          value.method !== "session.send" ||
-          value.admissionState !== "accepted" ||
-          value.submissionUnknown !== false ||
-          value.threadId !== arm.target.threadId ||
-          !value.turnId ||
-          frame.error
+          request.context.gatewayGeneration !== pair.identity.gatewayGeneration
         )
           return invalid();
         stats.reads++;
-        receipt = {
-          threadId: value.threadId,
-          turnId: value.turnId,
-          connectionId: pair.identity.connectionId,
-        };
-        if (arm.withhold) {
+        const accepted =
+          !frame.error &&
+          value?.commandId === selected.commandId &&
+          value.method === "session.send" &&
+          value.admissionState === "accepted" &&
+          value.submissionUnknown === false &&
+          value.threadId === arm.target.threadId &&
+          typeof value.turnId === "string" &&
+          value.turnId.length > 0;
+        // 保留首次异常，防止随后自动查询的成功回执覆盖产品故障。
+        if (!receipt || receipt.accepted)
+          receipt = {
+            accepted,
+            turnId: accepted ? value.turnId : undefined,
+            connectionId: pair.identity.connectionId,
+          };
+        if (!accepted) observe(frame.error ? "receiptError" : "receiptUnavailable");
+        else if (arm.withhold) {
           stats.withheld++;
           observe("withheld");
           socket.send(
@@ -211,8 +224,7 @@ export function router(observe: (name: string) => void = () => {}) {
             }),
           );
           return;
-        }
-        observe("receipt");
+        } else observe("receipt");
       }
       socket.send(data);
     });
@@ -244,12 +256,6 @@ export function router(observe: (name: string) => void = () => {}) {
       close(selected.pair);
       observe("disconnect");
     },
-    resend() {
-      const next = current();
-      assert(next && selected && selected.pair.closed && !mutationId);
-      mutationId = randomUUID();
-      next.forward(JSON.stringify({ ...JSON.parse(selected.data), id: mutationId }));
-    },
     get original() {
       return selected?.commandId;
     },
@@ -260,7 +266,6 @@ export function router(observe: (name: string) => void = () => {}) {
       for (const pair of pairs) close(pair);
       held = undefined;
       selected = undefined;
-      assert(!stats.invalid);
     },
   };
 }

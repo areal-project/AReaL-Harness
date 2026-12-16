@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, constants } from "node:fs";
 import { access, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, dirname, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { coreBin, gui, playwright } from "../journey-fixture.mjs";
 import { makeFixtureDirectoriesWritable, readFixtureHost } from "../../application-cleanup.mjs";
@@ -29,6 +30,16 @@ const path = [
 ].join(":");
 
 // 将隔离施加到整个子树，涵盖 Playwright、CLI 与 setsid 后的 Host。
+export const linuxIsolation = [
+  "/usr/bin/bwrap",
+  "--dev-bind",
+  "/",
+  "/",
+  "--unshare-user",
+  "--unshare-net",
+  "--die-with-parent",
+  "--",
+];
 const isolation = mac
   ? [
       "/usr/bin/sandbox-exec",
@@ -41,20 +52,7 @@ const isolation = mac
 (deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc"))
 `,
     ]
-  : [
-      "/usr/bin/unshare",
-      "--user",
-      "--map-current-user",
-      "--net",
-      "python3",
-      "-I",
-      "-c",
-      `
-import socket, fcntl, struct, os, sys
-with socket.socket() as s:
-    fcntl.ioctl(s, 0x8914, struct.pack("16sH22x", b"lo", 1))
-os.execv(sys.argv[1],sys.argv[1:])`,
-    ];
+  : linuxIsolation;
 
 export async function preflight() {
   assert(process.getuid?.() !== 0, "unprivileged-user-required");
@@ -62,7 +60,7 @@ export async function preflight() {
   const files = [
     ["core-binary", coreBin],
     ["browser", browser],
-    ["loopback-isolation", isolation[0]],
+    [mac ? "loopback-isolation" : "bwrap", isolation[0]],
     ...[
       "areal-runtime",
       "areal-runtime-fs",
@@ -82,13 +80,22 @@ export async function preflight() {
     }
   }
   try {
-    execFileSync(isolation[0], [...isolation.slice(1), "/usr/bin/true"], {
-      env: { PATH: path },
-      stdio: "ignore",
-      timeout: 5000,
-    });
+    execFileSync(
+      isolation[0],
+      [
+        ...isolation.slice(1),
+        process.execPath,
+        "-e",
+        'const server=require("node:net").createServer(); server.listen(0,"127.0.0.1",()=>server.close())',
+      ],
+      {
+        env: { PATH: path },
+        stdio: "ignore",
+        timeout: 5000,
+      },
+    );
   } catch {
-    throw Error("missing-loopback-isolation");
+    throw Error(mac ? "missing-loopback-isolation" : "missing-bwrap");
   }
   await access(join(gui, "renderer/dist/index.html")).catch(() => {
     throw Error("missing-gui-build");
@@ -136,16 +143,45 @@ export type Result = {
     hits: number;
     reads: number;
     withheld: number;
-    mutationReply: boolean;
+    redispatches: number;
     invalid: boolean;
   };
   requests?: { attempt: number; ordinal: number; closed: boolean; finished: boolean }[];
   pid?: number;
+  browserPid?: number;
   port?: number;
 };
 
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+// 只回收本次 IPC 登记且仍使用私有用户目录的浏览器，避免 PID 复用误伤。
+async function settleBrowser(pid: number, tmp: string) {
+  if (!alive(pid)) return;
+  try {
+    const command = execFileSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+      timeout: 3000,
+    });
+    assert(command.includes("--user-data-dir=" + tmp + "/"));
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (alive(pid)) throw error;
+  }
+  const end = Date.now() + 5000;
+  while (alive(pid) && Date.now() < end) await pause(25);
+  assert(!alive(pid));
+}
+
 export async function attempt(
-  kind: "boot" | "partial" | "interrupt" | Plan,
+  kind: "boot" | "partial" | "interrupt" | "watchdog" | Plan,
   signal?: AbortSignal,
   ordinal = 1,
 ) {
@@ -158,6 +194,8 @@ export async function attempt(
     cleanup: { completed: [], failures: [], status: "failed" },
   };
   let interrupted = false;
+  let browserPid: number | undefined;
+  let workerPid: number | undefined;
   try {
     for (const dir of [env.HOME, env.TMPDIR, env.XDG_RUNTIME_DIR])
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -173,14 +211,23 @@ export async function attempt(
       ],
       {
         cwd: root,
+        detached: !mac,
         env,
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       },
     );
 
+    // Linux 下 child.pid 属于 bwrap 监控进程。等已安装信号处理器的 Node 经 IPC 上报自身 PID。
     const interrupt = () => {
       interrupted = true;
-      child.kill("SIGTERM");
+      if (workerPid && child.connected) {
+        try {
+          process.kill(workerPid, "SIGTERM");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+            result.cleanup.failures.push("signal");
+        }
+      }
     };
     const deadline = setTimeout(interrupt, 150000);
     const force = setTimeout(() => child.kill("SIGKILL"), 210000);
@@ -189,8 +236,25 @@ export async function attempt(
     try {
       child.on("message", (message) => {
         if (message === "ready" && kind === "interrupt") interrupt();
-        else if (typeof message === "object" && message && "cleanup" in message)
-          result = message as Result;
+        if (!message || typeof message !== "object") return;
+        if (
+          "workerPid" in message &&
+          typeof message.workerPid === "number" &&
+          message.workerPid > 1
+        ) {
+          workerPid = message.workerPid;
+          if (interrupted) interrupt();
+        } else if (
+          "browserPid" in message &&
+          typeof message.browserPid === "number" &&
+          message.browserPid > 1
+        ) {
+          browserPid = message.browserPid;
+          if (kind === "watchdog") {
+            process.kill(browserPid, "SIGSTOP");
+            child.kill("SIGKILL");
+          }
+        } else if ("cleanup" in message) result = message as Result;
       });
       const code = await new Promise<number | null>((done, fail) => {
         child.once("error", fail);
@@ -207,6 +271,14 @@ export async function attempt(
     result.cleanup.failures.push("worker");
   } finally {
     const evidence = result.cleanup;
+    if (browserPid) {
+      result.browserPid = browserPid;
+      try {
+        await settleBrowser(browserPid, env.TMPDIR);
+      } catch {
+        evidence.failures.push("browser-exit");
+      }
+    } else if (evidence.completed.includes("browser")) evidence.failures.push("browser-pid");
     if (!evidence.receipt) {
       evidence.failures.push("missing-receipt");
       try {
@@ -216,7 +288,10 @@ export async function attempt(
         evidence.failures.push("fallback-stop");
       }
     }
-    if (evidence.locksReleased || !existsSync(join(env.AREAL_HARNESS_SERVICE_HOME, "host.lock"))) {
+    if (
+      !evidence.failures.includes("browser-exit") &&
+      (evidence.locksReleased || !existsSync(join(env.AREAL_HARNESS_SERVICE_HOME, "host.lock")))
+    ) {
       try {
         await makeFixtureDirectoriesWritable(root);
         await rm(root, { recursive: true, maxRetries: 3 });

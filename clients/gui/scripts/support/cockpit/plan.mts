@@ -19,7 +19,17 @@ const fixture = {
 };
 export type Mode = "projection" | "live";
 export type Variant = "control" | "withheld" | "mutation";
-const steps = [
+type Step =
+  | { op: "prepare"; ref: string }
+  | { op: "edit"; ref: string; textKey: "short" }
+  | { op: "arm"; ref: string; target: string; edge: "sendReply"; effect: "drop" }
+  | { op: "arm"; ref: string; edge: "firstChunk"; effect: "hold" }
+  | { op: "send"; ref: string; target: string; textKey: "stream" }
+  | { op: "await"; ref: string; target: string; fact: "hitAndActive" | "reconnected" | "settled" }
+  | { op: "disconnect"; ref: string; target: "socket" }
+  | { op: "release"; ref: string; target: string };
+
+const steps: Step[] = [
   { op: "prepare", ref: "T" },
   { op: "edit", ref: "D", textKey: "short" },
   { op: "arm", ref: "A", target: "T", edge: "sendReply", effect: "drop" },
@@ -30,7 +40,7 @@ const steps = [
   { op: "await", ref: "R", target: "C", fact: "reconnected" },
   { op: "release", ref: "F", target: "B" },
   { op: "await", ref: "V", target: "S", fact: "settled" },
-] as const;
+];
 
 export function planFor(seed: number, variant: Variant = "control", mode: Mode = "live") {
   assert(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
@@ -58,16 +68,74 @@ export function planFor(seed: number, variant: Variant = "control", mode: Mode =
 }
 export type Plan = ReturnType<typeof planFor>;
 
-// 只接受本案例的依赖链，唯一可删动作是准备阶段的独立草稿编辑。
+// 动作只引用已绑定的步骤。两条注入边独立，发送和释放分别等待各自的前置事实。
 export function validatePlan(input: unknown): Plan {
   assert(input && typeof input === "object");
-  const value = input as Plan;
-  assert(Array.isArray(value.steps) && value.steps.length <= steps.length);
-  const expected = planFor(value.seed, value.variant, value.mode);
-  if (!value.steps.some((step) => step?.op === "edit"))
-    expected.steps = expected.steps.filter((step) => step.op !== "edit");
-  assert.deepEqual(value, expected);
-  return expected;
+  const { steps: actions, ...metadata } = input as Plan;
+  assert(Array.isArray(actions) && actions.length >= 9 && actions.length <= 12);
+  const expected = planFor(metadata.seed, metadata.variant, metadata.mode);
+  assert.deepEqual({ ...metadata, steps: [] }, { ...expected, steps: [] });
+  const refs = new Set<string>();
+  const bound = new Map<string, string>();
+  function requireRef(key: string) {
+    const ref = bound.get(key);
+    assert(ref);
+    return ref;
+  }
+  for (const step of actions) {
+    assert(step && typeof step === "object");
+    const { op, ref } = step;
+    assert(typeof ref === "string" && /^[A-Z][A-Za-z0-9]{0,15}$/.test(ref) && !refs.has(ref));
+    assert(!bound.has("settled"));
+    refs.add(ref);
+    const bind = (key: string, fields: object = {}) => {
+      assert(!bound.has(key));
+      assert.deepEqual(step, { op, ref, ...fields });
+      bound.set(key, ref);
+    };
+    if (op !== "prepare") requireRef("prepare");
+    switch (op) {
+      case "prepare":
+        bind(op);
+        break;
+      case "edit":
+        assert(!bound.has("send"));
+        assert.deepEqual(step, { op, ref, textKey: "short" });
+        break;
+      case "arm":
+        if (step.edge === "sendReply")
+          bind("sendReply", { edge: "sendReply", effect: "drop", target: requireRef("prepare") });
+        else bind("firstChunk", { edge: "firstChunk", effect: "hold" });
+        break;
+      case "send":
+        requireRef("sendReply");
+        requireRef("firstChunk");
+        bind(op, { target: requireRef("prepare"), textKey: "stream" });
+        break;
+      case "await":
+        if (step.fact === "hitAndActive")
+          bind("hitAndActive", { target: requireRef("send"), fact: "hitAndActive" });
+        else if (step.fact === "reconnected")
+          bind("reconnected", { target: requireRef("disconnect"), fact: "reconnected" });
+        else {
+          requireRef("release");
+          bind("settled", { target: requireRef("send"), fact: "settled" });
+        }
+        break;
+      case "disconnect":
+        requireRef("hitAndActive");
+        bind(op, { target: "socket" });
+        break;
+      case "release":
+        requireRef("reconnected");
+        bind(op, { target: requireRef("firstChunk") });
+        break;
+      default:
+        assert.fail("invalid-action");
+    }
+  }
+  requireRef("settled");
+  return { ...expected, steps: structuredClone(actions) };
 }
 
 export type Observation = {

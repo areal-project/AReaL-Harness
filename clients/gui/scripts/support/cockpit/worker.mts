@@ -8,7 +8,7 @@ import {
   playwright,
   startWebWorkbenchHost,
 } from "../journey-fixture.mjs";
-import { cleanupStack, settle } from "./cleanup.mts";
+import { cleanupStack, contextCloser, settle } from "./cleanup.mts";
 import { negativeLaunch } from "./release.mts";
 import { startProvider } from "./provider.mts";
 import { router } from "./router.mts";
@@ -27,10 +27,11 @@ process.on("SIGINT", abort);
 process.on("SIGTERM", abort);
 process.on("disconnect", abort);
 const { signal } = controller;
+process.send({ workerPid: process.pid });
 
 async function run() {
   const plan = incoming ? validatePlan((await incoming)[0]) : undefined;
-  result.step = "T";
+  result.step = plan?.steps[0].ref ?? "T";
   const events: Observation[] = [];
   result.events = events;
   const record = (event: string, source: Observation["source"]) => {
@@ -70,7 +71,9 @@ async function run() {
   result.port = host.port;
   signal.throwIfAborted();
   result.stage = "browser";
-  const browser = await playwright.chromium.launch({
+  const server = await playwright.chromium.launchServer({
+    host: "127.0.0.1",
+    port: 0,
     executablePath:
       kind === "partial" ? join(scene.scratch, "missing-browser") : env.AREAL_CHROMIUM,
     env,
@@ -85,7 +88,11 @@ async function run() {
     ],
     timeout: 30000,
   });
-  stack.defer("browser", () => browser.close());
+  stack.defer("browser", () => server.close());
+  const browserPid = server.process().pid;
+  assert(browserPid && browserPid > 1);
+  process.send!({ browserPid });
+  const browser = await playwright.chromium.connect(server.wsEndpoint(), { timeout: 30000 });
   result.browserVersion = browser.version();
   signal.throwIfAborted();
   result.stage = "context";
@@ -100,9 +107,10 @@ async function run() {
     viewport: { width: 1440, height: 900 },
     serviceWorkers: "block",
   });
-  stack.defer("context", () => context.close());
+  const closeContext = contextCloser(context);
+  stack.defer("context", closeContext);
   const closeOnAbort = () => {
-    void context.close().catch(() => {});
+    void closeContext().catch(() => {});
   };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   signal.throwIfAborted();

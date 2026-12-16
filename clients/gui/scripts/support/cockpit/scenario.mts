@@ -28,6 +28,50 @@ type Live = {
   signal: AbortSignal;
 };
 
+// 仅在变异页中安装，复用真实客户端连接。路由只能在浏览器发送后观测到副本。
+export function resendOnRecovery(
+  threadId: string,
+  prototype: Pick<WebSocket, "send"> = WebSocket.prototype,
+) {
+  const send = prototype.send;
+  let pending: { socket: WebSocket; data: string; commandId: string } | undefined;
+  prototype.send = function (this: WebSocket, data) {
+    send.call(this, data);
+    if (typeof data !== "string" || new URL(this.url).pathname !== "/host/socket") return;
+    let frame;
+    try {
+      frame = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!pending && frame?.method === "session.send" && frame.params?.threadId === threadId) {
+      pending = { socket: this, data, commandId: frame.commandId };
+    } else if (
+      pending &&
+      pending.socket !== this &&
+      frame?.method === "command.read" &&
+      frame.params?.commandId === pending.commandId
+    ) {
+      prototype.send = send;
+      const original = JSON.parse(pending.data);
+      send.call(this, JSON.stringify({ ...original, id: crypto.randomUUID() }));
+      pending = undefined;
+    }
+  };
+}
+
+export function originalReceipt(receipt: NonNullable<Live["wire"]["receipt"]>, turnId: string) {
+  oracle(receipt.accepted && receipt.turnId === turnId, "originalReceipt");
+}
+
+export function timedOut(name: string, withhold: boolean): never {
+  if (name === "command-read" && withhold) throw Error("missing-withheld-read");
+  if (name === "command-read" || name === "projection-accepted") oracle(false, "originalReceipt");
+  if (name === "projection-unknown" || name === "withheld-recheck") oracle(false, "unknown");
+  if (name === "terminal") oracle(false, "terminalAnswer");
+  throw Error(name);
+}
+
 export async function scenario(plan: Plan, live: Live) {
   const { page, host, workspace, wire, provider, result, record, signal } = live;
   const { env } = host;
@@ -45,11 +89,7 @@ export async function scenario(plan: Plan, live: Live) {
       if (value) return value;
       await pause(50, undefined, { signal });
     } while (Date.now() < end);
-    if (name === "command-read" && withhold) throw Error("missing-withheld-read");
-    if (name === "command-read" || name === "projection-accepted") oracle(false, "originalReceipt");
-    if (name === "projection-unknown") oracle(false, "unknown");
-    if (name === "terminal") oracle(false, "terminalAnswer");
-    throw Error(name);
+    return timedOut(name, withhold);
   }
   async function send(text: string) {
     await input.fill(text);
@@ -163,11 +203,13 @@ export async function scenario(plan: Plan, live: Live) {
     result.stage = step.op;
     switch (step.op) {
       case "edit":
-        await input.fill("draft-" + plan.seed);
+        await input.fill("draft-" + plan.seed + "-" + step.ref);
         break;
       case "arm":
-        if (step.edge === "sendReply") wire.arm({ ...target, threadId }, "drop", withhold);
-        else assert(provider.records.length === 1);
+        if (step.edge === "sendReply") {
+          if (plan.variant === "mutation") await page.evaluate(resendOnRecovery, threadId);
+          wire.arm({ ...target, threadId }, "drop", withhold);
+        } else assert(provider.records.length === 1);
         break;
       case "send":
         await send(stream);
@@ -213,15 +255,13 @@ export async function scenario(plan: Plan, live: Live) {
               next.generation === initial.generation &&
               next.hostId === initial.hostId,
           );
-          if (plan.variant === "mutation") {
-            wire.resend();
-            await wait("mutation-result", () => wire.stats.mutationReply);
-          }
+          if (plan.variant === "mutation")
+            await wait("redispatch", () => wire.stats.redispatches > 0);
         } else {
           assert(turnId && wire.stats.hits === 1);
           const receipt = await wait("command-read", () => wire.receipt);
+          originalReceipt(receipt, turnId);
           assert(receipt.connectionId === wire.current()?.identity?.connectionId);
-          oracle(receipt.turnId === turnId && receipt.threadId === threadId, "originalReceipt");
           const status = withhold ? "unknown" : "accepted";
           async function projected() {
             const snapshot = await readHostSnapshot(page);
@@ -276,7 +316,11 @@ export async function scenario(plan: Plan, live: Live) {
           );
           record("answer", "renderer");
           if (withhold) {
-            await wait("withheld-recheck", () => wire.stats.withheld >= 2);
+            const expectedTurn = turnId;
+            await wait("withheld-recheck", () => {
+              originalReceipt(wire.receipt!, expectedTurn);
+              return wire.stats.withheld >= 2;
+            });
             oracle(await projected(), "unknown");
             record("unknownRechecked", "renderer");
           }

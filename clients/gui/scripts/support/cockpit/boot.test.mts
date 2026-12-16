@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { attempt, environment, preflight } from "./live.mts";
-import { cleanupStack, validCleanup } from "./cleanup.mts";
+import { coreBin, gui } from "../journey-fixture.mjs";
+import { attempt, environment, linuxIsolation, preflight } from "./live.mts";
+import { cleanupStack, contextCloser, validCleanup } from "./cleanup.mts";
 import { checkRelease, exclude, inspectPackages } from "./release.mts";
 
 test("production module graph, renderer bytes and available desktop resources", async (t) => {
@@ -19,7 +20,15 @@ test("desktop gate scans the archive and its sibling resources", async () => {
     const archive = join(root, "app.asar");
     await writeFile(archive, "x".repeat(65534) + "cockpit");
     await assert.rejects(inspectPackages(root), /production-cockpit-exposure/);
-    await writeFile(archive, "clean");
+    const prefix = join(gui, "../..") + "/";
+    await writeFile(
+      archive,
+      "x".repeat(65536 - Buffer.byteLength(prefix) + 3) + prefix + "core/host",
+    );
+    assert.equal(await inspectPackages(root), 1);
+    await writeFile(archive, prefix + "clients/gui/scripts/support/cockpit/router.mts");
+    await assert.rejects(inspectPackages(root), /production-cockpit-exposure/);
+    await copyFile(coreBin, archive);
     assert.equal(await inspectPackages(root), 1);
     await writeFile(join(root, "fixture.js"), "AREAL_SYNTHETIC_DELTA");
     await assert.rejects(inspectPackages(root), /production-cockpit-exposure/);
@@ -57,6 +66,10 @@ function check(result: Awaited<ReturnType<typeof attempt>>, stage: string) {
   assert(!existsSync(result.root));
   assert(result.pid && result.port);
   assert.throws(() => process.kill(result.pid!, 0), { code: "ESRCH" });
+  if (stage !== "browser") {
+    assert(result.browserPid);
+    assert.throws(() => process.kill(result.browserPid!, 0), { code: "ESRCH" });
+  }
   assert.equal(result.cleanup.status, "passed");
   assert.deepEqual(result.cleanup.completed, [
     ...(stage === "browser" ? [] : ["context", "browser"]),
@@ -81,3 +94,48 @@ test("missing executable after source publication", async () =>
   check(await attempt("partial"), "browser"));
 test("SIGTERM during authenticated live session", async () =>
   check(await attempt("interrupt"), "interrupted"));
+
+test("abort and teardown await the same context close", async () => {
+  const pending = Promise.withResolvers<void>();
+  let calls = 0;
+  const close = contextCloser({
+    close() {
+      calls++;
+      return pending.promise;
+    },
+  });
+  const stack = cleanupStack();
+  stack.defer("context", close);
+  const first = close();
+  const done = stack.close();
+  assert.equal(close(), first);
+  assert.equal(calls, 1);
+  assert.deepEqual(stack.evidence.completed, []);
+  pending.resolve();
+  await done;
+  assert.deepEqual(stack.evidence.completed, ["context"]);
+});
+
+test("Linux uses the CI AppArmor-approved loopback namespace", () => {
+  assert.deepEqual(linuxIsolation, [
+    "/usr/bin/bwrap",
+    "--dev-bind",
+    "/",
+    "/",
+    "--unshare-user",
+    "--unshare-net",
+    "--die-with-parent",
+    "--",
+  ]);
+});
+
+test("watchdog reaps the stopped detached Chromium before deleting scratch", async () => {
+  const result = await attempt("watchdog");
+  assert(!result.passed);
+  assert(result.browserPid);
+  assert.throws(() => process.kill(result.browserPid!, 0), { code: "ESRCH" });
+  assert.equal(result.cleanup.status, "failed");
+  assert.equal(result.cleanup.receipt, "completed");
+  assert(result.cleanup.processesExited && result.cleanup.locksReleased);
+  assert(result.cleanup.removed && !existsSync(result.root));
+});

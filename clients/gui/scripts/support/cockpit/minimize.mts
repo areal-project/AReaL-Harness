@@ -1,20 +1,29 @@
 import assert from "node:assert/strict";
-import { validatePlan, type Plan } from "./plan.mts";
+import { validatePlan, type Plan, type Failure } from "./plan.mts";
 import { cleanScenario } from "./cleanup.mts";
 import type { Result } from "./live.mts";
 
+function measured(run: Result) {
+  return cleanScenario(run.cleanup) && run.stats?.hits === 1 && !run.stats.invalid;
+}
+
+export function reproduces(run: Result, failure: Failure) {
+  return (
+    measured(run) &&
+    !run.passed &&
+    failure.kind === "business" &&
+    run.failure?.kind === "business" &&
+    run.failure.action === failure.action &&
+    run.failure.assertionId === failure.assertionId
+  );
+}
+
 export function duplicateDetected(run: Result) {
   return (
-    !run.passed &&
-    run.failure?.kind === "business" &&
-    run.failure.action === "V" &&
-    run.failure.assertionId === "singleDispatch" &&
-    cleanScenario(run.cleanup) &&
-    run.stats?.hits === 1 &&
-    run.stats.dispatches === 2 &&
+    reproduces(run, { kind: "business", action: "V", assertionId: "singleDispatch" }) &&
+    run.stats?.dispatches === 2 &&
     run.stats.reads > 0 &&
-    run.stats.mutationReply &&
-    !run.stats.invalid
+    run.stats.redispatches === 1
   );
 }
 
@@ -24,9 +33,18 @@ export async function minimizePlan(
   replay: (plan: Plan) => Promise<Result>,
 ) {
   let plan = validatePlan(input);
-  assert(plan.variant === "mutation" && duplicateDetected(original));
-  let attempts = 0;
+  const failure = original.failure;
+  assert(
+    failure &&
+      reproduces(original, failure) &&
+      plan.steps.some((step) => step.ref === failure.action),
+  );
+  // 每次成功只会减少步骤。保留导致其他业务失败或恢复通过的动作。
   for (let index = 0; index < plan.steps.length;) {
+    if (plan.steps[index].ref === failure.action) {
+      index++;
+      continue;
+    }
     let candidate;
     try {
       candidate = validatePlan({ ...plan, steps: plan.steps.filter((_, i) => i !== index) });
@@ -34,16 +52,17 @@ export async function minimizePlan(
       index++;
       continue;
     }
-    assert(++attempts <= 8);
     const result = await replay(candidate);
-    assert(cleanScenario(result.cleanup) && result.stats?.hits === 1 && !result.stats.invalid);
-    if (duplicateDetected(result)) {
+    assert(measured(result));
+    assert(
+      result.passed
+        ? !result.failure && result.stage === "done"
+        : result.failure?.kind === "business",
+    );
+    if (reproduces(result, failure)) {
       plan = candidate;
       index = 0;
-    } else {
-      assert(result.passed);
-      index++;
-    }
+    } else index++;
   }
   return plan;
 }

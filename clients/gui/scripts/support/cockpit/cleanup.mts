@@ -84,6 +84,11 @@ print(len(paths))`,
   );
 }
 
+export function contextCloser(context: { close(): Promise<void> }) {
+  let closing: Promise<void> | undefined;
+  return () => (closing ??= context.close());
+}
+
 export function cleanupStack() {
   const evidence: CleanupEvidence = { completed: [], failures: [], status: "failed" };
   const handles: { name: string; close: () => unknown }[] = [];

@@ -13,19 +13,16 @@ export function exclude(value: string) {
 
 async function inspectFile(path: string) {
   const hash = createHash("sha256");
-  if (path.endsWith("/bundle-analysis.json")) {
-    const bytes = await readFile(path);
-    exclude(bytes.toString().replaceAll(join(gui, "../..") + "/", ""));
-    return hash.update(bytes).digest("hex");
-  }
+  const prefix = Buffer.from(join(gui, "../..") + "/").toString("latin1");
   let tail = "";
   for await (const data of createReadStream(path)) {
     hash.update(data);
-    // asar 的目录与未压缩文件都在归档字节内，保留跨块匹配所需的尾部。
-    const chunk = tail + data.toString("latin1");
-    exclude(chunk);
-    tail = chunk.slice(-64);
+    // 完整根路径才可脱敏。延后检查可能被截断的前缀，并保留跨块哨兵的重叠区。
+    const chunk = (tail + data.toString("latin1")).replaceAll(prefix, "\0");
+    exclude(chunk.slice(0, -prefix.length));
+    tail = chunk.slice(-(prefix.length + 64));
   }
+  exclude(tail);
   return hash.digest("hex");
 }
 

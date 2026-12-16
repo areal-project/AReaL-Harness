@@ -6,21 +6,25 @@ import { randomUUID } from "node:crypto";
 import { coreBin, gui } from "../journey-fixture.mjs";
 import { attempt, preflight, environment, type Result } from "./live.mts";
 import { hash, validatePlan, type Plan, type Failure } from "./plan.mts";
-import { duplicateDetected, minimizePlan } from "./minimize.mts";
+import { duplicateDetected, minimizePlan, reproduces } from "./minimize.mts";
 import { cleanScenario } from "./cleanup.mts";
 import { checkRelease } from "./release.mts";
 
-function identity() {
+export function identity() {
   const data = JSON.parse(process.env.AREAL_VERIFICATION_IDENTITY ?? "{}");
   assert(data && typeof data === "object" && !Array.isArray(data));
   assert(JSON.stringify(data).length < 8192);
-  function safe(record: object) {
+  function safe(record: unknown) {
+    if (Array.isArray(record)) return record.forEach(safe);
+    if (record === null || typeof record !== "object") {
+      assert(record === null || /^[a-zA-Z0-9_.:-]{1,160}$/.test(String(record)));
+      return;
+    }
     for (const [key, value] of Object.entries(record)) {
       assert(
         /^[a-zA-Z][a-zA-Z0-9]*$/.test(key) && !/secret|password|token|ticket|prompt/i.test(key),
       );
-      if (value && typeof value === "object") safe(value);
-      else assert(value === null || /^[a-zA-Z0-9_.:-]{1,160}$/.test(String(value)));
+      safe(value);
     }
   }
   safe(data);
@@ -78,7 +82,7 @@ export function verdict(result: Result): Failure | null {
   if (!result.passed || result.stage !== "done")
     return { kind: "infrastructure", action: result.stage, assertionId: "incomplete" };
   if (stats.dispatches !== 1)
-    return { kind: "business", action: "V", assertionId: "singleDispatch" };
+    return { kind: "business", action: result.step ?? "V", assertionId: "singleDispatch" };
   return null;
 }
 
@@ -169,14 +173,14 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
           connection,
           hostGeneration: "H1",
           ...(active ? { turn: "U" } : {}),
-          ...(event.step !== "T"
+          ...(event.step !== plan.steps[0].ref
             ? { operation: "S", project: "P", serviceGeneration: "G1", workspace: "W", thread: "T" }
             : {}),
           ...event,
         }) + "\n",
       );
     }
-    return result;
+    return failure ? { ...result, passed: false, failure } : result;
   }
   try {
     await write("plan.json", inputs[0]);
@@ -192,19 +196,33 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
       fact.evidence = [name, "events.ndjson"];
       fact.status = "failed";
       const result = await run(plan);
-      if (shrink && plan.variant === "mutation" && duplicateDetected(result)) {
+      const expectedDuplicate = shrink && plan.variant === "mutation";
+      const failure = result.failure;
+      if (failure?.kind === "business") {
         stage = "minimize";
         const minimum = await minimizePlan(plan, result, run);
-        assert(minimum.steps.length < plan.steps.length);
-        stage = "confirm";
-        assert(duplicateDetected(await run(minimum)));
-        await write("smallest-plan.json", minimum);
-        fact.evidence.push("smallest-plan.json");
-      } else {
-        report.firstFailure = verdict(result);
-        if (report.firstFailure) break;
-        assert(!shrink || plan.variant !== "mutation");
+        if (minimum.steps.length < plan.steps.length) {
+          stage = "confirm";
+          const confirmed = await run(minimum);
+          if (confirmed.failure?.kind === "infrastructure") {
+            report.firstFailure = confirmed.failure;
+            break;
+          }
+          if (reproduces(confirmed, failure)) {
+            await write("smallest-plan.json", minimum);
+            fact.evidence.push("smallest-plan.json");
+            if (expectedDuplicate && duplicateDetected(result) && duplicateDetected(confirmed)) {
+              fact.status = "passed";
+              continue;
+            }
+          }
+        }
       }
+      if (failure) {
+        report.firstFailure = failure;
+        break;
+      }
+      assert(!expectedDuplicate, "missing-duplicate");
       fact.status = "passed";
     }
     signal.throwIfAborted();
@@ -216,7 +234,11 @@ export async function execute(plans: Plan[], signal: AbortSignal, shrink = false
       )
         ? error.message
         : "incomplete";
-    report.firstFailure ??= { kind: "infrastructure", action: stage, assertionId: id };
+    const cause = attempts.at(-1)?.failure;
+    report.firstFailure ??=
+      cause?.kind === "infrastructure"
+        ? cause
+        : { kind: "infrastructure", action: stage, assertionId: id };
   }
   await write("cleanup.json", cleanups);
   const clean = cleanups.length > 0 && cleanups.every(cleanScenario);

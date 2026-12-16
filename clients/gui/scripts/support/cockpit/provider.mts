@@ -27,6 +27,13 @@ function chunk(content: string, finish: string | null = null) {
   );
 }
 
+export function cancelHeld(held: Map<number, { destroyed: boolean; destroy(): void }>) {
+  for (const response of held.values()) {
+    if (!response.destroyed) response.destroy();
+  }
+  held.clear();
+}
+
 export async function startProvider(attempt: number, actions: readonly Action[] = script) {
   assert(Number.isSafeInteger(attempt) && attempt > 0 && actions.length > 0 && actions.length <= 8);
   assert(actions.every((action) => ["finish", "hold", "cancel"].includes(action)));
@@ -85,7 +92,7 @@ export async function startProvider(attempt: number, actions: readonly Action[] 
     release,
     holding: (ordinal: number) => held.has(ordinal),
     cancel() {
-      for (const ordinal of held.keys()) release(ordinal, "cancel");
+      cancelHeld(held);
     },
     async close() {
       this.cancel();
