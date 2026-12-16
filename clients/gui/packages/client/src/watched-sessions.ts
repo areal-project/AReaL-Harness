@@ -1,4 +1,4 @@
-import type { ConversationOpenParams } from "./protocol.js";
+import type { LoopbackSessionWatchParams } from "./protocol.js";
 import { record } from "./bootstrap.js";
 import {
   applyConversationPatch,
@@ -20,7 +20,13 @@ type Watched = {
   refs: number;
   read: Fresh<SessionRead>;
   generation: number;
-  opening?: Promise<void>;
+  opening?: {
+    connection?: ReadConnectionIdentity;
+    persisted: boolean;
+    settled: Promise<void>;
+    wait: Promise<void>;
+    supersede(): void;
+  };
 };
 type Owner = {
   transport(): ReadTransport | undefined;
@@ -45,7 +51,10 @@ export class WatchedSessionSet {
     const existing = this.#entries.get(key);
     if (existing) existing.refs++;
     else {
-      const cached = this.owner.peekCached?.(target);
+      const cached =
+        this.owner.connection() &&
+        this.owner.project(target.projectId) &&
+        this.owner.peekCached?.(target);
       this.#entries.set(key, {
         target,
         refs: 1,
@@ -55,51 +64,60 @@ export class WatchedSessionSet {
       this.#publish();
       this.#begin(key);
     }
+    const watched = this.#entries.get(key);
     let released = false;
     return () => {
       if (released) return;
       released = true;
       const entry = this.#entries.get(key);
-      if (!entry || --entry.refs > 0) return;
+      if (!entry || entry !== watched || --entry.refs > 0) return;
       this.#entries.delete(key);
       entry.generation++;
       const value = entry.read.state === "fresh" ? entry.read.value : undefined;
       if (value) this.owner.cacheSession?.(value);
-      const transport = this.owner.transport();
-      if (value && transport)
-        void transport
-          .request(
-            "subscription.close",
-            { subscriptionId: value.subscriptionId },
-            { projectId: value.projectId, serviceGeneration: value.serviceGeneration },
-          )
-          .catch(() => {});
+      if (value) this.#close(value);
       this.#publish();
     };
+  }
+
+  lease(target: Target) {
+    const key = `${target.projectId}:${target.threadId}`;
+    const entry = this.#entries.get(key);
+    const connection = this.owner.connection();
+    return () =>
+      !!entry &&
+      !!connection &&
+      this.owner.connection() === connection &&
+      this.#entries.get(key) === entry;
   }
 
   async capture<T>(target: Target, snapshot: () => T): Promise<T> {
     const transport = this.owner.transport();
     const connection = this.owner.connection();
     const project = this.owner.project(target.projectId);
-    if (!transport || !connection || project?.state !== "ready" || !project.serviceGeneration)
-      throw new Error("Project Core unavailable");
+    if (!transport || !connection || !project) throw new Error("Project Core unavailable");
     const key = `${target.projectId}:${target.threadId}`;
     const release = this.watch(target);
     try {
       const entry = this.#entries.get(key);
       if (!entry) throw new Error("Conversation unavailable");
-      if (entry.read.state !== "fresh") await (entry.opening ?? this.#begin(key));
+      if (!entry.opening && entry.read.state !== "fresh") this.#begin(key);
+      // 读取期间项目可能转为就绪，跟随同一观察的最新基线，不等待已被替换的响应。
+      while (entry.opening && this.owner.connection() === connection) await entry.opening.wait;
       const read = entry.read;
+      const current = this.owner.project(target.projectId);
       if (
         read.state !== "fresh" ||
         read.value.connectionId !== connection.connectionId ||
         read.value.gatewayGeneration !== connection.gatewayGeneration ||
-        read.value.serviceGeneration !== project.serviceGeneration ||
+        !current ||
+        (read.value.access?.kind === "persisted"
+          ? !this.#canReadPersisted(current, connection)
+          : current.state !== "ready" ||
+            read.value.serviceGeneration !== current.serviceGeneration) ||
         this.#entries.get(key) !== entry ||
         this.owner.transport() !== transport ||
-        this.owner.connection() !== connection ||
-        this.owner.project(target.projectId)?.serviceGeneration !== project.serviceGeneration
+        this.owner.connection() !== connection
       )
         throw new Error("Conversation unavailable");
       return snapshot();
@@ -118,14 +136,36 @@ export class WatchedSessionSet {
     if (!this.#entries.size) return;
     for (const [key, entry] of this.#entries) {
       if (changed && !changed(entry.target.projectId)) continue;
-      if (entry.read.state === "fresh") entry.read = stale(entry.read);
+      const connection = this.owner.connection();
+      if (
+        connection &&
+        this.owner.project(entry.target.projectId)?.state === "starting" &&
+        ((entry.opening?.persisted && entry.opening.connection === connection) ||
+          (entry.read.state === "fresh" &&
+            entry.read.value.access?.kind === "persisted" &&
+            entry.read.value.connectionId === connection.connectionId))
+      )
+        continue;
+      if (entry.read.state === "fresh") {
+        this.#close(entry.read.value);
+        entry.read = stale(entry.read);
+      }
       this.#begin(key);
+    }
+    this.#publish();
+  }
+
+  resetOwner() {
+    for (const entry of this.#entries.values()) {
+      entry.generation++;
+      entry.read = { state: "loading" };
     }
     this.#publish();
   }
 
   clear() {
     this.#entries.clear();
+    this.view = new Map();
   }
 
   /** 属于某个附加观察的事件在这里消费，返回 true；其余交回选中会话处理。 */
@@ -151,6 +191,7 @@ export class WatchedSessionSet {
           (eventError.code === "HISTORY_BUDGET_TOO_SMALL" ||
             eventError.code === "RESPONSE_TOO_LARGE");
         if (deterministicInvalidation) {
+          this.#close(current);
           const failure =
             this.owner.readFailure?.(eventError) ??
             ({
@@ -192,46 +233,102 @@ export class WatchedSessionSet {
     entry.read = read;
     this.#publish();
   }
+  #close(value: SessionRead) {
+    if (value.connectionId !== this.owner.connection()?.connectionId) return;
+    void this.owner
+      .transport()
+      ?.request(
+        "subscription.close",
+        { subscriptionId: value.subscriptionId },
+        { projectId: value.projectId, serviceGeneration: value.serviceGeneration },
+      )
+      .catch(() => {});
+  }
   #reload(key: string, entry: Watched) {
+    if (entry.read.state === "fresh") this.#close(entry.read.value);
     this.#set(key, entry, stale(entry.read));
     this.#begin(key);
+  }
+
+  #canReadPersisted(project: ShellProject, connection: ReadConnectionIdentity) {
+    return !!(
+      connection.persistedHistory &&
+      connection.persistedWatch &&
+      project.kind !== "cloud" &&
+      !project.projectId.startsWith("cloud-session:") &&
+      ["stopped", "stopping", "starting"].includes(project.state)
+    );
   }
 
   #begin(key: string) {
     const entry = this.#entries.get(key);
     if (!entry) return;
-    const opening = this.#open(key, entry).finally(() => {
-      if (entry.opening === opening) entry.opening = undefined;
+    const previous = entry.opening;
+    previous?.supersede();
+    const connection = this.owner.connection();
+    const project = this.owner.project(entry.target.projectId);
+    const persisted = !!(connection && project && this.#canReadPersisted(project, connection));
+    let supersede!: () => void;
+    const replaced = new Promise<void>((resolve) => {
+      supersede = resolve;
     });
-    entry.opening = opening;
-    void opening.catch(() => {});
-    return opening;
+    const settled = this.#open(key, entry, persisted).finally(() => {
+      if (entry.opening?.settled === settled) entry.opening = undefined;
+    });
+    const wait = Promise.race([settled, replaced]);
+    entry.opening = { connection, persisted, settled, wait, supersede };
+    void wait.catch(() => {});
   }
 
-  async #open(key: string, entry: Watched): Promise<void> {
+  async #open(key: string, entry: Watched, persisted: boolean): Promise<void> {
     const generation = ++entry.generation;
     const transport = this.owner.transport();
     const connection = this.owner.connection();
     if (!transport || !connection) return;
+    const previous = entry.opening;
     const project = this.owner.project(entry.target.projectId);
-    if (!project?.serviceGeneration || project.state !== "ready") {
+    if (!project) {
+      this.owner.evictCached?.(entry.target);
+      this.#set(key, entry, { state: "unavailable", error: "Project unavailable" });
+      return;
+    }
+    if (!persisted && (!project.serviceGeneration || project.state !== "ready")) {
       this.#set(key, entry, stale(entry.read, "Project Core unavailable"));
       return;
     }
     const context = {
       projectId: entry.target.projectId,
-      serviceGeneration: project.serviceGeneration,
+      ...(project.serviceGeneration ? { serviceGeneration: project.serviceGeneration } : {}),
     };
     const current = () =>
       this.#entries.get(key) === entry &&
       entry.generation === generation &&
       transport === this.owner.transport();
     try {
-      const value = await transport.request(
-        "session.watch",
-        { threadId: entry.target.threadId, view: "conversation" } satisfies ConversationOpenParams,
-        context,
-      );
+      const request = () =>
+        transport.request(
+          "session.watch",
+          {
+            threadId: entry.target.threadId,
+            view: "conversation",
+            ...(persisted ? { mode: "persisted" } : {}),
+          } satisfies LoopbackSessionWatchParams,
+          context,
+        );
+      const value = await request().catch(async (error: unknown) => {
+        // 部分 Host 在旧观察返回前仍计入名额。只在本连接切换为实时读取时补试一次。
+        if (
+          persisted ||
+          !previous?.persisted ||
+          previous.connection !== connection ||
+          this.owner.readFailure?.(error).code !== "LIMIT_EXCEEDED" ||
+          !current()
+        )
+          throw error;
+        await previous.settled.catch(() => {});
+        if (!current()) throw error;
+        return request();
+      });
       if (!current()) {
         if (identity(value))
           void transport
@@ -245,16 +342,38 @@ export class WatchedSessionSet {
         value.sequence !== 0 ||
         value.projectId !== entry.target.projectId ||
         value.threadId !== entry.target.threadId ||
-        value.serviceGeneration !== context.serviceGeneration ||
-        value.view !== "conversation" ||
+        typeof value.serviceGeneration !== "string" ||
+        !value.serviceGeneration ||
+        (context.serviceGeneration !== undefined &&
+          value.serviceGeneration !== context.serviceGeneration) ||
+        (persisted
+          ? !record(value.access) ||
+            value.access.kind !== "persisted" ||
+            value.access.readOnly !== true ||
+            typeof value.access.snapshotId !== "string" ||
+            !value.access.snapshotId
+          : value.access !== undefined) ||
         !record(value.snapshot) ||
+        !record(value.snapshot.thread) ||
+        value.snapshot.thread.id !== entry.target.threadId ||
+        value.view !== "conversation" ||
         value.connectionId !== live?.connectionId ||
         value.gatewayGeneration !== live?.gatewayGeneration
-      )
+      ) {
+        if (
+          identity(value) &&
+          value.connectionId === live?.connectionId &&
+          value.projectId === context.projectId
+        )
+          void transport
+            .request("subscription.close", { subscriptionId: value.subscriptionId }, context)
+            .catch(() => {});
         throw new Error("Invalid conversation baseline");
+      }
       const freshValue: SessionRead = {
         ...value,
-        ...context,
+        projectId: context.projectId,
+        serviceGeneration: value.serviceGeneration,
         threadId: entry.target.threadId,
         view: "conversation",
         snapshot: value.snapshot,
@@ -269,7 +388,11 @@ export class WatchedSessionSet {
         const failure = this.owner.readFailure?.(error);
         const message =
           failure?.message ?? (error instanceof Error ? error.message : "Conversation unavailable");
-        if (this.owner.isAuthoritativeUnavailable?.(error)) {
+        if (
+          this.owner.isAuthoritativeUnavailable?.(error) ||
+          ["UNAUTHORIZED", "FORBIDDEN", "PERMISSION_DENIED"].includes(failure?.code ?? "") ||
+          !this.owner.project(entry.target.projectId)
+        ) {
           this.owner.evictCached?.(entry.target);
           this.#set(key, entry, {
             state: "unavailable",

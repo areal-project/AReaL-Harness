@@ -1,6 +1,7 @@
 import type { HostClient, SessionRead } from "@areal/client";
 import { projectReadingWindow, type ReadingWindow } from "./host-snapshot.js";
 import { refreshReadingWindow } from "./host-history-cache.js";
+import type { WatchedTarget } from "./services.js";
 import type { Observation } from "./host-services.js";
 
 export function createWatchedHistory(
@@ -41,7 +42,11 @@ export function createWatchedHistory(
           session,
           version,
           freshness: read.state,
-          thread: isStalePreview ? { ...projectedThread, staleHistory: true } : projectedThread,
+          thread: {
+            ...projectedThread,
+            ...(session.access?.kind === "persisted" ? { persistedHistory: true } : {}),
+            ...(isStalePreview ? { staleHistory: true } : {}),
+          },
         };
         projected.set(window, cached);
       }
@@ -63,15 +68,26 @@ export function createWatchedHistory(
   function find(generation: string) {
     return [...windows.values()].find((owner) => owner.viewGeneration === generation);
   }
-  function watch(
-    target: { projectId: string; threadId: string },
+  function resolveTarget(
+    target: WatchedTarget,
     ids: Map<string, string>,
     threadTargets: Map<string, string>,
   ) {
     const projectId =
+      (target.parentThreadId
+        ? threadTargets.get(`${target.projectId}:${target.parentThreadId}`)
+        : undefined) ??
       threadTargets.get(`${target.projectId}:${target.threadId}`) ??
       [...ids].find(([, alias]) => alias === target.projectId)?.[0] ??
       target.projectId;
+    return { projectId, threadId: target.threadId };
+  }
+  function watch(
+    target: WatchedTarget,
+    ids: Map<string, string>,
+    threadTargets: Map<string, string>,
+  ) {
+    const { projectId } = resolveTarget(target, ids, threadTargets);
     const key = `${projectId}:${target.threadId}`;
     const release = client.watchSession({ projectId, threadId: target.threadId });
     return () => {
@@ -93,7 +109,9 @@ export function createWatchedHistory(
     const watchedTarget =
       target &&
       projectId &&
-      (session?.projectId !== projectId || session.threadId !== target.threadId)
+      (session?.projectId !== projectId ||
+        session.threadId !== target.threadId ||
+        client.watchedSnapshot().has(`${projectId}:${target.threadId}`))
         ? { projectId, threadId: target.threadId }
         : undefined;
     const key = watchedTarget ? `${watchedTarget.projectId}:${watchedTarget.threadId}` : undefined;
@@ -114,5 +132,5 @@ export function createWatchedHistory(
       0,
     );
   }
-  return { watchedThreads, resolveWatched, reservedBytes, watch, current, find };
+  return { resolveTarget, watchedThreads, resolveWatched, reservedBytes, watch, current, find };
 }

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
-import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
+import type { Browser, Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { gui, playwright } from "../../journey-fixture.mjs";
 import { createRendererSmokeServer } from "../../vite-smoke-server.mjs";
 import { cleanupStack, contextCloser } from "../cleanup.mts";
@@ -32,7 +32,7 @@ export function projectionPlan(name: string | undefined, seed: number, mutation:
           size: 8 + (seed % 57),
         }
       : undefined;
-  return { version: 1, mode: "projection", case: name, seed, history, mutation };
+  return { version: 1, mode: "projection", case: name, seed, history, mutation } as const;
 }
 type Recipe = ReturnType<typeof projectionPlan>;
 type Observe = (step: string, data: object) => void;
@@ -175,7 +175,9 @@ async function failedPage(page: Page, mutation: boolean, observe: Observe) {
   await advance(page, 1);
   await retry.waitFor();
   observe("advance", { domain: "renderer", beforeMs: 5999, hintMs: 6000 });
-  await page.getByText("Release", { exact: true }).evaluate((button) => button.click());
+  await page
+    .getByText("Release", { exact: true })
+    .evaluate((button: HTMLButtonElement) => button.click());
   await page.locator('[data-failure="PROVIDER_LOST"]').waitFor();
   const open = page.getByRole("button", { name: "打开浏览器" });
   await open.waitFor();
@@ -260,10 +262,11 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     release = await checkRelease();
     signal.throwIfAborted();
     // 独立服务模式下 Vite 收到 SIGTERM 会直接退出。由 CLI 持有监听端口，先清理再落盘。
-    const vite = await createRendererSmokeServer({
+    const serverOptions = {
       entry: "test-fixtures/cockpit.html",
       server: { middlewareMode: true, watch: null, hmr: false },
-    });
+    };
+    const vite = await createRendererSmokeServer(serverOptions);
     stack.defer("vite", async () => {
       try {
         // 冷启动中断时，等预构建写完再删缓存，避免后台写入重新创建目录。
@@ -289,7 +292,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     await mkdir(env.TMPDIR);
     await mkdir(env.XDG_RUNTIME_DIR, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
-    const browser = await playwright.chromium.launch({
+    const browser: Browser = await playwright.chromium.launch({
       env,
       executablePath: env.AREAL_CHROMIUM,
       headless: true,

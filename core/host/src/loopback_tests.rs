@@ -477,6 +477,9 @@ async fn unauthenticated_business_and_non_negotiated_methods_are_rejected() {
         let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
         write(&mut socket, json!({"version":1,"id":"early","method":"host.status","params":{}})).await;
         closed(&mut socket).await;
+        let mut before_hello = connect(&ticket, ELECTRON_ORIGIN).await;
+        write(&mut before_hello, json!({"version":1,"id":"watch","method":"session.watch","context":{"projectId":"p"},"params":{"threadId":"child","view":"conversation","mode":"persisted"}})).await;
+        closed(&mut before_hello).await;
         let mut socket = authenticate(&ticket).await;
         for method in ["web.ticket", "host.stop", "projects.list", "gui.attachSource"] {
             write(&mut socket, json!({"version":1,"id":"forbidden","method":method,"params":{}})).await;
@@ -534,11 +537,20 @@ async fn persisted_history_reads_stopped_project_without_activation_or_unknown_r
         let mut unnegotiated = authenticate(&unnegotiated_ticket).await;
         write(&mut unnegotiated,json!({"version":1,"id":"denied","method":"session.openPersisted","context":{"projectId":"persisted"},"params":{"threadId":thread,"view":"conversation"}})).await;
         assert_eq!(read(&mut unnegotiated).await["error"]["code"],"methodNotFound");
+        let watch = json!({"threadId":thread,"view":"conversation","mode":"persisted"});
+        write(&mut unnegotiated,json!({"version":1,"id":"denied-watch","method":"session.watch","context":{"projectId":"persisted"},"params":watch})).await;
+        assert_eq!(read(&mut unnegotiated).await["error"]["code"],"methodNotFound");
         drop(unnegotiated);
         let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap(); let mut socket = connect(&ticket,ELECTRON_ORIGIN).await;
-        write(&mut socket,json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["gui-read-v1","persistedHistoryV1"],"ticket":ticket.ticket,"expectedGeneration":ticket.generation}})).await;
+        write(&mut socket,json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["gui-read-v1","persistedHistoryV1","sessionWatchPersistedV1"],"ticket":ticket.ticket,"expectedGeneration":ticket.generation}})).await;
         let hello = read(&mut socket).await; assert!(hello["result"]["methods"].as_array().unwrap().iter().any(|method|method=="session.openPersisted"));
+        assert!(hello["result"]["negotiatedCapabilities"].as_array().unwrap().iter().any(|cap|cap=="sessionWatchPersistedV1"));
         let context = json!({"projectId":"persisted","serviceGeneration":generation});
+        for wrong in [json!({"projectId":"another"}),json!({"projectId":"persisted","serviceGeneration":"other"})] {
+            write(&mut socket,json!({"version":1,"id":"wrong-watch","method":"session.watch","context":wrong,"params":watch})).await;
+            let response=read(&mut socket).await;
+            assert!(response.get("error").is_some() && response.get("result").is_none(),"{response}");
+        }
         write(&mut socket,json!({"version":1,"id":"live","method":"session.open","context":context,"params":{"threadId":thread,"view":"conversation"}})).await;
         assert!(read(&mut socket).await.get("error").is_some());
         write(&mut socket,json!({"version":1,"id":"wrong-generation","method":"session.openPersisted","context":{"projectId":"persisted","serviceGeneration":"different"},"params":{"threadId":thread,"view":"conversation"}})).await;
@@ -551,6 +563,16 @@ async fn persisted_history_reads_stopped_project_without_activation_or_unknown_r
         assert_eq!(opened["access"]["kind"],"persisted"); assert_eq!(opened["access"]["readOnly"],true);
         assert_eq!(opened["serviceGeneration"],generation); assert_eq!(opened["snapshot"]["thread"]["turns"][0]["status"],"inProgress");
         let subscription = opened["subscriptionId"].clone();
+        write(&mut socket,json!({"version":1,"id":"watch","method":"session.watch","context":context,"params":watch})).await;
+        let watched=read(&mut socket).await;
+        let extra=&watched["result"];
+        assert_eq!(extra["access"]["kind"],"persisted","{watched}");
+        assert_eq!(extra["access"]["readOnly"],true);
+        assert_eq!(extra["serviceGeneration"],generation);
+        assert_eq!(extra["snapshot"]["thread"],opened["snapshot"]["thread"]);
+        assert_ne!(extra["subscriptionId"],subscription);
+        write(&mut socket,json!({"version":1,"id":"close-watch","method":"subscription.close","context":context,"params":{"subscriptionId":extra["subscriptionId"]}})).await;
+        assert_eq!(read(&mut socket).await["result"]["closed"],true);
         write(&mut socket,json!({"version":1,"id":"media","method":"artifact.read","context":context,"params":{"view":"conversation","threadId":thread,"serviceGeneration":generation,"subscriptionId":subscription,"turnId":"turn","itemId":"user","uri":uri}})).await;
         assert_eq!(read(&mut socket).await["result"]["totalBytes"],blob.len());
         write(&mut socket,json!({"version":1,"id":"forged","method":"artifact.read","context":context,"params":{"view":"conversation","threadId":thread,"serviceGeneration":generation,"subscriptionId":subscription,"turnId":"turn","itemId":"wrong-item","uri":uri}})).await;
@@ -1555,7 +1577,7 @@ async fn shell_update_is_sent_before_session_invalidated_on_host_change() {
                 "method": "hello",
                 "params": {
                     "protocolVersions": [1],
-                    "capabilities": ["gui-read-v1", "persistedHistoryV1"],
+                    "capabilities": ["gui-read-v1", "persistedHistoryV1","sessionWatchPersistedV1"],
                     "ticket": ticket.ticket,
                     "expectedGeneration": ticket.generation
                 }
@@ -1589,6 +1611,14 @@ async fn shell_update_is_sent_before_session_invalidated_on_host_change() {
         .await;
         assert!(read(&mut socket).await.get("result").is_some());
 
+        write(&mut socket, json!({
+            "version": 1, "id": "child", "method": "session.watch",
+            "context": {"projectId":"ordered","serviceGeneration":generation},
+            "params": {"threadId":thread,"view":"conversation","mode":"persisted"}
+        })).await;
+        let child = read(&mut socket).await;
+        assert_eq!(child["result"]["access"]["kind"],"persisted","{child}");
+
         // Trigger a Host change that both updates shell project state and invalidates the reader.
         {
             let mut slots = fixture.host.slots.borrow_mut();
@@ -1608,6 +1638,10 @@ async fn shell_update_is_sent_before_session_invalidated_on_host_change() {
             "expected shell update before session.invalidated, got first={first} second={second}"
         );
         assert_eq!(second["method"], "session.invalidated");
+        let third = read(&mut socket).await;
+        assert_eq!(third["method"], "session.invalidated");
+        assert_ne!(second["params"]["subscriptionId"],third["params"]["subscriptionId"]);
+        assert!([second,third].iter().any(|event|event["params"]["subscriptionId"] == child["result"]["subscriptionId"]));
     })
     .await;
 }
@@ -2714,7 +2748,11 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
                 continue;
             }
             let result = match req["method"].as_str().unwrap() {
-                "initialize" | "areal/capabilities" => json!({}),
+                "initialize" => json!({}),
+                "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
+                "areal/thread/observe" => {
+                    json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
+                }
                 "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
                 method => panic!("unexpected Core method {method}"),
             };
@@ -2726,6 +2764,116 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
         }
     });
     workspace
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn watched_panels_replace_pending_history_during_wake() {
+    tokio::task::LocalSet::new()
+        .run_until(exercise_pending_watches())
+        .await;
+}
+
+async fn exercise_pending_watches() {
+    let mut fixture = Fixture::start().await;
+    browser_project(&mut fixture).await;
+    let host = &fixture.host;
+    let ticket = fixture
+        .client()
+        .await
+        .web_ticket(ELECTRON_ORIGIN)
+        .await
+        .unwrap();
+    let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+    write(&mut socket, json!({"version":1,"id":"hello","method":"hello","params":{
+            "protocolVersions":[1],"capabilities":["gui-read-v1","persistedHistoryV1","sessionWatchPersistedV1"],
+            "ticket":ticket.ticket,"expectedGeneration":ticket.generation
+        }})).await;
+    assert!(read(&mut socket).await.get("result").is_some());
+
+    // 让两个面板的历史读取都等待项目锁，直到观察已升级到实时订阅。
+    let capacity = host.read_models.baseline_capacity();
+    let _permits = capacity
+        .try_acquire_many(capacity.available_permits() as u32)
+        .unwrap();
+    let gate = host.gate("project").unwrap();
+    let _guard = gate.write().await;
+    let mut replies = BTreeMap::new();
+    for state in ["stopped", "starting", "ready"] {
+        host.slots.borrow_mut().get_mut("project").unwrap().state = state.into();
+        let live = state == "ready";
+        let mut close = None;
+        if live {
+            let service = host.slots.borrow()["project"].service.clone().unwrap();
+            close = Some(
+                host.schedules
+                    .connections
+                    .connect_test_core(host.clone(), "project", service)
+                    .await
+                    .unwrap(),
+            );
+        }
+        for thread in ["side", "agent"] {
+            let mut params = json!({"threadId":thread,"view":"conversation"});
+            let mut context = json!({"projectId":"project"});
+            if live {
+                context["serviceGeneration"] = json!("service");
+            } else {
+                params["mode"] = json!("persisted");
+            }
+            write(&mut socket,json!({"version":1,"id":format!("{state}-{thread}"),"method":"session.watch","params":params,"context":context})).await;
+        }
+        // 以同连接的同步校验错误为屏障，确保 Host 已接收本轮请求。
+        write(
+            &mut socket,
+            json!({"version":1,"id":"barrier","method":"session.watch","params":{}}),
+        )
+        .await;
+        while !live || replies.len() < 6 {
+            let response = read(&mut socket).await;
+            let id = response["id"].as_str().unwrap();
+            if id == "barrier" {
+                if live {
+                    continue;
+                }
+                break;
+            }
+            assert_ne!(response["error"]["code"], "LIMIT_EXCEEDED", "{response}");
+            assert!(replies.insert(id.to_owned(), response).is_none());
+        }
+        if let Some(close) = close {
+            // 两个实时订阅和两个不同目标的在途读取仍应占满原有四席。
+            for id in ["third", "fourth", "fifth"] {
+                write(
+                    &mut socket,
+                    json!({
+                        "version": 1, "id": id, "method": "session.watch",
+                        "context": {"projectId":"project"},
+                        "params": {"threadId":id, "view":"conversation", "mode":"persisted"}
+                    }),
+                )
+                .await;
+            }
+            loop {
+                let response = read(&mut socket).await;
+                if response["id"] == "barrier" {
+                    continue;
+                }
+                assert_eq!(response["id"], "fifth", "{response}");
+                assert_eq!(response["error"]["code"], "LIMIT_EXCEEDED", "{response}");
+                break;
+            }
+            close();
+        }
+    }
+    for thread in ["side", "agent"] {
+        for state in ["stopped", "starting"] {
+            let reply = &replies[&format!("{state}-{thread}")];
+            assert_eq!(reply["error"]["code"], "RESYNC_REQUIRED", "{reply}");
+        }
+        let live = &replies[&format!("ready-{thread}")];
+        assert_eq!(live["result"]["serviceGeneration"], "service", "{live}");
+        assert_eq!(live["result"]["snapshot"]["thread"]["id"], thread);
+    }
 }
 
 async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {

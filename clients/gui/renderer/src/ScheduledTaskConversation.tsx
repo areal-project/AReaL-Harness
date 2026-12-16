@@ -67,11 +67,12 @@ export function ScheduledTaskConversation({
   const effectiveRead =
     read.scope === readScope ? read : { scope: readScope, status: "pending" as const };
   useEffect(() => {
-    if (!connected || !target) return;
+    if ((!connected && !platformReads?.readWatched) || !target) return;
     let live = true;
     const release = platformReads?.watch?.({ projectId: project.id, threadId: target });
     setRead({ scope: readScope, status: "pending" });
-    void action("open", { projectId: project.id, threadId: target })
+    const request = { projectId: project.id, threadId: target };
+    void (platformReads?.readWatched?.(request) ?? action("open", request))
       .then(() => {
         if (live) setRead({ scope: readScope, status: "ready" });
       })
@@ -83,7 +84,12 @@ export function ScheduledTaskConversation({
       release?.();
     };
   }, [action, platformReads, project.id, connected, generation, target, retry, readScope]);
-  const thread = target ? project.state?.threads?.[target] : undefined;
+  const observed = target
+    ? (platformReads?.readWatched ? project.state?.watchedThreads : project.state?.threads)?.[
+        target
+      ]
+    : undefined;
+  const thread = observed?.id === target ? observed : undefined;
   return (
     <main
       className="task-conversation"
@@ -157,7 +163,13 @@ export function ScheduledTaskConversation({
         </p>
       )}
       <DelayedVisible
-        active={Boolean(bound && connected && effectiveRead.status === "pending" && !thread)}
+        active={Boolean(
+          !platformReads?.readWatched &&
+          bound &&
+          connected &&
+          effectiveRead.status === "pending" &&
+          !thread,
+        )}
       >
         <p role="status" className="task-plan-note">
           {t("operations.schedules.readingSource")}
@@ -169,7 +181,7 @@ export function ScheduledTaskConversation({
             {renderConversation(project, thread, undefined, {
               readOnly:
                 effectiveRead.status !== "ready" ||
-                Boolean(thread.staleHistory) ||
+                Boolean(thread.staleHistory || thread.persistedHistory) ||
                 !!thread.desktop?.archived,
             })}
           </section>

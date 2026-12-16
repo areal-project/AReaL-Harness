@@ -13,13 +13,15 @@ import { readHostSnapshot, readProjectService } from "../host-observation.mts";
 import { readCoreThread } from "../core-observation.mjs";
 import { setupAnswer, answer, firstDelta, script, type startProvider } from "./provider.mts";
 import type { router } from "./router.mts";
-import { oracle, type Plan, type Observation } from "./plan.mts";
+import { isFault, oracle, type Plan, type Observation } from "./plan.mts";
 import type { Result } from "./live.mts";
 import type { Page } from "../../../app/node_modules/playwright-core/index.js";
 
-type Live = {
+export type Live = {
   page: Page;
   host: Awaited<ReturnType<typeof startWebWorkbenchHost>>;
+  crash: (pid: number) => void;
+  relaunch: () => ReturnType<typeof startWebWorkbenchHost>;
   workspace: string;
   wire: ReturnType<typeof router>;
   provider: Awaited<ReturnType<typeof startProvider>>;
@@ -68,6 +70,11 @@ export function timedOut(name: string, withhold: boolean): never {
   if (name === "command-read" && withhold) throw Error("missing-withheld-read");
   if (name === "command-read" || name === "projection-accepted") oracle(false, "originalReceipt");
   if (name === "projection-unknown" || name === "withheld-recheck") oracle(false, "unknown");
+  if (name === "retry-terminal") oracle(false, "failedTurn");
+  if (name === "healthy-turn") oracle(false, "healthyTurn");
+  if (name === "fresh-receipt") oracle(false, "originalReceipt");
+  if (["crash-exit", "fresh-hello", "reopen-project", "retire-send", "stream-close"].includes(name))
+    oracle(false, "retirement");
   if (name === "terminal") oracle(false, "terminalAnswer");
   throw Error(name);
 }
@@ -163,7 +170,12 @@ export async function scenario(plan: Plan, live: Live) {
     await client.call("areal/turn/start", {
       requestId: randomUUID(),
       threadId,
-      input: [{ type: "text", text: "setup-" + plan.seed }],
+      input: [
+        {
+          type: "text",
+          text: "setup-" + plan.seed,
+        },
+      ],
     });
   } finally {
     client.socket.close();
@@ -171,6 +183,7 @@ export async function scenario(plan: Plan, live: Live) {
   type Turn = {
     id: string;
     status: string;
+    error?: { code?: string; outcome?: { code?: string } };
     items: (
       | { type: "userMessage"; content: { text?: string }[] }
       | { type: "agentMessage"; text?: string }
@@ -180,23 +193,44 @@ export async function scenario(plan: Plan, live: Live) {
     readCoreThread({ binary: coreBin, env, gui, threadId, project, workspace });
   const previous = await wait("existing-thread", async () => {
     const { turns } = await read();
-    return turns.length === 1 && turns[0].status === "completed" && turns[0].id;
+    if (turns.length === 1 && turns[0].status === "completed") return turns[0].id;
   });
+  record("existingThread", "core");
+  if (plan.case === "error-propagation") {
+    result.step = plan.steps[1].ref;
+    wire.armHistory({ ...target, threadId }, plan.variant === "mutation");
+  }
   result.stage = "select-thread";
   await page.locator('.navigation-task-row[data-thread-id="' + threadId + '"]').click();
-  await wait("selection", async () => (await board.getAttribute("data-thread-id")) === threadId);
-  await page
-    .locator('[data-turn-status="completed"]')
-    .filter({ hasText: setupAnswer })
-    .first()
-    .waitFor();
-  record("existingThread", "core");
+  if (plan.case !== "error-propagation") {
+    await wait("selection", async () => (await board.getAttribute("data-thread-id")) === threadId);
+    await page
+      .locator('[data-turn-status="completed"]')
+      .filter({ hasText: setupAnswer })
+      .first()
+      .waitFor();
+  }
   await wait(
     "setup-requests",
     () => provider.records.length === 1 && provider.records.every((r) => r.finished),
   );
   const initial = wire.current()?.identity;
   assert(initial && initial.hostId === host.hostId && initial.generation === host.generation);
+  if (isFault(plan.case)) {
+    result.step = plan.steps[1].ref;
+    result.stage = plan.case;
+    const { liveFault } = await import("./live-faults.mts");
+    return liveFault(plan.case, plan.variant === "mutation", {
+      ...live,
+      target: { ...target, threadId },
+      previous,
+      read,
+      wait,
+      send,
+      stream,
+      project,
+    });
+  }
   let turnId: string | undefined;
   for (const step of plan.steps.slice(1)) {
     result.step = step.ref;

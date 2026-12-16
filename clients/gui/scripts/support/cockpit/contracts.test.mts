@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { planFor, validatePlan, OracleFailure } from "./plan.mts";
-import { cancelHeld, startProvider, firstDelta, answer } from "./provider.mts";
+import { planFor, validatePlan, OracleFailure, faults, isFault } from "./plan.mts";
+import { cancelHeld, startProvider, firstDelta, answer, retryScript } from "./provider.mts";
 import { router } from "./router.mts";
 import { cleanupStack, scenarioHandles } from "./cleanup.mts";
 import { originalReceipt, resendOnRecovery, timedOut } from "./scenario.mts";
-import { diagnostic, execute, identity, verdict } from "./report.mts";
+import { detected, diagnostic, execute, identity, verdict } from "./report.mts";
 import { advance, project, projectionPlan } from "./test-fixtures/projection.mts";
 import { measure, summarize, type Sample } from "./scorecard.mts";
 import { duplicateDetected, minimizePlan } from "./minimize.mts";
@@ -188,6 +188,79 @@ test("bounded data-only plans reject drift, projection, injections and missing d
 });
 
 type Bytes = string | Buffer;
+
+test("live faults accept only the named script and matching mutation evidence", () => {
+  for (const name of Object.keys(faults)) {
+    assert(isFault(name));
+    const plan = planFor(17, "mutation", "live", name);
+    assert.deepEqual(validatePlan(plan), plan);
+    assert.throws(() => validatePlan({ ...plan, steps: plan.steps.toReversed() }));
+    assert.throws(() =>
+      validatePlan({ ...plan, fixture: { ...plan.fixture, digest: "0".repeat(64) } }),
+    );
+    assert.throws(() => validatePlan({ ...plan, variant: "withheld" }));
+    assert.throws(() =>
+      validatePlan({
+        ...plan,
+        steps: [plan.steps[0], { ...plan.steps[1], url: "http://localhost" }],
+      }),
+    );
+    const stats = {
+      ...original.stats!,
+      hits: name === "host-restart-retirement" ? 2 : name === "empty-stream-retry" ? 3 : 1,
+    };
+    const result: Result = {
+      ...original,
+      stats,
+      failure: { ...original.failure!, assertionId: faults[name].oracle },
+      events: [{ source: "driver", step: "V", event: faults[name].mutation }],
+    };
+    if (name === "error-propagation" || name === "empty-stream-retry") {
+      assert(!detected(name, result));
+      result.events!.push(
+        name === "error-propagation"
+          ? { source: "renderer", step: "V", event: "wrongReadPresentation" }
+          : { source: "provider", step: "V", event: "fourthAttempt" },
+      );
+    }
+    assert(detected(name, result));
+    assert(!detected(name, { ...result, events: [] }));
+    assert(!detected(name, { ...result, failure: { ...result.failure!, assertionId: "other" } }));
+    assert(!detected(name, { ...result, stats: { ...stats, hits: 0 } }));
+    assert(!detected(name, { ...result, cleanup: { ...result.cleanup, receipt: undefined } }));
+    assert(
+      !detected(name, {
+        ...result,
+        cleanup: { ...result.cleanup, completed: scenarioHandles.toReversed() },
+      }),
+    );
+  }
+  assert(!isFault("__proto__"));
+});
+
+test("three empty HTTP 200 streams precede a healthy completion", async () => {
+  const provider = await startProvider(3, retryScript);
+  try {
+    for (const action of retryScript) {
+      const response = await fetch("http://127.0.0.1:" + provider.port + "/v1/chat/completions", {
+        method: "POST",
+        body: "{}",
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "text/event-stream");
+      const body = await response.text();
+      if (action === "empty") assert.equal(body, "");
+      else assert(body.includes("[DONE]"));
+    }
+    assert.deepEqual(
+      provider.records.map((r) => r.action),
+      retryScript,
+    );
+  } finally {
+    await provider.close();
+  }
+});
 function peer() {
   const sent: Bytes[] = [];
   let receive: (data: Bytes) => void = () => {};
@@ -223,17 +296,71 @@ const accepted = JSON.stringify({
   id: "7",
   result: { admissionState: "accepted", commandId: "S" },
 });
-function connection(wire: ReturnType<typeof router>, connectionId: string) {
+function connection(
+  wire: ReturnType<typeof router>,
+  connectionId: string,
+  generation = "H",
+  hostId = "owner",
+) {
   const socket = peer();
   const server = peer();
   wire.attach(socket, server);
-  const result = { hostId: "owner", generation: "H", gatewayGeneration: "H", connectionId };
+  const result = { hostId, generation, gatewayGeneration: generation, connectionId };
   socket.emit(JSON.stringify({ method: "hello", id: "1" }));
   server.emit(JSON.stringify({ id: "1", result }));
   socket.emit(JSON.stringify({ method: "shell.subscribe", id: "2" }));
   server.emit(JSON.stringify({ id: "2", result: { ...result, snapshot: {} } }));
   return { socket, server };
 }
+
+test("stale cursor and classification mutation bind to one connection, request and thread", () => {
+  const wire = router();
+  const other = connection(wire, "other");
+  const { socket, server } = connection(wire, "one");
+  wire.armHistory(target, true);
+  const frame = {
+    id: "H",
+    method: "session.open",
+    context: target,
+    params: { threadId: "T", view: "conversation" },
+  };
+  other.socket.emit(JSON.stringify(frame));
+  assert.equal(other.server.sent.at(-1), JSON.stringify(frame));
+  const unrelated = JSON.stringify({ ...frame, params: { ...frame.params, threadId: "other" } });
+  socket.emit(unrelated);
+  assert.equal(server.sent.at(-1), unrelated);
+  socket.emit(JSON.stringify(frame));
+  const opened = { ...target, subscriptionId: "sub", gatewayGeneration: "H", connectionId: "one" };
+  server.emit(JSON.stringify({ id: "H", result: opened }));
+  const read = JSON.parse(String(server.sent.at(-1)));
+  assert.equal(read.method, "session.history");
+  assert.equal(read.params.subscriptionId, "sub");
+  assert.equal(read.params.cursor, "stale");
+  assert.notEqual(read.id, "H");
+  const reply = JSON.stringify({
+    id: read.id,
+    error: {
+      code: "HISTORY_CURSOR_STALE",
+      retryable: false,
+      coreError: { code: -32012, data: { reason: "HISTORY_CURSOR_STALE", retryable: false } },
+    },
+  });
+  other.server.emit(reply);
+  assert.equal(other.socket.sent.at(-1), reply);
+  assert.equal(wire.stats.hits, 0);
+  server.emit(reply);
+  assert.equal(wire.stats.hits, 1);
+  assert.equal(wire.historyError?.code, "CORE_UNAVAILABLE");
+  assert.equal(wire.nativeRead?.code, -32012);
+  const received = JSON.parse(String(socket.sent.at(-1)));
+  assert.equal(received.id, "H");
+  assert.equal(received.error.retryable, true);
+  assert.equal(received.error.code, "CORE_UNAVAILABLE");
+  assert(!JSON.stringify(received).includes("HISTORY_CURSOR_STALE"));
+  server.emit(reply);
+  assert(wire.stats.invalid);
+  wire.close();
+});
 
 test("frame correlation is local to a connection and passes opaque bytes in both directions", () => {
   const wire = router();
@@ -284,7 +411,7 @@ test("holds deliver once on explicit release, closed sockets discard late traffi
     server.emit(accepted);
     assert.equal(socket.sent.length, before);
     if (disconnect) wire.disconnect();
-    wire.release();
+    assert.equal(wire.release(), !disconnect);
     assert.throws(() => wire.release());
     assert.equal(socket.sent.length, before + Number(!disconnect));
     wire.close();
@@ -293,6 +420,85 @@ test("holds deliver once on explicit release, closed sockets discard late traffi
     assert.notEqual(server.sent.at(-1), "late");
     assert.notEqual(socket.sent.at(-1), "late");
   }
+});
+
+function readOn(next: ReturnType<typeof connection>, generation: string) {
+  next.socket.emit(
+    JSON.stringify({
+      method: "command.read",
+      id: "read",
+      params: { commandId: "S" },
+      context: {
+        projectId: "P",
+        serviceGeneration: generation + "-service",
+        gatewayGeneration: generation,
+      },
+    }),
+  );
+  next.server.emit(
+    JSON.stringify({
+      id: "read",
+      result: {
+        commandId: "S",
+        method: "session.send",
+        admissionState: "accepted",
+        submissionUnknown: false,
+        threadId: "T",
+        turnId: "U",
+      },
+    }),
+  );
+}
+
+test("retirement requires a closed origin and the same Host in a new generation", () => {
+  for (const [generation, owner, close] of [
+    ["H", "owner", true],
+    ["J", "other", true],
+    ["J", "owner", false],
+  ] as const) {
+    const wire = router();
+    const first = connection(wire, "one");
+    wire.arm(target, "hold", false, true);
+    first.socket.emit(send);
+    first.server.emit(accepted);
+    if (close) wire.disconnect();
+    readOn(connection(wire, "two", generation, owner), generation);
+    assert(wire.stats.invalid);
+    assert.equal(wire.receipt, undefined);
+    wire.close();
+  }
+});
+
+test("retirement rearms only after reconciliation and counts sends across generations", () => {
+  const wire = router();
+  const first = connection(wire, "one");
+  const arm = () => wire.arm(target, "hold", false, true);
+  arm();
+  first.socket.emit(send);
+  first.server.emit(accepted);
+  assert.throws(arm);
+  wire.disconnect();
+  const next = connection(wire, "two", "J");
+  assert.throws(arm);
+  readOn(next, "J");
+  assert.equal(wire.receipt?.serviceGeneration, "J-service");
+  assert.throws(arm);
+  assert.equal(wire.release(), false);
+  arm();
+  assert.equal(wire.receipt, undefined);
+  next.socket.emit(send.replace('"H"', '"J"'));
+  next.server.emit(accepted);
+  assert.equal(wire.stats.hits, 2);
+  void next.server.close();
+  const last = connection(wire, "three", "K");
+  readOn(last, "K");
+  assert.equal(wire.release(), false);
+  assert.throws(arm);
+  last.socket.emit(send.replace('"T"', '"other"'));
+  assert.equal(wire.stats.dispatches, 3);
+  assert.equal(wire.stats.hits, 2);
+  assert(!wire.stats.invalid);
+  wire.close();
 });
 
 test("an unaccepted send is a missed injection, not a broken transport", () => {
@@ -369,6 +575,64 @@ const original: Result = {
   },
   stats: { hits: 1, reads: 1, dispatches: 2, withheld: 0, invalid: false, redispatches: 1 },
 };
+test("early business failures survive partial hits, missing injections and success remain guarded", () => {
+  for (const [name, hits, assertionId] of [
+    ["host-restart-retirement", 1, "originalReceipt"],
+    ["empty-stream-retry", 1, "failedTurn"],
+    ["empty-stream-retry", 2, "retryCeiling"],
+  ] as const) {
+    const stats = { ...original.stats!, hits };
+    const failure = { ...original.failure!, assertionId };
+    const early = { ...original, stats, failure };
+    assert.deepEqual(verdict(early, name), failure);
+    assert.equal(verdict({ ...early, stats: { ...stats, hits: 0 } }, name)?.assertionId, "fault");
+    assert.equal(
+      verdict({ ...early, stats: { ...stats, invalid: true } }, name)?.assertionId,
+      "fault",
+    );
+    assert.equal(
+      verdict({ ...early, stage: "done", passed: true, failure: undefined }, name)?.assertionId,
+      "fault",
+    );
+  }
+});
+
+test("only a failed crash phase can finish cleanup with verified exit in place of a receipt", () => {
+  const result: Result = {
+    ...original,
+    stage: "crash",
+    stats: { ...original.stats!, hits: 2 },
+    cleanup: { ...original.cleanup, receipt: undefined, crashExit: true },
+    failure: { ...original.failure!, assertionId: "retirement" },
+  };
+  const name = "host-restart-retirement";
+  assert.equal(verdict(result, name)?.assertionId, "retirement");
+  assert.equal(verdict(result)?.assertionId, "cleanup");
+  assert.equal(
+    verdict({ ...result, passed: true, stage: "done", failure: undefined }, name)?.assertionId,
+    "cleanup",
+  );
+  for (const key of ["processesExited", "locksReleased", "removed", "crashExit"]) {
+    assert.equal(
+      verdict({ ...result, cleanup: { ...result.cleanup, [key]: undefined } }, name)?.assertionId,
+      "cleanup",
+    );
+  }
+});
+
+test("live timeouts identify the business assertion", () => {
+  for (const [stage, assertionId] of [
+    ["retry-terminal", "failedTurn"],
+    ["healthy-turn", "healthyTurn"],
+    ["fresh-receipt", "originalReceipt"],
+    ["crash-exit", "retirement"],
+  ])
+    assert.throws(
+      () => timedOut(stage, false),
+      (e) => e instanceof OracleFailure && e.message === assertionId,
+    );
+});
+
 test("Host command.read product failures stay visible and leave the transport healthy", () => {
   const good = {
     commandId: "S",

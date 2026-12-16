@@ -65,6 +65,7 @@ export function TaskRunConversations({
     ...new Set<string>(runs.flatMap((run) => (run.threadId ? [run.threadId] : []))),
   ];
   const connected = task.executionConnected ?? !!project.state?.connected;
+  const readable = !!platformReads?.readWatched || connected;
   const [historyView, setHistoryView] = useState<{
     key: string;
     threadId: string;
@@ -80,16 +81,16 @@ export function TaskRunConversations({
       ["running", "waitingForInput", "waitingForAgents", "paused"].includes(run.status),
   )?.threadId;
   useEffect(() => {
-    if (connected && liveThreadId)
+    if (readable && liveThreadId)
       return platformReads?.watch?.({ projectId: project.id, threadId: liveThreadId });
-  }, [connected, liveThreadId, platformReads, project.id]);
+  }, [readable, liveThreadId, platformReads, project.id]);
   useEffect(() => {
-    if (!connected || !historyThreadId || historyThreadId === liveThreadId || !platformReads?.watch)
+    if (!readable || !historyThreadId || historyThreadId === liveThreadId || !platformReads?.watch)
       return;
     const target = { projectId: project.id, threadId: historyThreadId };
     const release = platformReads.watch(target);
     let current = true;
-    void action("open", target).catch((cause) => {
+    void (platformReads.readWatched?.(target) ?? action("open", target)).catch((cause) => {
       if (current)
         setHistoryView({ key: historyKey, threadId: historyThreadId, error: errorText(t, cause) });
     });
@@ -97,7 +98,7 @@ export function TaskRunConversations({
       current = false;
       release();
     };
-  }, [action, connected, historyKey, historyThreadId, liveThreadId, platformReads, project.id, t]);
+  }, [action, readable, historyKey, historyThreadId, liveThreadId, platformReads, project.id, t]);
   const connection = useRef({ connected, epoch: 0 });
   if (connection.current.connected !== connected)
     connection.current = { connected, epoch: connection.current.epoch + 1 };
@@ -116,7 +117,7 @@ export function TaskRunConversations({
   const key = (threadId: string) => JSON.stringify([scope, threadId]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!readable) return;
     let live = true;
     const hydrate = async () => {
       if (!live || reading.current) return;
@@ -132,9 +133,13 @@ export function TaskRunConversations({
           setReads((previous) => ({ ...previous, [id]: { status: "loading" } }));
           try {
             // open 只观察执行会话，不导航，也不恢复执行；已有 taskWatch 保持不变。
-            const observed = await action("open", { projectId: project.id, threadId });
-            const thread = observed.projects?.find((owner) => owner.id === project.id)?.state
-              ?.threads?.[threadId];
+            const target = { projectId: project.id, threadId };
+            const observed = await (platformReads?.readWatched?.(target) ?? action("open", target));
+            const state = observed.projects?.find((owner) => owner.id === project.id)?.state;
+            const thread = (platformReads?.readWatched ? state?.watchedThreads : state?.threads)?.[
+              threadId
+            ];
+            if (thread?.id !== threadId) throw new Error("Conversation unavailable");
             if (live) setReads((previous) => ({ ...previous, [id]: { status: "ready", thread } }));
           } catch (cause) {
             if (live)
@@ -160,14 +165,17 @@ export function TaskRunConversations({
       live = false;
       window.clearInterval(timer);
     };
-  }, [action, connected, project.id, scope]);
+  }, [action, readable, platformReads, project.id, scope, t]);
 
   return (
     <section aria-label="定时任务执行记录" className="grid gap-6 pt-4">
       <h3>执行记录</h3>
       {!runs.length && <p role="status">尚未运行</p>}
       {runs.map((run) => {
-        const liveThread = project.state?.threads?.[run.threadId];
+        const candidate = (
+          platformReads?.readWatched ? project.state?.watchedThreads : project.state?.threads
+        )?.[run.threadId];
+        const liveThread = candidate?.id === run.threadId ? candidate : undefined;
         const read = run.threadId ? reads[key(run.threadId)] : undefined;
         const captured = read?.thread;
         const thread =
@@ -187,7 +195,7 @@ export function TaskRunConversations({
           disabled ||
           !connected ||
           !liveThread ||
-          Boolean(liveThread.staleHistory) ||
+          Boolean(liveThread.staleHistory || liveThread.persistedHistory) ||
           run.threadId !== liveThreadId ||
           read?.status !== "ready" ||
           !!thread?.desktop?.archived;
@@ -241,11 +249,16 @@ export function TaskRunConversations({
               <p>本次运行没有执行会话。</p>
             ) : (
               <>
-                {!connected && (
+                {!readable && (
                   <p role="status">连接中断，显示上次读取的执行记录；恢复连接后会重新读取。</p>
                 )}
                 <DelayedVisible
-                  active={connected && !thread && (!read || read.status === "loading")}
+                  active={
+                    !platformReads?.readWatched &&
+                    connected &&
+                    !thread &&
+                    (!read || read.status === "loading")
+                  }
                 >
                   <p role="status">正在读取执行会话…</p>
                 </DelayedVisible>
@@ -254,7 +267,7 @@ export function TaskRunConversations({
                     执行会话读取失败：{read.error ?? "未收到执行会话投影"}。运行状态仍保留。
                     <Button
                       variant="ghost"
-                      disabled={!connected}
+                      disabled={!readable}
                       onClick={() => {
                         attempted.current.delete(key(run.threadId));
                         setReads((previous) => ({
@@ -271,7 +284,7 @@ export function TaskRunConversations({
                   <div>
                     <Button
                       variant="ghost"
-                      disabled={!connected}
+                      disabled={!readable}
                       onClick={() =>
                         setHistoryView(
                           historyThreadId === run.threadId
@@ -291,7 +304,7 @@ export function TaskRunConversations({
                       (historyView?.error ? (
                         <p role="alert">{historyView.error}</p>
                       ) : (
-                        <DelayedVisible active={connected}>
+                        <DelayedVisible active={!platformReads.readWatched && connected}>
                           <p role="status">{t("operations.loadingRunHistory")}</p>
                         </DelayedVisible>
                       ))}

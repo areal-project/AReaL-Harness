@@ -32,6 +32,28 @@ export async function waitForProjectCapabilities(
   }
 }
 
+// 主会话和保留的侧聊按同一个工作树投影连接能力和唤醒状态。
+export function projectForExecution(project: Data, execution: Data | undefined) {
+  return execution?.executionRoot || execution?.worktree?.directory
+    ? {
+        ...project,
+        logicalRoot: project.root,
+        root: execution.executionRoot ?? execution.worktree.directory,
+        core: { ...project.core, ...execution.executionCore },
+        scheduling:
+          typeof execution.executionSchedulingSuppressed === "boolean"
+            ? { ...project.scheduling, suppressed: execution.executionSchedulingSuppressed }
+            : project.scheduling,
+        state: {
+          ...project.state,
+          connected: execution.executionConnected ?? project.state?.connected,
+          hostState: execution.executionHostState ?? project.state?.hostState,
+        },
+        error: execution.executionError ?? project.error,
+      }
+    : project;
+}
+
 export function projectExecutionBlocked(
   lifecycle: Snapshot["lifecycle"],
   projectId: string,

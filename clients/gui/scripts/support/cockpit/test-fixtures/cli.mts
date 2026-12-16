@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { readFileSync, fstatSync } from "node:fs";
-import { planFor, validatePlan } from "../plan.mts";
+import { faults, isFault, planFor, validatePlan } from "../plan.mts";
 import { execute } from "../report.mts";
 import { measure } from "../scorecard.mts";
 
@@ -37,12 +37,14 @@ try {
       process.exitCode = await execute([plan], controller.signal);
     } else {
       assert(
-        values.case === "lost-send-stream" &&
+        (values.case === "lost-send-stream" || isFault(values.case)) &&
           values.seed &&
           /^(0|[1-9][0-9]{0,9})$/.test(values.seed),
       );
       const seed = Number(values.seed);
-      const plans = [planFor(seed), planFor(seed, values.mutation ? "mutation" : "withheld")];
+      const plans = [planFor(seed, "control", "live", values.case)];
+      if (values.mutation) plans.push(planFor(seed, "mutation", "live", values.case));
+      else if (values.case === "lost-send-stream") plans.push(planFor(seed, "withheld"));
       process.exitCode = await measure(values.runs, (series) =>
         execute(plans, controller.signal, values.mutation, series),
       );
@@ -50,7 +52,7 @@ try {
   }
 } catch {
   console.error(
-    "Cockpit input or evidence error. Use --mode projection --case <long-history|split-panel|failed-page> [--seed <uint32>] or --mode live --case lost-send-stream --seed <uint32> with [--mutation] [--runs 1..10], or --mode live --replay < plan.json in a fresh report directory.",
+    `Cockpit input or evidence error. Use --mode projection --case <long-history|split-panel|failed-page> [--seed <uint32>] or --mode live --case <lost-send-stream|${Object.keys(faults).join("|")}> --seed <uint32> with [--mutation] [--runs 1..10], or --mode live --replay < plan.json in a fresh report directory.`,
   );
   process.exitCode = 2;
 }

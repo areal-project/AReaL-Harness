@@ -110,6 +110,9 @@ export function ExecutableSideChatPane({
     null,
   );
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
+  const [retry, reload] = useState(0);
+  const agentParents = useRef(new Map<string, string>());
   const setResource = (name: string) => (name ? onOpenResource(name) : onBackToChat());
   const onFile = (path: string) =>
     onOpenResource(
@@ -117,7 +120,9 @@ export function ExecutableSideChatPane({
     );
   const [review, setReview] = useState<{ threadId: string; turnId: string }>();
   const [annotation, setAnnotation] = useState<ImageAnnotationTarget | null>(null);
-  const thread = project.state?.threads?.[tab.childId];
+  const thread = (
+    services.reads?.readWatched ? project.state?.watchedThreads : project.state?.threads
+  )?.[tab.childId];
   const latestThreadRef = useRef(thread);
   latestThreadRef.current = thread;
   const childViewId = `side:${project.id}:${tab.childId}`;
@@ -196,25 +201,28 @@ export function ExecutableSideChatPane({
     };
   }, [project.id, tab.childId, childTranscriptProxy]);
   const owned =
+    thread?.id === tab.childId &&
     thread?.conversation?.kind === "side" &&
     thread.conversation.policy?.kind === "sideExecutableV2" &&
     thread.conversation.origin?.sourceThreadId === tab.parentId;
+  const readable = !!services.reads?.readWatched || !!project.state?.connected;
   useEffect(() => {
+    if (!active || !readable) return;
     let current = true;
-    if (!project.state?.connected) return;
-    void action("open", { projectId: project.id, threadId: tab.childId }).catch((cause) => {
-      if (!current) return;
-      setError(errorText(t, cause));
+    const target = { projectId: project.id, threadId: tab.childId, parentThreadId: tab.parentId };
+    setReadError("");
+    const release = services.reads?.watch?.(target);
+    void (
+      services.reads?.readWatched?.(target) ??
+      action("open", { projectId: project.id, threadId: tab.childId })
+    ).catch((cause) => {
+      if (current) setReadError(errorText(t, cause));
     });
     return () => {
       current = false;
+      release?.();
     };
-  }, [action, project.id, tab.childId, project.state?.connected]);
-  // 侧栏打开期间向 Host 订阅该会话，卸载时退订。
-  useEffect(
-    () => services.reads?.watch?.({ projectId: project.id, threadId: tab.childId }),
-    [services.reads, project.id, tab.childId],
-  );
+  }, [active, readable, action, services.reads, project.id, tab.childId, tab.parentId, t, retry]);
   useConversationEscape({
     pane,
     project,
@@ -453,14 +461,17 @@ export function ExecutableSideChatPane({
       return (
         <AgentConversationPane
           project={project}
-          parentId={project.state?.threads?.[childId]?.parentThreadId ?? tab.childId}
+          parentId={agentParents.current.get(childId) ?? tab.childId}
           childId={childId}
           action={action}
           dark={dark}
           onLink={onLink}
           onFile={onFile}
           onReview={openReview}
-          onAgent={(id) => setResource(`agent:${id}`)}
+          onAgent={(id) => {
+            agentParents.current.set(id, childId);
+            setResource(`agent:${id}`);
+          }}
         />
       );
     }
@@ -500,6 +511,14 @@ export function ExecutableSideChatPane({
             }}
           >
             {t("chat.side.back")}
+          </Button>
+        </div>
+      )}
+      {readError && (
+        <div role="alert" className="notice">
+          {readError}
+          <Button size="sm" variant="ghost" onClick={() => reload((value) => value + 1)}>
+            {t("chat.side.retryRestore")}
           </Button>
         </div>
       )}
@@ -543,7 +562,10 @@ export function ExecutableSideChatPane({
                   fileOpen,
                   onReview,
                   readTurnReview,
-                  onAgent: (id: string) => setResource(`agent:${id}`),
+                  onAgent: (id: string) => {
+                    agentParents.current.set(id, tab.childId);
+                    setResource(`agent:${id}`);
+                  },
                   onAddSelection: (
                     reference: Parameters<
                       NonNullable<ComponentProps<typeof Messages>["onAddSelection"]>
@@ -570,6 +592,7 @@ export function ExecutableSideChatPane({
             )}
           </div>
           <Composer
+            stageSend={services.writes?.stageSend}
             inputTestId="side-chat-input"
             submitTestId="side-chat-send"
             project={project}
@@ -586,11 +609,11 @@ export function ExecutableSideChatPane({
             onAnnotate={setAnnotation}
           />
         </>
-      ) : (
-        <p className="notice" role="status">
-          {t("chat.side.reading")}
+      ) : thread ? (
+        <p className="notice" role="alert">
+          {t("chat.side.ownerMismatch")}
         </p>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -27,7 +27,7 @@ export function setPendingMessage(key: string, message?: PendingMessage) {
 export function pendingMessageVersion() {
   return pendingVersion;
 }
-type Turns = readonly { items?: readonly { id: string; type: string; originalType?: string }[] }[];
+type Turns = readonly { items?: readonly { id: string; type?: string; originalType?: string }[] }[];
 // 历史页里体积大的用户消息以 historyDeferred 占位，originalType 保留原类型。
 export function userMessageIds(turns: Turns | undefined) {
   return (turns ?? []).flatMap((turn) =>
