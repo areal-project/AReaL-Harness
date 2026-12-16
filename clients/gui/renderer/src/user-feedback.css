@@ -13,14 +13,8 @@
 /* 助手消息底部动作行保持单行等高（--spacing-control-sm），能力异步到达挂载「分支」按钮时零垂直高度跳变。 */
 .message-actions.message-actions-row {
   flex-wrap: nowrap;
-  height: var(--spacing-control-sm);
   min-height: var(--spacing-control-sm);
   min-width: 0;
-}
-.message-actions.message-actions-row > .message-branch-meta {
-  display: inline-flex;
-  align-items: center;
-  height: 100%;
 }
 .message-actions.message-actions-row > :not(.turn-usage-slot) {
   flex: none;

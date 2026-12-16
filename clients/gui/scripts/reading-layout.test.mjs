@@ -673,8 +673,13 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
       { locale, dark },
     );
 
-    await page.locator('[aria-label="点赞"], [aria-label="Thumbs up"]').first().waitFor();
-    await page.locator(".message-unresolved-notice").first().waitFor();
+    await page.locator('[aria-label="点赞"]').nth(1).waitFor({ state: "attached" });
+    await page
+      .getByRole("button", {
+        name: locale === "en" ? "Inspect the source turn" : "查看来源轮次的核查入口",
+      })
+      .nth(1)
+      .waitFor();
     await page.evaluate(async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
