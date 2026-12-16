@@ -6,7 +6,9 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { coreBin, gui, playwright } from "../journey-fixture.mjs";
 import { makeFixtureDirectoriesWritable, readFixtureHost } from "../../application-cleanup.mjs";
-import { settle, validCleanup, type CleanupEvidence } from "./cleanup.mts";
+import { scenarioHandles, settle, validCleanup, type CleanupEvidence } from "./cleanup.mts";
+
+import { validatePlan, type Plan, type Failure, type Observation } from "./plan.mts";
 
 const mac = process.platform === "darwin";
 const browser =
@@ -125,11 +127,29 @@ export type Result = {
   stage: string;
   cleanup: CleanupEvidence;
   passed: boolean;
+  browserVersion?: string;
+  step?: string;
+  failure?: Failure;
+  events?: Observation[];
+  stats?: {
+    dispatches: number;
+    hits: number;
+    reads: number;
+    withheld: number;
+    mutationReply: boolean;
+    invalid: boolean;
+  };
+  requests?: { attempt: number; ordinal: number; closed: boolean; finished: boolean }[];
   pid?: number;
   port?: number;
 };
 
-export async function attempt(kind: "boot" | "partial" | "interrupt", signal?: AbortSignal) {
+export async function attempt(
+  kind: "boot" | "partial" | "interrupt" | Plan,
+  signal?: AbortSignal,
+  ordinal = 1,
+) {
+  const plan = typeof kind === "object" ? validatePlan(kind) : undefined;
   const root = await mkdtemp(join(await realpath("/tmp"), "ck-"));
   const env = environment(root, kind === "boot");
   let result: Result = {
@@ -142,11 +162,22 @@ export async function attempt(kind: "boot" | "partial" | "interrupt", signal?: A
     for (const dir of [env.HOME, env.TMPDIR, env.XDG_RUNTIME_DIR])
       await mkdir(dir, { recursive: true, mode: 0o700 });
     const entry = fileURLToPath(new URL("worker.mts", import.meta.url));
-    const child = spawn(isolation[0], [...isolation.slice(1), process.execPath, entry, kind], {
-      cwd: root,
-      env,
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-    });
+    const child = spawn(
+      isolation[0],
+      [
+        ...isolation.slice(1),
+        process.execPath,
+        entry,
+        typeof kind === "string" ? kind : "scenario",
+        String(ordinal),
+      ],
+      {
+        cwd: root,
+        env,
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+      },
+    );
+
     const interrupt = () => {
       interrupted = true;
       child.kill("SIGTERM");
@@ -164,6 +195,7 @@ export async function attempt(kind: "boot" | "partial" | "interrupt", signal?: A
       const code = await new Promise<number | null>((done, fail) => {
         child.once("error", fail);
         child.once("close", done);
+        if (plan) child.send(plan, () => {});
       });
       if (code !== 0 || interrupted) result.passed = false;
     } finally {
@@ -193,14 +225,11 @@ export async function attempt(kind: "boot" | "partial" | "interrupt", signal?: A
         evidence.failures.push("scratch");
       }
     }
-    const required = [
-      ...(kind === "partial" ? [] : ["context", "browser"]),
-      "source",
-      "host",
-      "provider",
-    ];
-    if (validCleanup(evidence, required)) evidence.status = "passed";
-    else result.passed = false;
+    const required = plan
+      ? scenarioHandles
+      : [...(kind === "partial" ? [] : ["context", "browser"]), "source", "host", "provider"];
+    evidence.status = validCleanup(evidence, required) ? "passed" : "failed";
+    if (evidence.status === "failed") result.passed = false;
   }
   return { ...result, root };
 }

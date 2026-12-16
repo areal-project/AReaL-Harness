@@ -6,15 +6,19 @@ import {
   approveWebWorkbench,
   createScene,
   playwright,
-  startModel,
   startWebWorkbenchHost,
 } from "../journey-fixture.mjs";
 import { cleanupStack, settle } from "./cleanup.mts";
 import { negativeLaunch } from "./release.mts";
+import { startProvider } from "./provider.mts";
+import { router } from "./router.mts";
+import { validatePlan, OracleFailure, type Observation } from "./plan.mts";
+import { scenario } from "./scenario.mts";
 import type { Result } from "./live.mts";
 
 assert(process.send && process.env.HOME === join(process.cwd(), "web/home"));
 const kind = process.argv[2];
+const incoming = kind === "scenario" ? once(process, "message") : undefined;
 const stack = cleanupStack();
 const result: Result = { stage: "scene", passed: false, cleanup: stack.evidence };
 const controller = new AbortController();
@@ -25,16 +29,34 @@ process.on("disconnect", abort);
 const { signal } = controller;
 
 async function run() {
-  const scene = await createScene("ck-", { scratch: process.cwd(), baseEnv: process.env });
+  const plan = incoming ? validatePlan((await incoming)[0]) : undefined;
+  result.step = "T";
+  const events: Observation[] = [];
+  result.events = events;
+  const record = (event: string, source: Observation["source"]) => {
+    if (events.length >= 128) {
+      abort();
+      return;
+    }
+    events.push({ event, source, step: result.step! });
+  };
+  const options = { scratch: process.cwd(), baseEnv: process.env };
+  const scene = await createScene("ck-", options);
   result.stage = "provider";
-  const provider = await startModel();
+  const provider = await startProvider(Number(process.argv[3]));
+  result.requests = provider.records;
   stack.defer("provider", () => provider.close());
-  const env = await scene.environment("web", provider.port);
+  const env: NodeJS.ProcessEnv = await scene.environment("web", provider.port);
   signal.throwIfAborted();
   result.stage = "host";
   let original: Awaited<ReturnType<typeof readFixtureHost>>;
   stack.defer("host", () => settle(env, stack.evidence, original));
-  const host = await startWebWorkbenchHost({ env });
+  const host = await startWebWorkbenchHost({
+    env,
+    defaultProfile: undefined,
+    desktopConfig: undefined,
+    legacyServiceHome: undefined,
+  });
   stack.defer("source", () => host.close());
   original = await readFixtureHost(env);
   assert(
@@ -64,8 +86,15 @@ async function run() {
     timeout: 30000,
   });
   stack.defer("browser", () => browser.close());
+  result.browserVersion = browser.version();
   signal.throwIfAborted();
   result.stage = "context";
+  const wire = router((event) => record(event, "wire"));
+  result.stats = wire.stats;
+  if (plan) {
+    stack.defer("streams", () => provider.cancel());
+    stack.defer("router", () => wire.close());
+  }
   const context = await browser.newContext({
     locale: "zh-CN",
     viewport: { width: 1440, height: 900 },
@@ -77,12 +106,31 @@ async function run() {
   };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   signal.throwIfAborted();
+  if (plan)
+    await context.addInitScript(() => {
+      localStorage.setItem(
+        "areal-gui:application-preferences",
+        JSON.stringify({ nextPromptSuggestions: false }),
+      );
+    });
+  if (plan) await context.routeWebSocket(/\/host\/socket$/, wire.route);
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   result.stage = "approval";
   await approveWebWorkbench(page, host, "areal-workbench", 30000);
   await page.getByTestId("chat-input").first().waitFor();
   result.stage = "negative-launch";
+  if (plan)
+    await scenario(plan, {
+      page,
+      host,
+      workspace: scene.project,
+      wire,
+      provider,
+      result,
+      record,
+      signal,
+    });
   if (kind === "boot") await negativeLaunch(page);
   if (kind === "interrupt") {
     process.send!("ready");
@@ -95,8 +143,13 @@ async function run() {
 
 try {
   await run();
-} catch {
-  if (signal.aborted) result.stage = "interrupted";
+} catch (error) {
+  if (error instanceof OracleFailure)
+    result.failure = { kind: "business", action: result.step!, assertionId: error.message };
+  if (signal.aborted) {
+    result.stage = "interrupted";
+    delete result.failure;
+  }
 } finally {
   await stack.close();
   if (process.connected) {

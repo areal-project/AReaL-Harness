@@ -1236,12 +1236,20 @@
     "notes": "Release hibernates an idle Core with a future schedule; Host timer wakes it and Core completes exactly one original occurrence without Workbench."
   },
   {
+    "script": "test:cockpit",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["testing", "conversation", "recovery"],
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "notes": "Elective headless Web live lost-send-stream control and withheld receipt. Use --mode live --case lost-send-stream --seed 17, add --mutation to check detection and shrinking."
+  },
+  {
     "script": "test:cockpit-boot",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["testing", "lifecycle"],
     "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
-    "notes": "Elective isolated headless Web boot, production exclusion and partial-start teardown."
+    "notes": "Elective isolated headless Web boot, production exclusion, teardown, plan, transport, provider and minimization checks."
   },
   {
     "script": "test:connection-recovery",

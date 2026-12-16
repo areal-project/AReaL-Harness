@@ -16,13 +16,28 @@ export type CleanupEvidence = {
 
 export function validCleanup(evidence: CleanupEvidence, required: string[]) {
   return (
-    evidence.failures.length === 0 &&
-    required.every((name) => evidence.completed.includes(name)) &&
+    evidence.failures?.length === 0 &&
+    evidence.completed?.length === required.length &&
+    required.every((name, index) => evidence.completed[index] === name) &&
     evidence.receipt === "completed" &&
     evidence.processesExited &&
     (evidence.locksReleased ?? 0) > 0 &&
     evidence.removed === true
   );
+}
+
+export const scenarioHandles = [
+  "context",
+  "router",
+  "streams",
+  "browser",
+  "source",
+  "host",
+  "provider",
+];
+
+export function cleanScenario(evidence: CleanupEvidence) {
+  return evidence?.status === "passed" && validCleanup(evidence, scenarioHandles);
 }
 
 export async function settle(
@@ -32,7 +47,10 @@ export async function settle(
 ) {
   const host = original ?? (await readFixtureHost(env));
   assert(host);
-  const receipt = await settleFixtureHostAfterQuit(coreBin, env, env.HOME, { host });
+  const receipt = await settleFixtureHostAfterQuit(coreBin, env, env.HOME, {
+    host,
+    pid: undefined,
+  });
   assert(
     receipt?.state === "completed" &&
       receipt.hostId === host.hostId &&

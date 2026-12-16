@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { gui } from "../journey-fixture.mjs";
 
 const markers = /cockpit|lost-send-stream|AREAL_SYNTHETIC_DELTA|AREAL_SYNTHETIC_ANSWER/i;
@@ -49,6 +49,20 @@ async function inspectTree(directory: string, expected?: Map<string, string>, pr
   return files;
 }
 
+export async function inspectPackages(directory: string): Promise<number> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  if (
+    entries.some((entry) => entry.name === "app.asar") ||
+    (basename(directory) === "Resources" && directory.endsWith(".app/Contents/Resources"))
+  )
+    return inspectTree(directory);
+  let files = 0;
+  for (const entry of entries) {
+    if (entry.isDirectory()) files += await inspectPackages(join(directory, entry.name));
+  }
+  return files;
+}
+
 export async function checkRelease() {
   const dist = join(gui, "renderer/dist");
   const graph = JSON.parse(await readFile(join(dist, "bundle-analysis.json"), "utf8"));
@@ -67,21 +81,18 @@ export async function checkRelease() {
   assert(modules > 0);
   const files = await inspectTree(dist, expected);
   assert.equal(expected.size, 0, "missing-release-output");
-  let resources = 0;
   const root = process.env.AREAL_GUI_PACKAGE_DIR || join(gui, "dist");
-  const entries = await readdir(root, { recursive: true }).catch((error) => {
-    if (error.code === "ENOENT" && !process.env.AREAL_GUI_PACKAGE_DIR) return [];
+  const resources = await inspectPackages(root).catch((error) => {
+    if (error.code === "ENOENT" && error.path === root && !process.env.AREAL_GUI_PACKAGE_DIR)
+      return 0;
     throw error;
   });
-  for (const name of entries) {
-    if (name.endsWith(".app/Contents/Resources")) resources += await inspectTree(join(root, name));
-  }
   if (process.env.AREAL_GUI_PACKAGE_DIR) assert(resources > 0, "missing-desktop-resources");
   return { modules, files, resources };
 }
 
 export async function negativeLaunch(
-  page: import("../../../app/node_modules/playwright-core").Page,
+  page: import("../../../app/node_modules/playwright-core/index.js").Page,
 ) {
   const exposed = await page.evaluate(() => {
     const names = (value: object) => Reflect.ownKeys(value).map(String);

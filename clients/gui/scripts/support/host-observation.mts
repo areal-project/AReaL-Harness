@@ -18,7 +18,7 @@ export function readHostSnapshot(page: { evaluate<T>(read: () => Promise<T>): Pr
 export function readNativeState(page: { evaluate<T>(read: () => Promise<T>): Promise<T> }) {
   return page.evaluate(() =>
     (
-      window as Window & { arealDesktop: Pick<DesktopBridge, "nativeState"> }
+      window as unknown as Window & { arealDesktop: Pick<DesktopBridge, "nativeState"> }
     ).arealDesktop.nativeState(),
   );
 }
