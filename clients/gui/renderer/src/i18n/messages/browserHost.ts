@@ -17,6 +17,14 @@ export const browserHostMessages = {
     "zh-CN": "正在验证并安装浏览器…",
     en: "Verifying and installing the browser…",
   },
+  "browserRuntime.queued": {
+    "zh-CN": "浏览器启动后将打开已提交的网址。",
+    en: "The submitted address will open when the browser starts.",
+  },
+  "browserRuntime.invalidAddress": {
+    "zh-CN": "网址无效。已保留输入，请修改后再按回车。",
+    en: "Invalid address. Edit the saved text and press Enter again.",
+  },
   "browserRuntime.opening": {
     "zh-CN": "正在启动浏览器页面…",
     en: "Starting browser page…",

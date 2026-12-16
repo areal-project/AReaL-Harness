@@ -22,6 +22,8 @@ pub(super) fn feature(group: &str) -> Option<&'static Feature> {
 }
 
 mod bundled;
+mod verified_binaries;
+use verified_binaries::VerifiedBinaries;
 mod control;
 mod crash_tail;
 mod lifecycle;

@@ -286,7 +286,7 @@ fn gc_requires_signed_identity_exclusive_lease_and_confirmed_exit() {
     fs::write(store.root.join(".profile-version"), "148.0.0.0").unwrap();
     assert!(
         store
-            .profile_floor(&store.verify(&store.current()).unwrap())
+            .profile_floor(&store.verify(&store.current()).unwrap().0)
             .is_err()
     );
 }

@@ -86,7 +86,7 @@ export function useWorkspacePreview(
           return;
         }
         const request = browserWorkspace.request;
-        if (services.browserRuntime && !browserWorkspace.workspace) {
+        if (services.browserRuntime && (!browserWorkspace.workspace || (create && !url))) {
           launch.queue(create, url);
           workspacePanels.exposePanel();
           workspacePanels.selectPanel("preview");

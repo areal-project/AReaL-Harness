@@ -75,7 +75,6 @@ export type OwnedPreviewRequest = PreviewOwner &
           | "captureRegion"
           | "captureElement"
           | "cancelElementSelection"
-          | "newPage"
           | "subscribe"
           | "unsubscribe";
       }
@@ -88,7 +87,16 @@ export type OwnedPreviewRequest = PreviewOwner &
         pageGeneration: number;
       }
     | { operation: "setViewport"; pageId: string; viewport: PreviewViewport }
-    | { operation: "navigate" | "openLink"; url: string }
+    | { operation: "newPage"; signal?: AbortSignal }
+    | { operation: "openLink"; url: string }
+    | {
+        operation: "navigate";
+        url: string;
+        signal?: AbortSignal;
+        sessionId?: string;
+        pageGeneration?: number;
+        documentGeneration?: number;
+      }
     | { operation: "release"; userIntent: true }
     | { operation: "selectPage" | "cancelFileHandoff"; pageId: string }
     | {

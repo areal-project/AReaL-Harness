@@ -1,5 +1,6 @@
 import { SidePaneFrame } from "@areal/ui/compositions";
-import { useEffect, useState, type RefObject } from "react";
+import type { AddressDraft } from "./useBrowserLaunch.js";
+import { useLayoutEffect, useState, type RefObject } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -61,6 +62,8 @@ export function BrowserToolbar({
   address,
   run,
   fullAddress,
+  draft,
+  starting,
   canClear,
   canOpen,
 }: {
@@ -70,6 +73,8 @@ export function BrowserToolbar({
   address: RefObject<HTMLInputElement | null>;
   run: (action: BrowserAction, value?: string) => void;
   fullAddress?: boolean;
+  draft?: AddressDraft;
+  starting?: boolean;
   canClear: boolean;
   canOpen: boolean;
 }) {
@@ -78,8 +83,9 @@ export function BrowserToolbar({
   const page = snapshot?.browser;
   const url = snapshot?.url === "about:blank" ? "" : (snapshot?.url ?? "");
   const disabled = busy || !page || snapshot?.phase !== "ready";
-  useEffect(() => {
-    if (!snapshot?.focusAddress || address.current?.disabled) return;
+  const focus = draft?.focused ?? snapshot?.focusAddress;
+  useLayoutEffect(() => {
+    if (!focus || address.current?.disabled) return;
     if (
       document.activeElement?.closest(
         'input, textarea, select, [contenteditable], [role="textbox"], [role="dialog"], dialog',
@@ -88,7 +94,8 @@ export function BrowserToolbar({
     )
       return;
     address.current?.focus();
-  }, [address, snapshot?.focusAddress]);
+    if (draft?.selection) address.current?.setSelectionRange(...draft.selection);
+  }, [address, focus, draft]);
   const label = (name: Exclude<BrowserAction, "navigate"> | "more" | "address") =>
     t(`browser.chrome.${name}` as const);
   const icon = (action: Exclude<BrowserAction, "navigate">, blocked = false) => ({
@@ -121,26 +128,38 @@ export function BrowserToolbar({
           const input = address.current!;
           if (!input.value.trim()) return;
           run("navigate", input.value);
-          input.blur();
+          if (!starting) input.blur();
         }}
       >
         {url.startsWith("https://") ? <LockKeyhole /> : <Globe />}
         <Input
           unstyled
-          key={url}
+          key={draft ? "draft" : url}
           ref={address}
           name="url"
-          defaultValue={blurred}
+          defaultValue={draft?.value ?? blurred}
+          onChange={(event) => {
+            if (draft) draft.value = event.currentTarget.value;
+          }}
+          onSelect={(event) => {
+            const { selectionStart, selectionEnd } = event.currentTarget;
+            if (draft && selectionStart !== null && selectionEnd !== null)
+              draft.selection = [selectionStart, selectionEnd];
+          }}
           spellCheck={false}
           autoComplete="off"
           aria-label={label("address")}
           placeholder={label("address")}
-          disabled={disabled}
+          disabled={!starting && disabled && !(draft && !snapshot)}
           onFocus={(e) => {
+            if (draft) draft.focused = true;
+            if (draft?.value !== undefined) return;
             e.currentTarget.value = url;
             e.currentTarget.select();
           }}
           onBlur={(e) => {
+            if (draft) draft.focused = false;
+            if (draft?.value !== undefined) return;
             e.currentTarget.value = blurred;
           }}
           onKeyDown={(e) => {

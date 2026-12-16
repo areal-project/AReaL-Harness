@@ -30,6 +30,19 @@ fn execution(root: &Path, code: &str) -> Execution {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn pinned_script_without_search_path_does_not_prepare_git_database() {
+    let mut exec = execution(Path::new("/tmp"), "unused");
+    exec.env.clear();
+    exec.argv = vec!["/deployment/node".into(), "/deployment/worker.cjs".into()];
+    exec.trusted_executable = Some("/deployment/worker.cjs".into());
+    exec.builtin_executables = vec!["/deployment/node".into()];
+    prepare_system_git(&mut exec);
+    assert!(!exec.env.contains_key("xcrun_db"));
+    assert_eq!(exec.argv[0], "/deployment/node");
+}
+
 #[test]
 fn temporary_alias_allows_unix_socket_and_keeps_original_files() {
     let directory = tempfile::tempdir().unwrap();

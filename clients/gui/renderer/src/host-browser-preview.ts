@@ -118,7 +118,9 @@ export function candidatePreview(
     if (
       !ack.state ||
       current.fence.controlEpoch !== ack.state.fence.controlEpoch ||
+      current.fence.page.sessionId !== previous.page.sessionId ||
       current.fence.page.pageId !== previous.page.pageId ||
+      current.fence.pageGeneration !== previous.pageGeneration ||
       current.fence.documentGeneration !== previous.documentGeneration
     )
       throw Error("Stale browser page");
@@ -140,9 +142,13 @@ export function candidatePreview(
         if (!current && browser.hasPendingOpen) {
           await browser.reconcileOpen({ automatic: false });
         }
+        if (request.operation === "newPage" && request.signal?.aborted)
+          throw Error("Stale browser page");
         let created: BrowserState | undefined;
         if (current) {
           const fence = await humanFence();
+          if (request.operation === "newPage" && request.signal?.aborted)
+            throw Error("Stale browser page");
           const result = await browser.command("browser.page.command", {
             op: "createTab",
             fence,
@@ -166,6 +172,14 @@ export function candidatePreview(
           pendingOpenUrl = undefined;
         }
         if (created) {
+          if (
+            (operation === "newPage" &&
+              (current?.fence.documentGeneration !== created.fence.documentGeneration ||
+                current.fence.pageGeneration !== created.fence.pageGeneration)) ||
+            current?.fence.page.pageId !== created.fence.page.pageId ||
+            current.fence.page.sessionId !== created.fence.page.sessionId
+          )
+            throw Error("Stale browser page");
           const tab = history(created.fence.page.pageId);
           tab.items = [url];
           if (operation === "newPage") tab.blankDocument = created.fence.documentGeneration;
@@ -252,7 +266,19 @@ export function candidatePreview(
       case "forward":
       case "stop":
       case "setViewport": {
+        if (request.operation === "navigate" && request.signal) {
+          if (
+            request.signal.aborted ||
+            request.sessionId !== fence.page.sessionId ||
+            request.pageId !== fence.page.pageId ||
+            request.pageGeneration !== fence.pageGeneration ||
+            request.documentGeneration !== fence.documentGeneration
+          )
+            throw Error("Stale browser page");
+        }
         fence = await humanFence();
+        if (request.operation === "navigate" && request.signal?.aborted)
+          throw Error("Stale browser page");
         const op = request.operation;
         const h = history(fence.page.pageId);
         const result = await browser.command(

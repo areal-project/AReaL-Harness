@@ -354,12 +354,32 @@ function desktopRace() {
     started: started.promise,
     release,
     open: () => preview({ ...target, operation: "newPage" }),
-    navigate: () =>
-      preview({ ...target, pageId: "page", operation: "navigate", url: "https://example.org/" }),
+    navigate: (signal?: AbortSignal, documentGeneration = 1) =>
+      preview({
+        ...target,
+        pageId: "page",
+        operation: "navigate",
+        url: "https://example.org/",
+        ...(signal ? { signal, sessionId: "session", pageGeneration: 1, documentGeneration } : {}),
+      }),
     resize: () => preview({ ...input, event: { kind: "resize", width: 720, height: 400 } }),
     type: () => preview({ ...input, event: { kind: "insertText", text: "中文" } }),
   };
 }
+
+test("queued navigation checks its document and cancellation across takeover", async () => {
+  const race = desktopRace();
+  await race.open();
+  const cancel = new AbortController();
+  await expect(race.navigate(cancel.signal, 2)).rejects.toThrow("Stale browser page");
+  expect(race.calls).toEqual([]);
+  const pending = race.navigate(cancel.signal);
+  await race.started;
+  cancel.abort();
+  race.release.resolve();
+  await expect(pending).rejects.toThrow("Stale browser page");
+  expect(race.calls).toEqual(["take"]);
+});
 
 test("first navigation drains takeover before layout and never types into the replacement document", async () => {
   const race = desktopRace();

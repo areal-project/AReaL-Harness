@@ -33,6 +33,7 @@ import {
 
 window.calls = [];
 window.opens = [];
+window.navigations = [];
 window.errors = [];
 window.getDiagnostics = getRendererErrorRecords;
 window.clearDiagnostics = clearRendererErrorRecords;
@@ -64,6 +65,11 @@ const services = {
         window.openingInFlight = false;
       }
     }
+    if(input.operation==="show") return {phase:"ready",browser:{pageId:"page"},workspace:{workspaceId:"ws-fixture",selectedPageId:"page"}};
+    if(input.operation==="navigate"){
+      window.navigations.push(input);
+      return {workspace:{workspaceId:"ws-fixture",selectedPageId:"page",sequence:2},browser:{pageId:"page"}};
+    }
     if(input.operation==="state" && window.opens.length > 0 && window.stateWorkspaceAfterNewPage){
       return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
     }
@@ -72,25 +78,26 @@ const services = {
 };
 function Fixture(){
   const [projectId, change] = useState("p");
+  const [threadId, switchThread] = useState("t");
   const [ready, start] = useState(false);
   const [settings, showSettings] = useState(false);
   const [restorationTick, setRestorationTick] = useState(0);
   const [requestVersion, setRequestVersion] = useState(0);
   const panels=useWorkspacePanels();
-  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId, tick: restorationTick}};
+  const session={projectId, project:{id:projectId},threadId, restorationOwner:{projectId, tick: restorationTick}};
   const preview=useWorkspacePreview(services,session,panels,e=>window.errors.push(e),!settings);
   useBrowserPrefetch(services,ready,projectId,"t");
   const runtimeRequest = requestVersion === 0
     ? services.browserRuntime
     : (p, t, input) => services.browserRuntime(p, t, input);
-  window.controls={start,change,showSettings,link:preview.onLink,open:preview.openBrowser,
+  window.controls={start,change,switchThread,showSettings,link:preview.onLink,open:preview.openBrowser,
     bumpRestoration:()=>setRestorationTick(v=>v+1),
     swapRequest:()=>setRequestVersion(v=>v+1),
     close:panels.hidePanel,restore:()=>panels.selectPanel("preview"),setApplicationPreferences};
-  const owner={projectId,threadId:"t"};
+  const owner={projectId,threadId};
   if(settings) return <BrowserSettings prefetchAllowed />;
-  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
-  if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" />;
+  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+threadId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
+  if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" initialAddress={preview.launch.addressFor("page")} />;
   return <input aria-label="Draft" autoFocus/>;
 }
 function Panel(){
@@ -451,6 +458,52 @@ try {
     if (process.env.AREAL_BROWSER_UX_SHOTS)
       await page.screenshot({ path: join(process.env.AREAL_BROWSER_UX_SHOTS, name + ".png") });
   };
+  const earlyAddress = page.locator('input[name="url"]');
+  for (const end of ["success", "unknown", "switch", "thread", "cancel", "draft"]) {
+    await reset();
+    await page.evaluate(() => {
+      window.slowOpenMs = 50;
+      window.statusData.phase = "ready";
+      window.controls.open(true);
+    });
+    await page.waitForFunction(() => window.finish);
+    assert.equal(await earlyAddress.isEnabled(), true);
+    assert.equal(await page.locator("canvas").count(), 0);
+    await earlyAddress.fill("localhost:8787/first");
+    if (end !== "draft") {
+      await earlyAddress.press("Enter");
+      await earlyAddress.press("Enter");
+    }
+    await earlyAddress.fill("second.example/in-progress");
+    assert.deepEqual(await page.evaluate(() => window.navigations), []);
+    if (end === "switch") await page.evaluate(() => window.controls.change("other"));
+    if (end === "thread") await page.evaluate(() => window.controls.switchThread("other"));
+    if (end === "cancel") await page.getByRole("button", { name: "关闭面板" }).click();
+    await page.evaluate((end) => {
+      window.unknown = end === "unknown";
+      window.finish();
+    }, end);
+    if (end === "switch" || end === "thread" || end === "cancel") {
+      if (end === "cancel") {
+        await page.getByLabel("Draft").waitFor();
+        await page.evaluate(() => window.controls.restore());
+      }
+      await label("打开浏览器").waitFor();
+      assert.equal(
+        await earlyAddress.inputValue(),
+        end === "cancel" ? "second.example/in-progress" : "",
+      );
+    } else {
+      await label(end === "unknown" ? "页面操作未确认" : "等待首帧").waitFor();
+      assert.equal(await earlyAddress.inputValue(), "second.example/in-progress");
+      assert(await earlyAddress.evaluate((input) => input === document.activeElement));
+    }
+    assert.deepEqual(
+      await page.evaluate(() => window.navigations.map(({ pageId, url }) => [pageId, url])),
+      end === "success" ? [["page", "http://localhost:8787/first"]] : [],
+    );
+    assert.equal(await page.evaluate(() => window.opens.length), 1);
+  }
   await reset(true);
   await page.addStyleTag({
     content:

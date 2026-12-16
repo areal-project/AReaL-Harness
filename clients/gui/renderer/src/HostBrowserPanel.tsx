@@ -26,6 +26,7 @@ export function HostBrowserPanel({
   action,
   thread,
   fullAddress,
+  initialAddress,
   services,
   projectId,
   threadId,
@@ -34,6 +35,7 @@ export function HostBrowserPanel({
   action?: Action;
   thread?: Data;
   fullAddress?: boolean;
+  initialAddress?: import("./host-browser/useBrowserLaunch.js").AddressDraft;
   services: PlatformServices;
   projectId: string;
   threadId: string;
@@ -43,6 +45,7 @@ export function HostBrowserPanel({
   const editor = useRef<HTMLSpanElement>(null);
   const viewport = useRef<{ width: number; height: number } | undefined>(undefined);
   const address = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(initialAddress);
   const [tools, setTools] = useState(false);
   const [notice, setNotice] = useState("");
   const [picking, setPicking] = useState(false);
@@ -295,6 +298,7 @@ export function HostBrowserPanel({
           ? { ...owner, operation: op, url: browserAddress(value ?? "") }
           : { ...owner, operation: op },
       );
+      if (op === "navigate") setDraft(undefined);
       setSnapshot(next);
     });
   }
@@ -340,6 +344,7 @@ export function HostBrowserPanel({
       <BrowserToolbar
         snapshot={snapshot}
         address={address}
+        draft={!snapshot || draft?.value !== undefined ? draft : undefined}
         busy={busy}
         picking={picking}
         run={run}

@@ -301,6 +301,7 @@ export function WorkspacePanelContent({
         projectId={project.id}
         threadId={threadId}
         pageId={browserPageId(panel)!}
+        initialAddress={preview.launch.addressFor(browserPageId(panel)!)}
         state={browserWorkspace.state}
         requestPage={browserWorkspace.request}
         fullAddress={library.settings?.browserFullAddress === true}

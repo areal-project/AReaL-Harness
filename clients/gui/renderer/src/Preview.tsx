@@ -10,6 +10,7 @@ export function Preview(props: {
   state: Data;
   requestPage: (request: BrowserWorkspaceRequest) => Promise<Data>;
   fullAddress?: boolean;
+  initialAddress?: import("./host-browser/useBrowserLaunch.js").AddressDraft;
   thread?: Data;
   action: Action;
   onReview: (turnId: string) => void;

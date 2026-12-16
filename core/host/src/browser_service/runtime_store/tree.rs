@@ -1,3 +1,4 @@
+use super::super::VerifiedBinaries;
 use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +57,18 @@ pub(super) fn verify_requirement(path: &Path, requirement: &str) -> Result<()> {
         .arg(path))
 }
 
-pub(super) fn verify(app: &Path, d: &Descriptor, fixture: bool, mounted: bool) -> Result<()> {
+pub(super) fn verify(
+    app: &Path,
+    d: &Descriptor,
+    fixture: bool,
+    mounted: bool,
+) -> Result<VerifiedBinaries> {
+    let mut verified = VerifiedBinaries::default();
+    let pins: BTreeSet<_> = d
+        .pins
+        .values()
+        .map(|pin| app.join(BASE).join(&pin.path))
+        .collect();
     let mut expected = BTreeMap::new();
     let mut dirs = BTreeSet::new();
     for item in &d.inventory {
@@ -101,14 +113,20 @@ pub(super) fn verify(app: &Path, d: &Descriptor, fixture: bool, mounted: bool) -
                     path.canonicalize()? == path && m.is_file() && m.mode() & 0o6022 == 0,
                     "blocked"
                 );
-                let file = regular(&path, remaining)?;
-                let opened = file.metadata()?;
-                ensure!(
-                    (opened.dev(), opened.ino()) == (m.dev(), m.ino()) && opened.mode() == m.mode(),
-                    "blocked"
-                );
-                let sum = hash(file, remaining)?;
-                ensure!(item.sha256.as_ref() == Some(&sum), "blocked");
+                let expected_sum = item.sha256.as_deref().context("blocked")?;
+                if pins.contains(&path) {
+                    ensure!(m.len() <= remaining, "blocked");
+                    verified.verify(&path, expected_sum, &m)?;
+                } else {
+                    let file = regular(&path, remaining)?;
+                    let opened = file.metadata()?;
+                    ensure!(
+                        (opened.dev(), opened.ino()) == (m.dev(), m.ino())
+                            && opened.mode() == m.mode(),
+                        "blocked"
+                    );
+                    ensure!(hash(file, remaining)? == expected_sum, "blocked");
+                }
                 remaining = remaining.checked_sub(m.len()).context("blocked")?;
             }
         }
@@ -143,5 +161,5 @@ pub(super) fn verify(app: &Path, d: &Descriptor, fixture: bool, mounted: bool) -
             .args(["--assess", "--type", "execute"])
             .arg(app))?;
     }
-    Ok(())
+    Ok(verified)
 }

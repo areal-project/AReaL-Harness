@@ -18,6 +18,7 @@ export async function electronCandidate({
   origin,
   calls,
   checkNetwork,
+  probe,
 }) {
   const script = join(root, "candidate.cjs");
   const bundle = join(root, "candidate.js");
@@ -25,7 +26,9 @@ export async function electronCandidate({
     stdin: {
       resolveDir: join(gui, "renderer"),
       loader: "tsx",
-      contents: `
+      contents:
+        probe?.contents ??
+        `
  import React from "react";
  import {createRoot} from "react-dom/client";
  import {HostBrowser} from "@areal/client";
@@ -108,6 +111,7 @@ export async function electronCandidate({
     await page.evaluate((t) => (window.target = t), target);
     await page.addScriptTag({ path: bundle, type: "module" });
     await page.waitForFunction(() => window.ready?.());
+    if (probe) return await probe.run(page);
     const preview = (params) => page.evaluate((p) => window.preview(p), params);
     const opened = await preview({ operation: "openLink", url: origin + "/" });
     const pageId = opened.browser.pageId;

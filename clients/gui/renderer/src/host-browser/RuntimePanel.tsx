@@ -1,10 +1,10 @@
 import { BrowserToolbar } from "./BrowserToolbar.js";
-import { Download } from "lucide-react";
-import { displayHost } from "./address.js";
+import { Download, Globe } from "lucide-react";
+import { browserAddress, displayHost } from "./address.js";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRequest } from "@areal/client";
 import type { BrowserRuntimeStatus } from "@areal/client/protocol";
-import { Button, FeedbackNotice, Input, Spinner } from "@areal/ui";
+import { Button, FeedbackNotice, Input } from "@areal/ui";
 import type { useBrowserLaunch } from "./useBrowserLaunch.js";
 import { usePrefetchRevision } from "./useBrowserPrefetch.js";
 import { usePolling } from "../lib/usePolling.js";
@@ -53,6 +53,8 @@ export function RuntimePanel({
   const [openingAttempt, setOpeningAttempt] = useState(0);
   const [slowDiagnosticLogged, setSlowDiagnosticLogged] = useState(false);
   const [openingSlow, setOpeningSlow] = useState(false);
+  const [invalid, setInvalid] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const revision = usePrefetchRevision();
   const observedRevision = useRef(revision);
@@ -182,7 +184,7 @@ export function RuntimePanel({
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
   const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
   const readyLabel = t("browserRuntime.ready", { version: status?.version ?? "" }).trim();
-  const retryOpening = async () => {
+  const retryOpening = async (submission?: { url: string; value: string }) => {
     setSlowDiagnosticLogged(false);
     setOpeningSlow(false);
     setOpeningAttempt((value) => value + 1);
@@ -218,7 +220,8 @@ export function RuntimePanel({
       if (!mounted.current) return;
     }
     setUnconfirmed(false);
-    const mode = launch.retry();
+    const mode = launch.retry(submission);
+    setQueued(!!submission);
     if (mode === "joined") return;
     pending.current = false;
     void run({ action: "status" });
@@ -251,40 +254,85 @@ export function RuntimePanel({
       variant="default"
       disabled={busy}
       onClick={() => {
-        if (unconfirmed) void retryOpening();
+        if (unconfirmed || launch.address?.value !== undefined) void retryOpening();
         else launch.queue();
       }}
     >
       {t("browser.open")}
     </Button>
   );
-  if (launch && !failed && !unconfirmed && (!status || opening || ready)) {
+  if (launch && !failed && (!status || ready)) {
+    const submit = (value: string) => {
+      try {
+        const url = browserAddress(value);
+        setInvalid(false);
+        if (launch.submit(url)) setQueued(true);
+        else void retryOpening({ url, value });
+      } catch {
+        setInvalid(true);
+      }
+    };
     return (
-      <section className="browser-center browser-preparing">
-        {(!status || opening) && <Spinner role="presentation" aria-hidden="true" />}
-        <strong role="status">
-          {!status
-            ? t("browserRuntime.checking")
-            : opening
-              ? t("browserRuntime.opening")
-              : readyLabel}
-        </strong>
-        {opening && openingSlow && (
-          <>
-            <p>{t("browserRuntime.openingSlow")}</p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => void retryOpening()}>
-                {t("browserRuntime.retryOpen")}
-              </Button>
-              {cancel && (
-                <Button variant="ghost" size="sm" onClick={cancelOpening}>
-                  {t("browserRuntime.cancelOpen")}
-                </Button>
-              )}
+      <section className="browser-surface">
+        <BrowserToolbar
+          address={address}
+          snapshot={{ url: launch.targetUrl, focusAddress: !launch.targetUrl && !!launch.address }}
+          draft={launch.address}
+          starting={!!launch.address}
+          busy
+          picking={false}
+          run={(action, value) => {
+            if (action === "navigate" && value) submit(value);
+          }}
+          canClear={false}
+          canOpen={false}
+        />
+        <div className="browser-view">
+          <div className="browser-center">
+            <div className="browser-orb">
+              <Globe />
             </div>
-          </>
-        )}
-        {openButton}
+            <strong>{t("browser.chrome.address")}</strong>
+            <p>{t("browser.chrome.intro")}</p>
+            {invalid && (
+              <FeedbackNotice tone="warning" message={t("browserRuntime.invalidAddress")} />
+            )}
+            {unconfirmed ? (
+              <FeedbackNotice tone="warning" message={t("browser.candidate.failed")} />
+            ) : (
+              <p role="status">
+                {queued && (opening || !status)
+                  ? t("browserRuntime.queued")
+                  : !status
+                    ? t("browserRuntime.checking")
+                    : opening
+                      ? t("browserRuntime.opening")
+                      : readyLabel}
+              </p>
+            )}
+            {opening && openingSlow && (
+              <>
+                <p>{t("browserRuntime.openingSlow")}</p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => void retryOpening()}>
+                    {t("browserRuntime.retryOpen")}
+                  </Button>
+                  {cancel && (
+                    <Button variant="ghost" size="sm" onClick={cancelOpening}>
+                      {t("browserRuntime.cancelOpen")}
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+            {openButton}
+            {unconfirmed && (
+              <Button variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
+                {t("browserRuntime.refresh")}
+              </Button>
+            )}
+          </div>
+        </div>
       </section>
     );
   }

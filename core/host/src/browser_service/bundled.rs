@@ -27,6 +27,7 @@ pub(super) fn sibling(executable: &std::path::Path) -> Result<Option<PathBuf>> {
 }
 pub(super) struct Bundled {
     lease: RefCell<Option<runtime_store::Lease>>,
+    verified: RefCell<VerifiedBinaries>,
     _directory: tempfile::TempDir,
     child: RefCell<Option<Child>>,
     stderr: crash_tail::CrashTail,
@@ -63,24 +64,19 @@ impl Bundled {
             ensure!(manifest == lease.pins, "FORBIDDEN");
         }
         let version = read_bundle_version(&bundle, &manifest);
+        let mut verified = lease
+            .as_mut()
+            .map(|lease| std::mem::take(&mut lease.verified))
+            .unwrap_or_default();
         for key in ["runtime", "node", "provider", "chromium", "worker"] {
             let pin = &mut manifest[key];
             let path = bundle.join(pin["path"].as_str().context("FORBIDDEN")?);
-            let metadata = path.symlink_metadata()?;
-            ensure!(
-                path.starts_with(&bundle)
-                    && path.canonicalize()? == path
-                    && metadata.is_file()
-                    && metadata.nlink() == 1
-                    && metadata.mode() & 0o6022 == 0
-                    && metadata.mode() & 0o111 != 0
-                    && pin["sha256"]
-                        == runtime_store::tree::hash(
-                            runtime_store::tree::regular(&path, metadata.len())?,
-                            metadata.len()
-                        )?,
-                "FORBIDDEN"
-            );
+            ensure!(path.starts_with(&bundle), "FORBIDDEN");
+            verified.verify(
+                &path,
+                pin["sha256"].as_str().context("FORBIDDEN")?,
+                &path.symlink_metadata()?,
+            )?;
             pin["path"] = json!(path);
         }
         let scratch = host.home.join("browser");
@@ -172,6 +168,7 @@ impl Bundled {
         Ok((
             Self {
                 lease: RefCell::new(lease),
+                verified: RefCell::new(verified),
                 _directory: directory,
                 child: RefCell::new(Some(child)),
                 stderr,
@@ -202,6 +199,10 @@ impl Bundled {
         Ok(())
     }
     pub fn scope(&self, message: &mut Value, fence: &Value) -> Result<()> {
+        if message["method"] == "browser.session.open" {
+            // 仅复用本代 Host 自己读过的文件。每会话新进程仍独立验证，不接受跳过校验的参数。
+            self.verified.borrow_mut().recheck()?;
+        }
         let project = fence["page"]["target"]["projectId"]
             .as_str()
             .or_else(|| fence["workspaceId"].as_str())

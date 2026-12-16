@@ -93,6 +93,7 @@ pub(super) struct Lease {
     spawned: bool,
     pub bundle: PathBuf,
     pub pins: Value,
+    pub verified: super::VerifiedBinaries,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -140,7 +141,7 @@ impl Store {
     fn current(&self) -> PathBuf {
         self.root.join(&self.trust.pin)
     }
-    fn verify(&self, path: &Path) -> Result<Descriptor> {
+    fn verify(&self, path: &Path) -> Result<(Descriptor, super::VerifiedBinaries)> {
         private(path)?;
         ensure!(fs::read_dir(path)?.count() == 2, "blocked");
         let descriptor = path.join(DESCRIPTOR);
@@ -149,8 +150,8 @@ impl Store {
         let d = self
             .trust
             .verify(&tree::read(&descriptor, MAX_DESCRIPTOR)?, true)?;
-        tree::verify(&path.join(APP), &d, self.trust.testing(), false)?;
-        Ok(d)
+        let verified = tree::verify(&path.join(APP), &d, self.trust.testing(), false)?;
+        Ok((d, verified))
     }
     pub fn activate(&self, status: &Status) -> Result<Option<Lease>> {
         if !self.prepare(false)? {
@@ -163,7 +164,7 @@ impl Store {
         }
         let shared = self.lease_file(&self.trust.pin)?;
         shared.lock_shared()?;
-        let d = self.verify(&dir)?;
+        let (d, verified) = self.verify(&dir)?;
         shared.set_modified(SystemTime::now())?;
         self.prune(d.archive.expanded_max_bytes)?;
         self.profile_floor(&d)?;
@@ -197,6 +198,7 @@ impl Store {
             spawned: false,
             bundle,
             pins: Value::Object(pins),
+            verified,
         }))
     }
     fn profile_floor(&self, d: &Descriptor) -> Result<()> {
