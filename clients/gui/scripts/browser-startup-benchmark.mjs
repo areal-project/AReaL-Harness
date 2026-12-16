@@ -48,6 +48,19 @@ window.mark = (stage) => {
 };
 const services = {
   ...view,
+  browserFrames(listener) {
+    return view.browserFrames((image, viewport) => {
+      listener(image, viewport);
+      if (!image || !viewport || !window.sample) return;
+      const box = document.querySelector(".browser-view canvas")?.getBoundingClientRect();
+      if (
+        box &&
+        Math.round(box.width) === viewport.width &&
+        Math.round(box.height) === viewport.height
+      )
+        window.mark("viewportReady");
+    });
+  },
   async browserRuntime(p, t, input) {
     const result = await runtime.request({ projectId, serviceGeneration }, input);
     window.mark("status");
@@ -201,7 +214,12 @@ window.ready = () => browser.ready;
 
 async function run(page, origin) {
   await page.addStyleTag({
-    content: "#root{display:flex} .workspace-side-panel{flex:1!important;max-width:none!important}",
+    // 固定为 Host 初始 CSS 视口，首帧打点与第一次点击使用同一组坐标。
+    content: `
+      #root { display: flex }
+      .workspace-side-panel { flex: 1 !important; max-width: none !important }
+      .browser-view { width: 800px; flex: 0 0 600px }
+    `,
   });
   const children = channel("child_process");
   let worker;
@@ -239,7 +257,8 @@ async function run(page, origin) {
         await page.keyboard.insertText(origin + path);
         await page.keyboard.press("Enter");
         await page.waitForFunction(() => {
-          if (!window.sample?.paint) return false;
+          // 必须收到匹配当前侧栏视口的真实页面帧后才能点击。
+          if (!window.sample?.paint || !window.sample.viewportReady) return false;
           const canvas = document.querySelector(".browser-view canvas");
           const pixel = canvas
             .getContext("2d")
@@ -249,8 +268,7 @@ async function run(page, origin) {
         const canvas = page.locator(".browser-view canvas");
         const box = await canvas.boundingBox();
         assert(box);
-        // 首帧的 800px 视口可能正在收窄。点击首帧与实际侧栏共有的网页区域。
-        await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         await page.waitForFunction(() => window.sample?.inputAck);
         await page.waitForFunction(() => {
           const canvas = document.querySelector(".browser-view canvas");
@@ -320,6 +338,7 @@ function summary(group) {
     "subscribed",
     "draw",
     "paint",
+    "viewportReady",
     "inputAck",
   ]) {
     const values = samples

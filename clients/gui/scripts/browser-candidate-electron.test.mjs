@@ -73,7 +73,7 @@ export async function electronCandidate({
     if(request.url==="areal-ui://app/style.css")return new Response(fs.readFileSync(${JSON.stringify(join(gui, "renderer/dist/assets", css))}),{headers:{"Content-Type":"text/css"}});
     return new Response('<!doctype html><link rel="stylesheet" href="/style.css"><div id="root" style="height:100vh"></div>',{headers:{"Content-Type":"text/html"}});
   });
-  const win=new BrowserWindow({width:720,height:590,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false}});
+  const win=new BrowserWindow({width:${probe ? 900 : 720},height:${probe ? 760 : 590},show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false}});
   await win.loadURL("areal-ui://app/");
  });`,
   );
