@@ -1,0 +1,117 @@
+core/host/src/browser_service/runtime_store/tests.rs
+  s_14c6ebeebd569a::t_c96135a383ed00 72-78,774
+core/host/src/idle.rs
+  s_14c6ebeebd569a::t_c96135a383ed00 191-195
+docs/api/browser.en.md
+  s_14c6ebeebd569a::t_0c07da615eab9c 9-11,40
+scripts/shared-host-schedule-smoke.mjs
+  s_14c6ebeebd569a::t_f88cb6ff93f3ce 1344-1345,1351-1352,1356-1362
+  s_14c6ebeebd569a::t_4d2f438f27bd0d 1346-1350,1353-1355
+clients/gui/scripts/browser-worker.test.mjs
+  s_14c6ebeebd569a::t_68c817ecf180a9 197-198
+  s_14c6ebeebd569a::t_4d2f438f27bd0d 89-90,184-185,293
+  s_14c6ebeebd569a::t_be3bfbe291694f 4,91-104,106,108-120,123-127,131-137,141-157,159-160,164-165,169-170,174-183,186-192,221-230,238-241,246-249,251-259,264,266-267,280
+  s_14c6ebeebd569a::t_c5ac5fade1abe3 107
+  s_14c6ebeebd569a::t_d35b78454fd76d 294,446-449
+  s_14c6ebeebd569a::t_0f73827078eff1 105,121-122,268-279
+  s_14c6ebeebd569a::t_6f92d7a1067ec5 55,58-72,158,173,193-196,199-216,250,260-263,265
+  s_14c6ebeebd569a::t_55259774dcd3a7 128-130,138-140,161-163,166-168,171-172,217-220,231-237,242-245,479-480
+core/host/src/gateway/browser.rs
+  s_14c6ebeebd569a::t_55259774dcd3a7 1054-1055
+  s_14c6ebeebd569a::t_fe5f909ad61c8e 263
+  s_14c6ebeebd569a::t_31a435fbea9705 1049-1053,1056
+  s_14c6ebeebd569a::t_4d2f438f27bd0d 292,346
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_14c6ebeebd569a::t_8d45f40aa1c5ad 11,224,232-240,243-244
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_14c6ebeebd569a::t_8d45f40aa1c5ad 132
+  s_14c6ebeebd569a::t_55259774dcd3a7 134
+core/host/src/browser_service/mod.rs
+  s_14c6ebeebd569a::t_a62afe4efabb20 232-233
+  s_14c6ebeebd569a::t_fe5f909ad61c8e 139,228-231,236,241
+  s_14c6ebeebd569a::t_55687503fd2025 33,141
+core/host/src/browser_service/bundled.rs
+  s_14c6ebeebd569a::t_55259774dcd3a7 204-209
+clients/gui/scripts/browser-startup-benchmark.test.mjs
+  s_14c6ebeebd569a::t_f88cb6ff93f3ce 9,215,247,251-258,306,309-311,317-320,352-354,404,408,410-411
+  s_14c6ebeebd569a::t_c406423a8872b4 278-280,364
+core/host/src/browser_service/control.rs
+  s_14c6ebeebd569a::t_a62afe4efabb20 427-430
+  s_14c6ebeebd569a::t_55687503fd2025 432
+  s_14c6ebeebd569a::t_fe5f909ad61c8e 424-426,431
+core/host/src/loopback.rs
+  s_14c6ebeebd569a::t_55687503fd2025 910-912
+core/host/src/browser_service/standby.rs
+  s_14c6ebeebd569a::t_8d8713217d27a3 63-64
+  s_14c6ebeebd569a::t_55687503fd2025 1-4,6-34,39,60-62,65,69-74,78,84-96,100,106-107
+  s_14c6ebeebd569a::t_31a435fbea9705 5
+  s_14c6ebeebd569a::t_fe5f909ad61c8e 67
+  s_14c6ebeebd569a::t_55259774dcd3a7 35-38,40-59,66,68,75-77,79-83,97-99,101-105
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_14c6ebeebd569a::t_af5b86d1745e88 4,45,322,370,374,376,379,415,431,443,469,495,511,520,522,537,568,601,664,666-668,695-696,701
+  s_14c6ebeebd569a::t_55259774dcd3a7 254-256,406-413,419-424,426,428-430,432-436,442,444-447,466-468,470-474,477-478
+  s_14c6ebeebd569a::t_d35b78454fd76d 329,448,454-460
+  s_14c6ebeebd569a::t_a62afe4efabb20 498-502,577-582
+  s_14c6ebeebd569a::t_63dfcce4a5acbc 8,32,44,54,60,319-321,323-328,330-351,369,389-405,414,416-418,425,427,437-441,449-453,461-465,475-476,479-483,513,541-543,576,586-587,606,618,620,692-694,697-700,702-704
+  s_14c6ebeebd569a::t_8e1ae843798245 503-510,523
+clients/gui/packages/browser-automation/src/modeBPages.ts
+  s_14c6ebeebd569a::t_8d45f40aa1c5ad 2,28,30
+core/host/src/browser_service/lifecycle.rs
+  s_14c6ebeebd569a::t_55687503fd2025 184
+core/host/src/browser_service/profile.rs
+  s_14c6ebeebd569a::t_8e1ae843798245 188-190,194,196-201,203-205
+  s_14c6ebeebd569a::t_fe5f909ad61c8e 61-62,65,72,74-75,77-78
+  s_14c6ebeebd569a::t_8d8713217d27a3 191-192
+  s_14c6ebeebd569a::t_a62afe4efabb20 58-60,112-116
+  s_14c6ebeebd569a::t_4d2f438f27bd0d 56-57,76,193,195,202
+docs/api/browser.md
+  s_14c6ebeebd569a::t_0c07da615eab9c 9-11,40
+core/host/src/loopback_tests.rs
+  s_14c6ebeebd569a::t_c96135a383ed00 2880-2881,2916,2950-2951
+  s_14c6ebeebd569a::t_f8a66ede3a6251 2882-2885,2887-2889,2900-2915,2917-2945,2947-2949
+  s_14c6ebeebd569a::t_59596069366049 2886,2890-2893,2946
+  s_14c6ebeebd569a::t_77413f6797f1db 2894-2899
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bd936ff5701030a2a7334cb34b83a09928bcfc7e",
+  "prompts": {},
+  "sessions": {
+    "s_14c6ebeebd569a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27f53-a6fb-7963-ba2e-ea4aba3d9ae5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c07da615eab9c": 1,
+    "t_0f73827078eff1": 1,
+    "t_31a435fbea9705": 1,
+    "t_4d2f438f27bd0d": 1,
+    "t_55259774dcd3a7": 1,
+    "t_55687503fd2025": 1,
+    "t_59596069366049": 1,
+    "t_63dfcce4a5acbc": 1,
+    "t_68c817ecf180a9": 1,
+    "t_6f92d7a1067ec5": 1,
+    "t_71be52d6b9ea2f": 1,
+    "t_77413f6797f1db": 1,
+    "t_8d45f40aa1c5ad": 1,
+    "t_8d8713217d27a3": 1,
+    "t_8e1ae843798245": 1,
+    "t_a62afe4efabb20": 1,
+    "t_af5b86d1745e88": 1,
+    "t_be3bfbe291694f": 1,
+    "t_c406423a8872b4": 1,
+    "t_c5ac5fade1abe3": 1,
+    "t_c96135a383ed00": 1,
+    "t_d35b78454fd76d": 1,
+    "t_f88cb6ff93f3ce": 1,
+    "t_f8a66ede3a6251": 1,
+    "t_fe5f909ad61c8e": 1
+  }
+}
