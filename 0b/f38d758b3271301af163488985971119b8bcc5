@@ -1,0 +1,36 @@
+clients/gui/packages/client/src/browser.ts
+  h_6273be3493c652 175-185,195,228-248,253,265-266,271-293,298,302-315,317,319,326-331,333,335-385,388-407,602,610,620,630,639,652,659,662-669
+clients/gui/renderer/src/browser-contract.test.ts
+  h_6273be3493c652 4,483-854
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  h_6273be3493c652 85-111
+clients/gui/renderer/src/host-browser-preview.ts
+  h_6273be3493c652 169
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  h_6273be3493c652 185,190,195-212,221-224,246,268
+clients/gui/renderer/src/host-browser/useBrowserLaunch.ts
+  h_6273be3493c652 10,80,86,100-101,131-136,153
+clients/gui/renderer/src/host-snapshot.test.ts
+  h_6273be3493c652 2,4,413-608
+clients/gui/renderer/src/host-snapshot.ts
+  h_6273be3493c652 456-459,550-575
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  h_6273be3493c652 16-18,145-371,405-407,1096-1208
+core/host/src/gateway/browser.rs
+  h_6273be3493c652 1006-1007,1009-1015,1019
+core/host/src/loopback_tests.rs
+  h_6273be3493c652 3485-3488,3491-3519,3708-3710,3713-3732
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  h_6273be3493c652 239,244,465-499
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0bf38d758b3271301af163488985971119b8bcc5",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
