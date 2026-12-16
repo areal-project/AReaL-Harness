@@ -421,6 +421,15 @@ impl Page {
             .context("INVALID_PARAMS")?
             .remove("interactiveCapture");
         input["commandId"] = json!(command);
+        if method == "browser.session.open" {
+            input["desktopStandby"] = json!(self.authority.interactive(host, &self.principal));
+            if !host.browsers().deployment()?.candidate {
+                input["profileDomain"] = json!(BrowserService::profile_domain(
+                    &self.project,
+                    &self.principal
+                )?);
+            }
+        }
         if required.contains(&Permission::InteractiveCapture) {
             input["interactiveCapture"] = json!(true);
         }

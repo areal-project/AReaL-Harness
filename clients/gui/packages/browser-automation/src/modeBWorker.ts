@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { transferState } from "./modeBTransferState.js";
-import type { Browser } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { success, failure } from "./host-tool.js";
 import { BrowserTools } from "./modeBTools.js";
 import { ModeBSidecar } from "./modeBSidecar.js";
@@ -221,6 +221,7 @@ async function run() {
     epoch = 0;
   let capture: Capture | undefined;
   let selection: Selection | undefined;
+  let blank: Page | undefined;
   function invalidate(page: ModeBSidecar, keepDocument = false) {
     capture = selection = undefined;
     grants.clear();
@@ -228,9 +229,19 @@ async function run() {
     transfers.get(page)?.reset(keepDocument);
   }
   async function dispatch({ method, params: p, fence }: Input) {
+    // 待机时只创建未登记的空白页。控制器、网络放行和页面身份都在真实打开时创建。
+    if (method === "prepareBlank" && !headed && !current && !blank) {
+      blank = await context.newPage();
+      return { confirmed: blank.url() === "about:blank" };
+    }
+    if (method === "checkBlank" && !current && blank) {
+      await blank.title();
+      return { confirmed: !blank.isClosed() && blank.url() === "about:blank" };
+    }
     const id = fence.page.pageId;
     if (method === "browser.session.open" && !current) {
-      const tab = await pages.add(id, p.viewport);
+      const tab = await pages.add(id, p.viewport, blank);
+      blank = undefined;
       side = tab.side;
       defaults.set(id, tab.viewport);
       if (p.initialUrl && p.initialUrl !== "about:blank")
@@ -255,6 +266,7 @@ async function run() {
     }
     if (!side || !current) throw Error();
     const page = side;
+    if (method !== "frame" && method !== "desktopInput") await cast.stop();
     if (method === "prepareInspector") {
       const tab = pages.tabs.get(id);
       const initialUrl = page.page.url();
@@ -269,11 +281,11 @@ async function run() {
         page.page.url() !== initialUrl
       )
         return { rejected: true };
-      cast.stop();
       return { confirmed: true, initialUrl, viewport: tab.viewport };
     }
     if (method === "desktopInput") {
       const event = p as unknown as BrowserDesktopInput;
+      if (event.kind === "resize") await cast.stop();
       const tab = pages.tabs.get(id);
       if (
         !same(current, fence) ||
@@ -288,14 +300,12 @@ async function run() {
       capture = selection = undefined;
       tools.get(page)?.clear();
       if (event.kind === "resize") {
-        cast.stop();
         await pages.resize(tab, { width: event.width, height: event.height, scale: 2 });
         return { confirmed: true, viewport: tab.viewport };
       }
       await sendInput(page.input, event);
       return { confirmed: true };
     }
-    if (method !== "frame") cast.stop();
     if (method === "browser.page.command" && same(current, fence)) {
       let next: string | undefined;
       try {

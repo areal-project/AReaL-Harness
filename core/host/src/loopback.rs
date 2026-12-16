@@ -907,6 +907,9 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             json!({"version":VERSION,"id":req_id,"error":read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), &req_method, Some(&req_project))})
                         } else {
                             opened_reader.set_text_append(conversation_text_append);
+                            if interactive {
+                                host.prepare_browser_standby(&connection_id, opened_reader.project(), opened_reader.generation());
+                            }
                             reader = Some(opened_reader);
                             json!({"version":VERSION,"id":req_id,"result":keys(&host,&connection_id,value)})
                         }

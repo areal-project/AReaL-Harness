@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { ModeBSidecar } from "./modeBSidecar.js";
 import { NetworkPolicy, permits } from "./modeBPolicy.js";
 
@@ -25,9 +25,9 @@ export class Pages {
     readonly context: BrowserContext,
     readonly policy: NetworkPolicy,
   ) {}
-  async add(id: string, viewport: Viewport) {
+  async add(id: string, viewport: Viewport, blank?: Page) {
     if (!bounded(viewport) || this.tabs.size >= 16) throw Error("LIMIT_EXCEEDED");
-    const side = await ModeBSidecar.tab(this.context, this.policy);
+    const side = await ModeBSidecar.tab(this.context, this.policy, blank);
     const tab = { side, viewport, generation: 1, loading: false };
     side.page.on("framenavigated", (frame) => {
       if (frame === side.page.mainFrame() && !frame.url().startsWith("chrome-error:"))

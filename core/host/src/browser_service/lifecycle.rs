@@ -181,6 +181,7 @@ impl BrowserService {
                     }
                     break;
                 }
+                host.retire_stale_standby();
             }
         });
         Ok(())

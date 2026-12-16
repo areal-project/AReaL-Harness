@@ -6,7 +6,9 @@ New desktop tabs accept address input locally while showing a blank guide during
 
 For the current deployment the Host caches executable checks by canonical path, device, inode, size, nanosecond modification and change times, mode and expected SHA-256. Standalone runtime inventory verification seeds the launch checks. Before each session open, profile query or profile command, the Host rechecks the files by handle and recomputes hashes on changes. Each new Rust worker independently verifies Node, the worker script and Chromium.
 
-After building Core and the GUI, run `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` for 30 pairs of fresh sessions and same-session tabs in isolated Electron. Timings start at the plus click and include a separate menu-selection-to-input interval. Worker READY includes delivery to the renderer.
+When the local interactive desktop opens a project session or confirms browser cleanup, the Host can ask the ready runtime to prepare a blank page. Each Host keeps at most one standby, with no control owner, Core lease or page subscription. The first matching workspace, project, principal and service generation can claim it. A failed probe before dispatch triggers a cold start. Standby expires 240 seconds after readiness, even on repeated hints. Project changes, stop or sleep, profile clearing, opening DevTools or a standalone window, and Host shutdown retire it.
+
+After building Core and the GUI, run `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` for 30 sets of cold sessions, same-session tabs and new sessions claiming standby in isolated Electron. Timings from the plus click cover actual input, open acknowledgement, first frame paint and visible destination pixels. Worker READY includes delivery to the renderer.
 
 After negotiating `browserInteractiveV1` on the same connection, the desktop sends one `mouse`, `wheel`, `key`, `insertText` or `resize` event using `browser.page.command` with `op=input`. Coordinates use CSS pixels. IME sends only committed text. Human interaction automatically requests `browser.control.take`, waits for in-flight work to drain, reads pending receipts by original command ID and uses the new fence. Layout changes do not take control. Events cannot carry scripts or arbitrary CDP methods.
 
@@ -35,7 +37,33 @@ Pageless status returns target, profileGeneration and busy. Clear commands carry
 
 Core owns approvals, tool history and thread media. Host BrowserService owns the workspace lease, connection and page identity, control epochs, grants and command receipts. Runtime supervises a pinned Chromium worker. Electron renders the authorized stream and sends requests through Host. Main retains application lifecycle, notifications and the safe OS opener. A lost provider stops dispatch. Recover the original receipt and preserve UNKNOWN if proof is missing.
 
-Each workspace has a separate persistent profile. No data migrates automatically from the shared Electron profile. After draining activity, clearCache preserves sign-ins and clearAll removes this workspace’s site data. Host checks the profile generation and rejects stale writes. Local DevTools requires manage authority and exclusive human takeover. It pauses Agent actions, frames and capture. Releasing control closes DevTools and the target must be verified before resuming.
+The managed runtime partitions persistent profiles by workspace, project and principal. Older shared workspace profiles lack project and principal ownership and remain on disk. Users sign in again on first use of a new partition. After draining activity, clearCache preserves sign-ins and clearAll removes the current partition’s site data. Host checks the profile generation and rejects stale writes. Local DevTools requires manage authority and exclusive human takeover. It pauses Agent actions, frames and capture. Releasing control closes DevTools and the target must be verified before resuming.
+
+To remove shared sign-ins from an older managed runtime, quit the app, Host and all associated Chromium processes. Get consent from everyone who shared this workspace. Set `home` to the original Host data root and `workspace` to the original workspace path. Run this Python 3 snippet as the original OS user. It locates the old directory using the Host identity and the `local-desktop` domain and checks the directory lock.
+
+```python
+import fcntl, hashlib, json, os, stat
+from pathlib import Path
+
+home = Path("~/.areal").expanduser().resolve(strict=True)
+workspace = Path("/absolute/path/to/workspace").resolve(strict=True)
+host = json.loads((home / "host/identity.json").read_text())
+uid = os.geteuid()
+key = json.dumps([uid, host, str(workspace), "local-desktop"],
+                 ensure_ascii=False, separators=(",", ":")).encode()
+directory = home / "browser" / ("workspace-" + hashlib.sha256(key).hexdigest())
+for path in (directory.parent, directory):
+    info = path.lstat()
+    if path.resolve(strict=True) != path or info.st_uid != uid or info.st_mode != (stat.S_IFDIR | 0o700):
+        raise SystemExit("Unexpected profile path or permissions")
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if os.path.lexists(directory / "data/SingletonLock"):
+    raise SystemExit("Chromium lock present")
+print(directory)
+```
+
+Stop if the script reports an error. Verify the printed path, keep Host offline, move only that single directory to the trash and empty it. The old directory may contain cookies and site tokens. Use `clearAll` for the current partition.
 
 ## Local HTML documents
 

@@ -188,6 +188,11 @@ pub(super) struct IdleWindow {
 }
 
 impl IdleWindow {
+    #[cfg(test)]
+    pub(super) fn observe_idle(&mut self, now: Instant) -> bool {
+        self.observe(true, now, TTL)
+    }
+
     pub(super) fn reset(&mut self) {
         self.since = None;
     }

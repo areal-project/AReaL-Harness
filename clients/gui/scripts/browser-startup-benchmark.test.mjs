@@ -6,7 +6,7 @@ import { electronCandidate } from "./browser-candidate-electron.test.mjs";
 const runs = Number(process.argv[2] ?? 30);
 assert(Number.isSafeInteger(runs) && runs > 0);
 const rows = [];
-const attempts = { cold: 0, warm: 0 };
+const attempts = { cold: 0, warm: 0, standby: 0 };
 const hits = new Map();
 
 // 只在隔离 Electron 中记录单调时钟。使用真实工作台菜单、打开意图、桌面连接、帧解码和输入队列。
@@ -212,7 +212,7 @@ createRoot(document.getElementById("root")).render(
 window.ready = () => browser.ready;
 `;
 
-async function run(page, origin) {
+async function run(page, { origin, standby }) {
   await page.addStyleTag({
     // 固定为 Host 初始 CSS 视口，首帧打点与第一次点击使用同一组坐标。
     content: `
@@ -244,10 +244,18 @@ async function run(page, origin) {
   try {
     for (let index = 0; index < runs; index++) {
       let cold;
-      for (const group of ["cold", "warm"]) {
+      for (const group of Object.keys(attempts)) {
         const path = "/startup/" + index + "/" + group;
         attempts[group]++;
         worker = undefined;
+        let prepared;
+        if (group === "standby") {
+          await page.evaluate(() => window.closePages());
+          await standby();
+          prepared = worker;
+          assert(prepared && prepared !== cold.worker);
+          worker = undefined;
+        }
         await page.evaluate(() => {
           window.armed = true;
         });
@@ -267,7 +275,9 @@ async function run(page, origin) {
           const pixel = canvas
             .getContext("2d")
             .getImageData(canvas.width / 4, canvas.height / 4, 1, 1).data;
-          return pixel[2] > 110 && pixel[0] < 80;
+          if (pixel[2] <= 110 || pixel[0] >= 80) return false;
+          window.mark("navigated");
+          return true;
         });
         const canvas = page.locator(".browser-view canvas");
         const box = await canvas.boundingBox();
@@ -293,15 +303,21 @@ async function run(page, origin) {
         if (group === "cold") {
           assert(sample.workerReady);
           cold = { ...sample, worker };
-        } else {
+        } else if (group === "warm") {
           assert.equal(sample.session, cold.session);
+          assert.notEqual(sample.page, cold.page);
+        } else {
+          assert.notEqual(sample.session, cold.session);
           assert.notEqual(sample.page, cold.page);
         }
         const row = {
           group,
           index,
           ...sample,
-          worker: cold.worker,
+          worker: prepared ?? cold.worker,
+          addressReady: sample.address,
+          sessionOpen: sample.opened,
+          firstFrame: sample.paint,
           focusAfterSelection: sample.focus - sample.selected,
           afterSelection: sample.address - sample.selected,
         };
@@ -333,6 +349,9 @@ function summary(group) {
   for (const name of [
     "selected",
     "focus",
+    "addressReady",
+    "sessionOpen",
+    "firstFrame",
     "address",
     "focusAfterSelection",
     "afterSelection",
@@ -342,6 +361,7 @@ function summary(group) {
     "subscribed",
     "draw",
     "paint",
+    "navigated",
     "viewportReady",
     "inputAck",
   ]) {
@@ -381,10 +401,11 @@ try {
     electronCandidate: (context) =>
       electronCandidate({
         ...context,
-        probe: { contents, run: (page) => run(page, context.origin) },
+        probe: { contents, run: (page) => run(page, context) },
       }),
   });
 } finally {
-  console.log(JSON.stringify({ runs, results: ["cold", "warm"].map(summary) }));
+  console.log(JSON.stringify({ runs, results: Object.keys(attempts).map(summary) }));
 }
-for (const group of ["cold", "warm"]) assert(summary(group).stages.address.p95 <= 200, group);
+for (const group of Object.keys(attempts)) assert(summary(group).stages.address.p95 <= 200, group);
+assert(summary("standby").stages.firstFrame.p50 < summary("cold").stages.firstFrame.p50 * 0.6);

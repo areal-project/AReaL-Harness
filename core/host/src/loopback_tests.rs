@@ -2713,14 +2713,18 @@ async fn assert_non_desktop_denied(fixture: &Fixture, open: &Value) {
 }
 
 async fn browser_project(fixture: &mut Fixture) -> PathBuf {
+    named_browser_project(fixture, "project").await
+}
+
+async fn named_browser_project(fixture: &mut Fixture, project: &str) -> PathBuf {
     let host = &fixture.host;
-    let workspace = host.home.join("workspace");
+    let workspace = host.home.join(project).join("workspace");
     storage::private_dir(&workspace).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut slot = super::super::Slot::imported(crate::ProjectRegistration {
-        project_id: "project".into(),
+        project_id: project.into(),
         workspace: workspace.clone(),
-        data_dir: host.home.join("data"),
+        data_dir: host.home.join(project).join("data"),
         source: crate::ProjectSource::Cli,
         default_binding: false,
     });
@@ -2735,36 +2739,44 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
     .unwrap();
     slot.service=Some(serde_json::from_value(json!({
         "protocolVersion":1,"serviceId":"fixture","generation":"service","workspace":workspace,
-        "dataDir":host.home.join("data"),"configFingerprint":"fixture","owner":host.owner(),
+        "dataDir":slot.registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),
         "endpoint":format!("ws://{}/",listener.local_addr().unwrap()),"webUrl":"","authFile":host.home.join("auth"),"logFile":host.home.join("log"),
         "hostPid":1,"corePid":2,"state":"ready"
     })).unwrap());
-    host.slots.borrow_mut().insert("project".into(), slot);
+    host.slots.borrow_mut().insert(project.into(), slot);
     fixture.tasks.spawn_local(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut core = tokio_tungstenite::accept_async(stream).await.unwrap();
-        while let Some(Ok(Message::Text(text))) = core.next().await {
-            let req: Value = serde_json::from_str(&text).unwrap();
-            if req.get("id").is_none() {
-                continue;
-            }
-            let result = match req["method"].as_str().unwrap() {
-                "initialize" => json!({}),
-                "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
-                "areal/thread/observe" => {
-                    json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
-                }
-                "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
-                method => panic!("unexpected Core method {method}"),
-            };
-            core.send(Message::Text(
-                json!({"id":req["id"],"result":result}).to_string().into(),
-            ))
-            .await
-            .unwrap();
+        // 会话观察和浏览器的独立桌面租约分别连接同一个 Core。
+        let mut connections = JoinSet::new();
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            connections.spawn_local(serve_browser_core(stream));
         }
     });
     workspace
+}
+
+async fn serve_browser_core(stream: TcpStream) {
+    let mut core = tokio_tungstenite::accept_async(stream).await.unwrap();
+    while let Some(Ok(Message::Text(text))) = core.next().await {
+        let req: Value = serde_json::from_str(&text).unwrap();
+        if req.get("id").is_none() {
+            continue;
+        }
+        let result = match req["method"].as_str().unwrap() {
+            "initialize" => json!({}),
+            "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
+            "areal/thread/observe" => {
+                json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
+            }
+            "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
+            method => panic!("unexpected Core method {method}"),
+        };
+        core.send(Message::Text(
+            json!({"id":req["id"],"result":result}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2874,6 +2886,262 @@ async fn exercise_pending_watches() {
         let live = &replies[&format!("ready-{thread}")];
         assert_eq!(live["result"]["serviceGeneration"], "service", "{live}");
         assert_eq!(live["result"]["snapshot"]["thread"]["id"], thread);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_browser_standby_does_not_renew_core_idle_or_reserve_control() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::start().await;
+            let cli = fixture.client().await;
+            let (_media, params) = fixture.host.browsers().isolated_runtime_media();
+            cli.browser_runtime("browser.runtime.import", params)
+                .await
+                .unwrap();
+            fixture.host.browsers().wait_for_activation().await;
+            browser_project(&mut fixture).await;
+            let host = &fixture.host;
+            let service = host.slots.borrow()["project"].service.clone().unwrap();
+            let close = host
+                .schedules
+                .connections
+                .connect_test_core(host.clone(), "project", service)
+                .await
+                .unwrap();
+            let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let mut socket = browser_socket(&ticket).await;
+            let leases = host.browsers().leases.borrow().clone();
+            let start = std::time::Instant::now();
+            let idle = |elapsed| {
+                host.slots
+                    .borrow_mut()
+                    .get_mut("project")
+                    .unwrap()
+                    .idle
+                    .observe_idle(start + Duration::from_secs(elapsed))
+            };
+            assert!(!idle(0));
+            write(
+                &mut socket,
+                json!({"version":1,"id":"chat","method":"session.open",
+            "context":{"projectId":"project","serviceGeneration":"service"},
+            "params":{"threadId":"thread","view":"conversation"}}),
+            )
+            .await;
+            let opened = read(&mut socket).await;
+            assert_eq!(opened["result"]["serviceGeneration"], "service", "{opened}");
+            let events = host.home.join("browser/standby-events");
+            let wait = |expected: &'static str| {
+                let path = events.clone();
+                tokio::time::timeout(Duration::from_secs(3), async move {
+                    while std::fs::read_to_string(&path).unwrap_or_default() != expected {
+                        tokio::task::yield_now().await;
+                    }
+                })
+            };
+            wait("standby.prepare project service 1\n").await.unwrap();
+            assert_eq!(*host.browsers().leases.borrow(), leases);
+            assert!(
+                host.browsers()
+                    .profile("project")
+                    .exclusive
+                    .try_lock()
+                    .is_ok()
+            );
+            assert!(!idle(899));
+            assert!(idle(900));
+            host.slots.borrow_mut().get_mut("project").unwrap().state = "stopping".into();
+            wait("standby.prepare project service 1\nstandby.retire project service 1\n")
+                .await
+                .unwrap();
+            close();
+            host.browsers().stop_provider().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_standby_serializes_switch_and_retries_unconfirmed_retirement() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::start().await;
+            let cli = fixture.client().await;
+            let host = fixture.host.clone();
+            let service = host.browsers();
+            let (_media, params) = service.isolated_runtime_media();
+            cli.browser_runtime("browser.runtime.import", params)
+                .await
+                .unwrap();
+            service.wait_for_activation().await;
+            for project in ["a", "b", "c"] {
+                named_browser_project(&mut fixture, project).await;
+            }
+            let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let _connection = service.connect_with_ticket(
+                "race",
+                false,
+                vec!["browser.session.open"],
+                Some(DesktopTicket(ticket.generation)),
+            );
+            assert!(service.enable_interactive("race", &host));
+            let scratch = host.home.join("browser");
+            let events = scratch.join("standby-events");
+            let barrier = scratch.join("hold-prepare");
+            std::fs::write(&barrier, "").unwrap();
+            std::fs::write(scratch.join("fail-retire-once"), "").unwrap();
+            host.prepare_browser_standby("race", "a", "service");
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !events.exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                // A 已送达但未回执。跳过中间目标，补偿 A 并等待第二次回收确认。
+                host.prepare_browser_standby("race", "b", "service");
+                host.prepare_browser_standby("race", "c", "service");
+                std::fs::remove_file(&barrier).unwrap();
+                while !service.prepared_standby("c") {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(events).unwrap(),
+                concat!(
+                    "standby.prepare a service 1\n",
+                    "standby.retire a service 1\n",
+                    "standby.retire a service 1\n",
+                    "standby.prepare c service 3\n",
+                )
+            );
+            service.stop_provider().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "由 test:browser-worker 在封装的真实浏览器运行时中执行"]
+async fn bundled_browser_standby() {
+    tokio::task::LocalSet::new()
+        .run_until(bundled_standby_journey())
+        .await;
+}
+
+async fn bundled_standby_journey() {
+    let mut fixture = Fixture::start().await;
+    let host = fixture.host.clone();
+    host.browsers().init(&host);
+    assert!(host.browsers().enabled());
+    let client = fixture.client().await;
+    let mut connections = Vec::new();
+    for project in ["project", "other"] {
+        named_browser_project(&mut fixture, project).await;
+        let service = host.slots.borrow()[project].service.clone().unwrap();
+        connections.push(
+            host.schedules
+                .connections
+                .connect_test_core(host.clone(), project, service)
+                .await
+                .unwrap(),
+        );
+    }
+    let workers = || {
+        std::fs::read_dir(host.home.join("browser"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("browser-")
+            })
+            .collect::<Vec<_>>()
+    };
+    let prepared = async |project: &str| {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            while !host.browsers().prepared_standby(project) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("standby not confirmed");
+        let paths = workers();
+        assert_eq!(paths.len(), 1);
+        paths[0].clone()
+    };
+    let chat = |project: &str| {
+        json!({"version":1,"id":"chat","method":"session.open",
+            "context":{"projectId":project,"serviceGeneration":"service"},
+            "params":{"threadId":"thread","view":"conversation"}})
+    };
+    let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+    let mut conversation = browser_socket(&ticket).await;
+    write(&mut conversation, chat("project")).await;
+    assert_eq!(
+        read(&mut conversation).await["result"]["serviceGeneration"],
+        "service"
+    );
+    let first = prepared("project").await;
+    let mut socket = browser_socket(&client.web_ticket(ELECTRON_ORIGIN).await.unwrap()).await;
+    let request = |method: &str, params: Value| {
+        json!({"version":1,"id":method,"method":method,
+            "commandId":uuid::Uuid::new_v4(),"context":{"projectId":"project","gatewayGeneration":ticket.generation,
+            "serviceGeneration":"service","grantRevision":0},"params":params})
+    };
+    write(
+        &mut socket,
+        request(
+            "browser.session.open",
+            json!({
+            "target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},
+            "viewport":{"width":800,"height":600,"scale":1}}),
+        ),
+    )
+    .await;
+    let opened = read(&mut socket).await;
+    assert_eq!(opened["result"]["state"]["owner"], "agent", "{opened}");
+    assert_eq!(workers(), std::slice::from_ref(&first));
+    write(
+        &mut socket,
+        request(
+            "browser.control.take",
+            json!({
+            "fence":opened["result"]["state"]["fence"],"userIntent":true}),
+        ),
+    )
+    .await;
+    let taken = read(&mut socket).await;
+    assert_eq!(taken["result"]["state"]["owner"], "human", "{taken}");
+    let fence = &taken["result"]["state"]["fence"];
+    write(
+        &mut socket,
+        request(
+            "browser.page.command",
+            json!({
+            "fence":fence,"op":"closeTab","pageId":fence["page"]["pageId"]}),
+        ),
+    )
+    .await;
+    let closed = read(&mut socket).await;
+    assert_eq!(
+        closed["result"]["state"]["cleanupConfirmed"], true,
+        "{closed}"
+    );
+    let replenished = prepared("project").await;
+    assert_ne!(first, replenished);
+    assert!(!first.exists());
+    let mut other = browser_socket(&client.web_ticket(ELECTRON_ORIGIN).await.unwrap()).await;
+    write(&mut other, chat("other")).await;
+    assert_eq!(
+        read(&mut other).await["result"]["serviceGeneration"],
+        "service"
+    );
+    assert_ne!(prepared("other").await, replenished);
+    assert!(!replenished.exists());
+    host.browsers().stop_provider().unwrap();
+    assert!(workers().is_empty());
+    for close in connections {
+        close();
     }
 }
 
@@ -3088,6 +3356,113 @@ async fn failed_browser_close_requires_confirmed_cleanup_before_reopen() {
             }
         })
         .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn external_browser_partitions_open_status_and_clear_by_principal() {
+    tokio::task::LocalSet::new()
+        .run_until(external_profile_journey())
+        .await;
+}
+
+async fn external_profile_journey() {
+    let mut fixture = Fixture::start().await;
+    let workspace = browser_project(&mut fixture).await;
+    let host = &fixture.host;
+    let cli = fixture.client().await;
+    let endpoint = host.loopback.endpoint().unwrap();
+    let key = browser_key();
+    let (_, pending) = browser_post(
+        &endpoint,
+        &endpoint.origin,
+        "challenge",
+        browser_params(&key),
+    )
+    .await;
+    let grant = cli
+        .approve_browser_with_scopes(
+            pending["requestId"].as_str().unwrap(),
+            &["observe", "submit", "manage"],
+        )
+        .await
+        .unwrap();
+    let device = format!("browser-{}", grant.device_id);
+    let dir = host.home.join("host");
+    let generation = uuid::Uuid::new_v4();
+    let listener = UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+    storage::write(
+        &dir.join("browser-deployment.json"),
+        &json!({"generation":generation,"projects":{"project":workspace}}),
+    )
+    .unwrap();
+    let policy = json!({"view":true,"browse":true,"manage":true});
+    storage::write(
+        &dir.join("browser-permissions.json"),
+        &json!({"providerGeneration":generation,
+            "projects":{"project":{"local-desktop":policy, (device):policy}}}),
+    )
+    .unwrap();
+    host.browsers().init(host);
+    let provider = tokio::task::spawn_local(async move {
+        let mut domains = Vec::new();
+        while domains.len() < 4 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = tokio::io::BufReader::new(stream);
+            let Some(req) = crate::wire::read(&mut reader).await.unwrap() else {
+                continue;
+            };
+            let result = match req["method"].as_str().unwrap() {
+                "browser.session.open" => json!({"confirmed":true}),
+                "browser.profile.query" => json!({"profileGeneration":1,"busy":false}),
+                "browser.profile.command" => {
+                    json!({"confirmed":true,"profileGeneration":2,"busy":false,"op":"clearAll"})
+                }
+                method => panic!("unexpected browser method {method}"),
+            };
+            domains.push(req["params"]["profileDomain"].clone());
+            crate::wire::write(
+                reader.get_mut(),
+                &json!({"id":req["id"],"generation":generation,
+                    "fence":req["fence"],"result":result}),
+            )
+            .await
+            .unwrap();
+        }
+        (listener, domains)
+    });
+    let ticket = cli.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+    let mut desktop = browser_socket(&ticket).await;
+    let mut paired = browser_socket(&browser_ticket(&fixture, &key).await).await;
+    let context = json!({"projectId":"project","gatewayGeneration":ticket.generation,"serviceGeneration":"service","grantRevision":0});
+    write(&mut desktop, json!({"version":1,"id":"open","method":"browser.session.open","commandId":uuid::Uuid::new_v4(),
+            "context":context,"params":{"target":{"projectId":"project","threadId":"thread","serviceGeneration":"service"},
+            "viewport":{"width":800,"height":600,"scale":1}}})).await;
+    let opened = read(&mut desktop).await;
+    assert_eq!(opened["result"]["state"]["owner"], "agent", "{opened}");
+    let query = json!({"version":1,"id":"status","method":"browser.profile.query","context":context,
+            "params":{"op":"status","projectId":"project","serviceGeneration":"service"}});
+    write(&mut paired, query.clone()).await;
+    let status = read(&mut paired).await;
+    assert_eq!(status["result"]["profileGeneration"], 1, "{status}");
+    let profile = &status["result"]["target"]["profileId"];
+    write(&mut paired, json!({"version":1,"id":"clear","method":"browser.profile.command","commandId":uuid::Uuid::new_v4(),
+            "context":context,"params":{"op":"clearAll","projectId":"project","serviceGeneration":"service",
+            "profileId":profile,"expectedProfileGeneration":1}})).await;
+    let cleared = read(&mut paired).await;
+    assert_eq!(cleared["result"]["profileGeneration"], 2, "{cleared}");
+    write(&mut desktop, query).await;
+    let local = read(&mut desktop).await;
+    assert_eq!(local["result"]["profileGeneration"], 1, "{local}");
+    assert_ne!(&local["result"]["target"]["profileId"], profile);
+    let (_listener, domains) = provider.await.unwrap();
+    assert!(
+        domains
+            .iter()
+            .all(|domain| domain.as_str().is_some_and(|s| s.len() == 64))
+    );
+    assert_eq!(domains[0], domains[3]);
+    assert_eq!(domains[1], domains[2]);
+    assert_ne!(domains[0], domains[1]);
 }
 
 async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_first: bool) {

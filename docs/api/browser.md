@@ -6,7 +6,9 @@
 
 Host 在当前部署内按规范路径、设备号、inode、字节数、纳秒级修改和状态变更时间、模式及预期 SHA-256 复用可执行文件校验。独立运行时的清单验证可供本次启动复用。每次创建会话、查询或操作浏览器配置文件时，Host 都会重新打开文件核对身份，变化时重新计算哈希。新进程中的 Rust worker 独立验证 Node、脚本和 Chromium。
 
-构建 Core 和 GUI 后，用 `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` 在隔离 Electron 中测量 30 组新会话及同会话新标签。各阶段从点击加号起算，另记选择菜单项到实际输入的耗时。worker READY 包含通知到达渲染进程的耗时。
+本机交互桌面打开项目会话，或关闭浏览器且确认清理后，Host 可提示已就绪的运行时预建一个空白页。每个 Host 至多保留一个待机实例，不创建控制权、Core 租约或页面订阅。工作区、项目、主体和服务代次匹配的首次打开可接管它。派发前探测失败时走冷启动。待机就绪 240 秒后回收，重复提示不续期。切换项目、项目停止或休眠、清理配置、打开开发者工具或独立窗口、Host 退出都会撤销待机。
+
+构建 Core 和 GUI 后，用 `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` 在隔离 Electron 中测量 30 组冷启动、同会话新标签和命中待机的新会话。从点击加号起算，记录实际输入、打开回执、首帧绘制和目标网页像素可见的耗时。worker READY 包含通知到达渲染进程的耗时。
 
 交互桌面在同一连接上协商 `browserInteractiveV1` 后，通过 `browser.page.command` 的 `op=input` 发送单个 `mouse`、`wheel`、`key`、`insertText` 或 `resize` 事件。坐标为 CSS 像素，输入法只提交已确认文本。首次人工操作自动请求 `browser.control.take`，等待在途动作排空并以原命令 ID 查询回执，再用新 fence 操作。布局调整不抢占控制权。事件不能携带脚本或任意 CDP 方法。
 
@@ -35,7 +37,33 @@ status 无需页面，返回 target、profileGeneration 和 busy。清理携带�
 
 Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工作区租约、连接与页面身份、控制轮次、授权及命令回执。Runtime 监督固定版本的 Chromium 工作进程。Electron 通过 Host 提交请求并绘制获授权的画面，Main 保留应用生命周期、通知与安全的系统打开器。提供方失联即停止派发。恢复时查询原回执，证据不足保留 UNKNOWN。
 
-工作区分别持有持久配置，不自动迁移 Electron 共享配置。排空活动后，clearCache 保留登录状态，clearAll 删除本工作区站点数据。Host 校验配置代次并拒绝过期写入。本机开发者工具要求管理权限和人工独占，开启时暂停 Agent 操作、画面和截图。交还控制会关闭开发者工具，恢复前必须重新核验目标。
+托管运行时按工作区、项目和主体分隔持久配置。旧工作区共享配置缺少项目和主体归属，保留在原处，首次使用新分区需要重新登录。排空活动后，clearCache 保留登录状态，clearAll 删除当前分区站点数据。Host 校验配置代次并拒绝过期写入。本机开发者工具要求管理权限和人工独占，开启时暂停 Agent 操作、画面和截图。交还控制会关闭开发者工具，恢复前必须重新核验目标。
+
+如需清理旧版托管运行时的共享登录资料，先退出应用、Host 和所有相关 Chromium 实例。确认同一工作区的所有使用者都同意删除。将下方 `home` 改为原 Host 数据根目录，`workspace` 改为原工作区路径，用原系统用户运行 Python 3。脚本用原 Host 身份和 `local-desktop` 域定位旧目录并检查目录锁。
+
+```python
+import fcntl, hashlib, json, os, stat
+from pathlib import Path
+
+home = Path("~/.areal").expanduser().resolve(strict=True)
+workspace = Path("/absolute/path/to/workspace").resolve(strict=True)
+host = json.loads((home / "host/identity.json").read_text())
+uid = os.geteuid()
+key = json.dumps([uid, host, str(workspace), "local-desktop"],
+                 ensure_ascii=False, separators=(",", ":")).encode()
+directory = home / "browser" / ("workspace-" + hashlib.sha256(key).hexdigest())
+for path in (directory.parent, directory):
+    info = path.lstat()
+    if path.resolve(strict=True) != path or info.st_uid != uid or info.st_mode != (stat.S_IFDIR | 0o700):
+        raise SystemExit("Unexpected profile path or permissions")
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+if os.path.lexists(directory / "data/SingletonLock"):
+    raise SystemExit("Chromium lock present")
+print(directory)
+```
+
+如脚本报错，请停止清理。核对输出路径后，保持 Host 离线，仅将打印出的单个目录移入废纸篓并清空。旧目录可能包含 Cookie 和站点令牌。当前分区仍用 `clearAll` 清除。
 
 ## 本地 HTML 文档
 

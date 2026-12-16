@@ -30,6 +30,7 @@ mod lifecycle;
 mod provider;
 pub(super) mod runtime_store;
 mod session;
+mod standby;
 
 use super::Host;
 use anyhow::{Context, Result, ensure};
@@ -135,8 +136,9 @@ pub(super) struct BrowserService {
     clients: RefCell<BTreeMap<String, ClientEntry>>,
     deployment: OnceCell<Deployment>,
     lifecycle: lifecycle::Lifecycle,
-    profiles: RefCell<BTreeMap<String, Rc<Profile>>>,
+    profiles: RefCell<BTreeMap<(String, String), Rc<Profile>>>,
     pages: RefCell<BTreeMap<String, Rc<Page>>>,
+    standby: RefCell<standby::Standby>,
     pub leases: RefCell<BTreeMap<String, String>>,
     pub attach: tokio::sync::Mutex<()>,
 }
@@ -223,14 +225,20 @@ impl BrowserService {
         self.deployment().and_then(Deployment::current).is_ok()
     }
     pub fn profile(&self, project: &str) -> Rc<Profile> {
+        self.subject_profile(project, "local-desktop")
+    }
+    pub fn subject_profile(&self, project: &str, principal: &str) -> Rc<Profile> {
+        // 保留项目清理的互斥边界，代次和资料标识只属于当前主体。
+        let exclusive =
+            (principal != "local-desktop").then(|| self.profile(project).exclusive.clone());
         self.profiles
             .borrow_mut()
-            .entry(project.into())
+            .entry((project.into(), principal.into()))
             .or_insert_with(|| {
                 Rc::new(Profile {
                     id: uuid(),
                     generation: std::cell::Cell::new(1),
-                    exclusive: Default::default(),
+                    exclusive: exclusive.unwrap_or_default(),
                 })
             })
             .clone()

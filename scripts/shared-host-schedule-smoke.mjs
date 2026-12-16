@@ -1339,8 +1339,29 @@ async function browserCandidate({
     if (electronCandidate) {
       const isolated = join(root, "electron");
       await mkdir(isolated);
+      let standbyEpoch = 0;
       await electronCandidate({
         root: isolated,
+        standby: async () => {
+          const id = randomUUID();
+          const fence = {
+            workspaceId: projectId,
+            serviceGeneration: context.serviceGeneration,
+            providerGeneration: generation,
+            standbyEpoch: ++standbyEpoch,
+          };
+          const stream = connectLocal(pipe);
+          stream.setTimeout(30000, () => stream.destroy(Error("standby timeout")));
+          stream.write(
+            JSON.stringify({ generation, method: "standby.prepare", fence, params: {}, id }) + "\n",
+          );
+          let data = "";
+          for await (const chunk of stream) data += chunk;
+          const reply = JSON.parse(data);
+          assert.equal(reply.id, id);
+          assert.deepEqual(reply.fence, fence);
+          assert.equal(reply.result.confirmed, true);
+        },
         checkNetwork: async () => {
           await until(() => settled > 0, "cross-site subresources settled");
           assert(secondHits >= 3);

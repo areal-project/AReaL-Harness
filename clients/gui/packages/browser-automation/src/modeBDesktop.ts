@@ -67,14 +67,17 @@ export async function sendInput(
 // 每个页面只保留最新帧。停止拉取时释放侦听器和像素，迟到的截图不能覆盖新动作。
 export class DesktopCast {
   private active?: { cdp: CDPSession; stop: () => void; key: string; pull: (id: string) => object };
+  private pendingCapture = Promise.resolve();
   stop() {
     this.active?.stop();
     this.active = undefined;
+    // Chromium 截图结束时会恢复旧视口。即使流已过期，切换尺寸前也须等在途截图完成。
+    return this.pendingCapture;
   }
   async pull(cdp: CDPSession, viewport: Viewport, epoch: number, streamId: string) {
     const key = JSON.stringify([viewport, epoch]);
     if (this.active?.cdp === cdp && this.active.key === key) return this.active.pull(streamId);
-    this.stop();
+    await this.stop();
     const { width, height, scale } = viewport;
     const maxWidth = Math.round(width * scale),
       maxHeight = Math.round(height * scale);
@@ -109,13 +112,14 @@ export class DesktopCast {
       clearTimeout(settle);
       const version = revision;
       settle = setTimeout(() => {
-        void cdp
-          .send("Page.captureScreenshot", {
-            format: "png",
-            fromSurface: true,
-            captureBeyondViewport: false,
-          })
-          .then(({ data }) => {
+        this.pendingCapture = this.pendingCapture
+          .then(async () => {
+            if (version !== revision) return;
+            const { data } = await cdp.send("Page.captureScreenshot", {
+              format: "png",
+              fromSurface: true,
+              captureBeyondViewport: false,
+            });
             if (version === revision) publish(data, "png");
           })
           .catch(() => {});
@@ -160,7 +164,7 @@ export class DesktopCast {
       schedule();
       return this.active.pull(streamId);
     } catch (e) {
-      this.stop();
+      await this.stop();
       throw e;
     }
   }

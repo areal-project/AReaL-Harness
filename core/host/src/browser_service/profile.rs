@@ -53,18 +53,29 @@ fn page_result(params: &Value, result: &Value) -> Result<Value> {
 }
 
 impl BrowserService {
+    // 旧的工作区资料无法证明属于哪个项目和主体。新增绑定、切换默认项目都不能改变分区。
+    pub(super) fn profile_domain(project: &str, principal: &str) -> Result<String> {
+        Ok(areal_local_service::storage::digest(&serde_json::to_vec(
+            &(project, principal),
+        )?))
+    }
+
     pub async fn profile_request(
         &self,
-        _host: &Host,
+        principal: &str,
         request: &Value,
         target: &Value,
         authorize: impl Fn() -> Result<()>,
     ) -> Result<Value> {
         authorize()?;
-        let params = &request["params"];
         let project = id(&target["workspaceId"])?;
-        let profile = self.profile(project);
+        let profile = self.subject_profile(project, principal);
         let provider = self.deployment()?;
+        let mut input = request["params"].clone();
+        if !provider.candidate {
+            input["profileDomain"] = json!(Self::profile_domain(project, principal)?);
+        }
+        let params = &input;
         if params["op"] == "status" {
             let mut busy = true;
             if profile.exclusive.try_lock().is_ok() {
@@ -98,7 +109,11 @@ impl BrowserService {
             .pages
             .borrow()
             .values()
-            .filter(|p| p.project == project && p.snapshot()["cleanupConfirmed"] != true)
+            .filter(|p| {
+                p.project == project
+                    && p.principal == principal
+                    && p.snapshot()["cleanupConfirmed"] != true
+            })
             .cloned()
             .collect();
         // 任一页清理中途失败、超时或鉴权失效时，其余已进入 closing 的页必须转为 failed，避免被 closing 永久卡死。
@@ -169,6 +184,24 @@ impl BrowserService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_workspace_has_distinct_profile_domains_and_counters() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::server::schedules::tests::fixture(root.path());
+        let domain =
+            |project, principal| BrowserService::profile_domain(project, principal).unwrap();
+        let desktop = domain("project", "local-desktop");
+        let paired = domain("project", "browser-device");
+        assert_ne!(paired, desktop);
+        let service = host.browsers();
+        let local = service.profile("project");
+        let device = service.subject_profile("project", "browser-device");
+        local.generation.set(2);
+        assert_eq!(device.generation.get(), 1);
+        assert_ne!(local.id, device.id);
+        assert_ne!(desktop, domain("alias", "local-desktop"));
+        assert_ne!(paired, domain("alias", "browser-device"));
+    }
     #[test]
     fn browser_profile_retired_import_and_verified_external() {
         assert!((FEATURE.validate)(&json!({"op":"importChrome"})).is_err());
