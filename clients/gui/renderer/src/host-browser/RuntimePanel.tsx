@@ -4,11 +4,15 @@ import { displayHost } from "./address.js";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRequest } from "@areal/client";
 import type { BrowserRuntimeStatus } from "@areal/client/protocol";
-import { Button, FeedbackNotice, Input } from "@areal/ui";
+import { Button, FeedbackNotice, Input, Spinner } from "@areal/ui";
 import type { useBrowserLaunch } from "./useBrowserLaunch.js";
 import { usePrefetchRevision } from "./useBrowserPrefetch.js";
 import { usePolling } from "../lib/usePolling.js";
 import { useI18n } from "../i18n/IntlProvider.js";
+import { recordRendererError } from "../resilience/rendererErrorBuffer.js";
+
+const DEFAULT_SLOW_DIAGNOSTIC_MS = 3_000;
+const DEFAULT_SLOW_OPEN_MS = 6_000;
 
 export type RuntimePanelProps = {
   request: RuntimeRequest;
@@ -16,12 +20,22 @@ export type RuntimePanelProps = {
   threadId: string;
   launch?: ReturnType<typeof useBrowserLaunch>;
   cancel?: () => void;
+  slowDiagnosticMs?: number;
+  slowOpenMs?: number;
 };
 
 function mib(bytes: number) {
   return Math.ceil(bytes / 1048576);
 }
-export function RuntimePanel({ request, projectId, threadId, launch, cancel }: RuntimePanelProps) {
+export function RuntimePanel({
+  request,
+  projectId,
+  threadId,
+  launch,
+  cancel,
+  slowDiagnosticMs = DEFAULT_SLOW_DIAGNOSTIC_MS,
+  slowOpenMs = DEFAULT_SLOW_OPEN_MS,
+}: RuntimePanelProps) {
   const { t } = useI18n();
   const [status, setStatus] = useState<BrowserRuntimeStatus>();
   const [busy, setBusy] = useState(false);
@@ -32,11 +46,23 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
   const [descriptor, setDescriptor] = useState("");
   const address = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
+  const openingToken = useRef(0);
+  const activeOpens = useRef(0);
+  const mounted = useRef(true);
   const [opening, setOpening] = useState(false);
+  const [openingAttempt, setOpeningAttempt] = useState(0);
+  const [slowDiagnosticLogged, setSlowDiagnosticLogged] = useState(false);
+  const [openingSlow, setOpeningSlow] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const revision = usePrefetchRevision();
   const observedRevision = useRef(revision);
   const pending = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   async function run(input: RuntimeAction) {
     if (pending.current) return;
     if (input.action === "cancel") launch?.clear();
@@ -55,14 +81,39 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
       )
         launch?.clear();
       setStatus(next);
-      if (next.phase === "ready" && launch && input.action !== "cancel") {
+      if (
+        next.phase === "ready" &&
+        launch &&
+        input.action !== "cancel" &&
+        activeOpens.current === 0
+      ) {
+        const currentOpen = ++openingToken.current;
+        activeOpens.current += 1;
         setOpening(true);
+        setOpeningAttempt(currentOpen);
+        setSlowDiagnosticLogged(false);
+        setOpeningSlow(false);
+        setUnconfirmed(false);
         try {
           await launch.ready();
-        } catch {
-          if (token === sequence.current) setUnconfirmed(true);
+        } catch (cause) {
+          recordRendererError({
+            source: "session-observation",
+            scope: "browser.runtime.open",
+            errorCode: "BROWSER_OPEN_FAILED",
+            cause,
+          });
+          if (mounted.current && openingToken.current === currentOpen) setUnconfirmed(true);
         } finally {
-          if (token === sequence.current) setOpening(false);
+          if (openingToken.current === currentOpen) {
+            activeOpens.current = Math.max(0, activeOpens.current - 1);
+            // 即使在打开期间触发过副作用清理，组件仍挂载时也必须收敛 opening，避免永久卡在加载文案。
+            if (mounted.current && activeOpens.current === 0) {
+              setOpening(false);
+              setSlowDiagnosticLogged(false);
+              setOpeningSlow(false);
+            }
+          }
         }
       }
     } catch {
@@ -81,12 +132,40 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
     return () => {
       sequence.current++;
       pending.current = false;
+      if (mounted.current) setBusy(false);
     };
   }, [projectId, threadId, request]);
   useEffect(() => {
     if (!busy && status?.phase === "missing" && observedRevision.current !== revision)
       void refresh.current({ action: "status" });
   }, [busy, revision, status]);
+  usePolling(
+    () => {
+      setSlowDiagnosticLogged(true);
+      recordRendererError({
+        source: "session-observation",
+        scope: "browser.runtime.open",
+        errorCode: "BROWSER_OPEN_SLOW",
+      });
+    },
+    {
+      enabled: opening && !slowDiagnosticLogged,
+      intervalMs: slowDiagnosticMs,
+      immediate: false,
+      restartKey: openingAttempt,
+    },
+  );
+  usePolling(
+    () => {
+      setOpeningSlow(true);
+    },
+    {
+      enabled: opening && !openingSlow,
+      intervalMs: slowOpenMs,
+      immediate: false,
+      restartKey: openingAttempt,
+    },
+  );
   const installing = status && ["installing", "verified", "starting"].includes(status.phase);
   usePolling(() => run({ action: "status" }), {
     enabled: !!installing && !failed,
@@ -102,21 +181,109 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
     installing &&
     (status.phase !== "installing" || (status.bytes > 0 && status.received >= status.bytes));
   const readOnly = (missing || status?.phase === "installing") && !status.canManage && !unavailable;
+  const readyLabel = t("browserRuntime.ready", { version: status?.version ?? "" }).trim();
+  const retryOpening = async () => {
+    setSlowDiagnosticLogged(false);
+    setOpeningSlow(false);
+    setOpeningAttempt((value) => value + 1);
+    if (!launch) {
+      setUnconfirmed(false);
+      void run({ action: "status" });
+      return;
+    }
+    // 若当前归属的打开仍在途，直接汇合并继续等待其落定，绝不清空或发起第二次打开写入。
+    if (launch.isOpening()) {
+      setUnconfirmed(false);
+      launch.retry();
+      return;
+    }
+    // 重排 create 意图前先核对原未决打开是否已迟到落定；若页面已存在则直接选中并消费原意图，避免建重复标签页。
+    if (unconfirmed) {
+      try {
+        if (await launch.reconcile()) {
+          if (mounted.current) setUnconfirmed(false);
+          return;
+        }
+      } catch (cause) {
+        // 原未决打开经显式核对仍处于未确认（Case D）时保持锁定，不继续发重复写入。
+        recordRendererError({
+          source: "session-observation",
+          scope: "browser.runtime.open",
+          errorCode: "BROWSER_OPEN_FAILED",
+          cause,
+        });
+        if (mounted.current) setUnconfirmed(true);
+        return;
+      }
+      if (!mounted.current) return;
+    }
+    setUnconfirmed(false);
+    const mode = launch.retry();
+    if (mode === "joined") return;
+    pending.current = false;
+    void run({ action: "status" });
+  };
+  const refreshStatus = async () => {
+    if (launch && unconfirmed) {
+      try {
+        if (await launch.reconcile()) {
+          if (mounted.current) setUnconfirmed(false);
+          return;
+        }
+      } catch {
+        /* 继续刷新运行时状态 */
+      }
+    }
+    await run({ action: "status" });
+  };
+  const cancelOpening = () => {
+    openingToken.current++;
+    activeOpens.current = 0;
+    pending.current = false;
+    setOpening(false);
+    setSlowDiagnosticLogged(false);
+    setOpeningSlow(false);
+    launch?.clear();
+    cancel?.();
+  };
   const openButton = ready && launch && !opening && (
-    <Button variant="default" disabled={busy} onClick={() => launch.queue()}>
+    <Button
+      variant="default"
+      disabled={busy}
+      onClick={() => {
+        if (unconfirmed) void retryOpening();
+        else launch.queue();
+      }}
+    >
       {t("browser.open")}
     </Button>
   );
   if (launch && !failed && !unconfirmed && (!status || opening || ready)) {
     return (
       <section className="browser-center browser-preparing">
+        {(!status || opening) && <Spinner role="presentation" aria-hidden="true" />}
         <strong role="status">
           {!status
             ? t("browserRuntime.checking")
             : opening
               ? t("browserRuntime.opening")
-              : t("browserRuntime.ready", { version: status.version ?? "" })}
+              : readyLabel}
         </strong>
+        {opening && openingSlow && (
+          <>
+            <p>{t("browserRuntime.openingSlow")}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void retryOpening()}>
+                {t("browserRuntime.retryOpen")}
+              </Button>
+              {cancel && (
+                <Button variant="ghost" size="sm" onClick={cancelOpening}>
+                  {t("browserRuntime.cancelOpen")}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
         {openButton}
       </section>
     );
@@ -184,7 +351,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
         {opening
           ? t("browserRuntime.opening")
           : ready
-            ? t("browserRuntime.ready", { version: status.version ?? "" })
+            ? readyLabel
             : unavailable
               ? t("browserRuntime.unsupportedBuild")
               : missing
@@ -277,7 +444,7 @@ export function RuntimePanel({ request, projectId, threadId, launch, cancel }: R
         )}
         {openButton}
         {(failed || !installing) && (
-          <Button variant="ghost" disabled={busy} onClick={() => void run({ action: "status" })}>
+          <Button variant="ghost" disabled={busy} onClick={() => void refreshStatus()}>
             {t("browserRuntime.refresh")}
           </Button>
         )}

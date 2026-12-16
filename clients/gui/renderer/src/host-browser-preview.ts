@@ -13,11 +13,23 @@ export function candidatePreview(
   const { projectId, threadId } = browser.config.target;
   let current: BrowserState | undefined,
     focusIntent: { pageId?: string } | undefined,
+    pendingOpenUrl: { url: string; blank: boolean } | undefined,
     opening = false;
   const listeners = new Set<(event: Data) => void>();
   browser.onState = (state, navigation) => {
-    if (!state || state.cleanupConfirmed) addresses.clear();
+    const prevPageId = current?.fence.page.pageId;
+    if (!state || state.cleanupConfirmed) {
+      addresses.clear();
+      pendingOpenUrl = undefined;
+    }
     current = state?.cleanupConfirmed ? undefined : state;
+    if (current && pendingOpenUrl && (!prevPageId || !addresses.has(current.fence.page.pageId))) {
+      // 迟到采纳的原页面必须保留原始打开 URL 与空页标记，避免被后续独立请求覆盖。
+      const tab = history(current.fence.page.pageId);
+      tab.items = [pendingOpenUrl.url];
+      if (pendingOpenUrl.blank) tab.blankDocument = current.fence.documentGeneration;
+      pendingOpenUrl = undefined;
+    }
     if (focusIntent?.pageId && current?.fence.page.pageId !== focusIntent.pageId)
       focusIntent = undefined;
     if (current && navigation) {
@@ -124,6 +136,10 @@ export function candidatePreview(
       focusIntent = intent;
       try {
         const url = operation === "openLink" ? request.url : "about:blank";
+        // 若此前存在未决打开 A，先显式核对 A；若 A 采纳就绪，本次独立创建请求必须走 current 分支建新标签，绝不能顶替 A。
+        if (!current && browser.hasPendingOpen) {
+          await browser.reconcileOpen({ automatic: false });
+        }
         let created: BrowserState | undefined;
         if (current) {
           const fence = await humanFence();
@@ -140,7 +156,14 @@ export function candidatePreview(
             });
           created = result.state;
         } else {
-          created = (await browser.open(url)).state;
+          pendingOpenUrl = { url, blank: operation === "newPage" };
+          try {
+            created = (await browser.open(url)).state;
+          } catch (error) {
+            if (!browser.hasPendingOpen) pendingOpenUrl = undefined;
+            throw error;
+          }
+          pendingOpenUrl = undefined;
         }
         if (created) {
           const tab = history(created.fence.page.pageId);
@@ -164,7 +187,16 @@ export function candidatePreview(
       request.pageId !== fence?.page.pageId
     )
       throw Error("Stale browser page");
-    if (operation === "state") return snapshot();
+    if (operation === "state") {
+      if (!current && browser.hasPendingOpen) {
+        if (request.reconcile === "explicit") {
+          await browser.reconcileOpen({ automatic: false });
+        } else {
+          await browser.reconcileOpen({ automatic: true }).catch(() => {});
+        }
+      }
+      return snapshot();
+    }
     if (operation === "subscribe" && fence) {
       await browser.show(fence, false);
       return snapshot();

@@ -514,11 +514,12 @@ export function Messages({
           turn,
           sharedTurnHeightCache.getInvalidationVersion(owner, id),
           metricsVersion,
+          canFork,
         ),
       );
     }
     return map;
-  }, [turns, turnIds, owner, metricsVersion]);
+  }, [turns, turnIds, owner, metricsVersion, canFork]);
   latestSignaturesRef.current = currentSignatures;
 
   const mandatoryPinnedTurnIds = useMemo(() => {

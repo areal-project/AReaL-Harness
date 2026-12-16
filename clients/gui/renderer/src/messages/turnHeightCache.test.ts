@@ -104,4 +104,15 @@ describe("TurnHeightCache width-bucketed bounded bridge", () => {
     expect(quantizeProseWidth(721.2)).toBe(720);
     expect(quantizeProseWidth(0)).toBe(0);
   });
+
+  it("changes turnGeometrySignature when canFork capability flips", () => {
+    const turn = {
+      id: "t-fork",
+      status: "completed",
+      items: [{ id: "a1", type: "agentMessage", text: "Completed reply" }],
+    };
+    const withoutFork = turnGeometrySignature(turn, 0, 0, false);
+    const withFork = turnGeometrySignature(turn, 0, 0, true);
+    expect(withFork).not.toBe(withoutFork);
+  });
 });

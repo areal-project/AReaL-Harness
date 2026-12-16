@@ -322,6 +322,134 @@ it("drops stale features and profiles when Core serviceGeneration changes on the
   });
 });
 
+it("prioritizes the active project and bounds rapid sweeping across 16 projects to one priority slot", async () => {
+  const calls: string[] = [];
+  const pending = new Map<string, (value: unknown) => void>();
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "connection" } }),
+    query: vi.fn((_method: string, projectId: string) => {
+      calls.push(projectId);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) =>
+        pending.set(projectId, (value) => {
+          inFlight--;
+          resolve(value);
+        }),
+      );
+    }),
+  } as unknown as HostClient;
+  const projects = Array.from({ length: 16 }, (_, i) => ({
+    projectId: `project-${i}`,
+    state: "ready",
+    serviceGeneration: `gen-${i}`,
+  }));
+  const catalogs = new Map();
+  let currentActive = "project-15";
+  const publish = () =>
+    refreshModelCatalogs(client, projects, catalogs, publish, undefined, currentActive);
+
+  // Active project #15 is fetched first even though it sits at the end of the 16-project array.
+  publish();
+  expect(calls).toEqual(["project-15", "project-0"]);
+  expect(inFlight).toBe(2);
+
+  // Rapidly sweeping across remaining active projects while 2 background slots are occupied
+  // starts at most 1 bounded priority slot (total concurrent <= 3) and queues the latest selection.
+  for (let i = 14; i >= 3; i--) {
+    currentActive = `project-${i}`;
+    publish();
+  }
+  expect(maxInFlight).toBeLessThanOrEqual(3);
+  expect(calls).toEqual(["project-15", "project-0", "project-14"]);
+
+  // Once the priority flight (#14) settles, the latest queued active selection (#3) runs next.
+  pending.get("project-14")?.({ models: [{ modelId: "m14" }] });
+  await vi.waitFor(() => expect(calls).toContain("project-3"));
+  expect(calls[3]).toBe("project-3");
+  expect(maxInFlight).toBeLessThanOrEqual(3);
+});
+
+it("drops stale features across serviceGeneration wake-up and retries immediately when project becomes ready", async () => {
+  vi.useFakeTimers();
+  let shouldFail = false;
+  const replies: Array<(value: unknown) => void> = [];
+  let queryCalls = 0;
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "same-socket" } }),
+    query: vi.fn(() => {
+      queryCalls++;
+      if (shouldFail) {
+        return Promise.reject(
+          Object.assign(new Error("scheduleHostUnavailable"), { code: "scheduleHostUnavailable" }),
+        );
+      }
+      return new Promise((resolve) => replies.push(resolve));
+    }),
+  } as unknown as HostClient;
+  const catalogs = new Map<
+    string,
+    { identity: string; scope?: string; connectionId?: string; value?: Record<string, unknown> }
+  >();
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "ready", serviceGeneration: "gen-1" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  replies[0]({
+    models: [{ providerId: "fixture", modelId: "m1" }],
+    profiles: [{ id: "p-1", revision: "r1" }],
+    features: { forkPreview: true, permissionFullAccess: true },
+  });
+  await Promise.resolve();
+  expect(catalogs.get("cindy")?.value?.features).toEqual({
+    forkPreview: true,
+    permissionFullAccess: true,
+  });
+
+  // Cold wake-up with new generation: never carry partial or stale features across generations.
+  shouldFail = true;
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "starting", serviceGeneration: "gen-2" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  expect(catalogs.get("cindy")?.value?.models).toEqual([{ providerId: "fixture", modelId: "m1" }]);
+  expect(catalogs.get("cindy")?.value?.features).toBeUndefined();
+  expect(catalogs.get("cindy")?.value?.profiles).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(queryCalls).toBe(2);
+
+  // Immediately retries when project state transitions to "ready" (without waiting 1000ms backoff).
+  shouldFail = false;
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "ready", serviceGeneration: "gen-2" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  expect(queryCalls).toBe(3);
+  replies[1]({
+    models: [{ providerId: "fixture", modelId: "m1" }],
+    features: { forkPreview: false, permissionFullAccess: false },
+  });
+  await Promise.resolve();
+  expect(catalogs.get("cindy")?.value?.features).toEqual({
+    forkPreview: false,
+    permissionFullAccess: false,
+  });
+});
+
 it("reassembles multi-byte attention details across more than 64 pages without silent truncation", async () => {
   const payload = {
     tool: "edit_files",

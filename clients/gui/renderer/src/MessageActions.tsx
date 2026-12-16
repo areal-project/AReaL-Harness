@@ -82,7 +82,7 @@ export function MessageActions({
   children?: ReactNode;
 }) {
   return (
-    <div className="message-actions">
+    <div className="message-actions message-actions-row">
       <CopyTextAction text={text} noun={noun} iconSize={14} />
       {children}
     </div>

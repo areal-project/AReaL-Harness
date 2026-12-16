@@ -165,13 +165,14 @@ impl Backend for Worker {
                 ],
             );
         }
+        let headed = self.headed;
         let mut events = self.native.start(e).await?;
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
             let connected = timeout(Duration::from_secs(10), listener.accept()).await;
             drop(listener);
             let _ = std::fs::remove_file(socket);
-            let child = if let Ok(Ok((pipe, _))) = connected {
+            let mut child = if let Ok(Ok((pipe, _))) = connected {
                 // Chromium 在 fd 3/4 上读写以 NUL 分隔的消息。管道不进入日志或 Host 协议。
                 let fd = pipe.as_raw_fd();
                 unsafe {
@@ -199,28 +200,50 @@ impl Backend for Worker {
             let mut observed = tokio::time::interval(Duration::from_millis(50));
             let mut output = tokio::io::stdout();
             let mut exited = false;
-            loop {
-                tokio::select! {
-                    _=observed.tick()=>{#[cfg(target_os="macos")] if let Some(d)=&mut descendants && d.observe().is_err(){descendants=None;}}
-                    event=events.recv()=>match event {
-                        Some(Event::Output(OutputStream::Stdout,b))=>{
-                            if !ready {
-                                ready=b.ends_with(b"\n");
-                                if tx.send(Event::Output(OutputStream::Stdout,b)).await.is_err(){break}
-                            } else if output.write_all(&b).await.is_err() || output.flush().await.is_err(){break}
+            // 启动阶段限定 READY 握手等待上限，若 Chrome 启动失败或提前退出则立即终止而非挂死。
+            let startup_deadline = sleep(Duration::from_secs(if headed { 18 } else { 12 }));
+            tokio::pin!(startup_deadline);
+            if child.is_some() {
+                loop {
+                    tokio::select! {
+                        _ = &mut startup_deadline, if !ready => {
+                            exited = false;
+                            break;
                         }
-                        Some(Event::Output(..))=>{},
-                        Some(Event::Exited{..})=>exited=true,
-                        Some(Event::Closed)=>break,
-                        _=>{exited=false; break}
+                        _=observed.tick()=>{
+                            if !ready
+                                && let Some(c) = child.as_mut()
+                                && c.try_wait().ok().flatten().is_some()
+                            {
+                                exited = false;
+                                break;
+                            }
+                            #[cfg(target_os="macos")] if let Some(d)=&mut descendants && d.observe().is_err(){descendants=None;}
+                        }
+                        event=events.recv()=>match event {
+                            Some(Event::Output(OutputStream::Stdout,b))=>{
+                                if !ready {
+                                    ready=b.ends_with(b"\n");
+                                    if tx.send(Event::Output(OutputStream::Stdout,b)).await.is_err(){break}
+                                } else if output.write_all(&b).await.is_err() || output.flush().await.is_err(){break}
+                            }
+                            Some(Event::Output(..))=>{},
+                            Some(Event::Exited{..})=>exited=true,
+                            Some(Event::Closed)=>break,
+                            _=>{exited=false; break}
+                        }
                     }
                 }
             }
             if let Some(mut c) = child {
-                if timeout(Duration::from_secs(2), c.wait()).await.is_err() {
-                    let _ = c.kill().await;
-                }
-                exited &= c.wait().await.is_ok();
+                let stopped = if wait_proven(timeout(Duration::from_secs(2), c.wait()).await) {
+                    true
+                } else {
+                    // start_kill() 非阻塞发 SIGKILL，随后只做一次有界 wait，避免 kill().await 内部无界等待。
+                    let _ = c.start_kill();
+                    wait_proven(timeout(Duration::from_secs(3), c.wait()).await)
+                };
+                exited &= stopped;
                 #[cfg(target_os = "linux")]
                 {
                     exited &= reap_orphans().await;
@@ -437,6 +460,41 @@ async fn browser_reaps_detached_linux_descendants_before_unlock() {
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
+}
+
+/// 只有进程实际退出且无 OS wait 错误时才视为已证实退出；超时或 OS wait 错误均不得宣称清理完成。
+fn wait_proven(
+    result: std::result::Result<
+        std::io::Result<std::process::ExitStatus>,
+        tokio::time::error::Elapsed,
+    >,
+) -> bool {
+    matches!(result, Ok(Ok(_)))
+}
+
+#[test]
+fn wait_proven_requires_ok_exit_status_not_io_error_or_timeout() {
+    let ok_status = std::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .status()
+        .unwrap();
+    assert!(wait_proven(Ok(Ok(ok_status))));
+    assert!(!wait_proven(Ok(Err(std::io::Error::other(
+        "waitpid failed"
+    )))));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let elapsed = rt.block_on(async {
+        timeout(
+            Duration::from_millis(1),
+            std::future::pending::<std::io::Result<std::process::ExitStatus>>(),
+        )
+        .await
+        .unwrap_err()
+    });
+    assert!(!wait_proven(Err(elapsed)));
 }
 
 #[test]

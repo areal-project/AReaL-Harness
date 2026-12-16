@@ -479,7 +479,7 @@ export function UserFeedback({
         <ControlHintTooltip key={value} title={value === "up" ? "回答得好" : "回答不好"}>
           <Button
             variant="ghost-subtle"
-            size="icon"
+            size="icon-sm"
             type="button"
             aria-label={value === "up" ? "点赞" : "点踩"}
             aria-pressed={!!draft && rating === value}

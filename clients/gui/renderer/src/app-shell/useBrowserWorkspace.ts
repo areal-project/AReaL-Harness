@@ -131,15 +131,19 @@ export function useBrowserWorkspace(
       if (current.current.owner !== owner) throw new Error("页面归属已变化");
       const result = await services.preview({ ...request, projectId, threadId });
       if (current.current.owner === owner) {
-        if (
-          result.workspace?.workspaceId &&
+        const published =
+          !!result.workspace?.workspaceId &&
           (request.operation === "newPage" ||
             request.operation === "openLink" ||
             result.browser === null ||
-            result.browser?.pageId === current.current.activePageId)
-        )
-          publish(result);
-        await refreshRef.current();
+            result.browser?.pageId === current.current.activePageId);
+        if (published) publish(result);
+        // 新建/打开链接已同步拿到权威工作区投影，后台刷新不阻塞切换到浏览器面板。
+        if (published && (request.operation === "newPage" || request.operation === "openLink")) {
+          void refreshRef.current();
+        } else {
+          await refreshRef.current();
+        }
       }
       return result;
     },

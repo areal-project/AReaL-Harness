@@ -181,6 +181,13 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
     retryHistory,
   } = context;
   const forkReason = inspectTurn ? "历史包含未结算或未核查的操作；请在来源核查或选择更早轮次" : "";
+  const forkEligibleThread =
+    !!live.onFork &&
+    !thread.parentThreadId &&
+    !thread.desktop?.archived &&
+    (!thread.conversation || thread.conversation.kind === "fork");
+  const showUnresolvedForkNotice =
+    forkEligibleThread && !!forkReason && turn.status === "completed";
   const forkAt = (anchor: HTMLElement) => {
     setForking(true);
     setForkError(null);
@@ -216,31 +223,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         >
           <ForkIcon className="size-3.5" />
           <span>{t("chat.fork.label")}</span>
-        </Button>
-      )}
-      {canFork && inspectTurn && turn.status === "completed" && (
-        <Button
-          type="button"
-          variant="ghost-subtle"
-          size="xs"
-          aria-label={t("chat.selection.inspectSourceTurn")}
-          onClick={() => {
-            const scrollToTurn = (
-              live as typeof live & {
-                scrollToTurn?: VirtualTranscriptHandle["scrollToTurn"];
-              }
-            ).scrollToTurn;
-            if (scrollToTurn) {
-              void scrollToTurn(inspectTurn, { align: "center", behavior: "smooth" });
-              return;
-            }
-            const target = document.querySelector<HTMLElement>(
-              `section[data-turn-id="${CSS.escape(inspectTurn)}"], [data-turn-id="${CSS.escape(inspectTurn)}"]`,
-            );
-            navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
-          }}
-        >
-          {t("chat.selection.inspectSource")}
         </Button>
       )}
     </>
@@ -530,6 +512,11 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             projectConversationContent(responseMessage.text, turn.status === "completed", false),
           )}
         >
+          {turn.status === "completed" && (
+            <span className="message-branch-meta">
+              <MessageTime createdAt={responseMessage.createdAt} />
+            </span>
+          )}
           <TurnHookStats turn={turn} />
           <TurnUsage
             project={project}
@@ -538,12 +525,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status === "completed" && (
-            <span className="message-branch-meta">
-              {forkControls}
-              <MessageTime createdAt={responseMessage.createdAt} />
-            </span>
-          )}
           {live.responseActions?.(responseMessage)}
           {!isInherited && !readOnly && (
             <UserFeedback
@@ -555,9 +536,21 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
               dark={dark}
             />
           )}
+          {turn.status === "completed" && canFork && (
+            <span className="message-branch-meta">{forkControls}</span>
+          )}
         </MessageActions>
       ) : turn.status !== "inProgress" && !interrupted ? (
-        <div className="message-actions">
+        <div className="message-actions message-actions-row">
+          {turn.status === "completed" && (
+            <span className="message-branch-meta">
+              <MessageTime
+                createdAt={
+                  turn.items?.findLast((item: Data) => item.type === "agentMessage")?.createdAt
+                }
+              />
+            </span>
+          )}
           <TurnHookStats turn={turn} />
           <TurnUsage
             project={project}
@@ -566,15 +559,8 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status === "completed" && (
-            <span className="message-branch-meta">
-              {forkControls}
-              <MessageTime
-                createdAt={
-                  turn.items?.findLast((item: Data) => item.type === "agentMessage")?.createdAt
-                }
-              />
-            </span>
+          {turn.status === "completed" && canFork && (
+            <span className="message-branch-meta">{forkControls}</span>
           )}
         </div>
       ) : null}
@@ -603,10 +589,37 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
         </>
       ) : null}
       <ModelChanges changes={thread.desktop?.modelChanges} afterTurnId={turn.id} />
-      {canFork && forkReason && turn.status === "completed" && (
-        <p id={`fork-reason-${turn.id}`} className="notice">
-          {forkReason}
-        </p>
+      {showUnresolvedForkNotice && (
+        <div className="message-unresolved-notice">
+          <p id={`fork-reason-${turn.id}`} className="notice">
+            {forkReason}
+          </p>
+          {inspectTurn && (
+            <Button
+              type="button"
+              variant="ghost-subtle"
+              size="xs"
+              aria-label={t("chat.selection.inspectSourceTurn")}
+              onClick={() => {
+                const scrollToTurn = (
+                  live as typeof live & {
+                    scrollToTurn?: VirtualTranscriptHandle["scrollToTurn"];
+                  }
+                ).scrollToTurn;
+                if (scrollToTurn) {
+                  void scrollToTurn(inspectTurn, { align: "center", behavior: "smooth" });
+                  return;
+                }
+                const target = document.querySelector<HTMLElement>(
+                  `section[data-turn-id="${CSS.escape(inspectTurn)}"], [data-turn-id="${CSS.escape(inspectTurn)}"]`,
+                );
+                navigateToReadingTarget(target, { block: "center", behavior: "smooth" });
+              }}
+            >
+              {t("chat.selection.inspectSource")}
+            </Button>
+          )}
+        </div>
       )}
       {canFork && forkError?.turnId === turn.id && (
         <p role="alert" className="notice">

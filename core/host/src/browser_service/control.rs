@@ -311,6 +311,15 @@ impl Page {
     pub fn fail(&self) {
         self.change("crash", "closed", "failed");
     }
+    /// 失败前未启动进程，或监督端已明确证实无存活目标，可安全释放会话槽位避免后续重试命中 CONTROL_BUSY。
+    pub fn fail_cleaned(&self) {
+        let mut s = self.state.borrow_mut();
+        s["revision"] = json!(s["revision"].as_u64().unwrap() + 1);
+        s["owner"] = json!("closed");
+        s["phase"] = json!("failed");
+        s["cleanupConfirmed"] = json!(true);
+        let _ = self.updates.send(json!({"state":*s,"cause":"crash"}));
+    }
     async fn desktop_input(
         &self,
         host: &Host,
@@ -363,20 +372,28 @@ impl Page {
             tokio::time::timeout(Duration::from_secs(12), self.drained.notified()).await?;
         }
         let pixels = required.contains(&Permission::Capture);
-        let grant = self.authorized(host, required)?;
-
-        intent.verify(host, self, method, params, command)?;
-        if host.browsers().deployment()?.candidate
-            && (params["userIntent"] == true
-                || method == "browser.session.open"
-                || method.ends_with(".command"))
-        {
-            ensure!(
-                grant["intent"]["method"] == method
-                    && grant["intent"]["commandId"] == command
-                    && grant["intent"]["params"] == *params,
-                "FORBIDDEN"
-            );
+        let check_before_open = || -> Result<Value> {
+            let grant = self.authorized(host, required)?;
+            intent.verify(host, self, method, params, command)?;
+            if host.browsers().deployment()?.candidate
+                && (params["userIntent"] == true
+                    || method == "browser.session.open"
+                    || method.ends_with(".command"))
+            {
+                ensure!(
+                    grant["intent"]["method"] == method
+                        && grant["intent"]["commandId"] == command
+                        && grant["intent"]["params"] == *params,
+                    "FORBIDDEN"
+                );
+            }
+            Ok(grant)
+        };
+        if let Err(error) = check_before_open() {
+            if method == "browser.session.open" {
+                self.fail_cleaned();
+            }
+            return Err(error);
         }
         let fence = self.snapshot()["fence"].clone();
         if method == "browser.transfer.command" && params["op"] == "registerDocument" {
@@ -444,6 +461,17 @@ impl Page {
         {
             self.change("blocked", "human", "ready");
             anyhow::bail!("CAPTURE_BLOCKED");
+        }
+        if method == "browser.session.open"
+            && result["confirmed"] != true
+            && result["cleanupConfirmed"] == true
+            && self.state.borrow()["fence"] == fence
+        {
+            self.fail_cleaned();
+            if result["rejected"] == true && result["reason"].is_string() {
+                return Ok(json!({"error":{"code":result["reason"]},"state":self.snapshot()}));
+            }
+            anyhow::bail!("PROVIDER_LOST");
         }
         ensure!(
             result["confirmed"] == true && self.state.borrow()["fence"] == fence,

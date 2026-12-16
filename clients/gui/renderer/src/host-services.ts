@@ -452,6 +452,8 @@ export function createHostReadServices(
     }
   }
 
+  let activeProjectId: string | undefined;
+
   function scheduleAuxRefresh() {
     if (auxRefreshTimer !== undefined) return;
     // 延后目录、任务和环境巡检等次级刷新，让主线程和 Host 连接先完成首屏与会话恢复；高频更新合并为单次宏任务。
@@ -460,6 +462,9 @@ export function createHostReadServices(
       const latestReads = client.readsSnapshot();
       const latestShell =
         "value" in latestReads.shell ? latestReads.shell.value : latestReads.shell.previous;
+      const latestSession =
+        "value" in latestReads.session ? latestReads.session.value : latestReads.session.previous;
+      const preferredProjectId = activeProjectId ?? latestSession?.projectId;
       if (client.writable("project.models")) {
         markRendererStartup("aux_refresh_start");
         refreshModelCatalogs(
@@ -468,6 +473,7 @@ export function createHostReadServices(
           catalogs,
           publish,
           snapshot.providerRevision,
+          preferredProjectId,
         );
       }
       if (librarySourceId && client.writable("tasks.read"))
@@ -663,12 +669,15 @@ export function createHostReadServices(
       frame.flush();
       if (!target) {
         opening = undefined;
+        activeProjectId = undefined;
         return client.selectSession(null);
       }
       const canonical =
         threadTargets.get(`${target.projectId}:${target.threadId}`) ??
         [...ids].find(([, alias]) => alias === target.projectId)?.[0] ??
         target.projectId;
+      activeProjectId = canonical;
+      scheduleAuxRefresh();
       const shellState = client.readsSnapshot().shell;
       const shell = "value" in shellState ? shellState.value : shellState.previous;
       const execution = shell?.snapshot.projects.find((project) => project.projectId === canonical);

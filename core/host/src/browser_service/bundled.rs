@@ -31,7 +31,22 @@ pub(super) struct Bundled {
     child: RefCell<Option<Child>>,
     stderr: crash_tail::CrashTail,
     authority: String,
+    version: Option<String>,
     workspaces: RefCell<BTreeMap<String, PathBuf>>,
+}
+pub(super) fn read_bundle_version(bundle: &std::path::Path, manifest: &Value) -> Option<String> {
+    if let Ok(raw) = runtime_store::tree::read(&bundle.join("versions.json"), 4096)
+        && let Ok(versions) = serde_json::from_slice::<Value>(&raw)
+        && let Some(version) = versions["browserVersion"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+    {
+        return Some(version.to_owned());
+    }
+    manifest["version"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
 }
 impl Bundled {
     pub fn launch(
@@ -47,6 +62,7 @@ impl Bundled {
         if let Some(lease) = &lease {
             ensure!(manifest == lease.pins, "FORBIDDEN");
         }
+        let version = read_bundle_version(&bundle, &manifest);
         for key in ["runtime", "node", "provider", "chromium", "worker"] {
             let pin = &mut manifest[key];
             let path = bundle.join(pin["path"].as_str().context("FORBIDDEN")?);
@@ -160,6 +176,7 @@ impl Bundled {
                 child: RefCell::new(Some(child)),
                 stderr,
                 authority,
+                version,
                 workspaces: Default::default(),
             },
             root,
@@ -168,6 +185,9 @@ impl Bundled {
     }
     pub fn stored(&self) -> bool {
         self.lease.borrow().is_some()
+    }
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
     }
     pub fn bind(&self, project: &str, workspace: &std::path::Path) -> Result<()> {
         ensure!(workspace.canonicalize()? == workspace, "FORBIDDEN");
@@ -207,5 +227,29 @@ impl Bundled {
 impl Drop for Bundled {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_bundle_version_prefers_versions_json_and_falls_back_to_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = json!({"version":"131.0.6778.0"});
+        assert_eq!(
+            read_bundle_version(dir.path(), &manifest).as_deref(),
+            Some("131.0.6778.0")
+        );
+        fs::write(
+            dir.path().join("versions.json"),
+            r#"{"browserVersion":"132.0.6834.110"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_bundle_version(dir.path(), &manifest).as_deref(),
+            Some("132.0.6834.110")
+        );
     }
 }

@@ -14,6 +14,7 @@ import { ThreadFindBar } from "@areal/ui/compositions";
 import type { ReadTransport } from "@areal/client";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
+import { setApplicationPreferences } from "../src/settings/applicationPreferences";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import { PlatformReadProvider } from "../src/PlatformReadContext";
 import { createHostReadServices } from "../src/host-services";
@@ -342,10 +343,14 @@ function deriveResidentWindow(
 }
 
 let fixtureSetWidth: ((widthPx: number | null) => void) | undefined;
+let fixtureSetDark: ((dark: boolean) => void) | undefined;
 let fixtureSetFindState:
   | ((patch: { open?: boolean; query?: string; matchIndex?: number }) => void)
   | undefined;
 let fixtureSetReadOnly: ((readOnly: boolean) => void) | undefined;
+let fixtureSetForkCapability:
+  | ((patch: { enabled: boolean; forkPreview?: boolean }) => void)
+  | undefined;
 let latestResidentWindow: ResidentWindowSummary = deriveResidentWindow(undefined, null);
 let latestProxyHandle: VirtualTranscriptHandle | null = null;
 
@@ -358,6 +363,8 @@ function Fixture() {
   const [narrow, setNarrow] = useState(false);
   const [customWidth, setCustomWidth] = useState<number | null>(null);
   const [readOnly, setReadOnly] = useState(true);
+  const [forkEnabled, setForkEnabled] = useState(false);
+  const [forkPreview, setForkPreview] = useState<boolean | undefined>(undefined);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findMatchIndex, setFindMatchIndex] = useState(0);
@@ -368,7 +375,14 @@ function Fixture() {
 
   useEffect(() => {
     fixtureSetWidth = (widthPx) => flushSync(() => setCustomWidth(widthPx));
+    fixtureSetDark = (next) => flushSync(() => setDark(next));
     fixtureSetReadOnly = (next) => flushSync(() => setReadOnly(next));
+    fixtureSetForkCapability = (patch) => {
+      flushSync(() => {
+        setForkEnabled(patch.enabled);
+        setForkPreview(patch.forkPreview);
+      });
+    };
     fixtureSetFindState = (patch) => {
       flushSync(() => {
         if (patch.open !== undefined) setFindOpen(patch.open);
@@ -378,7 +392,9 @@ function Fixture() {
     };
     return () => {
       fixtureSetWidth = undefined;
+      fixtureSetDark = undefined;
       fixtureSetReadOnly = undefined;
+      fixtureSetForkCapability = undefined;
       fixtureSetFindState = undefined;
     };
   }, []);
@@ -412,7 +428,32 @@ function Fixture() {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
-  const project = snapshot?.projects.find((value) => value.id === projectId);
+  const rawProject = snapshot?.projects.find((value) => value.id === projectId);
+  const project = useMemo(() => {
+    if (!rawProject || (!forkEnabled && forkPreview === undefined)) return rawProject;
+    return {
+      ...rawProject,
+      ...(forkEnabled
+        ? {
+            desktopCapabilities: {
+              ...rawProject.desktopCapabilities,
+              currentCommands: true,
+            },
+          }
+        : {}),
+      ...(forkPreview !== undefined
+        ? {
+            core: {
+              ...rawProject.core,
+              features: {
+                ...rawProject.core?.features,
+                forkPreview,
+              },
+            },
+          }
+        : {}),
+    };
+  }, [rawProject, forkEnabled, forkPreview]);
   const thread = project?.state?.threads?.[threadId];
   const viewGeneration = thread?.displayHistory?.viewGeneration;
   useEffect(() => {
@@ -659,6 +700,7 @@ function Fixture() {
                     onLink: noop,
                     onFile: noop,
                     onReview: noop,
+                    ...(forkEnabled ? { onFork: async () => {} } : {}),
                     readTurnReview: readReview,
                     transcriptHandleRef,
                   } as ComponentProps<typeof Messages> & {
@@ -705,9 +747,13 @@ Object.assign(window, {
     },
     getTranscriptHandle: () => latestProxyHandle,
     setContainerWidth: (widthPx: number | null) => fixtureSetWidth?.(widthPx),
+    setDark: (next: boolean) => fixtureSetDark?.(next),
+    setLocale: (locale: "en" | "zh-CN") => setApplicationPreferences({ locale }),
     setFindState: (patch: { open?: boolean; query?: string; matchIndex?: number }) =>
       fixtureSetFindState?.(patch),
     setReadOnly: (next: boolean) => fixtureSetReadOnly?.(next),
+    setForkCapability: (patch: { enabled: boolean; forkPreview?: boolean }) =>
+      fixtureSetForkCapability?.(patch),
     getRenderMetrics: () => ({
       parentCommits: renderMetrics.parentCommits,
       childCommits: renderMetrics.childCommits,
