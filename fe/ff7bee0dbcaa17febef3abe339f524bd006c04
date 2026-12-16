@@ -1,0 +1,22 @@
+clients/gui/scripts/test-manifest.json
+  s_6c796a52582d56::t_03b385d82bb2f9 429
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "feff7bee0dbcaa17febef3abe339f524bd006c04",
+  "prompts": {},
+  "sessions": {
+    "s_6c796a52582d56": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dab-e462-72c1-b3d9-78912f6733be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03b385d82bb2f9": 5
+  }
+}
