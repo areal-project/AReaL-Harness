@@ -298,6 +298,10 @@ export async function electronCandidate({
     ]);
     assert.equal(captures(), before + 1);
     await preview({ operation: "navigate", pageId: id, url: origin + "/picker" });
+    // 导航回执先于新文档的混合帧和地址到达，等到用户能看到新页面再发起截图。
+    await page.getByRole("button", { ...picker, disabled: false }).waitFor();
+    await page.waitForFunction(() => document.querySelector("canvas")?.width > 0);
+    assert.equal((await preview({ operation: "state" })).url, origin + "/picker");
     await assert.rejects(preview({ operation: "captureRegion", pageId: id }));
     await pickButton();
     await page.waitForFunction((n) => window.references().length === n + 1, prior);

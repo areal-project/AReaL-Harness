@@ -222,6 +222,7 @@ export function HostSelection({ selection, services, action, done }: Props) {
             {t("browser.trial.redo")}
           </Button>
           <Button
+            variant="default"
             size="sm"
             type="button"
             disabled={busy || trial.stale}
@@ -238,6 +239,7 @@ export function HostSelection({ selection, services, action, done }: Props) {
             {t("browser.details.styleTrial")}
           </Button>
           <Button
+            variant="default"
             size="sm"
             disabled={busy || saved}
             onClick={(event) => {
