@@ -58,14 +58,29 @@ jobs:
       - &read-queue-rules
         name: Read enforced main merge queue rules
         id: queue-rules
-        if: github.event_name == 'pull_request' && github.base_ref == 'main' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && (vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' || vars.ENABLE_MERGE_QUEUE_TIERING == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if rules=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100" | jq -ce 'select(type == "array" and length < 100)'); then
-            printf 'rules=%s\n' "$rules" >> "$GITHUB_OUTPUT"
+          set -eo pipefail
+          if ! rules=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rules/branches/main?per_page=100" | jq -ce 'select(type == "array" and length < 100)'); then
+            echo "::warning::Main branch rules unavailable. Native checks are required."
+            exit 0
+          fi
+          printf 'rules=%s\n' "$rules" >> "$GITHUB_OUTPUT"
+          # 仅传递绕过名单的可见性及是否为空，禁止把主体信息交给检出的代码。
+          if id=$(jq -er '
+            [.[] | select(.type == "merge_queue" and .ruleset_source_type == "Repository"
+                          and .ruleset_source == env.GITHUB_REPOSITORY) | .ruleset_id]
+            | select(length == 1) | .[0] | numbers
+          ' <<< "$rules") &&
+             detail=$(gh api -H 'Cache-Control: no-cache' "repos/${GITHUB_REPOSITORY}/rulesets/$id" | jq -ce '
+               if has("bypass_actors") and (.bypass_actors | type == "array")
+               then .bypass_actors |= map({}) else del(.bypass_actors) end
+             '); then
+            printf 'detail=%s\n' "$detail" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Unable to verify the main merge queue. Native checks are required."
+            echo "::warning::Main queue ruleset unavailable. Native checks are required."
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -80,6 +95,7 @@ jobs:
           ENABLE_MERGE_QUEUE_TIERING: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_TIERING == 'true' }}
           ENABLE_MERGE_QUEUE_ALL_MACOS: ${{ github.event_name == 'pull_request' && vars.ENABLE_MERGE_QUEUE_ALL_MACOS == 'true' }}
           MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
+          MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
         run: |
           args=()
           if [ "$ENABLE_MERGE_QUEUE_ALL_MACOS" = "true" ]; then
@@ -1198,6 +1214,7 @@ jobs:
           TIERING_ENABLED: ${{ needs.plan.outputs.tiering_enabled }}
           SELECTED_TIER: ${{ needs.plan.outputs.selected_tier }}
           MERGE_QUEUE_RULES: ${{ steps.queue-rules.outputs.rules }}
+          MERGE_QUEUE_RULESET: ${{ steps.queue-rules.outputs.detail }}
         run: |
           args=()
           if [ "$SELECTED_TIER" = "pr-all-macos" ]; then
