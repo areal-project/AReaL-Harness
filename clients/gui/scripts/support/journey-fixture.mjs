@@ -316,10 +316,16 @@ export async function launchWebWorkbenchBrowser({
     defaultProfile,
   });
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
-  const browser = await playwright.chromium.launch({
-    ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
-    args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
-  });
+  let browser;
+  try {
+    browser = await playwright.chromium.launch({
+      ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
+      args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
+    });
+  } catch (error) {
+    await host.close();
+    throw error;
+  }
   let context;
   let page;
   const close = async () => {
@@ -337,22 +343,26 @@ export async function launchWebWorkbenchBrowser({
     page = await context.newPage();
     page.setDefaultTimeout(20_000);
     if (setupPage) await setupPage(page, context, host);
-    await page.goto(`${host.origin}/`);
-    const pending = page.getByText(/areal host web approve [0-9a-f-]{36}/);
-    await pending.waitFor({ timeout });
-    const device = (await pending.innerText()).match(/approve ([0-9a-f-]{36})/)[1];
-    execFileSync(
-      binary,
-      ["host", "web", "approve", device, "--scope", "observe,submit,approve,manage"],
-      { env, stdio: "ignore" },
-    );
-    await page.getByText("检查批准状态").click();
-    await page.getByTestId(waitForTestId).first().waitFor({ timeout });
+    await approveWebWorkbench(page, host, waitForTestId, timeout, binary);
     return { browser, context, page, host, close };
   } catch (error) {
     await close();
     throw error;
   }
+}
+
+export async function approveWebWorkbench(page, host, waitForTestId, timeout, binary = coreBin) {
+  await page.goto(`${host.origin}/`);
+  const pending = page.getByText(/areal host web approve [0-9a-f-]{36}/);
+  await pending.waitFor({ timeout });
+  const device = (await pending.innerText()).match(/approve ([0-9a-f-]{36})/)[1];
+  await execFileAsync(
+    binary,
+    ["host", "web", "approve", device, "--scope", "observe,submit,approve,manage"],
+    { env: host.env, timeout: 20_000 },
+  );
+  await page.getByText("检查批准状态").click();
+  await page.getByTestId(waitForTestId).first().waitFor({ timeout });
 }
 
 export async function submitProjectPath(page, path) {
@@ -385,8 +395,8 @@ export async function openProjectInWeb(page, projectDir, projectName = "demo") {
 }
 
 /** 一个隔离现场：临时目录、示例项目、启动 Electron 所需的环境变量。 */
-export async function createScene(prefix) {
-  const scratch = await makeTempDir(prefix);
+export async function createScene(prefix, { scratch: ownedRoot, baseEnv = process.env } = {}) {
+  const scratch = ownedRoot ?? (await makeTempDir(prefix));
   const project = join(scratch, "demo");
   await mkdir(join(project, "src"), { recursive: true });
   await writeFile(join(project, "README.md"), "# demo\n");
@@ -394,12 +404,12 @@ export async function createScene(prefix) {
     join(project, "src/math.ts"),
     "export const add = (a: number, b: number) => a + b;\n",
   );
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  execFileSync("git", ["add", "."], { cwd: project });
+  execFileSync("git", ["init", "-q"], { cwd: project, env: baseEnv });
+  execFileSync("git", ["add", "."], { cwd: project, env: baseEnv });
   execFileSync(
     "git",
     ["-c", "user.name=ux", "-c", "user.email=ux@example.invalid", "commit", "-qm", "init"],
-    { cwd: project },
+    { cwd: project, env: baseEnv },
   );
 
   async function environment(name, modelPort, { extraModels = [] } = {}) {
@@ -416,7 +426,7 @@ export async function createScene(prefix) {
         : "schema_version=1\n",
     );
     const env = {
-      ...process.env,
+      ...baseEnv,
       HOME: join(root, "home"),
       AREAL_GUI: "workbench",
       AREAL_BACKEND: "areal",
