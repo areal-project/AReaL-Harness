@@ -530,6 +530,11 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             projectConversationContent(responseMessage.text, turn.status === "completed", false),
           )}
         >
+          {turn.status === "completed" && (
+            <span className="message-branch-meta">
+              <MessageTime createdAt={responseMessage.createdAt} />
+            </span>
+          )}
           <TurnHookStats turn={turn} />
           <TurnUsage
             project={project}
@@ -538,12 +543,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status === "completed" && (
-            <span className="message-branch-meta">
-              {forkControls}
-              <MessageTime createdAt={responseMessage.createdAt} />
-            </span>
-          )}
           {live.responseActions?.(responseMessage)}
           {!isInherited && !readOnly && (
             <UserFeedback
@@ -555,9 +554,21 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
               dark={dark}
             />
           )}
+          {turn.status === "completed" && canFork && (
+            <span className="message-branch-meta">{forkControls}</span>
+          )}
         </MessageActions>
       ) : turn.status !== "inProgress" && !interrupted ? (
-        <div className="message-actions">
+        <div className="message-actions message-actions-row">
+          {turn.status === "completed" && (
+            <span className="message-branch-meta">
+              <MessageTime
+                createdAt={
+                  turn.items?.findLast((item: Data) => item.type === "agentMessage")?.createdAt
+                }
+              />
+            </span>
+          )}
           <TurnHookStats turn={turn} />
           <TurnUsage
             project={project}
@@ -566,15 +577,8 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
             action={action}
             inherited={isInherited}
           />
-          {turn.status === "completed" && (
-            <span className="message-branch-meta">
-              {forkControls}
-              <MessageTime
-                createdAt={
-                  turn.items?.findLast((item: Data) => item.type === "agentMessage")?.createdAt
-                }
-              />
-            </span>
+          {turn.status === "completed" && canFork && (
+            <span className="message-branch-meta">{forkControls}</span>
           )}
         </div>
       ) : null}

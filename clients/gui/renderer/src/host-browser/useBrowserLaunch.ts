@@ -19,6 +19,8 @@ export function useBrowserLaunch(
 ) {
   const pending = useRef<Intent | null>(null);
   const opening = useRef<Intent | null>(null);
+  const ownerRef = useRef({ projectId, threadId, awaiting, select });
+  ownerRef.current = { projectId, threadId, awaiting, select };
   const [sequence, setSequence] = useState(0);
   function clear() {
     pending.current = null;
@@ -27,7 +29,11 @@ export function useBrowserLaunch(
   useLayoutEffect(() => {
     if (!awaiting) clear();
   }, [awaiting]);
-  useLayoutEffect(() => clear, [projectId, threadId, generation, request]);
+  useLayoutEffect(() => clear, [projectId, threadId]);
+  // 同一 (projectId, threadId) 在途打开期间，仅因 restorationOwner 刷新不清空 opening，避免页面在 Host 成为孤儿。
+  useLayoutEffect(() => {
+    pending.current = null;
+  }, [generation, request]);
 
   function queue(create = false, targetUrl?: string) {
     if (opening.current) return;
@@ -48,9 +54,14 @@ export function useBrowserLaunch(
     // 在第一次异步读取之前消费。未知结果、迟到状态和面板重挂载均不能再次触发写入。
     pending.current = null;
     opening.current = intent;
+    const stillOwned = () =>
+      opening.current === intent &&
+      ownerRef.current.awaiting &&
+      ownerRef.current.projectId === intent.projectId &&
+      ownerRef.current.threadId === intent.threadId;
     try {
       let value = await request({ operation: "state" });
-      if (opening.current !== intent) return;
+      if (!stillOwned()) return;
       const url = intent.targetUrl;
       if (intent.kind === "create" || !value.workspace?.selectedPageId) {
         value = await request(
@@ -61,13 +72,19 @@ export function useBrowserLaunch(
       } else if (url && value.browser?.pageId) {
         value = await request({ operation: "navigate", pageId: value.browser.pageId, url });
       }
-      if (opening.current !== intent) return;
+      if (!stillOwned()) return;
       const pageId = value.workspace?.selectedPageId;
       if (!pageId) throw Error("UNKNOWN");
-      select(pageId);
+      ownerRef.current.select(pageId);
     } finally {
       if (opening.current === intent) opening.current = null;
     }
   }
-  return { queue, ready, clear, sequence, targetUrl: pending.current?.targetUrl };
+  return {
+    queue,
+    ready,
+    clear,
+    sequence,
+    targetUrl: pending.current?.targetUrl ?? opening.current?.targetUrl,
+  };
 }

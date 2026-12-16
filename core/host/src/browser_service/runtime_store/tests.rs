@@ -642,6 +642,10 @@ async fn real_browser() {
     eprintln!("runtime {status}");
     assert_eq!(status["phase"], "ready");
     assert_eq!(status["digest"], store.pin());
+    assert!(
+        status["version"].as_str().is_some_and(|v| !v.is_empty()),
+        "expected bundled runtime version in status: {status}"
+    );
     let deployment = service.deployment().unwrap();
     assert!(!deployment.candidate);
     let generation = deployment.generation;

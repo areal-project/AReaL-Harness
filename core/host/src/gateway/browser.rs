@@ -942,6 +942,12 @@ impl Session {
             let result = page.authorized(&host, &policy).and(result);
             let value = match result {
                 Ok(extra) => {
+                    if operation == "browser.session.open"
+                        && extra.get("error").is_some()
+                        && page.snapshot()["cleanupConfirmed"] == true
+                    {
+                        host.browsers().remove(&page);
+                    }
                     let mut a = Self::command_ack(
                         &key,
                         if extra.get("error").is_some() {
@@ -965,7 +971,44 @@ impl Session {
                     a
                 }
                 Err(_) => {
-                    page.fail();
+                    if operation == "browser.session.open" {
+                        if page.snapshot()["cleanupConfirmed"] != true {
+                            // 打开失败但尚未拿到监督端清理确认时，尝试一次有界关闭确认，避免死页永久阻塞重试。
+                            let fence = page.snapshot()["fence"].clone();
+                            let closed = if let Ok(deployment) = host.browsers().deployment() {
+                                tokio::time::timeout(
+                                    std::time::Duration::from_secs(2),
+                                    deployment.request_checked(
+                                        "browser.close",
+                                        &fence,
+                                        &json!({}),
+                                        || {
+                                            ensure!(
+                                                page.snapshot()["fence"] == fence,
+                                                "STALE_GENERATION"
+                                            );
+                                            Ok(())
+                                        },
+                                    ),
+                                )
+                                .await
+                                .ok()
+                                .and_then(Result::ok)
+                            } else {
+                                None
+                            };
+                            if closed.is_some_and(|r| r["cleanupConfirmed"] == true) {
+                                page.fail_cleaned();
+                            } else {
+                                page.fail();
+                            }
+                        }
+                        if page.snapshot()["cleanupConfirmed"] == true {
+                            host.browsers().remove(&page);
+                        }
+                    } else {
+                        page.fail();
+                    }
                     Self::command_ack(&key, "unknown")
                 }
             };

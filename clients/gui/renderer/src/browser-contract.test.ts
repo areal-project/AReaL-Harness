@@ -273,3 +273,59 @@ test("idle preparation has its own trigger and never asserts a manual click", as
   expect(sent.at(-1)?.method).toBe("browser.runtime.install");
   expect(sent.at(-1)?.params).toEqual({ trigger: "desktopPrefetch" });
 });
+
+test("HostBrowser.call bounds TIMEOUT command.read recovery by wall-clock deadline and stops on notFound", async () => {
+  const { vi } = await import("vite-plus/test");
+  vi.useFakeTimers();
+  try {
+    // 1. Stops immediately when command.read returns notFound (does not poll 100 times).
+    let reads = 0;
+    const browserNotFound = browserClient();
+    browserNotFound.connect({
+      request: async () => ({}),
+      write: async (method) => {
+        if (method === "browser.session.open") {
+          throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+        }
+        if (method === "command.read") {
+          reads++;
+          return { admissionState: "notFound", commandId: "c1" };
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+      close() {},
+    });
+    const pendingNotFound = browserNotFound.open("about:blank");
+    const caughtNotFound = pendingNotFound.catch((err) => err);
+    await vi.advanceTimersByTimeAsync(1000);
+    const errNotFound = await caughtNotFound;
+    expect(errNotFound).toBeInstanceOf(Error);
+    expect(reads).toBe(1);
+
+    // 2. Respects wall-clock recovery deadline even when command.read itself stalls past 10s.
+    let stalledReads = 0;
+    const browserStalled = browserClient();
+    browserStalled.connect({
+      request: async () => ({}),
+      write: async (method) => {
+        if (method === "browser.session.open") {
+          throw Object.assign(new Error("timed out"), { clientCode: "TIMEOUT" });
+        }
+        if (method === "command.read") {
+          stalledReads++;
+          return await new Promise(() => {});
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+      close() {},
+    });
+    const pendingStalled = browserStalled.open("about:blank");
+    const caughtStalled = pendingStalled.catch((err) => err);
+    await vi.advanceTimersByTimeAsync(11_000);
+    const errStalled = await caughtStalled;
+    expect(errStalled).toBeInstanceOf(Error);
+    expect(stalledReads).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -322,6 +322,109 @@ it("drops stale features and profiles when Core serviceGeneration changes on the
   });
 });
 
+it("prioritizes the active project ahead of 15 background projects even when background slots are full", async () => {
+  const calls: string[] = [];
+  const pending = new Map<string, (value: unknown) => void>();
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "connection" } }),
+    query: vi.fn((_method: string, projectId: string) => {
+      calls.push(projectId);
+      return new Promise((resolve) => pending.set(projectId, resolve));
+    }),
+  } as unknown as HostClient;
+  const projects = Array.from({ length: 16 }, (_, i) => ({
+    projectId: `project-${i}`,
+    state: "ready",
+    serviceGeneration: `gen-${i}`,
+  }));
+  const catalogs = new Map();
+  // Active project #15 is fetched first even though it sits at the end of the 16-project array.
+  refreshModelCatalogs(client, projects, catalogs, () => {}, undefined, "project-15");
+  expect(calls[0]).toBe("project-15");
+  expect(calls).toHaveLength(2);
+
+  // Switching active project to #14 while 2 requests are already in flight starts #14 immediately.
+  refreshModelCatalogs(client, projects, catalogs, () => {}, undefined, "project-14");
+  expect(calls).toContain("project-14");
+});
+
+it("preserves non-privileged forkPreview across serviceGeneration wake-up and retries immediately when project becomes ready", async () => {
+  vi.useFakeTimers();
+  let shouldFail = false;
+  const replies: Array<(value: unknown) => void> = [];
+  let queryCalls = 0;
+  const client = {
+    snapshot: () => ({ connection: "ready", identity: { connectionId: "same-socket" } }),
+    query: vi.fn(() => {
+      queryCalls++;
+      if (shouldFail) {
+        return Promise.reject(
+          Object.assign(new Error("scheduleHostUnavailable"), { code: "scheduleHostUnavailable" }),
+        );
+      }
+      return new Promise((resolve) => replies.push(resolve));
+    }),
+  } as unknown as HostClient;
+  const catalogs = new Map<
+    string,
+    { identity: string; scope?: string; connectionId?: string; value?: Record<string, unknown> }
+  >();
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "ready", serviceGeneration: "gen-1" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  replies[0]({
+    models: [{ providerId: "fixture", modelId: "m1" }],
+    profiles: [{ id: "p-1", revision: "r1" }],
+    features: { forkPreview: true, permissionFullAccess: true },
+  });
+  await Promise.resolve();
+  expect(catalogs.get("cindy")?.value?.features).toEqual({
+    forkPreview: true,
+    permissionFullAccess: true,
+  });
+
+  // Cold wake-up with new generation: permissionFullAccess & profiles are dropped, but forkPreview stays.
+  shouldFail = true;
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "starting", serviceGeneration: "gen-2" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  expect(catalogs.get("cindy")?.value?.features).toEqual({ forkPreview: true });
+  expect(catalogs.get("cindy")?.value?.profiles).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(queryCalls).toBe(2);
+
+  // Immediately retries when project state transitions to "ready" (without waiting 1000ms backoff).
+  shouldFail = false;
+  refreshModelCatalogs(
+    client,
+    [{ projectId: "cindy", state: "ready", serviceGeneration: "gen-2" }],
+    catalogs,
+    () => {},
+    undefined,
+    "cindy",
+  );
+  expect(queryCalls).toBe(3);
+  replies[1]({
+    models: [{ providerId: "fixture", modelId: "m1" }],
+    features: { forkPreview: true, permissionFullAccess: false },
+  });
+  await Promise.resolve();
+  expect(catalogs.get("cindy")?.value?.features).toEqual({
+    forkPreview: true,
+    permissionFullAccess: false,
+  });
+});
+
 it("reassembles multi-byte attention details across more than 64 pages without silent truncation", async () => {
   const payload = {
     tool: "edit_files",

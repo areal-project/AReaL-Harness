@@ -263,6 +263,15 @@ impl Session {
         {
             value["defaultProfile"] = serde_json::to_value(default_profile)?;
         }
+        if let Some(fork_preview) = self
+            .host
+            .slots
+            .borrow()
+            .get(&id)
+            .and_then(|slot| slot.last_fork_preview)
+        {
+            value["features"] = json!({ "forkPreview": fork_preview });
+        }
         ensure!(
             serde_json::to_vec(&value)?.len() <= 128 * 1024,
             "LIMIT_EXCEEDED"
@@ -415,7 +424,21 @@ impl Session {
         self.authorize(Some(project), "observe")?;
         ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
         if let Some(caps) = caps.as_ref() {
-            result["features"] = public_features(caps);
+            let features = public_features(caps);
+            if let Some(fork_preview) = features["forkPreview"].as_bool()
+                && let Some(slot) = self.host.slots.borrow_mut().get_mut(&id)
+            {
+                slot.last_fork_preview = Some(fork_preview);
+            }
+            result["features"] = features;
+        } else if let Some(fork_preview) = self
+            .host
+            .slots
+            .borrow()
+            .get(&id)
+            .and_then(|slot| slot.last_fork_preview)
+        {
+            result["features"] = json!({ "forkPreview": fork_preview });
         }
         ensure!(
             serde_json::to_vec(&result)?.len() <= 128 * 1024,

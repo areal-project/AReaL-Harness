@@ -26,6 +26,8 @@ type Deployment = {
   principal: string;
   controlPorts: () => number[];
   projectId: string;
+  startupTimeoutMs?: number;
+  stopTimeoutMs?: number;
 };
 type Request = {
   authority?: string;
@@ -141,19 +143,72 @@ function launch(config: Deployment) {
   const pending = new Map<string, (result: Result) => void>();
   let clean = false,
     ready = false;
+  const startupTimeoutMs = config.startupTimeoutMs ?? (config.headed ? 24_000 : 18_000);
+  const stopTimeoutMs = config.stopTimeoutMs ?? 6_000;
+  let startupTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopTermTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopKillTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopHardTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearStopTimers = () => {
+    if (stopTermTimer !== undefined) {
+      clearTimeout(stopTermTimer);
+      stopTermTimer = undefined;
+    }
+    if (stopKillTimer !== undefined) {
+      clearTimeout(stopKillTimer);
+      stopKillTimer = undefined;
+    }
+    if (stopHardTimer !== undefined) {
+      clearTimeout(stopHardTimer);
+      stopHardTimer = undefined;
+    }
+  };
   const finished = new Promise<boolean>((resolve) => {
-    child.once("error", () => resolve(false));
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (startupTimer !== undefined) {
+        clearTimeout(startupTimer);
+        startupTimer = undefined;
+      }
+      clearStopTimers();
+      resolve(ok);
+    };
+    child.once("error", () => done(false));
     child.once("close", (code) => {
       if (!launched) tail.report("startup");
       else if (failure) tail.report(failure);
       else if (code !== 0 || !clean) tail.report("exit");
       ready = false;
       for (const reply of pending.values()) reply({ error: "lost" });
-      resolve(code === 0 && clean);
+      done(code === 0 && clean);
     });
   });
   child.stdin.on("error", () => {});
   const started = new Promise<boolean>((resolve) => {
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (startupTimer !== undefined) {
+        clearTimeout(startupTimer);
+        startupTimer = undefined;
+      }
+      resolve(ok);
+    };
+    startupTimer = setTimeout(() => {
+      failure = "startup";
+      ready = false;
+      child.stdin.end();
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* process may already have exited */
+      }
+      settle(false);
+    }, startupTimeoutMs);
+    startupTimer.unref?.();
     lines.on("line", (line) => {
       if (/^PROFILE [0-9]+$/.test(line)) {
         generation = Number(line.slice(8));
@@ -162,7 +217,7 @@ function launch(config: Deployment) {
       if (line === "READY" || line === "READY TEST") {
         launched = true;
         ready = true;
-        resolve(true);
+        settle(true);
         return;
       }
       if (line === "CLEAN") {
@@ -185,7 +240,7 @@ function launch(config: Deployment) {
         child.stdin.end();
       }
     });
-    void finished.then(() => resolve(false));
+    void finished.then(() => settle(false));
   });
   return {
     async generation() {
@@ -210,7 +265,46 @@ function launch(config: Deployment) {
     },
     stop() {
       child.stdin.end();
-      return finished;
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        const done = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearStopTimers();
+          resolve(ok);
+        };
+        void finished.then(done);
+        const termDelay = Math.max(10, Math.min(2_000, Math.floor(stopTimeoutMs / 3)));
+        const killDelay = Math.max(
+          termDelay + 10,
+          Math.min(4_500, Math.floor((stopTimeoutMs * 2) / 3)),
+        );
+        stopTermTimer = setTimeout(() => {
+          try {
+            child.kill("SIGTERM");
+          } catch {
+            /* already exited */
+          }
+        }, termDelay);
+        stopTermTimer.unref?.();
+        stopKillTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            /* already exited */
+          }
+        }, killDelay);
+        stopKillTimer.unref?.();
+        stopHardTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            /* already exited */
+          }
+          done(false);
+        }, stopTimeoutMs);
+        stopHardTimer.unref?.();
+      });
     },
     finished,
   };

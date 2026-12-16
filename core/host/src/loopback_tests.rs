@@ -3395,3 +3395,292 @@ async fn clear_cache_keeps_concurrent_frame_subscribers_alive_under_profile_lock
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_browser_session_open_cleans_up_and_allows_immediate_retry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::start().await;
+            let workspace = browser_project(&mut fixture).await;
+            let host = &fixture.host;
+            let dir = host.home.join("host");
+            let generation = uuid::Uuid::new_v4();
+            let listener = UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+            storage::write(
+                &dir.join("browser-deployment.json"),
+                &json!({"generation":generation,"projects":{"project":workspace}}),
+            )
+            .unwrap();
+            storage::write(
+                &dir.join("browser-permissions.json"),
+                &json!({"providerGeneration":generation,"projects":{"project":{"local-desktop":{"view":true,"browse":true,"capture":true,"manage":true}}}}),
+            )
+            .unwrap();
+            host.browsers().init(host);
+
+            let attempts = Rc::new(std::cell::Cell::new(0usize));
+            let attempts_task = attempts.clone();
+            fixture.tasks.spawn_local(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut reader = tokio::io::BufReader::new(stream);
+                    let Some(req) = crate::wire::read(&mut reader).await.unwrap() else {
+                        continue;
+                    };
+                    let result = match req["method"].as_str().unwrap() {
+                        "browser.session.open" => {
+                            let n = attempts_task.get() + 1;
+                            attempts_task.set(n);
+                            match n {
+                                // 第 1 次：worker 启动失败并确认清理。
+                                1 => json!({"crashed":true,"cleanupConfirmed":true}),
+                                // 第 2 次：provider 明确拒绝并确认无存活目标。
+                                2 => json!({"rejected":true,"reason":"CONTROL_BUSY","cleanupConfirmed":true}),
+                                // 第 3 次：重试立刻成功，不应被死页永久卡在 CONTROL_BUSY。
+                                _ => json!({"confirmed":true}),
+                            }
+                        }
+                        "browser.close" => json!({"confirmed":true,"cleanupConfirmed":true}),
+                        method => panic!("unexpected browser method {method}"),
+                    };
+                    crate::wire::write(
+                        reader.get_mut(),
+                        &json!({"id":req["id"],"generation":generation,"fence":req["fence"],"result":result}),
+                    )
+                    .await
+                    .unwrap();
+                }
+            });
+
+            let ticket = fixture
+                .client()
+                .await
+                .web_ticket(ELECTRON_ORIGIN)
+                .await
+                .unwrap();
+            let mut socket = browser_socket(&ticket).await;
+            let open = || {
+                json!({
+                    "version": 1,
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "method": "browser.session.open",
+                    "commandId": uuid::Uuid::new_v4(),
+                    "context": {
+                        "projectId": "project",
+                        "gatewayGeneration": ticket.generation,
+                        "serviceGeneration": "service",
+                        "grantRevision": 0
+                    },
+                    "params": {
+                        "target": {
+                            "projectId": "project",
+                            "threadId": "thread",
+                            "serviceGeneration": "service"
+                        },
+                        "viewport": { "width": 800, "height": 600, "scale": 1 }
+                    }
+                })
+            };
+
+            write(&mut socket, open()).await;
+            let first = read(&mut socket).await;
+            assert_eq!(first["result"]["admissionState"], "unknown", "{first}");
+
+            write(&mut socket, open()).await;
+            let second = read(&mut socket).await;
+            assert_eq!(second["result"]["admissionState"], "rejected", "{second}");
+
+            write(&mut socket, open()).await;
+            let third = read(&mut socket).await;
+            assert_eq!(third["result"]["admissionState"], "accepted", "{third}");
+            assert_eq!(third["result"]["state"]["owner"], "agent", "{third}");
+            assert_eq!(third["result"]["state"]["phase"], "ready", "{third}");
+            assert_eq!(attempts.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rejected_persistent_workspace_open_releases_only_rejected_thread_and_preserves_unknown_lock()
+ {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::start().await;
+            let workspace = browser_project(&mut fixture).await;
+            let host = &fixture.host;
+            let dir = host.home.join("host");
+            let generation = uuid::Uuid::new_v4();
+            let listener = UnixListener::bind(dir.join("browser-provider.sock")).unwrap();
+            storage::write(
+                &dir.join("browser-deployment.json"),
+                &json!({"generation":generation,"projects":{"project":workspace}}),
+            )
+            .unwrap();
+            storage::write(
+                &dir.join("browser-permissions.json"),
+                &json!({"providerGeneration":generation,"projects":{"project":{"local-desktop":{"view":true,"browse":true,"capture":true,"manage":true}}}}),
+            )
+            .unwrap();
+            host.browsers().init(host);
+
+            // 模拟 modeBBroker 持久工作区单占用：A 持有期间 B 被拒绝且 cleanupConfirmed=true；
+            // A 关闭后 B 重试立刻成功；D 模拟真正未知（无清理证明）必须继续保留占位锁。
+            let holder = Rc::new(RefCell::new(Option::<String>::None));
+            let holder_task = holder.clone();
+            fixture.tasks.spawn_local(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut reader = tokio::io::BufReader::new(stream);
+                    let Some(req) = crate::wire::read(&mut reader).await.unwrap() else {
+                        continue;
+                    };
+                    let thread_id = req["fence"]["page"]["target"]["threadId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_owned();
+                    let result = match req["method"].as_str().unwrap() {
+                        "browser.session.open" if thread_id == "thread-d" => {
+                            // 断开连接不返回任何清理证据，验证真正未知分支不会误释放预留。
+                            continue;
+                        }
+                        "browser.session.open" => {
+                            let mut active = holder_task.borrow_mut();
+                            if active.is_some() {
+                                json!({"rejected":true,"reason":"CONTROL_BUSY","cleanupConfirmed":true})
+                            } else {
+                                *active = Some(req["fence"]["page"]["sessionId"].as_str().unwrap().to_owned());
+                                json!({"confirmed":true})
+                            }
+                        }
+                        "browser.close" if thread_id == "thread-d" => {
+                            json!({"confirmed":false,"cleanupConfirmed":false})
+                        }
+                        "browser.close" => {
+                            let mut active = holder_task.borrow_mut();
+                            if active.as_deref() == req["fence"]["page"]["sessionId"].as_str() {
+                                *active = None;
+                            }
+                            json!({"confirmed":true,"cleanupConfirmed":true})
+                        }
+                        method => panic!("unexpected browser method {method}"),
+                    };
+                    crate::wire::write(
+                        reader.get_mut(),
+                        &json!({"id":req["id"],"generation":generation,"fence":req["fence"],"result":result}),
+                    )
+                    .await
+                    .unwrap();
+                }
+            });
+
+            let ticket = fixture
+                .client()
+                .await
+                .web_ticket(ELECTRON_ORIGIN)
+                .await
+                .unwrap();
+            let mut socket = browser_socket(&ticket).await;
+            let ctx = || {
+                json!({
+                    "projectId": "project",
+                    "gatewayGeneration": ticket.generation,
+                    "serviceGeneration": "service",
+                    "grantRevision": 0
+                })
+            };
+            let open_thread = |thread_id: &str, cmd_id: uuid::Uuid| {
+                json!({
+                    "version": 1,
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "method": "browser.session.open",
+                    "commandId": cmd_id,
+                    "context": ctx(),
+                    "params": {
+                        "target": {
+                            "projectId": "project",
+                            "threadId": thread_id,
+                            "serviceGeneration": "service"
+                        },
+                        "viewport": { "width": 800, "height": 600, "scale": 1 }
+                    }
+                })
+            };
+
+            // 1. Thread A 正常打开并持有工作区。
+            write(&mut socket, open_thread("thread-a", uuid::Uuid::new_v4())).await;
+            let a_open = read(&mut socket).await;
+            assert_eq!(a_open["result"]["admissionState"], "accepted", "{a_open}");
+            let a_fence = a_open["result"]["state"]["fence"].clone();
+
+            // 2. Thread B 在 A 占用时打开，收到明确的 rejected + CONTROL_BUSY 并释放 B 的预留。
+            let b_cmd = uuid::Uuid::new_v4();
+            write(&mut socket, open_thread("thread-b", b_cmd)).await;
+            let b_rejected = read(&mut socket).await;
+            assert_eq!(b_rejected["result"]["admissionState"], "rejected", "{b_rejected}");
+            assert_eq!(b_rejected["result"]["error"]["code"], "CONTROL_BUSY", "{b_rejected}");
+            assert_eq!(b_rejected["result"]["state"]["cleanupConfirmed"], true, "{b_rejected}");
+
+            // 3. 同一 commandId 读回原拒绝结算（去重保留），且 A 未受影响。
+            write(
+                &mut socket,
+                json!({
+                    "version": 1,
+                    "id": "read-b-cmd",
+                    "method": "command.read",
+                    "context": ctx(),
+                    "params": { "commandId": b_cmd }
+                }),
+            )
+            .await;
+            let b_receipt = read(&mut socket).await;
+            assert_eq!(
+                b_receipt["result"]["browserResult"]["admissionState"],
+                "rejected",
+                "{b_receipt}"
+            );
+            assert_eq!(
+                b_receipt["result"]["browserResult"]["error"]["code"],
+                "CONTROL_BUSY",
+                "{b_receipt}"
+            );
+            assert!(
+                host.browsers()
+                    .lookup(&a_fence["page"], "local-desktop", "project")
+                    .is_ok(),
+                "Thread A reservation must stay intact when Thread B is rejected"
+            );
+
+            // 4. 关闭 A。
+            write(
+                &mut socket,
+                json!({
+                    "version": 1,
+                    "id": "close-a",
+                    "method": "browser.close",
+                    "commandId": uuid::Uuid::new_v4(),
+                    "context": ctx(),
+                    "params": { "fence": a_fence, "userIntent": true, "scope": "session" }
+                }),
+            )
+            .await;
+            let a_closed = read(&mut socket).await;
+            assert_eq!(a_closed["result"]["admissionState"], "accepted", "{a_closed}");
+            assert_eq!(a_closed["result"]["state"]["cleanupConfirmed"], true, "{a_closed}");
+
+            // 5. A 关闭后，B 使用新 commandId 立即打开成功（不再被死页卡住）。
+            write(&mut socket, open_thread("thread-b", uuid::Uuid::new_v4())).await;
+            let b_reopened = read(&mut socket).await;
+            assert_eq!(b_reopened["result"]["admissionState"], "accepted", "{b_reopened}");
+            assert_eq!(b_reopened["result"]["state"]["phase"], "ready", "{b_reopened}");
+
+            // 6. 真正未知分支（Thread D 无任何清理确认）：必须保留占位锁，重试仍报 CONTROL_BUSY。
+            write(&mut socket, open_thread("thread-d", uuid::Uuid::new_v4())).await;
+            let d_unknown = read(&mut socket).await;
+            assert_eq!(d_unknown["result"]["admissionState"], "unknown", "{d_unknown}");
+
+            write(&mut socket, open_thread("thread-d", uuid::Uuid::new_v4())).await;
+            let d_retry = read(&mut socket).await;
+            assert_eq!(d_retry["error"]["code"], "CONTROL_BUSY", "{d_retry}");
+        })
+        .await;
+}

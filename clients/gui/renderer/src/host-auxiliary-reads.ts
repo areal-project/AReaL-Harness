@@ -2,10 +2,16 @@ import { isThreadArchived } from "./threadArchived.js";
 import type { HostClient } from "@areal/client";
 import { configurationIdentity, type ReadProject } from "./host-snapshot.js";
 
-type Cache = Map<
-  string,
-  { identity: string; scope?: string; connectionId?: string; value?: Record<string, unknown> }
->;
+type CacheEntry = {
+  identity: string;
+  scope?: string;
+  connectionId?: string;
+  state?: string;
+  failed?: boolean;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  value?: Record<string, unknown>;
+};
+type Cache = Map<string, CacheEntry>;
 type ShellProject = {
   projectId: string;
   state: string;
@@ -54,6 +60,7 @@ export function refreshModelCatalogs(
   catalogs: Cache,
   publish: () => void,
   providerRevision?: string,
+  activeProjectId?: string,
 ) {
   const stale = staleness(client);
   stale.wake = publish;
@@ -65,7 +72,14 @@ export function refreshModelCatalogs(
     catalogFlights.set(client, owner);
   }
   const flights = owner;
-  for (const project of projects) {
+  const ordered =
+    activeProjectId && projects.some((p) => p.projectId === activeProjectId)
+      ? [
+          ...projects.filter((p) => p.projectId === activeProjectId),
+          ...projects.filter((p) => p.projectId !== activeProjectId),
+        ]
+      : projects;
+  for (const project of ordered) {
     // 过渡：到 0.2.0 删；0.1.23 首次公开发布完成一次停机导入后移除隔离状态。
     if (project.state === "legacyPending") continue;
     // 未连接的 Cloud 会话没有持久化模型目录，避免每秒轮询触发无意义的 CORE_UNAVAILABLE 重绘风暴。
@@ -74,29 +88,46 @@ export function refreshModelCatalogs(
       project.state !== "ready"
     )
       continue;
+    const isActive = !!activeProjectId && project.projectId === activeProjectId;
     const scope = JSON.stringify([connection.identity.connectionId, project.serviceGeneration]);
     const identity = `${scope}#${stale.epoch}#${String(project.modelCatalogRevision ?? "")}#${providerRevision ?? ""}`;
     const previous = catalogs.get(project.projectId);
-    if (previous?.identity === identity) continue;
-    // 后台目录逐批读取，让用户请求有连接容量。
-    if (flights.count >= 2) break;
+    const retryOnReady =
+      previous?.identity === identity &&
+      previous.failed === true &&
+      previous.state !== "ready" &&
+      project.state === "ready";
+    if (previous?.identity === identity && !retryOnReady) continue;
+    // 后台目录逐批读取，让用户请求有连接容量；当前选中项目走优先通道，不被后台队列饿死。
+    if (!isActive && flights.count >= 2) break;
+    if (previous?.retryTimer !== undefined) {
+      clearTimeout(previous.retryTimer);
+      previous.retryTimer = undefined;
+    }
     flights.count++;
+    const carriedForkPreview =
+      object(previous?.value?.features) && typeof previous.value.features.forkPreview === "boolean"
+        ? { forkPreview: previous.value.features.forkPreview }
+        : undefined;
     const carriedValue =
       previous?.connectionId === connection.identity.connectionId && previous.value
         ? previous.scope === scope
           ? previous.value
           : {
-              // 同一连接上 Core 换代时，不把旧代的实时能力（如 fullAccess）或旧 Profile 列表带入新代。
+              // 同一连接上 Core 换代时，不把旧代的实时授权能力（如 fullAccess）或旧 Profile 列表带入新代；
+              // 仅保留非授权的 UI 入口提示（forkPreview），避免冷启动期间底部动作栏迟到抖动。
               models: previous.value.models,
               ...(previous.value.defaultProfile !== undefined
                 ? { defaultProfile: previous.value.defaultProfile }
                 : {}),
+              ...(carriedForkPreview ? { features: carriedForkPreview } : {}),
             }
         : undefined;
-    const entry: NonNullable<ReturnType<Cache["get"]>> = {
+    const entry: CacheEntry = {
       identity,
       scope,
       connectionId: connection.identity.connectionId,
+      state: project.state,
       ...(carriedValue ? { value: carriedValue } : {}),
     };
     catalogs.set(project.projectId, entry);
@@ -105,18 +136,17 @@ export function refreshModelCatalogs(
       .then((value) => {
         if (catalogs.get(project.projectId) !== entry) return;
         if (!object(value) || !Array.isArray(value.models)) throw new Error("INVALID_RESPONSE");
-        // 同一 Core 代际下目录刷新若回退到持久化模型列表，不擦除本代已确认的实时能力。
+        // 目录刷新若回退到持久化模型列表，不擦除已确认的能力或非授权 UI 提示。
         entry.value =
-          carriedValue &&
-          previous?.scope === scope &&
-          value.features === undefined &&
-          carriedValue.features !== undefined
+          carriedValue && value.features === undefined && carriedValue.features !== undefined
             ? { ...value, features: carriedValue.features }
             : value;
       })
       .catch(() => {
-        // 后台可能还在连接；这一代的条目先占着挡住重绘重读，过了退避再放开重试。
-        setTimeout(() => {
+        if (catalogs.get(project.projectId) !== entry) return;
+        entry.failed = true;
+        // 后台可能还在连接；这一代的条目先占着挡住重绘重读，过了退避或状态切到 ready 立即放开重试。
+        entry.retryTimer = setTimeout(() => {
           if (catalogs.get(project.projectId) !== entry) return;
           catalogs.delete(project.projectId);
           publish();

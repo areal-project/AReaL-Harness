@@ -165,13 +165,14 @@ impl Backend for Worker {
                 ],
             );
         }
+        let headed = self.headed;
         let mut events = self.native.start(e).await?;
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
             let connected = timeout(Duration::from_secs(10), listener.accept()).await;
             drop(listener);
             let _ = std::fs::remove_file(socket);
-            let child = if let Ok(Ok((pipe, _))) = connected {
+            let mut child = if let Ok(Ok((pipe, _))) = connected {
                 // Chromium 在 fd 3/4 上读写以 NUL 分隔的消息。管道不进入日志或 Host 协议。
                 let fd = pipe.as_raw_fd();
                 unsafe {
@@ -199,20 +200,38 @@ impl Backend for Worker {
             let mut observed = tokio::time::interval(Duration::from_millis(50));
             let mut output = tokio::io::stdout();
             let mut exited = false;
-            loop {
-                tokio::select! {
-                    _=observed.tick()=>{#[cfg(target_os="macos")] if let Some(d)=&mut descendants && d.observe().is_err(){descendants=None;}}
-                    event=events.recv()=>match event {
-                        Some(Event::Output(OutputStream::Stdout,b))=>{
-                            if !ready {
-                                ready=b.ends_with(b"\n");
-                                if tx.send(Event::Output(OutputStream::Stdout,b)).await.is_err(){break}
-                            } else if output.write_all(&b).await.is_err() || output.flush().await.is_err(){break}
+            // 启动阶段限定 READY 握手等待上限，若 Chrome 启动失败或提前退出则立即终止而非挂死。
+            let startup_deadline = sleep(Duration::from_secs(if headed { 18 } else { 12 }));
+            tokio::pin!(startup_deadline);
+            if child.is_some() {
+                loop {
+                    tokio::select! {
+                        _ = &mut startup_deadline, if !ready => {
+                            exited = false;
+                            break;
                         }
-                        Some(Event::Output(..))=>{},
-                        Some(Event::Exited{..})=>exited=true,
-                        Some(Event::Closed)=>break,
-                        _=>{exited=false; break}
+                        _=observed.tick()=>{
+                            if !ready
+                                && let Some(c) = child.as_mut()
+                                && c.try_wait().ok().flatten().is_some()
+                            {
+                                exited = false;
+                                break;
+                            }
+                            #[cfg(target_os="macos")] if let Some(d)=&mut descendants && d.observe().is_err(){descendants=None;}
+                        }
+                        event=events.recv()=>match event {
+                            Some(Event::Output(OutputStream::Stdout,b))=>{
+                                if !ready {
+                                    ready=b.ends_with(b"\n");
+                                    if tx.send(Event::Output(OutputStream::Stdout,b)).await.is_err(){break}
+                                } else if output.write_all(&b).await.is_err() || output.flush().await.is_err(){break}
+                            }
+                            Some(Event::Output(..))=>{},
+                            Some(Event::Exited{..})=>exited=true,
+                            Some(Event::Closed)=>break,
+                            _=>{exited=false; break}
+                        }
                     }
                 }
             }
@@ -220,7 +239,9 @@ impl Backend for Worker {
                 if timeout(Duration::from_secs(2), c.wait()).await.is_err() {
                     let _ = c.kill().await;
                 }
-                exited &= c.wait().await.is_ok();
+                exited &= timeout(Duration::from_secs(3), c.wait())
+                    .await
+                    .is_ok_and(|res| res.is_ok());
                 #[cfg(target_os = "linux")]
                 {
                     exited &= reap_orphans().await;

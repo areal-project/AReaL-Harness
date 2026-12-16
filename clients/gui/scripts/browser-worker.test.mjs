@@ -299,3 +299,72 @@ test("hidden persistent Chromium needs no display or keychain environment", () =
     {},
   );
 });
+
+test("serveModeB bounds hung worker startup and stop timeouts and cleans up child processes", async (t) => {
+  const root = await realpath(await mkdtemp("/tmp/ab-timeout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const socket = join(root, "provider.sock");
+  const script = join(root, "hung-runtime.sh");
+  // Ignore stdin EOF and SIGTERM so both startupTimeoutMs and stopTimeoutMs escalation are exercised.
+  await writeFile(script, "#!/bin/sh\ntrap '' TERM\nwhile true; do sleep 1; done\n", {
+    mode: 0o700,
+  });
+  const generation = randomUUID();
+  const projectId = randomUUID();
+  const stop = await serveModeB(socket, {
+    generation,
+    projectId,
+    workspace: root,
+    scratch: root,
+    principal: "local-desktop",
+    headed: false,
+    ephemeral: true,
+    controlPorts: () => [1],
+    runtime: script,
+    node: { path: script, sha256: "0".repeat(64) },
+    worker: { path: script, sha256: "0".repeat(64) },
+    chromium: { path: script, sha256: "0".repeat(64) },
+    library: root,
+    startupTimeoutMs: 200,
+    stopTimeoutMs: 300,
+  });
+  t.after(async () => {
+    await stop();
+  });
+  const startedAt = Date.now();
+  const reply = await new Promise((resolve, reject) => {
+    const client = connect(socket);
+    let data = "";
+    client.on("error", reject);
+    client.setEncoding("utf8").on("data", (chunk) => {
+      data += chunk;
+      if (data.endsWith("\n")) {
+        client.end();
+        resolve(JSON.parse(data));
+      }
+    });
+    client.write(
+      JSON.stringify({
+        id: "open-hung",
+        generation,
+        method: "browser.session.open",
+        fence: {
+          page: {
+            target: { projectId, threadId: "t1", serviceGeneration: "g1" },
+            providerGeneration: generation,
+            sessionId: randomUUID(),
+            pageId: randomUUID(),
+          },
+          pageGeneration: 1,
+          documentGeneration: 1,
+          controlEpoch: 1,
+        },
+        params: { viewport: { width: 800, height: 600, scale: 1 } },
+      }) + "\n",
+    );
+  });
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(reply.result.crashed, true);
+  assert.equal(reply.result.cleanupConfirmed, false);
+  assert.ok(elapsedMs < 4000, `expected bounded startup+stop (<4000ms), took ${elapsedMs}ms`);
+});

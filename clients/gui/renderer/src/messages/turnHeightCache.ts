@@ -37,11 +37,12 @@ function touchMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
 
 const turnBaseGeometryCache = new WeakMap<object, string>();
 
-/** 计算单轮的轻量级几何签名：内容长度、条目数量、状态或显式几何失效变化时自动失效旧高度。 */
+/** 计算单轮的轻量级几何签名：内容长度、条目数量、状态、底部能力位或显式几何失效变化时自动失效旧高度。 */
 export function turnGeometrySignature(
   turn: Data,
   invalidationVersion = 0,
   metricsVersion = 0,
+  canFork = false,
 ): string {
   let base = turn && typeof turn === "object" ? turnBaseGeometryCache.get(turn) : undefined;
   if (base === undefined) {
@@ -64,7 +65,7 @@ export function turnGeometrySignature(
     base = `${String(turn.status ?? "")}|${items.length}|${lastItemId}|${textBytes}|${files}`;
     if (turn && typeof turn === "object") turnBaseGeometryCache.set(turn, base);
   }
-  return `${base}|${invalidationVersion}|${metricsVersion}`;
+  return `${base}|${invalidationVersion}|${metricsVersion}|${canFork ? 1 : 0}`;
 }
 
 /** 量化正文列内容盒宽度到固定步长桶。 */

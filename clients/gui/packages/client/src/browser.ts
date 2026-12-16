@@ -376,26 +376,78 @@ export class HostBrowser {
       if (!record(error) || error.clientCode !== "TIMEOUT") throw error;
       result = { admissionState: "pending" };
     }
-    for (
-      let i = 0;
-      i < 100 &&
+    // 恢复轮询受总墙钟上限约束（<= 10s），避免单次 command.read 超时叠加成几十秒到数十分钟的假死。
+    const RECOVERY_POLL_DEADLINE_MS = 10_000;
+    const RECOVERY_POLL_INTERVAL_MS = 100;
+    const deadline = Date.now() + RECOVERY_POLL_DEADLINE_MS;
+    const raceDeadline = <T>(promise: Promise<T>, remainingMs: number): Promise<T> => {
+      if (remainingMs <= 0) {
+        return Promise.reject(
+          Object.assign(Error("Browser command recovery timed out"), { clientCode: "TIMEOUT" }),
+        );
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              Object.assign(Error("Browser command recovery timed out"), { clientCode: "TIMEOUT" }),
+            );
+          }, remainingMs);
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer);
+      });
+    };
+    while (
       record(result) &&
       result.admissionState === "pending" &&
-      this.connection === connection;
-      i++
+      this.connection === connection
     ) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        result = { admissionState: "unknown", commandId };
+        break;
+      }
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(RECOVERY_POLL_INTERVAL_MS, remaining)),
+      );
       if (this.connection !== connection) throw Error("Browser disconnected");
-      const receipt = await connection.write("command.read", { commandId }, context);
+      const pollRemaining = deadline - Date.now();
+      if (pollRemaining <= 0) {
+        result = { admissionState: "unknown", commandId };
+        break;
+      }
+      let receipt: unknown;
+      try {
+        receipt = await raceDeadline(
+          connection.write("command.read", { commandId }, context),
+          pollRemaining,
+        );
+      } catch (pollError) {
+        if ((record(pollError) && pollError.clientCode === "TIMEOUT") || Date.now() >= deadline) {
+          result = { admissionState: "unknown", commandId };
+          break;
+        }
+        throw pollError;
+      }
+      if (!record(receipt)) throw Error("Invalid browser receipt");
+      if (receipt.admissionState === "notFound" || receipt.admissionState === "unknown") {
+        result = receipt;
+        break;
+      }
       if (
-        !record(receipt) ||
-        (method.endsWith(".command") &&
-          (receipt.commandId !== commandId ||
-            receipt.method !== method ||
-            !record(receipt.browserResult)))
+        method.endsWith(".command") &&
+        (receipt.commandId !== commandId ||
+          receipt.method !== method ||
+          !record(receipt.browserResult))
       )
         throw Error("Invalid browser receipt");
       result = receipt.browserResult ?? receipt;
+    }
+    if (record(result) && result.admissionState === "pending") {
+      result = { admissionState: "unknown", commandId };
     }
     if (!record(result)) throw Error("Invalid browser receipt");
     const decision = commandDecision(result, "admit");

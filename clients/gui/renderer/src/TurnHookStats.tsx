@@ -48,7 +48,9 @@ export function TurnHookStats({ turn }: { turn: Data }) {
     <Sheet>
       <TitleTooltip title="钩子统计">
         <SheetTrigger
-          render={<Button type="button" variant="ghost-subtle" size="icon" aria-label="钩子统计" />}
+          render={
+            <Button type="button" variant="ghost-subtle" size="icon-sm" aria-label="钩子统计" />
+          }
         >
           <HookStatsIcon width={14} height={14} />
         </SheetTrigger>

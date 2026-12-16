@@ -41,7 +41,7 @@ export function TurnUsage({
     ? !result || result.sessionUsage.unknownTurns > 0 || result.sessionUsage.partialTurns > 0
     : !usage || !generation || generation.missingUsageRequests > 0;
   return (
-    <span className="inline-flex">
+    <span className="turn-usage-slot inline-flex min-w-0">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
@@ -54,9 +54,11 @@ export function TurnUsage({
             />
           }
         >
-          {tokenCount(usage.inputTokens + usage.outputTokens)} Token
-          {rate !== null &&
-            ` · ${intl.formatNumber(rate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} tok/s`}
+          <span className="truncate">
+            {tokenCount(usage.inputTokens + usage.outputTokens)} Token
+            {rate !== null &&
+              ` · ${intl.formatNumber(rate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} tok/s`}
+          </span>
         </PopoverTrigger>
         <PopoverContent variant="flush" side="top" align="start" data-testid="turn-usage-popover">
           <div className="context-usage-popover flex flex-col">

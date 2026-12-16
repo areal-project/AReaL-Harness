@@ -24,10 +24,16 @@ import { useWorkspacePanels } from "./src/state/useWorkspacePanels";
 import { SidePane } from "./src/app-shell/SidePane";
 import { readConversationSelections, conversationSelectionScope } from "./src/conversationSelectionReference";
 import { useBrowserPrefetch } from "./src/host-browser/useBrowserPrefetch";
+import {
+  clearRendererErrorRecords,
+  getRendererErrorRecords,
+} from "./src/resilience/rendererErrorBuffer";
 
 window.calls = [];
 window.opens = [];
 window.errors = [];
+window.getDiagnostics = getRendererErrorRecords;
+window.clearDiagnostics = clearRendererErrorRecords;
 window.statusData = { phase: "missing", digest:"a".repeat(64), canManage:true, canPrefetch:true,
   bytes: 10485760, received: 5242880, installedVersions: [], operationId: undefined };
 const services = {
@@ -41,11 +47,17 @@ const services = {
   },
   browserFrames: listener => { window.frame=listener; return () => {window.frame=undefined} },
   preview: async input => {
+    if(input.operation==="subscribe" && window.blockSubscribe){
+      await new Promise(() => {});
+    }
     if(input.operation==="newPage" || input.operation==="openLink"){
       window.opens.push(input);
       await new Promise(resolve => {window.finish=resolve});
       if(window.unknown) throw Error("UNKNOWN");
-      return { workspace:{selectedPageId:"page"} };
+      return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
+    }
+    if(input.operation==="state" && window.opens.length > 0 && window.stateWorkspaceAfterNewPage){
+      return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
     }
     return {browser:null};
   }
@@ -54,15 +66,22 @@ function Fixture(){
   const [projectId, change] = useState("p");
   const [ready, start] = useState(false);
   const [settings, showSettings] = useState(false);
+  const [restorationTick, setRestorationTick] = useState(0);
+  const [requestVersion, setRequestVersion] = useState(0);
   const panels=useWorkspacePanels();
-  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId}};
+  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId, tick: restorationTick}};
   const preview=useWorkspacePreview(services,session,panels,e=>window.errors.push(e),!settings);
   useBrowserPrefetch(services,ready,projectId,"t");
+  const runtimeRequest = requestVersion === 0
+    ? services.browserRuntime
+    : (p, t, input) => services.browserRuntime(p, t, input);
   window.controls={start,change,showSettings,link:preview.onLink,open:preview.openBrowser,
+    bumpRestoration:()=>setRestorationTick(v=>v+1),
+    swapRequest:()=>setRequestVersion(v=>v+1),
     close:panels.hidePanel,restore:()=>panels.selectPanel("preview"),setApplicationPreferences};
   const owner={projectId,threadId:"t"};
   if(settings) return <BrowserSettings prefetchAllowed />;
-  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={services.browserRuntime} launch={preview.launch} cancel={panels.hidePanel}/>;
+  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
   if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" />;
   return <input aria-label="Draft" autoFocus/>;
 }
@@ -603,7 +622,7 @@ try {
   await page.evaluate(() => (window.statusData.phase = "verified"));
   await label("正在验证").waitFor();
   await page.evaluate(() => (window.statusData.phase = "ready"));
-  await label("正在请求授权").waitFor();
+  await label("正在启动浏览器页面").waitFor();
   await shot("opening");
   await page.waitForFunction(() => window.finish);
   assert.deepEqual(await page.evaluate(() => window.opens), [
@@ -688,9 +707,68 @@ try {
   await label("Prepare browser automatically").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestIdleCallback(resolve)));
   assert.deepEqual(await page.evaluate(() => window.calls), []);
+
+  // Bug 1 regression 1: slow-open threshold surfaces recovery actions and records BROWSER_OPEN_SLOW diagnostic.
+  await reset();
+  await page.evaluate(() => {
+    window.controls.setApplicationPreferences({ locale: "zh-CN" });
+    window.clearDiagnostics();
+    window.slowDiagnosticMs = 40;
+    window.slowOpenMs = 120;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.getByRole("button", { name: "重试打开" }).waitFor();
+  await page.getByRole("button", { name: "关闭面板" }).waitFor();
+  const slowCodes = await page.evaluate(() =>
+    window.getDiagnostics().map((entry) => entry.errorCode),
+  );
+  assert(
+    slowCodes.includes("BROWSER_OPEN_SLOW"),
+    `expected BROWSER_OPEN_SLOW diagnostic, got ${JSON.stringify(slowCodes)}`,
+  );
+  await page.getByRole("button", { name: "关闭面板" }).click();
+  await page.getByLabel("Draft").waitFor();
+
+  // Bug 1 regression 2: mid-flight restorationOwner refresh AND blocked subscribe do not prevent panel switch.
+  await reset();
+  await page.evaluate(() => {
+    window.slowDiagnosticMs = 3000;
+    window.slowOpenMs = 6000;
+    window.blockSubscribe = true;
+    window.stateWorkspaceAfterNewPage = true;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => {
+    window.controls.bumpRestoration();
+  });
+  await page.waitForTimeout(30);
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+
+  // Bug 1 regression 3: stale-token re-effect during pending launch still clears opening cleanly.
+  await reset();
+  await page.evaluate(() => {
+    window.blockSubscribe = false;
+    window.stateWorkspaceAfterNewPage = false;
+    window.unknown = true;
+    Object.assign(window.statusData, { phase: "ready", canManage: false });
+    window.controls.open();
+  });
+  await page.waitForFunction(() => window.finish);
+  await page.evaluate(() => {
+    window.controls.swapRequest();
+  });
+  await page.waitForTimeout(30);
+  await page.evaluate(() => window.finish());
+  await label("页面操作未确认").waitFor();
+
   assert.deepEqual(errors, []);
   console.log(
-    "Browser runtime UX passed: idle, link, first frame, close, switch, cancel, unknown, retry, preferences",
+    "Browser runtime UX passed: idle, link, first frame, close, switch, cancel, unknown, retry, preferences, slow-open recovery, restorationOwner resilience, non-blocking subscribe",
   );
 } finally {
   await browser.close();

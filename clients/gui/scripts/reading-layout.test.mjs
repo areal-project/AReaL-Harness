@@ -342,3 +342,192 @@ test("continuous up/down scroll across paginated history and eviction keeps visu
     `unexpected visible jumps during paginated up/down scroll: ${JSON.stringify(audit.jumps)}`,
   );
 });
+
+test("delayed forkPreview capability arrival causes 0px footer height delta, 0px timestamp x/y jump, and 0px anchor shift in narrow split-view", async (t) => {
+  for (const splitWidth of [440, 420, 360]) {
+    const page = await openIsolatedPage(t, {
+      viewport: { width: splitWidth, height: 800 },
+      pageCount: 2,
+    });
+    await page.goto(fixture.url);
+    await page.getByText("Live output.", { exact: true }).waitFor();
+
+    // Populate completed turns with TurnUsage + MessageTime + UserFeedback AND a turn without responseMessage.
+    fixture.replaceObservation({
+      thread: {
+        id: "reading-thread",
+        status: "active",
+        turns: [
+          {
+            id: "turn-time-only",
+            status: "completed",
+            durationMs: 1200,
+            items: [
+              {
+                id: "u2",
+                type: "userMessage",
+                content: [{ type: "text", text: "Run check" }],
+              },
+              {
+                id: "t2",
+                type: "dynamicToolCall",
+                tool: "shell",
+                arguments: { command: "echo ok" },
+                status: "completed",
+                success: true,
+                contentItems: [{ type: "inputText", text: "ok" }],
+              },
+              {
+                id: "a2",
+                type: "agentMessage",
+                phase: "commentary",
+                createdAt: 1765891685,
+                text: "Tool finished cleanly.",
+              },
+            ],
+          },
+          {
+            id: "turn-usage-feedback",
+            status: "completed",
+            durationMs: 2400,
+            usage: {
+              inputTokens: 12450,
+              cachedInputTokens: 3200,
+              outputTokens: 2130,
+              reasoningOutputTokens: 0,
+              totalTokens: 14580,
+            },
+            generation: {
+              durationMs: 42000,
+              outputTokens: 2130,
+              measuredRequests: 1,
+              unmeasuredRequests: 0,
+              usageRequests: 1,
+              missingUsageRequests: 0,
+            },
+            items: [
+              {
+                id: "u1",
+                type: "userMessage",
+                content: [{ type: "text", text: "Summarize recent changes" }],
+              },
+              {
+                id: "a1",
+                type: "agentMessage",
+                phase: "final_answer",
+                createdAt: 1765891740,
+                text: "Completed summary paragraph for split-view geometry check.",
+              },
+            ],
+          },
+        ],
+      },
+      history: { snapshotId: "fork-jitter-snap", nextCursor: null, complete: true },
+    });
+    await page.getByText("Completed summary paragraph for split-view geometry check.").waitFor();
+
+    await page.evaluate(async () => {
+      window.readingFixture.setActionHandler(async (name) => {
+        if (name === "feedback") return { enabled: true, connected: true, opted_in: true };
+        return {};
+      });
+      window.readingFixture.setReadOnly(false);
+      window.readingFixture.setForkCapability({ enabled: true, forkPreview: undefined });
+      await document.fonts.ready;
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+
+    // Wait for UserFeedback buttons to mount while forkPreview is still undefined.
+    await page.locator('[aria-label="点赞"]').first().waitFor();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+
+    const measure = () =>
+      page.evaluate(() => {
+        const actions = Array.from(
+          document.querySelectorAll("section[data-turn-id] > .message-actions"),
+        ).map((el) => {
+          const turnId = el.closest("section[data-turn-id]")?.getAttribute("data-turn-id") ?? "";
+          const rect = el.getBoundingClientRect();
+          const timeEl = el.querySelector(".message-time");
+          const timeRect = timeEl?.getBoundingClientRect();
+          return {
+            turnId,
+            height: rect.height,
+            top: rect.top,
+            timeX: timeRect?.x ?? null,
+            timeY: timeRect?.y ?? null,
+            overflow: el.scrollWidth - el.clientWidth,
+            forkCount: el.querySelectorAll('[data-fork-trigger="true"]').length,
+          };
+        });
+        const anchors = Array.from(document.querySelectorAll("section[data-turn-id]")).map(
+          (el) => ({
+            turnId: el.getAttribute("data-turn-id") ?? "",
+            top: el.getBoundingClientRect().top,
+            height: el.getBoundingClientRect().height,
+          }),
+        );
+        return { actions, anchors };
+      });
+
+    const before = await measure();
+    assert.equal(before.actions.length, 2, `width=${splitWidth}: expected 2 message-actions rows`);
+    assert(
+      before.actions.every((row) => row.forkCount === 0),
+      `width=${splitWidth}: expected no fork buttons before capability arrives`,
+    );
+
+    // Asynchronously flip forkPreview: undefined -> true (simulating delayed project.models).
+    await page.evaluate(async () => {
+      window.readingFixture.setForkCapability({ enabled: true, forkPreview: true });
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+    await page.locator('[data-fork-trigger="true"]').first().waitFor();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+
+    const after = await measure();
+    assert.equal(after.actions.length, 2, `width=${splitWidth}: expected 2 message-actions rows`);
+    for (let i = 0; i < before.actions.length; i++) {
+      const b = before.actions[i];
+      const a = after.actions[i];
+      assert.equal(a.forkCount, 1, `width=${splitWidth} turn=${a.turnId}: fork button must mount`);
+      assert.equal(
+        Math.abs(a.height - b.height),
+        0,
+        `width=${splitWidth} turn=${a.turnId}: .message-actions height jumped from ${b.height} to ${a.height}`,
+      );
+      assert.notEqual(
+        b.timeX,
+        null,
+        `width=${splitWidth} turn=${a.turnId}: expected .message-time before capability arrives`,
+      );
+      assert.equal(
+        Math.abs(a.timeX - b.timeX),
+        0,
+        `width=${splitWidth} turn=${a.turnId}: <MessageTime> jumped horizontally from x=${b.timeX} to x=${a.timeX}`,
+      );
+      assert.equal(
+        Math.abs(a.timeY - b.timeY),
+        0,
+        `width=${splitWidth} turn=${a.turnId}: <MessageTime> jumped vertically from y=${b.timeY} to y=${a.timeY}`,
+      );
+      assert(
+        a.overflow <= 1,
+        `width=${splitWidth} turn=${a.turnId}: .message-actions overflowed horizontally by ${a.overflow}px`,
+      );
+    }
+    for (let i = 0; i < before.anchors.length; i++) {
+      const b = before.anchors[i];
+      const a = after.anchors[i];
+      assert.equal(
+        Math.abs(a.top - b.top),
+        0,
+        `width=${splitWidth} turn=${a.turnId}: visible message anchor shifted from ${b.top} to ${a.top}`,
+      );
+    }
+  }
+});
