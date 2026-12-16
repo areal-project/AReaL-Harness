@@ -24,27 +24,37 @@ class JourneySelection(unittest.TestCase):
             "smoke:test:conversation-reading:cold": "gui-browser",
             "smoke:test:reading-ownership-cache": "gui-browser",
         }
-        for path, journey, checks in (
-            (
-                "clients/gui/renderer/src/host-browser/useBrowserLaunch.ts",
-                "browser-open-recovery",
-                browser,
-            ),
-            ("core/host/src/browser_service/control.rs", "browser-open-recovery", browser),
-            (
-                "clients/gui/packages/browser-automation/src/modeBBroker.ts",
-                "browser-open-recovery",
-                browser,
-            ),
-            ("clients/gui/renderer/src/host-auxiliary-reads.ts", "reading-continuity", reading),
+        browser_paths = (
+            "clients/gui/renderer/src/host-browser/useBrowserLaunch.ts",
+            "clients/gui/renderer/src/i18n/messages/browserHost.ts",
+            "clients/gui/renderer/src/state/useWorkspacePreview.ts",
+            "clients/gui/renderer/src/app-shell/useBrowserWorkspace.ts",
+            "core/host/src/browser_service/control.rs",
+            "runtime/exec-native/src/bin/areal-browser-worker.rs",
+            "clients/gui/packages/browser-automation/src/modeBBroker.ts",
+        )
+        reading_paths = (
+            "clients/gui/renderer/src/host-auxiliary-reads.ts",
+            "clients/gui/renderer/src/host-services.ts",
+            "clients/gui/renderer/src/TurnUsage.tsx",
+            "clients/gui/renderer/src/TurnHookStats.tsx",
+        )
+        for paths, journey, checks in (
+            (browser_paths, "browser-open-recovery", browser),
+            (reading_paths, "reading-continuity", reading),
         ):
-            with self.subTest(path=path):
-                plan = scope.build_plan(
-                    [path], {"baseRevision": "base", "revision": "head"}, manifest, trusted_pr=True
-                )
-                self.assertEqual(plan["affectedJourneys"], [journey])
-                self.assertCountEqual(plan["journeyChecks"][journey], checks)
-                for check, group in checks.items():
-                    self.assertEqual(
-                        [item["group"] for item in plan["items"] if item["id"] == check], [group]
+            for path in paths:
+                with self.subTest(path=path):
+                    plan = scope.build_plan(
+                        [path],
+                        {"baseRevision": "base", "revision": "head"},
+                        manifest,
+                        trusted_pr=True,
                     )
+                    self.assertEqual(plan["affectedJourneys"], [journey])
+                    self.assertCountEqual(plan["journeyChecks"][journey], checks)
+                    for check, group in checks.items():
+                        self.assertEqual(
+                            [item["group"] for item in plan["items"] if item["id"] == check],
+                            [group],
+                        )

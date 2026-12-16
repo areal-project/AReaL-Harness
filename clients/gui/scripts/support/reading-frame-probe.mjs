@@ -34,6 +34,7 @@ export async function captureReadingCapability(page, url, { mode, split, turnId 
           x,
           y,
           width,
+          readerClientWidth: reader.clientWidth,
           height,
           anchor: anchorTop,
           anchorVisible: anchorTop >= 0 && anchorTop < reader.clientHeight,
@@ -62,7 +63,11 @@ export async function captureReadingCapability(page, url, { mode, split, turnId 
   await page.goto(target.href);
   const time = page.locator(`[data-turn-id="${turnId}"] .message-branch-meta time`);
   await time.waitFor();
-  if (mode !== "no-fault") await page.waitForFunction(() => !!window.readingFixture.releaseCatalog);
+  if (mode !== "no-fault") {
+    await page.waitForFunction(() => !!window.readingFixture.releaseCatalog, undefined, {
+      timeout: 8000,
+    });
+  }
   await time.evaluate(async (node) => {
     await document.fonts.ready;
     node.closest("button").focus({ preventScroll: true });
@@ -72,7 +77,7 @@ export async function captureReadingCapability(page, url, { mode, split, turnId 
     probe.baseline = probe.frames.length - 1;
     window.readingFixture.releaseCatalog?.();
   });
-  await page.waitForFunction(() => window.capabilityProbe.done);
+  await page.waitForFunction(() => window.capabilityProbe.done, undefined, { timeout: 8000 });
   const { frames, baseline, calls, container } = await page.evaluate(() => ({
     ...window.capabilityProbe,
     calls: window.readingFixture.catalogCalls,

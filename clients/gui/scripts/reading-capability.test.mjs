@@ -31,14 +31,14 @@ for (const split of [false, true]) {
         timezoneId: "UTC",
       });
       t.after(() => page.close());
-      page.setDefaultTimeout(8000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const { summary } = await captureReadingCapability(page, fixture.url, { mode, split });
       t.diagnostic(JSON.stringify(summary));
       assert.deepEqual(errors, []);
       assert.equal(summary.container, split ? 420 : 1000);
-      if (split) assert.equal(summary.before.width, 370);
+      // 操作行宽度扣除两侧各 16px 内边距，再计入 4px 负外边距。滚动条占宽由平台决定。
+      if (split) assert.equal(summary.before.width, summary.before.readerClientWidth - 28);
       assert.equal(summary.overflow, 0);
       assert.equal(summary.focusHeld, true);
       assert.equal(summary.anchorDrift, 0);
