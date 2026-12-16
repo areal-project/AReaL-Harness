@@ -41,6 +41,8 @@ export async function checkColdPanels(browser, url, evidence) {
         .getByText("History " + id, { exact: true })
         .first()
         .waitFor();
+      if (id === "v1")
+        assert.ok(await page.locator(".side-chat-toolbar button").first().isDisabled());
       const events = await page.evaluate(() => window.coldEvents);
       const sending =
         id === "v1" ||

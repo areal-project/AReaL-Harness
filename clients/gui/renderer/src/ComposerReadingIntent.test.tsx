@@ -170,6 +170,27 @@ describe("Composer reading intent across unknown boundaries", () => {
     expect(observed.composer?.disabled).toBe(false);
     expect(observed.composer?.nextPrompt).toBeUndefined();
   });
+  it.each(["persistedHistory", "staleHistory"])(
+    "stages normal sends despite an in-progress turn and compaction in %s",
+    async (history) => {
+      const f = fixture(false, false, true);
+      Object.assign(f.thread, { [history]: true });
+      Object.assign(f.thread.turns[0], {
+        trace: { activities: [{ kind: "compaction", status: "running" }] },
+      });
+      const stage = vi.fn(() => () => {});
+      localStorage.setItem(f.key, "continue");
+      f.render(stage);
+      expect(observed.composer?.submitDisabled).toBe(false);
+      observed.submit!("continue");
+      await vi.waitFor(() => expect(f.action).toHaveBeenCalledOnce());
+      expect(stage).toHaveBeenCalledOnce();
+      expect(f.action.mock.calls[0][0]).toBe("send");
+      await vi.waitFor(() => expect(sending.has(f.key)).toBe(false));
+      readingViews.delete(f.owner);
+    },
+  );
+
   it("marks only the current turn's stop control as busy while awaiting a receipt", () => {
     const f = fixture(false, false, true);
     const markup = () => {

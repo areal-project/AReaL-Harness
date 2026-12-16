@@ -89,6 +89,7 @@ export function WorkspacePanelContent({
   const { filesOpen } = workspacePanels.view;
   const queue = project?.state?.queues[threadId];
   const { t } = useI18n();
+  const agentParents = React.useMemo(() => new Map<string, string>(), [panelOwner]);
   const toolJumpEpochRef = React.useRef(0);
   const activeTargetRef = React.useRef({ projectId: project?.id ?? "", threadId });
   activeTargetRef.current = { projectId: project?.id ?? "", threadId };
@@ -130,8 +131,14 @@ export function WorkspacePanelContent({
   if (isSideChatTab(panel) || parseSideResourceTab(panel)) return null;
   if ((panel === "subagents" || panel.startsWith("agent:")) && thread) {
     const childId = panel.startsWith("agent:") ? panel.slice(6) : undefined;
-    const parent = childId && project.state?.threads[childId]?.parentThreadId;
-    const ownerThread = (parent && project.state?.threads[parent]) || thread;
+    // 打开孙会话后父观察会释放，只保留导航建立的归属关系。
+    const parent =
+      childId && (agentParents.get(childId) ?? project.state?.threads?.[childId]?.parentThreadId);
+    const ownerThread =
+      parent && parent !== thread.id
+        ? (project.state?.watchedThreads?.[parent] ??
+          project.state?.threads?.[parent] ?? { id: parent })
+        : thread;
     return (
       <AgentHistoryPane
         key={`${panelOwner}:${panel}`}
@@ -143,7 +150,10 @@ export function WorkspacePanelContent({
         onLink={onLink}
         onFile={openFile}
         onClose={hidePanel}
-        onAgent={(id) => showPanel(`agent:${id}`)}
+        onAgent={(id, parentId) => {
+          agentParents.set(id, parentId);
+          showPanel(`agent:${id}`);
+        }}
         onReview={(id, turnId) => {
           setReviewRequest({ owner: panelOwner, threadId: id, turnId });
           showPanel("changes");

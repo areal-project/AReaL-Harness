@@ -114,6 +114,7 @@ export function SideChatPane({
     () => sideWorkspace(instanceId, project.id, source.id),
     [instanceId, project.id, source.id],
   );
+  const canDraft = project.core?.features?.sidePreview === true;
   const [selected, setSelected] = useState(() => workspace.current());
   const [relatedOpen, setRelatedOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -146,6 +147,7 @@ export function SideChatPane({
             variant="ghost"
             size="icon"
             aria-label={t("chat.side.new")}
+            disabled={!canDraft}
             onClick={() => choose(workspace.newDraft())}
           >
             <AddPanelIcon />
@@ -197,6 +199,7 @@ export function SideChatPane({
                     data-slot={undefined}
                     type="button"
                     key={draft.id}
+                    disabled={!canDraft}
                     onClick={() => choose(workspace.selectDraft(draft.id))}
                   >
                     {safeReadString(workspace.pendingKey(draft)) ? "待核对的讨论" : "未发送的草稿"}
@@ -211,10 +214,7 @@ export function SideChatPane({
         stageSend={stageSend}
         project={project}
         source={source}
-        executionBlocked={
-          executionBlocked ||
-          (selected.kind !== "side" && project.core?.features?.sidePreview !== true)
-        }
+        executionBlocked={executionBlocked || (selected.kind !== "side" && !canDraft)}
         action={action}
         dark={dark}
         workspace={workspace}

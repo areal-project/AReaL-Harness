@@ -2748,7 +2748,11 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
                 continue;
             }
             let result = match req["method"].as_str().unwrap() {
-                "initialize" | "areal/capabilities" => json!({}),
+                "initialize" => json!({}),
+                "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
+                "areal/thread/observe" => {
+                    json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
+                }
                 "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
                 method => panic!("unexpected Core method {method}"),
             };
@@ -2760,6 +2764,116 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
         }
     });
     workspace
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn watched_panels_replace_pending_history_during_wake() {
+    tokio::task::LocalSet::new()
+        .run_until(exercise_pending_watches())
+        .await;
+}
+
+async fn exercise_pending_watches() {
+    let mut fixture = Fixture::start().await;
+    browser_project(&mut fixture).await;
+    let host = &fixture.host;
+    let ticket = fixture
+        .client()
+        .await
+        .web_ticket(ELECTRON_ORIGIN)
+        .await
+        .unwrap();
+    let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+    write(&mut socket, json!({"version":1,"id":"hello","method":"hello","params":{
+            "protocolVersions":[1],"capabilities":["gui-read-v1","persistedHistoryV1","sessionWatchPersistedV1"],
+            "ticket":ticket.ticket,"expectedGeneration":ticket.generation
+        }})).await;
+    assert!(read(&mut socket).await.get("result").is_some());
+
+    // 让两个面板的历史读取都等待项目锁，直到观察已升级到实时订阅。
+    let capacity = host.read_models.baseline_capacity();
+    let _permits = capacity
+        .try_acquire_many(capacity.available_permits() as u32)
+        .unwrap();
+    let gate = host.gate("project").unwrap();
+    let _guard = gate.write().await;
+    let mut replies = BTreeMap::new();
+    for state in ["stopped", "starting", "ready"] {
+        host.slots.borrow_mut().get_mut("project").unwrap().state = state.into();
+        let live = state == "ready";
+        let mut close = None;
+        if live {
+            let service = host.slots.borrow()["project"].service.clone().unwrap();
+            close = Some(
+                host.schedules
+                    .connections
+                    .connect_test_core(host.clone(), "project", service)
+                    .await
+                    .unwrap(),
+            );
+        }
+        for thread in ["side", "agent"] {
+            let mut params = json!({"threadId":thread,"view":"conversation"});
+            let mut context = json!({"projectId":"project"});
+            if live {
+                context["serviceGeneration"] = json!("service");
+            } else {
+                params["mode"] = json!("persisted");
+            }
+            write(&mut socket,json!({"version":1,"id":format!("{state}-{thread}"),"method":"session.watch","params":params,"context":context})).await;
+        }
+        // 以同连接的同步校验错误为屏障，确保 Host 已接收本轮请求。
+        write(
+            &mut socket,
+            json!({"version":1,"id":"barrier","method":"session.watch","params":{}}),
+        )
+        .await;
+        while !live || replies.len() < 6 {
+            let response = read(&mut socket).await;
+            let id = response["id"].as_str().unwrap();
+            if id == "barrier" {
+                if live {
+                    continue;
+                }
+                break;
+            }
+            assert_ne!(response["error"]["code"], "LIMIT_EXCEEDED", "{response}");
+            assert!(replies.insert(id.to_owned(), response).is_none());
+        }
+        if let Some(close) = close {
+            // 两个实时订阅和两个不同目标的在途读取仍应占满原有四席。
+            for id in ["third", "fourth", "fifth"] {
+                write(
+                    &mut socket,
+                    json!({
+                        "version": 1, "id": id, "method": "session.watch",
+                        "context": {"projectId":"project"},
+                        "params": {"threadId":id, "view":"conversation", "mode":"persisted"}
+                    }),
+                )
+                .await;
+            }
+            loop {
+                let response = read(&mut socket).await;
+                if response["id"] == "barrier" {
+                    continue;
+                }
+                assert_eq!(response["id"], "fifth", "{response}");
+                assert_eq!(response["error"]["code"], "LIMIT_EXCEEDED", "{response}");
+                break;
+            }
+            close();
+        }
+    }
+    for thread in ["side", "agent"] {
+        for state in ["stopped", "starting"] {
+            let reply = &replies[&format!("{state}-{thread}")];
+            assert_eq!(reply["error"]["code"], "RESYNC_REQUIRED", "{reply}");
+        }
+        let live = &replies[&format!("ready-{thread}")];
+        assert_eq!(live["result"]["serviceGeneration"], "service", "{live}");
+        assert_eq!(live["result"]["snapshot"]["thread"]["id"], thread);
+    }
 }
 
 async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {

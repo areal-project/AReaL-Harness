@@ -20,7 +20,13 @@ type Watched = {
   refs: number;
   read: Fresh<SessionRead>;
   generation: number;
-  opening?: Promise<void>;
+  opening?: {
+    connection?: ReadConnectionIdentity;
+    persisted: boolean;
+    settled: Promise<void>;
+    wait: Promise<void>;
+    supersede(): void;
+  };
 };
 type Owner = {
   transport(): ReadTransport | undefined;
@@ -95,19 +101,23 @@ export class WatchedSessionSet {
     try {
       const entry = this.#entries.get(key);
       if (!entry) throw new Error("Conversation unavailable");
-      if (entry.opening || entry.read.state !== "fresh") await (entry.opening ?? this.#begin(key));
+      if (!entry.opening && entry.read.state !== "fresh") this.#begin(key);
+      // 读取期间项目可能转为就绪，跟随同一观察的最新基线，不等待已被替换的响应。
+      while (entry.opening && this.owner.connection() === connection) await entry.opening.wait;
       const read = entry.read;
+      const current = this.owner.project(target.projectId);
       if (
         read.state !== "fresh" ||
         read.value.connectionId !== connection.connectionId ||
         read.value.gatewayGeneration !== connection.gatewayGeneration ||
-        (project.serviceGeneration !== undefined &&
-          read.value.serviceGeneration !== project.serviceGeneration) ||
-        this.owner.project(target.projectId)?.state !== project.state ||
+        !current ||
+        (read.value.access?.kind === "persisted"
+          ? !this.#canReadPersisted(current, connection)
+          : current.state !== "ready" ||
+            read.value.serviceGeneration !== current.serviceGeneration) ||
         this.#entries.get(key) !== entry ||
         this.owner.transport() !== transport ||
-        this.owner.connection() !== connection ||
-        this.owner.project(target.projectId)?.serviceGeneration !== project.serviceGeneration
+        this.owner.connection() !== connection
       )
         throw new Error("Conversation unavailable");
       return snapshot();
@@ -126,11 +136,14 @@ export class WatchedSessionSet {
     if (!this.#entries.size) return;
     for (const [key, entry] of this.#entries) {
       if (changed && !changed(entry.target.projectId)) continue;
+      const connection = this.owner.connection();
       if (
-        entry.read.state === "fresh" &&
-        entry.read.value.access?.kind === "persisted" &&
-        entry.read.value.connectionId === this.owner.connection()?.connectionId &&
-        this.owner.project(entry.target.projectId)?.state === "starting"
+        connection &&
+        this.owner.project(entry.target.projectId)?.state === "starting" &&
+        ((entry.opening?.persisted && entry.opening.connection === connection) ||
+          (entry.read.state === "fresh" &&
+            entry.read.value.access?.kind === "persisted" &&
+            entry.read.value.connectionId === connection.connectionId))
       )
         continue;
       if (entry.read.state === "fresh") {
@@ -237,30 +250,43 @@ export class WatchedSessionSet {
     this.#begin(key);
   }
 
+  #canReadPersisted(project: ShellProject, connection: ReadConnectionIdentity) {
+    return !!(
+      connection.persistedHistory &&
+      connection.persistedWatch &&
+      project.kind !== "cloud" &&
+      !project.projectId.startsWith("cloud-session:") &&
+      ["stopped", "stopping", "starting"].includes(project.state)
+    );
+  }
+
   #begin(key: string) {
     const entry = this.#entries.get(key);
     if (!entry) return;
-    const opening = this.#open(key, entry).finally(() => {
-      if (entry.opening === opening) entry.opening = undefined;
+    const previous = entry.opening;
+    previous?.supersede();
+    const connection = this.owner.connection();
+    const project = this.owner.project(entry.target.projectId);
+    const persisted = !!(connection && project && this.#canReadPersisted(project, connection));
+    let supersede!: () => void;
+    const replaced = new Promise<void>((resolve) => {
+      supersede = resolve;
     });
-    entry.opening = opening;
-    void opening.catch(() => {});
-    return opening;
+    const settled = this.#open(key, entry, persisted).finally(() => {
+      if (entry.opening?.settled === settled) entry.opening = undefined;
+    });
+    const wait = Promise.race([settled, replaced]);
+    entry.opening = { connection, persisted, settled, wait, supersede };
+    void wait.catch(() => {});
   }
 
-  async #open(key: string, entry: Watched): Promise<void> {
+  async #open(key: string, entry: Watched, persisted: boolean): Promise<void> {
     const generation = ++entry.generation;
     const transport = this.owner.transport();
     const connection = this.owner.connection();
     if (!transport || !connection) return;
+    const previous = entry.opening;
     const project = this.owner.project(entry.target.projectId);
-    const persisted =
-      connection.persistedHistory &&
-      connection.persistedWatch &&
-      project &&
-      project.kind !== "cloud" &&
-      !entry.target.projectId.startsWith("cloud-session:") &&
-      ["stopped", "stopping", "starting"].includes(project.state);
     if (!project) {
       this.owner.evictCached?.(entry.target);
       this.#set(key, entry, { state: "unavailable", error: "Project unavailable" });
@@ -279,15 +305,30 @@ export class WatchedSessionSet {
       entry.generation === generation &&
       transport === this.owner.transport();
     try {
-      const value = await transport.request(
-        "session.watch",
-        {
-          threadId: entry.target.threadId,
-          view: "conversation",
-          ...(persisted ? { mode: "persisted" } : {}),
-        } satisfies LoopbackSessionWatchParams,
-        context,
-      );
+      const request = () =>
+        transport.request(
+          "session.watch",
+          {
+            threadId: entry.target.threadId,
+            view: "conversation",
+            ...(persisted ? { mode: "persisted" } : {}),
+          } satisfies LoopbackSessionWatchParams,
+          context,
+        );
+      const value = await request().catch(async (error: unknown) => {
+        // 部分 Host 在旧观察返回前仍计入名额。只在本连接切换为实时读取时补试一次。
+        if (
+          persisted ||
+          !previous?.persisted ||
+          previous.connection !== connection ||
+          this.owner.readFailure?.(error).code !== "LIMIT_EXCEEDED" ||
+          !current()
+        )
+          throw error;
+        await previous.settled.catch(() => {});
+        if (!current()) throw error;
+        return request();
+      });
       if (!current()) {
         if (identity(value))
           void transport

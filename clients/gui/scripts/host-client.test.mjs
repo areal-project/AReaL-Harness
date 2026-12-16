@@ -1609,6 +1609,177 @@ test("watched sessions negotiate persisted history and replace it with the corre
   release();
 });
 
+async function pendingPanelReads(t, limitFirstLive = false) {
+  const pending = [];
+  const diskRequested = Promise.withResolvers();
+  const liveRequested = Promise.withResolvers();
+  const disksClosed = Promise.withResolvers();
+  let closed = 0;
+  const connection = { connectionId: "read-connection", gatewayGeneration: generation };
+  const { client, send, frames } = await readServer(
+    t,
+    ({ frame, reply, reject, sessionIdentity }) => {
+      if (frame.method === "hello") {
+        reply({
+          version: 1,
+          hostId,
+          generation,
+          ...connection,
+          capabilities: [],
+          negotiatedCapabilities: ["gui-read-v1", "persistedHistoryV1", "sessionWatchPersistedV1"],
+        });
+        return true;
+      }
+      if (
+        frame.method === "subscription.close" &&
+        frame.params.subscriptionId.startsWith("disk-") &&
+        ++closed === 2
+      )
+        disksClosed.resolve();
+      if (frame.method !== "session.watch") return false;
+      const { threadId, mode } = frame.params;
+      const persisted = mode === "persisted";
+      const answer = () =>
+        reply({
+          ...sessionIdentity(threadId),
+          serviceGeneration: persisted ? "core-1" : "core-2",
+          subscriptionId: (persisted ? "disk-" : "live-") + threadId,
+          sequence: 0,
+          ...(persisted
+            ? { access: { kind: "persisted", readOnly: true, snapshotId: "snap" } }
+            : {}),
+          snapshot: nativeObservation(threadId),
+        });
+      if (persisted) diskRequested.resolve();
+      else liveRequested.resolve();
+      if (persisted) pending.push(answer);
+      else if (limitFirstLive) {
+        limitFirstLive = false;
+        reject({ code: "LIMIT_EXCEEDED", message: "close another watched conversation first" });
+      } else answer();
+      return true;
+    },
+  );
+  let sequence = 0;
+  const move = async (state) => {
+    send({
+      ...connection,
+      subscriptionId: "shell-1",
+      sequence: ++sequence,
+      event: "shell.updated",
+      delta: {
+        projects: {
+          upsert: [
+            { ...project, state, serviceGeneration: state === "ready" ? "core-2" : undefined },
+          ],
+          remove: [],
+        },
+        navigation: { upsert: [], remove: [] },
+      },
+    });
+    await waitReads(client, ({ shell }) => shell.value.snapshot.projects[0].state === state);
+  };
+  await move("stopped");
+  const target = (threadId) => ({ threadId, projectId: project.projectId });
+  const read = (id) => client.watchedSnapshot().get(project.projectId + ":" + id);
+  const capture = (id) =>
+    client.captureWatchedSession(target(id), () => read(id).value.subscriptionId);
+  return {
+    client,
+    pending,
+    frames,
+    move,
+    target,
+    read,
+    capture,
+    diskRequested,
+    liveRequested,
+    disksClosed,
+  };
+}
+
+test(
+  "two loading panels upgrade once to live and ignore late persisted responses",
+  { timeout: 3000 },
+  async (t) => {
+    const { client, pending, frames, move, target, read, capture, disksClosed } =
+      await pendingPanelReads(t);
+    const ids = ["side", "agent"];
+    const release = ids.map((id) => client.watchSession(target(id)));
+    const captured = Promise.all(ids.map(capture));
+    await move("starting");
+    await move("ready");
+    await waitReads(client, () => ids.every((id) => read(id)?.state === "fresh"));
+    assert.deepEqual(await captured, ["live-side", "live-agent"]);
+    assert.equal(pending.length, 2);
+    pending.forEach((answer) => answer());
+    await disksClosed.promise;
+    assert.equal(frames.filter((f) => f.method === "session.watch").length, 4);
+    assert.deepEqual(
+      ids.map((id) => read(id).value.subscriptionId),
+      ["live-side", "live-agent"],
+    );
+    for (const id of ids)
+      assert.ok(
+        frames.some(
+          (f) => f.method === "subscription.close" && f.params.subscriptionId === "disk-" + id,
+        ),
+      );
+    release.forEach((stop) => stop());
+  },
+);
+
+test("scheduled run captures the stopped baseline while the project starts", async (t) => {
+  const { pending, move, capture, diskRequested } = await pendingPanelReads(t);
+  const captured = capture("run");
+  await move("starting");
+  await diskRequested.promise;
+  pending[0]();
+  assert.equal(await captured, "disk-run");
+});
+
+test("live upgrade retries once after a superseded watch releases its slot", async (t) => {
+  const { client, pending, frames, move, capture, target, read, liveRequested } =
+    await pendingPanelReads(t, true);
+  const release = client.watchSession(target("side"));
+  const captured = capture("side");
+  await move("ready");
+  await liveRequested.promise;
+  pending[0]();
+  assert.equal(await captured, "live-side");
+  assert.equal(read("side").state, "fresh");
+  assert.equal(frames.filter((f) => f.method === "session.watch").length, 3);
+  release();
+});
+
+test("watch uses the local and cloud conversation open deadlines", async (t) => {
+  for (const [projectId, timeout] of [
+    ["canonical-project", 35000],
+    ["cloud-session:test", 150000],
+  ]) {
+    const { client } = await readServer(t, ({ frame, reply }) => {
+      if (frame.method === "shell.subscribe") {
+        reply({
+          connectionId: "read-connection",
+          gatewayGeneration: generation,
+          subscriptionId: "shell-1",
+          sequence: 0,
+          snapshot: { projects: [{ ...project, projectId }], navigation: [] },
+        });
+        return true;
+      }
+      return frame.method === "session.watch";
+    });
+    const timer = t.mock.method(globalThis, "setTimeout");
+    const release = client.watchSession({ projectId, threadId: "child" });
+    const delays = timer.mock.calls.map((call) => call.arguments[1]);
+    timer.mock.restore();
+    release();
+    client.close();
+    assert.deepEqual(delays, [timeout]);
+  }
+});
+
 test("a ready Core selection never reopens a persisted Store reader", async (t) => {
   let fixture;
   fixture = await readServer(t, ({ frame, reply }) => {

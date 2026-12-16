@@ -90,10 +90,10 @@ export function useComposerSession({
     });
   };
   const inspection = useToolInspection(project, thread, action, () => api.current?.focus());
-  const running = thread.turns?.find((t: Data) => t.status === "inProgress");
+  const liveTurns = thread.persistedHistory || thread.staleHistory ? [] : (thread.turns ?? []);
+  const running = liveTurns.find((t: Data) => t.status === "inProgress");
   const stopping = useTurnStopping(project, thread.id, running);
-  const compacting =
-    compactingLocally || (thread.turns ?? []).some((item: Data) => runningCompaction(item));
+  const compacting = compactingLocally || liveTurns.some((item: Data) => runningCompaction(item));
   useEffect(() => {
     releaseSettledStops(project.id, thread);
   }, [project.id, thread]);

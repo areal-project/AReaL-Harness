@@ -830,12 +830,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         AbortOnDropHandle<Result<(super::conversation_read::ConversationReader, Value)>>,
     );
     let mut pending_open: Option<PendingOpen> = None;
-    type WatchedOpen = (
-        String,
-        String,
-        Result<(super::conversation_read::ConversationReader, Value)>,
-    );
-    let mut pending_watches: JoinSet<WatchedOpen> = JoinSet::new();
+    struct PendingWatch {
+        id: String,
+        project: String,
+        thread: String,
+        handle: AbortOnDropHandle<Result<(super::conversation_read::ConversationReader, Value)>>,
+    }
+    let mut pending_watches: Vec<PendingWatch> = Vec::new();
     loop {
         // 业务请求保留同连接顺序与会话状态；等待后台时仍消费读取、事件和撤销授权。
         if command.is_none()
@@ -874,8 +875,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                 send(&mut socket, &response).await?;
             }
-            Some(completed) = pending_watches.join_next(), if !pending_watches.is_empty() => {
-                let (id, project, result) = completed.context("Host watch task failed")?;
+            (index, completed) = async {
+                let handles = pending_watches.iter_mut().map(|watch| &mut watch.handle);
+                let (completed, index, _) = futures_util::future::select_all(handles).await;
+                (index, completed)
+            }, if !pending_watches.is_empty() => {
+                let PendingWatch { id, project, .. } = pending_watches.swap_remove(index);
+                let result = completed.context("Host watch task failed")?;
                 ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
                 let response = match result {
                     Ok((mut active, value)) if active.current(&host) => {
@@ -1038,7 +1044,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         ensure!(context.service_generation.is_some(), "INVALID_PARAMS");
                                         super::conversation_read::OpenMode::Live
                                     };
-                                    ensure!(watched.len() + pending_watches.len() < MAX_WATCHED, wire::error("LIMIT_EXCEEDED","close another watched conversation first"));
+                                    ensure!(!params.thread_id.is_empty() && params.thread_id.len() <= 256, "INVALID_PARAMS");
                                     return Ok((context, params.thread_id, mode, false));
                                 }
                                 if input.method == "session.openPersisted" {
@@ -1078,8 +1084,21 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             })();
                             match validated {
                                 Ok((context, thread_id, mode, reconnect)) => {
+                                    // 同一目标只保留最后一次在途读取。移出时立即取消旧任务并释放名额。
+                                    if watching {
+                                        if let Some(index) = pending_watches.iter().position(|watch| watch.project == context.project_id && watch.thread == thread_id) {
+                                            let PendingWatch { id, project, .. } = pending_watches.swap_remove(index);
+                                            let cancelled = read_error_for_host(Some(&host), &anyhow::anyhow!("RESYNC_REQUIRED"), "session.watch", Some(&project));
+                                            send(&mut socket, &json!({"version":VERSION,"id":id,"error":cancelled})).await?;
+                                        } else if watched.len() + pending_watches.len() >= MAX_WATCHED {
+                                            let limit = wire::error("LIMIT_EXCEEDED","close another watched conversation first");
+                                            send(&mut socket, &json!({"version":VERSION,"id":input.id,"error":read_error_for_host(Some(&host), &limit, "session.watch", Some(&context.project_id))})).await?;
+                                            continue;
+                                        }
+                                    }
                                     let host_clone = host.clone();
                                     let project_id = context.project_id.clone();
+                                    let watch_thread = watching.then(|| thread_id.clone());
                                     let expected_generation = context.service_generation.clone();
                                     let allow_persisted = persisted_history;
                                     let cloud_auth = match &device_id {
@@ -1102,8 +1121,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         .await
                                     };
                                     // 附加观察独立占用配额，等待项目锁时仍允许主会话切换和设备撤权。
-                                    if watching {
-                                        pending_watches.spawn_local(async move { (input.id, context.project_id, open.await) });
+                                    if let Some(thread) = watch_thread {
+                                        pending_watches.push(PendingWatch {
+                                            id: input.id,
+                                            project: context.project_id,
+                                            thread,
+                                            handle: AbortOnDropHandle::new(tokio::task::spawn_local(open)),
+                                        });
                                         continue;
                                     }
                                     if let Some((old_id, old_method, old_project, old_handle)) = pending_open.take() {

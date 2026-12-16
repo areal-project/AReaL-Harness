@@ -117,15 +117,18 @@ export async function connectWebSocket(
       const id = String(++sequence);
       // 与 Host 端到端预算对齐（Cloud 135s < 150s，本地 25s < 35s），
       // 且单次会话读取超时绝不拆毁整条 Host WebSocket；若迟到回复携带 subscriptionId 则主动关闭释放配额。
-      const isSessionOpen = method === "session.open" || method === "session.openPersisted";
+      const isSessionOpen =
+        method === "session.open" ||
+        method === "session.openPersisted" ||
+        method === "session.watch";
       const isCloudRead =
-        method === "session.open" &&
+        isSessionOpen &&
         typeof context?.projectId === "string" &&
         context.projectId.startsWith("cloud-session:");
       const timeoutMs = isCloudRead ? 150_000 : isSessionOpen ? 35_000 : 15_000;
       const timer = setTimeout(() => {
         pending.delete(id);
-        if (isSessionOpen || method === "session.watch") {
+        if (isSessionOpen) {
           if (timedOutOpens.size >= 32) {
             const oldest = timedOutOpens.keys().next().value;
             if (oldest !== undefined) timedOutOpens.delete(oldest);
