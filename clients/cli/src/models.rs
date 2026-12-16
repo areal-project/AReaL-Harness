@@ -256,10 +256,13 @@ fn read_eligible_vault_credential_references(
     let Some(sole_source) = sole_ready_credential_source(home) else {
         return refs;
     };
-    let has_subscription_owner = home
-        .join("host/subscription-owners")
-        .join(format!("{sole_source}.json"))
-        .is_file();
+    let has_subscription_owner = std::fs::read(
+        home.join("host/subscription-owners")
+            .join(format!("{sole_source}.json")),
+    )
+    .ok()
+    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    .is_some_and(|v| v.is_object());
     let slots_dir = home.join("host/vault-slots");
     let Ok(entries) = std::fs::read_dir(&slots_dir) else {
         return refs;

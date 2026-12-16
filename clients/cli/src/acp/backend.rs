@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsString,
     fs::{File, OpenOptions},
     future::Future,
@@ -31,7 +31,12 @@ pub trait WorkspaceConnector: Send + Sync {
         cwd: &'a Path,
         mcp_servers: &'a [Value],
         explicit_data_dir: Option<PathBuf>,
+        reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>>;
+
+    fn release_workspace_binding<'a>(&'a self, _data_dir: &'a Path) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 
     fn shutdown<'a>(&'a self) -> BoxFuture<'a, Result<()>>;
 }
@@ -69,6 +74,8 @@ pub struct Backend {
 struct HostConnector {
     options: Options,
     isolated_host: Mutex<Option<OwnedIsolatedHost>>,
+    /// 记录各 data_dir 当前活跃会话持有的非可逆 MCP 凭据绑定摘要及引用计数，防止并发会话混用不同 MCP 凭据。
+    active_bindings: Mutex<HashMap<PathBuf, (Option<String>, usize)>>,
 }
 
 pub struct ConnectedCore {
@@ -85,6 +92,7 @@ impl Backend {
         let connector = Arc::new(HostConnector {
             options: options.clone(),
             isolated_host: Mutex::new(None),
+            active_bindings: Mutex::new(HashMap::new()),
         });
         Self::with_connector(options, connector)
     }
@@ -218,8 +226,24 @@ impl Backend {
         explicit_data_dir: Option<PathBuf>,
     ) -> Result<ConnectedCore> {
         self.connector
-            .connect_workspace(cwd, mcp_servers, explicit_data_dir)
+            .connect_workspace(cwd, mcp_servers, explicit_data_dir, false)
             .await
+    }
+
+    /// 供空 `mcpServers` 分叉、索引删除与失联准入对账复用：若该工作区/数据目录已有就绪 Core 服务，
+    /// 直接附着到既有服务身份，避免因缺少扩展参数触发部署冲突。
+    pub async fn reattach_workspace(
+        &self,
+        cwd: &Path,
+        explicit_data_dir: Option<PathBuf>,
+    ) -> Result<ConnectedCore> {
+        self.connector
+            .connect_workspace(cwd, &[], explicit_data_dir, true)
+            .await
+    }
+
+    pub async fn release_workspace_binding(&self, data_dir: &Path) {
+        self.connector.release_workspace_binding(data_dir).await;
     }
 }
 
@@ -330,7 +354,7 @@ fn validate_mcp_env_against_credentials(
     Ok(())
 }
 
-/// 隔离 Host 停止控制器抽象：生产接入 `areal_host::Client`，单测可注入非 completed 回执与失联对账。
+/// 隔离 Host 停止控制器抽象：生产接入 `areal_host::Client` + `areal_host::wait_released`，单测可注入非 completed 回执与失联对账。
 trait HostStopApi: Send + Sync {
     fn stop<'a>(
         &'a self,
@@ -342,7 +366,7 @@ trait HostStopApi: Send + Sync {
 
     fn operation_offline(&self, request_id: &str) -> Result<Option<Value>>;
 
-    fn is_generation_alive<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, bool>;
+    fn wait_released<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, Result<()>>;
 }
 
 struct LiveHostStopApi {
@@ -375,77 +399,113 @@ impl HostStopApi for LiveHostStopApi {
         self.client.operation_offline(request_id)
     }
 
-    fn is_generation_alive<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, bool> {
+    fn wait_released<'a>(&'a self, generation: &'a str) -> BoxFuture<'a, Result<()>> {
+        let host_home = self.host_home.clone();
+        let gen_str = generation.to_owned();
         Box::pin(async move {
-            match areal_host::Client::connect_at(self.host_home.clone()).await {
-                Ok(other) => other.identity().generation == generation,
-                Err(_) => false,
-            }
+            let uuid = uuid::Uuid::parse_str(&gen_str)
+                .with_context(|| format!("invalid Host generation UUID: {gen_str}"))?;
+            areal_host::wait_released(&host_home, uuid).await
         })
     }
 }
 
-/// 在持有独占租约锁期间执行隔离 Host 停止、对账原始 `requestId` 回执，并核实同代 Host 进程已真正退出。
+/// 在持有独占租约锁期间执行隔离 Host 停止、在统一总截止时间内对账原始 `requestId` 回执，
+/// 并通过 `areal_host::wait_released` 核实原代 `host.lock` 已彻底释放后才放锁。
 async fn stop_owned_host_and_verify(
     api: &dyn HostStopApi,
     request_id: &str,
     owned_generation: &str,
     data_dir: &Path,
 ) -> Result<()> {
+    stop_owned_host_and_verify_with_timeout(
+        api,
+        request_id,
+        owned_generation,
+        data_dir,
+        Duration::from_secs(5),
+    )
+    .await
+}
+
+async fn stop_owned_host_and_verify_with_timeout(
+    api: &dyn HostStopApi,
+    request_id: &str,
+    owned_generation: &str,
+    data_dir: &Path,
+    reconcile_timeout: Duration,
+) -> Result<()> {
     let marker_path = data_dir.join("acp-host-unresolved.json");
-    let mut receipt = match api.stop(request_id, owned_generation).await {
-        Ok(value) => Some(value),
-        Err(error) => {
+    let deadline = tokio::time::Instant::now() + reconcile_timeout;
+    let remaining = || deadline.saturating_duration_since(tokio::time::Instant::now());
+
+    let mut receipt = match tokio::time::timeout(
+        remaining().max(Duration::from_millis(1)),
+        api.stop(request_id, owned_generation),
+    )
+    .await
+    {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(error)) => {
             eprintln!(
                 "AReaL ACP: isolated Host stop transport error (requestId={request_id}, generation={owned_generation}): {error:#}"
             );
             None
         }
+        Err(_) => {
+            eprintln!(
+                "AReaL ACP: isolated Host stop call timed out (requestId={request_id}, generation={owned_generation})"
+            );
+            None
+        }
     };
 
-    // 若返回丢失或处于未决状态，按原 requestId 轮询联机/离线回执，绝不盲目放锁。
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    // 若返回丢失或处于未决状态（含持续返回 Some(admissionUnknown)），统一受总 deadline 约束并退避重试，绝不死循环。
     loop {
         let state = receipt
             .as_ref()
             .and_then(|r| r["state"].as_str())
             .unwrap_or("unknown");
-        if state == "completed" {
+        if matches!(
+            state,
+            "completed" | "blocked" | "settlementIncomplete" | "rejected"
+        ) {
             break;
         }
-        if matches!(state, "blocked" | "settlementIncomplete" | "rejected") {
+        let rem = remaining();
+        if rem.is_zero() {
             break;
         }
-        if let Ok(Some(op)) = api.operation(request_id).await {
+        if let Ok(Ok(Some(op))) = tokio::time::timeout(rem, api.operation(request_id)).await {
             receipt = Some(op);
-            continue;
-        }
-        if let Ok(Some(op)) = api.operation_offline(request_id) {
-            receipt = Some(op);
-            if receipt
+            let op_state = receipt
                 .as_ref()
                 .and_then(|r| r["state"].as_str())
-                .is_some_and(|s| {
-                    matches!(
-                        s,
-                        "completed" | "blocked" | "settlementIncomplete" | "rejected"
-                    )
-                })
-            {
+                .unwrap_or("unknown");
+            if matches!(
+                op_state,
+                "completed" | "blocked" | "settlementIncomplete" | "rejected"
+            ) {
+                break;
+            }
+        } else if let Ok(Some(op)) = api.operation_offline(request_id) {
+            receipt = Some(op);
+            let op_state = receipt
+                .as_ref()
+                .and_then(|r| r["state"].as_str())
+                .unwrap_or("unknown");
+            if matches!(
+                op_state,
+                "completed" | "blocked" | "settlementIncomplete" | "rejected"
+            ) {
                 break;
             }
         }
-        if !api.is_generation_alive(owned_generation).await {
-            // Host 进程已在停止调用期间退出：再次读取离线回执核对是否已完成。
-            if let Ok(Some(op)) = api.operation_offline(request_id) {
-                receipt = Some(op);
-            }
+        let rem_after = remaining();
+        if rem_after.is_zero() {
             break;
         }
-        if tokio::time::Instant::now() >= deadline {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50).min(rem_after)).await;
     }
 
     let state = receipt
@@ -460,22 +520,18 @@ async fn stop_owned_host_and_verify(
         .to_owned();
 
     if state == "completed" {
-        // 等待目标代际 Host 套接字退出，确保后续进程立即重取同一 `--data-dir` 不会撞上残留进程。
-        let exit_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while api.is_generation_alive(owned_generation).await {
-            if tokio::time::Instant::now() >= exit_deadline {
-                let marker = UnresolvedShutdownMarker {
-                    request_id: request_id.to_owned(),
-                    generation: owned_generation.to_owned(),
-                    state: "exitPending".into(),
-                    message: "Host stop receipt completed but generation still responded".into(),
-                };
-                let _ = write_json_atomic(&marker_path, &marker);
-                bail!(
-                    "isolated Host shutdown unresolved (requestId={request_id}, generation={owned_generation}, state=exitPending)"
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+        // 使用 Host 官方 `wait_released` 核实原代 `host.lock` 已释放且干净退出代际已落盘，不以套接字失败误判释放。
+        if let Err(error) = api.wait_released(owned_generation).await {
+            let marker = UnresolvedShutdownMarker {
+                request_id: request_id.to_owned(),
+                generation: owned_generation.to_owned(),
+                state: "releaseUnconfirmed".into(),
+                message: format!("{error:#}"),
+            };
+            let _ = write_json_atomic(&marker_path, &marker);
+            bail!(
+                "isolated Host release unconfirmed (requestId={request_id}, generation={owned_generation}, state=releaseUnconfirmed): {error:#}"
+            );
         }
         let _ = std::fs::remove_file(&marker_path);
         return Ok(());
@@ -505,9 +561,34 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
-/// 将合并后的 MCP 扩展配置写入基于内容哈希的稳定私有路径（0600），
-/// 重复打开/恢复相同 MCP 声明时直接复用同一路径与摘要，避免无谓冲突或 `AlreadyExists` 错误。
-fn write_deterministic_mcp_extensions(dir: &Path, extensions: &Value) -> Result<PathBuf> {
+/// 计算 MCP 扩展配置与敏感凭据值的不可逆绑定摘要（绝不向文件、路径或日志写入任何明文凭据），
+/// 确保不同凭据值的同名 MCP 声明产生不同路径指纹，避免后继会话复用前序会话的 Core/MCP 进程凭据。
+fn mcp_binding_digest(extensions: &Value, mcp_env: &BTreeMap<String, String>) -> Result<String> {
+    let ext_bytes = serde_json::to_vec(extensions)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"areal-acp-mcp-binding-v1\0");
+    hasher.update((ext_bytes.len() as u64).to_le_bytes());
+    hasher.update(&ext_bytes);
+    hasher.update(b"\0");
+    for (name, value) in mcp_env {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update(b"=");
+        hasher.update((value.len() as u64).to_le_bytes());
+        hasher.update(value.as_bytes());
+        hasher.update(b"\0");
+    }
+    let digest = format!("{:x}", hasher.finalize());
+    Ok(digest[..32].to_owned())
+}
+
+/// 将合并后的 MCP 扩展配置写入基于不可逆凭据绑定摘要的稳定私有路径（0600），
+/// 相同声明与相同凭据值直接复用同一路径与摘要；凭据轮换时生成新路径，强制 Host 识别配置变更。
+fn write_deterministic_mcp_extensions(
+    dir: &Path,
+    extensions: &Value,
+    binding_digest: &str,
+) -> Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     if !dir.exists() {
         std::fs::DirBuilder::new()
@@ -518,10 +599,7 @@ fn write_deterministic_mcp_extensions(dir: &Path, extensions: &Value) -> Result<
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     let bytes = serde_json::to_vec(extensions)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    let digest = format!("{:x}", hasher.finalize());
-    let target = dir.join(format!("ext-{}.json", &digest[..32]));
+    let target = dir.join(format!("ext-{binding_digest}.json"));
     if target.is_file()
         && let Ok(existing) = std::fs::read(&target)
         && existing == bytes
@@ -633,11 +711,27 @@ impl WorkspaceConnector for HostConnector {
         })
     }
 
+    fn release_workspace_binding<'a>(&'a self, data_dir: &'a Path) -> BoxFuture<'a, ()> {
+        let key = data_dir
+            .canonicalize()
+            .unwrap_or_else(|_| data_dir.to_path_buf());
+        Box::pin(async move {
+            let mut bindings = self.active_bindings.lock().await;
+            if let Some((_, count)) = bindings.get_mut(&key) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    bindings.remove(&key);
+                }
+            }
+        })
+    }
+
     fn connect_workspace<'a>(
         &'a self,
         cwd: &'a Path,
         mcp_servers: &'a [Value],
         explicit_data_dir: Option<PathBuf>,
+        reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>> {
         Box::pin(async move {
             let canonical_cwd = cwd.canonicalize().with_context(|| {
@@ -686,8 +780,8 @@ impl WorkspaceConnector for HostConnector {
             );
             let bounded_retry_enforced = is_isolated && !user_explicit_retry;
 
-            let mut ext_path_once: Option<PathBuf> = None;
-            let build_launch_input = |ext_path_once: &mut Option<PathBuf>,
+            let mut ext_path_once: Option<(PathBuf, String)> = None;
+            let build_launch_input = |ext_path_once: &mut Option<(PathBuf, String)>,
                                       protected_creds: &mut BTreeSet<String>|
              -> Result<areal_host::ResolveProject> {
                 let mut input = areal_host::ResolveProject::from_local_args(&local_args)?;
@@ -716,7 +810,7 @@ impl WorkspaceConnector for HostConnector {
                 validate_mcp_env_against_credentials(&mcp_env, protected_creds)?;
 
                 if !mcp_entries.is_empty() {
-                    let path = if let Some(existing) = ext_path_once.as_ref() {
+                    let path = if let Some((existing, _)) = ext_path_once.as_ref() {
                         existing.clone()
                     } else {
                         let mut extensions = match &input.tool_extensions_file {
@@ -735,13 +829,15 @@ impl WorkspaceConnector for HostConnector {
                         for (id, config) in &mcp_entries {
                             servers.insert(id.clone(), config.clone());
                         }
+                        let binding = mcp_binding_digest(&extensions, &mcp_env)?;
                         let ext_dir = if let Some(dir) = &self.options.data_dir {
                             dir.join("mcp-extensions")
                         } else {
                             areal_local_service::raw_home()?.join("acp/mcp-extensions")
                         };
-                        let written = write_deterministic_mcp_extensions(&ext_dir, &extensions)?;
-                        *ext_path_once = Some(written.clone());
+                        let written =
+                            write_deterministic_mcp_extensions(&ext_dir, &extensions, &binding)?;
+                        *ext_path_once = Some((written.clone(), binding));
                         written
                     };
                     input.launch_inputs.environment.insert(
@@ -760,12 +856,93 @@ impl WorkspaceConnector for HostConnector {
 
             let input = build_launch_input(&mut ext_path_once, &mut protected_creds)?;
             let data_dir = input.registration.data_dir.clone();
+            let binding_key = data_dir.canonicalize().unwrap_or_else(|_| data_dir.clone());
+            let desired_binding = ext_path_once.as_ref().map(|(_, digest)| digest.clone());
+
+            // 1. 若调用方请求附着既有服务（如 Orca 空 mcpServers 分叉、索引删除或失联准入对账），
+            //    优先查询 Host 当前运行中的同工作区/数据目录服务直接连接，避免部署冲突。
+            if reattach_existing
+                && mcp_entries.is_empty()
+                && let Ok(status) = host.status().await
+                && let Some(svc) = status.projects.into_iter().find_map(|p| {
+                    let ws = p
+                        .registration
+                        .workspace
+                        .canonicalize()
+                        .unwrap_or(p.registration.workspace);
+                    let dd = p
+                        .registration
+                        .data_dir
+                        .canonicalize()
+                        .unwrap_or(p.registration.data_dir);
+                    if ws == canonical_cwd
+                        && dd == binding_key
+                        && let Some(svc) = p.service
+                        && svc.state == areal_protocol::service::State::Ready
+                    {
+                        Some(svc)
+                    } else {
+                        None
+                    }
+                })
+            {
+                let token = read_auth_token(&svc.auth_file)?;
+                let rpc = Rpc::connect(&svc.endpoint, &token).await?;
+                rpc.call(
+                    "initialize",
+                    json!({
+                        "clientInfo": {
+                            "name": "areal-acp",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        }
+                    }),
+                )
+                .await?;
+                rpc.send(json!({"method": "initialized", "params": {}}))
+                    .await?;
+                let capabilities = rpc
+                    .call("areal/capabilities", json!({"apiVersion": "areal.core.v1"}))
+                    .await
+                    .unwrap_or_else(|_| json!({}));
+                let perm_caps =
+                    CorePermissionCapabilities::from_capabilities_response(&capabilities);
+                let (client, events) = rpc.split();
+                let mut bindings = self.active_bindings.lock().await;
+                if let Some((_, count)) = bindings.get_mut(&binding_key) {
+                    *count += 1;
+                }
+                return Ok(ConnectedCore {
+                    rpc: client,
+                    events,
+                    cwd: canonical_cwd,
+                    data_dir,
+                    perm_caps,
+                    bounded_retry_enforced,
+                });
+            }
+
+            // 2. 并发会话凭据边界检查：同一工作区/数据目录仍有活跃会话持有不同 MCP 凭据绑定时，
+            //    绝不允许后继会话复用前序会话的 Core/MCP 进程凭据，立即拒绝。
+            if !reattach_existing {
+                let bindings = self.active_bindings.lock().await;
+                if let Some((active_binding, count)) = bindings.get(&binding_key)
+                    && *count > 0
+                    && active_binding != &desired_binding
+                {
+                    bail!(
+                        "MCP credential binding conflict: workspace '{}' already has an active session with incompatible MCP credentials",
+                        canonical_cwd.display()
+                    );
+                }
+            }
+
             let opened = match host.open(input).await {
                 Err(error)
                     if format!("{error:#}")
                         .contains(areal_local_service::CONFIGURATION_CONFLICT) =>
                 {
                     if is_isolated && !mcp_entries.is_empty() {
+                        // 仅在无活跃冲突会话且处于隔离模式时，按新凭据绑定平滑重启空闲 Core 服务。
                         let restart_input =
                             build_launch_input(&mut ext_path_once, &mut protected_creds)?;
                         host.restart(restart_input, areal_host::StopStrategy::IfIdle)
@@ -799,6 +976,16 @@ impl WorkspaceConnector for HostConnector {
                 .unwrap_or_else(|_| json!({}));
             let perm_caps = CorePermissionCapabilities::from_capabilities_response(&capabilities);
             let (client, events) = rpc.split();
+            {
+                let mut bindings = self.active_bindings.lock().await;
+                let entry = bindings
+                    .entry(binding_key)
+                    .or_insert_with(|| (desired_binding.clone(), 0));
+                if entry.1 == 0 {
+                    entry.0 = desired_binding;
+                }
+                entry.1 += 1;
+            }
             Ok(ConnectedCore {
                 rpc: client,
                 events,
@@ -1273,15 +1460,42 @@ models = [{ id = "beta" }]
     }
 
     #[test]
-    fn blocker10_deterministic_mcp_extensions_reuse_same_path_without_already_exists() {
+    fn blocker10_deterministic_mcp_extensions_bind_secret_values_without_leaking_raw_secrets() {
         let dir = tempfile::tempdir().unwrap();
         let ext_dir = dir.path().join("mcp-extensions");
-        let payload =
-            json!({"mcpServers": {"srv": {"transport": {"type": "stdio", "command": "echo"}}}});
-        let first = write_deterministic_mcp_extensions(&ext_dir, &payload).unwrap();
-        let second = write_deterministic_mcp_extensions(&ext_dir, &payload).unwrap();
+        let payload = json!({"mcpServers": {"srv": {"transport": {"type": "stdio", "command": "echo", "envVars": ["MCP_CUSTOM_TOKEN"]}}}});
+        let env_a =
+            BTreeMap::from([("MCP_CUSTOM_TOKEN".to_owned(), "secret-token-AAA".to_owned())]);
+        let env_b =
+            BTreeMap::from([("MCP_CUSTOM_TOKEN".to_owned(), "secret-token-BBB".to_owned())]);
+        let digest_a1 = mcp_binding_digest(&payload, &env_a).unwrap();
+        let digest_a2 = mcp_binding_digest(&payload, &env_a).unwrap();
+        let digest_b = mcp_binding_digest(&payload, &env_b).unwrap();
+        assert_eq!(digest_a1, digest_a2);
+        assert_ne!(
+            digest_a1, digest_b,
+            "rotated MCP token must produce a distinct credential binding"
+        );
+        let first = write_deterministic_mcp_extensions(&ext_dir, &payload, &digest_a1).unwrap();
+        let second = write_deterministic_mcp_extensions(&ext_dir, &payload, &digest_a2).unwrap();
+        let rotated = write_deterministic_mcp_extensions(&ext_dir, &payload, &digest_b).unwrap();
         assert_eq!(first, second);
-        assert!(first.is_file());
+        assert_ne!(first, rotated);
+        // 路径和文件内容中绝不出现明文凭据。
+        assert!(!first.to_string_lossy().contains("secret-token-AAA"));
+        assert!(
+            !std::fs::read_to_string(&first)
+                .unwrap()
+                .contains("secret-token-AAA")
+        );
+
+        // HTTP bearer 轮换同样产生不同绑定。
+        let bearer_a = BTreeMap::from([("AREAL_ACP_MCP_0".to_owned(), "bearer-1".to_owned())]);
+        let bearer_b = BTreeMap::from([("AREAL_ACP_MCP_0".to_owned(), "bearer-2".to_owned())]);
+        assert_ne!(
+            mcp_binding_digest(&payload, &bearer_a).unwrap(),
+            mcp_binding_digest(&payload, &bearer_b).unwrap()
+        );
     }
 
     #[test]
@@ -1348,7 +1562,7 @@ models = [{ id = "beta" }]
         stop_result: Mutex<Option<Result<Value>>>,
         op_result: Mutex<Option<Value>>,
         offline_result: Mutex<Option<Value>>,
-        alive: std::sync::atomic::AtomicBool,
+        release_ok: std::sync::atomic::AtomicBool,
         reconciled_ids: Mutex<Vec<String>>,
     }
 
@@ -1379,13 +1593,20 @@ models = [{ id = "beta" }]
             Ok(self.offline_result.try_lock().ok().and_then(|g| g.clone()))
         }
 
-        fn is_generation_alive<'a>(&'a self, _generation: &'a str) -> BoxFuture<'a, bool> {
-            Box::pin(async move { self.alive.load(std::sync::atomic::Ordering::SeqCst) })
+        fn wait_released<'a>(&'a self, _generation: &'a str) -> BoxFuture<'a, Result<()>> {
+            let ok = self.release_ok.load(std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                if ok {
+                    Ok(())
+                } else {
+                    bail!("original Host lease is still held")
+                }
+            })
         }
     }
 
     #[tokio::test]
-    async fn blocker6_stop_verifier_reports_noncompleted_receipt_and_reconciles_lost_reply() {
+    async fn blocker6_stop_verifier_bounds_admission_unknown_and_waits_for_host_lock_release() {
         let dir = tempfile::tempdir().unwrap();
         // Case 1: noncompleted receipt (`settlementIncomplete`) must surface error & write marker!
         let incomplete_api = MockStopApi {
@@ -1395,7 +1616,7 @@ models = [{ id = "beta" }]
             })))),
             op_result: Mutex::new(None),
             offline_result: Mutex::new(None),
-            alive: std::sync::atomic::AtomicBool::new(true),
+            release_ok: std::sync::atomic::AtomicBool::new(false),
             reconciled_ids: Mutex::new(Vec::new()),
         };
         let err = stop_owned_host_and_verify(&incomplete_api, "req-stop-1", "gen-1", dir.path())
@@ -1409,12 +1630,44 @@ models = [{ id = "beta" }]
         );
         assert!(dir.path().join("acp-host-unresolved.json").is_file());
 
-        // Case 2: lost transport reply reconciled by original requestId -> completed + dead clears marker!
+        // Case 2: persistent Ok(Some(admissionUnknown)) MUST terminate promptly at deadline (no infinite loop)!
+        let stuck_unknown_api = MockStopApi {
+            stop_result: Mutex::new(Some(Ok(json!({
+                "state": "admissionUnknown",
+                "message": "pending control receipt"
+            })))),
+            op_result: Mutex::new(Some(json!({
+                "state": "admissionUnknown",
+                "message": "still unknown"
+            }))),
+            offline_result: Mutex::new(None),
+            release_ok: std::sync::atomic::AtomicBool::new(false),
+            reconciled_ids: Mutex::new(Vec::new()),
+        };
+        let t0 = std::time::Instant::now();
+        let err2 = stop_owned_host_and_verify_with_timeout(
+            &stuck_unknown_api,
+            "req-stop-loop",
+            "gen-loop",
+            dir.path(),
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "persistent admissionUnknown must terminate at deadline, took {:?}",
+            t0.elapsed()
+        );
+        assert!(format!("{err2:#}").contains("admissionUnknown"));
+        assert!(dir.path().join("acp-host-unresolved.json").is_file());
+
+        // Case 3: lost transport reply reconciled by original requestId -> completed + wait_released clears marker!
         let reconciled_api = MockStopApi {
             stop_result: Mutex::new(Some(Err(anyhow::anyhow!("host socket closed")))),
             op_result: Mutex::new(Some(json!({"state": "completed"}))),
             offline_result: Mutex::new(None),
-            alive: std::sync::atomic::AtomicBool::new(false),
+            release_ok: std::sync::atomic::AtomicBool::new(true),
             reconciled_ids: Mutex::new(Vec::new()),
         };
         stop_owned_host_and_verify(&reconciled_api, "req-stop-2", "gen-2", dir.path())
@@ -1425,5 +1678,58 @@ models = [{ id = "beta" }]
             vec!["req-stop-2"]
         );
         assert!(!dir.path().join("acp-host-unresolved.json").exists());
+
+        // Case 4: Real `areal_host::wait_released` with NO socket while `host.lock` is still held waits for lock release!
+        #[cfg(unix)]
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let lock_dir = dir.path().join("host-home");
+        std::fs::create_dir_all(lock_dir.join("host")).unwrap();
+        let gen_uuid = uuid::Uuid::new_v4();
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(lock_dir.join("host.lock"))
+            .unwrap();
+        lock_file.lock_exclusive().unwrap();
+        let wait_home = lock_dir.clone();
+        let waiter =
+            tokio::spawn(async move { areal_host::wait_released(&wait_home, gen_uuid).await });
+        // 即使没有 socket 文件，只要 host.lock 仍被持有，wait_released 绝不提前返回成功！
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(
+            !waiter.is_finished(),
+            "wait_released must not declare release while host.lock is still held"
+        );
+        {
+            use std::io::Write as _;
+            let mut run_file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(lock_dir.join("host/service-run.json"))
+                .unwrap();
+            run_file
+                .write_all(
+                    &serde_json::to_vec(&json!({
+                        "active": false,
+                        "managed": false,
+                        "pid": 0,
+                        "acknowledgedStopRequestId": null,
+                        "crashes": [],
+                        "crashLoopStopped": false,
+                        "lastCleanExitGeneration": gen_uuid.to_string()
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        drop(lock_file);
+        waiter.await.unwrap().expect(
+            "wait_released should succeed once host.lock is released and clean exit recorded",
+        );
     }
 }

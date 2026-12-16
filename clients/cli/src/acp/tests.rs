@@ -36,6 +36,8 @@ enum TurnBehavior {
     DelayedStartWithForeignEvents,
     DelayedConflictWithForeignTurn,
     PersistThenDropSocketBeforeReply,
+    StallBeforeCommitForEmptyRead,
+    DisconnectMidTurn,
     WatchdogRetryLoop,
     RateLimited429 {
         retry_after_ms: u64,
@@ -63,17 +65,23 @@ struct FakeCoreState {
     reject_close_resources: Arc<AtomicBool>,
     reject_interrupt: Arc<AtomicBool>,
     reject_interaction_respond: Arc<AtomicBool>,
+    reject_compact: Arc<AtomicBool>,
+    compact_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
+    compact_entered: Arc<tokio::sync::Notify>,
+    interrupt_replied: Arc<tokio::sync::Notify>,
     emit_compacted_event: Arc<AtomicBool>,
     compact_reply_first: Arc<AtomicBool>,
     context_read_disconnect_once: Arc<AtomicBool>,
     close_resources_gate: Arc<Mutex<Option<Arc<tokio::sync::Notify>>>>,
     close_resources_entered: Arc<tokio::sync::Notify>,
     delay_start_ms: Arc<AtomicU64>,
+    last_admitted_turn_id: Arc<Mutex<Option<String>>>,
     broadcast_tx: tokio::sync::broadcast::Sender<Value>,
     recorded_configures: Arc<Mutex<Vec<Value>>>,
     recorded_interactions: Arc<Mutex<Vec<Value>>>,
     recorded_interrupts: Arc<Mutex<Vec<Value>>>,
     recorded_request_reads: Arc<Mutex<Vec<Value>>>,
+    recorded_reattaches: Arc<Mutex<Vec<bool>>>,
     recorded_forks: Arc<Mutex<Vec<Value>>>,
     recorded_compacts: Arc<Mutex<Vec<Value>>>,
     recorded_closes: Arc<Mutex<Vec<Value>>>,
@@ -104,17 +112,23 @@ impl FakeCoreState {
             reject_close_resources: Arc::new(AtomicBool::new(false)),
             reject_interrupt: Arc::new(AtomicBool::new(false)),
             reject_interaction_respond: Arc::new(AtomicBool::new(false)),
+            reject_compact: Arc::new(AtomicBool::new(false)),
+            compact_gate: Arc::new(Mutex::new(None)),
+            compact_entered: Arc::new(tokio::sync::Notify::new()),
+            interrupt_replied: Arc::new(tokio::sync::Notify::new()),
             emit_compacted_event: Arc::new(AtomicBool::new(true)),
             compact_reply_first: Arc::new(AtomicBool::new(false)),
             context_read_disconnect_once: Arc::new(AtomicBool::new(false)),
             close_resources_gate: Arc::new(Mutex::new(None)),
             close_resources_entered: Arc::new(tokio::sync::Notify::new()),
             delay_start_ms: Arc::new(AtomicU64::new(0)),
+            last_admitted_turn_id: Arc::new(Mutex::new(None)),
             broadcast_tx,
             recorded_configures: Arc::new(Mutex::new(Vec::new())),
             recorded_interactions: Arc::new(Mutex::new(Vec::new())),
             recorded_interrupts: Arc::new(Mutex::new(Vec::new())),
             recorded_request_reads: Arc::new(Mutex::new(Vec::new())),
+            recorded_reattaches: Arc::new(Mutex::new(Vec::new())),
             recorded_forks: Arc::new(Mutex::new(Vec::new())),
             recorded_compacts: Arc::new(Mutex::new(Vec::new())),
             recorded_closes: Arc::new(Mutex::new(Vec::new())),
@@ -187,11 +201,17 @@ impl WorkspaceConnector for LoopbackCoreConnector {
         cwd: &'a Path,
         _mcp_servers: &'a [Value],
         explicit_data_dir: Option<PathBuf>,
+        reattach_existing: bool,
     ) -> BoxFuture<'a, Result<ConnectedCore>> {
         let state = self.state.clone();
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
         let data_dir = explicit_data_dir.unwrap_or_else(|| cwd.join(".state"));
         Box::pin(async move {
+            state
+                .recorded_reattaches
+                .lock()
+                .await
+                .push(reattach_existing);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let endpoint = format!("ws://{}", listener.local_addr()?);
             let cwd_str = cwd.to_string_lossy().into_owned();
@@ -206,9 +226,14 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                 };
                 let mut pending_turn_after_interaction: Option<(String, String)> = None;
                 let mut waiting_cancel_turn: Option<(String, String)> = None;
+                let (async_reply_tx, mut async_reply_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<Value>();
                 loop {
                     tokio::select! {
                         biased;
+                        Some(frame) = async_reply_rx.recv() => {
+                            let _ = ws.send(Wire::Text(frame.to_string().into())).await;
+                        }
                         bcast = broadcast_rx.recv() => {
                             if let Ok(ev) = bcast {
                                 let _ = ws.send(Wire::Text(ev.to_string().into())).await;
@@ -577,6 +602,71 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                 }
                                 "areal/context/compact" => {
                                     server_state.recorded_compacts.lock().await.push(params.clone());
+                                    if let Some(gate) = server_state.compact_gate.lock().await.clone() {
+                                        // 后台等待门闩，保持 WebSocket 循环继续转发并行广播与心跳事件（对齐真实 Core）！
+                                        let tx = async_reply_tx.clone();
+                                        let st = server_state.clone();
+                                        let tid = params["threadId"].as_str().unwrap_or("").to_owned();
+                                        let req_id = id.clone();
+                                        tokio::spawn(async move {
+                                            st.compact_entered.notify_waiters();
+                                            gate.notified().await;
+                                            if st.reject_compact.load(Ordering::SeqCst) {
+                                                if let Some(id) = req_id {
+                                                    let _ = tx.send(json!({
+                                                        "id": id,
+                                                        "error": {"code": -32009, "message": "CONFLICT: thread is busy"}
+                                                    }));
+                                                }
+                                                return;
+                                            }
+                                            let ev = json!({
+                                                "method": "areal/context/compacted",
+                                                "params": {
+                                                    "threadId": tid,
+                                                    "beforeBytes": 4096,
+                                                    "afterBytes": 1024,
+                                                    "durationMs": 12
+                                                }
+                                            });
+                                            let reply_frame = req_id.map(|id| {
+                                                json!({
+                                                    "id": id,
+                                                    "result": {
+                                                        "budget": {"estimatedInputTokens": 120, "windowTokens": 128000},
+                                                        "view": []
+                                                    }
+                                                })
+                                            });
+                                            if st.compact_reply_first.load(Ordering::SeqCst) {
+                                                if let Some(frame) = reply_frame {
+                                                    let _ = tx.send(frame);
+                                                }
+                                                if st.emit_compacted_event.load(Ordering::SeqCst) {
+                                                    let _ = tx.send(ev);
+                                                }
+                                            } else {
+                                                if st.emit_compacted_event.load(Ordering::SeqCst) {
+                                                    let _ = tx.send(ev);
+                                                }
+                                                if let Some(frame) = reply_frame {
+                                                    let _ = tx.send(frame);
+                                                }
+                                            }
+                                        });
+                                        continue;
+                                    }
+                                    if server_state.reject_compact.load(Ordering::SeqCst) {
+                                        // 模拟另一客户端占用线程时 Core 在发射压缩事件之前即返回冲突拒绝。
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32009, "message": "CONFLICT: thread is busy"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        continue;
+                                    }
                                     let tid = params["threadId"].as_str().unwrap_or("").to_owned();
                                     let ev = json!({
                                         "method": "areal/context/compacted",
@@ -697,9 +787,16 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                         continue;
                                     }
 
+                                    if matches!(behavior, TurnBehavior::StallBeforeCommitForEmptyRead) {
+                                        // 模拟 Core 插件刷新阻塞超过 2 秒且回执尚未落盘，令第二连接读到空 request/read（未确认）！
+                                        let _ = ws.close(None).await;
+                                        break;
+                                    }
+
                                     if delay > 0 {
                                         tokio::time::sleep(Duration::from_millis(delay)).await;
                                     }
+                                    *server_state.last_admitted_turn_id.lock().await = Some(turn_id.clone());
                                     if !req_id.is_empty() {
                                         server_state.request_receipts.lock().await.insert(
                                             req_id.clone(),
@@ -903,9 +1000,16 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                             });
                                             let _ = ws.send(Wire::Text(ev.to_string().into())).await;
                                         }
+                                        TurnBehavior::DisconnectMidTurn => {
+                                            let delta = json!({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "itemId": "m1", "delta": "Mid-turn..."}});
+                                            let _ = ws.send(Wire::Text(delta.to_string().into())).await;
+                                            let _ = ws.close(None).await;
+                                            break;
+                                        }
                                         TurnBehavior::DelayedStartWithForeignEvents
                                         | TurnBehavior::DelayedConflictWithForeignTurn
-                                        | TurnBehavior::PersistThenDropSocketBeforeReply => {
+                                        | TurnBehavior::PersistThenDropSocketBeforeReply
+                                        | TurnBehavior::StallBeforeCommitForEmptyRead => {
                                             unreachable!()
                                         }
                                     }
@@ -944,6 +1048,25 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                             let err = json!({
                                                 "id": id,
                                                 "error": {"code": -32004, "message": "control permits exhausted"}
+                                            });
+                                            let _ = ws.send(Wire::Text(err.to_string().into())).await;
+                                        }
+                                        server_state.interrupt_replied.notify_waiters();
+                                        continue;
+                                    }
+                                    let req_tid = params["threadId"].as_str().unwrap_or("");
+                                    let req_turn_id = params["turnId"].as_str().unwrap_or("");
+                                    // 严格对齐真实 Core (core/engine/src/turns.rs:613-620)：校验 turnId 精确匹配当前活跃 Turn。
+                                    let active_pair = waiting_cancel_turn
+                                        .as_ref()
+                                        .or(pending_turn_after_interaction.as_ref());
+                                    if let Some((exp_tid, exp_turn)) = active_pair
+                                        && (exp_tid != req_tid || exp_turn != req_turn_id)
+                                    {
+                                        if let Some(id) = id {
+                                            let err = json!({
+                                                "id": id,
+                                                "error": {"code": -32009, "message": "TURN_MISMATCH: turnId does not match active turn"}
                                             });
                                             let _ = ws.send(Wire::Text(err.to_string().into())).await;
                                         }
@@ -1059,6 +1182,38 @@ impl AcpTestHarness {
         }
     }
 
+    /// 确定性事件流屏障：通过同一 Core WebSocket 广播带唯一标记的 `areal/plan/updated`，
+    /// 读取并收集到达屏障前的所有 ACP 帧，数学上保证事件泵已完整冲刷。
+    async fn flush_event_stream_barrier(
+        &mut self,
+        state: &FakeCoreState,
+        session_id: &str,
+        marker: &str,
+    ) -> Vec<Value> {
+        let _ = state.broadcast_tx.send(json!({
+            "method": "areal/plan/updated",
+            "params": {
+                "threadId": session_id,
+                "plan": {
+                    "revision": 999,
+                    "steps": [{"id": marker, "text": marker, "status": "completed"}]
+                }
+            }
+        }));
+        let mut collected = Vec::new();
+        loop {
+            let frame = self.recv().await;
+            let is_sentinel = frame.get("method").and_then(Value::as_str) == Some("session/update")
+                && frame["params"]["sessionId"].as_str() == Some(session_id)
+                && frame["params"]["update"]["sessionUpdate"].as_str() == Some("plan")
+                && frame["params"]["update"]["entries"][0]["content"].as_str() == Some(marker);
+            if is_sentinel {
+                return collected;
+            }
+            collected.push(frame);
+        }
+    }
+
     async fn close(self) {
         drop(self.writer);
         let res = tokio::time::timeout(Duration::from_secs(5), self.server)
@@ -1066,6 +1221,15 @@ impl AcpTestHarness {
             .expect("server did not shut down cleanly")
             .unwrap();
         res.unwrap();
+    }
+
+    async fn close_expect_err(self) -> anyhow::Error {
+        drop(self.writer);
+        let res = tokio::time::timeout(Duration::from_secs(10), self.server)
+            .await
+            .expect("server did not shut down cleanly")
+            .unwrap();
+        res.expect_err("expected shutdown to report unresolved cleanup error")
     }
 }
 
@@ -1104,9 +1268,53 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         .call_collecting(2, "session/new", json!({"cwd": workspace}))
         .await;
     let session_id = created["result"]["sessionId"].as_str().unwrap().to_owned();
-    let _ = client.recv().await; // available_commands_update
+    let avail_cmds = client.recv().await;
+    assert_eq!(
+        avail_cmds["params"]["update"]["sessionUpdate"],
+        "available_commands_update"
+    );
+    assert!(
+        avail_cmds["params"]["update"]["availableCommands"]
+            .as_array()
+            .is_some_and(|cmds| cmds.iter().any(|c| c["name"] == "compact")),
+        "session/new must advertise /compact command: {avail_cmds}"
+    );
+    let init_opts = created["result"]["configOptions"].as_array().unwrap();
+    let init_opt_pairs: Vec<(&str, &str)> = init_opts
+        .iter()
+        .map(|o| {
+            (
+                o["id"].as_str().unwrap_or(""),
+                o["category"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        init_opt_pairs,
+        vec![
+            ("model", "model"),
+            ("reasoning_effort", "thought_level"),
+            ("mode", "mode"),
+        ],
+        "initial configOptions must expose model, thought_level, and mode selectors"
+    );
+    {
+        let cfgs = state.recorded_configures.lock().await;
+        assert!(
+            cfgs.iter().any(|c| {
+                c["options"]["appendInstructions"] == "Always be concise."
+                    && c["options"]["automaticSessionName"] == false
+            }),
+            "creation-time configure must apply appendInstructions and automaticSessionName=false: {cfgs:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_dir(&workspace).unwrap().count(),
+        0,
+        "workspace directory must remain empty (no stray artifacts)"
+    );
 
-    // 1. Full turn with tools, diffs, thought, message, exit code, and usage values (Blocker 11 restored!)
+    // 1. Full turn with tools, diffs, thought, message, exit code, call-ID correlation, and usage values
     let (prompt_res, updates) = client
         .call_collecting(
             3,
@@ -1129,18 +1337,27 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     }));
     assert!(updates.iter().any(|u| {
         u["params"]["update"]["sessionUpdate"] == "tool_call"
+            && u["params"]["update"]["toolCallId"] == "call-exec"
             && u["params"]["update"]["kind"] == "execute"
             && u["params"]["update"]["status"] == "in_progress"
     }));
     assert!(updates.iter().any(|u| {
         u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["toolCallId"] == "call-exec"
             && u["params"]["update"]["kind"] == "execute"
             && u["params"]["update"]["status"] == "completed"
             && u["params"]["update"]["rawOutput"]["exitCode"] == 0
             && u["params"]["update"]["rawOutput"]["stdout"] == "hello\n"
     }));
     assert!(updates.iter().any(|u| {
+        u["params"]["update"]["sessionUpdate"] == "tool_call"
+            && u["params"]["update"]["toolCallId"] == "call-create"
+            && u["params"]["update"]["kind"] == "edit"
+            && u["params"]["update"]["status"] == "in_progress"
+    }));
+    assert!(updates.iter().any(|u| {
         u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["toolCallId"] == "call-create"
             && u["params"]["update"]["kind"] == "edit"
             && u["params"]["update"]["content"][0]["type"] == "diff"
             && u["params"]["update"]["content"][0]["path"] == "note.txt"
@@ -1149,6 +1366,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     }));
     assert!(updates.iter().any(|u| {
         u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["toolCallId"] == "call-patch"
             && u["params"]["update"]["kind"] == "edit"
             && u["params"]["update"]["content"][0]["type"] == "diff"
             && u["params"]["update"]["content"][0]["oldText"] == "v1"
@@ -1160,8 +1378,8 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
             && u["params"]["update"]["size"] == 128000
     }));
 
-    // 2. Blocker 9: /compact emits EXACTLY ONE compaction_update in BOTH event-first AND reply-first orderings,
-    // verified including trailing frames via a barrier RPC!
+    // 2. Blocker 9 + Finding 8: /compact emits EXACTLY ONE compaction_update in BOTH event-first AND reply-first orderings,
+    // verified with a true WebSocket event-stream barrier inspecting EVERY trailing frame!
     let (compact_res, mut compact_updates) = client
         .call_collecting(
             4,
@@ -1170,8 +1388,8 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         )
         .await;
     assert_eq!(compact_res["result"]["stopReason"], "end_turn");
-    let (_, after_event_first) = client
-        .call_collecting(40, "initialize", json!({"protocolVersion": 1}))
+    let after_event_first = client
+        .flush_event_stream_barrier(&state, &session_id, "barrier-compact-event-first")
         .await;
     compact_updates.extend(after_event_first);
     let compactions: Vec<&Value> = compact_updates
@@ -1200,15 +1418,9 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         )
         .await;
     assert_eq!(compact_res2["result"]["stopReason"], "end_turn");
-    // Flush the Core event pump by issuing a real Core RPC barrier (set_config_option) so any late notification would surface!
-    let (_, after_reply_first) = client
-        .call_collecting(
-            42,
-            "session/set_config_option",
-            json!({"sessionId": session_id, "configId": "mode", "value": "full-access"}),
-        )
+    let after_reply_first = client
+        .flush_event_stream_barrier(&state, &session_id, "barrier-compact-reply-first")
         .await;
-    let _ = client.recv().await; // config_option_update
     compact_updates2.extend(after_reply_first);
     let compactions2: Vec<&Value> = compact_updates2
         .iter()
@@ -1221,7 +1433,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     );
     state.compact_reply_first.store(false, Ordering::SeqCst);
 
-    // 2b. Blocker 11: Real session/cancel test holding stream until Core receives turn/interrupt for admitted turn!
+    // 2b. Blocker 11 + Finding 8: Real session/cancel test holding stream until Core receives turn/interrupt for exact admitted turnId!
     *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
     let interrupts_before = state.recorded_interrupts.lock().await.len();
     client
@@ -1236,6 +1448,12 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
         first_chunk["params"]["update"]["content"]["text"],
         "Starting..."
     );
+    let admitted_turn_id = state
+        .last_admitted_turn_id
+        .lock()
+        .await
+        .clone()
+        .expect("admitted turnId must be recorded");
     assert_eq!(
         state.recorded_interrupts.lock().await.len(),
         interrupts_before,
@@ -1254,13 +1472,13 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     let interrupts_after = state.recorded_interrupts.lock().await.clone();
     assert_eq!(interrupts_after.len(), interrupts_before + 1);
     assert_eq!(interrupts_after.last().unwrap()["threadId"], session_id);
-    assert!(
-        interrupts_after.last().unwrap()["turnId"]
-            .as_str()
-            .is_some_and(|t| t.starts_with("turn-"))
+    assert_eq!(
+        interrupts_after.last().unwrap()["turnId"],
+        admitted_turn_id,
+        "turn/interrupt must target exact admitted turnId"
     );
 
-    // 2c. Blocker 11: Restored wrong-cwd and unknown session/resume assertions!
+    // 2c. Blocker 11 + Finding 8: Restored wrong-cwd and unknown session/resume assertions (including numeric error code)!
     let other_workspace = dir.path().join("other-workspace");
     std::fs::create_dir_all(&other_workspace).unwrap();
     let (unknown_res, _) = client
@@ -1270,6 +1488,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
             json!({"sessionId": "nonexistent-session", "cwd": workspace}),
         )
         .await;
+    assert_eq!(unknown_res["error"]["code"], protocol::ERR_SESSION_ERROR);
     assert_eq!(unknown_res["error"]["data"]["code"], "session_not_found");
     let (wrong_cwd_res, _) = client
         .call_collecting(
@@ -1278,6 +1497,7 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
             json!({"sessionId": session_id, "cwd": other_workspace}),
         )
         .await;
+    assert_eq!(wrong_cwd_res["error"]["code"], protocol::ERR_SESSION_ERROR);
     assert_eq!(
         wrong_cwd_res["error"]["data"]["code"],
         "session_in_other_folder"
@@ -1334,6 +1554,10 @@ async fn handshake_streaming_tools_diff_single_compact_and_effort_model_switches
     let _ = client.recv().await;
 
     client.close().await;
+    assert!(
+        state.shutdown_called.load(Ordering::SeqCst),
+        "backend shutdown hook must run on EOF"
+    );
 }
 
 #[tokio::test]
@@ -1481,6 +1705,12 @@ async fn finding1_mandatory_one_time_approval_never_becomes_blanket_grant_and_re
         .await;
     let q_ok = client.recv().await;
     assert_eq!(q_ok["method"], "elicitation/create");
+    assert_eq!(q_ok["params"]["mode"], "form");
+    assert_eq!(
+        q_ok["params"]["requestedSchema"]["properties"]["env"]["enum"],
+        json!(["staging", "prod"]),
+        "elicitation form schema must expose enum options: {q_ok}"
+    );
     client
         .send(json!({"jsonrpc": "2.0", "id": q_ok["id"], "result": {"action": "accept", "content": {"env": "staging"}}}))
         .await;
@@ -1570,16 +1800,17 @@ async fn finding3_idle_observer_ignores_foreign_interaction_and_buffers_until_st
             }
         }
     }));
-    // Deterministic barrier (no sleep): issue a real Core RPC on the same WebSocket so the event pump flushes!
-    let (barrier_res, _) = client
-        .call_collecting(
-            20,
-            "session/set_config_option",
-            json!({"sessionId": session_id, "configId": "mode", "value": "full-access"}),
-        )
+    // Deterministic event-stream barrier on the exact WebSocket so the event pump flushes!
+    let idle_frames = client
+        .flush_event_stream_barrier(&state, &session_id, "barrier-idle-observer")
         .await;
-    assert!(barrier_res["result"].is_object());
-    let _ = client.recv().await;
+    assert!(
+        !idle_frames
+            .iter()
+            .any(|f| f["method"] == "elicitation/create"
+                || f["method"] == "session/request_permission"),
+        "idle ACP observer must not emit reverse requests for foreign interaction: {idle_frames:?}"
+    );
     assert!(
         state.recorded_interrupts.lock().await.is_empty(),
         "idle ACP observer must NEVER interrupt another client's turn"
@@ -1703,6 +1934,7 @@ async fn finding4_and_5_close_settles_prompt_once_rejects_busy_resume_and_delete
 
     // 3. Finding 5: close -> delete resolves indexed session; archive refusal returns error & keeps index!
     state.reject_archive.store(true, Ordering::SeqCst);
+    let archives_before = state.recorded_archives.lock().await.len();
     let (del_err, _) = client
         .call_collecting(13, "session/delete", json!({"sessionId": session_id}))
         .await;
@@ -1711,6 +1943,10 @@ async fn finding4_and_5_close_settles_prompt_once_rejects_busy_resume_and_delete
         "failed archive must return error"
     );
     assert!(del_err["error"]["data"]["requestId"].is_string());
+    assert_eq!(
+        state.recorded_archives.lock().await.len(),
+        archives_before + 1
+    );
     assert!(state.threads.lock().await.contains_key(&session_id));
 
     // Allow archive -> retry delete succeeds and removes thread + index
@@ -1719,6 +1955,10 @@ async fn finding4_and_5_close_settles_prompt_once_rejects_busy_resume_and_delete
         .call_collecting(14, "session/delete", json!({"sessionId": session_id}))
         .await;
     assert!(del_ok["result"].is_object());
+    assert_eq!(
+        state.recorded_archives.lock().await.len(),
+        archives_before + 2
+    );
     assert!(!state.threads.lock().await.contains_key(&session_id));
 
     // Deleting again now returns session_not_found
@@ -1823,10 +2063,16 @@ async fn finding7_and_11_cold_fork_preserves_plan_mode_double_fork_resolves_inhe
     let id_c = fork_c["result"]["sessionId"].as_str().unwrap().to_owned();
     let _ = c2.recv().await;
     assert_ne!(id_c, id_b);
+    let recorded_forks = state.recorded_forks.lock().await.clone();
     assert_eq!(
-        state.recorded_forks.lock().await.len(),
+        recorded_forks.len(),
         forks_before + 1,
         "double-fork must use Core areal/thread/fork with inherited anchor"
+    );
+    assert_eq!(
+        recorded_forks.last().unwrap()["sourceThreadId"],
+        id_b,
+        "double-fork must pass sourceThreadId == id_b"
     );
     c2.close().await;
 
@@ -2590,6 +2836,629 @@ async fn blocker5_failed_interrupt_preserves_ownership_cancel_beats_rejected_res
         .call_collecting(14, "session/close", json!({"sessionId": sid}))
         .await;
     assert!(close_ok["result"].is_object());
+
+    client.close().await;
+}
+
+#[tokio::test]
+async fn r3_finding2_stale_warm_client_does_not_overwrite_newer_plan_effort_or_instructions_on_fork()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    let data_dir = dir.path().join("data");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    state
+        .fork_freezes_anchor_config
+        .store(true, Ordering::SeqCst);
+
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(data_dir.clone()),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+    // Complete turn 1 in Full Access (frozen anchor has Full Access)
+    let (t1, _) = client
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "turn1"}]}),
+        )
+        .await;
+    assert_eq!(t1["result"]["stopReason"], "end_turn");
+
+    // 1. Simulate Client B mutating thread in Core WITHOUT delivering areal/thread/configured to Client A (stale cache!)
+    {
+        let mut threads = state.threads.lock().await;
+        let t = threads.get_mut(&sid).unwrap();
+        t["desktop"]["configuration"] = json!({
+            "revision": 9,
+            "model": {"providerId": "local", "providerRevision": 1, "modelId": "model-b"},
+            "parameters": {"reasoningEffort": "high"},
+            "options": {"readOnly": true, "appendInstructions": "INSTR_FROM_CLIENT_B"}
+        });
+    }
+    let reattaches_before = state.recorded_reattaches.lock().await.len();
+    let (fork_res, _) = client
+        .call_collecting(
+            4,
+            "session/fork",
+            json!({"sessionId": sid, "cwd": workspace}),
+        )
+        .await;
+    let child_id = fork_res["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+    // Finding 1 check: empty-mcpServers fork uses reattach_existing=true!
+    let reattaches = state.recorded_reattaches.lock().await.clone();
+    assert_eq!(
+        reattaches.last().copied(),
+        Some(true),
+        "empty-mcpServers fork must reattach existing workspace deployment: {reattaches:?}"
+    );
+    assert!(reattaches.len() > reattaches_before);
+
+    // Child MUST reflect Client B's authoritative Core config (Plan + high + model-b + INSTR_FROM_CLIENT_B), NEVER Client A's stale Full Access!
+    let child_cfg = state.threads.lock().await[&child_id]["desktop"]["configuration"].clone();
+    assert_eq!(
+        child_cfg["options"]["readOnly"], true,
+        "child must preserve Plan: {child_cfg}"
+    );
+    assert_eq!(
+        child_cfg["options"]["appendInstructions"], "INSTR_FROM_CLIENT_B",
+        "child must preserve newer instructions: {child_cfg}"
+    );
+    assert_eq!(child_cfg["parameters"]["reasoningEffort"], "high");
+    assert_eq!(child_cfg["model"]["modelId"], "model-b");
+    let child_opts = fork_res["result"]["configOptions"].as_array().unwrap();
+    assert_eq!(
+        child_opts.iter().find(|o| o["id"] == "mode").unwrap()["currentValue"],
+        "plan"
+    );
+    assert_eq!(
+        child_opts
+            .iter()
+            .find(|o| o["id"] == "reasoning_effort")
+            .unwrap()["currentValue"],
+        "high"
+    );
+    assert_eq!(
+        child_opts.iter().find(|o| o["id"] == "model").unwrap()["currentValue"],
+        "local:model-b"
+    );
+
+    // 2. Live areal/thread/configured broadcast updates Client A's live config_option_update immediately!
+    let _ = state.broadcast_tx.send(json!({
+        "method": "areal/thread/configured",
+        "params": {
+            "threadId": sid,
+            "configuration": {
+                "revision": 10,
+                "model": {"providerId": "local", "providerRevision": 1, "modelId": "model-b"},
+                "parameters": {"reasoningEffort": "high"},
+                "options": {"readOnly": true, "appendInstructions": "INSTR_FROM_CLIENT_B"}
+            }
+        }
+    }));
+    let live_frames = client
+        .flush_event_stream_barrier(&state, &sid, "barrier-thread-configured")
+        .await;
+    assert!(
+        live_frames.iter().any(|f| {
+            f["params"]["update"]["sessionUpdate"] == "config_option_update"
+                && f["params"]["update"]["configOptions"]
+                    .as_array()
+                    .is_some_and(|opts| {
+                        opts.iter()
+                            .any(|o| o["id"] == "mode" && o["currentValue"] == "plan")
+                    })
+        }),
+        "areal/thread/configured must emit live config_option_update: {live_frames:?}"
+    );
+
+    client.close().await;
+}
+
+#[tokio::test]
+async fn r3_finding3_resume_installs_ask_approvals_on_unconfigured_thread_when_lacking_presets() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut state = FakeCoreState::new(FakeCoreState::default_catalog());
+    state.perm_caps = CorePermissionCapabilities {
+        permission_presets: false,
+        permission_full_access: false,
+    };
+
+    // Pre-populate an unconfigured thread (empty options={}, no permissionPreset, no approvalTools)
+    let raw_tid = "thread-unconfigured-1".to_owned();
+    state.threads.lock().await.insert(
+        raw_tid.clone(),
+        json!({
+            "id": raw_tid,
+            "cwd": workspace.canonicalize().unwrap().to_string_lossy(),
+            "turns": [],
+            "desktop": {
+                "configuration": {
+                    "revision": 1,
+                    "model": {"providerId": "local", "providerRevision": 1, "modelId": "model-a"},
+                    "parameters": {},
+                    "options": {}
+                }
+            }
+        }),
+    );
+
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (resumed, _) = client
+        .call_collecting(
+            2,
+            "session/resume",
+            json!({"sessionId": raw_tid, "cwd": workspace}),
+        )
+        .await;
+    assert_eq!(resumed["result"]["sessionId"], raw_tid);
+    let _ = client.recv().await; // available_commands_update
+
+    // Must have invoked areal/thread/configure with expectedRevision=1 installing approvalTools=["*"]!
+    let cfgs = state.recorded_configures.lock().await.clone();
+    assert!(
+        cfgs.iter().any(|c| {
+            c["threadId"] == raw_tid
+                && c["expectedRevision"] == 1
+                && c["options"]["approvalTools"] == json!(["*"])
+        }),
+        "resuming unconfigured thread in Ask mode must install approvalTools=[\"*\"] in Core: {cfgs:?}"
+    );
+    let effective_opts =
+        state.threads.lock().await[&raw_tid]["desktop"]["configuration"]["options"].clone();
+    assert_eq!(effective_opts["approvalTools"], json!(["*"]));
+    let mode_val = resumed["result"]["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .unwrap()["currentValue"]
+        .as_str()
+        .unwrap();
+    assert_eq!(mode_val, "ask");
+
+    // Prompt triggers approval and completes cleanly
+    *state.next_behavior.lock().await = TurnBehavior::ApprovalThenComplete {
+        tool: "run_command".into(),
+        remember_allowed: false,
+    };
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": raw_tid, "prompt": [{"type": "text", "text": "run"}]}}))
+        .await;
+    let perm = client.recv().await;
+    assert_eq!(perm["method"], "session/request_permission");
+    client
+        .send(json!({"jsonrpc": "2.0", "id": perm["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}))
+        .await;
+    let done = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(3)) {
+            break f;
+        }
+    };
+    assert_eq!(done["result"]["stopReason"], "end_turn");
+    client.close().await;
+}
+
+#[tokio::test]
+async fn r3_finding4_empty_request_read_stays_unknown_and_uncertain_core_errors_not_rejected() {
+    // 1. Unit assertions on is_explicit_core_rejection (matching RpcClient `Core: <json>` format):
+    //    uncertain Core errors must NEVER be classified as explicit rejections!
+    assert!(!super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32011,"message":"operation outcome unknown","data":{"outcome":{"kind":"unknown"},"recovery":{"kind":"pollRequestRead"}}}"#
+    ));
+    assert!(!super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32006,"message":"storage flush timed out","data":{"outcome":{"kind":"unknown"},"recovery":{"kind":"retrySameRequest"}}}"#
+    ));
+    assert!(!super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32004,"message":"uncertain","data":{"outcome":{"kind":"unknown"},"recovery":{"kind":"none"}}}"#
+    ));
+    assert!(!super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32009,"message":"retryable","data":{"recovery":{"kind":"pollRequestRead"}}}"#
+    ));
+    assert!(!super::server::is_explicit_core_rejection(
+        "Core RPC transport error: acceptance is UNKNOWN"
+    ));
+    assert!(super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32009,"message":"CONFLICT: another turn is active","data":{"outcome":{"kind":"rejected"},"recovery":{"kind":"none"}}}"#
+    ));
+    assert!(super::server::is_explicit_core_rejection(
+        r#"Core: {"code":-32602,"message":"invalid params"}"#
+    ));
+
+    // 2. Empty areal/request/read stays UNKNOWN (never NotAdmitted) and surfaces unresolved admission on shutdown!
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+
+    *state.next_behavior.lock().await = TurnBehavior::StallBeforeCommitForEmptyRead;
+    let (prompt_err, _) = client
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "stall before commit"}]}),
+        )
+        .await;
+    assert_eq!(prompt_err["error"]["code"], protocol::ERR_INTERNAL);
+    assert_eq!(prompt_err["error"]["data"]["code"], "admission_unknown");
+    assert_eq!(prompt_err["error"]["data"]["sessionId"], sid);
+    assert!(prompt_err["error"]["data"]["requestId"].is_string());
+    assert!(
+        state.recorded_request_reads.lock().await.len() >= 3,
+        "must poll areal/request/read multiple times before declaring unknown"
+    );
+    let shutdown_err = client.close_expect_err().await;
+    assert!(
+        shutdown_err.to_string().contains("unresolved"),
+        "shutdown must surface unresolved admission instead of clean exit 0: {shutdown_err}"
+    );
+}
+
+#[tokio::test]
+async fn r3_finding5_rejected_interrupt_on_eof_recovery_mid_turn_disconnect_and_standalone_cancel()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    // Case A: EOF with admitted turn + rejected turn/interrupt -> shutdown MUST return Err (never clean exit 0)!
+    {
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        state.reject_interrupt.store(true, Ordering::SeqCst);
+        let mut client = AcpTestHarness::start(
+            Options {
+                data_dir: Some(dir.path().join("data-a")),
+                ..Options::default()
+            },
+            state.clone(),
+        );
+        let _ = client
+            .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+            .await;
+        let (created, _) = client
+            .call_collecting(2, "session/new", json!({"cwd": workspace}))
+            .await;
+        let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+        let _ = client.recv().await;
+        *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+        client
+            .send(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "hold"}]}}))
+            .await;
+        let _ = client.recv().await; // Starting...
+        let err = client.close_expect_err().await;
+        assert!(
+            err.to_string().contains("unresolved"),
+            "EOF with rejected turn/interrupt must fail shutdown: {err}"
+        );
+    }
+
+    // Case B: PersistThenDropSocketBeforeReply + rejected turn/interrupt -> returns interrupt_failed AND fails shutdown!
+    {
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        state.reject_interrupt.store(true, Ordering::SeqCst);
+        let mut client = AcpTestHarness::start(
+            Options {
+                data_dir: Some(dir.path().join("data-b")),
+                ..Options::default()
+            },
+            state.clone(),
+        );
+        let _ = client
+            .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+            .await;
+        let (created, _) = client
+            .call_collecting(2, "session/new", json!({"cwd": workspace}))
+            .await;
+        let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+        let _ = client.recv().await;
+        *state.next_behavior.lock().await = TurnBehavior::PersistThenDropSocketBeforeReply;
+        let (res, _) = client
+            .call_collecting(
+                3,
+                "session/prompt",
+                json!({"sessionId": sid, "prompt": [{"type": "text", "text": "drop"}]}),
+            )
+            .await;
+        assert_eq!(res["error"]["data"]["code"], "interrupt_failed");
+        assert!(res["error"]["data"]["turnId"].is_string());
+        let err = client.close_expect_err().await;
+        assert!(err.to_string().contains("unresolved"));
+    }
+
+    // Case C: DisconnectMidTurn + rejected turn/interrupt -> surfaces core_disconnected with turnId AND fails shutdown on EOF!
+    {
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        state.reject_interrupt.store(true, Ordering::SeqCst);
+        let mut client = AcpTestHarness::start(
+            Options {
+                data_dir: Some(dir.path().join("data-c")),
+                ..Options::default()
+            },
+            state.clone(),
+        );
+        let _ = client
+            .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+            .await;
+        let (created, _) = client
+            .call_collecting(2, "session/new", json!({"cwd": workspace}))
+            .await;
+        let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+        let _ = client.recv().await;
+        *state.next_behavior.lock().await = TurnBehavior::DisconnectMidTurn;
+        let (res, _) = client
+            .call_collecting(
+                3,
+                "session/prompt",
+                json!({"sessionId": sid, "prompt": [{"type": "text", "text": "mid-turn drop"}]}),
+            )
+            .await;
+        assert_eq!(res["error"]["data"]["code"], "core_disconnected");
+        assert!(res["error"]["data"]["turnId"].is_string());
+        let err = client.close_expect_err().await;
+        assert!(
+            err.to_string().contains("unresolved"),
+            "unresolved mid-turn disconnect must fail shutdown if interrupt still fails: {err}"
+        );
+    }
+
+    // Case D: Standalone session/cancel refused -> subsequent genuine failed turn MUST NOT be mislabeled stopReason="cancelled"!
+    {
+        let state = FakeCoreState::new(FakeCoreState::default_catalog());
+        state.reject_interrupt.store(true, Ordering::SeqCst);
+        let mut client = AcpTestHarness::start(
+            Options {
+                data_dir: Some(dir.path().join("data-d")),
+                ..Options::default()
+            },
+            state.clone(),
+        );
+        let _ = client
+            .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+            .await;
+        let (created, _) = client
+            .call_collecting(2, "session/new", json!({"cwd": workspace}))
+            .await;
+        let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+        let _ = client.recv().await;
+        *state.next_behavior.lock().await = TurnBehavior::SlowStreamForCancel;
+        client
+            .send(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "hold"}]}}))
+            .await;
+        let _ = client.recv().await; // Starting...
+        let turn_id = state.last_admitted_turn_id.lock().await.clone().unwrap();
+        // Send standalone session/cancel which Core rejects!
+        let interrupt_done = state.interrupt_replied.notified();
+        client
+            .send(
+                json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}),
+            )
+            .await;
+        tokio::time::timeout(Duration::from_secs(3), interrupt_done)
+            .await
+            .expect("Core must receive and reject turn/interrupt");
+        // Flush the same WebSocket stream so ACP's RpcClient & dispatcher process the rejection before turn/completed arrives!
+        let _ = client
+            .flush_event_stream_barrier(&state, &sid, "barrier-after-cancel-refusal")
+            .await;
+        assert!(!state.recorded_interrupts.lock().await.is_empty());
+        // Now Core broadcasts genuine failure (InsufficientQuota) for this turn
+        let _ = state.broadcast_tx.send(json!({
+            "method": "turn/completed",
+            "params": {
+                "threadId": sid,
+                "turnId": turn_id,
+                "turn": {
+                    "id": turn_id,
+                    "status": "failed",
+                    "items": [],
+                    "error": {
+                        "message": "Billing hard limit reached",
+                        "outcome": {
+                            "code": "LLM_RESPONSE_FAILED",
+                            "details": {"code": "insufficient_quota", "httpStatus": 429}
+                        }
+                    }
+                }
+            }
+        }));
+        let err_res = loop {
+            let f = client.recv().await;
+            if f.get("id") == Some(&json!(3)) {
+                break f;
+            }
+        };
+        assert_eq!(
+            err_res["error"]["data"]["code"], "insufficient_quota",
+            "rejected standalone cancel must NOT relabel subsequent genuine failure as cancelled: {err_res}"
+        );
+        assert_eq!(err_res["error"]["data"]["permanent"], true);
+        client.close().await;
+    }
+}
+
+#[tokio::test]
+async fn r3_finding7_compaction_rejection_adjacent_ops_and_stalled_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let state = FakeCoreState::new(FakeCoreState::default_catalog());
+    let mut client = AcpTestHarness::start(
+        Options {
+            data_dir: Some(dir.path().join("data")),
+            ..Options::default()
+        },
+        state.clone(),
+    );
+    let _ = client
+        .call_collecting(1, "initialize", json!({"protocolVersion": 1}))
+        .await;
+    let (created, _) = client
+        .call_collecting(2, "session/new", json!({"cwd": workspace}))
+        .await;
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let _ = client.recv().await;
+
+    // 1. Rejected /compact must NEVER swallow the next legitimate automatic areal/context/compacted!
+    state.reject_compact.store(true, Ordering::SeqCst);
+    let (rej_res, _) = client
+        .call_collecting(
+            3,
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "/compact"}]}),
+        )
+        .await;
+    assert!(
+        rej_res.get("error").is_some(),
+        "rejected /compact must return error"
+    );
+    state.reject_compact.store(false, Ordering::SeqCst);
+
+    let _ = state.broadcast_tx.send(json!({
+        "method": "areal/context/compacted",
+        "params": {"threadId": sid, "beforeBytes": 8192, "afterBytes": 2048, "durationMs": 9}
+    }));
+    let auto_frames = client
+        .flush_event_stream_barrier(&state, &sid, "barrier-auto-compact")
+        .await;
+    assert!(
+        auto_frames.iter().any(|f| {
+            f["params"]["update"]["sessionUpdate"] == "compaction_update"
+                && f["params"]["update"]["beforeBytes"] == 8192
+        }),
+        "automatic compaction after rejected /compact must NOT be swallowed: {auto_frames:?}"
+    );
+
+    // 2. Adjacent compaction ops: Op A completes reply-first (event delayed), Op B starts & waits on gate,
+    //    delayed Op A event arrives DURING Op B -> must be absorbed (NOT attributed to Op B!), then Op B emits its own single update!
+    state.compact_reply_first.store(true, Ordering::SeqCst);
+    state.emit_compacted_event.store(false, Ordering::SeqCst); // hold Op A's event
+    let (op_a_res, op_a_updates) = client
+        .call_collecting(
+            4,
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "/compact"}]}),
+        )
+        .await;
+    assert_eq!(op_a_res["result"]["stopReason"], "end_turn");
+    let op_a_id = op_a_updates
+        .iter()
+        .find(|u| u["params"]["update"]["sessionUpdate"] == "compaction_update")
+        .unwrap()["params"]["update"]["compactionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Start Op B with a gate so it stays active while Op A's delayed event arrives!
+    state.compact_reply_first.store(false, Ordering::SeqCst);
+    state.emit_compacted_event.store(true, Ordering::SeqCst);
+    let gate_b = Arc::new(tokio::sync::Notify::new());
+    *state.compact_gate.lock().await = Some(gate_b.clone());
+    client
+        .send(json!({"jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "/compact"}]}}))
+        .await;
+    tokio::time::timeout(Duration::from_secs(3), state.compact_entered.notified())
+        .await
+        .expect("Op B should enter compact gate");
+
+    // Deliver Op A's delayed areal/context/compacted while Op B is in flight!
+    let _ = state.broadcast_tx.send(json!({
+        "method": "areal/context/compacted",
+        "params": {"threadId": sid, "beforeBytes": 9999, "afterBytes": 1111, "durationMs": 5}
+    }));
+    let during_b = client
+        .flush_event_stream_barrier(&state, &sid, "barrier-during-op-b")
+        .await;
+    assert!(
+        !during_b
+            .iter()
+            .any(|f| f["params"]["update"]["sessionUpdate"] == "compaction_update"),
+        "Op A's delayed event must be absorbed instead of misattributed to active Op B: {during_b:?}"
+    );
+
+    // 3. Stalled /compact + session/close must fail fast with compaction_in_progress (never stall 65s)!
+    let (close_during_compact, _) = client
+        .call_collecting(6, "session/close", json!({"sessionId": sid}))
+        .await;
+    assert_eq!(
+        close_during_compact["error"]["code"],
+        protocol::ERR_INTERNAL
+    );
+    assert_eq!(
+        close_during_compact["error"]["data"]["code"],
+        "compaction_in_progress"
+    );
+
+    // Release Op B gate -> Op B completes cleanly and emits its own single compaction_update with distinct ID!
+    gate_b.notify_waiters();
+    *state.compact_gate.lock().await = None;
+    let mut op_b_updates = Vec::new();
+    let op_b_res = loop {
+        let f = client.recv().await;
+        if f.get("id") == Some(&json!(5)) {
+            break f;
+        }
+        op_b_updates.push(f);
+    };
+    assert_eq!(op_b_res["result"]["stopReason"], "end_turn");
+    op_b_updates.extend(
+        client
+            .flush_event_stream_barrier(&state, &sid, "barrier-after-op-b")
+            .await,
+    );
+    let b_compactions: Vec<&Value> = op_b_updates
+        .iter()
+        .filter(|u| u["params"]["update"]["sessionUpdate"] == "compaction_update")
+        .collect();
+    assert_eq!(
+        b_compactions.len(),
+        1,
+        "Op B must emit exactly one compaction_update: {b_compactions:?}"
+    );
+    let op_b_id = b_compactions[0]["params"]["update"]["compactionId"]
+        .as_str()
+        .unwrap();
+    assert_ne!(op_b_id, op_a_id, "Op B must have a distinct compactionId");
+    assert_eq!(b_compactions[0]["params"]["update"]["beforeBytes"], 4096);
 
     client.close().await;
 }

@@ -58,6 +58,7 @@ impl RpcFailure {
 
 pub(super) struct WarmForkContext {
     pub cwd: PathBuf,
+    pub data_dir: PathBuf,
     pub rpc: RpcClient,
     pub current_model: Option<String>,
     pub current_effort: String,
@@ -368,34 +369,45 @@ pub(super) fn spawn_session_resume(
             });
             let last_completed_turn_id = last_terminal_turn_id(thread);
 
-            let (final_revision, final_options, final_mode) =
-                if append_instructions.is_some() || backend.options.no_session_name {
-                    let effective = configure_thread(
-                        &connected.rpc,
-                        ThreadConfigPatch {
-                            thread_id: &session_id,
-                            expected_revision: revision,
-                            base_options: Some(&options_val),
-                            append_instructions: append_instructions.as_deref(),
-                            no_session_name: backend.options.no_session_name.then_some(true),
-                            mode: &current_mode,
-                            perm_caps: connected.perm_caps,
-                            model_ref: None,
-                            reasoning_effort: None,
-                        },
-                    )
-                    .await
-                    .map_err(RpcFailure::from_core)?;
-                    let eff_mode =
-                        infer_mode_from_config(&effective, &current_mode, connected.perm_caps);
-                    (
-                        effective["revision"].as_u64().unwrap_or(revision),
-                        effective.get("options").cloned().unwrap_or(options_val),
-                        eff_mode,
-                    )
-                } else {
-                    (revision, options_val, current_mode)
-                };
+            // 若待恢复线程在受限部署（无 restrictedScopeIsolation）上被推断为 Ask，但 Core 持久配置仍是默认无审批（YOLO），
+            // 必须先按版本 CAS 写入 Ask 审批规则（approvalTools: ["*"]），失败则显式报错，绝不空头宣称 Ask。
+            let needs_ask_install =
+                current_mode == "ask" && !config_enforces_ask(config, connected.perm_caps);
+            let (final_revision, final_options, final_mode) = if append_instructions.is_some()
+                || backend.options.no_session_name
+                || needs_ask_install
+            {
+                let effective = configure_thread(
+                    &connected.rpc,
+                    ThreadConfigPatch {
+                        thread_id: &session_id,
+                        expected_revision: revision,
+                        base_options: Some(&options_val),
+                        append_instructions: append_instructions.as_deref(),
+                        no_session_name: backend.options.no_session_name.then_some(true),
+                        mode: &current_mode,
+                        perm_caps: connected.perm_caps,
+                        model_ref: None,
+                        reasoning_effort: None,
+                    },
+                )
+                .await
+                .map_err(RpcFailure::from_core)?;
+                let eff_mode =
+                    infer_mode_from_config(&effective, &current_mode, connected.perm_caps);
+                if eff_mode == "ask" && !config_enforces_ask(&effective, connected.perm_caps) {
+                    return Err(RpcFailure::internal(
+                        "Core did not confirm Ask approval policy during session resume",
+                    ));
+                }
+                (
+                    effective["revision"].as_u64().unwrap_or(revision),
+                    effective.get("options").cloned().unwrap_or(options_val),
+                    eff_mode,
+                )
+            } else {
+                (revision, options_val, current_mode)
+            };
 
             let _ = backend.record_session(&session_id, &connected.cwd, &connected.data_dir);
             Ok(Box::new(SessionCreatedPayload {
@@ -457,7 +469,7 @@ pub(super) fn spawn_session_fork(
             let mcp_servers = params["mcpServers"].as_array().cloned().unwrap_or_default();
 
             let (cwd, explicit_data_dir) = if let Some(w) = &warm {
-                (w.cwd.clone(), None)
+                (w.cwd.clone(), Some(w.data_dir.clone()))
             } else {
                 let indexed = backend.lookup_session(&source_id).ok().flatten();
                 let cwd_path = if let Some(cwd_str) = params["cwd"].as_str() {
@@ -475,11 +487,15 @@ pub(super) fn spawn_session_fork(
                 (cwd_path, data_dir)
             };
 
-            // 为分叉会话建立独立 WebSocket 连接，保证事件流相互隔离。
-            let connected = backend
-                .connect_workspace(&cwd, &mcp_servers, explicit_data_dir)
-                .await
-                .map_err(RpcFailure::from_core)?;
+            // 为分叉会话建立独立 WebSocket 连接：当 mcpServers 为空（如 Orca 分叉）时附着原服务身份，避免 MCP 部署冲突。
+            let connected = if mcp_servers.is_empty() {
+                backend.reattach_workspace(&cwd, explicit_data_dir).await
+            } else {
+                backend
+                    .connect_workspace(&cwd, &mcp_servers, explicit_data_dir)
+                    .await
+            }
+            .map_err(RpcFailure::from_core)?;
 
             let read_rpc = warm.as_ref().map(|w| &w.rpc).unwrap_or(&connected.rpc);
             let read = read_rpc
@@ -503,35 +519,40 @@ pub(super) fn spawn_session_fork(
             let models = protocol::parse_model_catalog(&catalog);
             let auth_missing = !models.iter().any(|m| m.available);
 
-            // 一次性选定源会话的目标策略（热分叉优先内存最新配置，冷分叉取 Core 当前源配置），
-            // 避免子会话冻结旧锚点权限或空源克隆丢失 Plan/参数/指令。
+            // 始终以 Core 刚读取到的最新源线程配置为准（除非显式传入分叉指令覆盖），
+            // 防止陈旧的热连接缓存把其他客户端刚切成的 Plan/effort/指令回滚成 Full Access。
             let source_config = &source_thread["desktop"]["configuration"];
-            let source_options = warm
-                .as_ref()
-                .map(|w| w.config_options.clone())
-                .or_else(|| source_config.get("options").cloned())
-                .filter(Value::is_object)
+            let has_fresh_source_config = source_config.is_object();
+            let source_options = source_config
+                .get("options")
+                .filter(|v| v.is_object())
+                .cloned()
+                .or_else(|| {
+                    warm.as_ref()
+                        .map(|w| w.config_options.clone())
+                        .filter(Value::is_object)
+                })
                 .unwrap_or_else(|| json!({}));
             let default_mode = backend.default_mode(connected.perm_caps);
-            let intended_mode = warm
-                .as_ref()
-                .map(|w| w.current_mode.clone())
-                .unwrap_or_else(|| {
-                    infer_mode_from_config(source_config, default_mode, connected.perm_caps)
-                });
-            let intended_effort = warm
-                .as_ref()
-                .map(|w| w.current_effort.clone())
-                .unwrap_or_else(|| {
-                    source_config["parameters"]["reasoningEffort"]
-                        .as_str()
-                        .unwrap_or("default")
-                        .to_owned()
-                });
-            let intended_model = warm
-                .as_ref()
-                .and_then(|w| w.current_model.clone())
-                .or_else(|| format_effective_model(source_config))
+            let intended_mode = if has_fresh_source_config {
+                infer_mode_from_config(source_config, default_mode, connected.perm_caps)
+            } else {
+                warm.as_ref()
+                    .map(|w| w.current_mode.clone())
+                    .unwrap_or_else(|| default_mode.to_owned())
+            };
+            let intended_effort = if has_fresh_source_config {
+                source_config["parameters"]["reasoningEffort"]
+                    .as_str()
+                    .unwrap_or("default")
+                    .to_owned()
+            } else {
+                warm.as_ref()
+                    .map(|w| w.current_effort.clone())
+                    .unwrap_or_else(|| "default".to_owned())
+            };
+            let intended_model = format_effective_model(source_config)
+                .or_else(|| warm.as_ref().and_then(|w| w.current_model.clone()))
                 .or_else(|| {
                     protocol::pick_default_model(
                         &models,
@@ -541,14 +562,13 @@ pub(super) fn spawn_session_fork(
                     )
                     .map(|m| m.id)
                 });
-            let source_append = warm
-                .as_ref()
-                .and_then(|w| w.append_instructions.clone())
-                .or_else(|| {
-                    source_options["appendInstructions"]
-                        .as_str()
-                        .map(str::to_owned)
-                });
+            let source_append = if has_fresh_source_config {
+                source_options["appendInstructions"]
+                    .as_str()
+                    .map(str::to_owned)
+            } else {
+                warm.as_ref().and_then(|w| w.append_instructions.clone())
+            };
             let intended_append = explicit_append.clone().or(source_append);
 
             let is_empty_clone = anchor_turn.is_none();
@@ -767,14 +787,15 @@ pub(super) fn spawn_delete_indexed(
                     })),
                 })?;
             let connected = backend
-                .connect_workspace(
+                .reattach_workspace(
                     PathBuf::from(&entry.cwd).as_path(),
-                    &[],
                     entry.data_dir.map(PathBuf::from),
                 )
                 .await
                 .map_err(RpcFailure::from_core)?;
-            close_and_maybe_archive(&connected.rpc, &session_id, true).await?;
+            let archive_res = close_and_maybe_archive(&connected.rpc, &session_id, true).await;
+            backend.release_workspace_binding(&connected.data_dir).await;
+            archive_res?;
             backend.remove_session(&session_id);
             Ok(())
         }
@@ -921,6 +942,17 @@ pub(super) fn format_effective_model(config: &Value) -> Option<String> {
     let model_id = model["modelId"].as_str()?;
     let provider_id = model["providerId"].as_str().unwrap_or("default");
     Some(format!("{provider_id}:{model_id}"))
+}
+
+/// 校验 Core 持久配置是否真正启用了 Ask 审批策略（避免在缺少受限隔离的部署上对默认 YOLO 线程虚报 Ask）。
+pub(super) fn config_enforces_ask(config: &Value, perm_caps: CorePermissionCapabilities) -> bool {
+    let options = &config["options"];
+    if perm_caps.permission_presets && options["permissionPreset"].as_str() == Some("ask") {
+        return true;
+    }
+    options["approvalTools"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|v| v.as_str() == Some("*")))
 }
 
 pub(super) fn infer_mode_from_config(

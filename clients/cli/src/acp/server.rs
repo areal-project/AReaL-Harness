@@ -5,15 +5,16 @@ use crate::{
         backend::{Backend, ThreadConfigPatch, configure_thread},
         protocol::{self, CorePermissionCapabilities, ModelChoice, TurnResolution},
         session_ops::{
-            self, RpcFailure, SessionOpOutcome, WarmForkContext, infer_mode_from_config,
+            self, RpcFailure, SessionOpOutcome, WarmForkContext, format_effective_model,
+            infer_mode_from_config,
         },
     },
     rpc::{EventReceiver, RpcClient},
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -68,6 +69,14 @@ struct ClosingState {
     dispatched: bool,
 }
 
+struct UnresolvedTurn {
+    session_id: String,
+    cwd: PathBuf,
+    data_dir: PathBuf,
+    turn_id: String,
+    request_id: String,
+}
+
 struct SessionState {
     conn_gen: u64,
     cwd: PathBuf,
@@ -87,7 +96,8 @@ struct SessionState {
     last_completed_turn_id: Option<String>,
     active_prompt: Option<ActivePrompt>,
     active_compaction: Option<ActiveCompaction>,
-    suppressed_compaction_events: u32,
+    /// 记录仅在成功回执先于事件到达时发出的手动压缩 ID，按 FIFO 精确吸收同次晚到广播，绝不吞掉无关自动压缩。
+    pending_reply_first_compactions: VecDeque<String>,
     closing: Option<ClosingState>,
     seen_interactions: BTreeSet<String>,
 }
@@ -342,6 +352,8 @@ where
     let mut sessions: HashMap<String, SessionState> = HashMap::new();
     let mut in_flight_resumes: HashSet<String> = HashSet::new();
     let mut pending_reverse: HashMap<String, PendingReverseRequest> = HashMap::new();
+    let mut unresolved_turns: Vec<UnresolvedTurn> = Vec::new();
+    let mut unresolved_admissions: Vec<(String, String, String)> = Vec::new();
     let mut client_supports_elicitation_form = false;
     let mut stdin_closed = false;
     let mut in_flight_auth: usize = 0;
@@ -522,6 +534,7 @@ where
                                 .and_then(|sid| sessions.get(sid))
                                 .map(|s| WarmForkContext {
                                     cwd: s.cwd.clone(),
+                                    data_dir: s.data_dir.clone(),
                                     rpc: s.rpc.clone(),
                                     current_model: s.current_model.clone(),
                                     current_effort: s.current_effort.clone(),
@@ -587,11 +600,16 @@ where
                                     continue;
                                 }
                                 if state.active_compaction.is_some() {
-                                    state.closing = Some(ClosingState {
-                                        rpc_id: id,
-                                        is_delete,
-                                        dispatched: false,
-                                    });
+                                    // Core 手动压缩不支持中途取消；立即明确拒绝关闭而不是挂满 65 秒，保留当前压缩归属。
+                                    let _ = out_tx.send(protocol::jsonrpc_error(
+                                        id,
+                                        protocol::ERR_INTERNAL,
+                                        "Manual compaction cannot be cancelled mid-flight; wait for compaction to settle before closing",
+                                        Some(json!({
+                                            "code": "compaction_in_progress",
+                                            "sessionId": session_id,
+                                        })),
+                                    ));
                                     continue;
                                 }
                                 // 保持关闭代际留在 sessions 表直到 closeResources/archive 完成，防止重叠 resume 撞上旧关闭回调。
@@ -680,27 +698,54 @@ where
                         }
                     }
                     "session/cancel" => {
-                        if let Some(session_id) = params["sessionId"].as_str()
-                            && let Some(state) = sessions.get_mut(session_id)
-                        {
-                            if let Some(active) = state.active_prompt.as_mut() {
-                                active.cancel_requested = true;
-                                if let Some(turn_id) = active.turn_id.clone()
-                                    && active.pending_settlement.is_none()
-                                {
-                                    spawn_interrupt(
-                                        state.rpc.clone(),
-                                        session_id.to_owned(),
-                                        state.conn_gen,
-                                        turn_id,
-                                        internal_tx.clone(),
+                        if let Some(session_id) = params["sessionId"].as_str() {
+                            if let Some(state) = sessions.get_mut(session_id) {
+                                if let Some(active) = state.active_prompt.as_mut() {
+                                    active.cancel_requested = true;
+                                    if let Some(turn_id) = active.turn_id.clone()
+                                        && active.pending_settlement.is_none()
+                                    {
+                                        spawn_interrupt(
+                                            state.rpc.clone(),
+                                            session_id.to_owned(),
+                                            state.conn_gen,
+                                            turn_id,
+                                            internal_tx.clone(),
+                                        );
+                                    }
+                                } else if state.active_compaction.is_some() {
+                                    // Core `areal/context/compact` 当前不支持单操作中断，记录提示但绝不谎报已提交压缩为 cancelled。
+                                    eprintln!(
+                                        "AReaL ACP: session/cancel received during non-cancellable compaction on {session_id}"
                                     );
                                 }
-                            } else if state.active_compaction.is_some() {
-                                // Core `areal/context/compact` 当前不支持单操作中断，记录提示但绝不谎报已提交压缩为 cancelled。
-                                eprintln!(
-                                    "AReaL ACP: session/cancel received during non-cancellable compaction on {session_id}"
-                                );
+                            }
+                            // 若此前连接在已知 Turn 中途断开并保留了未清理归属，收到 cancel 时重连并中断该 Turn。
+                            let matching: Vec<UnresolvedTurn> = unresolved_turns
+                                .extract_if(.., |u| u.session_id == session_id)
+                                .collect();
+                            for item in matching {
+                                let backend_clone = backend.clone();
+                                tokio::spawn(async move {
+                                    if let Ok(reconn) = backend_clone
+                                        .reattach_workspace(&item.cwd, Some(item.data_dir.clone()))
+                                        .await
+                                    {
+                                        if let Err(err) = interrupt_admitted_turn(
+                                            &reconn.rpc,
+                                            &item.session_id,
+                                            &item.turn_id,
+                                        )
+                                        .await
+                                        {
+                                            eprintln!(
+                                                "AReaL ACP: cancel reconnect interrupt failed ({}/{}): {err}",
+                                                item.session_id, item.turn_id
+                                            );
+                                        }
+                                        backend_clone.release_workspace_binding(&reconn.data_dir).await;
+                                    }
+                                });
                             }
                         }
                     }
@@ -764,7 +809,7 @@ where
                                     last_completed_turn_id: payload.last_completed_turn_id,
                                     active_prompt: None,
                                     active_compaction: None,
-                                    suppressed_compaction_events: 0,
+                                    pending_reply_first_compactions: VecDeque::new(),
                                     closing: None,
                                     seen_interactions: BTreeSet::new(),
                                 };
@@ -779,6 +824,7 @@ where
                                         !(req.session_id == session_id && req.conn_gen == old_gen)
                                     });
                                     old.event_pump.abort();
+                                    backend.release_workspace_binding(&old.data_dir).await;
                                 }
                                 let _ = out_tx.send(protocol::jsonrpc_result(rpc_id, response));
                                 if payload.emit_commands {
@@ -815,6 +861,7 @@ where
                                         && let Some(removed) = sessions.remove(&session_id)
                                     {
                                         removed.event_pump.abort();
+                                        backend.release_workspace_binding(&removed.data_dir).await;
                                     }
                                 }
                                 let _ = out_tx.send(protocol::jsonrpc_result(rpc_id, json!({})));
@@ -1065,12 +1112,14 @@ where
                                     .is_some_and(|c| c.rpc_id == rpc_id)
                                     .then(|| s.active_compaction.take())
                                     .flatten();
-                                if let Some(ref c) = taken
+                                // 仅当 RPC 成功且回执先于广播事件到达时登记本次操作 ID 以吸收同次晚到广播；
+                                // 被 Core 拒绝的 /compact 绝不递增抑制队列，防止误吞后续自动压缩事件。
+                                if result.is_ok()
+                                    && let Some(ref c) = taken
                                     && !c.emitted_update
                                 {
-                                    // RPC 回执先于异步事件到达时由回执发出唯一一次更新，并抑制随后抵达的同次 Core 通知。
-                                    s.suppressed_compaction_events =
-                                        s.suppressed_compaction_events.saturating_add(1);
+                                    s.pending_reply_first_compactions
+                                        .push_back(c.compaction_id.clone());
                                 }
                                 finish_close = taken.is_some() && s.closing.is_some();
                                 taken
@@ -1167,28 +1216,32 @@ where
                                 eprintln!(
                                     "AReaL ACP: turn/interrupt rejected for {session_id}/{turn_id}: {error}"
                                 );
-                                // 若有挂起的 session/close 或 session/delete 等待该中断，立即回报明确错误并保留活动 Turn 所有权。
                                 if let Some(state) = sessions.get_mut(&session_id)
                                     && state.conn_gen == conn_gen
-                                    && state
-                                        .active_prompt
-                                        .as_ref()
-                                        .is_some_and(|a| a.turn_id.as_deref() == Some(turn_id.as_str()))
-                                    && let Some(closing) =
-                                        state.closing.as_ref().filter(|c| !c.dispatched)
+                                    && let Some(active) = state.active_prompt.as_mut()
+                                    && active.turn_id.as_deref() == Some(turn_id.as_str())
                                 {
-                                    let close_rpc_id = closing.rpc_id.clone();
-                                    state.closing = None;
-                                    let _ = out_tx.send(protocol::jsonrpc_error(
-                                        close_rpc_id,
-                                        protocol::ERR_INTERNAL,
-                                        format!("Failed to interrupt active turn before close: {error}"),
-                                        Some(json!({
-                                            "code": "interrupt_failed",
-                                            "sessionId": session_id,
-                                            "turnId": turn_id,
-                                        })),
-                                    ));
+                                    // Core 拒绝了中断：清除陈旧 cancel_requested，避免后续真正失败的 Turn 被误报成 cancelled。
+                                    active.cancel_requested = false;
+                                    // 若有挂起的 session/close 或 session/delete 等待该中断，立即回报明确错误并保留活动 Turn 所有权。
+                                    if let Some(closing) =
+                                        state.closing.as_ref().filter(|c| !c.dispatched)
+                                    {
+                                        let close_rpc_id = closing.rpc_id.clone();
+                                        state.closing = None;
+                                        let _ = out_tx.send(protocol::jsonrpc_error(
+                                            close_rpc_id,
+                                            protocol::ERR_INTERNAL,
+                                            format!(
+                                                "Failed to interrupt active turn before close: {error}"
+                                            ),
+                                            Some(json!({
+                                                "code": "interrupt_failed",
+                                                "sessionId": session_id,
+                                                "turnId": turn_id,
+                                            })),
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -1202,58 +1255,106 @@ where
                         outcome,
                     } => {
                         let mut finish_close = false;
-                        let mut should_emit = false;
-                        if let Some(state) = sessions.get_mut(&session_id)
-                            && state.conn_gen == conn_gen
-                            && state
-                                .active_prompt
-                                .as_ref()
-                                .is_some_and(|a| a.rpc_id == rpc_id)
-                        {
-                            state.active_prompt = None;
-                            should_emit = true;
-                            finish_close = state.closing.is_some();
-                        }
-                        if should_emit {
+                        let session_meta = sessions
+                            .get(&session_id)
+                            .filter(|s| {
+                                s.conn_gen == conn_gen
+                                    && s.active_prompt
+                                        .as_ref()
+                                        .is_some_and(|a| a.rpc_id == rpc_id)
+                            })
+                            .map(|s| (s.cwd.clone(), s.data_dir.clone(), s.closing.is_some()));
+                        if let Some((cwd, data_dir, has_closing)) = session_meta {
                             match outcome {
-                                ReconcileOutcome::Admitted(turn_id, reconnect_rpc) => {
-                                    // 若已请求取消或关闭，仅对已证实准入的 Turn 发起中断，绝不猜测其他 Turn。
-                                    let _ = tokio::time::timeout(
-                                        Duration::from_secs(2),
-                                        reconnect_rpc.call(
-                                            "turn/interrupt",
-                                            json!({"threadId": session_id, "turnId": turn_id}),
-                                        ),
+                                ReconcileOutcome::Admitted(turn_id, reconnect_rpc, release_dir) => {
+                                    // 仅在统一中断路径执行并检查结果后再结算/移交归属；中断被拒绝不静默丢弃。
+                                    let int_res = interrupt_admitted_turn(
+                                        &reconnect_rpc,
+                                        &session_id,
+                                        &turn_id,
                                     )
                                     .await;
-                                    let _ = out_tx.send(protocol::jsonrpc_error(
-                                        rpc_id,
-                                        protocol::ERR_INTERNAL,
-                                        format!("Core connection closed after turn admission: {reason}"),
-                                        Some(json!({
-                                            "code": "core_disconnected",
-                                            "permanent": false,
-                                            "requestId": request_id,
-                                            "turnId": turn_id,
-                                        })),
-                                    ));
-                                }
-                                ReconcileOutcome::NotAdmitted => {
-                                    let _ = out_tx.send(protocol::jsonrpc_error(
-                                        rpc_id,
-                                        protocol::ERR_INTERNAL,
-                                        format!("Core connection closed before turn admission: {reason}"),
-                                        Some(json!({
-                                            "code": "core_disconnected",
-                                            "permanent": false,
-                                            "requestId": request_id,
-                                        })),
-                                    ));
+                                    if let Some(dir) = release_dir {
+                                        backend.release_workspace_binding(&dir).await;
+                                    }
+                                    if let Some(state) = sessions.get_mut(&session_id)
+                                        && state.conn_gen == conn_gen
+                                    {
+                                        state.active_prompt = None;
+                                    }
+                                    match int_res {
+                                        Ok(()) => {
+                                            let _ = out_tx.send(protocol::jsonrpc_error(
+                                                rpc_id,
+                                                protocol::ERR_INTERNAL,
+                                                format!("Core connection closed after turn admission: {reason}"),
+                                                Some(json!({
+                                                    "code": "core_disconnected",
+                                                    "permanent": false,
+                                                    "requestId": request_id,
+                                                    "turnId": turn_id,
+                                                    "interrupted": true,
+                                                })),
+                                            ));
+                                            finish_close = has_closing;
+                                        }
+                                        Err(int_err) => {
+                                            eprintln!(
+                                                "AReaL ACP: interrupt failed after admission recovery (sessionId={session_id}, turnId={turn_id}, requestId={request_id}): {int_err}"
+                                            );
+                                            unresolved_turns.push(UnresolvedTurn {
+                                                session_id: session_id.clone(),
+                                                cwd,
+                                                data_dir,
+                                                turn_id: turn_id.clone(),
+                                                request_id: request_id.clone(),
+                                            });
+                                            let _ = out_tx.send(protocol::jsonrpc_error(
+                                                rpc_id,
+                                                protocol::ERR_INTERNAL,
+                                                format!("Failed to interrupt admitted turn after disconnect: {int_err}"),
+                                                Some(json!({
+                                                    "code": "interrupt_failed",
+                                                    "permanent": false,
+                                                    "sessionId": session_id,
+                                                    "requestId": request_id,
+                                                    "turnId": turn_id,
+                                                })),
+                                            ));
+                                            if has_closing
+                                                && let Some(state) = sessions.get_mut(&session_id)
+                                                && state.conn_gen == conn_gen
+                                                && let Some(closing) =
+                                                    state.closing.take().filter(|c| !c.dispatched)
+                                            {
+                                                let _ = out_tx.send(protocol::jsonrpc_error(
+                                                    closing.rpc_id,
+                                                    protocol::ERR_INTERNAL,
+                                                    format!("Failed to interrupt active turn before close: {int_err}"),
+                                                    Some(json!({
+                                                        "code": "interrupt_failed",
+                                                        "sessionId": session_id,
+                                                        "turnId": turn_id,
+                                                    })),
+                                                ));
+                                            }
+                                        }
+                                    }
                                 }
                                 ReconcileOutcome::Unknown(detail) => {
+                                    if let Some(state) = sessions.get_mut(&session_id)
+                                        && state.conn_gen == conn_gen
+                                    {
+                                        state.active_prompt = None;
+                                    }
                                     eprintln!(
                                         "AReaL ACP: turn admission unresolved after disconnect (sessionId={session_id}, requestId={request_id}): {detail}"
                                     );
+                                    unresolved_admissions.push((
+                                        session_id.clone(),
+                                        request_id.clone(),
+                                        detail.clone(),
+                                    ));
                                     let _ = out_tx.send(protocol::jsonrpc_error(
                                         rpc_id,
                                         protocol::ERR_INTERNAL,
@@ -1265,6 +1366,7 @@ where
                                             "requestId": request_id,
                                         })),
                                     ));
+                                    finish_close = has_closing;
                                 }
                             }
                         }
@@ -1367,19 +1469,74 @@ where
                                         });
                                     });
                                 } else if !active.reconciling_disconnect {
-                                    let active = state.active_prompt.take().unwrap();
-                                    let _ = out_tx.send(protocol::jsonrpc_error(
-                                        active.rpc_id,
-                                        protocol::ERR_INTERNAL,
-                                        format!("Core connection closed during turn: {reason}"),
-                                        Some(json!({
-                                            "code": "core_disconnected",
-                                            "permanent": false,
-                                            "requestId": active.start_request_id,
-                                            "turnId": active.turn_id,
-                                        })),
-                                    ));
-                                    finish_close = state.closing.is_some();
+                                    // 已准入 Turn 在完成前断连：保留已知 turnId 归属（取消/关闭中立即重连中断，否则登记到 unresolved_turns 供后续 cancel/EOF 清理）。
+                                    if (active.cancel_requested || state.closing.is_some())
+                                        && let Some(turn_id) = active.turn_id.clone()
+                                    {
+                                        active.reconciling_disconnect = true;
+                                        let backend_clone = backend.clone();
+                                        let cwd = state.cwd.clone();
+                                        let data_dir = state.data_dir.clone();
+                                        let sid = session_id.clone();
+                                        let rpc_id = active.rpc_id.clone();
+                                        let req_id = active.start_request_id.clone();
+                                        let reason_clone = reason.clone();
+                                        let tx = internal_tx.clone();
+                                        tokio::spawn(async move {
+                                            let outcome = match tokio::time::timeout(
+                                                Duration::from_secs(3),
+                                                backend_clone.reattach_workspace(
+                                                    &cwd,
+                                                    Some(data_dir.clone()),
+                                                ),
+                                            )
+                                            .await
+                                            {
+                                                Ok(Ok(reconn)) => ReconcileOutcome::Admitted(
+                                                    turn_id,
+                                                    reconn.rpc,
+                                                    Some(reconn.data_dir),
+                                                ),
+                                                Ok(Err(error)) => ReconcileOutcome::Unknown(
+                                                    format!("reconnect failed: {error:#}"),
+                                                ),
+                                                Err(_) => ReconcileOutcome::Unknown(
+                                                    "reconnect timed out".into(),
+                                                ),
+                                            };
+                                            let _ = tx.send(InternalEvent::AdmissionReconciled {
+                                                session_id: sid,
+                                                conn_gen,
+                                                rpc_id,
+                                                request_id: req_id,
+                                                reason: reason_clone,
+                                                outcome,
+                                            });
+                                        });
+                                    } else {
+                                        let active = state.active_prompt.take().unwrap();
+                                        if let Some(tid) = active.turn_id.clone() {
+                                            unresolved_turns.push(UnresolvedTurn {
+                                                session_id: session_id.clone(),
+                                                cwd: state.cwd.clone(),
+                                                data_dir: state.data_dir.clone(),
+                                                turn_id: tid,
+                                                request_id: active.start_request_id.clone(),
+                                            });
+                                        }
+                                        let _ = out_tx.send(protocol::jsonrpc_error(
+                                            active.rpc_id,
+                                            protocol::ERR_INTERNAL,
+                                            format!("Core connection closed during turn: {reason}"),
+                                            Some(json!({
+                                                "code": "core_disconnected",
+                                                "permanent": false,
+                                                "requestId": active.start_request_id,
+                                                "turnId": active.turn_id,
+                                            })),
+                                        ));
+                                        finish_close = state.closing.is_some();
+                                    }
                                 }
                             } else {
                                 finish_close = state.closing.is_some();
@@ -1425,11 +1582,20 @@ where
         }
     }
 
-    // 优雅退出：对仍在准入或运行中的 Turn 按原 requestId 精确对账，仅中断已证实属于本连接的 Turn，绝不猜测或误杀其他客户端 Turn。
+    // 优雅退出：使用统一中断与对账路径，绝不吞掉 Core 拒绝或未确认的 Turn 归属。
+    let mut unresolved_shutdown_errors: Vec<String> = unresolved_admissions
+        .into_iter()
+        .map(|(sid, req_id, detail)| {
+            format!("unresolved turn admission (sessionId={sid}, requestId={req_id}): {detail}")
+        })
+        .collect();
+
     for (session_id, state) in sessions.drain() {
         if let Some(mut active) = state.active_prompt {
-            let mut interrupt_target: Option<(String, RpcClient)> =
-                active.turn_id.take().map(|tid| (tid, state.rpc.clone()));
+            let mut interrupt_target: Option<(String, RpcClient, Option<PathBuf>)> = active
+                .turn_id
+                .take()
+                .map(|tid| (tid, state.rpc.clone(), None));
             if interrupt_target.is_none() {
                 let outcome = if let Some(handle) = active.start_task.take() {
                     match tokio::time::timeout(Duration::from_secs(2), handle).await {
@@ -1441,7 +1607,7 @@ where
                 };
                 match outcome {
                     StartOutcome::Admitted(tid) => {
-                        interrupt_target = Some((tid, state.rpc.clone()));
+                        interrupt_target = Some((tid, state.rpc.clone(), None));
                     }
                     StartOutcome::Rejected => {}
                     StartOutcome::Uncertain => {
@@ -1455,41 +1621,135 @@ where
                         )
                         .await
                         {
-                            ReconcileOutcome::Admitted(tid, rpc) => {
-                                interrupt_target = Some((tid, rpc));
+                            ReconcileOutcome::Admitted(tid, rpc, release_dir) => {
+                                interrupt_target = Some((tid, rpc, release_dir));
                             }
-                            ReconcileOutcome::NotAdmitted => {}
                             ReconcileOutcome::Unknown(detail) => {
-                                eprintln!(
-                                    "AReaL ACP: shutdown could not reconcile turn admission (sessionId={session_id}, requestId={}): {detail}",
+                                let msg = format!(
+                                    "shutdown could not confirm turn admission (sessionId={session_id}, requestId={}): {detail}",
                                     active.start_request_id
                                 );
+                                eprintln!("AReaL ACP: {msg}");
+                                unresolved_shutdown_errors.push(msg);
                             }
                         }
                     }
                 }
             }
-            if let Some((tid, rpc)) = interrupt_target
-                && let Err(error) = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    rpc.call(
-                        "turn/interrupt",
-                        json!({"threadId": session_id, "turnId": tid}),
-                    ),
-                )
-                .await
-            {
-                eprintln!(
-                    "AReaL ACP: shutdown turn/interrupt timed out for {session_id}/{tid}: {error}"
-                );
+            if let Some((tid, rpc, release_dir)) = interrupt_target {
+                if let Err(err) = interrupt_admitted_turn(&rpc, &session_id, &tid).await {
+                    let msg = format!(
+                        "shutdown turn/interrupt failed (sessionId={session_id}, turnId={tid}): {err}"
+                    );
+                    eprintln!("AReaL ACP: {msg}");
+                    unresolved_shutdown_errors.push(msg);
+                }
+                if let Some(dir) = release_dir {
+                    backend.release_workspace_binding(&dir).await;
+                }
             }
         }
         state.event_pump.abort();
+        backend.release_workspace_binding(&state.data_dir).await;
     }
+
+    // 对此前断连或中断被拒保留的已知 Turn 归属再做一次重连清理，若仍失败则通过退出错误显式暴露。
+    for item in unresolved_turns {
+        match tokio::time::timeout(
+            Duration::from_secs(3),
+            backend.reattach_workspace(&item.cwd, Some(item.data_dir.clone())),
+        )
+        .await
+        {
+            Ok(Ok(reconn)) => {
+                if let Err(err) =
+                    interrupt_admitted_turn(&reconn.rpc, &item.session_id, &item.turn_id).await
+                {
+                    let msg = format!(
+                        "shutdown cleanup turn/interrupt failed (sessionId={}, turnId={}, requestId={}): {err}",
+                        item.session_id, item.turn_id, item.request_id
+                    );
+                    eprintln!("AReaL ACP: {msg}");
+                    unresolved_shutdown_errors.push(msg);
+                }
+                backend.release_workspace_binding(&reconn.data_dir).await;
+            }
+            Ok(Err(error)) => {
+                let msg = format!(
+                    "shutdown reconnect failed for unresolved turn (sessionId={}, turnId={}): {error:#}",
+                    item.session_id, item.turn_id
+                );
+                eprintln!("AReaL ACP: {msg}");
+                unresolved_shutdown_errors.push(msg);
+            }
+            Err(_) => {
+                let msg = format!(
+                    "shutdown reconnect timed out for unresolved turn (sessionId={}, turnId={})",
+                    item.session_id, item.turn_id
+                );
+                eprintln!("AReaL ACP: {msg}");
+                unresolved_shutdown_errors.push(msg);
+            }
+        }
+    }
+
     let shutdown_res = backend.shutdown().await;
     drop(out_tx);
     let _ = tokio::time::timeout(Duration::from_secs(1), writer_task).await;
-    shutdown_res
+    shutdown_res?;
+    if !unresolved_shutdown_errors.is_empty() {
+        bail!(
+            "ACP shutdown completed with unresolved turn cleanup: {}",
+            unresolved_shutdown_errors.join("; ")
+        );
+    }
+    Ok(())
+}
+
+/// 统一的 Turn 绑定中断路径：同时校验外层超时与 Core RPC 拒绝（`Ok(Err(...))`），绝不静默丢弃失败。
+async fn interrupt_admitted_turn(
+    rpc: &RpcClient,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<(), String> {
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        rpc.call(
+            "turn/interrupt",
+            json!({"threadId": session_id, "turnId": turn_id}),
+        ),
+    )
+    .await
+    {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(format!("{error:#}")),
+        Err(_) => Err("turn/interrupt timed out".into()),
+    }
+}
+
+/// 依据 Core 错误契约区分显式拒绝与不确定状态（Storage / OperationOutcome / unknown）：
+/// 仅当 Core 明确声明 `outcome.kind` 为 `rejected`/`noMutation` 或明确的非存储校验拒绝码时返回 true。
+pub(super) fn is_explicit_core_rejection(error_text: &str) -> bool {
+    let Some(json_str) = error_text.strip_prefix("Core: ") else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(json_str) else {
+        return false;
+    };
+    if let Some(kind) = parsed.pointer("/data/outcome/kind").and_then(Value::as_str) {
+        return matches!(kind, "rejected" | "noMutation");
+    }
+    if parsed
+        .pointer("/data/recovery/kind")
+        .and_then(Value::as_str)
+        .is_some_and(|r| r != "none")
+    {
+        return false;
+    }
+    matches!(
+        parsed["code"].as_i64(),
+        Some(-32600 | -32601 | -32602 | -32001 | -32004 | -32009 | -32010)
+    )
 }
 
 fn emit_turn_resolution(
@@ -1515,13 +1775,12 @@ fn emit_turn_resolution(
 }
 
 enum ReconcileOutcome {
-    Admitted(String, RpcClient),
-    NotAdmitted,
+    Admitted(String, RpcClient, Option<PathBuf>),
     Unknown(String),
 }
 
-/// 通过 `areal/request/read`（必要时重连 Core）按原 `(threadId, requestId)` 精确对账 Turn 准入回执，
-/// 绝不从 `thread/read` 猜测最新的 `inProgress` Turn。
+/// 通过 `areal/request/read`（必要时通过 `reattach_workspace` 重连原服务）按原 `(threadId, requestId)` 精确对账 Turn 准入回执。
+/// 依据 `docs/api/desktop.md`，空 `data` 表示未确认（`Unknown`），绝不视作已拒绝或跳过归属保留，也不从 `thread/read` 猜测外部 Turn。
 async fn reconcile_turn_admission(
     rpc: &RpcClient,
     backend: &Arc<Backend>,
@@ -1534,67 +1793,86 @@ async fn reconcile_turn_admission(
         "threadId": session_id,
         "requestId": request_id,
     });
-    let (active_rpc, response) = match tokio::time::timeout(
+    let (active_rpc, release_dir) = match tokio::time::timeout(
         Duration::from_secs(2),
         rpc.call("areal/request/read", query.clone()),
     )
     .await
     {
-        Ok(Ok(value)) => (rpc.clone(), Ok(value)),
+        Ok(Ok(first_val)) => {
+            if let Some(tid) = extract_admitted_turn_id(&first_val, session_id, request_id) {
+                return ReconcileOutcome::Admitted(tid, rpc.clone(), None);
+            }
+            (rpc.clone(), None)
+        }
         _ => match tokio::time::timeout(
             Duration::from_secs(3),
-            backend.connect_workspace(cwd, &[], Some(data_dir.to_path_buf())),
+            backend.reattach_workspace(cwd, Some(data_dir.to_path_buf())),
         )
         .await
         {
-            Ok(Ok(reconnected)) => {
-                let res = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    reconnected.rpc.call("areal/request/read", query),
-                )
-                .await;
-                match res {
-                    Ok(Ok(value)) => (reconnected.rpc, Ok(value)),
-                    Ok(Err(error)) => (reconnected.rpc, Err(format!("{error:#}"))),
-                    Err(_) => (
-                        reconnected.rpc,
-                        Err("areal/request/read timed out after reconnect".into()),
-                    ),
-                }
-            }
+            Ok(Ok(reconnected)) => (reconnected.rpc, Some(reconnected.data_dir)),
             Ok(Err(error)) => {
                 return ReconcileOutcome::Unknown(format!("reconnect failed: {error:#}"));
             }
             Err(_) => return ReconcileOutcome::Unknown("reconnect timed out".into()),
         },
     };
-    match response {
-        Ok(value) => {
-            let admitted = value["data"].as_array().and_then(|entries| {
-                entries.iter().find_map(|entry| {
-                    let req_matches = entry["requestId"].as_str() == Some(request_id);
-                    let thread_matches = entry["threadId"].as_str().is_none_or(|t| t == session_id);
-                    let method_matches = entry["method"]
-                        .as_str()
-                        .is_none_or(|m| m == "areal/turn/start");
-                    if req_matches && thread_matches && method_matches {
-                        entry
-                            .pointer("/result/turn/id")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                    } else {
-                        None
-                    }
-                })
-            });
-            match admitted {
-                Some(turn_id) => ReconcileOutcome::Admitted(turn_id, active_rpc),
-                None => ReconcileOutcome::NotAdmitted,
+
+    // 对空回执做有界重读（覆盖第二连接在插件刷新/落盘前先读到空列表的竞态），若仍为空则保持 Unknown。
+    let mut last_err: Option<String> = None;
+    for attempt in 0..3 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            active_rpc.call("areal/request/read", query.clone()),
+        )
+        .await
+        {
+            Ok(Ok(value)) => {
+                if let Some(tid) = extract_admitted_turn_id(&value, session_id, request_id) {
+                    return ReconcileOutcome::Admitted(tid, active_rpc, release_dir);
+                }
+                last_err = None;
+            }
+            Ok(Err(error)) => {
+                last_err = Some(format!("{error:#}"));
+                break;
+            }
+            Err(_) => {
+                last_err = Some("areal/request/read timed out".into());
+                break;
             }
         }
-        Err(detail) => ReconcileOutcome::Unknown(detail),
     }
+    if let Some(dir) = release_dir {
+        backend.release_workspace_binding(&dir).await;
+    }
+    ReconcileOutcome::Unknown(
+        last_err
+            .unwrap_or_else(|| "no durable receipt observed; turn admission unconfirmed".into()),
+    )
+}
+
+fn extract_admitted_turn_id(value: &Value, session_id: &str, request_id: &str) -> Option<String> {
+    value["data"].as_array()?.iter().find_map(|entry| {
+        let req_matches = entry["requestId"].as_str() == Some(request_id);
+        let thread_matches = entry["threadId"].as_str().is_none_or(|t| t == session_id);
+        let method_matches = entry["method"]
+            .as_str()
+            .is_none_or(|m| m == "areal/turn/start");
+        if req_matches && thread_matches && method_matches {
+            entry
+                .pointer("/result/turn/id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        }
+    })
 }
 
 fn finalize_pending_close(
@@ -1628,14 +1906,7 @@ fn spawn_interrupt(
     tx: mpsc::UnboundedSender<InternalEvent>,
 ) {
     tokio::spawn(async move {
-        let result = rpc
-            .call(
-                "turn/interrupt",
-                json!({"threadId": thread_id, "turnId": turn_id}),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| format!("{error:#}"));
+        let result = interrupt_admitted_turn(&rpc, &thread_id, &turn_id).await;
         let _ = tx.send(InternalEvent::InterruptOutcome {
             session_id: thread_id,
             conn_gen,
@@ -2052,9 +2323,9 @@ fn handle_session_prompt(
                 _ => StartOutcome::Rejected,
             },
             Err(error) => {
-                // 仅当收到 Core 结构化 JSON-RPC 拒绝时判定为未准入；传输断连或超时一律记为 Uncertain 并通过 areal/request/read 对账。
+                // 仅当收到 Core 明确非存储/非未决的拒绝时判定为 Rejected；存储/未决错误及传输异常一律记为 Uncertain。
                 let text = format!("{error:#}");
-                if text.starts_with("Core: {") {
+                if is_explicit_core_rejection(&text) {
                     StartOutcome::Rejected
                 } else {
                     StartOutcome::Uncertain
@@ -2127,14 +2398,49 @@ fn handle_core_event(
     let method = event["method"].as_str().unwrap_or("");
     let params = &event["params"];
 
-    // 线程级无 Turn 绑定事件先处理：计划与上下文压缩。
+    // 线程级无 Turn 绑定事件先处理：配置同步、计划与上下文压缩。
     if params["threadId"].as_str() == Some(session_id) {
         match method {
+            "areal/thread/configured" => {
+                let cfg = &params["configuration"];
+                if cfg.is_object() {
+                    if let Some(rev) = cfg["revision"].as_u64() {
+                        state.config_revision = rev;
+                    }
+                    if let Some(opts) = cfg.get("options").filter(|v| v.is_object()) {
+                        state.config_options = opts.clone();
+                        state.append_instructions =
+                            opts["appendInstructions"].as_str().map(str::to_owned);
+                    }
+                    if let Some(m) = format_effective_model(cfg) {
+                        state.current_model = Some(m);
+                    }
+                    state.current_effort = cfg["parameters"]["reasoningEffort"]
+                        .as_str()
+                        .unwrap_or("default")
+                        .to_owned();
+                    state.current_mode =
+                        infer_mode_from_config(cfg, &state.current_mode, state.perm_caps);
+                    let cfg_opts = state.config_options_json();
+                    let _ = out_tx.send(protocol::session_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "config_option_update",
+                            "configOptions": cfg_opts,
+                        }),
+                    ));
+                }
+                return;
+            }
             "areal/plan/updated" => {
                 let _ = out_tx.send(protocol::plan_update(session_id, &params["plan"]));
                 return;
             }
             "areal/context/compacted" => {
+                // 先按 FIFO 吸收之前“回执先于广播”的同次手动压缩延迟事件，防止把 A 操作的晚到事件错归给正在进行的 B 操作！
+                if state.pending_reply_first_compactions.pop_front().is_some() {
+                    return;
+                }
                 if let Some(cmp) = state.active_compaction.as_mut() {
                     if !cmp.emitted_update {
                         cmp.emitted_update = true;
@@ -2146,8 +2452,6 @@ fn handle_core_event(
                             params,
                         ));
                     }
-                } else if state.suppressed_compaction_events > 0 {
-                    state.suppressed_compaction_events -= 1;
                 } else {
                     let cid = uuid::Uuid::new_v4().to_string();
                     let _ = out_tx.send(protocol::compaction_update(
@@ -2168,8 +2472,6 @@ fn handle_core_event(
                             session_id, &cid, "failed", params,
                         ));
                     }
-                } else if state.suppressed_compaction_events > 0 {
-                    state.suppressed_compaction_events -= 1;
                 } else {
                     let cid = uuid::Uuid::new_v4().to_string();
                     let _ = out_tx.send(protocol::compaction_update(
