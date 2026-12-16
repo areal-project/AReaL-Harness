@@ -2,6 +2,12 @@
 
 # Browser v1 契约
 
+新建桌面标签时，工具栏在本地接收输入，启动期间只显示空白引导。项目、会话和本次打开意图共同持有草稿。回车提交的地址在原页面确认后按页面与文档代际导航一次。切换会话或关闭面板会撤销未派发的导航。未确认的打开保留草稿，刷新时查询原操作。
+
+Host 在当前部署内按规范路径、设备号、inode、字节数、纳秒级修改和状态变更时间、模式及预期 SHA-256 复用可执行文件校验。独立运行时的清单验证可供本次启动复用。每次创建会话、查询或操作浏览器配置文件时，Host 都会重新打开文件核对身份，变化时重新计算哈希。新进程中的 Rust worker 独立验证 Node、脚本和 Chromium。
+
+构建 Core 和 GUI 后，用 `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` 在隔离 Electron 中测量 30 组新会话及同会话新标签。各阶段从点击加号起算，另记选择菜单项到实际输入的耗时。worker READY 包含通知到达渲染进程的耗时。
+
 交互桌面在同一连接上协商 `browserInteractiveV1` 后，通过 `browser.page.command` 的 `op=input` 发送单个 `mouse`、`wheel`、`key`、`insertText` 或 `resize` 事件。坐标为 CSS 像素，输入法只提交已确认文本。首次人工操作自动请求 `browser.control.take`，等待在途动作排空并以原命令 ID 查询回执，再用新 fence 操作。布局调整不抢占控制权。事件不能携带脚本或任意 CDP 方法。
 
 本机交互桌面的 `hybrid` 帧订阅通过 `browser.updated.navigation` 接收当前文档的 HTTP(S) 地址或 `about:blank`、标题、前后退能力和开发者工具状态。地址为 blob、data 或超过 8192 字节时隐藏地址和标题，保留历史能力。Host 按订阅流和页面代次核对并去重，只在本机发送，普通订阅和命令回执不含此字段。开发者工具打开期间暂停画面，关闭工具后恢复。

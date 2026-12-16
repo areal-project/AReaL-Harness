@@ -242,7 +242,7 @@ export function ExecutableSideChatPane({
   );
   const openBrowser = useCallback(
     async (url?: string, create = false) => {
-      if (services.browserRuntime && !browser.workspace) {
+      if (services.browserRuntime && (!browser.workspace || (create && !url))) {
         launch.queue(create, url);
         setResource("preview");
         return;
@@ -395,6 +395,7 @@ export function ExecutableSideChatPane({
           projectId={project.id}
           threadId={tab.childId}
           pageId={browserPageId(resource)!}
+          initialAddress={launch.addressFor(browserPageId(resource)!)}
           state={browser.state}
           requestPage={browser.request}
           thread={thread}

@@ -286,7 +286,7 @@ fn gc_requires_signed_identity_exclusive_lease_and_confirmed_exit() {
     fs::write(store.root.join(".profile-version"), "148.0.0.0").unwrap();
     assert!(
         store
-            .profile_floor(&store.verify(&store.current()).unwrap())
+            .profile_floor(&store.verify(&store.current()).unwrap().0)
             .is_err()
     );
 }
@@ -749,6 +749,44 @@ impl super::super::BrowserService {
         let params = json!({"userIntent":true,"commandId":super::super::uuid(),"archive":fixture.archive,"descriptor":descriptor});
         (fixture._temp, params)
     }
+}
+
+#[tokio::test]
+async fn scope_rechecks_pins_before_each_worker_entry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let host = f.host();
+            let service = host.browsers();
+            service.install_runtime(&host, f.request()).await.unwrap();
+            let deployment = service.deployment().unwrap();
+            let provider = deployment.bundled.as_ref().unwrap();
+            provider.bind("project", &f.root.join("workspace")).unwrap();
+            let fence = json!({"workspaceId":"project"});
+            let scope = |method: &str| provider.scope(&mut json!({"method":method}), &fence);
+            let methods = [
+                "browser.profile.query",
+                "browser.profile.command",
+                "browser.session.open",
+            ];
+            for method in methods {
+                scope(method).unwrap();
+            }
+            fs::write(
+                f.store().current().join(APP).join(BASE).join("node"),
+                "swapped",
+            )
+            .unwrap();
+            for method in methods {
+                assert_eq!(
+                    scope(method).unwrap_err().to_string(),
+                    "FORBIDDEN",
+                    "{method}"
+                );
+            }
+            service.stop_provider().unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

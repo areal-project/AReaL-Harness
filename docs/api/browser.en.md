@@ -2,6 +2,12 @@
 
 # Browser v1 contract
 
+New desktop tabs accept address input locally while showing a blank guide during startup. The draft belongs to one project, thread and open intent. Enter queues one navigation for the confirmed page and document generation. Switching threads or closing the panel cancels unsent navigation. An unconfirmed open retains the draft and refresh checks the original operation.
+
+For the current deployment the Host caches executable checks by canonical path, device, inode, size, nanosecond modification and change times, mode and expected SHA-256. Standalone runtime inventory verification seeds the launch checks. Before each session open, profile query or profile command, the Host rechecks the files by handle and recomputes hashes on changes. Each new Rust worker independently verifies Node, the worker script and Chromium.
+
+After building Core and the GUI, run `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` for 30 pairs of fresh sessions and same-session tabs in isolated Electron. Timings start at the plus click and include a separate menu-selection-to-input interval. Worker READY includes delivery to the renderer.
+
 After negotiating `browserInteractiveV1` on the same connection, the desktop sends one `mouse`, `wheel`, `key`, `insertText` or `resize` event using `browser.page.command` with `op=input`. Coordinates use CSS pixels. IME sends only committed text. Human interaction automatically requests `browser.control.take`, waits for in-flight work to drain, reads pending receipts by original command ID and uses the new fence. Layout changes do not take control. Events cannot carry scripts or arbitrary CDP methods.
 
 Local interactive desktop subscriptions using `hybrid` receive the current HTTP(S) URL or `about:blank`, title, history capabilities and inspector status in `browser.updated.navigation`. For blob, data or oversized URLs (over 8192 bytes), the Host suppresses the URL and title while retaining history capabilities. The Host checks the stream and page fence and skips duplicate updates. Regular subscriptions and command receipts omit this field. Closing Developer Tools resumes the paused preview.

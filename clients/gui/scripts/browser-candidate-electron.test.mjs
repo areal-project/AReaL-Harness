@@ -35,6 +35,7 @@ export async function electronCandidate({
   origin,
   calls,
   checkNetwork,
+  probe,
 }) {
   const script = join(root, "candidate.cjs");
   const bundle = join(root, "candidate.js");
@@ -42,7 +43,9 @@ export async function electronCandidate({
     stdin: {
       resolveDir: join(gui, "renderer"),
       loader: "tsx",
-      contents: `
+      contents:
+        probe?.contents ??
+        `
  import React from "react";
  import {createRoot} from "react-dom/client";
  import {HostBrowser,HostClient} from "@areal/client";
@@ -98,7 +101,7 @@ export async function electronCandidate({
     if(request.url==="areal-ui://app/style.css")return new Response(fs.readFileSync(${JSON.stringify(join(gui, "renderer/dist/assets", css))}),{headers:{"Content-Type":"text/css"}});
     return new Response('<!doctype html><link rel="stylesheet" href="/style.css"><div id="root" style="height:100vh"></div>',{headers:{"Content-Type":"text/html"}});
   });
-  const win=new BrowserWindow({width:720,height:590,show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false}});
+  const win=new BrowserWindow({width:${probe ? 900 : 720},height:${probe ? 760 : 590},show:false,webPreferences:{sandbox:true,contextIsolation:true,backgroundThrottling:false}});
   await win.loadURL("areal-ui://app/");
  });`,
   );
@@ -137,6 +140,7 @@ export async function electronCandidate({
     await page.evaluate((t) => (window.target = t), target);
     await page.addScriptTag({ path: bundle, type: "module" });
     await page.waitForFunction(() => window.ready?.());
+    if (probe) return await probe.run(page);
     const preview = (params) => page.evaluate((p) => window.preview(p), params);
     const opened = await preview({ operation: "openLink", url: origin + "/" });
     const pageId = opened.browser.pageId;

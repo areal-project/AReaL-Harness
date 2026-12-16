@@ -33,7 +33,9 @@ import {
 
 window.calls = [];
 window.opens = [];
+window.navigations = [];
 window.errors = [];
+window.previewListeners = new Set();
 window.getDiagnostics = getRendererErrorRecords;
 window.clearDiagnostics = clearRendererErrorRecords;
 window.statusData = { phase: "missing", digest:"a".repeat(64), canManage:true, canPrefetch:true,
@@ -42,13 +44,28 @@ const services = {
   browserPrefetchAllowed: true,
   browserRuntime: async (p,t,input) => {
     window.calls.push(input.action);
+    if (input.action === "status" && window.deferStatus)
+      await new Promise(resolve => { window.resumeStatus = resolve; });
     if(input.action==="prefetch"||input.action==="install")
       Object.assign(window.statusData,{phase:"installing",operationId:"op",reason:undefined});
     if(input.action==="cancel") Object.assign(window.statusData,{phase:"missing",reason:"cancelled",operationId:undefined});
+    window.returnedPhase = window.statusData.phase;
     return {...window.statusData};
   },
   browserFrames: listener => { window.frame=listener; return () => {window.frame=undefined} },
+  onPreviewEvent: listener => {
+    window.previewListeners.add(listener);
+    return () => window.previewListeners.delete(listener);
+  },
   preview: async input => {
+    if (input.operation === "state" && input.reconcile && window.deferState)
+      await new Promise(resolve => { window.resumeState = resolve; });
+    if (input.operation === "state" && window.priorPages)
+      return {workspace:{workspaceId:"ws-fixture",selectedPageId:window.priorPages.at(-1),
+        pages:window.priorPages.map(pageId=>({pageId}))}};
+    if (input.operation === "show" && window.failShow) throw Error("UNKNOWN");
+    if (window.shown && ["state", "show", "back", "forward", "reload"].includes(input.operation))
+      return window.shown;
     if(input.operation==="subscribe" && window.blockSubscribe){
       await new Promise(() => {});
     }
@@ -64,6 +81,11 @@ const services = {
         window.openingInFlight = false;
       }
     }
+    if(input.operation==="show") return {phase:"ready",browser:{pageId:"page"},workspace:{workspaceId:"ws-fixture",selectedPageId:"page"}};
+    if(input.operation==="navigate"){
+      window.navigations.push(input);
+      return {workspace:{workspaceId:"ws-fixture",selectedPageId:"page",sequence:2},browser:{pageId:"page"}};
+    }
     if(input.operation==="state" && window.opens.length > 0 && window.stateWorkspaceAfterNewPage){
       return { workspace:{workspaceId:"ws-fixture", selectedPageId:"page", sequence:1}, browser:{pageId:"page"} };
     }
@@ -72,25 +94,26 @@ const services = {
 };
 function Fixture(){
   const [projectId, change] = useState("p");
+  const [threadId, switchThread] = useState("t");
   const [ready, start] = useState(false);
   const [settings, showSettings] = useState(false);
   const [restorationTick, setRestorationTick] = useState(0);
   const [requestVersion, setRequestVersion] = useState(0);
   const panels=useWorkspacePanels();
-  const session={projectId, project:{id:projectId},threadId:"t", restorationOwner:{projectId, tick: restorationTick}};
+  const session={projectId, project:{id:projectId},threadId, restorationOwner:{projectId, tick: restorationTick}};
   const preview=useWorkspacePreview(services,session,panels,e=>window.errors.push(e),!settings);
   useBrowserPrefetch(services,ready,projectId,"t");
   const runtimeRequest = requestVersion === 0
     ? services.browserRuntime
     : (p, t, input) => services.browserRuntime(p, t, input);
-  window.controls={start,change,showSettings,link:preview.onLink,open:preview.openBrowser,
+  window.controls={start,change,switchThread,showSettings,link:preview.onLink,open:preview.openBrowser,
     bumpRestoration:()=>setRestorationTick(v=>v+1),
     swapRequest:()=>setRequestVersion(v=>v+1),
     close:panels.hidePanel,restore:()=>panels.selectPanel("preview"),setApplicationPreferences};
-  const owner={projectId,threadId:"t"};
+  const owner={projectId,threadId};
   if(settings) return <BrowserSettings prefetchAllowed />;
-  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
-  if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" />;
+  if(panels.view.panel==="preview") return <RuntimePanel key={projectId+threadId+preview.launch.sequence} {...owner} request={runtimeRequest} launch={preview.launch} cancel={panels.hidePanel} slowDiagnosticMs={window.slowDiagnosticMs} slowOpenMs={window.slowOpenMs}/>;
+  if(panels.view.panel==="browser:page") return <HostBrowserPanel {...owner} services={services} pageId="page" initialAddress={preview.launch.addressFor("page")} />;
   return <input aria-label="Draft" autoFocus/>;
 }
 function Panel(){
@@ -451,6 +474,199 @@ try {
     if (process.env.AREAL_BROWSER_UX_SHOTS)
       await page.screenshot({ path: join(process.env.AREAL_BROWSER_UX_SHOTS, name + ".png") });
   };
+  const earlyAddress = page.locator('input[name="url"]');
+  for (const end of ["success", "unknown", "switch", "thread", "cancel", "draft"]) {
+    await reset();
+    await page.evaluate(() => {
+      window.slowOpenMs = 50;
+      window.statusData.phase = "ready";
+      window.controls.open(true);
+    });
+    await page.waitForFunction(() => window.finish);
+    assert.equal(await earlyAddress.isEnabled(), true);
+    assert.equal(await page.locator("canvas").count(), 0);
+    assert(
+      await earlyAddress.evaluate(
+        (input) => document.activeElement === input && input.name === "url",
+      ),
+    );
+    await earlyAddress.fill("localhost:8787/first");
+    if (end !== "draft") {
+      await earlyAddress.press("Enter");
+      await earlyAddress.press("Enter");
+    }
+    await earlyAddress.fill("second.example/in-progress");
+    assert.deepEqual(await page.evaluate(() => window.navigations), []);
+    if (end === "switch") await page.evaluate(() => window.controls.change("other"));
+    if (end === "thread") await page.evaluate(() => window.controls.switchThread("other"));
+    if (end === "cancel") await page.getByRole("button", { name: "关闭面板" }).click();
+    // React 提交归属变化后再投递旧响应，确保确实命中切换后迟到的场景。
+    if (end === "switch" || end === "thread" || end === "cancel")
+      await page.waitForFunction(() => window.opens[0].signal.aborted);
+    await page.evaluate((end) => {
+      window.unknown = end === "unknown";
+      window.finish();
+    }, end);
+    if (end === "switch" || end === "thread" || end === "cancel") {
+      if (end === "cancel") {
+        await page.getByLabel("Draft").waitFor();
+        await page.evaluate(() => window.controls.restore());
+      }
+      await label("打开浏览器").waitFor();
+      assert.equal(
+        await earlyAddress.inputValue(),
+        end === "cancel" ? "second.example/in-progress" : "",
+      );
+    } else {
+      await label(end === "unknown" ? "页面操作未确认" : "等待首帧").waitFor();
+      assert.equal(await earlyAddress.inputValue(), "second.example/in-progress");
+      assert(await earlyAddress.evaluate((input) => input === document.activeElement));
+    }
+    assert.deepEqual(
+      await page.evaluate(() => window.navigations.map(({ pageId, url }) => [pageId, url])),
+      end === "success" ? [["page", "http://localhost:8787/first"]] : [],
+    );
+    assert.equal(await page.evaluate(() => window.opens.length), 1);
+  }
+  for (const action of ["Escape", "后退", "前进", "刷新页面", "document", "url", "failed"]) {
+    await reset();
+    await page.evaluate(() => {
+      window.statusData.phase = "ready";
+      window.controls.open(true);
+    });
+    await page.waitForFunction(() => window.finish);
+    await earlyAddress.fill("unsubmitted.example");
+    await page.evaluate((action) => {
+      window.failShow = action === "failed";
+      window.shown = {
+        phase: "ready",
+        url: "https://real.example/path",
+        documentGeneration: 1,
+        browser: { pageId: "page", control: "human", canGoBack: true, canGoForward: true },
+        workspace: {
+          workspaceId: "ws-fixture",
+          selectedPageId: "page",
+          pages: [{ pageId: "page" }],
+        },
+      };
+      window.finish();
+    }, action);
+    if (action === "failed") {
+      await page.getByRole("alert").waitFor();
+      assert(await earlyAddress.isDisabled());
+      continue;
+    }
+    await label("等待首帧").waitFor();
+    assert.equal(await earlyAddress.inputValue(), "unsubmitted.example");
+    const lock = page.locator(".browser-location .lucide-lock-keyhole");
+    assert.equal(await lock.count(), 0);
+    if (action === "Escape") await page.keyboard.press("Escape");
+    else if (action === "document" || action === "url") {
+      if (action === "url") await earlyAddress.blur();
+      await page.evaluate((action) => {
+        window.shown =
+          action === "document"
+            ? { ...window.shown, documentGeneration: 2 }
+            : { ...window.shown, url: "https://next.example/" };
+        for (const notify of window.previewListeners) notify({ projectId: "p", threadId: "t" });
+      }, action);
+    } else await page.getByRole("button", { name: action, exact: true }).click();
+    await lock.waitFor();
+    assert.equal(
+      await earlyAddress.inputValue(),
+      action === "url" ? "next.example" : "real.example",
+    );
+    await earlyAddress.fill("other.example");
+    assert.equal(await lock.count(), 0);
+  }
+  await reset();
+  await page.evaluate(() => {
+    window.deferStatus = true;
+    window.statusData.phase = "installing";
+    window.controls.open(true);
+  });
+  await page.waitForFunction(() => window.resumeStatus);
+  assert(await earlyAddress.evaluate((input) => input === document.activeElement));
+  await page.keyboard.insertText("during.example");
+  await page.evaluate(() => {
+    window.originalInput = document.activeElement;
+    window.deferStatus = false;
+    window.resumeStatus();
+  });
+  for (const phase of ["installing", "verified", "starting", "ready"]) {
+    await page.evaluate((phase) => {
+      window.statusData.phase = phase;
+    }, phase);
+    await page.waitForFunction((phase) => window.returnedPhase === phase, phase);
+    if (phase === "installing") await label("50%").waitFor();
+    if (phase === "verified") await label("正在验证").waitFor();
+    if (phase === "ready") await page.waitForFunction(() => window.finish);
+    assert(
+      await earlyAddress.evaluate(
+        (input) =>
+          input === window.originalInput && input === document.activeElement && !input.disabled,
+      ),
+    );
+    assert.equal(await earlyAddress.inputValue(), "during.example");
+    if (phase === "starting") await page.keyboard.press("Enter");
+  }
+  await page.evaluate(() => window.finish());
+  await label("等待首帧").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.navigations.map((n) => n.url)), [
+    "https://during.example/",
+  ]);
+
+  for (const retry of ["status", "state", "warm", "warm-refresh", "late"]) {
+    await reset();
+    await page.evaluate((retry) => {
+      window.statusData.phase = "ready";
+      if (retry.startsWith("warm")) window.priorPages = ["old", "selected"];
+      window.controls.open(true);
+    }, retry);
+    await page.waitForFunction(() => window.finish);
+    await page.evaluate(() => {
+      window.unknown = true;
+      window.finish();
+      window.finish = undefined;
+    });
+    await label("页面操作未确认").waitFor();
+    await page.evaluate((retry) => {
+      window.unknown = false;
+      window.deferStatus = retry === "status";
+      window.deferState = retry === "state";
+      if (retry.startsWith("warm")) window.priorPages.reverse();
+      if (retry === "late") window.stateWorkspaceAfterNewPage = true;
+    }, retry);
+    if (retry === "warm-refresh") {
+      await page.getByRole("button", { name: "刷新状态" }).click();
+      await label("页面操作未确认").waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => window.opens.length), 1);
+    }
+    if (retry === "status" || retry === "state") {
+      await page.getByRole("button", { name: "打开浏览器" }).click();
+      await page.waitForFunction(() => window.resumeStatus || window.resumeState);
+      await earlyAddress.fill("superseded.example");
+      await earlyAddress.press("Enter");
+    }
+    await earlyAddress.fill("retry.example");
+    await earlyAddress.press("Enter");
+    await page.evaluate(() => {
+      window.deferStatus = window.deferState = false;
+      window.resumeStatus?.();
+      window.resumeState?.();
+    });
+    if (retry !== "late") {
+      await page.waitForFunction(() => window.finish);
+      await page.evaluate(() => window.finish());
+    }
+    await label("等待首帧").waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => window.navigations.map((n) => [n.pageId, n.url])),
+      [["page", "https://retry.example/"]],
+      retry,
+    );
+    assert.equal(await page.evaluate(() => window.opens.length), retry === "late" ? 1 : 2);
+  }
   await reset(true);
   await page.addStyleTag({
     content:

@@ -128,7 +128,18 @@ fn prepare_system_git(execution: &mut Execution) {
                 .entry(name.into())
                 .or_insert_with(|| value.into());
         }
-        if let Some(db) = trusted_xcrun_db() {
+        // 浏览器由固定解释器直接执行已验证脚本，没有工具搜索路径。
+        // 给每个短命进程生成 Git 专用数据库会同步启动 xcodebuild，阻塞页面就绪。
+        let pinned_script = !execution.env.contains_key("PATH")
+            && execution.trusted_executable.is_some()
+            && execution.argv.first().is_some_and(|program| {
+                execution.builtin_executables.iter().any(|path| {
+                    path.is_absolute()
+                        && path.as_os_str() == std::ffi::OsStr::new(program)
+                        && Some(path) != execution.trusted_executable.as_ref()
+                })
+            });
+        if !pinned_script && let Some(db) = trusted_xcrun_db() {
             execution
                 .env
                 .entry("xcrun_db".into())

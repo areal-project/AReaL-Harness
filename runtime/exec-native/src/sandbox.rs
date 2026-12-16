@@ -336,8 +336,9 @@ pub fn command(execution: &Execution, profile: Profile) -> Result<Vec<String>> {
         }
     }
     #[cfg(target_os = "macos")]
-    if let Some(db) = crate::trusted_xcrun_db()
-        && execution.env.get("xcrun_db").map(Path::new) == Some(db)
+    if let Some(requested) = execution.env.get("xcrun_db")
+        && let Some(db) = crate::trusted_xcrun_db()
+        && Path::new(requested) == db
         && db.canonicalize().ok().as_deref() == Some(db)
     {
         // 只对可信宿主生成的单文件只读缓存放行，绝不信任调用方传入的任意 xcrun_db 路径。

@@ -2,7 +2,7 @@ import { desktopInput } from "./host-browser/desktopInput.js";
 import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
 import { HumanResources } from "./host-browser/HumanResources.js";
 import { PanelExiting } from "./app-shell/PanelPresence.js";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrowserToolbar, type BrowserAction } from "./host-browser/BrowserToolbar.js";
 import { transfer } from "./host-browser/transfer.js";
 import { invoke } from "./host-browser/profile.js";
@@ -26,6 +26,7 @@ export function HostBrowserPanel({
   action,
   thread,
   fullAddress,
+  initialAddress,
   services,
   projectId,
   threadId,
@@ -34,6 +35,7 @@ export function HostBrowserPanel({
   action?: Action;
   thread?: Data;
   fullAddress?: boolean;
+  initialAddress?: import("./host-browser/useBrowserLaunch.js").AddressDraft;
   services: PlatformServices;
   projectId: string;
   threadId: string;
@@ -43,11 +45,25 @@ export function HostBrowserPanel({
   const editor = useRef<HTMLSpanElement>(null);
   const viewport = useRef<{ width: number; height: number } | undefined>(undefined);
   const address = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(initialAddress);
   const [tools, setTools] = useState(false);
   const [notice, setNotice] = useState("");
   const [pickMode, setPickMode] = useState<"waiting" | "active">();
   const picking = pickMode !== undefined;
   const [snapshot, setSnapshot] = useState<Data>();
+  const previousDocument = useRef<Data | undefined>(undefined);
+  useLayoutEffect(() => {
+    // 首次 show 接管仍在输入的草稿。换文档或失焦后页面地址变化时，恢复权威地址。
+    const previous = previousDocument.current;
+    if (
+      snapshot &&
+      previous &&
+      (previous.documentGeneration !== snapshot.documentGeneration ||
+        (!draft?.focused && previous.url !== snapshot.url))
+    )
+      setDraft(undefined);
+    if (snapshot) previousDocument.current = snapshot;
+  }, [snapshot, draft]);
   const selected = snapshot?.workspace?.selectedPageId ?? pageId;
   const human = snapshot?.browser?.control === "human";
   const [selection, setSelection] = useState<Selection>();
@@ -314,6 +330,7 @@ export function HostBrowserPanel({
           ? { ...owner, operation: op, url: browserAddress(value ?? "") }
           : { ...owner, operation: op },
       );
+      setDraft(undefined);
       setSnapshot(next);
     });
   }
@@ -364,6 +381,9 @@ export function HostBrowserPanel({
       <BrowserToolbar
         snapshot={snapshot}
         address={address}
+        draft={!snapshot || draft?.value !== undefined ? draft : undefined}
+        onCancelDraft={() => setDraft(undefined)}
+        addressFailed={!!failure && !snapshot}
         busy={busy}
         picking={picking}
         run={run}
