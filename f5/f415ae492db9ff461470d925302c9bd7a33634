@@ -1,0 +1,81 @@
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_6c796a52582d56::t_b9e955ee0f7560 193
+  s_6c796a52582d56::t_46c71acb89e079 173-192
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_6c796a52582d56::t_f68e65ac23400e 18,203
+clients/gui/renderer/src/AgentHistoryPane.tsx
+  s_6c796a52582d56::t_46c71acb89e079 7-28,31-57
+docs/api/host.en.md
+  s_6c796a52582d56::t_360b975a9838f0 48
+core/host/src/loopback.rs
+  s_6c796a52582d56::t_46abdaa0a588ac 833-839,878-884,1047,1087-1098,1101,1124-1130
+clients/gui/renderer/src/state/projectExecution.ts
+  s_6c796a52582d56::t_f68e65ac23400e 35-56
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_6c796a52582d56::t_46c71acb89e079 137-141
+  s_6c796a52582d56::t_c6dd894c1de701 135-136
+  s_6c796a52582d56::t_1e7f10f83d1d3a 92,134,153-156
+clients/gui/packages/client/src/watched-sessions.ts
+  s_6c796a52582d56::t_f4d1283feedaa8 23-29,104-106,108,113-115,120,139,141-146,253-262,266-276,278-280,283,288,318-319,328-331
+  s_6c796a52582d56::t_46c71acb89e079 116-117,308-317,320-327
+core/host/src/loopback_tests.rs
+  s_6c796a52582d56::t_c568f719276c5d 2751-2752,2769-2770,2788-2790,2792,2818,2822,2837,2864,2866,2872
+  s_6c796a52582d56::t_3c686d1db17140 2771-2773,2777-2787,2791,2793-2817,2819-2821,2823-2836,2838,2840-2848,2852-2859,2861-2863,2865,2867-2871,2873-2876
+  s_6c796a52582d56::t_97cf086754f9ce 2774-2776,2839,2849-2851,2860,2877
+  s_6c796a52582d56::t_dcd29448c16cc0 2753-2755
+  s_6c796a52582d56::t_0a64b8da6df859 2878
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_6c796a52582d56::t_f4d1283feedaa8 93-94
+  s_6c796a52582d56::t_46c71acb89e079 96
+clients/gui/scripts/support/cold-panels.mjs
+  s_6c796a52582d56::t_46c71acb89e079 44-45
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_6c796a52582d56::t_f68e65ac23400e 12,114
+docs/api/host.md
+  s_6c796a52582d56::t_360b975a9838f0 48
+clients/gui/scripts/host-client.test.mjs
+  s_6c796a52582d56::t_f6515f8be87257 1612-1613,1660,1663-1664,1681-1682,1699-1700,1731,1734-1735,1737,1739-1740,1744-1746,1748,1752-1754,1769-1770,1772,1776-1778,1780-1782
+  s_6c796a52582d56::t_46c71acb89e079 1617-1659,1661-1662,1665-1680,1683-1698,1701-1730,1732-1733,1738,1741-1743,1749-1751,1755-1768,1771,1773-1775,1779
+  s_6c796a52582d56::t_9cf2b7f5fea6f5 1614-1616,1736,1747
+clients/gui/renderer/src/SideChatPane.tsx
+  s_6c796a52582d56::t_1e7f10f83d1d3a 117,150,202
+  s_6c796a52582d56::t_46c71acb89e079 217
+clients/gui/packages/client/src/websocket.ts
+  s_6c796a52582d56::t_f4d1283feedaa8 125,131
+  s_6c796a52582d56::t_46c71acb89e079 120-123
+clients/gui/renderer/src/views/WorkspacePanels.test.tsx
+  s_6c796a52582d56::t_46c71acb89e079 1-6,8-12,14-18,21-62
+  s_6c796a52582d56::t_b9e955ee0f7560 7,13,19-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f5f415ae492db9ff461470d925302c9bd7a33634",
+  "prompts": {},
+  "sessions": {
+    "s_6c796a52582d56": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27dab-e462-72c1-b3d9-78912f6733be",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e7f10f83d1d3a": 6,
+    "t_360b975a9838f0": 6,
+    "t_3c686d1db17140": 6,
+    "t_46abdaa0a588ac": 6,
+    "t_46c71acb89e079": 6,
+    "t_97cf086754f9ce": 6,
+    "t_9cf2b7f5fea6f5": 6,
+    "t_b9e955ee0f7560": 6,
+    "t_c568f719276c5d": 6,
+    "t_c6dd894c1de701": 6,
+    "t_dcd29448c16cc0": 6,
+    "t_f4d1283feedaa8": 6,
+    "t_f6515f8be87257": 6,
+    "t_f68e65ac23400e": 6
+  }
+}
