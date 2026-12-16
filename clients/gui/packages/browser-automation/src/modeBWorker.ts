@@ -266,6 +266,7 @@ async function run() {
     }
     if (!side || !current) throw Error();
     const page = side;
+    if (method !== "frame" && method !== "desktopInput") await cast.stop();
     if (method === "prepareInspector") {
       const tab = pages.tabs.get(id);
       const initialUrl = page.page.url();
@@ -280,11 +281,11 @@ async function run() {
         page.page.url() !== initialUrl
       )
         return { rejected: true };
-      cast.stop();
       return { confirmed: true, initialUrl, viewport: tab.viewport };
     }
     if (method === "desktopInput") {
       const event = p as unknown as BrowserDesktopInput;
+      if (event.kind === "resize") await cast.stop();
       const tab = pages.tabs.get(id);
       if (
         !same(current, fence) ||
@@ -299,14 +300,12 @@ async function run() {
       capture = selection = undefined;
       tools.get(page)?.clear();
       if (event.kind === "resize") {
-        cast.stop();
         await pages.resize(tab, { width: event.width, height: event.height, scale: 2 });
         return { confirmed: true, viewport: tab.viewport };
       }
       await sendInput(page.input, event);
       return { confirmed: true };
     }
-    if (method !== "frame") cast.stop();
     if (method === "browser.page.command" && same(current, fence)) {
       let next: string | undefined;
       try {

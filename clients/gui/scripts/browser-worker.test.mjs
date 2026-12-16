@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import {
   copyFile,
   mkdir,
@@ -28,6 +28,37 @@ import {
 
 const require = createRequire(import.meta.url);
 const { serveModeB } = require("../packages/browser-automation/dist/modeBBroker.cjs");
+
+test("desktop resize waits for the previous screenshot to restore its viewport", async (t) => {
+  const { DesktopCast } = await import("../packages/browser-automation/src/modeBDesktop.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const cdp = new EventEmitter();
+  let width = 800;
+  cdp.send = async (method) => {
+    if (method !== "Page.captureScreenshot") return;
+    const previous = width;
+    started.resolve();
+    await release.promise;
+    width = previous;
+    return { data: "" };
+  };
+  const cast = new DesktopCast();
+  await cast.pull(cdp, { width, height: 600, scale: 2 }, 1, "stream");
+  t.mock.timers.tick(140);
+  await started.promise;
+  const resize = async () => {
+    await cast.stop();
+    width = 720;
+  };
+  const pending = resize();
+  await new Promise(setImmediate);
+  assert.equal(width, 800);
+  release.resolve();
+  await pending;
+  assert.equal(width, 720);
+});
 
 // 在测试副本封印前插入断言，使用真正的 Native 启动参数和 Node 权限模型。
 function checkPermissions(workspace) {
