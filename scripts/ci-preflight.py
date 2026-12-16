@@ -791,7 +791,11 @@ def run_plan(
     if (output / "report.json").exists():
         raise ValueError("refusing to overwrite an existing verification attempt")
     platform = platform or sys.platform
-    input_probe = input_probe or (lambda: scope.input_key(root, plan["source"]["baseRevision"]))
+    input_probe = input_probe or (
+        lambda: scope.input_key(
+            root, plan["source"]["baseRevision"], plan["source"].get("prComparison")
+        )
+    )
     identity = verification_evidence.current_identity(plan)
     previous = {}
     for report in dependencies:
@@ -1209,7 +1213,9 @@ def main():
         plan = scope.repository_plan(ROOT, args.base)
 
         def input_probe():
-            return scope.input_key(ROOT, plan["source"]["baseRevision"])
+            return scope.input_key(
+                ROOT, plan["source"]["baseRevision"], plan["source"].get("prComparison")
+            )
 
     requested_items = (
         {part.strip() for raw in args.item for part in raw.split(",") if part.strip()}

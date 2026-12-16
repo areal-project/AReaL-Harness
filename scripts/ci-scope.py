@@ -643,8 +643,10 @@ def changed_paths(root, base):
     )
 
 
-def input_key(root, base):
+def input_key(root, base, pr_comparison=None):
     digest = hashlib.sha256(base.encode())
+    if pr_comparison:
+        digest.update(json.dumps(pr_comparison, sort_keys=True).encode())
     digest.update(git(root, "rev-parse", "HEAD"))
     digest.update(git(root, "diff", "--binary", "--no-ext-diff", "--no-textconv", base, "--"))
     digest.update(
@@ -732,103 +734,193 @@ def resolve_trusted_ancestor(root, revision):
     return None
 
 
-def queue_ruleset(repository, raw):
-    """只接受 GitHub 对 main 返回的生效规则，同一仓库规则集须同时强制入队和四个 Actions 门禁。"""
+def _queue_rules(repository, raw):
     try:
         rules = json.loads(raw)
     except (TypeError, ValueError):
-        return None
+        return None, {}
     if not repository or not isinstance(rules, list) or len(rules) >= 100:
-        return None
-    by_ruleset = {}
+        return None, {}
+    groups = {}
     for rule in rules:
         if not isinstance(rule, dict):
-            return None
+            return None, {}
         if (
             rule.get("ruleset_source_type") != "Repository"
             or rule.get("ruleset_source") != repository
         ):
             continue
-        if rule.get("enforcement", "active") != "active" or rule.get("bypass_actors"):
-            return None
-        key = rule.get("ruleset_id")
-        kind = rule.get("type")
+        key, kind = rule.get("ruleset_id"), rule.get("type")
         params = rule.get("parameters", {})
         if (
             type(key) is not int
             or key <= 0
             or not isinstance(kind, str)
             or not isinstance(params, dict)
+            or rule.get("enforcement", "active") != "active"
+            or rule.get("bypass_actors")
+            or kind in groups.get(key, {})
         ):
-            return None
-        by_ruleset.setdefault(key, {})[kind] = params
-    for key, group in by_ruleset.items():
-        if not {"pull_request", "deletion", "non_fast_forward"} <= group.keys():
-            continue
-        if group.get("merge_queue", {}).get("grouping_strategy") != "ALLGREEN":
-            continue
-        checks = group.get("required_status_checks", {}).get("required_status_checks")
-        if not isinstance(checks, list):
-            continue
-        actions = {
-            check.get("context")
-            for check in checks
-            if isinstance(check, dict)
-            and isinstance(check.get("context"), str)
-            and check.get("integration_id") == 15368
-        }
-        if QUEUE_REQUIRED_CHECKS <= actions:
-            return key
-    return None
+            return None, {}
+        groups.setdefault(key, {})[kind] = params
+    candidates = [key for key, group in groups.items() if "merge_queue" in group]
+    if len(candidates) != 1:
+        return None, {}
+    key = candidates[0]
+    return key, groups[key]
 
 
-def trusted_main_pr(root, pr, comparison, revision):
-    repository = os.environ.get("GITHUB_REPOSITORY")
+def queue_proof(repository, raw, detail):
+    key, group = _queue_rules(repository, raw)
+    try:
+        data = json.loads(detail)
+    except (TypeError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        data = {}
+    actors = data.get("bypass_actors")
+    visible = isinstance(actors, list)
+    exact = data.get("conditions") == {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
+    proof = {
+        "repository": repository,
+        "baseRef": "main",
+        "rulesetId": key,
+        "exactMainRef": exact,
+        "bypassVisibility": "visible" if visible else "unknown",
+        "bypassActorsPresent": bool(actors) if visible else None,
+    }
+    checks = group.get("required_status_checks", {}).get("required_status_checks")
+    actions = {
+        check["context"]
+        for check in (checks if isinstance(checks, list) else [])
+        if isinstance(check, dict)
+        and isinstance(check.get("context"), str)
+        and check.get("integration_id") == 15368
+    }
+    # 两次 API 读取之间规则也可能变化。只接受同一规则集且两边的门禁参数一致。
+    rules = data.get("rules")
+    declared = {
+        rule["type"]: rule.get("parameters", {})
+        for rule in (rules if isinstance(rules, list) else [])
+        if isinstance(rule, dict) and isinstance(rule.get("type"), str)
+    }
+    if not key:
+        reason = "queue-rules-unavailable"
+    elif (
+        not {"pull_request", "deletion", "non_fast_forward"} <= group.keys()
+        or group["merge_queue"].get("grouping_strategy") != "ALLGREEN"
+        or not QUEUE_REQUIRED_CHECKS <= actions
+    ):
+        reason = "required-rules-missing"
+    elif not data:
+        reason = "ruleset-unavailable"
+    elif (
+        type(data.get("id")) is not int
+        or data.get("id") != key
+        or data.get("source_type") != "Repository"
+        or data.get("source") != repository
+        or data.get("target") != "branch"
+        or data.get("enforcement") != "active"
+        or declared != group
+        or len(rules) != len(declared)
+    ):
+        reason = "ruleset-mismatch"
+    elif not exact:
+        reason = "not-exact-main"
+    elif not visible:
+        reason = "bypass-not-visible"
+    elif actors:
+        reason = "bypass-actors-present"
+    else:
+        reason = "verified"
+        proof["rulesHash"] = hashlib.sha256(json.dumps(group, sort_keys=True).encode()).hexdigest()
+    return {**proof, "reason": reason}
+
+
+def verified_queue(proof):
+    return bool(
+        proof
+        and proof.get("reason") == "verified"
+        and proof.get("repository")
+        and proof.get("baseRef") == "main"
+        and proof.get("rulesetId")
+        and proof.get("exactMainRef") is True
+        and proof.get("bypassVisibility") == "visible"
+        and proof.get("bypassActorsPresent") is False
+        and proof.get("rulesHash")
+    )
+
+
+def queue_ruleset(repository, raw, detail=None):
+    proof = queue_proof(repository, raw, detail)
+    return proof["rulesetId"] if verified_queue(proof) else None
+
+
+def pr_comparison(root, pr, revision, comparison):
     base = pr.get("base") or {}
+    event_base = base.get("sha")
     head = (pr.get("head") or {}).get("sha")
-    if (
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    number = pr.get("number")
+    parents = git(root, "show", "-s", "--format=%P", revision).decode().split()
+    first = parents[0] if parents else None
+    result = {"eventBase": event_base, "firstParent": first, "parents": parents}
+    if not comparison:
+        reason = "comparison-unavailable"
+    elif (
         not repository
         or base.get("ref") != "main"
         or (base.get("repo") or {}).get("full_name") != repository
-        or base.get("sha") != comparison
-        or comparison == revision
-        or os.environ.get("GITHUB_SHA") != revision
-        or not head
-        or head == comparison
-        or changed_paths(root, revision)
+        or type(number) is not int
+        or number <= 0
+        or os.environ.get("GITHUB_REF") != f"refs/pull/{number}/merge"
     ):
-        return False
-    # 常规 pull_request checkout 是 GitHub 的测试合并提交，两个父提交必须对应事件。
-    if head != revision and git(root, "show", "-s", "--format=%P", revision).decode().split() != [
-        comparison,
-        head,
-    ]:
-        return False
-    return True
+        reason = "pr-ref-mismatch"
+    elif os.environ.get("GITHUB_SHA") != revision:
+        reason = "checkout-mismatch"
+    elif len(parents) != 2 or parents[1] != head or first == head or not commit_exists(root, head):
+        reason = "pr-parents-mismatch"
+    elif changed_paths(root, revision):
+        reason = "dirty-checkout"
+    elif event_base != comparison or not is_ancestor(root, event_base, first):
+        reason = "event-base-not-ancestor"
+    elif first == event_base:
+        reason = None
+    else:
+        # 全历史 checkout 把目标仓库分支取到 origin/*，PR 合并引用另存于 refs/remotes/pull/*。
+        # main 后续前进不改变本次比较基点，禁止通过 PR 自带的引用或同名标签证明祖先关系。
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        try:
+            origin = git(root, "remote", "get-url", "origin").decode().strip().removesuffix(".git")
+            tip = (
+                git(root, "show-ref", "--verify", "--hash", "refs/remotes/origin/main")
+                .decode()
+                .strip()
+            )
+            trusted = origin == f"{server}/{repository}" and is_ancestor(root, first, tip)
+        except subprocess.CalledProcessError:
+            trusted = False
+        reason = None if trusted else "untrusted-main"
+    return {**result, "fallbackReason": reason}
 
 
-def queue_proof():
-    repository = os.environ.get("GITHUB_REPOSITORY")
-    ruleset = queue_ruleset(repository, os.environ.get("MERGE_QUEUE_RULES"))
-    if not ruleset:
-        return None
-    return {"repository": repository, "baseRef": "main", "rulesetId": ruleset}
+def macos_blocker(paths, affected):
+    if not affected["code"]:
+        return "no-code"
+    if affected["unknown"]:
+        return "unknown-path"
+    for path in paths:
+        if _normalize_posix_path(path) != path or path.startswith("/") or ".." in Path(path).parts:
+            return "invalid-path"
+        if path.startswith(GATE_PREFIXES) or path in GATE_FILES:
+            return "gate-change"
+        if requires_immediate_navigation(path):
+            return "immediate-navigation"
+    return None
 
 
 def eligible_for_all_macos(paths, affected):
-    return (
-        bool(affected["code"])
-        and not affected["unknown"]
-        and not any(
-            requires_immediate_navigation(path)
-            or path.startswith(GATE_PREFIXES)
-            or path in GATE_FILES
-            or _normalize_posix_path(path) != path
-            or path.startswith("/")
-            or ".." in Path(path).parts
-            for path in paths
-        )
-    )
+    return macos_blocker(paths, affected) is None
 
 
 def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False):
@@ -848,6 +940,8 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
     fallback = False
     comparison = revision
     comparison_base = None
+    pr_info = None
+    safety_paths = None
 
     if merge_group or event_name == "merge_group":
         # 候选必须精确绑定事件中的两个端点，不接受 --base、HEAD^ 或另算的共同祖先。
@@ -895,6 +989,19 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
             selection_mode, fallback = "error-fallback", True
             comparison, comparison_base = revision, None
             paths = all_tracked_paths(root)
+        if event_name == "pull_request":
+            pr_info = pr_comparison(root, pr, revision, comparison_base)
+            if pr_info["fallbackReason"]:
+                # 错误的事件基线甚至可能与 PR head 相同，空差异不能证明无需检查。
+                if not fallback and pr.get("base", {}).get("ref") == "main":
+                    selection_mode = "conservative-full"
+                    paths = sorted(set(paths) | set(all_tracked_paths(root)))
+            elif comparison != pr_info["firstParent"]:
+                # 只用真实第一父判定 PR 归属，保留原差异触发的审计、Linux 和容器检查。
+                comparison = comparison_base = pr_info["firstParent"]
+                safety_paths = paths
+                paths = changed_paths(root, comparison)
+                safety_paths = sorted(set(safety_paths) | set(paths))
     elif event_name == "push" or ("before" in event and not pr):
         event_after = event.get("after")
         if event_after and event_after != revision:
@@ -940,28 +1047,52 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
         "baseRevision": comparison,
         "sourceRevision": revision,
         "headRevision": head_revision,
-        "inputHash": input_key(root, comparison),
+        "inputHash": input_key(root, comparison, pr_info),
     }
+    if pr_info:
+        source["prComparison"] = pr_info
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
-    # 两个选项同时请求时只按新策略判定，缺证明不能降级到旧白名单。
-    pr_diff = (
-        event_name == "pull_request"
-        and not merge_group
-        and selection_mode == "diff"
-        and not fallback
-    )
-    trusted_pr = pr_diff and not base and trusted_main_pr(root, pr, comparison, revision)
-    governance = queue_proof() if merge_queue_all_macos and trusted_pr else None
+    trusted_pr = bool(pr_info and not pr_info["fallbackReason"])
+    governance = None
+    if pr_info:
+        governance = queue_proof(
+            os.environ.get("GITHUB_REPOSITORY"),
+            os.environ.get("MERGE_QUEUE_RULES"),
+            os.environ.get("MERGE_QUEUE_RULESET"),
+        )
+    verified = trusted_pr and verified_queue(governance)
+    # 两个开关都需要可信 PR 与相同治理证明，扩展策略失败不能退回旧白名单。
     plan = build_plan(
         sorted(set(paths)),
         source,
         manifest,
         selection_mode=selection_mode,
         comparison_base=comparison_base,
-        merge_queue_tiering=merge_queue_tiering and pr_diff and not merge_queue_all_macos,
-        queue_governance=governance,
+        merge_queue_tiering=(
+            merge_queue_tiering
+            and verified
+            and not merge_queue_all_macos
+            and eligible_for_all_macos(paths, impact(paths))
+        ),
+        queue_governance=governance if verified and merge_queue_all_macos else None,
         trusted_pr=trusted_pr,
+        safety_paths=safety_paths,
     )
+    if pr_info:
+        tiering = plan["tiering"]
+        blocker = pr_info["fallbackReason"] or macos_blocker(paths, impact(paths))
+        if plan["fallbackPaths"]:
+            blocker = blocker or "unknown-path"
+        if not blocker and not verified:
+            blocker = governance["reason"]
+        if not blocker and tiering["enabled"] and not tiering["deferredGroups"]:
+            blocker = "outside-renderer-allowlist"
+        tiering["fallbackReason"] = (
+            None if tiering["deferredGroups"] else blocker or "tiering-disabled"
+        )
+        tiering["reason"] = tiering["fallbackReason"] or tiering["tier"]
+        tiering["governanceProof"] = governance
+        plan["planHash"] = canonical_plan_hash(plan)
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
         plan["planHash"] = canonical_plan_hash(plan)
@@ -978,15 +1109,17 @@ def build_plan(
     merge_queue_tiering=False,
     queue_governance=None,
     trusted_pr=False,
+    safety_paths=None,
 ):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
     if comparison_base is _UNSET:
         comparison_base = source.get("baseRevision")
-    affected = impact(paths)
+    selection = safety_paths if safety_paths is not None else paths
+    affected = impact(selection)
     items = []
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
-    affected_journeys = select_journeys(paths, registry)
+    affected_journeys = select_journeys(selection, registry)
     journey_authorities = {
         journey["id"]: journey["authorities"]
         for journey in journeys
@@ -1029,7 +1162,7 @@ def build_plan(
             "requires": sorted(set(requires)),
             "phase": phase,
             "platforms": list(platforms),
-            "reasons": paths,
+            "reasons": selection,
         }
         if expected is not None:
             item["expectedTests"] = expected
@@ -1074,7 +1207,7 @@ def build_plan(
         )
         return desktop, ui, renderer
 
-    if paths:
+    if selection:
         add("format", ["make", "fmt-check"], "early", phase="commit")
         add("workflow", ["make", "workflow-lint"], "early", phase="commit")
         add(
@@ -1104,7 +1237,7 @@ def build_plan(
             phase="commit",
         )
         add("docs", ["python3", "scripts/check-docs.py"], "early", phase="commit")
-    if gate_delta_paths(paths):
+    if gate_delta_paths(selection):
         add(
             "gate-delta",
             ["python3", "scripts/check-gate-delta.py", "--base", comparison_base or ""],
@@ -1192,7 +1325,7 @@ def build_plan(
             "gui-portable",
             phase="commit",
         )
-        if needs_gui_manifest_fast(paths):
+        if needs_gui_manifest_fast(selection):
             add(
                 "gui-manifest-fast",
                 ["make", "gui-manifest-fast"],
@@ -1671,7 +1804,7 @@ def build_plan(
                     and trusted_pr
                     and selection_mode == "diff"
                     and paths
-                    and NAVIGATION_UNRELATED.issuperset(paths)
+                    and NAVIGATION_UNRELATED.issuperset(selection)
                     and "smoke:test:browser-navigation" not in required_journey_checks
                 ):
                     continue
@@ -1733,14 +1866,15 @@ def build_plan(
             item["productionTask"] = production_tasks[item["id"]]
     selected_tier = "full-native"
     deferred_groups = frozenset()
-    if selection_mode == "diff" and affected["code"] and not affected["unknown"]:
-        if queue_governance and eligible_for_all_macos(paths, affected):
+    owned = impact(paths) if safety_paths is not None else affected
+    if selection_mode == "diff" and owned["code"] and not affected["unknown"]:
+        if verified_queue(queue_governance) and eligible_for_all_macos(paths, owned):
             selected_tier = "pr-all-macos"
             deferred_groups = ALL_MACOS_GROUPS
         elif (
             merge_queue_tiering
             and not queue_governance
-            and all(is_fast_renderer_path(path) for path in affected["code"])
+            and all(is_fast_renderer_path(path) for path in owned["code"])
         ):
             selected_tier = "pr-fast-renderer"
             deferred_groups = DEFERRED_MACOS_GROUPS
@@ -1750,7 +1884,7 @@ def build_plan(
         "deferredGroups": sorted(deferred_groups),
     }
     if selected_tier == "pr-all-macos":
-        tiering["governance"] = queue_governance
+        tiering["governanceProof"] = queue_governance
     for item in items:
         item["executionTier"] = "merge-queue" if item["group"] in deferred_groups else "pr-push"
     items.sort(
@@ -1770,6 +1904,8 @@ def build_plan(
         "journeyEvidence": journey_evidence,
         "items": items,
     }
+    if safety_paths is not None:
+        plan["safetyPaths"] = safety_paths
     plan["planHash"] = canonical_plan_hash(plan)
     return plan
 
@@ -1957,7 +2093,7 @@ def full_container_required(paths, event_name=None, fallback=False, selection_mo
 
 def plan_requires_full_container(plan, event_name):
     return full_container_required(
-        plan["paths"],
+        plan.get("safetyPaths", plan["paths"]),
         event_name,
         bool(plan.get("selectionFallback")),
         selection_mode=plan.get("selectionMode"),
@@ -2081,7 +2217,7 @@ if __name__ == "__main__":
     }
     outputs.update(
         gui=str(bool(active_groups & WORKFLOW_GROUPS["gui"])).lower(),
-        release=str(applicable("release", plan["paths"])).lower(),
+        release=str(applicable("release", plan.get("safetyPaths", plan["paths"]))).lower(),
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),
         smoke_shards=json.dumps(shards, separators=(",", ":")),
         browser_matrix=json.dumps(browsers, separators=(",", ":")),
