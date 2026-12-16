@@ -12,7 +12,7 @@ const paragraph = (n) =>
     { length: 30 },
     (_, i) => `History ${n} paragraph ${i}. Reading continuity keeps this sentence visible.`,
   ).join("\n\n");
-const turn = (n) => ({
+const turn = (n, createdAt) => ({
   id: `old-${n}`,
   status: "completed",
   durationMs: 2000,
@@ -52,15 +52,21 @@ const turn = (n) => ({
       success: true,
       contentItems: [{ type: "inputText", text: "/isolated/reading" }],
     },
-    { id: `answer-${n}`, type: "agentMessage", phase: "final_answer", text: paragraph(n) },
+    {
+      id: `answer-${n}`,
+      type: "agentMessage",
+      phase: "final_answer",
+      text: paragraph(n),
+      ...(createdAt !== undefined ? { createdAt } : {}),
+    },
   ],
 });
-const baseline = () => ({
+const baseline = (createdAt) => ({
   thread: {
     id: "reading-thread",
     status: "active",
     turns: [
-      turn("base"),
+      turn("base", createdAt),
       {
         id: "live",
         status: "inProgress",
@@ -78,7 +84,11 @@ const baseline = () => ({
   history: { snapshotId: "reading-snapshot", nextCursor: "page:0", complete: false },
 });
 
-export async function createReadingFixture({ deferredTools = false, pageCount = 12 } = {}) {
+export async function createReadingFixture({
+  deferredTools = false,
+  pageCount = 12,
+  createdAt,
+} = {}) {
   let activePageCount = pageCount;
   const detailItems = new Map();
   const defer = (turn, item, { oversized = false } = {}) => {
@@ -103,7 +113,7 @@ export async function createReadingFixture({ deferredTools = false, pageCount = 
       totalBytes: oversized ? 70 * 1024 * 1024 : Buffer.byteLength(raw),
     };
   };
-  const initial = baseline();
+  const initial = baseline(createdAt);
   if (deferredTools) {
     const sourceTurn = initial.thread.turns[0];
     sourceTurn.items = sourceTurn.items.map((item) => {
@@ -208,7 +218,7 @@ export async function createReadingFixture({ deferredTools = false, pageCount = 
             { id: `short-answer-${n}`, type: "agentMessage", text: `Short older reply ${n}.` },
           ],
         }
-      : turn(n);
+      : turn(n, createdAt);
     return {
       snapshotId,
       data: value.items.map((item) => ({
