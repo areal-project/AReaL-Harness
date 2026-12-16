@@ -1,0 +1,89 @@
+clients/cli/src/rpc.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 211-212,215-272,293-296,374-378,384,388,397,401
+docs/development/guardrails.md
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 13
+.github/workflows/gui.yml
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 85,89-105,107,123,1438
+docs/development/testing.en.md
+  s_b24b1171d05bfa::t_a2fcbc6c997080 127
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 109-111,115
+clients/gui/app/package.json
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 3
+docs/development/guardrails.en.md
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 13
+clients/gui/packages/remote-client/src/connection.mjs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 67
+clients/gui/renderer/src/resilience/feedbackLinks.ts
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 321,442
+docs/guides/clients.en.md
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 17-18
+clients/cli/src/models.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-597
+scripts/tests/test_ci_contracts.py
+  s_b24b1171d05bfa::t_a106c6051d5db5 2027-2036,2047,2051,2056-2061,2064-2066,2071-2076
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1070-1071,1079-1080,1086,1091,1094,3371-3542,3569-3579,3589-3591,3692-3693,3695-3696,3699,3714,3726,3731-3732,3787,3791,3831-3835,3866-3867,4065,4086-4091,4099,4103-4107,4213
+  s_b24b1171d05bfa::t_238be45d139c00 2067-2070
+clients/cli/src/acp/mod.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-33
+clients/cli/src/acp/session_ops.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-996
+Cargo.toml
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 7
+clients/cli/tests/acp_conformance.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-341
+clients/cli/src/acp/backend.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-1735
+scripts/ci-gate.py
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 77-82,253-261,327-328,389
+clients/cli/src/acp/protocol.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-1688
+docs/development/testing.md
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 107-109,113
+  s_b24b1171d05bfa::t_a2fcbc6c997080 125
+docs/guides/clients.md
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 17-18
+.github/workflows/ci.yml
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 61,65-81,83,98,1217
+clients/cli/src/acp/server.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-2818
+clients/cli/src/acp/tests.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 1-3464
+clients/gui/package.json
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 3
+scripts/ci-preflight.py
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 794-798,1216-1218
+scripts/ci-scope.py
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 647,649-650,738,742,744-745,748,754,761-763,765-771,774-860,862,864-871,875-877,879-920,924,944-945,993-1005,1051,1053-1054,1056-1065,1072-1078,1080,1082-1096,1113,1118-1119,1123,1166,1211,1241,1329,1808,1886-1888,1894,1904,1924-1925,2113,2237
+  s_b24b1171d05bfa::t_f7c661d6d27254 1851-1852,1862
+clients/cli/src/main.rs
+  s_b24b1171d05bfa::t_f6c9ca8d6a770c 2,9,41-44,249-250
+Cargo.lock
+  s_b24b1171d05bfa::t_1ecfb5a6410e31 151,181,210,220,237,282,333,354,385,410,420,443,457,471,491,501,511,529,561,581,604
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_b24b1171d05bfa::t_6815886bb40390 69,99
+clients/nsh/verification/Cargo.lock
+  s_b24b1171d05bfa::t_0790ed14a64066 128,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "75c05d6b8191449933263f6b5307f34e21c979e4",
+  "prompts": {},
+  "sessions": {
+    "s_b24b1171d05bfa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27d80-d058-7fa1-8656-7a351269e6b5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_238be45d139c00": 2,
+    "t_a106c6051d5db5": 2,
+    "t_a2fcbc6c997080": 2,
+    "t_f6c9ca8d6a770c": 2,
+    "t_f7c661d6d27254": 2
+  }
+}
