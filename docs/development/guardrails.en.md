@@ -39,6 +39,8 @@ When maintaining engineering rules, turn any recurring failure without determini
 
 ## Browser checks
 
+Host loopback tests, `test:browser-contracts` and `test:browser-annotations` cover local pick authorization. `acceptance:mode-b` checks forms, password fields and page mutations. `test:browser-candidate` checks input recovery after rejection, selection, attachment and style trials.
+
 Audit top-level tools separately from the 47 nested command names. The command suite uses real Core approval and checks replay rejection, safe locator input, held dialogs and guarded capture. 43 method names have a safe case. Raw evaluate, including Playwright and locator variants, and recordingStart, recordingStatus (including outputPath) and recordingCancel always fail closed. Owner confirmation for retiring these two groups remains pending before merge.
 
 Run `test:automation --suite browser`, the observation privacy tests, `acceptance:mode-b`, `acceptance:headed` and the shared Host schedule smoke. Inspect the archive and test the isolated packaged launch separately.

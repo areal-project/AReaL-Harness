@@ -10,6 +10,23 @@ const app = createRequire(join(gui, "app/package.json"));
 const { build } = createRequire(join(gui, "packages/client/package.json"))("esbuild");
 const { _electron } = app("playwright-core");
 
+const clicked = Promise.withResolvers();
+function pickerSite(req, res) {
+  if (req.url === "/picker-click") {
+    clicked.resolve();
+    res.end();
+    return true;
+  }
+  if (!["/picker", "/password"].includes(req.url)) return false;
+  res.setHeader("Content-Type", "text/html");
+  res.end(`<!doctype html><body style="margin:0">
+    <button style="width:160px;height:100px" onclick="fetch('/picker-click')">Search</button>
+    <div role="img" aria-label="Logo">Logo</div><textarea role="searchbox"></textarea>
+    <input type="search"><input type="hidden"><p>Developer token and password settings</p>
+    ${req.url === "/password" ? '<input type="password">' : ""}`);
+  return true;
+}
+
 export async function electronCandidate({
   root,
   bootstrap,
@@ -28,17 +45,28 @@ export async function electronCandidate({
       contents: `
  import React from "react";
  import {createRoot} from "react-dom/client";
- import {HostBrowser} from "@areal/client";
+ import {HostBrowser,HostClient} from "@areal/client";
+ import {candidatePreview} from "./src/host-browser-preview";
+ import {readConversationSelections,conversationSelectionScope} from "./src/conversationSelectionReference";
  import {ApplicationIntlProvider} from "./src/i18n/IntlProvider";
  import {createHostReadServices} from "./src/host-services";
  import {Preview} from "./src/Preview";
  const browser=new HostBrowser({target:window.target,intent:window.approve});
- const services=createHostReadServices(undefined,{browser,origin:"areal-ui://app",bootstrap:window.bootstrap});
+ let services=createHostReadServices(undefined,{browser,origin:"areal-ui://app",bootstrap:window.bootstrap});
  const owner={projectId:window.target.projectId,threadId:window.target.threadId};
  const root=createRoot(document.getElementById("root"));
  window.browser=browser;window.ready=()=>browser.ready;
  window.preview=params=>services.preview({...owner,...params});
  window.mount=pageId=>root.render(pageId?<ApplicationIntlProvider><Preview state={{}} requestPage={window.preview} {...owner} pageId={pageId} services={services}/></ApplicationIntlProvider>:null);
+ window.references=()=>readConversationSelections(conversationSelectionScope(owner.projectId,owner.threadId));
+ window.interactive=()=>{
+   const channel=new HostBrowser({target:window.target,intent:window.approve});
+   const client=new HostClient({browserChannel:channel,origin:"areal-ui://app",bootstrap:window.bootstrap,writes:true});
+   services=candidatePreview(channel);
+   window.ready=()=>channel.ready && channel.interactive;
+   window.disconnect=()=>client.close();
+   client.retry();
+ };
  `,
     },
     bundle: true,
@@ -95,6 +123,7 @@ export async function electronCandidate({
       assert(
         [
           "browser.session.open",
+          "browser.capture",
           "browser.page.command",
           "browser.annotation.command",
           "browser.control.take",
@@ -228,11 +257,68 @@ export async function electronCandidate({
     assert.equal(calls.at(-1), "browser.close");
     const blank = await preview({ operation: "newPage" });
     await preview({ operation: "release", pageId: blank.browser.pageId, userIntent: true });
+
+    // 另开协商了桌面交互的连接，覆盖真实混合帧、鼠标回传和选取失败后的输入恢复。
+    await page.evaluate(() => window.interactive());
+    await page.waitForFunction(() => window.ready());
+    const password = await preview({ operation: "openLink", url: origin + "/password" });
+    const id = password.browser.pageId;
+    await page.evaluate((id) => window.mount(id), id);
+    const canvas = page.locator("canvas");
+    const clickButton = () => canvas.click({ position: { x: 45, y: 40 } });
+    const pickButton = async () => {
+      await page.getByRole("button", { ...picker, pressed: false }).click();
+      await page.locator(".browser-helper").waitFor();
+      await clickButton();
+    };
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("canvas");
+      return (
+        canvas?.width > 0 && canvas.width === Math.round(canvas.getBoundingClientRect().width) * 2
+      );
+    });
+    const captures = () => calls.filter((m) => m === "browser.capture").length;
+    const before = captures();
+    const references = () => page.evaluate(() => window.references());
+    const prior = (await references()).length;
+    await pickButton();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /密码框|password field/ })
+      .waitFor();
+    assert.equal(await page.getByRole("button", picker).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.locator(".browser-helper").count(), 0);
+    assert.equal((await references()).length, prior);
+    await clickButton();
+    await Promise.race([
+      clicked.promise,
+      page.waitForTimeout(5000).then(() => {
+        throw Error("Page did not receive next click");
+      }),
+    ]);
+    assert.equal(captures(), before + 1);
+    await preview({ operation: "navigate", pageId: id, url: origin + "/picker" });
+    await assert.rejects(preview({ operation: "captureRegion", pageId: id }));
+    await pickButton();
+    await page.waitForFunction((n) => window.references().length === n + 1, prior);
+    assert.match((await references()).at(-1).text, /\/picker/);
+    await openTools();
+    await press(/选择元素并试改|Select an element and try changes/);
+    await page.getByRole("textbox", { name: /试改值|New value/ }).fill("#278abc");
+    await press(/^应用$|^Apply$/);
+    await press(/截取试改结果|Capture result/);
+    await page.getByText(/已截取|Captured/).waitFor();
+    await press(/结束选择|End selection/);
+    await page.locator('.browser-resources input[name="value"]').waitFor({ state: "detached" });
+    await page.evaluate(() => window.mount(null));
+    await canvas.waitFor({ state: "detached" });
+    await preview({ operation: "release", pageId: id, userIntent: true });
+    await page.evaluate(() => window.disconnect());
   } finally {
     await electron.close();
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await withBrowserCandidate({ electronCandidate });
+  await withBrowserCandidate({ electronCandidate, fixture: pickerSite });
 }

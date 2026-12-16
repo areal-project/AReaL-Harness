@@ -72,6 +72,12 @@ export const annotation = {
                 value: request.value,
               }
             : { op: request.operation, fence, ...trial };
+        if (
+          params.op === "captureStyleTrialAfter" &&
+          browser.interactive &&
+          request.userIntent === true
+        )
+          params.userIntent = true;
         break;
       }
       default:

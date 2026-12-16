@@ -294,6 +294,15 @@ scenario("a stalled frame times out and erases its late pixels", async (s, page)
 });
 scenario("sensitive inputs, shadow DOM and unreadable frames deny capture", async (s, page) => {
   for (const html of [
+    "<textarea></textarea>",
+    "<input>",
+    "<input type=hidden>",
+    "<select></select>",
+    "<div contenteditable></div>",
+    "<div role=textbox></div>",
+    "<div role=searchbox></div>",
+    "<p>token</p>",
+    "<p>password</p>",
     '<input autocomplete="one-time-code">',
     '<input autocomplete="cc-number">',
     '<input name="secret">',
@@ -303,8 +312,45 @@ scenario("sensitive inputs, shadow DOM and unreadable frames deny capture", asyn
   ]) {
     await page.setContent(html);
     rejected(await s.captureFrame(), "capture_blocked");
+    const result = await s.captureFrame("png");
+    rejected(result, "capture_blocked");
+    assert.equal(result.buffer, undefined);
+    assert.equal(await s.pixels("jpeg"), undefined);
   }
 });
+scenario(
+  "only explicit human PNG picks allow search pages, never passwords or opaque roots",
+  async (s, page) => {
+    const search =
+      "<button>Search</button><textarea></textarea><input type=search><input type=hidden><select></select><div contenteditable></div><div role=textbox></div><div role=searchbox></div><p>password token</p>";
+    await page.setContent(search);
+    const pick = () => s.pixels("png", undefined, "localPick");
+    assert.equal(await pick(), undefined);
+    await s.userTakeover();
+    assert.equal(await s.pixels("png"), undefined);
+    assert.equal(await s.pixels("jpeg", undefined, "localPick"), undefined);
+    assert.ok((await pick())?.length);
+    for (const unsafe of [
+      "<input type=PassWord>",
+      '<iframe srcdoc="<input type=password>"></iframe>',
+      '<div id="host"></div><script>host.attachShadow({mode:"open"}).innerHTML="<input type=password>"</script>',
+      '<div id="host"></div><script>host.attachShadow({mode:"closed"})</script>',
+      '<iframe src="data:text/html,private"></iframe>',
+    ]) {
+      await page.setContent(search + unsafe);
+      assert.equal(await pick(), undefined);
+    }
+    await page.setContent(search);
+    const screenshot = page.screenshot.bind(page);
+    page.screenshot = async (options) => {
+      await page.evaluate(() =>
+        document.body.appendChild(document.createElement("input")).remove(),
+      );
+      return screenshot(options);
+    };
+    assert.equal(await pick(), undefined);
+  },
+);
 scenario("revocation fences late capture and transfer", async (s, page) => {
   const started = Promise.withResolvers();
   const resume = Promise.withResolvers();

@@ -70,6 +70,7 @@ type Input = {
     streamId?: string;
     approvedDocument?: { scope: { canonicalFile: string; kind: string }; entryDigest: string };
     captureGranted?: boolean;
+    interactiveCapture?: boolean;
     trustedDocument?: TrustedDocument;
     initialUrl?: string;
     viewport: { width: number; height: number; scale: number };
@@ -368,8 +369,13 @@ async function run() {
     const controls = windowHooks(page);
     async function pixels(type: "png" | "jpeg", clip?: Bounds) {
       const { width, height, scale } = pages.tabs.get(id)!.viewport;
+      // 此授权仅由 Host 对本次桌面命令签发，不能从页面所有者或工具参数推断。
+      const localPick =
+        p.interactiveCapture === true &&
+        ((method === "browser.capture" && (p.mode === "viewport" || p.mode === "element")) ||
+          (method === "browser.annotation.command" && p.op === "captureStyleTrialAfter"));
       try {
-        return await page.pixels(type, clip);
+        return await page.pixels(type, clip, localPick ? "localPick" : "strict");
       } finally {
         // CSS 像素截图可能重置 DPR。Chromium 会合并同会话的重复覆盖，需先清除再恢复。
         if (scale !== 1 && !page.page.isClosed()) {

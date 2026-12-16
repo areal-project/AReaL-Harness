@@ -149,7 +149,7 @@ export function HostBrowserPanel({
     selectionAttempt.current++;
     setPicking(false);
     setTools(false);
-  }, [selected, snapshot?.documentGeneration]);
+  }, [selected, snapshot?.pageGeneration, snapshot?.documentGeneration]);
   const documentGeneration = snapshot?.documentGeneration,
     pageGeneration = snapshot?.pageGeneration;
   useEffect(() => {
@@ -228,6 +228,7 @@ export function HostBrowserPanel({
     try {
       await fn();
     } catch (cause) {
+      setPicking(false);
       setFailure(cause);
     } finally {
       setBusy(false);
@@ -300,7 +301,11 @@ export function HostBrowserPanel({
   }
   async function pick(point: { x: number; y: number }) {
     const attempt = ++selectionAttempt.current;
-    const { captureId } = await services.preview({ ...owner, operation: "captureRegion" });
+    const { captureId } = await services.preview({
+      ...owner,
+      operation: "captureRegion",
+      userIntent: true,
+    });
     if (attempt !== selectionAttempt.current) return;
     const { elementId, rect } = await services.preview({
       ...owner,
@@ -308,6 +313,7 @@ export function HostBrowserPanel({
       captureId,
       ...point,
     });
+    if (attempt !== selectionAttempt.current) return;
     const check = await services.preview({
       ...owner,
       operation: "checkElement",
@@ -370,7 +376,7 @@ export function HostBrowserPanel({
           aria-label={t("browser.details.label")}
           data-picking={picking || undefined}
           onClick={(event) => {
-            if (!human || !ready || !picking || busy) return;
+            if (!event.isTrusted || !human || !ready || !picking || busy) return;
             const target = event.currentTarget;
             const point = viewportPoint(
               target.getBoundingClientRect(),

@@ -311,10 +311,19 @@ export function candidatePreview(
         }
         break;
       case "captureRegion":
-        return browser.capture({ fence, mode: "viewport" });
-      case "captureElement":
+      case "captureElement": {
+        const intent =
+          browser.interactive && request.userIntent === true ? { userIntent: true as const } : {};
+        if (request.operation === "captureRegion")
+          return browser.capture({ fence, mode: "viewport", ...intent });
         if (typeof request.elementId !== "string") throw Error("Missing selection");
-        return browser.capture({ fence, mode: "element", selectionId: request.elementId });
+        return browser.capture({
+          fence,
+          mode: "element",
+          selectionId: request.elementId,
+          ...intent,
+        });
+      }
       case "selectElement": {
         const result = await browser.select({
           fence,

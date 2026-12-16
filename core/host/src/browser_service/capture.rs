@@ -2,6 +2,16 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::{task::JoinSet, time::Instant};
 
+// 意图只增加准入与回执读取的授权要求。实际权限来自当前连接和人工控制代际。
+pub(super) fn interactive_request(method: &str, params: &Value) -> bool {
+    params["userIntent"] == true
+        && match method {
+            "browser.capture" => matches!(params["mode"].as_str(), Some("viewport" | "element")),
+            "browser.annotation.command" => params["op"] == "captureStyleTrialAfter",
+            _ => false,
+        }
+}
+
 fn bounds(r: &Value, w: u64, h: u64) -> Result<()> {
     for (position, extent, max) in [("x", "width", w), ("y", "height", h)] {
         let start = r[position].as_u64().context("INVALID_PARAMS")?;
@@ -286,6 +296,37 @@ impl Streams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interactive_capture_is_limited_to_explicit_pick_operations() {
+        for (method, params) in [
+            ("browser.capture", json!({"mode":"viewport"})),
+            ("browser.capture", json!({"mode":"element"})),
+            (
+                "browser.annotation.command",
+                json!({"op":"captureStyleTrialAfter"}),
+            ),
+        ] {
+            let mut explicit = params.clone();
+            explicit["userIntent"] = json!(true);
+            assert!(
+                !request_permissions(method, &params).contains(&Permission::InteractiveCapture)
+            );
+            let policy = request_permissions(method, &explicit);
+            assert!(policy.is_superset(&Permissions::from([
+                Permission::Capture,
+                Permission::LocalHuman,
+                Permission::InteractiveCapture,
+            ])));
+        }
+        let spoof = json!({"mode":"viewport","userIntent":true,"interactiveCapture":true});
+        for method in ["frame", "item/tool/call", "browser.select"] {
+            assert!(!interactive_request(method, &spoof));
+        }
+        assert!(!interactive_request(
+            "browser.capture",
+            &json!({"mode":"region","userIntent":true})
+        ));
+    }
     #[test]
     fn desktop_png_needs_a_matching_bounded_header() {
         let data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x0f\0\0\0\x08\x70\0\0\0\0IEND\xaeB\x60\x82";

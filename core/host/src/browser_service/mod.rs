@@ -71,8 +71,18 @@ pub(super) enum Permission {
     Manage,
     LocalHuman,
     DesktopInput,
+    InteractiveCapture,
 }
 pub(super) type Permissions = std::collections::BTreeSet<Permission>;
+
+pub(super) fn request_permissions(method: &str, params: &Value) -> Permissions {
+    let op = params["op"].as_str().unwrap_or(method);
+    let mut required = permissions(method, op, params["frames"] == true);
+    if capture::interactive_request(method, params) {
+        required.extend([Permission::LocalHuman, Permission::InteractiveCapture]);
+    }
+    required
+}
 
 pub(super) fn is_read(method: &str) -> bool {
     matches!(
@@ -420,6 +430,17 @@ impl Intent {
         params: &Value,
         command: &str,
     ) -> Result<()> {
+        if capture::interactive_request(method, params) {
+            ensure!(
+                host.browsers()
+                    .client(&self.connection)
+                    .is_some_and(|client| {
+                        client.interactive
+                            && client.desktop.is_some_and(|ticket| ticket.current(host))
+                    }),
+                "FORBIDDEN"
+            );
+        }
         ensure!(
             std::time::Instant::now() < self.expires
                 && (host.browsers().deployment()?.candidate

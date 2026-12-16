@@ -54406,6 +54406,10 @@
             "mode": {
               "type": "string",
               "const": "viewport"
+            },
+            "userIntent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -54444,6 +54448,10 @@
             "mode": {
               "type": "string",
               "const": "element"
+            },
+            "userIntent": {
+              "type": "boolean",
+              "const": true
             },
             "selectionId": {
               "$ref": "#/$defs/BrowserUuid"
@@ -57327,6 +57335,10 @@
             "op": {
               "type": "string",
               "const": "captureStyleTrialAfter"
+            },
+            "userIntent": {
+              "type": "boolean",
+              "const": true
             },
             "fence": {
               "$ref": "#/$defs/BrowserFence"

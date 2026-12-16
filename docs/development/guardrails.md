@@ -39,6 +39,8 @@
 
 ## 浏览器检查
 
+本机选取的权限边界由 Host 回环测试、`test:browser-contracts` 和 `test:browser-annotations` 覆盖。`acceptance:mode-b` 检查普通表单、密码框和页面变化，`test:browser-candidate` 检查拒绝后的输入恢复及选取、引用和试改。
+
 顶层工具和 47 个嵌套命令分别审计。命令套件使用真实 Core 审批，检查拒绝重放、安全定位输入、待决弹窗和受保护截图。43 个方法有安全用例。任意 evaluate（含 Playwright 与定位器求值）、recordingStart、recordingStatus（含 outputPath）和 recordingCancel 固定拒绝。两组退役决定仍须所有者在合并前确认。
 
 运行 `test:automation --suite browser`、观察隐私测试、`acceptance:mode-b`、`acceptance:headed` 及共享 Host 调度旅程。另行检查归档和隔离打包启动。

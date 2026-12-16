@@ -417,6 +417,9 @@ impl Page {
         }
         let mut input = params.clone();
         input["commandId"] = json!(command);
+        if required.contains(&Permission::InteractiveCapture) {
+            input["interactiveCapture"] = json!(true);
+        }
         if method == "browser.transfer.command" && params["op"] == "openDocument" {
             let reference = validate_uuid(&params["documentRef"])?;
             let path = self
