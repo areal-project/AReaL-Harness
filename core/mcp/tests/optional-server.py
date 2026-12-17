@@ -16,6 +16,10 @@ for line in sys.stdin:
   if mode=="descriptions":
    descriptions=["界🚀"*1355+"!", "", "  ", "x"*8192]
    result={"tools":[{"name":f"tool{i}","description":d,"inputSchema":{"type":"object"}} for i,d in enumerate(descriptions)]}
+  if mode in ("pages","overflow"):
+   i=int(request.get("params",{}).get("cursor") or 0)
+   result={"tools":[{"name":f"tool{i}","description":"example","inputSchema":{"type":"object"}}]}
+   if i<511 or mode=="overflow":result["nextCursor"]=str(i+1)
   if mode=="many":
    result={"tools":[{"name":f"tool{i}","description":"example","inputSchema":{"type":"object"}} for i in range(200)]}
  elif method=="tools/call":result={"content":[{"type":"text","text":"alive"}]}

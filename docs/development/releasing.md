@@ -18,7 +18,7 @@ CLI/GUI 安装包在干净的选定提交上本地构建、验收和发布。PR 
 
 本地发行验收执行 `make release`、生成完整 bundle 与逐文件 manifest、生成 tar.gz 和 SHA256，然后解压到含空格的新路径，以本地 HTTP 模型 fixture 验证真实命令写入与文件读取。Linux 执行安装器再验证安装入口，并验证原生工具；两平台在隔离 Homebrew prefix 验证稳定与 beta 安装升级，执行 `brew test` 和真实读写；macOS 另外运行 release-profile 的 bundle 生命周期 soak。
 
-macOS 独立 CLI 打包先用 `codesign --verify --strict` 验证输入。设置与 GUI 相同的 `CSC_NAME` 后，`scripts/package.py` 仅对包内 `bin/areal` 使用 Developer ID Application、固定标识符 `org.areal.harness.core`、强化运行时与时间戳签名，严格验证后再计算 manifest 校验和。未设置时保留输入签名。手动 Release 工作流在 main 或发行标签上使用同名 secret、`CSC_LINK`（Base64 编码的 P12）和 `CSC_KEY_PASSWORD` 导入临时钥匙串。签名或验证失败会终止打包。
+macOS 独立 CLI 打包先用 `codesign --verify --strict` 验证输入。设置与 GUI 相同的 `CSC_NAME` 后，`scripts/package.py` 仅对包内 `bin/areal` 使用 Developer ID Application、固定标识符 `org.areal.harness.core`、强化运行时与时间戳签名，严格验证后再计算 manifest 校验和。未设置时保留输入签名。手动 Release 工作流在 main 或发行标签上使用同名 secret、`CSC_LINK`（Base64 编码的 P12）和 `CSC_KEY_PASSWORD` 导入临时钥匙串。三个 secret 全为空时保留输入签名，只配置一部分会终止打包。打包后立即锁定临时钥匙串并从搜索列表移除，导入动作在作业收尾时删除它。签名或验证失败会终止打包。
 
 `release-artifacts.py` 拒绝 dirty working tree 或非 release-profile 的 manifest。候选输出包括平台 tar.gz、manifest、SHA256 sidecar；draft 汇总双平台归档后，生成带最终下载 URL 和真实归档 SHA256 的对应渠道 formula。不要手工编写占位 SHA256，也不要将 CI 候选发布为已验收正式版本。
 

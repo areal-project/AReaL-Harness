@@ -978,7 +978,7 @@ async fn discover(
     let mut seen = HashSet::new();
     let mut cursors = HashSet::new();
     let mut cursor = None;
-    for _ in 0..128 {
+    for _ in 0..MAX_REGISTERED_TOOLS {
         let page = service
             .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor)))
             .await
@@ -1053,7 +1053,7 @@ async fn discover(
             }
         }
     }
-    bail!("MCP {name} discovery exceeded 128 pages")
+    bail!("MCP {name} discovery exceeded {MAX_REGISTERED_TOOLS} pages")
 }
 
 fn alias(server: &str, tool: &str) -> String {

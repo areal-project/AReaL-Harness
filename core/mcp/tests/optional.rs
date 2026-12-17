@@ -159,3 +159,40 @@ async fn large_catalog_connects_many_servers_and_enforces_the_limit() {
         "at most 64 MCP servers are supported"
     );
 }
+
+#[tokio::test]
+async fn discovery_allows_one_tool_per_page_and_bounds_nonterminal_cursors() {
+    for mode in ["pages", "overflow"] {
+        let root = tempfile::tempdir().unwrap();
+        let mut server = required_server(root.path(), "paged", mode);
+        server["required"] = json!(true);
+        let config =
+            normalize_plugin_document(false, &json!({"paged": server}), root.path(), root.path())
+                .unwrap();
+        let result = Connections::connect_plugins(
+            &config.servers,
+            &env(),
+            root.path(),
+            CancellationToken::new(),
+        )
+        .await;
+        if mode == "pages" {
+            let mut connections = result.unwrap();
+            assert_eq!(connections.tools().len(), 512);
+            connections.shutdown().await.unwrap();
+        } else {
+            let error = result.err().expect("cursor past final page must fail");
+            assert!(
+                format!("{error:#}").contains("MCP paged discovery exceeded 512 pages"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(
+            log(root.path(), "paged")
+                .iter()
+                .filter(|v| v["method"] == "tools/list")
+                .count(),
+            512
+        );
+    }
+}

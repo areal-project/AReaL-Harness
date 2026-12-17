@@ -739,31 +739,34 @@ async fn run_local_mode_inner(
                 // 新进程已持有 Host 锁；仅结算原准备中断，不重放停止或放行已派发的 UNKNOWN。
                 host.reconcile(&request_id).await?;
             }
-            Ok(record) => {
-                // 本代已独占 host.lock。只解除同一 Host 旧代的全局准入限制，项目仍须核查原服务代际。
+            Ok(Some(record)) => {
+                // 本代已独占 host.lock。只有原操作与旧代指针一致时才能解除全局准入限制。
                 let stale = host.stop.borrow().as_ref().is_some_and(|stop| {
                     host.previous_generation_stop(stop)
-                        && record.as_ref().is_none_or(|op| {
-                            op.receipt["requestId"] == request_id
-                                && op.receipt["generation"] == stop["generation"]
-                                && host.previous_generation_stop(&op.receipt)
-                        })
+                        && record.receipt["requestId"] == request_id
+                        && record.receipt["generation"] == stop["generation"]
+                        && record.receipt["strategy"] == stop["strategy"]
+                        && host.previous_generation_stop(&record.receipt)
                 });
                 if stale {
-                    // 缺失原操作时保留唯一的磁盘证据，不补造终态或重放停止。
-                    if let Some(record) = record {
-                        // 早期准入回执可能只在指针中保存目标。先持久化恢复后的原操作，再解除引用。
-                        let path = wire::operation_path(&host.home, &request_id);
-                        if !storage::read::<Operation>(&path)?.receipt["projects"].is_array() {
-                            storage::write(&path, &record)?;
-                        }
-                        std::fs::remove_file(directory.join("stop.json"))?;
-                    }
+                    // receipt 可能从指针恢复了原操作缺少的目标。先持久化，再解除引用。
+                    storage::write(&wire::operation_path(&host.home, &request_id), &record)?;
+                    std::fs::remove_file(directory.join("stop.json"))?;
                     host.stop.borrow_mut().take();
+                    // 此后仅结算历史目标，不重放停止，也不写回当前代的指针。
+                    if host.reconcile(&request_id).await.is_err() {
+                        crate::fault_events::record_and_log(
+                            "stopReconciliationFailed",
+                            "host.startup",
+                            "operation",
+                            &request_id,
+                            false,
+                        );
+                    }
                 }
             }
-            Err(_) => {
-                // 未结算 stop 对应的操作文件损坏时，保留 host.stop 未知占位阻断新停止，但不拖垮 Host 启动。
+            Ok(None) | Err(_) => {
+                // 原操作缺失或损坏时保留唯一的停止证据，阻断新停止，但不拖垮 Host 启动。
                 crate::fault_events::record_and_log(
                     "operationReceiptCorrupt",
                     "host.startup",
@@ -3892,6 +3895,10 @@ impl Host {
     }
     fn previous_generation_stop(&self, receipt: &Value) -> bool {
         receipt["version"] == VERSION
+            && receipt
+                .get("method")
+                .is_none_or(|method| method == "host.stop")
+            && receipt.get("localRelay").is_none_or(Value::is_object)
             && receipt["hostId"] == self.identity.host_id
             && receipt["generation"].as_str().is_some_and(|generation| {
                 generation != self.identity.generation && uuid::Uuid::parse_str(generation).is_ok()
@@ -4604,14 +4611,22 @@ impl Host {
                 {
                     let operation = areal_local_service::operation(
                         &self.home,
-                        target["serviceId"].as_str().unwrap(),
-                        target["serviceGeneration"].as_str().unwrap(),
-                        target["requestId"].as_str().unwrap(),
+                        target["serviceId"]
+                            .as_str()
+                            .context("missing stop service ID")?,
+                        target["serviceGeneration"]
+                            .as_str()
+                            .context("missing stop service generation")?,
+                        target["requestId"]
+                            .as_str()
+                            .context("missing stop request ID")?,
                     )
                     .await?;
-                    if let Some(operation) = operation {
+                    if let Some(operation) = operation.filter(|op| op.cancel == strategy.cancel()) {
                         target["receipt"] = stop_receipt(
-                            target["projectId"].as_str().unwrap(),
+                            target["projectId"]
+                                .as_str()
+                                .context("missing stop project ID")?,
                             strategy,
                             &operation,
                         );
