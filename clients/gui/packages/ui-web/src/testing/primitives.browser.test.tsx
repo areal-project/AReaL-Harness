@@ -16,7 +16,6 @@ import {
   SelectValue,
 } from "../components/select/select.js";
 import { Dialog, DialogTrigger, DialogContent, DialogTitle } from "../components/dialog/dialog.js";
-import { MarkdownTable } from "@areal/harness-ui/compositions";
 import {
   inspectOverflow,
   inspectTarget,
@@ -26,7 +25,6 @@ import {
 
 import * as Cmd from "../command.js";
 import * as UI from "../index.js";
-import { SettingsRow } from "@areal/harness-ui/compositions";
 import { SegmentedControl } from "../components/segmented-control/segmented-control.js";
 
 document.documentElement.lang = "zh-CN";
@@ -69,56 +67,6 @@ async function audit() {
     [],
   );
 }
-test("dense toolbar, settings dialog and table coexist at 360px", async () => {
-  await page.viewport(360, 900);
-  mount(
-    <>
-      <div id="dense">
-        <Button size="xs">选择</Button>
-        <Button size="icon-xs" aria-label="添加">
-          +
-        </Button>
-      </div>
-      <Switch size="sm" aria-label="通知" />
-      <Select defaultValue="a">
-        <SelectTrigger size="xs" aria-label="主题">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent aria-label="位置选项">
-          <SelectItem value="a">亮色</SelectItem>
-          <SelectItem value="b">暗色</SelectItem>
-        </SelectContent>
-      </Select>
-      <Dialog>
-        <DialogTrigger render={<Button />}>编辑</DialogTrigger>
-        <DialogContent>
-          <DialogTitle>编辑标题</DialogTitle>
-          <Button>保存</Button>
-        </DialogContent>
-      </Dialog>
-      <MarkdownTable>
-        <thead>
-          <tr>
-            <th>名称</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>文件</td>
-          </tr>
-        </tbody>
-      </MarkdownTable>
-    </>,
-  );
-  for (const el of host.querySelectorAll<HTMLElement>("button")) inspectTarget(el);
-  expect(inspectComposerToolbar(host.querySelector("#dense")!).violations).toEqual([]);
-  await audit();
-  await page.getByRole("button", { name: "编辑" }).click();
-  await expect.element(page.getByRole("dialog")).toBeVisible();
-  await audit();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("button", { name: "编辑" })).toHaveFocus();
-});
 test("reject tiny target", () => {
   mount(
     <Button style={{ width: 18, height: 18, minWidth: 0, minHeight: 0, padding: 0 }}>+</Button>,
@@ -668,42 +616,6 @@ for (const ok of [true, false]) {
     await expect.element(copy).toBeVisible();
   });
 }
-
-test("slider keeps usable travel in a fit-content settings column", async () => {
-  await page.viewport(360, 720);
-  mount(
-    <>
-      <SettingsRow
-        label="对比度"
-        control={
-          <div className="flex items-center gap-3">
-            <UI.Slider
-              className="w-[calc(var(--spacing-inline)*73/4)]"
-              aria-label="对比度"
-              defaultValue={50}
-            />
-            <output>50</output>
-          </div>
-        }
-      />
-      <div style={{ display: "flex", width: "fit-content" }}>
-        <UI.Slider aria-label="亮度" defaultValue={50} />
-      </div>
-    </>,
-  );
-  await settled();
-  const controls = host.querySelectorAll<HTMLElement>('[data-slot="slider-control"]');
-  expect(controls).toHaveLength(2);
-  expect(controls[0].getBoundingClientRect().width).toBe(146);
-  for (const control of controls) {
-    const thumb = control.querySelector<HTMLElement>('[data-slot="slider-thumb"]')!;
-    expect(
-      control.getBoundingClientRect().width - thumb.getBoundingClientRect().width,
-    ).toBeGreaterThanOrEqual(100);
-    inspectTarget(thumb);
-  }
-  await audit();
-});
 
 test("slider exposes pending state without disabling the native control", async () => {
   mount(<UI.Slider aria-label="思考强度" aria-disabled defaultValue={50} />);

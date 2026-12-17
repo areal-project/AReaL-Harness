@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const baselinePath = resolve(root, "design-system/restyle-baseline.json");
-const SLOT_SELECTOR = /\[data-slot=/;
+const SLOT_SELECTOR = /\[data-(?:aui-)?slot=/;
 
 function fingerprint(seen, file, kind, snippet) {
   const identity = `${file}\0${kind}\0${snippet}`;
@@ -80,7 +80,7 @@ export async function runRestyleLint(dirs = ["renderer/src"]) {
         fingerprint: fingerprint(seen, file, "jsx", snippet),
       });
     }
-    // 组件内部结构用 data-slot 标记；页面 CSS 选中它就是绕过 variant 改外观。
+    // 组件内部结构用 data-slot 或 data-aui-slot 标记；页面 CSS 选中它就是绕过 variant 改外观。
     for (const dir of dirs)
       for (const path of await cssFiles(resolve(root, dir))) {
         const file = relative(root, path);

@@ -216,6 +216,7 @@ function omitPatchDiffProps({
   themeType: _themeType,
   selectedLines: _selectedLines,
   annotations: _annotations,
+  expandLabels: _expandLabels,
   className: _className,
   style: _style,
   ...divProps
@@ -235,6 +236,7 @@ function omitMultiFileDiffProps({
   themeType: _themeType,
   selectedLines: _selectedLines,
   annotations: _annotations,
+  expandLabels: _expandLabels,
   className: _className,
   style: _style,
   ...divProps

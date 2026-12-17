@@ -1,0 +1,150 @@
+import type {} from "@vitest/browser-playwright";
+import * as React from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, expect, test } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import axe from "axe-core";
+import { inspectComposerToolbar, inspectTarget } from "@areal/ui-contracts/physics-dom";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Slider,
+  Switch,
+} from "@areal/ui-web";
+import { MarkdownTable, SettingsRow } from "@areal/harness-ui/compositions";
+
+document.documentElement.lang = "zh-CN";
+document.title = "组件测试";
+const host = document.createElement("main");
+document.body.append(host);
+let root: ReturnType<typeof createRoot>;
+function mount(children: React.ReactNode) {
+  root = createRoot(host);
+  flushSync(() =>
+    root.render(
+      <>
+        <h1>组件测试</h1>
+        {children}
+      </>,
+    ),
+  );
+}
+afterEach(() => root?.unmount());
+
+async function audit() {
+  const { violations } = await axe.run(document);
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])])).toEqual(
+    [],
+  );
+}
+
+test("dense toolbar, settings dialog and table coexist at 360px", async () => {
+  await page.viewport(360, 900);
+  mount(
+    <>
+      <div id="dense">
+        <Button size="xs">选择</Button>
+        <Button size="icon-xs" aria-label="添加">
+          +
+        </Button>
+      </div>
+      <Switch size="sm" aria-label="通知" />
+      <Select defaultValue="a">
+        <SelectTrigger size="xs" aria-label="主题">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent aria-label="位置选项">
+          <SelectItem value="a">亮色</SelectItem>
+          <SelectItem value="b">暗色</SelectItem>
+        </SelectContent>
+      </Select>
+      <Dialog>
+        <DialogTrigger render={<Button />}>编辑</DialogTrigger>
+        <DialogContent>
+          <DialogTitle>编辑标题</DialogTitle>
+          <Button>保存</Button>
+        </DialogContent>
+      </Dialog>
+      <MarkdownTable>
+        <thead>
+          <tr>
+            <th>名称</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>文件</td>
+          </tr>
+        </tbody>
+      </MarkdownTable>
+    </>,
+  );
+  for (const el of host.querySelectorAll<HTMLElement>("button")) inspectTarget(el);
+  expect(inspectComposerToolbar(host.querySelector("#dense")!).violations).toEqual([]);
+  await audit();
+  await page.getByRole("button", { name: "编辑" }).click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await audit();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("button", { name: "编辑" })).toHaveFocus();
+});
+
+async function settled() {
+  await document.fonts.ready;
+  // Base UI 在定位后的下一帧才移除起始样式，等待动画真正启动。
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+  document.body.getBoundingClientRect();
+  await Promise.all(
+    document
+      .getAnimations()
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+      .map((a) => a.finished.catch(() => {})),
+  );
+}
+
+test("slider keeps usable travel in a fit-content settings column", async () => {
+  await page.viewport(360, 720);
+  mount(
+    <>
+      <SettingsRow
+        label="对比度"
+        control={
+          <div className="flex items-center gap-3">
+            <Slider
+              className="w-[calc(var(--spacing-inline)*73/4)]"
+              aria-label="对比度"
+              defaultValue={50}
+            />
+            <output>50</output>
+          </div>
+        }
+      />
+      <div style={{ display: "flex", width: "fit-content" }}>
+        <Slider aria-label="亮度" defaultValue={50} />
+      </div>
+    </>,
+  );
+  await settled();
+  const controls = host.querySelectorAll<HTMLElement>('[data-slot="slider-control"]');
+  expect(controls).toHaveLength(2);
+  expect(controls[0].getBoundingClientRect().width).toBe(146);
+  for (const control of controls) {
+    const thumb = control.querySelector<HTMLElement>('[data-slot="slider-thumb"]')!;
+    expect(
+      control.getBoundingClientRect().width - thumb.getBoundingClientRect().width,
+    ).toBeGreaterThanOrEqual(100);
+    inspectTarget(thumb);
+  }
+  await audit();
+});

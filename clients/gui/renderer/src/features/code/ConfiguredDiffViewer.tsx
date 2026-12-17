@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { DiffViewer as View, type DiffViewerProps } from "@areal/harness-ui";
 import { useCodePreferences } from "../../settings/preferences.js";
@@ -13,14 +14,18 @@ export function DiffViewer(
   const { t } = useI18n();
   const preferences = useCodePreferences();
   const { diffMarkers } = useApplicationPreferences();
+  const expandLabels = useMemo(
+    () => ({
+      all: t("diff.expandAll"),
+      up: t("diff.expandUp"),
+      down: t("diff.expandDown"),
+      both: t("diff.expandBoth"),
+    }),
+    [t],
+  );
   return (
     <View
-      expandLabels={{
-        all: t("diff.expandAll"),
-        up: t("diff.expandUp"),
-        down: t("diff.expandDown"),
-        both: t("diff.expandBoth"),
-      }}
+      expandLabels={expandLabels}
       preferences={preferences}
       diffMarkers={diffMarkers}
       {...props}

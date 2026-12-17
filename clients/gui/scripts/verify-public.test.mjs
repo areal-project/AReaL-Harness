@@ -45,20 +45,20 @@ test("public UI Skills retain content scanning and do not admit private Skills",
     await put(unexpectedAgents, "Private nested instructions\n");
     const rejectedAgents = check();
     assert.notEqual(rejectedAgents.status, 0);
-    assert.match(rejectedAgents.stderr, /Private artifact: packages\/ui\/AGENTS\.md/);
+    assert.match(rejectedAgents.stderr, /Private artifact: packages\/ui-web\/AGENTS\.md/);
     await rm(join(gui, unexpectedAgents));
     const unexpected = "packages/ui-web/skills/private/SKILL.md";
     await put(unexpected, "Private agent instructions\n");
     const rejected = check();
     assert.notEqual(rejected.status, 0);
-    assert.match(rejected.stderr, /Private artifact: packages\/ui\/skills\/private\/SKILL\.md/);
+    assert.match(rejected.stderr, /Private artifact: packages\/ui-web\/skills\/private\/SKILL\.md/);
     await rm(join(gui, unexpected));
     await put("packages/ui-web/skills/areal-ui-guide/SKILL.md", "/" + "Users/private/workspace");
     const privateValue = check();
     assert.notEqual(privateValue.status, 0);
     assert.match(
       privateValue.stderr,
-      /Private source value: packages\/ui\/skills\/areal-ui-guide\/SKILL\.md/,
+      /Private source value: packages\/ui-web\/skills\/areal-ui-guide\/SKILL\.md/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
