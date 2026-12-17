@@ -159,6 +159,7 @@ export const SidebarCustomSection = memo(function SidebarCustomSection({
         )}
         {!libraryReadOnly && (
           <HoverActions
+            overlay
             className="absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10"
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}

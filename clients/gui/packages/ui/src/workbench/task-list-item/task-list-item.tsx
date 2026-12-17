@@ -276,6 +276,7 @@ export const MemoTaskItem = memo(function TaskListItem({
       {!readOnly && dragActivator}
       {!readOnly && (
         <HoverActions
+          overlay
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
           className="task-row-actions"

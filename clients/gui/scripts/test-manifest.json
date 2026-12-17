@@ -392,6 +392,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["design"],
     "requires": ["browser", "git", "gui-build"],
+    "testFiles": ["scripts/design-system-accessibility.mjs", "scripts/theme-evidence.mjs"],
     "ciSmoke": "design"
   },
   {
@@ -954,6 +955,8 @@
     "testFiles": [
       "scripts/support/acceptance-binary.mjs",
       "scripts/support/test-browser-launch.mjs",
+      "scripts/conversation-dual-product-t3-functional.mjs",
+      "scripts/conversation-dual-product-t3.mjs",
       "scripts/support/layout-physics.mjs",
       "scripts/support/dirty-env-fixtures.mjs"
     ],
@@ -1314,7 +1317,11 @@
     "platforms": ["darwin", "linux"],
     "areas": ["design-system", "ui"],
     "requires": ["browser", "gui-build"],
-    "testFiles": ["scripts/support/layout-shift-probe.mjs", "scripts/support/ui-geometry.mjs"],
+    "testFiles": [
+      "scripts/support/layout-shift-probe.mjs",
+      "scripts/support/ui-geometry.mjs",
+      "scripts/support/contact-sheet.mjs"
+    ],
     "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/full-load & steady CLS/reduced-motion, optional throttling & video) and contact sheet generator."
   },
   {

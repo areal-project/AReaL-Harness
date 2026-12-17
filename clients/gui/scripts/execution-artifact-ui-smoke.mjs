@@ -1,7 +1,7 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,8 +9,6 @@ import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const evidenceRoot = resolve(
   process.env.AREAL_EXECUTION_ARTIFACT_EVIDENCE ?? join(root, ".scratch/execution-artifact-ui"),
 );
@@ -105,7 +103,7 @@ async function assertPending() {
   );
 }
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

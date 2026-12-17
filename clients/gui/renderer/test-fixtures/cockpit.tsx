@@ -11,6 +11,7 @@ import type { BrowserWorkspaceRequest } from "../src/app-shell/useBrowserWorkspa
 import { Messages } from "../src/Messages";
 import type { VirtualTranscriptHandle } from "../src/messages/transcriptHandle";
 import type { PlatformServices, PreviewRequest, Snapshot } from "../src/services";
+import { setApplicationPreferences } from "../src/settings/applicationPreferences";
 import { App } from "../src/App";
 import { STRESS_LABELS } from "../../scripts/support/dirty-env-fixtures.mjs";
 import "../src/styles.css";
@@ -386,7 +387,14 @@ function ShellSidePane() {
     makeShellServices(false),
   );
   useLayoutEffect(() => {
+    function syncContentSize() {
+      setApplicationPreferences({
+        contentSize: Number(localStorage.getItem("areal-gui:font-size") ?? 14),
+      });
+    }
+    syncContentSize();
     function reset() {
+      syncContentSize();
       setSample(evidence.theme ? makeShellServices(evidence.theme === "dark") : undefined);
     }
     root.addEventListener("reset-shell", reset);

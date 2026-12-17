@@ -1,9 +1,9 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { makeTempDir } from "./support/temp.mjs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { loadPaletteVariables } from "../packages/ui/scripts/foundations.mjs";
 
@@ -202,8 +202,7 @@ export async function verifyThemeEvidence(browser, scratch) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { chromium } = createRequire(resolve(gui, "app/package.json"))("playwright-core");
-  const browser = await chromium.launch({
+  const browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

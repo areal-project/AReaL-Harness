@@ -181,6 +181,7 @@ SelectItem.displayName = "SelectItem";
 function SelectSeparator({ className, ...props }: StyledProps<typeof SelectPrimitive.Separator>) {
   return (
     <SelectPrimitive.Separator
+      data-layout-role="bleed-divider"
       data-slot="select-separator"
       className={cn(
         "pointer-events-none -mx-[calc(var(--spacing-inline)/2)] my-[calc(var(--spacing-inline)/2)] h-(--border-width-default) bg-border",

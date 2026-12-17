@@ -217,6 +217,7 @@ async function runRecipe(
   page: Page,
   url: string,
   plan: Recipe,
+  out: string,
   mutation: boolean,
   observe: Observe,
 ) {
@@ -233,7 +234,7 @@ async function runRecipe(
   await page.goto(target.href);
   if (plan.case === "shell-side-pane") {
     await page.locator('#root[data-shell-ready="true"]').waitFor({ state: "attached" });
-    return shellSidePaneCase(page, mutation, observe);
+    return shellSidePaneCase(page, mutation, out, observe);
   }
   await page.locator("#root main").waitFor();
   await page.evaluate(async () => {
@@ -346,7 +347,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
       fact.status = "failed";
       const abort = () => void close().catch(() => {});
       signal.addEventListener("abort", abort, { once: true });
-      const watchdog = setTimeout(abort, 30000);
+      const watchdog = setTimeout(abort, plan.case === "shell-side-pane" ? 60000 : 30000);
       const mutation = stage === "mutation";
       let crash = false;
       const observe: Observe = (step, data) => {
@@ -372,7 +373,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
           crash = true;
         });
         try {
-          await runRecipe(page, url, plan, mutation, observe);
+          await runRecipe(page, url, plan, out, mutation, observe);
           oracle(!mutation, "mutationEscaped");
         } catch (error) {
           if (

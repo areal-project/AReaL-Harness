@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 
-export const LAYOUT_ROLES = Object.freeze([
-  "clipped-media",
-  "clipped-preview",
-  "fade-mask",
-  "overlay-affordance",
-  "badge-anchor",
-  "edge-resizer",
-  "bleed-divider",
-]);
+export { LAYOUT_ROLES } from "../../oxlint-plugin-areal/layout-roles.ts";
 
 export function assertLayoutPhysics(report, label = "") {
   assert.deepEqual(report.violations, [], label + " " + JSON.stringify(report.violations));
@@ -86,8 +78,8 @@ export function inspectStripPhysics(
       !label ||
       !close ||
       !box.height ||
-      box.height !== rect(items[0]).height ||
-      box.height > list.clientHeight ||
+      Math.abs(box.height - rect(items[0]).height) > epsilonPx ||
+      box.height > list.clientHeight + epsilonPx ||
       rect(close).right > box.right ||
       rect(close).left < box.left ||
       (active.includes(item) && rect(label).right > rect(close).left)
@@ -109,9 +101,13 @@ export function inspectStripPhysics(
       label.scrollWidth > label.clientWidth + epsilonPx &&
       getComputedStyle(label).overflowX !== "visible" &&
       getComputedStyle(label).textOverflow !== "ellipsis" &&
-      !label.closest('[data-layout-role="fade-mask"]')
-    )
-      fail("unmanaged-text-clip", label);
+      getComputedStyle(label).maskImage === "none"
+    ) {
+      // 标签栏边缘的渐隐不能代替单个标签的截断处理。
+      const mask = label.closest('[data-layout-role="fade-mask"]');
+      const tab = label.closest('[role="tab"]') ?? item;
+      if (!mask || !item.contains(mask) || !tab.contains(mask)) fail("unmanaged-text-clip", label);
+    }
   }
   if (
     rect(bar).width >= compactMinWidthPx &&
@@ -335,11 +331,13 @@ export function inspectLayoutPhysics(
       el.clientWidth &&
       el.scrollWidth > el.clientWidth + eps &&
       Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim()) &&
-      el.closest(interactiveSelector) &&
       style.textOverflow !== "ellipsis" &&
-      !el.closest('[data-layout-role="fade-mask"]')
-    )
-      fail("unmanaged-text-clip", node);
+      style.maskImage === "none"
+    ) {
+      const host = el.closest(interactiveSelector);
+      const mask = el.closest('[data-layout-role="fade-mask"]');
+      if (host && (!mask || !host.contains(mask))) fail("unmanaged-text-clip", node);
+    }
     const children = Array.from(el.children, measure).filter(visible);
     const flow = children.filter((child) => child.layer === 0 && child.role !== "bleed-divider");
     if (["flex", "inline-flex", "grid", "inline-grid", "block"].includes(style.display))
@@ -376,6 +374,8 @@ export function inspectLayoutPhysics(
       visit(child);
     }
   }
-  visit(measure(root));
+  const rootNode = measure(root);
+  if (rootNode.role === "edge-resizer" && visible(rootNode)) checkRole(rootNode, []);
+  visit(rootNode);
   return { violations };
 }

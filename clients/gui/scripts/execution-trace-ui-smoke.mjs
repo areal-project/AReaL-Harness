@@ -1,5 +1,5 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -10,8 +10,6 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const evidence = join(root, ".scratch/execution-trace", `ui-${Date.now()}`);
 await mkdir(evidence, { recursive: true });
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -82,7 +80,7 @@ const report = {
 };
 try {
   await vite.listen();
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     executablePath:
       process.env.AREAL_CHROMIUM_BIN ||
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

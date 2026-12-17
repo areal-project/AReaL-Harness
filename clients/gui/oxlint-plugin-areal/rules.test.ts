@@ -1,7 +1,15 @@
 import { afterAll, describe, expect, test } from "vitest";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import {
+  realpathSync,
+  copyFileSync,
+  mkdtempSync,
+  mkdirSync,
+  symlinkSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +20,7 @@ const oxlint = join(
   "bin/oxlint",
 );
 const root = fileURLToPath(new URL("../", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "areal-oxlint-"));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "areal-oxlint-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function lint(rule: string, source: string, filename = "fixture.tsx") {
@@ -30,7 +38,7 @@ function lint(rule: string, source: string, filename = "fixture.tsx") {
   writeFileSync(file, source);
   const result = spawnSync(process.execPath, [oxlint, "--config", config, file], {
     encoding: "utf8",
-    cwd: root,
+    cwd: rule === "valid-layout-role" ? scratch : root,
   });
   if (result.error) throw result.error;
   return { status: result.status, output: result.stdout + result.stderr };
@@ -815,21 +823,55 @@ describe("no-raw-chromium-launch", () => {
       ).status,
     ).toBe(0);
   });
-  test("reports unused allowances after a full or partial migration", () => {
-    for (const [file, source] of [
-      ["ux-journeys.mjs", "launchTestChromium()"],
-      ["layout-shift-audit.mjs", "chromium.launch(); chromium.launchPersistentContext(dir)"],
-    ]) {
-      const result = lint("no-raw-chromium-launch", source, "scripts/" + file);
-      expect(result.status).toBe(1);
-      expect(result.output).toContain("Unused Chromium launch allowance");
-    }
+  test.each(["ux-journeys.mjs", "layout-shift-audit.mjs"])(
+    "rejects even the first raw launch in %s",
+    (file) => {
+      const check = (src: string) => lint("no-raw-chromium-launch", src, "scripts/" + file).status;
+      expect(check("launchTestChromium()")).toBe(0);
+      expect(check("chromium.launch()")).toBe(1);
+      expect(check("chromium.launchServer()")).toBe(1);
+      expect(check("chromium.launchPersistentContext(dir)")).toBe(1);
+      expect(check("chromium.launch(); chromium.launch()")).toBe(1);
+    },
+  );
+});
+
+describe("valid-layout-role", () => {
+  const check = (source: string, path = "packages/ui/src/button.tsx") =>
+    lint("valid-layout-role", source, path);
+  test.each(["skip", "ignore", "exempt", "other"])("rejects %s", (value) => {
+    expect(check(`<div data-layout-role="${value}" />`).status).toBe(1);
   });
-  test("limits unmigrated sites by file, method and count", () => {
-    const check = (src: string) =>
-      lint("no-raw-chromium-launch", src, "scripts/ux-journeys.mjs").status;
-    expect(check("chromium.launch()")).toBe(0);
-    expect(check("chromium.launchServer()")).toBe(1);
-    expect(check("chromium.launch(); chromium.launch()")).toBe(1);
+  test.each([
+    "<div data-layout-role={role} />",
+    '<div data-layout-role={ok ? "fade-mask" : undefined} />',
+    "<div data-layout-role />",
+    '<div {...{"data-layout-role": role}} />',
+    'root.setAttribute("data-layout-role", role)',
+    "root.dataset.layoutRole = role",
+    'root.dataset["layoutRole"] = "skip"',
+    'root["dataset"][`layoutRole`] = "fade-mask"',
+    'root["setAttribute"]("data-layout-role", "skip")',
+    'root.setAttribute(`data-layout-role`, "skip")',
+    'root[`setAttributeNS`](null, "data-layout-role", role)',
+    '<div {...{[`data-layout-role`]: "skip"}} />',
+  ])("rejects dynamic %s", (src) => {
+    expect(check(src).output).toContain("areal(valid-layout-role)");
+  });
+  test("limits owners to shared components and exact shell paths", () => {
+    const src = '<div data-layout-role="fade-mask" />';
+    expect(check(src).status).toBe(0);
+    const computed = 'root["setAttributeNS"](null, `data-layout-role`, "fade-mask")';
+    expect(check(computed).status).toBe(0);
+    expect(check(computed, "renderer/src/view.tsx").status).toBe(1);
+    expect(check(src, "renderer/src/app-shell/SidePane.tsx").status).toBe(0);
+    for (const path of [
+      "renderer/src/SidePane.tsx",
+      "renderer/src/nested/packages/ui/src/view.tsx",
+      "packages/other/src/view.tsx",
+      "docs/packages/ui/src/view.tsx",
+      "view.tsx",
+    ])
+      expect(check(src, path).status).toBe(1);
   });
 });

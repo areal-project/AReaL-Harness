@@ -4,6 +4,7 @@
 // 只有外部模型是本地假模型，状态全在临时目录里，不碰本机真实数据。
 // 先构建 Core（make build）和界面（pnpm --dir clients/gui build），再运行：
 //   node clients/gui/scripts/ux-journeys.mjs [--out <截图目录>]
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
@@ -12,7 +13,6 @@ import { join, resolve } from "node:path";
 import {
   coreBin,
   createScene,
-  playwright,
   sendReady,
   startModel,
   submitProjectPath,
@@ -43,7 +43,7 @@ async function launch(name, withModel) {
   const startedAt = performance.now();
   const workbenchHost = await scene.launchWebWorkbench(name, withModel ? model.port : undefined);
   const originalHost = await readFixtureHost(workbenchHost.env);
-  const browser = await playwright.chromium.launch({
+  const browser = await launchTestChromium({
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
   });

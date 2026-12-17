@@ -1,0 +1,134 @@
+[
+  {
+    "file": "packages/ui/src/components/button/button.tsx",
+    "role": "clipped-media",
+    "count": 1,
+    "reason": "图片放大入口按圆角裁剪缩略图。"
+  },
+  {
+    "file": "packages/ui/src/components/command/command.tsx",
+    "role": "bleed-divider",
+    "count": 1,
+    "reason": "分隔线延伸至列表内边距。"
+  },
+  {
+    "file": "packages/ui/src/components/context-menu/context-menu.tsx",
+    "role": "bleed-divider",
+    "count": 1,
+    "reason": "分隔线延伸至列表内边距。"
+  },
+  {
+    "file": "packages/ui/src/components/dialog/dialog.tsx",
+    "role": "overlay-affordance",
+    "count": 1,
+    "reason": "关闭按钮锚定在对话框右上角。"
+  },
+  {
+    "file": "packages/ui/src/components/dropdown-menu/dropdown-menu.tsx",
+    "role": "bleed-divider",
+    "count": 1,
+    "reason": "分隔线延伸至列表内边距。"
+  },
+  {
+    "file": "packages/ui/src/components/hover-actions/hover-actions.tsx",
+    "role": "overlay-affordance",
+    "count": 1,
+    "reason": "悬停操作覆盖行尾预留区域。"
+  },
+  {
+    "file": "packages/ui/src/components/select/select.tsx",
+    "role": "bleed-divider",
+    "count": 1,
+    "reason": "分隔线延伸至列表内边距。"
+  },
+  {
+    "file": "packages/ui/src/conversation/attachment-card/attachment-card.tsx",
+    "role": "clipped-media",
+    "count": 1,
+    "reason": "仅图片附件卡片裁剪预览图。"
+  },
+  {
+    "file": "packages/ui/src/conversation/collapsible-text/collapsible-text.tsx",
+    "role": "clipped-preview",
+    "count": 1,
+    "reason": "折叠状态下仅显示正文预览。"
+  },
+  {
+    "file": "packages/ui/src/conversation/image-disclosure/image-disclosure.tsx",
+    "role": "clipped-media",
+    "count": 1,
+    "reason": "图片详情在内容框内裁剪。"
+  },
+  {
+    "file": "packages/ui/src/conversation/markdown-table/markdown-table.tsx",
+    "role": "fade-mask",
+    "count": 1,
+    "reason": "表格滚动方向由不可点击的边缘渐变提示。"
+  },
+  {
+    "file": "packages/ui/src/conversation/markdown-table/markdown-table.tsx",
+    "role": "overlay-affordance",
+    "count": 1,
+    "reason": "悬停工具栏浮在表格右上角。"
+  },
+  {
+    "file": "packages/ui/src/conversation/message-attachments/message-attachments.tsx",
+    "role": "overlay-affordance",
+    "count": 2,
+    "reason": "行内与网格附件的移除按钮浮在附件右侧。"
+  },
+  {
+    "file": "packages/ui/src/settings/settings-search-input/settings-search-input.tsx",
+    "role": "overlay-affordance",
+    "count": 1,
+    "reason": "清空操作位于搜索框右侧预留空间。"
+  },
+  {
+    "file": "packages/ui/src/workbench/workbench-shell/workbench-shell.tsx",
+    "role": "edge-resizer",
+    "count": 1,
+    "reason": "侧栏拖动热区跨过右侧边界。"
+  },
+  {
+    "file": "renderer/src/AgentIdentity.tsx",
+    "role": "clipped-media",
+    "count": 1,
+    "reason": "头像按固定尺寸和圆角裁剪。"
+  },
+  {
+    "file": "renderer/src/app-shell/ApplicationNavigation.tsx",
+    "role": "badge-anchor",
+    "count": 1,
+    "reason": "导航状态点贴靠图标。"
+  },
+  {
+    "file": "renderer/src/app-shell/SidePane.tsx",
+    "role": "edge-resizer",
+    "count": 1,
+    "reason": "分屏拖动热区跨过面板左边界。"
+  },
+  {
+    "file": "renderer/src/app-shell/SidePane.tsx",
+    "role": "fade-mask",
+    "count": 1,
+    "reason": "横向可滚动时在标签栏边缘淡出。"
+  },
+  {
+    "file": "renderer/src/app-shell/SidePaneTabTrigger.tsx",
+    "role": "overlay-affordance",
+    "count": 1,
+    "reason": "关闭按钮浮在标签末端，需避开文字。"
+  },
+  {
+    "file": "renderer/src/bots/BotRoster.tsx",
+    "role": "badge-anchor",
+    "count": 1,
+    "reason": "在线状态点贴靠头像。"
+  },
+  {
+    "file": "renderer/src/views/WorkbenchChrome.tsx",
+    "role": "badge-anchor",
+    "count": 1,
+    "reason": "设置提醒点贴靠入口图标。"
+  }
+]

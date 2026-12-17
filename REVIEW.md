@@ -47,6 +47,8 @@ Claude 托管审查和显式加载本文件的本地审查使用本指引。Code
 
 ### 测试、CI 与发布
 
+- `clients/gui/design-system/layout-roles-baseline.json` 的任何变更须由设计系统审查者明确签核。逐项核对组件归属、实际几何、数量和理由，确认未遮挡文字或交互区域。
+
 - 查夹具是否命中本次请求、断言能否证明权威执行与用户结果，以及选检是否覆盖共享变更。阻塞 I/O 或挂起类回归测试的超时守卫必须运行在独立于被测执行器的线程上，避免目标挂起把计时器一并卡死。把证据绑定到本次源码、产物与执行。区分失败、取消、阻塞和跳过。
 - 涉及延迟或首屏闪屏优化的改动，在首轮代码审查前须附带真实基准或性能探针结果（如 `test:session-load-performance`），不以纯单测替代时延验收。
 - 源码、真实供应商、桌面交互、真机和安装包各用对应证据。正式 macOS 分发核对 app/DMG 的 Developer ID 签名、公证、staple 和 Gatekeeper。参见[测试](docs/development/testing.md)与[发布](docs/development/releasing.md)。

@@ -10,6 +10,7 @@ import noTransitionAll from "./rules/no-transition-all.ts";
 import noRestyle from "./rules/no-restyle.ts";
 import noSmokeTransportPatch from "./rules/no-smoke-transport-patch.ts";
 import noSmokeExportsScrape from "./rules/no-smoke-exports-scrape.ts";
+import validLayoutRole from "./rules/valid-layout-role.ts";
 import noRawChromiumLaunch from "./rules/no-raw-chromium-launch.ts";
 import noDirectViteSmokeServer from "./rules/no-direct-vite-smoke-server.ts";
 import noAsyncWaitForFunction from "./rules/no-async-wait-for-function.ts";
@@ -33,6 +34,7 @@ export default definePlugin({
     "no-restyle": noRestyle,
     "no-smoke-transport-patch": noSmokeTransportPatch,
     "no-smoke-exports-scrape": noSmokeExportsScrape,
+    "valid-layout-role": validLayoutRole,
     "no-raw-chromium-launch": noRawChromiumLaunch,
     "no-direct-vite-smoke-server": noDirectViteSmokeServer,
     "no-async-wait-for-function": noAsyncWaitForFunction,

@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nativeControlFindings } from "./design-system-rules.mjs";
+import { execFileSync } from "node:child_process";
+import { layoutRoleCounts, nativeControlFindings } from "./design-system-rules.mjs";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
 
@@ -206,7 +207,49 @@ function formatDiff(items) {
     .join("\n");
 }
 
-export async function verifyUiGuardrails({ root = gui, write = false } = {}) {
+const roleBaseline = "design-system/layout-roles-baseline.json";
+
+export async function verifyLayoutRoles(root, base) {
+  const actual = new Map();
+  for (const dir of ["packages/ui/src", "renderer/src"]) {
+    const files = await listFiles(
+      resolve(root, dir),
+      (file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec)\./.test(file),
+    );
+    await Promise.all(
+      files.map(async (path) => {
+        const file = dir + "/" + path;
+        const counts = layoutRoleCounts(file, await readFile(resolve(root, file), "utf8"));
+        for (const [role, count] of Object.entries(counts)) actual.set(file + ":" + role, count);
+      }),
+    );
+  }
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  const before =
+    base && git("ls-tree", base, "--", roleBaseline)
+      ? JSON.parse(git("show", base + ":./" + roleBaseline))
+      : [];
+  const previous = new Map(before.map(({ file, role, count }) => [file + ":" + role, count]));
+  const entries = await readFile(resolve(root, roleBaseline), "utf8").then(JSON.parse, (error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const registered = new Map();
+  for (const { file, role, count, reason } of entries) {
+    const key = file + ":" + role;
+    assert(!registered.has(key), "duplicate layout-role: " + key);
+    assert(typeof reason === "string" && reason.trim(), "layout-role reason required: " + key);
+    registered.set(key, count);
+  }
+  for (const [key, count] of actual) {
+    if (count > (previous.get(key) ?? 0) && count !== registered.get(key))
+      throw new Error("layout-role exemption added against base: " + key);
+  }
+  assert.deepEqual(registered, actual, "layout-role registry must match source counts exactly");
+}
+
+export async function verifyUiGuardrails({ root = gui, write = false, base } = {}) {
+  await verifyLayoutRoles(root, base);
   const targetBaseline = resolve(root, "design-system/ui-guardrails-baseline.json");
   const current = await collectGuardrailCounts(root);
   const previous = await readFile(targetBaseline, "utf8").then(JSON.parse, (error) => {
@@ -254,6 +297,14 @@ export async function verifyUiGuardrails({ root = gui, write = false } = {}) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   console.log(
-    JSON.stringify(await verifyUiGuardrails({ write: process.argv.includes("--write") })),
+    JSON.stringify(
+      await verifyUiGuardrails({
+        write: process.argv.includes("--write"),
+        base:
+          process.argv.find((arg) => arg.startsWith("--base="))?.slice(7) ??
+          process.env.AREAL_DESIGN_BASE ??
+          process.env.AREAL_CHECK_BASE,
+      }),
+    ),
   );
 }

@@ -1,13 +1,11 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const dist = join(gui, "renderer/dist");
 const evidence = process.env.AREAL_BUG_REPORT_EVIDENCE_DIR || join(gui, "../../out/bug-report-ui");
 await mkdir(evidence, { recursive: true });
@@ -41,7 +39,7 @@ let browser,
 const errors = [],
   checks = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

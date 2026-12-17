@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +63,28 @@ class JourneySelection(unittest.TestCase):
                             [group],
                         )
 
+    def test_layout_probe_preserves_existing_gate_partitions(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        def plan():
+            return scope.build_plan(
+                ["clients/gui/scripts/support/contact-sheet.mjs"],
+                {"baseRevision": "base"},
+                manifest,
+                trusted_pr=True,
+                merge_queue_tiering=True,
+            )
+
+        # 脚本改动本身要求原生门禁，布局旅程不得额外增加原生分片。
+        with patch.object(scope, "select_journeys", return_value=[]):
+            before = plan()
+        after = plan()
+        self.assertEqual(scope.macos_partitions(after), scope.macos_partitions(before))
+        self.assertEqual(
+            after["journeyChecks"]["layout-physics"],
+            ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"],
+        )
+
     def test_layout_journey_only_adds_browser_checks(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         checks = ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"]
@@ -69,6 +92,7 @@ class JourneySelection(unittest.TestCase):
             "clients/gui/packages/ui/src/components/button/button.tsx",
             "clients/gui/packages/ui/tokens.json",
             "clients/gui/renderer/test-fixtures/cockpit.tsx",
+            "clients/gui/design-system/layout-roles-baseline.json",
         ):
             with self.subTest(path=path):
                 self.assertFalse(scope.requires_immediate_navigation(path))

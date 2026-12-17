@@ -1,12 +1,10 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 const locale = process.env.AREAL_HISTORY_UI_LOCALE || "zh-CN";
 const en = locale === "en";
 const labels = {
@@ -23,7 +21,7 @@ const user = (id, text) => ({ id, type: "userMessage", content: [{ type: "text",
 const agent = (id, text) => ({ id, type: "agentMessage", phase: "final_answer", text });
 let browser, page;
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

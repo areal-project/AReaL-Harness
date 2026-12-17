@@ -1,4 +1,7 @@
-import { createRequire } from "node:module";
+import {
+  launchTestChromium,
+  launchTestChromiumPersistent,
+} from "./support/test-browser-launch.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 async function journeys() {
@@ -23,9 +26,7 @@ async function journeys() {
           process.env.BASELINE_ISOLATED_HOME ?? root + "/.scratch/dual-product-baseline-v2/t3-home",
       },
     }).match(/Pairing URL: (\S+)/)[1];
-  const req = createRequire(new URL("../app/package.json", import.meta.url));
-  const { chromium } = req("playwright-core");
-  const browser = await chromium.launch({
+  const browser = await launchTestChromium({
     executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     headless: false,
   });
@@ -157,10 +158,8 @@ async function contextRich() {
           process.env.BASELINE_ISOLATED_HOME ?? root + "/.scratch/dual-product-baseline-v2/t3-home",
       },
     }).match(/Pairing URL: (\S+)/)[1];
-  const req = createRequire(new URL("../app/package.json", import.meta.url));
-  const { chromium } = req("playwright-core");
   const profile = dir + "/profile";
-  let context = await chromium.launchPersistentContext(profile, {
+  let context = await launchTestChromiumPersistent(profile, {
       executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       headless: false,
       viewport: { width: 1280, height: 800 },
@@ -219,7 +218,7 @@ async function contextRich() {
     };
     await snap("reload-A");
     await context.close();
-    context = await chromium.launchPersistentContext(profile, {
+    context = await launchTestChromiumPersistent(profile, {
       executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       headless: false,
       viewport: { width: 1280, height: 800 },
@@ -315,9 +314,7 @@ async function boundary() {
           process.env.BASELINE_ISOLATED_HOME ?? root + "/.scratch/dual-product-baseline-v2/t3-home",
       },
     }).match(/Pairing URL: (\S+)/)[1];
-  const require = createRequire(new URL("../app/package.json", import.meta.url)),
-    { chromium } = require("playwright-core"),
-    browser = await chromium.launch({
+  const browser = await launchTestChromium({
       executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       headless: false,
     }),

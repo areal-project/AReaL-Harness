@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
@@ -32,11 +33,10 @@ const { _electron: electron } = require("playwright-core");
 
 // 固定流式正文，仅替换同一轮终态。真实点击和原请求回执由下方 Electron 旅程覆盖。
 async function checkPauseLayouts() {
-  const { chromium } = require("playwright-core");
   const fixture = await createReadingFixture({ pageCount: 0 });
   let browser;
   try {
-    browser = await chromium.launch(
+    browser = await launchTestChromium(
       process.env.AREAL_GUI_TEST_BROWSER
         ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
         : { channel: "chrome" },

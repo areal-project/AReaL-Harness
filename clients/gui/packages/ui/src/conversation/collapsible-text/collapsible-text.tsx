@@ -177,6 +177,7 @@ export function CollapsibleText({
     >
       <div
         id={id}
+        {...(active && expandable && !expanded && { "data-layout-role": "clipped-preview" })}
         className={active ? "collapsible-text-viewport" : undefined}
         ref={viewport}
         onFocusCapture={() => {

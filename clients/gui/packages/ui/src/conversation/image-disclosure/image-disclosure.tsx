@@ -25,7 +25,7 @@ export function ImageDisclosure(props: ImageDisclosureProps) {
         onOpenChange={props.onOpenChange}
         keepMounted
       >
-        <div className="areal-image-content">
+        <div data-layout-role="clipped-media" className="areal-image-content">
           {props.state === "available" ? (
             props.children
           ) : (

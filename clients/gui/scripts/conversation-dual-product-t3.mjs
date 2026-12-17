@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { baselineContent } from "./support/conversation-baseline.mjs";
@@ -20,11 +20,9 @@ const output = execFileSync(node, ["apps/server/src/bin.ts", "pair", "--base-dir
 });
 const pair = output.match(/Pairing URL: (\S+)/)?.[1];
 if (!pair) throw Error("pair URL unavailable");
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 await mkdir(dir, { recursive: true });
 await rm(gate, { force: true });
-const browser = await chromium.launch({
+const browser = await launchTestChromium({
   executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   headless: false,
 });

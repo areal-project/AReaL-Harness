@@ -114,12 +114,14 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
   );
   if (libraryReadOnly) return emptyProject ? createButton : null;
 
+  const overlay = !emptyProject || conversationCreateReadOnly;
   const hoverActions = (
     <HoverActions
+      overlay={overlay}
       className={
-        emptyProject && !conversationCreateReadOnly
-          ? "mr-2 shrink-0"
-          : "absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2"
+        overlay
+          ? "absolute right-[calc(var(--spacing-inline)/2)] top-1/2 -translate-y-1/2 z-10 gap-2"
+          : "mr-2 shrink-0"
       }
     >
       <DropdownMenu>

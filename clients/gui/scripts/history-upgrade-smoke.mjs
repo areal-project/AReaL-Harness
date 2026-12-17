@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
@@ -23,7 +24,6 @@ import {
 const gui = resolve("clients/gui");
 const req = createRequire(join(gui, "app/package.json"));
 const { _electron: playwright } = req("playwright-core");
-const { chromium } = req("playwright-core");
 const { HostClient } = req("@areal/client/node");
 const legacy = "/private/tmp/areal-v18-source-inspect";
 const oldCore = "/Applications/AReaL Harness GUI.app/Contents/Resources/areal-core/bin/areal";
@@ -358,7 +358,7 @@ try {
       await client.connect(registry);
       assert.equal(endpoint.hostId, client.hostId, "Web endpoint belongs to another Host");
       assert.equal(endpoint.generation, client.generation, "Web endpoint generation changed");
-      browser = await chromium.launch({ headless: true, channel: "chrome" });
+      browser = await launchTestChromium({ headless: true, channel: "chrome" });
       const web = await browser.newPage();
       const pairing = web.waitForResponse(
         (response) =>
