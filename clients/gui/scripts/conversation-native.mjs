@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { writeFile, readFile, access } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -14,6 +15,25 @@ export async function openHostPreview(page, url) {
     return Math.abs(r - 237) < 5 && Math.abs(g - 245) < 5 && Math.abs(b - 241) < 5;
   });
   return address;
+}
+
+export async function openMigrationPreview(page, url, mode) {
+  if (mode === "bundled") return openHostPreview(page, url);
+  assert.equal(mode, "external");
+  // 首次检查期间也可能短暂显示地址栏，不能据此判断浏览器已安装。
+  await page.getByRole("heading", { name: "浏览器运行时", exact: true }).waitFor();
+  await page
+    .getByRole("status")
+    .filter({
+      hasText: /^首次使用需下载约 [1-9]\d* MiB，安装后约占 [1-9]\d* MiB。$/,
+    })
+    .waitFor();
+  for (const name of ["下载并安装", "离线导入已签名介质"]) {
+    const action = page.getByRole("button", { name, exact: true });
+    await action.waitFor();
+    assert.ok(await action.isEnabled(), name);
+  }
+  assert.equal(await page.locator(".browser-surface canvas").count(), 0);
 }
 
 export async function closeHostPreview(page) {

@@ -191,6 +191,15 @@ pub(super) enum ConnectionObservation {
 
 impl Connections {
     #[cfg(test)]
+    pub(super) async fn wait_for_test_refresh(&self, id: &str) {
+        let session = self.sessions.borrow()[id].clone();
+        tokio::time::timeout(Duration::from_secs(5), session.refresh.notified())
+            .await
+            .expect("Core refresh requested");
+        assert!(session.refresh_requested.get());
+    }
+
+    #[cfg(test)]
     pub(super) async fn connect_test_core(
         &self,
         host: Rc<Host>,
@@ -282,7 +291,9 @@ impl Connections {
                         "RESYNC_REQUIRED"
                     );
                     return Ok(());
-                } else if let Some(error) = host.schedules.error(id) {
+                }
+                // 被动目录扫描不参与本次换代。只由项目连接任务报告准备失败。
+                if let Some(error) = host.schedules.preparation_error(id) {
                     anyhow::bail!("{error}");
                 }
                 changed.await;

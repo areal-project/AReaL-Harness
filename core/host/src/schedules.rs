@@ -75,6 +75,13 @@ impl Schedules {
             .get(id)
             .is_some_and(|project| project.import_blocked)
     }
+    pub(super) fn preparation_error(&self, id: &str) -> Option<String> {
+        self.state
+            .borrow()
+            .projects
+            .get(id)
+            .and_then(|p| p.preparation_error.clone())
+    }
     pub fn error(&self, id: &str) -> Option<String> {
         self.state.borrow().projects.get(id).and_then(|p| {
             if p.suppressed == Some(true) {
