@@ -4,7 +4,12 @@ import { cn } from "../../lib/utils.js";
 // 操作区必须是行的直接子元素；显隐只改透明度，弹出层的锚点位置因此始终不变。
 function HoverActions({ className, ...props }: React.ComponentProps<"span">) {
   return (
-    <span data-slot="hover-actions" className={cn("areal-hover-actions", className)} {...props} />
+    <span
+      data-layout-role="overlay-affordance"
+      data-slot="hover-actions"
+      className={cn("areal-hover-actions", className)}
+      {...props}
+    />
   );
 }
 

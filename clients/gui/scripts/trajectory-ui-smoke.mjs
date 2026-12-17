@@ -1,5 +1,5 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,8 +8,6 @@ import { fileURLToPath } from "node:url";
 
 // 使用真实构建产物和隔离桌面契约 fixture，验证设置交互；不连接用户 Core。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const dist = join(gui, "renderer/dist");
 const scratch = await mkdtemp(join(tmpdir(), "areal-trajectory-ui-"));
 await readFile(join(dist, "index.html"));
@@ -41,7 +39,7 @@ let passed = false;
 const checks = [],
   errors = [];
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

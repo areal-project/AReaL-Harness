@@ -114,7 +114,7 @@ for (const [rule, mutate] of [
   ["fixed", ({ action }) => action.rect.width--],
   ["separated", ({ second }) => (second.rect.left -= 0.25)],
   ["separated", ({ action }) => action.rect.left--],
-  ["uniform", ({ second }) => second.rect.height--],
+  ["uniform", ({ second }) => (second.rect.height -= 1.5)],
   ["uniform", ({ close }) => close.rect.right++],
   ["uniform", ({ label }) => (label.rect.right += 6)],
   ["visible", ({ second }) => (second.rect.right += 2)],
@@ -204,6 +204,9 @@ test("physical roles are closed and never suppress unrelated failures", () => {
   child.rect.left = -8;
   child.rect.right = 8;
   assert.deepEqual(rules(root), []);
+  assert.deepEqual(rules(child), []);
+  child.rect.right = 17;
+  assert.deepEqual(rules(child), ["edge-resizer"]);
 });
 test("media crop, preview clamp and mask do not excuse horizontal control clipping", () => {
   const label = Object.assign(box("span"), { textContent: "long label", scrollWidth: 140 });
@@ -377,6 +380,10 @@ test("strip crowding tolerates fractional item height above a reserved gutter", 
   const crowded = () =>
     inspectStripPhysics(bar).violations.some((v) => v.rule === "scrollbar-height-crowding");
   assert.equal(crowded(), false);
+  assert(!inspectStripPhysics(bar).violations.some((v) => v.rule === "uniform"));
+  second.rect.height = 29.5;
+  assert(!inspectStripPhysics(bar).violations.some((v) => v.rule === "uniform"));
+  assert(inspectStripPhysics(bar, { epsilonPx: 0 }).violations.some((v) => v.rule === "uniform"));
   first.rect.height = second.rect.height = 31.5;
   assert.equal(crowded(), true);
 });

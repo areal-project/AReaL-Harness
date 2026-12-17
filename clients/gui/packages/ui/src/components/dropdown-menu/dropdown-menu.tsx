@@ -212,6 +212,7 @@ function DropdownMenuSeparator({
 }: StyledProps<typeof DropdownMenuPrimitive.Separator>) {
   return (
     <DropdownMenuPrimitive.Separator
+      data-layout-role="bleed-divider"
       data-slot="dropdown-menu-separator"
       className={cn(
         "-mx-[calc(var(--spacing-inline)/2)] my-[calc(var(--spacing-inline)/2)] h-(--border-width-default) bg-border",

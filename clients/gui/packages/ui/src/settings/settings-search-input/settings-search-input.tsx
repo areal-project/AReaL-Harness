@@ -40,6 +40,7 @@ export function SettingsSearchInput({
           type="button"
           variant="ghost"
           size="icon"
+          data-layout-role="overlay-affordance"
           className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full text-foreground-subtle"
           aria-label={clearLabel}
           data-testid={clearTestId}

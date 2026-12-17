@@ -654,3 +654,30 @@ test("workbenchCssLines enforces a blocking delete-only ratchet on renderer/src/
   assert.equal(removed.status, 0, removed.stderr);
   assert.equal(JSON.parse(removed.stdout).metrics.workbenchCssLines.value, 0);
 });
+
+test("layout roles require exact, reasoned registration against base", async (t) => {
+  const f = await fixture(t);
+  const file = "packages/ui/src/view.tsx";
+  const role = "fade-mask";
+  const entry = { file, role, count: 1, reason: "滚动边缘提示" };
+  const register = (...entries) =>
+    f.put("design-system/layout-roles-baseline.json", JSON.stringify(entries));
+  const check = () => f.run("--check", "--base=HEAD");
+  const view = '<div data-layout-role="fade-mask" />';
+  await f.put(file, view);
+  await register(entry);
+  const written = f.run("--write");
+  assert.equal(written.status, 0, written.stderr);
+  await commitFixture(f);
+  await f.put(file, "<>" + view + '<div {...(show && {"data-layout-role": "fade-mask"})} /></>');
+  const added = check();
+  assert.equal(added.status, 1);
+  assert.match(added.stderr, /layout-role exemption added against base/);
+  await register({ ...entry, count: 2, reason: " " });
+  assert.match(check().stderr, /reason required/);
+  await register({ ...entry, count: 2 });
+  const approved = check();
+  assert.equal(approved.status, 0, approved.stderr);
+  await f.put(file, view);
+  assert.match(check().stderr, /registry must match/);
+});

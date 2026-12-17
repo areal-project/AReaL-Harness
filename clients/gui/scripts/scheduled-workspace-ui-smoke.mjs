@@ -1,13 +1,9 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { makeTempDir } from "./support/temp.mjs";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
-const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const evidence = await makeTempDir("areal-scheduled-ui-");
 const vite = await createRendererSmokeServer({
   entry: "test-fixtures/scheduled-workspace.tsx",
@@ -37,7 +33,7 @@ const errors = [],
   recoveryResults = [];
 try {
   await vite.listen();
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     executablePath:
       process.env.AREAL_CHROMIUM_BIN ||
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

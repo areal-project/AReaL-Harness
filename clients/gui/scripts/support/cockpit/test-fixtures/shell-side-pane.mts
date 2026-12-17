@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { applyDirtyEnvironment, FONT_SIZES, STRESS_LABELS } from "../../dirty-env-fixtures.mjs";
+import { emitLayoutEvidence } from "../../contact-sheet.mjs";
 import { inspectLayoutPhysics, inspectStripPhysics } from "../../layout-physics.mjs";
 import { oracle } from "../plan.mts";
 
@@ -125,7 +126,7 @@ async function physics(page: Page, count: number, full: boolean) {
             el.clientWidth +
               1 +
               (selector === ".sidebar"
-                ? Math.max(0, rect(".sidebar-resize").right - side.right)
+                ? Math.min(16, Math.max(0, rect(".sidebar-resize").right - side.right))
                 : 0) ||
           el.scrollHeight > el.clientHeight + 1
         );
@@ -140,8 +141,14 @@ async function physics(page: Page, count: number, full: boolean) {
             rect(".browser-nav").left >= pane.left - 1 &&
             rect(".browser-nav").right <= pane.right + 1));
       const list = get(".side-pane-tabbar [role=tablist]");
+      const missingRoles = [
+        '.sidebar-resize[data-layout-role="edge-resizer"]',
+        '.side-pane-resize[data-layout-role="edge-resizer"]',
+        '[data-side-pane-tab-id][data-active] button[data-layout-role="overlay-affordance"]',
+      ].filter((selector) => !get(selector));
       return {
         overflow,
+        missingRoles,
         aligned,
         gutter: list.offsetHeight - list.clientHeight,
         pane: Math.round(pane.width),
@@ -154,8 +161,8 @@ async function physics(page: Page, count: number, full: boolean) {
   const strip = await bar.evaluate(inspectStripPhysics, {});
   const layout = await bar.evaluate(inspectLayoutPhysics, {
     stripSelectors: [".side-pane-tabbar"],
-    interactiveSelector: 'button:not([aria-hidden="true"]),[role=tab]',
   });
+  const edge = await page.locator(".side-pane-resize").evaluate(inspectLayoutPhysics, {});
   const sidebar = await page.locator(".sidebar").evaluate(inspectLayoutPhysics, {});
   const toolbar = browser
     ? await page.locator(".browser-nav").evaluate(inspectLayoutPhysics, {})
@@ -164,6 +171,7 @@ async function physics(page: Page, count: number, full: boolean) {
     ...strip.violations,
     ...layout.violations,
     ...sidebar.violations,
+    ...edge.violations,
     ...(toolbar?.violations ?? []),
   ];
   oracle(strip.count === count && strip.actions >= 2, "tabCount");
@@ -173,6 +181,7 @@ async function physics(page: Page, count: number, full: boolean) {
 export async function shellSidePaneCase(
   page: Page,
   mutation: boolean,
+  out: string,
   observe: (step: string, data: object) => void,
 ) {
   const bar = page.locator(".side-pane-tabbar");
@@ -194,15 +203,35 @@ export async function shellSidePaneCase(
         await populate(page);
         const actual = await page.evaluate(() => ({
           dark: document.documentElement.classList.contains("dark"),
+          contentSize: getComputedStyle(document.documentElement)
+            .getPropertyValue("--content-font-size")
+            .trim(),
           size: getComputedStyle(document.documentElement)
             .getPropertyValue("--ui-font-size")
             .trim(),
         }));
-        oracle(actual.dark === (theme === "dark") && actual.size === fontSize + "px", "appearance");
+        oracle(
+          actual.dark === (theme === "dark") &&
+            actual.size === fontSize + "px" &&
+            actual.contentSize === actual.size,
+          "appearance",
+        );
         const font = await fonts(page);
         observe("sample", { theme, fontSize, viewport, font });
         const check = async (step: string, count = 6, full = false) => {
           const { bounds, violations } = await physics(page, count, full);
+          for (const selector of bounds.missingRoles)
+            violations.push({ rule: "missing-layout-role", selector });
+          if (!bounds.aligned) violations.push({ rule: "shell-alignment", selector: ".work-area" });
+          for (const selector of bounds.overflow)
+            violations.push({ rule: "shell-overflow", selector });
+          await emitLayoutEvidence(
+            page,
+            bar,
+            [mutation ? "mutation" : "control", theme, fontSize, viewport.width, step].join("-"),
+            violations,
+            out,
+          );
           const rules = [...new Set(violations.map((v) => v.rule))];
           observe(step, {
             ...bounds,

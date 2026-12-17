@@ -99,6 +99,7 @@ function DialogContent({
               <Button
                 type="button"
                 variant="ghost"
+                data-layout-role="overlay-affordance"
                 className="absolute top-panel right-panel z-20 [app-region:no-drag]"
                 size="icon-sm"
               />

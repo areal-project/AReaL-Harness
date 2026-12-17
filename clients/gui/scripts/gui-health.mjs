@@ -6,6 +6,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile, realpath } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyLayoutRoles } from "./ui-guardrails-lint.mjs";
 import { collectUiAdoption } from "./design-system-maturity.mjs";
 import { readTestManifest } from "./test-manifest.mjs";
 import { collectDesignRuleMetrics } from "./design-rules.mjs";
@@ -583,6 +584,7 @@ async function main() {
     throw new Error("Scale changes are signals; integrity failures cannot be waived");
   const failures = baseline ? compare(report, baseline) : [];
   const base = value("--base") ?? process.env.AREAL_DESIGN_BASE;
+  await verifyLayoutRoles(root, base);
   let measuredBase;
   // 架构迁移一次性换基线：只对登记的那一个基点提交免去“相对基点只降不升”，合入后的下一次比较自动恢复。
   const rebaselined =

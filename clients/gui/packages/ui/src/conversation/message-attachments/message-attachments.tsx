@@ -472,6 +472,7 @@ export const AttachmentRemove = ({
   if (variant === "inline" && placement === "default") {
     return (
       <span
+        data-layout-role="overlay-affordance"
         className={cn(
           "pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center transition-opacity duration-(--motion-normal) ease-(--ease-standard)",
           alwaysVisible
@@ -502,6 +503,7 @@ export const AttachmentRemove = ({
   return (
     <Button
       aria-label={label}
+      {...(variant === "grid" && { "data-layout-role": "overlay-affordance" })}
       className={cn(
         variant === "grid" && [
           "absolute top-2 right-2 size-6 rounded-full p-0",

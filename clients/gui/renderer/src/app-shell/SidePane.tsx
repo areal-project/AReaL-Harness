@@ -137,11 +137,14 @@ export function SidePane({
     if (!list || !active) return;
     const root = list.closest(".side-pane-tabs-root");
     const edges = () => {
-      root?.toggleAttribute("data-left", list.scrollLeft > 1);
-      root?.toggleAttribute(
+      if (!root) return;
+      const left = root.toggleAttribute("data-left", list.scrollLeft > 1);
+      const right = root.toggleAttribute(
         "data-right",
         list.scrollWidth - list.clientWidth - list.scrollLeft > 1,
       );
+      if (left || right) root.setAttribute("data-layout-role", "fade-mask");
+      else root.removeAttribute("data-layout-role");
     };
     const reveal = () => {
       edges();
@@ -339,6 +342,7 @@ export function SidePane({
   return (
     <PanelPresence panel={panel} owner={owner} open={Boolean(active)} widthPercent={width}>
       <div
+        data-layout-role="edge-resizer"
         className="side-pane-resize"
         hidden={fullView}
         role="separator"

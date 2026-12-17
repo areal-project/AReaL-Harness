@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { preparePrivateFixtureDirectories } from "./support/desktop-fixture.mjs";
 import { performanceServers, sizedStreamText } from "./support/performance-fixture.mjs";
@@ -27,7 +28,7 @@ if (expected) assert.equal(actualSha, expected, "Core identity changed");
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
 const { GuiSourceAdapter } = require("@areal/client/gui-source");
-const { chromium, _electron: electron } = require("playwright-core");
+const { _electron: electron } = require("playwright-core");
 const surface = process.env.AREAL_SESSION_SURFACE ?? "chrome";
 assert(["chrome", "electron"].includes(surface));
 const stream = process.env.AREAL_SESSION_STREAM === "1";
@@ -223,7 +224,7 @@ try {
       });
       web = await browser.firstWindow();
     } else {
-      browser = await chromium.launch({ headless: true, channel: "chrome" });
+      browser = await launchTestChromium({ headless: true, channel: "chrome" });
       web = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     }
     await web.addLocatorHandler(web.getByRole("button", { name: "稍后处理" }), async (later) => {

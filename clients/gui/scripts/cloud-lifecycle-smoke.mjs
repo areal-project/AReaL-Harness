@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -15,8 +16,7 @@ const { HostClient } = require("@areal/client/node");
 const { createNativeHostTransport } = require(
   join(gui, "app/src/core/generated/native-host-transport.cjs"),
 );
-const { chromium } = require("playwright-core"),
-  WebSocket = require("ws"),
+const WebSocket = require("ws"),
   { WebSocketServer } = WebSocket;
 const repository = resolve(gui, "../..");
 const binary = resolve(
@@ -302,7 +302,7 @@ try {
   });
   stage = "hello";
   const endpoint = JSON.parse(await readFile(join(home, "host/endpoint.json")));
-  browser = await chromium.launch({ headless: true, channel: "chrome" });
+  browser = await launchTestChromium({ headless: true, channel: "chrome" });
   page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
     serviceWorkers: "block",

@@ -362,7 +362,9 @@ export function BotRoster({
             {signedIn && user ? (
               <span className="bot-sidebar-avatar-wrap" aria-hidden="true">
                 <span className="bot-sidebar-avatar">{userInitial(user)}</span>
-                {streamPhase === "connected" && <span className="bot-sidebar-avatar-online" />}
+                {streamPhase === "connected" && (
+                  <span data-layout-role="badge-anchor" className="bot-sidebar-avatar-online" />
+                )}
               </span>
             ) : (
               <RiUserSettingsLine size={15} aria-hidden="true" />

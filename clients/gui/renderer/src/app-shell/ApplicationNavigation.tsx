@@ -57,6 +57,7 @@ export function ApplicationRail({
               data-status={item.status}
               role="img"
               aria-label={item.statusLabel ?? item.status}
+              data-layout-role="badge-anchor"
               className="application-rail-status-dot"
             />
           )}

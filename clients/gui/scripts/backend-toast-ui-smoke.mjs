@@ -1,15 +1,13 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 
 const gui = resolve(import.meta.dirname, "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const dist = process.env.AREAL_RENDERER_DIST || join(gui, "renderer/dist");
 const scratch = await makeTempDir("areal-backend-toast-");
 const server = createServer(async (request, response) => {
@@ -43,7 +41,7 @@ const check = (value, message) => {
   checks.push(message);
 };
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

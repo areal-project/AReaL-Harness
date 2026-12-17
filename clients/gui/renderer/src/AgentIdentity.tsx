@@ -33,6 +33,7 @@ export function AgentAvatar({ id, size = 18 }: { id: string; size?: number }) {
   const src = useMemo(() => createAvatar(bottts, { seed: id, size: 64 }).toDataUri(), [id]);
   return (
     <img
+      data-layout-role="clipped-media"
       className="agent-avatar"
       data-agent-avatar={id}
       src={src}

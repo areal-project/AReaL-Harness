@@ -1,12 +1,8 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { transformWithOxc } from "vite-plus";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
-const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { chromium } = createRequire(join(gui, "app/package.json"))("playwright-core");
 const entry = String.raw`
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -70,7 +66,7 @@ const vite = await createRendererSmokeServer({
 let browser;
 try {
   await vite.listen();
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     executablePath: process.env.AREAL_CHROMIUM || undefined,
   });

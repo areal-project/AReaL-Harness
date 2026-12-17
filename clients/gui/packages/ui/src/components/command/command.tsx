@@ -156,6 +156,7 @@ function CommandSeparator({
 }: React.ComponentProps<typeof CommandPrimitive.Separator>) {
   return (
     <CommandPrimitive.Separator
+      data-layout-role="bleed-divider"
       data-slot="command-separator"
       className={cn("-mx-1 my-1 h-px bg-border/50", className)}
       {...props}

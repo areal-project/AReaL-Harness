@@ -19,6 +19,15 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: [
+          "**/*.{tsx,jsx}",
+          "renderer/src/**/*.{ts,js}",
+          "packages/*/src/**/*.{ts,js}",
+          "app/src/**/*.{ts,js}",
+        ],
+        rules: { "areal/valid-layout-role": "error" },
+      },
+      {
         files: ["scripts/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
         excludeFiles: ["scripts/support/test-browser-launch.mjs"],
         rules: { "areal/no-raw-chromium-launch": "error" },

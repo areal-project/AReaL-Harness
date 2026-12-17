@@ -185,6 +185,7 @@ export function SortableSidePaneTabTrigger({
               variant="ghost"
               size="icon-xs"
               revealOnGroupHover={!isActive}
+              data-layout-role="overlay-affordance"
               aria-label={closeTabLabel}
               aria-hidden="true"
               tabIndex={-1}

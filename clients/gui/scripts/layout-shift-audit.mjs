@@ -7,6 +7,10 @@
 // 用法：
 //   node scripts/layout-shift-audit.mjs [--out <目录>] [--network slow4g|3g|none] [--record-video] [--label before] [--strict]
 //   node scripts/layout-shift-audit.mjs --compare <beforeDir> <afterDir> [--out <compareDir>]
+import {
+  launchTestChromium,
+  launchTestChromiumPersistent,
+} from "./support/test-browser-launch.mjs";
 import { analyzeComparison, analyzeVideo, writeVideoManifest } from "./support/audit-video.mts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -23,7 +27,6 @@ import {
   coreBin,
   createScene,
   gui,
-  playwright,
   sendReady,
   startModel,
   submitProjectPath,
@@ -174,7 +177,7 @@ async function runScenario(
     ...(recordVideo ? { recordVideo: { dir: videoTmpDir, size: { width, height } } } : {}),
   };
   const context = profileDir
-    ? await playwright.chromium.launchPersistentContext(profileDir, {
+    ? await launchTestChromiumPersistent(profileDir, {
         ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
         args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
         ...contextOptions,
@@ -248,7 +251,7 @@ async function runScenario(
  */
 async function createApprovedProfile(origin, hostEnv, profileDir) {
   await mkdir(profileDir, { recursive: true });
-  const context = await playwright.chromium.launchPersistentContext(profileDir, {
+  const context = await launchTestChromiumPersistent(profileDir, {
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
     viewport: { width: 1440, height: 900 },
@@ -324,7 +327,7 @@ try {
     );
   }
 
-  browser = await playwright.chromium.launch({
+  browser = await launchTestChromium({
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
   });

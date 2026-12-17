@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { desktopBridge } from "./support/desktop-fixture.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -88,7 +89,7 @@ async function run() {
     : resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const desktop = join(gui, "app");
   const require = createRequire(join(desktop, "package.json"));
-  const { _electron: electron, chromium } = require("playwright-core");
+  const { _electron: electron } = require("playwright-core");
   const { HostClient } = require("@areal/client/node");
   const { readHostReceipt, readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
   const isMac = process.platform === "darwin";
@@ -640,7 +641,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
         "production Relay pairing pending",
       );
     } else {
-      browser = await chromium.launch({
+      browser = await launchTestChromium({
         executablePath:
           process.env.AREAL_CHROME_EXECUTABLE ||
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

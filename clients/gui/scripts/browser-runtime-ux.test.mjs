@@ -1,3 +1,4 @@
+import { emitLayoutEvidence } from "./support/contact-sheet.mjs";
 import {
   assertLayoutPhysics,
   inspectLayoutPhysics,
@@ -714,6 +715,7 @@ try {
               clip: await bar.boundingBox(),
               path: join(process.env.AREAL_BROWSER_UX_SHOTS, sample + ".png"),
             });
+          await emitLayoutEvidence(page, bar, sample, geometry.violations);
           assertLayoutPhysics(geometry, sample);
           assert.equal(geometry.count, count, sample);
           // 第三个标签激活浏览器，其顶栏只显示新建和展开。
@@ -1037,12 +1039,13 @@ try {
             await page.getByRole("menu").waitFor();
           }
           await settle();
-          assertLayoutPhysics(
-            await page
-              .locator(".browser-nav")
-              .evaluate(inspectLayoutPhysics, { stripSelectors: [".browser-nav"] }),
-            [fontSize, theme, width, state].join("-"),
-          );
+          const nav = page.locator(".browser-nav");
+          const geometry = await nav.evaluate(inspectLayoutPhysics, {
+            stripSelectors: [".browser-nav"],
+          });
+          const sample = [fontSize, theme, width, state].join("-");
+          await emitLayoutEvidence(page, nav, sample, geometry.violations);
+          assertLayoutPhysics(geometry, sample);
           const probe = await page.evaluate(() => {
             const panel = document.querySelector(".workspace-side-panel");
             const bar = document.querySelector(".side-pane-tabbar");

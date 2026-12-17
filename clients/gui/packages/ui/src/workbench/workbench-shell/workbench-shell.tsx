@@ -121,6 +121,7 @@ export function NavigationSidebar({
           aria-valuemax={maximum}
           aria-valuenow={actual}
           tabIndex={0}
+          data-layout-role="edge-resizer"
           className="sidebar-resize"
           onPointerDown={(event) => {
             if (event.button !== 0) return;

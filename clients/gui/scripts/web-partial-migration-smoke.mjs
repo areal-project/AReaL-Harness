@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -17,7 +18,6 @@ assert.equal(sha(await readFile(binary)), expected, "Core identity changed");
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
 const { GuiSourceAdapter } = require("@areal/client/gui-source");
-const { chromium } = require("playwright-core");
 const persistedMode = process.argv.includes("--persisted");
 const source = {
   profile: join(root, "profile"),
@@ -141,7 +141,7 @@ try {
   const endpoint = JSON.parse(await readFile(join(home, "host/endpoint.json"), "utf8"));
   assert.equal(endpoint.hostId, client.hostId);
   assert.equal(endpoint.generation, client.generation);
-  browser = await chromium.launch({ headless: true, channel: "chrome" });
+  browser = await launchTestChromium({ headless: true, channel: "chrome" });
   web = await browser.newPage();
   const welcome = web.getByRole("dialog", { name: "开始使用新版" });
   await web.addLocatorHandler(welcome, async () => {

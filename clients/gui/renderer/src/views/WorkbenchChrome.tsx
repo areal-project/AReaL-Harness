@@ -245,6 +245,7 @@ export function WorkbenchRailFooter({
             }
           >
             <span
+              data-layout-role="badge-anchor"
               aria-label={t("settings.trajectory.attention")}
               role="img"
               className="block size-2 rounded-full bg-[var(--color-settings-attention-indicator)]"

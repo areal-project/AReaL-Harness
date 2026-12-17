@@ -78,6 +78,7 @@ function ContextMenuSeparator({
 }: StyledProps<typeof ContextMenuPrimitive.Separator>) {
   return (
     <ContextMenuPrimitive.Separator
+      data-layout-role="bleed-divider"
       data-slot="context-menu-separator"
       className={cn(
         "-mx-[calc(var(--spacing-inline)/2)] my-[calc(var(--spacing-inline)/2)] h-(--border-width-default) bg-border",

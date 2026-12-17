@@ -1,17 +1,15 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { bundleAnalysis } from "./bundle-analysis.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { build } from "vite-plus";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const scratch = await makeTempDir("areal-history-navigation-");
 const root = resolve(gui, "../..");
 const dist = join(scratch, "renderer");
@@ -89,7 +87,7 @@ const check = (condition, message) => {
   }
 };
 try {
-  browser = await chromium.launch({ headless: true, channel: "chrome" });
+  browser = await launchTestChromium({ headless: true, channel: "chrome" });
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
   page.on("pageerror", (error) => errors.push(error.message));
   const origin = `http://127.0.0.1:${server.address().port}`;

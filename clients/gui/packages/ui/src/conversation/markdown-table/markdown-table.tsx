@@ -1172,6 +1172,7 @@ export const MarkdownTable = memo(function MarkdownTable({
     <div ref={rootRef} className="group/markdown-table relative my-0 flex min-w-0 flex-col gap-1">
       {/* 操作浮在表格右上角，悬停或键盘聚焦时出现，不再单独占一行；触屏常显。 */}
       <div
+        data-layout-role="overlay-affordance"
         className="absolute top-1 right-1 z-10 flex items-center gap-1 rounded-md bg-popover p-0.5 shadow-sm opacity-0 transition-opacity group-focus-within/markdown-table:opacity-100 group-hover/markdown-table:opacity-100 [@media(hover:none)]:opacity-100"
         data-markdown-table-toolbar=""
       >
@@ -1374,6 +1375,7 @@ function MarkdownTableEdgeShadow({
           ? "left-0 rounded-l-xl bg-linear-to-r from-background/85 to-transparent"
           : "right-0 rounded-r-xl bg-linear-to-l from-background/85 to-transparent",
       )}
+      data-layout-role="fade-mask"
       data-markdown-table-edge-shadow={side}
     />
   );

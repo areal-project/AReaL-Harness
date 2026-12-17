@@ -446,6 +446,12 @@ jobs:
         with:
           name: linux-gui-browser-inputs-${{ github.run_id }}
           path: target/ci/gui
+      - name: Install CJK fonts for browser layout checks
+        run: |
+          if ! dpkg-query -W -f='${Status}' fonts-noto-cjk 2>/dev/null | grep -q 'install ok installed'; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends fonts-noto-cjk
+          fi
       - name: Restore and verify matching browser build
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run ${{ matrix.shard }} browser checks

@@ -109,6 +109,7 @@ function Button({
   }) {
   const button = (
     <ButtonPrimitive
+      {...(!unstyled && variant === "media-trigger" && { "data-layout-role": "clipped-media" })}
       data-slot="button"
       data-variant={unstyled ? undefined : variant}
       data-size={unstyled ? undefined : size}

@@ -1,3 +1,4 @@
+import { LAYOUT_ROLES, ownsLayoutRole } from "../oxlint-plugin-areal/layout-roles.ts";
 import { createRequire } from "node:module";
 
 const require = createRequire(new URL("../renderer/package.json", import.meta.url));
@@ -230,4 +231,39 @@ export function implicitButtonFindings(source) {
   };
   visit(tree, "");
   return out;
+}
+
+// JSX、按条件展开的字面量属性和滚动监听中直接写入的属性都计入同一份清单。
+export function layoutRoleCounts(file, source) {
+  const counts = {};
+  if (!source.includes("data-layout-role")) return counts;
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  function record(value) {
+    if (
+      !ownsLayoutRole(file) ||
+      !value ||
+      !ts.isStringLiteral(value) ||
+      !LAYOUT_ROLES.includes(value.text)
+    )
+      throw new Error(file + ": invalid data-layout-role");
+    counts[value.text] = (counts[value.text] ?? 0) + 1;
+  }
+  function visit(node) {
+    if (ts.isJsxAttribute(node) && node.name.getText(tree) === "data-layout-role") {
+      const init = node.initializer;
+      record(init && ts.isJsxExpression(init) ? init.expression : init);
+    } else if (ts.isPropertyAssignment(node)) {
+      const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
+      if (name.text === "data-layout-role") record(node.initializer);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.name?.text === "setAttribute" &&
+      node.arguments[0]?.text === "data-layout-role"
+    ) {
+      record(node.arguments[1]);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return counts;
 }

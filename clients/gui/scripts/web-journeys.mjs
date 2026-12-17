@@ -4,6 +4,7 @@
 // 先构建 Core（make build）和界面（pnpm --dir clients/gui build），再运行：
 //   node clients/gui/scripts/web-journeys.mjs [--out <截图目录>]
 // Linux 没有显示服务时用 xvfb-run 包一层；浏览器下载不到时设 AREAL_CHROMIUM 指向已装好的 Chromium。
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -13,7 +14,6 @@ import {
   coreBin,
   createScene,
   gui,
-  playwright,
   reply,
   sendReady,
   startModel,
@@ -235,7 +235,7 @@ try {
   );
 
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
-  browser = await playwright.chromium.launch({
+  browser = await launchTestChromium({
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
   });

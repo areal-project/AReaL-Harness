@@ -1,13 +1,8 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
-
-const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 
 const screenshotDir = process.env.AREAL_SIDEBAR_P2_SCREENSHOT_DIR || "";
 
@@ -88,7 +83,7 @@ try {
   } else if (process.platform === "darwin") {
     launchOptions.executablePath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   }
-  browser = await chromium.launch(launchOptions);
+  browser = await launchTestChromium(launchOptions);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => {
     pageErrors.push(String(error));

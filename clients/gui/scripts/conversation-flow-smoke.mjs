@@ -1,16 +1,14 @@
 // 对话流 v2 的浏览器回归：末尾状态单行（CONV-STATUS-01）、阶段分组与计数、失败留在原位
 // （CONV-ACTIVITY-01）、回合完成收起时的阅读锚点。运行前需 `pnpm design:build`。
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const dist = process.env.AREAL_DESIGN_DIST || join(gui, "dist/design-system");
 const types = {
   ".html": "text/html",
@@ -43,7 +41,7 @@ const errors = [];
 let browser;
 let passed = false;
 try {
-  browser = await chromium.launch({
+  browser = await launchTestChromium({
     headless: true,
     ...(process.env.AREAL_GUI_TEST_BROWSER
       ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

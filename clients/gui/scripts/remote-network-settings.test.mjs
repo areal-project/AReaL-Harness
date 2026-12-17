@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
@@ -173,7 +174,6 @@ test("Phone connection settings keep the main path short and the network consent
 
 test("relay enrollment retains failed input and invitations render QR images in a browser", async () => {
   const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
-  const { chromium } = appRequire("playwright-core");
   const relayQr = await appRequire("qrcode").toDataURL("https://relay.example.org/#invite=test");
   const localQr = await appRequire("qrcode").toDataURL("http://127.0.0.1:43123/#invite=test");
   const nativePayload =
@@ -246,7 +246,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
   let browser;
   try {
     await vite.listen();
-    browser = await chromium.launch({
+    browser = await launchTestChromium({
       headless: true,
       ...(process.env.AREAL_GUI_TEST_BROWSER
         ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
@@ -362,7 +362,6 @@ test("relay enrollment retains failed input and invitations render QR images in 
 
 test("hosted Bot relay drives the default onboarding path, inline sign-in, migration notice, and offline fallback", async () => {
   const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
-  const { chromium } = appRequire("playwright-core");
   const hostedQr = await appRequire("qrcode").toDataURL(
     "https://gateway.example.org/bot/relay/#host=h1&room=r1&invite=i1",
   );
@@ -518,7 +517,7 @@ test("hosted Bot relay drives the default onboarding path, inline sign-in, migra
   let browser;
   try {
     await vite.listen();
-    browser = await chromium.launch({
+    browser = await launchTestChromium({
       headless: true,
       ...(process.env.AREAL_GUI_TEST_BROWSER
         ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }

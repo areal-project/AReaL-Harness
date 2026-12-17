@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 
-export const LAYOUT_ROLES = Object.freeze([
-  "clipped-media",
-  "clipped-preview",
-  "fade-mask",
-  "overlay-affordance",
-  "badge-anchor",
-  "edge-resizer",
-  "bleed-divider",
-]);
+export { LAYOUT_ROLES } from "../../oxlint-plugin-areal/layout-roles.ts";
 
 export function assertLayoutPhysics(report, label = "") {
   assert.deepEqual(report.violations, [], label + " " + JSON.stringify(report.violations));
@@ -86,8 +78,8 @@ export function inspectStripPhysics(
       !label ||
       !close ||
       !box.height ||
-      box.height !== rect(items[0]).height ||
-      box.height > list.clientHeight ||
+      Math.abs(box.height - rect(items[0]).height) > epsilonPx ||
+      box.height > list.clientHeight + epsilonPx ||
       rect(close).right > box.right ||
       rect(close).left < box.left ||
       (active.includes(item) && rect(label).right > rect(close).left)
@@ -376,6 +368,8 @@ export function inspectLayoutPhysics(
       visit(child);
     }
   }
-  visit(measure(root));
+  const rootNode = measure(root);
+  if (rootNode.role === "edge-resizer" && visible(rootNode)) checkRole(rootNode, []);
+  visit(rootNode);
   return { violations };
 }

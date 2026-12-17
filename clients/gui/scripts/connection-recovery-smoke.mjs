@@ -1,4 +1,5 @@
 // 连接恢复旅程：真实 Rust Host/Core、生产 Renderer 和用户操作；仅模型及传输故障受控。
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -11,7 +12,6 @@ import {
   createScene,
   denyPresentRecoveryApproval,
   gui,
-  playwright,
   sendReady,
   startModel,
   submitProjectPath,
@@ -769,7 +769,7 @@ try {
   });
   const port = workbenchHost.port;
   const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
-  browser = await playwright.chromium.launch({
+  browser = await launchTestChromium({
     ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
     args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
   });
