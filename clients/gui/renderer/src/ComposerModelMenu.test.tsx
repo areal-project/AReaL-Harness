@@ -344,8 +344,10 @@ describe("unavailable model guidance", () => {
         }),
       ),
     );
-    expect(markup).toContain("chat.composer.noModels");
-    expect(markup).toContain('aria-label="chat.composer.noModelsGuidance"');
+    expect(markup).toMatch(
+      /<[^>]+aria-label="chat\.composer\.noModelsGuidance"[^>]*>chat\.composer\.noModels</,
+    );
+    expect(markup).toMatch(/<button [^>]*aria-label="chat\.composer\.noModelsGuidance"/);
     expect(markup).toContain("data-composer-model");
     menu.actions.get("chat.composer.noModelsGuidance")?.();
     expect(openSettings).toHaveBeenCalledWith("providers");

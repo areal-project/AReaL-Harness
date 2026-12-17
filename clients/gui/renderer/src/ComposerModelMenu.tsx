@@ -299,7 +299,10 @@ export function ComposerModelMenu({
       >
         <span className="inline-flex min-w-0 items-center justify-center px-2 group-data-[composer-model-icon]/toolbar:px-0">
           {modelIcon}
-          <span className="truncate group-data-[composer-model-icon]/toolbar:hidden">
+          <span
+            className="truncate group-data-[composer-model-icon]/toolbar:hidden"
+            aria-label={emptyGuidance}
+          >
             {t("chat.composer.noModels")}
           </span>
         </span>
