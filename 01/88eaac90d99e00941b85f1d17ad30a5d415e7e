@@ -1,57 +1,57 @@
 Makefile
-  s_52543ea7f9fcf2::t_b408dcd7a2fd99 388-391
+  s_52543ea7f9fcf2::t_c31b2f089a4731 388-391
 REVIEW.md
-  s_52543ea7f9fcf2::t_021a18ea74e8f5 25
+  s_52543ea7f9fcf2::t_03deac2730de3f 25
 clients/gui/README.en.md
-  s_52543ea7f9fcf2::t_c57161da754a5d 504-505
+  s_52543ea7f9fcf2::t_636dcb1248a847 504-505
 clients/gui/README.md
-  s_52543ea7f9fcf2::t_1c5c7c3feec3b4 503-504
+  s_52543ea7f9fcf2::t_d30851353e8f43 503-504
 clients/gui/app/src/core/desktop-ipc-handlers.ts
-  s_52543ea7f9fcf2::t_8a46e3a1da55b5 440
+  s_52543ea7f9fcf2::t_70fecc91d000d2 440
 clients/gui/app/src/core/main.cjs
-  s_52543ea7f9fcf2::t_b2fb737a33a607 535,632
+  s_52543ea7f9fcf2::t_e6cd4b231c7f4e 535,632
 clients/gui/app/src/core/service-client.cjs
-  s_52543ea7f9fcf2::t_80021779ee9f42 132,322,453,487-488,495-502,504-521,523-528,530,638,896-904,1142,1144-1145,1151-1163
+  s_52543ea7f9fcf2::t_042211af34df80 132,322,453,487-488,495-502,504-521,523-528,530,638,896-904,1142,1144-1145,1151-1163
 clients/gui/package.json
-  s_52543ea7f9fcf2::t_7db8640174b3d5 46,65
+  s_52543ea7f9fcf2::t_bedf8693612016 46,65
 clients/gui/packages/workbench/client/desktop-contract/desktop-control.ts
-  s_52543ea7f9fcf2::t_7264c635ae7d16 34,43,441,487
+  s_52543ea7f9fcf2::t_1b49953f47dbe5 34,43,441,487
 clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts
-  s_52543ea7f9fcf2::t_ad197f95eed11d 49
+  s_52543ea7f9fcf2::t_81df5f39e0cc59 49
 clients/gui/packages/workbench/client/desktop-contract/types/desktop-control.ts
-  s_52543ea7f9fcf2::t_bb574291b20488 68,253-280
+  s_52543ea7f9fcf2::t_04fe531ec1320a 68,253-280
 clients/gui/packages/workbench/client/shell-ipc.ts
-  s_52543ea7f9fcf2::t_5e9382d917fe4a 15
+  s_52543ea7f9fcf2::t_8a298643efb42e 15
 clients/gui/renderer/src/App.tsx
-  s_b8a8b38e36b234::t_f1dcd81d878013 560,582
+  s_b8a8b38e36b234::t_a4322c42217d1e 560,582
 clients/gui/renderer/src/desktop-services.ts
-  s_52543ea7f9fcf2::t_70c658f34fe316 142-143,160
+  s_52543ea7f9fcf2::t_29430f8536b0d3 142-143,160
 clients/gui/renderer/src/views/ConversationWorkspace.tsx
-  s_b8a8b38e36b234::t_eb81ce50c5342d 521-522
+  s_b8a8b38e36b234::t_ef068791b4c3d3 521-522
 clients/gui/renderer/src/views/WorkbenchSettings.tsx
-  s_b8a8b38e36b234::t_9361389c5fce71 99,135,137
+  s_b8a8b38e36b234::t_d55f9868225325 99,135,137
 clients/gui/scripts/desktop-contract-types.test.cjs
-  s_52543ea7f9fcf2::t_08a5bfa9c6c884 56-57
+  s_52543ea7f9fcf2::t_0edede333e1359 56-57
 clients/gui/scripts/host-lifecycle.test.cjs
-  s_52543ea7f9fcf2::t_31432cfd5678ac 221-225,227-229,231-241,243,276-278,295,311-312,317-318,558,601,622,625,655,687,1605,1733,1743
+  s_52543ea7f9fcf2::t_16caa0a54a92cd 221-225,227-229,231-241,243,276-278,295,311-312,317-318,558,601,622,625,655,687,1605,1733,1743
 clients/gui/scripts/host-quit.test.cjs
-  s_52543ea7f9fcf2::t_f0cb46aa27fe90 283,287,289
+  s_52543ea7f9fcf2::t_9c9e96241ab4f5 283,287,289
 clients/gui/scripts/test-manifest.json
-  s_b8a8b38e36b234::t_8a6d3cba596256 250,258
+  s_b8a8b38e36b234::t_26484996156bff 250,258
 docs/api/host.en.md
-  s_b8a8b38e36b234::t_37bf8f80f99b05 28
+  s_b8a8b38e36b234::t_f2fc4e9c633755 28
 docs/api/host.md
-  s_b8a8b38e36b234::t_54cf090bb72953 28
+  s_b8a8b38e36b234::t_a1108f51e3d6d4 28
 docs/api/local-service.en.md
-  s_52543ea7f9fcf2::t_b4a5b02a66fa68 5,169
+  s_52543ea7f9fcf2::t_75dfc19068de59 5,169
 docs/api/local-service.md
-  s_52543ea7f9fcf2::t_5f6692fff3a8a4 5,169
+  s_52543ea7f9fcf2::t_415dac3b20f69c 5,169
 docs/design/architecture.en.md
-  s_52543ea7f9fcf2::t_a331ef22f162bb 111
+  s_52543ea7f9fcf2::t_b9c72aa4568255 111
 docs/design/architecture.md
-  s_52543ea7f9fcf2::t_2dd72645a4ba1e 110
+  s_52543ea7f9fcf2::t_e14994db85c254 110
 scripts/check-transitional-baseline.json
-  s_52543ea7f9fcf2::t_a9742983e1d8f0 70
+  s_52543ea7f9fcf2::t_ac9937db89fa1d 70
 ---
 {
   "schema_version": "authorship/3.0.0",
