@@ -1497,6 +1497,55 @@ async fn program_read_batch_validates_all_members_before_any_dispatch() {
 }
 
 #[tokio::test]
+async fn program_read_batch_rejects_environment_info_pre_dispatch_with_direct_call_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let code =
+        r#"readBatch([{tool:"fs_stat",args:{path:"ok"}},{tool:"environment_info",args:{}}]);"#;
+    let (engine, _, mut runtime, thread, _) = open(
+        dir.path(),
+        vec![program(code)],
+        Limits::default(),
+        program_policy(),
+    )
+    .await;
+    let done = bounded(engine.wait(&thread)).await.unwrap();
+    assert!(runtime.seen.try_recv().is_err());
+    assert_eq!(
+        done.turns[0]
+            .items
+            .iter()
+            .filter(|item| matches!(
+                item,
+                Item::DynamicToolCall { execution, .. } if execution.parent_call_id.is_some()
+            ))
+            .count(),
+        0
+    );
+    let program_item = done.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::DynamicToolCall {
+                tool,
+                execution,
+                content_items: Some(parts),
+                ..
+            } if tool == "tool_program" => Some((execution, parts)),
+            _ => None,
+        })
+        .expect("tool_program receipt must be recorded");
+    assert_eq!(program_item.0.outcome, ToolOutcome::Failed);
+    let text = serde_json::to_string(program_item.1).unwrap();
+    assert!(
+        text.contains(
+            "readBatch accepts only visible parallel file-read tools (read_file, fs_read, fs_list, fs_stat, search_files); call await tools.environment_info(...) directly"
+        ),
+        "unexpected error guidance: {text}"
+    );
+    close(engine, runtime).await;
+}
+
+#[tokio::test]
 async fn program_read_batch_keeps_unknown_and_never_starts_detached_tail() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy = program_policy();

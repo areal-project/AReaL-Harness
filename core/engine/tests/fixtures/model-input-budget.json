@@ -2,7 +2,7 @@
   "fixedEnvironmentUtf8Bytes": 612,
   "profile": "desktop-default-no-runtime-or-plugins",
   "protocol": "chatCompletions",
-  "systemInstructionsUtf8Bytes": 16963,
+  "systemInstructionsUtf8Bytes": 16983,
   "tools": {
     "agent_artifact": {
       "descriptionUtf8Bytes": 215,

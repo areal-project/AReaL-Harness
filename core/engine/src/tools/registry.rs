@@ -204,6 +204,9 @@ pub(crate) enum Backend {
     Plugin(super::plugins::PluginTool),
 }
 
+pub(crate) const PARALLEL_READ_TOOLS: &[&str] =
+    &["read_file", "fs_read", "fs_list", "fs_stat", "search_files"];
+
 pub(crate) struct RegisteredTool {
     pub definition: ToolDefinition,
     pub backend: Backend,
@@ -214,10 +217,7 @@ pub(crate) struct RegisteredTool {
 impl RegisteredTool {
     pub(crate) fn supports_parallel_reads(&self) -> bool {
         matches!(self.backend, Backend::Builtin)
-            && matches!(
-                self.definition.name.as_str(),
-                "read_file" | "fs_read" | "fs_list" | "fs_stat" | "search_files"
-            )
+            && PARALLEL_READ_TOOLS.contains(&self.definition.name.as_str())
     }
 
     pub fn validate_input(&self, arguments: &Value) -> anyhow::Result<()> {

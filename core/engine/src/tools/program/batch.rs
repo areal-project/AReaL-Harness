@@ -40,9 +40,17 @@ impl Engine {
                 .get(&read.tool)
                 .map_err(|_| error(rt::ErrorCode::InvalidArgument, "unknown readBatch tool"))?;
             if !allowed.contains(&read.tool) || !entry.supports_parallel_reads() {
+                let direct_hint = if allowed.contains(&read.tool) {
+                    format!("; call await tools.{}(...) directly", read.tool)
+                } else {
+                    String::new()
+                };
                 return Err(error(
                     rt::ErrorCode::InvalidArgument,
-                    "readBatch accepts only visible trusted native reads",
+                    format!(
+                        "readBatch accepts only visible parallel file-read tools ({}){direct_hint}",
+                        crate::tools::registry::PARALLEL_READ_TOOLS.join(", ")
+                    ),
                 ));
             }
             entry

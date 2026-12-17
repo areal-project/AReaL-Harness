@@ -922,4 +922,40 @@ mod tests {
             &json!({"type":"arealMedia","modality":"audio","media":{"uri":"areal://blob/original"}})
         ));
     }
+
+    #[test]
+    fn read_batch_allowlist_stays_in_sync_with_registry_and_description() {
+        let registry =
+            crate::tools::Registry::new(true, &crate::tools::ToolExtensions::default()).unwrap();
+        let mut actual: Vec<String> = registry
+            .definitions(true)
+            .iter()
+            .filter_map(|d| d["function"]["name"].as_str())
+            .filter(|name| {
+                registry
+                    .get(name)
+                    .is_ok_and(|entry| entry.supports_parallel_reads())
+            })
+            .map(str::to_owned)
+            .collect();
+        actual.sort();
+        let mut expected: Vec<String> = crate::tools::registry::PARALLEL_READ_TOOLS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(actual, expected);
+
+        let desc = include_str!("program/description.md");
+        let documented = format!(
+            "only {}",
+            crate::tools::registry::PARALLEL_READ_TOOLS.join(", ")
+        );
+        assert!(
+            desc.contains(&documented),
+            "tool_program description.md must document exact readBatch allowlist ({documented})"
+        );
+        assert!(desc.contains("await tools.environment_info(...)"));
+        assert!(desc.contains("await tools.image_read(...)"));
+    }
 }
