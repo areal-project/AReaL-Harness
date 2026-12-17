@@ -370,8 +370,7 @@ async function chooseEffort(name, key) {
   const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
   const hasSlider = await slider.count();
   if (hasSlider) {
-    await page.evaluate(() => {
-      const input = document.querySelector('input[type=range][aria-label="选择思考强度"]');
+    await slider.evaluate((input) => {
       const editor = document.querySelector('[data-testid="chat-input"]');
       const violations = [];
       const observer = new MutationObserver((records) => {
@@ -425,14 +424,14 @@ async function chooseEffort(name, key) {
 }
 async function waitForSavedEffort(name) {
   // The range previews pointerIndex while Core saves; the label reflects confirmed configuration.
+  const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
   await page.waitForFunction(
-    (name) =>
-      document
-        .querySelector('input[type=range][aria-label="选择思考强度"]')
-        ?.getAttribute("aria-valuetext") === name &&
+    ({ input, name }) =>
+      input.isConnected &&
+      input.getAttribute("aria-valuetext") === name &&
       document.querySelector(".composer-effort-center strong")?.textContent === name &&
       !document.querySelector('[data-testid="composer-model-trigger"]')?.hasAttribute("aria-busy"),
-    name,
+    { input: await slider.elementHandle(), name },
   );
 }
 async function saveProvider() {
@@ -786,8 +785,8 @@ async function verifyModelCapabilities() {
   await page.mouse.move(0, 0);
   const dragSlider = page.getByRole("slider", { name: "选择思考强度", exact: true });
   await page.waitForFunction(
-    () =>
-      document.querySelector('input[type=range][aria-label="选择思考强度"]')?.disabled === false,
+    (input) => input.isConnected && input.disabled === false,
+    await dragSlider.elementHandle(),
   );
   const { track, thumb } = await sliderGeometry(dragSlider);
   const dragX = (index) => track.x + thumb.width / 2 + ((track.width - thumb.width) * index) / 3;
@@ -804,8 +803,8 @@ async function verifyModelCapabilities() {
   await page.mouse.up();
   await waitForSavedEffort("低");
   await page.waitForFunction(
-    () =>
-      document.querySelector('input[type=range][aria-label="选择思考强度"]')?.disabled === false,
+    (input) => input.isConnected && input.disabled === false,
+    await dragSlider.elementHandle(),
   );
   await page.mouse.move(dragX(0), dragY);
   await page.mouse.down();

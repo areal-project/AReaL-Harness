@@ -16,7 +16,11 @@ export function Slider({
     <Base.Root
       {...props}
       thumbAlignment="edge"
-      className={cn("w-full min-w-control-lg", className)}
+      className={cn(
+        "w-full",
+        customTrack ? "min-w-control-lg" : "min-w-[calc(var(--spacing-inline)*17)]",
+        className,
+      )}
     >
       <Base.Control
         data-slot="slider-control"
@@ -30,6 +34,13 @@ export function Slider({
         <Base.Thumb
           data-slot="slider-thumb"
           aria-label={label}
+          aria-disabled={props["aria-disabled"]}
+          // Base UI 只把 aria-disabled 留在拇指外层，键盘焦点实际在内部 range 上。
+          inputRef={(input) => {
+            if (input)
+              input.ariaDisabled =
+                props["aria-disabled"] == null ? null : String(props["aria-disabled"]);
+          }}
           aria-valuetext={text}
           className="size-control rounded-full border border-border bg-control-thumb shadow-subtle has-focus-visible:ring-2 has-focus-visible:ring-brand"
         />

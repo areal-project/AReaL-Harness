@@ -705,7 +705,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                   value={workers === "" ? null : Number(workers)}
                   disabled={disabled}
                   onValueChange={(next) => setWorkers(next === null ? "" : String(next))}
-                  className="ml-2 w-20"
+                  className="ml-2 inline-block w-20"
                   placeholder="默认"
                 />
               </label>

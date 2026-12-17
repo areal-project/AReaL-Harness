@@ -878,6 +878,7 @@ export function AppearanceSettings({
                 control={
                   <div className="flex items-center gap-3">
                     <Slider
+                      className="w-[calc(var(--spacing-inline)*73/4)]"
                       aria-label={t("settings.displaySettings.valueContrast", { value0: label })}
                       min={0}
                       max={100}

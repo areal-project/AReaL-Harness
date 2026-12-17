@@ -26,11 +26,12 @@ export function Radio<Value>({
         className,
       )}
     >
-      {children ?? (
-        <span className="flex size-4 items-center justify-center rounded-full border border-input-border bg-input">
-          <Base.Indicator className="size-2 rounded-full bg-primary" />
+      {variant !== "row" && (
+        <span className="flex size-4 shrink-0 items-center justify-center rounded-full border border-input-border bg-input">
+          <Base.Indicator data-slot="radio-indicator" className="size-2 rounded-full bg-primary" />
         </span>
       )}
+      {children}
     </Base.Root>
   );
 }

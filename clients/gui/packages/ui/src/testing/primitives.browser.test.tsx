@@ -17,9 +17,15 @@ import {
 } from "../components/select/select.js";
 import { Dialog, DialogTrigger, DialogContent, DialogTitle } from "../components/dialog/dialog.js";
 import { MarkdownTable } from "../conversation/markdown-table/markdown-table.js";
-import { inspectTarget, inspectScrollbars, inspectComposerToolbar } from "./physics-dom.js";
+import {
+  inspectOverflow,
+  inspectTarget,
+  inspectScrollbars,
+  inspectComposerToolbar,
+} from "./physics-dom.js";
 
 import * as UI from "../index.js";
+import { SettingsRow } from "../settings/settings-row/settings-row.js";
 import { SettingsSegmentedTabs } from "../settings/settings-segmented-tabs/settings-segmented-tabs.js";
 
 document.documentElement.lang = "zh-CN";
@@ -127,6 +133,32 @@ test("reject hidden gutters", () => {
   expect(() => inspectScrollbars(host.querySelector("div")!)).toThrow("scrollbars");
 });
 
+test("reject overflow and clipping", () => {
+  mount(
+    <>
+      <div style={{ width: 40 }}>
+        <div style={{ width: 80, height: 10 }} />
+      </div>
+      <div style={{ width: 80 }}>
+        <div style={{ width: 40, overflow: "hidden" }}>
+          <div style={{ width: 80, height: 10 }} />
+        </div>
+      </div>
+      <div style={{ width: 80 }}>
+        <div style={{ height: 10, overflow: "clip" }}>
+          <div style={{ height: 40 }} />
+        </div>
+      </div>
+    </>,
+  );
+  const [wide, clippedX, clippedY] = host.querySelectorAll<HTMLElement>(":scope > div");
+  expect(() => inspectOverflow(wide)).toThrow("horizontal overflow");
+  for (const scope of [clippedX, clippedY]) {
+    expect(scope.scrollWidth).toBe(scope.clientWidth);
+    expect(() => inspectOverflow(scope)).toThrow("unmanaged clipping");
+  }
+});
+
 declare const __LINUX__: boolean;
 test("iframe CJK fallback and classic scrollbars", async () => {
   mount(
@@ -166,7 +198,7 @@ test("iframe CJK fallback and classic scrollbars", async () => {
       (f) =>
         f.glyphCount >= 2 &&
         (__LINUX__
-          ? /Noto Sans CJK SC|Noto/.test(f.familyName)
+          ? /Noto (?:Sans|Serif) CJK/.test(f.familyName)
           : /PingFang|Songti|Hiragino|Heiti|Noto|Microsoft YaHei/.test(f.familyName)),
     ),
   ).toBe(true);
@@ -189,19 +221,21 @@ test("theme switch preserves the active editor", async () => {
     performance.getEntriesByType("resource").filter((r) => /\.css(\?|$)/.test(r.name));
   const before = requests();
   const sheets = [...document.styleSheets];
-  theme(true);
-  await settled();
-  restyleRebuilds += Number(host.querySelector("input") !== input);
-  expect(restyleRebuilds).toBe(0);
-  expect(document.styleSheets.length).toBe(sheets.length);
-  sheets.forEach((sheet, index) => expect(document.styleSheets[index]).toBe(sheet));
-  expect(getComputedStyle(input).colorScheme).toBe("dark");
-  expect(ink()).not.toBe(light);
-  expect(host.querySelector("input")).toBe(input);
-  expect(document.activeElement).toBe(input);
-  expect(input.value).toBe("draft");
-  expect(requests()).toEqual(before);
-  theme(false);
+  for (const dark of [true, false]) {
+    theme(dark);
+    await settled();
+    restyleRebuilds += Number(host.querySelector("input") !== input);
+    expect(restyleRebuilds).toBe(0);
+    expect(document.styleSheets.length).toBe(sheets.length);
+    sheets.forEach((sheet, index) => expect(document.styleSheets[index]).toBe(sheet));
+    expect(getComputedStyle(input).colorScheme).toBe(dark ? "dark" : "light");
+    if (dark) expect(ink()).not.toBe(light);
+    else expect(ink()).toBe(light);
+    expect(host.querySelector("input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("draft");
+    expect(requests()).toEqual(before);
+  }
 });
 
 const contracts = import.meta.glob<string>(
@@ -461,13 +495,13 @@ for (const { font, dark, width } of states) {
     expect(host.querySelectorAll("[data-family]")).toHaveLength(ids.length);
     for (const el of host.querySelectorAll<HTMLElement>("[data-family]")) {
       expect(el.getBoundingClientRect().height, el.dataset.family).toBeGreaterThan(0);
-      expect(el.scrollWidth, el.dataset.family).toBeLessThanOrEqual(el.clientWidth);
+      inspectOverflow(el);
       checkTargets(el);
       samplesChecked++;
     }
-    expect(inspectComposerToolbar(host.querySelector<HTMLElement>("#buttons")!).violations).toEqual(
-      [],
-    );
+    const toolbar = host.querySelector<HTMLElement>("#buttons")!;
+    toolbar.scrollIntoView({ block: "center", inline: "nearest" });
+    expect(inspectComposerToolbar(toolbar).violations).toEqual([]);
     await audit();
   });
 }
@@ -592,6 +626,7 @@ for (const text of ["项目文件".repeat(18), "a".repeat(108)]) {
       expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth);
       expect(el.scrollHeight).toBeLessThanOrEqual(el.clientHeight);
     }
+    inspectOverflow(host);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
     checkTargets(host);
     await audit();
@@ -634,3 +669,82 @@ for (const ok of [true, false]) {
     await expect.element(copy).toBeVisible();
   });
 }
+
+test("slider keeps usable travel in a fit-content settings column", async () => {
+  await page.viewport(360, 720);
+  mount(
+    <>
+      <SettingsRow
+        label="对比度"
+        control={
+          <div className="flex items-center gap-3">
+            <UI.Slider
+              className="w-[calc(var(--spacing-inline)*73/4)]"
+              aria-label="对比度"
+              defaultValue={50}
+            />
+            <output>50</output>
+          </div>
+        }
+      />
+      <div style={{ display: "flex", width: "fit-content" }}>
+        <UI.Slider aria-label="亮度" defaultValue={50} />
+      </div>
+    </>,
+  );
+  await settled();
+  const controls = host.querySelectorAll<HTMLElement>('[data-slot="slider-control"]');
+  expect(controls).toHaveLength(2);
+  expect(controls[0].getBoundingClientRect().width).toBe(146);
+  for (const control of controls) {
+    const thumb = control.querySelector<HTMLElement>('[data-slot="slider-thumb"]')!;
+    expect(
+      control.getBoundingClientRect().width - thumb.getBoundingClientRect().width,
+    ).toBeGreaterThanOrEqual(100);
+    inspectTarget(thumb);
+  }
+  await audit();
+});
+
+test("slider exposes pending state without disabling the native control", async () => {
+  mount(<UI.Slider aria-label="思考强度" aria-disabled defaultValue={50} />);
+  const slider = page.getByRole("slider", { name: "思考强度" });
+  await expect.element(slider).toHaveAttribute("aria-disabled", "true");
+  const input = slider.element() as HTMLInputElement;
+  expect(input.disabled).toBe(false);
+  input.focus();
+  flushSync(() =>
+    root.render(
+      <>
+        <h1>组件测试</h1>
+        <UI.Slider aria-label="思考强度" defaultValue={50} />
+      </>,
+    ),
+  );
+  expect(slider.element()).toBe(input);
+  expect(input).toHaveFocus();
+  expect(input).not.toHaveAttribute("aria-disabled");
+});
+
+test("radio labels retain the visible selection indicator", async () => {
+  mount(
+    <UI.RadioGroup aria-label="模式" defaultValue="a">
+      <UI.Radio value="a">项目</UI.Radio>
+      <UI.Radio value="b">文件</UI.Radio>
+    </UI.RadioGroup>,
+  );
+  const a = page.getByRole("radio", { name: "项目" });
+  const b = page.getByRole("radio", { name: "文件" });
+  const indicator = (radio: typeof a) =>
+    radio.element().querySelector('[data-slot="radio-indicator"]');
+  await expect.element(a).toBeChecked();
+  expect(indicator(a)).toBeVisible();
+  expect(indicator(b)).toBeNull();
+  await b.click();
+  await settled();
+  await expect.element(b).toBeChecked();
+  await expect.element(a).not.toBeChecked();
+  expect(indicator(b)).toBeVisible();
+  expect(indicator(a)).toBeNull();
+  await audit();
+});

@@ -261,7 +261,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
     await page.locator("summary").filter({ hasText: "使用已有外部服务" }).click();
     const origin = page.getByRole("textbox", { name: "Relay HTTPS 来源" });
     const code = page.getByLabel("管理员一次性登记码", { exact: true });
-    const consent = page.locator(".remote-relay-consent input").first();
+    const consent = page.locator(".remote-relay-consent").getByRole("checkbox");
     await origin.fill("https://relay.example.org");
     await code.fill("test-enrollment-code");
     await consent.check();
