@@ -146,6 +146,7 @@ test("scrollport permits offscreen inactive items but protects focus and actual 
   const tab = box('[role="tab"]', 120);
   const root = box('[role="tablist"]').add(tab);
   root.style.overflowX = "auto";
+  root.style.overflowY = "auto";
   assert.deepEqual(rules(root), []);
   tab.active = true;
   root.clientHeight = 15;
@@ -287,7 +288,10 @@ test("only real horizontal gutter loss crowds a strip", () => {
   root.style.overflowX = "auto";
   root.style.overflowY = "auto";
   root.clientHeight = 15;
+  assert.deepEqual(rules(root), ["scrollbar-height-crowding"]);
+  child.rect.height = 60;
   assert.deepEqual(rules(root), []);
+  child.rect.height = 30;
   root.style.overflowY = "hidden";
   assert.deepEqual(rules(root), ["scrollbar-height-crowding"]);
   child.rect.height = 15.5;
@@ -364,4 +368,15 @@ test("preference init survives opaque frames and replaces corrupt JSON without l
       raw === "{" ? { contentSize: 18 } : { locale: "en", contentSize: 18 },
     );
   }
+});
+
+test("strip crowding tolerates fractional item height above a reserved gutter", () => {
+  const { bar, list, first, second } = strip();
+  list.offsetHeight += 15;
+  first.rect.height = second.rect.height = 30.5;
+  const crowded = () =>
+    inspectStripPhysics(bar).violations.some((v) => v.rule === "scrollbar-height-crowding");
+  assert.equal(crowded(), false);
+  first.rect.height = second.rect.height = 31.5;
+  assert.equal(crowded(), true);
 });

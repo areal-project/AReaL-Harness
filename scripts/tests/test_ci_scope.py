@@ -51,10 +51,47 @@ class JourneySelection(unittest.TestCase):
                         manifest,
                         trusted_pr=True,
                     )
-                    self.assertEqual(plan["affectedJourneys"], [journey])
+                    expected = [journey]
+                    if path.endswith("/app-shell/useBrowserWorkspace.ts"):
+                        expected.append("layout-physics")
+                    self.assertEqual(plan["affectedJourneys"], expected)
                     self.assertCountEqual(plan["journeyChecks"][journey], checks)
                     for check, group in checks.items():
                         self.assertEqual(
                             [item["group"] for item in plan["items"] if item["id"] == check],
                             [group],
                         )
+
+    def test_layout_journey_only_adds_browser_checks(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        checks = ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"]
+        for path in (
+            "clients/gui/packages/ui/src/components/button/button.tsx",
+            "clients/gui/packages/ui/tokens.json",
+            "clients/gui/renderer/test-fixtures/cockpit.tsx",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(scope.requires_immediate_navigation(path))
+                plan = scope.build_plan(
+                    [path],
+                    {"baseRevision": "base"},
+                    manifest,
+                    trusted_pr=True,
+                    merge_queue_tiering=True,
+                )
+                self.assertEqual(scope.macos_partitions(plan), [])
+                self.assertEqual(plan["journeyChecks"]["layout-physics"], checks)
+                self.assertEqual(plan["journeyEvidence"]["layout-physics"]["check"], checks[0])
+                browser = [
+                    check
+                    for shard in scope.browser_matrix(plan)["include"]
+                    for check in shard["items"].split(",")
+                ]
+                for check in checks:
+                    self.assertEqual(browser.count(check), 1)
+                    self.assertEqual(
+                        [item["group"] for item in plan["items"] if item["id"] == check],
+                        ["gui-browser"],
+                    )
+        plan = scope.build_plan(["docs/features.md"], {"baseRevision": "base"}, manifest)
+        self.assertFalse(set(checks).intersection(item["id"] for item in plan["items"]))

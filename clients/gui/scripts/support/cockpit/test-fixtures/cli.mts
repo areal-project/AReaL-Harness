@@ -1,3 +1,4 @@
+import { basename, dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { readFileSync, fstatSync } from "node:fs";
@@ -24,11 +25,20 @@ try {
   assert(tokens.length === Object.keys(values).length);
   if (values.mode === "projection") {
     assert(!values.replay && /^(0|[1-9][0-9]{0,9})$/.test(values.seed ?? "17"));
-    const { project, projectionPlan } = await import("./projection.mts");
-    const plan = projectionPlan(values.case, Number(values.seed ?? 17), !!values.mutation);
-    process.exitCode = await measure(values.runs, (series) =>
-      project(plan, controller.signal, series),
-    );
+    const { project, projectionPlan, projectionCases } = await import("./projection.mts");
+    const cases = values.case === undefined ? projectionCases : [values.case];
+    let status = 0;
+    for (const name of cases) {
+      const plan = projectionPlan(name, Number(values.seed ?? 17), !!values.mutation);
+      const path = process.env.AREAL_JOURNEY_REPORT;
+      const report = path && cases.length > 1 ? join(dirname(path), name, basename(path)) : path;
+      status = Math.max(
+        status,
+        await measure(values.runs, (series) => project(plan, controller.signal, series), report),
+      );
+      if (status === 2) break;
+    }
+    process.exitCode = status;
   } else {
     assert(values.mode === "live");
     if (values.replay) {
@@ -52,7 +62,7 @@ try {
   }
 } catch {
   console.error(
-    `Cockpit input or evidence error. Use --mode projection --case <long-history|split-panel|failed-page> [--seed <uint32>] or --mode live --case <lost-send-stream|${Object.keys(faults).join("|")}> --seed <uint32> with [--mutation] [--runs 1..10], or --mode live --replay < plan.json in a fresh report directory.`,
+    `Cockpit input or evidence error. Use --mode projection [--case <long-history|split-panel|failed-page|shell-side-pane>] [--seed <uint32>] or --mode live --case <lost-send-stream|${Object.keys(faults).join("|")}> --seed <uint32> with [--mutation] [--runs 1..10], or --mode live --replay < plan.json in a fresh report directory.`,
   );
   process.exitCode = 2;
 }

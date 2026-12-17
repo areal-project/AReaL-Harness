@@ -214,6 +214,7 @@ def build_steps(
         )
 
     for journey, script in (
+        ("layout-physics", "test:cockpit-layout"),
         ("shell-transitions", "test:navigation-cache"),
         ("plugin-detail-geometry", "test:plugin-detail-geometry"),
     ):

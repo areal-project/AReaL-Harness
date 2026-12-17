@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
+import { applyDirtyEnvironment, FONT_SIZES, STRESS_LABELS } from "../../dirty-env-fixtures.mjs";
+import { inspectLayoutPhysics, inspectStripPhysics } from "../../layout-physics.mjs";
+import { oracle } from "../plan.mts";
+
+const ascii = STRESS_LABELS["file:a"];
+const cjk = STRESS_LABELS["terminal:b"];
+const ids = ["browser:a", "browser:b", "files", "changes", "file:" + ascii, "file:" + cjk + ".ts"];
+const tab = "[data-side-pane-tab-id]";
+const close = 'button[aria-hidden="true"]';
+export const shellViewports = [
+  { width: 1280, height: 800 },
+  { width: 900, height: 700 },
+];
+
+async function populate(page: Page) {
+  await page
+    .locator('.areal-workbench[data-startup-ready="true"][data-thread-id="thread-0"] .messages')
+    .waitFor();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  await page.keyboard.press("Control+p");
+  await page.getByTestId("workspace-file-tree").waitFor();
+  await page.getByRole("button", { name: "打开侧边面板标签页" }).click();
+  await page.getByRole("menuitem", { name: /审查/ }).click();
+  await page.getByTestId("workspace-review").waitFor();
+  await page.locator('[data-side-pane-tab-id="files"] [role=tab]').click();
+  const tree = page.getByTestId("workspace-file-tree");
+  await tree.getByText(ascii, { exact: true }).click();
+  // 单击只打开临时预览，必须明确保留才能同时显示两个文件。
+  await page
+    .locator(tab + "[data-active]")
+    .getByRole("tab")
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "保留标签页" }).click();
+  await page.locator('[data-side-pane-tab-id="files"] [role=tab]').click();
+  await tree.getByText(cjk + ".ts", { exact: true }).click();
+  await page.locator(tab).nth(5).waitFor();
+  assert.deepEqual(
+    await page
+      .locator(tab)
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-side-pane-tab-id"))),
+    ids,
+  );
+}
+
+async function fonts(page: Page) {
+  const metrics = await page
+    .locator(tab + "[data-active] span.truncate")
+    .evaluate(async (el, text) => {
+      await document.fonts.ready;
+      const style = getComputedStyle(el);
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.font = style.fontSize + " " + style.fontFamily;
+      return {
+        status: document.fonts.status,
+        size: style.fontSize,
+        cjk: ctx.measureText(text).width,
+        latin: ctx.measureText("a".repeat(text.length)).width,
+      };
+    }, cjk);
+  // fonts.check 也会接受回退字体。记录 Chromium 实际用于当前中文标签的字体及字形数。
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument");
+    const { nodeId } = await session.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: tab + "[data-active] span.truncate",
+    });
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
+    return { ...metrics, glyphs: fonts.map((f) => [f.familyName, f.glyphCount]) };
+  } finally {
+    await session.detach();
+  }
+}
+
+// 外壳按可见分区检查边界。完整视图保留底层对话，不能把两个占同一网格的面板当作同层兄弟。
+// 侧栏与浏览器导航检查整棵子树。标签栏的关闭按钮有意覆盖触发器，单独检查命中和文字间距。
+// 完整视图额外的会话入口不是可关闭标签，统一高度、可见性和滚动条由专用探针检查。
+async function physics(page: Page, count: number, full: boolean) {
+  await page.locator(".work-surface:not([data-panel-transition])").waitFor();
+  const bar = page.locator(".side-pane-tabbar");
+  const browser = await bar.evaluate((el) => el.hasAttribute("data-browser"));
+  if (browser) await page.locator(".browser-location input").waitFor();
+  const bounds = await page.evaluate(
+    async ({ full, browser }) => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+      const rect = (selector: string) => get(selector).getBoundingClientRect();
+      const side = rect(".sidebar"),
+        conversation = rect(".work-surface"),
+        pane = rect(".workspace-side-panel"),
+        bar = rect(".side-pane-tabbar");
+      const regions = [
+        ".areal-workbench",
+        ".sidebar",
+        ".work-area",
+        ".workspace-side-panel",
+        ".side-pane-tabbar",
+        ...(browser ? [".browser-nav"] : []),
+        ...(full ? [] : [".work-surface"]),
+      ];
+      const overflow = regions.filter((selector) => {
+        const el = get(selector),
+          r = rect(selector);
+        return (
+          !r.width ||
+          !r.height ||
+          r.left < -1 ||
+          r.top < -1 ||
+          r.right > innerWidth + 1 ||
+          r.bottom > innerHeight + 1 ||
+          // 侧栏的拖动热区跨过分隔线，只允许其实际突出量。
+          el.scrollWidth >
+            el.clientWidth +
+              1 +
+              (selector === ".sidebar"
+                ? Math.max(0, rect(".sidebar-resize").right - side.right)
+                : 0) ||
+          el.scrollHeight > el.clientHeight + 1
+        );
+      });
+      const aligned =
+        side.right <= (full ? pane : conversation).left + 1 &&
+        (full || conversation.right <= pane.left + 1) &&
+        bar.left >= pane.left - 1 &&
+        bar.right <= pane.right + 1 &&
+        (!browser ||
+          (bar.bottom <= rect(".browser-nav").top + 1 &&
+            rect(".browser-nav").left >= pane.left - 1 &&
+            rect(".browser-nav").right <= pane.right + 1));
+      const list = get(".side-pane-tabbar [role=tablist]");
+      return {
+        overflow,
+        aligned,
+        gutter: list.offsetHeight - list.clientHeight,
+        pane: Math.round(pane.width),
+        sidebar: side.width,
+        active: get("[data-side-pane-tab-id][data-active]").dataset.sidePaneTabId,
+      };
+    },
+    { full, browser },
+  );
+  const strip = await bar.evaluate(inspectStripPhysics, {});
+  const layout = await bar.evaluate(inspectLayoutPhysics, {
+    stripSelectors: [".side-pane-tabbar"],
+    interactiveSelector: 'button:not([aria-hidden="true"]),[role=tab]',
+  });
+  const sidebar = await page.locator(".sidebar").evaluate(inspectLayoutPhysics, {});
+  const toolbar = browser
+    ? await page.locator(".browser-nav").evaluate(inspectLayoutPhysics, {})
+    : null;
+  const violations = [
+    ...strip.violations,
+    ...layout.violations,
+    ...sidebar.violations,
+    ...(toolbar?.violations ?? []),
+  ];
+  oracle(strip.count === count && strip.actions >= 2, "tabCount");
+  return { bounds, violations };
+}
+
+export async function shellSidePaneCase(
+  page: Page,
+  mutation: boolean,
+  observe: (step: string, data: object) => void,
+) {
+  const bar = page.locator(".side-pane-tabbar");
+  const list = bar.getByRole("tablist");
+  const active = bar.locator(tab + "[data-active]");
+  const reset = (theme: string) =>
+    page.locator("#root").evaluate((root, theme) => {
+      root.setAttribute("data-theme", theme);
+      root.dispatchEvent(new Event("reset-shell"));
+    }, theme);
+  let first = true;
+  for (const theme of ["light", "dark"])
+    for (const fontSize of FONT_SIZES)
+      for (const viewport of shellViewports) {
+        await page.setViewportSize(viewport);
+        await applyDirtyEnvironment(page, fontSize);
+        if (!first) await reset(theme);
+        first = false;
+        await populate(page);
+        const actual = await page.evaluate(() => ({
+          dark: document.documentElement.classList.contains("dark"),
+          size: getComputedStyle(document.documentElement)
+            .getPropertyValue("--ui-font-size")
+            .trim(),
+        }));
+        oracle(actual.dark === (theme === "dark") && actual.size === fontSize + "px", "appearance");
+        const font = await fonts(page);
+        observe("sample", { theme, fontSize, viewport, font });
+        const check = async (step: string, count = 6, full = false) => {
+          const { bounds, violations } = await physics(page, count, full);
+          const rules = [...new Set(violations.map((v) => v.rule))];
+          observe(step, {
+            ...bounds,
+            count,
+            rules,
+            ...(violations.length ? { first: violations[0] } : {}),
+          });
+          // 自适应列表会随滚动条增高并偏离中线，定高列表则挤占标签空间。
+          if (mutation)
+            assert(
+              bounds.gutter === 15 &&
+                rules.includes("unclipped") &&
+                (rules.includes("aligned") || rules.includes("scrollbar-height-crowding")),
+            );
+          oracle(bounds.aligned && !bounds.overflow.length && !violations.length, "layoutPhysics");
+          return bounds;
+        };
+        const initial = await check("initial");
+        const inactive = bar.locator(tab).nth(4);
+        await page.mouse.move(0, 0);
+        oracle(
+          await inactive
+            .locator(close)
+            .evaluate((el) => getComputedStyle(el).pointerEvents === "none"),
+          "inactiveClose",
+        );
+        const before = await inactive.boundingBox();
+        assert(before);
+        await page.mouse.move(before.x + before.width - 14, before.y + before.height / 2);
+        const hit = await inactive.evaluate((el, sel) => {
+          const button = el.querySelector(sel)!;
+          const box = el.getBoundingClientRect(),
+            b = button.getBoundingClientRect();
+          return {
+            width: box.width,
+            interactive:
+              getComputedStyle(button).pointerEvents !== "none" &&
+              b.left >= box.left &&
+              b.right <= box.right &&
+              b.top >= box.top &&
+              b.bottom <= box.bottom &&
+              button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) &&
+              el.querySelector("span.truncate")!.getBoundingClientRect().right <= b.left,
+          };
+        }, close);
+        oracle(hit.width === before.width && hit.interactive, "hoverClose");
+        await check("hover");
+        oracle(
+          await list.evaluate((el) => {
+            el.scrollLeft = el.scrollWidth;
+            return (
+              el.scrollLeft > 0 &&
+              el.firstElementChild!.getBoundingClientRect().right <=
+                el.getBoundingClientRect().left + 1
+            );
+          }),
+          "overflowStrip",
+        );
+        // 在概览中切换，避免 Playwright 点击离屏标签前自动滚动而掩盖 reveal 失效。
+        await page.getByRole("button", { name: "打开侧边面板标签页" }).click();
+        await page.getByRole("menuitem", { name: /搜索标签页/ }).click();
+        const choice = page.locator('[role="option"][data-value="browser:a"]');
+        await choice.click();
+        // 概览退场后会把焦点归还给菜单按钮，等它卸载再开始下一次键盘操作。
+        await choice.waitFor({ state: "detached" });
+        await bar.locator('[data-side-pane-tab-id="browser:a"][data-active]').waitFor();
+        await page.locator(".browser-location input").waitFor();
+        oracle(
+          (await page.locator("#root").getAttribute("data-selected")) === "a",
+          "browserSelected",
+        );
+        await check("reveal");
+        await active.locator(close).click();
+        await bar.locator('[data-side-pane-tab-id="browser:a"]').waitFor({ state: "detached" });
+        oracle(
+          (await page.locator("#root").getAttribute("data-released")) === "a",
+          "browserReleased",
+        );
+        await check("close", 5);
+        const resizer = page.locator(".side-pane-resize");
+        await resizer.press("ArrowRight");
+        await page.locator('.side-pane-resize[aria-valuenow="48"]').waitFor();
+        const narrow = await check("narrow", 5);
+        oracle(narrow.pane < initial.pane, "paneResize");
+        await page.locator(".sidebar-resize").press("ArrowRight");
+        const wider = await check("sidebar", 5);
+        oracle(wider.sidebar > initial.sidebar, "sidebarResize");
+        await page.locator(".sidebar-resize").press("Home");
+        oracle((await check("home", 5)).sidebar === 240, "sidebarHome");
+        await bar.locator('button[aria-pressed="false"]').click();
+        await page.locator('.work-area[data-workspace-view="panel"]').waitFor();
+        const panel = await check("panel", 5, true);
+        await bar.locator('button[aria-pressed="true"]').click();
+        await page.locator(".work-area:not([data-workspace-view])").waitFor();
+        const split = await check("split", 5);
+        oracle(panel.pane > split.pane && split.pane === narrow.pane, "splitRestore");
+        await reset("");
+        await page.locator(".areal-workbench").waitFor({ state: "detached" });
+      }
+}

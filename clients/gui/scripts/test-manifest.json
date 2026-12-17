@@ -1258,7 +1258,14 @@
       "scripts/support/cockpit/scenario.mts",
       "scripts/support/cockpit/worker.mts"
     ],
-    "notes": "Elective headless Web. Use --mode live --case lost-send-stream|host-restart-retirement|error-propagation|empty-stream-retry|loopback-dead-page --seed 17 or --mode projection --case long-history|split-panel|failed-page. Add --mutation for negative controls, --runs 1..10 for repeated measurements. The lost-send-stream case also checks withheld receipts or shrinks duplicate dispatches with --mutation."
+    "notes": "Elective headless Web. Use --mode live --case lost-send-stream|host-restart-retirement|error-propagation|empty-stream-retry|loopback-dead-page --seed 17 or --mode projection --case long-history|split-panel|failed-page|shell-side-pane (omit --case for all projections). Add --mutation for negative controls, --runs 1..10 for repeated measurements. The lost-send-stream case also checks withheld receipts or shrinks duplicate dispatches with --mutation."
+  },
+  {
+    "script": "test:cockpit-layout",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["testing", "browser"],
+    "requires": ["browser", "gui-build"]
   },
   {
     "script": "test:cockpit-boot",

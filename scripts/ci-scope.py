@@ -258,7 +258,13 @@ BROWSER_SHARDS = [
     },
     {
         "shard": "design",
-        "items": ["smoke:test:design", "design-conversation", "design-popups"],
+        "items": [
+            "smoke:test:design",
+            "design-conversation",
+            "design-popups",
+            "smoke:test:cockpit-layout",
+            "smoke:test:browser-runtime-ux",
+        ],
     },
 ]
 

@@ -279,6 +279,38 @@
       ],
       "checks": ["smoke:test:ui-audit"],
       "evidenceCheck": "smoke:test:ui-audit"
+    },
+    {
+      "id": "layout-physics",
+      "title": "工作台在常驻滚动条、不同字号和长标签下支持切换、关闭与调整分屏",
+      "surfaces": ["web", "desktop"],
+      "paths": [
+        "clients/gui/packages/ui/tokens.json",
+        "clients/gui/packages/ui/src/styles.css",
+        "clients/gui/packages/ui/src/components/**",
+        "clients/gui/packages/ui/src/workbench/**",
+        "clients/gui/packages/ui/src/conversation/**",
+        "clients/gui/renderer/src/app-shell/**",
+        "clients/gui/renderer/src/views/WorkspacePanels.tsx",
+        "clients/gui/renderer/src/views/WorkbenchChrome.tsx",
+        "clients/gui/renderer/src/state/useWorkspacePanels.ts",
+        "clients/gui/renderer/src/workbench.css",
+        "clients/gui/renderer/src/styles.css",
+        "clients/gui/scripts/support/layout-physics.mjs",
+        "clients/gui/scripts/support/layout-physics.test.mjs",
+        "clients/gui/scripts/support/dirty-env-fixtures.mjs",
+        "clients/gui/scripts/support/test-browser-launch.mjs",
+        "clients/gui/scripts/support/ui-geometry.mjs",
+        "clients/gui/renderer/test-fixtures/cockpit.html",
+        "clients/gui/renderer/test-fixtures/cockpit.tsx",
+        "clients/gui/scripts/support/cockpit/test-fixtures/**",
+        "clients/gui/scripts/support/cockpit/release.mts",
+        "clients/gui/scripts/support/cockpit/scorecard.mts"
+      ],
+      "authorities": ["renderer"],
+      "terminalFacts": ["control", "mutation"],
+      "checks": ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"],
+      "evidenceCheck": "smoke:test:cockpit-layout"
     }
   ],
   "boundaries": [
