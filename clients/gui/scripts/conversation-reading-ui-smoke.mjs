@@ -1,6 +1,6 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -8,8 +8,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 const evidence = await makeTempDir("areal-reading-continuity-");
 const fixture = await createReadingFixture();
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
@@ -52,12 +50,7 @@ const report = {
   errors: [],
 };
 try {
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
   page = await browser.newPage({ viewport: { width: 1100, height: 800 }, serviceWorkers: "block" });
   const origin = new URL(fixture.url).origin;
   await page.route("**/*", (route) =>

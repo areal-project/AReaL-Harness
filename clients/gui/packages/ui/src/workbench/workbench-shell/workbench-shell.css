@@ -465,6 +465,14 @@
   border-bottom: var(--border-width-default) solid var(--color-border-hairline);
   backdrop-filter: var(--material-chrome-filter);
 }
+/* 双标签可均分剩余宽度，避免大字号的 em 下限把首个标签挤出视口。 */
+@container right-panel (min-width: 320px) {
+  .side-pane-tabbar:not([data-browser])
+    [role="tablist"]:has(> [data-side-pane-tab-id]:first-child + [data-side-pane-tab-id]:last-child)
+    > [data-side-pane-tab-id] {
+    min-width: 0;
+  }
+}
 .side-pane-tabs-root {
   min-width: 0;
   flex: 0 1 auto;

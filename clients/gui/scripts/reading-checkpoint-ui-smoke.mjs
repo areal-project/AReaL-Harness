@@ -1,5 +1,5 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -9,8 +9,6 @@ import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const baseline = process.argv.includes("--baseline");
 const evidence = await makeTempDir("areal-reading-checkpoint-");
 console.log(JSON.stringify({ evidence, baseline }));
@@ -98,12 +96,7 @@ const report = {
 };
 try {
   await vite.listen();
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
   report.browserVersion = browser.version();
   for (const contexts of [1, 32]) {
     const context = await browser.newContext({

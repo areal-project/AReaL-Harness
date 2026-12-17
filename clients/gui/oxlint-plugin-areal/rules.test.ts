@@ -784,3 +784,52 @@ describe("no-disabled-test", () => {
     expect(result.output).toContain("areal(no-disabled-test)");
   });
 });
+
+describe("no-raw-chromium-launch", () => {
+  test.each([
+    "chromium.launch()",
+    "playwright.chromium.launchServer()",
+    "playwright['chromium']['launchPersistentContext']('/tmp')",
+    "import { chromium as c } from 'playwright-core'; c.launch()",
+    "const { chromium: c } = require('playwright-core'); c?.launch()",
+    "const { launch } = chromium; launch()",
+    "const c = playwright.chromium; c.launch()",
+    "const { chromium: c = fallback } = playwright; c.launch()",
+    "const { chromium: { launchServer: start } } = playwright; start()",
+    "const { chromium: { launch: start } = fallback } = playwright; start()",
+    "let c; c = playwright.chromium; c.launchPersistentContext(dir)",
+    "let c; ({ chromium: c } = playwright); c.launchServer()",
+    "const { c = playwright.chromium } = opts; c.launch()",
+    "(playwright.chromium satisfies BrowserType).launch()",
+    "(<BrowserType>chromium).launchServer()",
+  ])("rejects %s", (source) => {
+    const result = lint("no-raw-chromium-launch", source, "scripts/support/sample.ts");
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("areal(no-raw-chromium-launch)");
+  });
+  test("preserves connection and unrelated launch APIs", () => {
+    expect(
+      lint(
+        "no-raw-chromium-launch",
+        "launchTestChromium(); playwright.chromium.connect(url); electron.launch()",
+      ).status,
+    ).toBe(0);
+  });
+  test("reports unused allowances after a full or partial migration", () => {
+    for (const [file, source] of [
+      ["ux-journeys.mjs", "launchTestChromium()"],
+      ["layout-shift-audit.mjs", "chromium.launch(); chromium.launchPersistentContext(dir)"],
+    ]) {
+      const result = lint("no-raw-chromium-launch", source, "scripts/" + file);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("Unused Chromium launch allowance");
+    }
+  });
+  test("limits unmigrated sites by file, method and count", () => {
+    const check = (src: string) =>
+      lint("no-raw-chromium-launch", src, "scripts/ux-journeys.mjs").status;
+    expect(check("chromium.launch()")).toBe(0);
+    expect(check("chromium.launchServer()")).toBe(1);
+    expect(check("chromium.launch(); chromium.launch()")).toBe(1);
+  });
+});

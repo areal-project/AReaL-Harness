@@ -1,10 +1,7 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
-
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 
 // --- Phase 2 显式数值预算（RFC v2 §5.3 & Round 3 决议） ---
 const MAX_PEAK_MOUNTED_TURNS = 40;
@@ -19,21 +16,12 @@ const MAX_RANGE_CHANGE_COMMIT_MS = 16;
 const HOLD_ANCHOR_TOLERANCE_PX = 0.5;
 const HOLD_IDLE_FLUSH_WAIT_MS = 220;
 
-function launchBrowser() {
-  return chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-}
-
 let fixture;
 let browser;
 
 before(async () => {
   fixture = await createReadingFixture({ pageCount: 2 });
-  browser = await launchBrowser();
+  browser = await launchTestChromium();
 });
 
 after(async () => {

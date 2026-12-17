@@ -1,12 +1,13 @@
+import { applyDirtyEnvironment, seedPreferences } from "./support/dirty-env-fixtures.mjs";
 // GUI L2/L3 自动化巡检探针：在真实浏览器中对设计系统预览执行多视图亮暗/宽窄/18px 定量扫描、
 // 全过程 Layout Shift（load + steady + 元素归因）、Web Animations API 动效与 reduced-motion 采集，
 // 可选开启弱网节流（--throttle slow4g|3g）与红框录屏对比（--record-video / --compare），
 // 并生成带编号的 Contact Sheet 供视觉审查。
 // 先运行 pnpm --dir clients/gui design:build，再运行：
 //   pnpm --dir clients/gui audit:ui [-- --out <证据目录> --throttle slow4g --record-video]
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { measureTaskActions } from "./support/ui-geometry.mjs";
 import { analyzeComparison, analyzeVideo, writeVideoManifest } from "./support/audit-video.mts";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,8 +25,6 @@ import {
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(gui, "dist/design-system");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 
 function flagValue(name) {
   const index = process.argv.indexOf(name);
@@ -105,12 +104,7 @@ const server = createServer(async (req, res) => {
 
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.AREAL_GUI_TEST_BROWSER
-    ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-    : { channel: "chrome" }),
-});
+const browser = await launchTestChromium();
 
 async function openRoute(
   browserInstance,
@@ -131,37 +125,24 @@ async function openRoute(
   });
 
   await installLayoutShiftObserver(page, { outline: recordVideo, initialPhase: "load" });
-  await page.addInitScript(
-    ({ dark, fontSize, locale }) => {
-      window.__animEvents = [];
-      const rec = (type) => (e) => {
-        const el = e.target;
-        window.__animEvents.push({
-          type,
-          name: e.animationName || e.propertyName || "",
-          elapsedTime: e.elapsedTime,
-          target: el?.tagName
-            ? `${el.tagName.toLowerCase()}.${typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 2).join(".") : ""}`
-            : "unknown",
-        });
-      };
-      for (const ev of ["transitionrun", "transitionend", "animationstart", "animationend"]) {
-        document.addEventListener(ev, rec(ev), true);
-      }
-      try {
-        localStorage.setItem(
-          "areal:application-preferences",
-          JSON.stringify({
-            theme: dark ? "dark" : "light",
-            fontSize,
-            chatFontSize: fontSize,
-            locale,
-          }),
-        );
-      } catch {}
-    },
-    { dark, fontSize, locale },
-  );
+  await page.addInitScript(seedPreferences, { fontSize, locale, theme: dark ? "dark" : "light" });
+  await page.addInitScript(() => {
+    window.__animEvents = [];
+    const rec = (type) => (e) => {
+      const el = e.target;
+      window.__animEvents.push({
+        type,
+        name: e.animationName || e.propertyName || "",
+        elapsedTime: e.elapsedTime,
+        target: el?.tagName
+          ? `${el.tagName.toLowerCase()}.${typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 2).join(".") : ""}`
+          : "unknown",
+      });
+    };
+    for (const ev of ["transitionrun", "transitionend", "animationstart", "animationend"]) {
+      document.addEventListener(ev, rec(ev), true);
+    }
+  });
 
   if (throttlePreset !== "none") {
     await applyNetworkAndCpuThrottle(pageContext, page, {
@@ -194,6 +175,7 @@ async function openRoute(
       await fontSelect.selectOption({ label: String(fontSize) }).catch(() => {});
     }
   }
+  await applyDirtyEnvironment(page, fontSize);
   await page.waitForTimeout(150);
   await setLayoutShiftPhase(page, "steady");
   await page.waitForTimeout(200);

@@ -1,11 +1,9 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 const source = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -75,12 +73,7 @@ const server = await createRendererSmokeServer({
   ],
 });
 await server.listen();
-const browser = await chromium.launch({
-  ...(process.env.AREAL_GUI_TEST_BROWSER
-    ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-    : { channel: "chrome" }),
-  headless: true,
-});
+const browser = await launchTestChromium();
 try {
   const page = await browser.newPage();
   const errors = [];

@@ -21,11 +21,13 @@ test("GUI gate grandfathers existing modules and rejects new or renamed business
   git("init", "-q");
   await put(
     "package.json",
-    JSON.stringify({ scripts: { "test:smoke": "node scripts/smoke.mjs" } }),
+    JSON.stringify({ scripts: { "test:smoke": "node scripts/smoke.mjs && node scripts/cli.mts" } }),
   );
   await put(
     "scripts/test-manifest.json",
-    JSON.stringify([{ script: "test:smoke", testFiles: ["scripts/helper.cjs"] }]),
+    JSON.stringify([
+      { script: "test:smoke", testFiles: ["scripts/helper.cjs", "scripts/worker.mts"] },
+    ]),
   );
   await put("renderer/src/existing.mjs");
   await put("renderer/src/page.ts");
@@ -43,11 +45,19 @@ test("GUI gate grandfathers existing modules and rejects new or renamed business
   );
 
   await put("scripts/helper.cjs", "module.exports = {};");
+  await put("scripts/worker.mts", 'import "./helper.cjs";');
+  await put("scripts/cli.mts");
   await put("scripts/smoke.mjs", 'import "./helper.cjs";');
   await put("renderer/src/state.test.mjs");
   await put("renderer/src/existing.mjs", "export const updated = true;");
   assert.equal(run().status, 0);
 
+  for (const specifier of ["worker.mts", "worker.mjs", "worker", "cli.mts"]) {
+    await put("renderer/src/page.ts", 'import "../../scripts/' + specifier + '";');
+    const result = run();
+    assert.equal(result.status, 1, specifier);
+    assert.match(result.stderr, /page\.ts:.*(?:worker|cli)\.mts/);
+  }
   await put("renderer/src/page.ts", 'export * from "@/state.test.mjs";');
   const imported = run();
   assert.equal(imported.status, 1);

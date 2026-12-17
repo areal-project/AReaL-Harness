@@ -32,14 +32,16 @@ function testTools() {
   for (const entry of manifest) {
     if (!entry.script.startsWith("test:") || !scripts[entry.script]) continue;
     const commands = scripts[entry.script].matchAll(
-      /(?:^|[\s"'])(?:\.\/)?(?:clients\/gui\/)?(scripts\/[\w./-]+\.[mc]js)(?=$|[\s"';|&])/g,
+      /(?:^|[\s"'])(?:\.\/)?(?:clients\/gui\/)?(scripts\/[\w./-]+\.(?:[mc]js|mts))(?=$|[\s"';|&])/g,
     );
     for (const [, path] of commands) {
       if (posix.normalize(path) === path) paths.add(posix.join(gui, path));
     }
     for (const path of entry.testFiles ?? []) {
-      if (!/^scripts\/[\w./-]+\.[mc]js$/.test(path) || posix.normalize(path) !== path)
-        throw new Error(`${entry.script}: testFiles 只能登记 scripts/ 下的具体 .mjs 或 .cjs 路径`);
+      if (!/^scripts\/[\w./-]+\.(?:[mc]js|mts)$/.test(path) || posix.normalize(path) !== path)
+        throw new Error(
+          `${entry.script}: testFiles 只能登记 scripts/ 下的具体 .mjs、.cjs 或 .mts 路径`,
+        );
       if (!existsSync(resolve(directory, path)))
         throw new Error(`${entry.script}: 找不到测试文件 ${path}`);
       paths.add(posix.join(gui, path));
@@ -71,13 +73,19 @@ function check(base: string) {
     paths: { "@/*": [resolve(root, gui, "renderer/src/*")] },
   };
   const cache = ts.createModuleResolutionCache(root, (path) => path, options);
+  function resolveRelative(path: string, specifier: string) {
+    const target = posix.join(posix.dirname(path), specifier);
+    if (files.has(target)) return target;
+    if (target.endsWith(".mjs")) return target.slice(0, -4) + ".mts";
+    return [target + ".ts", target + ".mts"].find((candidate) => files.has(candidate));
+  }
   for (const path of files) {
     if (isTest(path) || !sourceSuffix.test(path)) continue;
     const filename = resolve(root, path);
     const source = readFileSync(filename, "utf8");
     for (const { fileName: specifier } of ts.preProcessFile(source, true, true).importedFiles) {
       const target = specifier.startsWith(".")
-        ? posix.join(posix.dirname(path), specifier)
+        ? resolveRelative(path, specifier)
         : ts
             .resolveModuleName(specifier, filename, options, ts.sys, cache)
             .resolvedModule?.resolvedFileName.slice(root.length + 1);

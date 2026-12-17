@@ -1,10 +1,7 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
-
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 
 async function createP3Server() {
   const vite = await createRendererSmokeServer({
@@ -37,21 +34,12 @@ async function createP3Server() {
   };
 }
 
-function launchBrowser() {
-  return chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-}
-
 let server;
 let browser;
 
 before(async () => {
   server = await createP3Server();
-  browser = await launchBrowser();
+  browser = await launchTestChromium();
 });
 
 after(async () => {

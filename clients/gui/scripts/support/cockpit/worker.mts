@@ -1,3 +1,4 @@
+import { launchTestChromiumServer } from "../test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -81,7 +82,7 @@ async function run() {
   result.port = host.port;
   signal.throwIfAborted();
   result.stage = "browser";
-  const server = await playwright.chromium.launchServer({
+  const server = await launchTestChromiumServer({
     host: "127.0.0.1",
     port: 0,
     executablePath:
