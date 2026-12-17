@@ -1,14 +1,14 @@
-import { useI18n } from "./i18n/IntlProvider.js";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 

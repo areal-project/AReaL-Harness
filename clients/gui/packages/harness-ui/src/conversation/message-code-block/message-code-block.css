@@ -86,7 +86,7 @@
 .conversation-code-actions > button[aria-pressed="true"] {
   background: var(--color-hover);
 }
-.conversation-code-actions > .conversation-diagram-expand {
+.conversation-code-actions > [data-diagram-reader] {
   width: auto;
   padding-inline: var(--spacing-field);
   border-radius: var(--radius-control);

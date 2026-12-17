@@ -1,9 +1,8 @@
+import { TaskContext } from "@areal/harness-ui/compositions";
+import { DelayedVisible, TitleTooltip, Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
-import { TaskContext } from "@areal/ui/compositions";
-import { DelayedVisible, TitleTooltip } from "@areal/ui";
-import "@areal/ui/conversation.css";
-import { Button } from "./components/ui/button.js";
+import "@areal/harness-ui/conversation.css";
 import { useEffect, useRef, useState } from "react";
 import type { WorkspaceChanges } from "./useWorkspaceChanges.js";
 import { ScheduledTaskRow, ThreadScheduledTasks } from "./ScheduledTasks.js";

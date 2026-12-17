@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
 import { useChooseProject } from "../ProjectPathDialog.js";
 import { HostServiceSettings } from "../settings/HostServiceSettings.js";
 import { UpdateIndicator } from "../UpdateIndicator.js";
 import { SnapShotSettings } from "../snapshots/SnapShotSettings.js";
 import { BackendServiceStatus, type BackendStatusProps } from "../BackendStatusNotice.js";
 import { lazy, Suspense, type ReactNode } from "react";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type {
   Action,

@@ -1,9 +1,6 @@
+import { Callout, FeedbackNotice, SegmentedControl, Button, Input } from "@areal/ui-web";
 import React, { useEffect, useRef, useState } from "react";
 import { Settings2 } from "lucide-react";
-import { Callout, FeedbackNotice } from "@areal/ui";
-import { SettingsSegmentedTabs } from "@areal/ui/compositions";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotMascot } from "./BotMascot.js";
 import type { BotsWorkspaceModel } from "./useBotsWorkspace.js";
@@ -185,7 +182,7 @@ export function BotAuthGate({
           />
         )}
 
-        <SettingsSegmentedTabs
+        <SegmentedControl
           value={mode}
           onValueChange={(next) => {
             setMode(next);

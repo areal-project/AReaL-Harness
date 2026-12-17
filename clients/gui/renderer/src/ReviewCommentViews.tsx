@@ -1,18 +1,24 @@
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
+import {
+  Button,
+  Textarea,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@areal/ui-web";
 import {
   ReviewCommentGlyph,
   CloseIcon as X,
   MoreOptionsIcon as Ellipsis,
 } from "./interfaceIcons.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "./components/ui/dropdown-menu.js";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./components/ui/dialog.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reviewCommentLabel, reviewCommentText, type ReviewComment } from "./reviewComments.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

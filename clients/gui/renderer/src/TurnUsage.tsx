@@ -1,7 +1,6 @@
+import { Button, Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
 import {
   generationRate,
   generationStats,

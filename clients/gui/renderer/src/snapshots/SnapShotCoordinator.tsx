@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { SnapShotCaptureContext } from "./captureContext.js";
 import { errorText } from "../errors/errorCopy.js";
 import { readSnapShotSettings } from "../services.js";
@@ -11,7 +12,6 @@ import {
 } from "./animation.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SnapShotServices, SnapShotSettings } from "../services.js";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { currentSnapShotDraft } from "./activeDraft.js";
 import {

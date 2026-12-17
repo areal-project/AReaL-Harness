@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import type { PluginSession } from "./usePluginSession.js";
 import { SettingsDisclosure } from "../SettingsDisclosure.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
 
 import { PluginComponentSupport, supportBlocked } from "../PluginComponentSupport.js";
-import { Button } from "../../components/ui/button.js";
 import { ResourceScope } from "../ScopedSkillsSettings.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";

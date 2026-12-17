@@ -1,3 +1,4 @@
+import { EmptyState, Button } from "@areal/ui-web";
 import { RuntimePanel } from "./host-browser/RuntimePanel.js";
 import { useBrowserLaunch } from "./host-browser/useBrowserLaunch.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -37,10 +38,8 @@ import { PlanPane } from "./PlanPane.js";
 import { SavedPermissionsPane } from "./SavedPermissionsPane.js";
 import { ImageAnnotationPane } from "./ImageAnnotationViews.js";
 import { setImageAnnotationEditing, type ImageAnnotationTarget } from "./imageAnnotations.js";
-import { EmptyState } from "@areal/ui";
 import { SideChatIcon } from "./interfaceIcons.js";
 import { usePendingMessage } from "./pendingMessage.js";
-import { Button } from "./components/ui/button.js";
 import { call, type Action, type Data, type PlatformServices } from "./services.js";
 import type { SideChatTab, SideResourceBinding } from "./useSideChatTabs.js";
 import "./SideChat.css";

@@ -1,17 +1,20 @@
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./components/ui/dialog.js";
-import { Input } from "./components/ui/input.js";
 import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
-import { Switch } from "./components/ui/switch.js";
-import { Textarea } from "./components/ui/textarea.js";
+  Switch,
+  Textarea,
+} from "@areal/ui-web";
+import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import {
   scheduleForm,

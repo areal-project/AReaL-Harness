@@ -1,4 +1,4 @@
-import { Button, EmptyState } from "@areal/ui";
+import { Button, EmptyState } from "@areal/ui-web";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
 import type { TrajectoryEntry } from "./trajectory.js";

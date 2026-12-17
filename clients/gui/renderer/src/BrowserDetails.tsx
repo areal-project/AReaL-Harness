@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import type { ComponentProps, RefObject } from "react";
 import type { Preview } from "./Preview.js";
 import type { BrowserWorkspaceRequest } from "./app-shell/useBrowserWorkspace.js";
 import type { Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Button } from "./components/ui/button.js";
 import { BrowserVerificationCard } from "./BrowserVerificationCard.js";
 type WithoutPage<Request> = Request extends unknown ? Omit<Request, "pageId"> : never;
 export function BrowserDetails({

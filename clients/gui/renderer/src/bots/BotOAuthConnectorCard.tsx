@@ -1,3 +1,15 @@
+import {
+  Badge,
+  Callout,
+  ConfirmDialog,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+} from "@areal/ui-web";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -10,16 +22,6 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { Badge, Callout, ConfirmDialog } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
-import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useTransientValue } from "../lib/useTransientFlag.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";

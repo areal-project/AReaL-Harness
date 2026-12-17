@@ -1,3 +1,4 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 /* eslint-disable max-lines -- 终端 resize 调度需要和 xterm/PTY 生命周期放在同一组件内，避免拖拽状态、fit、后端 resize 队列拆散后出现竞态。*/
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
@@ -7,7 +8,6 @@ import { useCallback, useEffect, useRef } from "react";
 import type { ILink, ILinkHandler, ITheme, IWindowsPty } from "@xterm/xterm";
 import type { TerminalServices as IServiceAccessor } from "./coreTerminalService.js";
 type IDisposable = { dispose(): void };
-import { observeResize } from "@areal/ui/observe-resize";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { currentErrorText } from "@/errors/currentErrorText.js";
 import { logger } from "@/logger.js";
@@ -16,7 +16,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
-} from "@/components/ui/context-menu.js";
+} from "@areal/ui-web";
 import {
   createPendingTerminalInputFallback,
   consumeTerminalInputFallbackHandledData,

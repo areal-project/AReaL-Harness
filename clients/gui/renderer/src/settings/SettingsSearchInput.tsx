@@ -1,1 +1,1 @@
-export { SettingsSearchInput } from "@areal/ui/compositions";
+export { SettingsSearchInput } from "@areal/harness-ui/compositions";

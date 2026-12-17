@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
+import { AutomationTemplateDialog } from "@areal/harness-ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 import { useState, type ReactNode } from "react";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import type { useScheduleCreation } from "./useScheduleCreation.js";
 import { ScheduledWorkspace } from "../ScheduledTasks.js";
-import { AutomationTemplateDialog } from "@areal/ui/compositions";
 import {
   CalendarClock,
   GitPullRequest,

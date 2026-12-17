@@ -39,7 +39,7 @@ vi.mock("./ConversationComposer.js", () => ({
     return createElement("div", null, props.topContent, props.leadingActions);
   },
 }));
-vi.mock("./components/ui/button.js", () => ({
+vi.mock("@areal/ui-web", () => ({
   Button: (props: { children?: unknown; onClick?: () => void }) => {
     if (props.children === "recovery.checkOriginal") observed.reconcile = props.onClick;
     if (props.children === "批准并执行") observed.approve = props.onClick;

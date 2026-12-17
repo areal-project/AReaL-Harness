@@ -1,13 +1,13 @@
-import { useId, useRef, useState } from "react";
-import { Button } from "@areal/ui";
-import { ComposerSurface, ComposerToolbar } from "@areal/ui/compositions";
-import { Disclosure } from "@areal/ui";
+import { Button, Disclosure } from "@areal/ui-web";
 import {
+  ComposerSurface,
+  ComposerToolbar,
   SettingsPage,
   SettingsSection,
   SettingsGroupCard,
   SettingsRow,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
+import { useId, useRef, useState } from "react";
 import { ArrowUpIcon, FileTextIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 
 /** State controls belong to this local example, never to the package or production. */

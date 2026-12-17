@@ -1,24 +1,22 @@
-// Adapted from ZCode GitPaneChangeCard. Core supplies patch text and file statistics.
-import { useMemo } from "react";
-import { ActivityIcon } from "./ActivityIcon.js";
-import { FileTree, MessageCopy as CopyIcon, MoreOptionsIcon } from "./interfaceIcons.js";
-import { MessageResponse } from "./components/ai-elements/message.js";
-import { DiffViewer, type DiffViewerProps } from "./components/ui/diff-viewer.js";
-import { Button } from "./components/ui/button.js";
 import {
+  Button,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-} from "./components/ui/context-menu.js";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+// Adapted from ZCode GitPaneChangeCard. Core supplies patch text and file statistics.
+import { useMemo } from "react";
+import { ActivityIcon } from "./ActivityIcon.js";
+import { FileTree, MessageCopy as CopyIcon, MoreOptionsIcon } from "./interfaceIcons.js";
+import { MessageResponse } from "./components/ai-elements/message.js";
+import { DiffViewer, type DiffViewerProps } from "./features/code/ConfiguredDiffViewer.js";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "./lib/fileDisplay.js";
 export interface FileChange {
   workspaceRelativePath: string;

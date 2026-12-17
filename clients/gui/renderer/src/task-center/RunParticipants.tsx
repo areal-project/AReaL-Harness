@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import type { Data, Action } from "../services.js";
-import { Button } from "../components/ui/button.js";
 import type { ComponentType } from "react";
 import type { ChannelQuestionProps } from "./ChannelQuestionForm.js";
 

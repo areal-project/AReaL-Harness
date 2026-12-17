@@ -1,1 +1,1 @@
-export * from "@areal/ui/keyboard-shortcuts";
+export * from "@areal/ui-web/keyboard-shortcuts";

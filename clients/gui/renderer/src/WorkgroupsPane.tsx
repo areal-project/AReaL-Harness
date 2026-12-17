@@ -1,16 +1,17 @@
-import { useI18n } from "./i18n/IntlProvider.js";
-import { errorText } from "./errors/errorCopy.js";
-import type { ManagementRequestMap } from "./services.js";
-import { EmptyState, NumberInput } from "@areal/ui";
-import { useCallback, useEffect, useRef, useId, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import {
+  EmptyState,
+  NumberInput,
+  Button,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { errorText } from "./errors/errorCopy.js";
+import type { ManagementRequestMap } from "./services.js";
+import { useCallback, useEffect, useRef, useId, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { WorkgroupPlanEditor, type WorkgroupPlan } from "./WorkgroupPlanEditor.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

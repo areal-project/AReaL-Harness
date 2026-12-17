@@ -5,7 +5,7 @@ import {
   PopoverDescription,
   PopoverTitle,
   PopoverTrigger,
-} from "@areal/ui";
+} from "@areal/ui-web";
 import { Check, CircleAlert, Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { RefreshIcon } from "./interfaceIcons.js";

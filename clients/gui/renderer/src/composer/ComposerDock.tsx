@@ -1,9 +1,8 @@
-import { FileTrigger } from "@areal/ui";
+import { FileTrigger, Button } from "@areal/ui-web";
+import { ComposerRequestStack } from "@areal/harness-ui/compositions";
 import { composerUploads } from "../ComposerUploadState.js";
-import { ComposerRequestStack } from "@areal/ui/compositions";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { Button } from "../components/ui/button.js";
 import { ComposerQueue } from "../ComposerQueue.js";
 import { AskUserQuestion } from "../AskUserQuestion.js";
 import { ApprovalRequest } from "../ApprovalRequest.js";

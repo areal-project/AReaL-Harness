@@ -1,14 +1,18 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  DelayedVisible,
+} from "@areal/ui-web";
+import { WorktreePicker } from "@areal/harness-ui/compositions";
 import { useEffect, useRef, useState } from "react";
 import { GitBranch, GitFork, LoaderCircle, Settings } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { SettingsSearchInput } from "./settings/SettingsSearchInput.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import { SettingsSwitch } from "./settings/SettingsPageParts.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Action, Data } from "./services.js";
-import { WorktreePicker } from "@areal/ui/compositions";
-import { DelayedVisible } from "@areal/ui";
 import "./Worktree.css";
 
 export type WorktreeSelection = {

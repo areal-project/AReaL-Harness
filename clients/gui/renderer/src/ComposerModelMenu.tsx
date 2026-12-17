@@ -1,13 +1,25 @@
-import { TitleTooltip, Slider, Radio, RadioGroup } from "@areal/ui";
+import {
+  TitleTooltip,
+  Slider,
+  Radio,
+  RadioGroup,
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@areal/ui-web";
 import { ChevronDown, Cpu, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
 import { MenuSelectedIcon } from "./interfaceIcons.js";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.js";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs.js";
 import { defaultReasoningEfforts, sortReasoningEfforts } from "./lib/draftModelSelection.js";
 
 const modelIcon = (

@@ -1,29 +1,33 @@
-import { ThemeDiffPreview } from "./ThemeDiffPreview.js";
-import { currentErrorText } from "../errors/currentErrorText.js";
-import { Badge, TitleTooltip, Slider } from "@areal/ui";
+import {
+  Badge,
+  TitleTooltip,
+  Slider,
+  ActionButton,
+  Button,
+  Input,
+  SegmentedControl,
+} from "@areal/ui-web";
 import {
   SettingsGroupCard,
   SettingsRow,
   SettingsSection,
   ShortcutCapture,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
+import { ThemeDiffPreview } from "./ThemeDiffPreview.js";
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   resetWorkspaceShortcut,
   setWorkspaceShortcut,
   useWorkspaceShortcuts,
 } from "./workspaceShortcuts.js";
-import { colorContrastRatio } from "@areal/ui/theme";
+import { colorContrastRatio } from "@areal/ui-tokens/theme";
 import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Button } from "../components/ui/button.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { DesktopEnvironmentSettings } from "./DesktopEnvironmentSettings.js";
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
-import { Input } from "../components/ui/input.js";
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import { useCodePreferences, setCodePreferences } from "./preferences.js";
 import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
 import {
@@ -205,7 +209,7 @@ export function GeneralSettings({
             label={t("settings.displaySettings.defaultTerminalLocation")}
             description={t("settings.displaySettings.defaultLocationForNewTerminalTabs")}
             control={
-              <SettingsSegmentedTabs
+              <SegmentedControl
                 ariaLabel={t("settings.displaySettings.defaultTerminalLocation")}
                 value={prefs.terminalLocation}
                 items={[
@@ -328,7 +332,7 @@ export function GeneralSettings({
             label={t("settings.displaySettings.followUpBehavior")}
             description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
             control={
-              <SettingsSegmentedTabs
+              <SegmentedControl
                 ariaLabel={t("settings.displaySettings.followUpBehavior")}
                 items={[
                   { label: t("settings.displaySettings.queue"), value: "queue" },
@@ -747,7 +751,7 @@ export function AppearanceSettings({
                 label={t("settings.displaySettings.diffMarkers")}
                 description={t("settings.displaySettings.showChangesWithColorsOrMarkers")}
                 control={
-                  <SettingsSegmentedTabs
+                  <SegmentedControl
                     ariaLabel={t("settings.displaySettings.diffMarkers")}
                     value={prefs.diffMarkers}
                     items={[
@@ -767,7 +771,7 @@ export function AppearanceSettings({
         <SettingsDisclosure title={t("settings.displaySettings.customizeColors")}>
           <div className="appearance-theme-content">
             <div className="settings-section-action">
-              <SettingsSegmentedTabs
+              <SegmentedControl
                 ariaLabel={t("settings.displaySettings.editColors")}
                 value={mode}
                 onValueChange={setMode}

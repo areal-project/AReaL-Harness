@@ -1,9 +1,8 @@
-import { Badge, EmptyState } from "@areal/ui";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { Badge, EmptyState, ActionButton } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { projectUserState } from "../state/userStates.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useEffect, useState } from "react";
-import { ActionButton } from "../components/ui/action-button.js";
 import { SettingsDialog } from "./common.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 

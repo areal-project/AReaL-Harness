@@ -1,4 +1,10 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
 // Adapted from ZCode WorkspaceFileTreeRowView: row composition and drag contract.
 // Platform actions are supplied by AReaL; no ZCode service/store is imported.
@@ -6,12 +12,6 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { MessageCopy as Copy, ReviewCommentGlyph as MessageSquarePlus } from "../interfaceIcons.js";
 import { WorkspaceFileIcon, WorkspaceDirectoryChevron } from "./WorkspaceFileIcon.js";
 import { cn } from "../components/lib/utils.js";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "../components/ui/context-menu.js";
 import { WorkspaceFileTreeRowName } from "./WorkspaceFileTreeRowName.js";
 import {
   dispatchWorkspaceFileAddToChat,

@@ -1,1 +1,1 @@
-export { ActivityIcon } from "@areal/ui/icons";
+export { ActivityIcon } from "@areal/harness-ui";

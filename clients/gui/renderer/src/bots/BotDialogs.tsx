@@ -1,16 +1,17 @@
-import React, { useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
-import { Badge, Callout } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
 import {
+  Badge,
+  Callout,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/ui/dialog.js";
-import { Input } from "../components/ui/input.js";
+  Input,
+} from "@areal/ui-web";
+import React, { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotColorSwatch, BotMascot } from "./BotMascot.js";
 import {

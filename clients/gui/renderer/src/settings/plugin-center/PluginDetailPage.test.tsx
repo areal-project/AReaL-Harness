@@ -11,8 +11,8 @@ const disclosure = vi.hoisted(() => ({
   querySelector: vi.fn(),
   scrollIntoView: vi.fn(),
 }));
-vi.mock("@areal/ui", async (importOriginal) => {
-  const ui = await importOriginal<typeof import("@areal/ui")>();
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@areal/ui-web")>();
   return {
     ...ui,
     Button: (props: ComponentProps<typeof ui.Button>) => {

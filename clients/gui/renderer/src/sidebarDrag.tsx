@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { useLibraryReadOnly } from "./PlatformReadContext.js";
 import {
   createContext,
@@ -26,7 +27,6 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { GripVertical } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import type { CommandParams } from "./services.js";
 
 export type SidebarDragSource =

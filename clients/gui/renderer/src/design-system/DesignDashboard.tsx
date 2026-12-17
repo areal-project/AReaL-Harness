@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useLayoutEffect, useState } from "react";
-import { Button } from "../components/ui/button.js";
 import { useAppearance } from "../settings/applicationPreferences.js";
 import { baseCandidate } from "./catalog.js";
 import "./design-dashboard.css";

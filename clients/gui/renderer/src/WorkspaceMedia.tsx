@@ -1,14 +1,14 @@
-import { TitleTooltip } from "@areal/ui";
-import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import {
+  TitleTooltip,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileMenuChevronIcon as ChevronDown, FileReference } from "./interfaceIcons.js";
 import { ImagePreview } from "./MessageAttachment.js";
 import { useI18n } from "./i18n/IntlProvider.js";

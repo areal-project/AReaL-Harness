@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
 import { AppProviders, WorkbenchProviders } from "./app-shell/WorkbenchProviders.js";
 import React, { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { WorkSurface, WorkbenchShell } from "./app-shell/WorkbenchShell.js";
 import { BackendStatusNotice } from "./BackendStatusNotice.js";
 import { useIsQuitting } from "./QuitProgressDialog.js";
 import { BugReportDialog } from "./BugReportDialog.js";
-import { Button } from "./components/ui/button.js";
 import { hasPendingSubmission } from "./composerPending.js";
 import { sending, subscribeSending } from "./Composer.js";
 import { DiagnosticsRecallNotice } from "./DiagnosticsRecallNotice.js";

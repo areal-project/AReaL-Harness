@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { RuntimeRequest } from "@areal/client";
 import type { BrowserErrorCode } from "@areal/client/protocol";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
-import { TooltipProvider } from "../src/components/ui/tooltip";
+import { TooltipProvider } from "@areal/ui-web";
 import { HostBrowserPanel } from "../src/HostBrowserPanel";
 import { RuntimePanel } from "../src/host-browser/RuntimePanel";
 import { useBrowserLaunch } from "../src/host-browser/useBrowserLaunch";

@@ -1,14 +1,14 @@
-import { ComposerActionButton } from "@areal/ui/compositions";
+import { ComposerActionButton } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConversationComposer } from "../ConversationComposer.js";
 import { AgentConversationPane } from "../AgentConversationPane.js";
-import { CodeViewer } from "../components/ui/code-viewer.js";
-import { DiffViewer } from "../components/ui/diff-viewer.js";
+import { CodeViewer } from "../features/code/ConfiguredCodeViewer.js";
+import { DiffViewer } from "../features/code/ConfiguredDiffViewer.js";
 import { CloseIcon, StopIcon } from "../interfaceIcons.js";
 import { Messages } from "../Messages.js";
 import { requestTurnStart, readingViews } from "../readingViews.js";
 import { setPendingMessage } from "../pendingMessage.js";
-import { Button } from "../components/ui/button.js";
 import type { Action, Data } from "../services.js";
 import sampleImage from "../assets/codex-fork-mask.png";
 

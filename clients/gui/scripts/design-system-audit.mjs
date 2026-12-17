@@ -15,7 +15,6 @@ const root = fileURLToPath(new URL("../renderer/src/", import.meta.url));
 const files = [
   "prompt-editor/ComposerSurface.css",
   "SideChat.css",
-  "components/ui/feedback.css",
   "settings/SettingsPageParts.tsx",
   "prompt-editor/ComposerSurface.tsx",
   "prompt-editor/ChatPromptEditor.tsx",

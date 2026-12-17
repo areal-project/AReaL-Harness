@@ -1,9 +1,8 @@
+import { NotificationToast } from "@areal/ui-web";
 import { isValidElement, useEffect, useRef, useState } from "react";
-import { NotificationToast } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useIsQuitting } from "./QuitProgressDialog.js";
-import type { ToastMessage } from "./components/ui/toast.js";
-import "@areal/ui/notifications.css";
+import type { ToastMessage } from "./state/toastBus.js";
 
 type ActiveToast = ToastMessage & { id: number };
 
@@ -98,7 +97,7 @@ export function ToastHost() {
           tone={active.tone}
           duration={active.duration}
           actions={active.actions}
-          requestId={active.requestId}
+          data-recovery-request-id={active.requestId}
           dismissLabel={t("recovery.dismiss")}
           onDismiss={() => {
             const notice = active;

@@ -1,8 +1,17 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  Textarea,
+  Button,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
+  DropdownMenuSeparator,
+} from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
 import { WorkspaceDelimitedPreview } from "./WorkspaceDelimitedPreview.js";
-import { Textarea } from "@areal/ui";
 // ZCode PreviewPane breadcrumb/header composition + its CodeViewer.
 // AReaL's optional edit mode uses the existing revision-checked workspace API.
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -16,17 +25,8 @@ import {
   RefreshIcon as RefreshCw,
 } from "./interfaceIcons.js";
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import { Button } from "./components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuCheckboxItem,
-  DropdownMenuSeparator,
-} from "./components/ui/dropdown-menu.js";
 import { FileDisplayInline } from "./lib/fileDisplay.js";
-import { CodeViewer } from "./components/ui/code-viewer.js";
+import { CodeViewer } from "./features/code/ConfiguredCodeViewer.js";
 import type { Action, PlatformServices, FileOpenTargets } from "./services.js";
 import { isFileOpenTargets } from "./desktop-response.js";
 import { useCodePreferences } from "./settings/preferences.js";

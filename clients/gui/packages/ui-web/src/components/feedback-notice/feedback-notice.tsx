@@ -26,6 +26,7 @@ type FeedbackNoticeProps = {
 
 export function FeedbackNotice(props: FeedbackNoticeProps) {
   const labels = useUiLabels();
+  if (!props.message) return null;
   if (props.layout) return <CompactNotice {...props} />;
   const {
     tone,

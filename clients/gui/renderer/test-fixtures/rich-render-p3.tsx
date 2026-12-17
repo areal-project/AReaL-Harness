@@ -1,4 +1,13 @@
 import {
+  MarkdownSurface,
+  MarkdownTable,
+  MarkdownTableBody,
+  MarkdownTableCell,
+  MarkdownTableHead,
+  MarkdownTableHeader,
+  MarkdownTableRow,
+} from "@areal/harness-ui/compositions";
+import {
   Profiler,
   useCallback,
   useEffect,
@@ -9,19 +18,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import {
-  MarkdownSurface,
-  MarkdownTable,
-  MarkdownTableBody,
-  MarkdownTableCell,
-  MarkdownTableHead,
-  MarkdownTableHeader,
-  MarkdownTableRow,
-} from "@areal/ui/compositions";
 import { CollapsibleText, revealCollapsedInChat } from "../src/CollapsibleText";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
-import { TooltipProvider } from "../src/components/ui/tooltip";
+import { TooltipProvider } from "@areal/ui-web";
 import type { Action, Data, PlatformServices } from "../src/services";
 import "../src/styles.css";
 import "../src/workbench.css";

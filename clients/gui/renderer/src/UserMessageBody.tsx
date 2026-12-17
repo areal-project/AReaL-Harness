@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import type { PendingMessage } from "./pendingMessage.js";
@@ -7,7 +8,6 @@ import { Box } from "lucide-react";
 import { MessageResponse } from "./components/ai-elements/message.js";
 import { formatSkillMentionDisplayLabel } from "./mentions/mentionMarkdown.js";
 import { DraftAttachment } from "./MessageAttachment.js";
-import { Button } from "./components/ui/button.js";
 import { MessageActions } from "./MessageActions.js";
 
 type UserMessageProjection = {

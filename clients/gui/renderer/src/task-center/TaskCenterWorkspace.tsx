@@ -1,5 +1,6 @@
+import { Button, Spinner, TitleTooltip } from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 import {
   useRef,
   useState,
@@ -21,11 +22,8 @@ import { scheduledTaskName } from "../scheduleText.js";
 import { ScheduledTaskConversation } from "../ScheduledTaskConversation.js";
 import { ScheduledTaskDialog } from "../ScheduledTaskEditDialog.js";
 import { TaskDraft } from "../TaskDraft.js";
-import { Spinner } from "../components/ui/spinner.js";
 import { finished, taskStatus } from "./taskPresentation.js";
 import { errorText } from "../errors/errorCopy.js";
-import { TitleTooltip } from "@areal/ui";
-import { observeResize } from "@areal/ui/observe-resize";
 
 export function TaskCenterWorkspace({
   projects,

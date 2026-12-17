@@ -1,5 +1,5 @@
+import { Button, Checkbox, Radio, RadioGroup } from "@areal/ui-web";
 import { useId, useState } from "react";
-import { Button, Checkbox, Radio, RadioGroup } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { CommandParams, Data } from "../services.js";
 

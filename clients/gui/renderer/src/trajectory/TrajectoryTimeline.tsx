@@ -1,3 +1,4 @@
+import { TitleTooltip } from "@areal/ui-web";
 import {
   memo,
   useEffect,
@@ -8,7 +9,6 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { TitleTooltip } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { formatTraceDuration } from "../ModelTrajectoryHelpers.js";
 import {

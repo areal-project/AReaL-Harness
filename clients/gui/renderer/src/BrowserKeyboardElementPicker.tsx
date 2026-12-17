@@ -1,6 +1,5 @@
-import { NumberInput } from "@areal/ui";
+import { NumberInput, Button } from "@areal/ui-web";
 import { useLayoutEffect, useRef, useId, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import type { RegionDraft } from "./BrowserRegionAnnotation.js";
 import "./BrowserRegionAnnotation.css";
 

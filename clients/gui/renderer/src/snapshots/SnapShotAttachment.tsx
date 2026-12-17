@@ -1,8 +1,7 @@
+import { Button, Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@areal/ui-web";
 import { useRef, useState } from "react";
 import type { SnapShotSource } from "../services.js";
 import { ScanText, Image as ImageIcon, X } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
 import { ImagePreview } from "../MessageAttachment.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { landSnapShotAnimation, useSnapShotAnimation } from "./animation.js";

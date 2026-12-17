@@ -1,4 +1,4 @@
-import { SidePaneFrame } from "@areal/ui/compositions";
+import { SidePaneFrame } from "@areal/harness-ui/compositions";
 import { createContext, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 
 export const PanelExiting = createContext(false);

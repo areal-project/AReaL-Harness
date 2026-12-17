@@ -1,7 +1,6 @@
+import { Button, Input } from "@areal/ui-web";
 import { useRef, type KeyboardEvent } from "react";
 import { DisclosureChevronIcon as ChevronRight, CloseIcon as X } from "./interfaceIcons.js";
-import { Button } from "./components/ui/button.js";
-import { Input } from "./components/ui/input.js";
 import { FileDisplayIcon, resolveFileDisplayDescriptor } from "./lib/fileDisplay.js";
 import { WorkspaceFileTreeRowName } from "./workspace-file-tree/WorkspaceFileTreeRowName.js";
 import type { FileChange } from "./GitPaneChangeCard.js";

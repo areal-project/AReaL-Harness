@@ -1,15 +1,15 @@
-import { Checkbox } from "@areal/ui";
-import { useI18n } from "./i18n/IntlProvider.js";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Checkbox,
+  Button,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { useEffect, useRef, useState } from "react";
 import type { Data } from "./services.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 

@@ -1,7 +1,7 @@
+import { Button } from "@areal/ui-web";
 import { useEffect, useRef } from "react";
-import { Button } from "./components/ui/button.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
-import { dismissToast, toast, type ToastTone } from "./components/ui/toast.js";
+import { dismissToast, toast, type ToastTone } from "./state/toastBus.js";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 import type { Snapshot } from "./services.js";

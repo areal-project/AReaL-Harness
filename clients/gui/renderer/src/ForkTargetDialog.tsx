@@ -1,7 +1,6 @@
+import { Button, Dialog, DialogContent, DialogTitle } from "@areal/ui-web";
 import { useState } from "react";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog.js";
 import { ForkIcon } from "./interfaceIcons.js";
 
 export function ForkTargetDialog({

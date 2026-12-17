@@ -1,6 +1,6 @@
-import { observeResize } from "@areal/ui/observe-resize";
+import { observeResize } from "@areal/ui-web/observe-resize";
+import { Button } from "@areal/ui-web";
 import { useLayoutEffect, useId } from "react";
-import { Button } from "../components/ui/button.js";
 import { diagnosticDetail } from "../errors/errorCopy.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { useI18n } from "../i18n/IntlProvider.js";

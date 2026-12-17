@@ -1,4 +1,7 @@
-import { SettingsDialog as DialogView, SettingsToolbar as Toolbar } from "@areal/ui/compositions";
+import {
+  SettingsDialog as DialogView,
+  SettingsToolbar as Toolbar,
+} from "@areal/harness-ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Action, Data } from "../services.js";
@@ -55,8 +58,7 @@ export function useResource(
   }, []);
   return { ...state, refresh, refreshWith, accept };
 }
-export { Feedback } from "../components/ui/feedback.js";
-export { EmptySettings } from "@areal/ui/compositions";
+export { EmptySettings } from "@areal/harness-ui/compositions";
 export function SettingsToolbar(props: import("react").ComponentProps<typeof Toolbar>) {
   const { t } = useI18n();
   return (

@@ -1,11 +1,10 @@
-import { Checkbox } from "@areal/ui";
+import { FeedbackNotice, Checkbox, Button } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { PluginCommand, PluginMutationRequest } from "./pluginTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Feedback } from "./common.js";
 
 type RecordValue = Record<string, unknown>;
 type Definition = {
@@ -246,11 +245,15 @@ export function PluginHookSettings({
       <p className="text-foreground-subtle text-ui-sm">
         {t("settings.pluginHookSettings.hooksCanRunShellCommandsOrCall")}
       </p>
-      <Feedback
-        error={error}
-        message={
-          loading ? t("settings.pluginHookSettings.loadingHooksFromTheInstalledPackage") : undefined
-        }
+      <FeedbackNotice
+        layout="stacked"
+        {...feedbackProps(
+          t,
+          error,
+          loading
+            ? t("settings.pluginHookSettings.loadingHooksFromTheInstalledPackage")
+            : undefined,
+        )}
       />
       {current && (
         <>

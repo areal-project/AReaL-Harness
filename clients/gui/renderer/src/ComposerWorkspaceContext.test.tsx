@@ -1,8 +1,8 @@
+import { type Button as UiButton } from "@areal/ui-web";
 import { createElement, type ComponentProps, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { IntlProvider } from "react-intl";
-import type { Button as UiButton } from "@areal/ui";
 import { catalogs } from "./i18n/messages.js";
 import type { Action, Data } from "./services.js";
 
@@ -84,8 +84,8 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-vi.mock("@areal/ui", async (importOriginal) => {
-  const ui = await importOriginal<typeof import("@areal/ui")>();
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@areal/ui-web")>();
   return {
     ...ui,
     Button: (props: ComponentProps<typeof ui.Button>) => {

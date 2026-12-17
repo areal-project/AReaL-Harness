@@ -1,12 +1,11 @@
+import { FeedbackNotice, Button, Input, Switch } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useEffect, useState } from "react";
 import type { ManagementRequestMap } from "../services.js";
 import type { PluginDetail, PluginMutate } from "./pluginTypes.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
-import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
-import { Feedback } from "./common.js";
+
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 
 type PublicValue = ManagementRequestMap["pluginUserConfigSave"]["values"][string];
@@ -197,7 +196,7 @@ export function PluginConfiguration({
   );
   return (
     <>
-      <Feedback message={reloadMessage} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, undefined, reloadMessage)} />
       {detail.userConfiguration?.missingRequired.length ? (
         <div>
           <h3>{t("settings.pluginCenter.userConfiguration")}</h3>

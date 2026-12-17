@@ -1,18 +1,18 @@
-import { useLibraryReadOnly } from "../PlatformReadContext.js";
-import { CircleAlert } from "lucide-react";
-import { observeVisibleAnimation } from "@areal/ui";
-import { useI18n } from "../i18n/IntlProvider.js";
-import { memo, useCallback, useMemo, type ReactNode } from "react";
-import { SidebarSectionToggle } from "../app-shell/ApplicationNavigation.js";
-import { Button } from "../components/ui/button.js";
 import {
+  observeVisibleAnimation,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
-import { HoverActions } from "../components/ui/hover-actions.js";
+  HoverActions,
+} from "@areal/ui-web";
+import { useLibraryReadOnly } from "../PlatformReadContext.js";
+import { CircleAlert } from "lucide-react";
+import { useI18n } from "../i18n/IntlProvider.js";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
+import { SidebarSectionToggle } from "../app-shell/ApplicationNavigation.js";
 import { MoreOptionsIcon } from "../interfaceIcons.js";
 import type { Data } from "../services.js";
 import { useReducedMotion } from "../settings/applicationPreferences.js";

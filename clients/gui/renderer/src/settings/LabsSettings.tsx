@@ -1,5 +1,5 @@
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { FlaskConical } from "lucide-react";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 import { setLabsFeature, useLabsFeature } from "./labsFeatures.js";

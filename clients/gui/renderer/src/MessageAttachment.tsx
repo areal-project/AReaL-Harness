@@ -1,7 +1,14 @@
+import {
+  TitleTooltip,
+  Button,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { usePlatformReads, useReadOnly, type MediaOwner } from "./PlatformReadContext.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { TitleTooltip } from "@areal/ui";
-import { observeResize } from "@areal/ui/observe-resize";
 import type { SnapShotSource } from "./services.js";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -15,8 +22,6 @@ import {
   AttachmentPreview,
   AttachmentRemove,
 } from "./components/ai-elements/attachments.js";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog.js";
 import type { Action, Data } from "./services.js";
 import { DocumentPanelIcon } from "./app-shell/panelIcons.js";
 import { ActivityIcon } from "./ActivityIcon.js";

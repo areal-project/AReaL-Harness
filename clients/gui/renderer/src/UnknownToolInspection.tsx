@@ -1,14 +1,14 @@
-import { Checkbox } from "@areal/ui";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Checkbox,
+  Button,
+  Textarea,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
   DialogTrigger,
-} from "./components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { hasUnknownToolOutcome, uninspectedToolCalls } from "./toolInspection.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";

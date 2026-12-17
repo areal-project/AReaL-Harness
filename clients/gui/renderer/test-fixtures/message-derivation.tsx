@@ -2,7 +2,7 @@ import { Profiler, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { CoreTaskModel } from "@areal/workbench/core-model";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
-import { TooltipProvider } from "../src/components/ui/tooltip";
+import { TooltipProvider } from "@areal/ui-web";
 import { Messages } from "../src/Messages";
 import type { Action, Data } from "../src/services";
 import "../src/styles.css";

@@ -1,5 +1,5 @@
 /* Generated from @areal/ui-tokens/tokens.json. Run pnpm --dir clients/gui --filter @areal/ui-tokens generate. */
-@theme inline {
+@theme inline reference {
   --reading-width: var(--aui-reading-width);
   --spacing-control-xs: var(--aui-spacing-control-xs);
   --spacing-control-sm: var(--aui-spacing-control-sm);
@@ -77,7 +77,7 @@
   --color-surface-popover: var(--aui-color-surface-popover);
   --color-surface-docked-sidebar: var(--aui-color-surface-docked-sidebar);
 }
-@theme inline {
+@theme inline reference {
   --color-surface-elevated: var(--aui-color-surface-elevated);
   --color-surface-tertiary: var(--aui-color-surface-tertiary);
   --color-surface-glass: var(--aui-color-surface-glass);

@@ -465,6 +465,9 @@ importers:
       '@areal/client':
         specifier: workspace:*
         version: link:../packages/client
+      '@areal/harness-ui':
+        specifier: workspace:*
+        version: link:../packages/harness-ui
       '@areal/provider-config':
         specifier: workspace:*
         version: link:../../../schemas/provider-config
@@ -477,12 +480,15 @@ importers:
       '@areal/ui':
         specifier: workspace:*
         version: link:../packages/ui
+      '@areal/ui-tokens':
+        specifier: workspace:*
+        version: link:../packages/ui-tokens
+      '@areal/ui-web':
+        specifier: workspace:*
+        version: link:../packages/ui-web
       '@areal/workbench':
         specifier: workspace:*
         version: link:../packages/workbench
-      '@base-ui/react':
-        specifier: 1.8.0
-        version: 1.8.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@capacitor/app':
         specifier: 8.1.2
         version: 8.1.2(@capacitor/core@8.5.3)

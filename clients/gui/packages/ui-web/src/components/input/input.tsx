@@ -28,7 +28,7 @@ const inputVariants = cva("aui-input ui-control", {
     },
     endAction: {
       false: "",
-      true: "pr-10",
+      true: "aui-input-end-action",
     },
   },
   defaultVariants: {

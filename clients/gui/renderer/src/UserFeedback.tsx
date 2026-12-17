@@ -1,11 +1,10 @@
-import { observeResize } from "@areal/ui/observe-resize";
+import { observeResize } from "@areal/ui-web/observe-resize";
+import { Textarea, Button } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Textarea } from "@areal/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ThumbsDown, ThumbsUp, Sparkles, X, Send, Square } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { MessageResponse } from "./components/ai-elements/message.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { useFeedbackAvailability } from "./user-feedback-status.js";

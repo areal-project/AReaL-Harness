@@ -1,5 +1,3 @@
-import { useState } from "react";
-import { Monitor, MoreHorizontal, Smartphone } from "lucide-react";
 import {
   Button,
   DialogFooter,
@@ -9,8 +7,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
-} from "@areal/ui";
-import { SettingsGroupCard } from "@areal/ui/compositions";
+} from "@areal/ui-web";
+import { SettingsGroupCard } from "@areal/harness-ui/compositions";
+import { useState } from "react";
+import { Monitor, MoreHorizontal, Smartphone } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDialog } from "./common.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";

@@ -1,7 +1,7 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { CollapsibleText } from "./CollapsibleText.js";
 import type { Action, Data } from "./services.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

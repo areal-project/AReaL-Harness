@@ -1,1 +1,1 @@
-export { ControlHintTooltip } from "@areal/ui";
+export { ControlHintTooltip } from "@areal/ui-web";

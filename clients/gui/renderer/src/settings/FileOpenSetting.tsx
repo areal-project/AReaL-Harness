@@ -1,4 +1,4 @@
-import { SettingsRow } from "@areal/ui/compositions";
+import { SettingsRow } from "@areal/harness-ui/compositions";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useEffect, useRef, useState } from "react";

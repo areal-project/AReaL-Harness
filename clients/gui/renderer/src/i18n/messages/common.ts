@@ -1,4 +1,11 @@
 export const commonMessages = {
+  "ui.commands": { "zh-CN": "命令面板", en: "Command palette" },
+  "ui.findCommand": { "zh-CN": "搜索要运行的命令", en: "Search for a command to run" },
+  "ui.copy": { "zh-CN": "复制", en: "Copy" },
+  "diff.expandAll": { "zh-CN": "展开全部未改动行", en: "Expand all unchanged lines" },
+  "diff.expandUp": { "zh-CN": "展开上方未改动行", en: "Expand unchanged lines above" },
+  "diff.expandDown": { "zh-CN": "展开下方未改动行", en: "Expand unchanged lines below" },
+  "diff.expandBoth": { "zh-CN": "展开两侧未改动行", en: "Expand unchanged lines on both sides" },
   "settings.diagnostics.technical": { "zh-CN": "技术详情", en: "Technical details" },
   "settings.diagnostics.copyId": { "zh-CN": "复制运行标识", en: "Copy run ID" },
   "settings.diagnostics.generation": {

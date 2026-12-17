@@ -1,3 +1,4 @@
+import { Button, TitleTooltip } from "@areal/ui-web";
 import { desktopInput } from "./host-browser/desktopInput.js";
 import { HostSelection, type Selection } from "./host-browser/HostSelection.js";
 import { HumanResources } from "./host-browser/HumanResources.js";
@@ -16,7 +17,6 @@ import { useTransientValue } from "./lib/useTransientFlag.js";
 import { Globe, X } from "lucide-react";
 
 import type { Action, Data } from "./services.js";
-import { Button, TitleTooltip } from "@areal/ui";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { presentBrowserError } from "./errors/errorCopy.js";
 import { viewportPoint } from "@areal/client";

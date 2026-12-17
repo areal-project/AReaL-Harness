@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
-import { Button } from "../components/ui/button.js";
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { call, type CommandResponse, type PlatformServices } from "../services.js";
 import { describeSchedule } from "../scheduleText.js";

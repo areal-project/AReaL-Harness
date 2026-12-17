@@ -1,3 +1,4 @@
+import { Button, Input, Dialog, DialogContent, DialogFooter, DialogTitle } from "@areal/ui-web";
 import {
   createContext,
   useContext,
@@ -7,8 +8,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button, Input } from "@areal/ui";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "./components/ui/dialog.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { PickBrowserProject, PlatformServices } from "./services.js";
 

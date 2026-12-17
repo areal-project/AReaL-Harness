@@ -1,6 +1,8 @@
+import { FeedbackNotice, ActionButton, Input } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { readLibraryRequest } from "../services.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { useEffect, useRef, useState } from "react";
 import {
   useI18n,
@@ -9,9 +11,7 @@ import {
   type MessageId,
   type UiMessage,
 } from "../i18n/IntlProvider.js";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Feedback } from "../components/ui/feedback.js";
-import { Input } from "../components/ui/input.js";
+
 import type { Action, Data, PlatformServices, Snapshot } from "../services.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 
@@ -159,7 +159,10 @@ function SavedSetting({
               {formatUiMessage(t, error)}
             </p>
           )}
-          <Feedback message={saved ? t("settings.desktop.saved") : undefined} />
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps(t, undefined, saved ? t("settings.desktop.saved") : undefined)}
+          />
         </>
       }
     />

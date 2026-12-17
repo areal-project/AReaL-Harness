@@ -1,8 +1,9 @@
+import { FeedbackNotice } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useEffect, useRef, useState } from "react";
 import {
   ActionButton,
   Button,
-  Feedback,
   SettingsGroupCard,
   SettingsPage,
   SettingsRow,
@@ -197,10 +198,19 @@ export function ArtifactReviewExercise({ baseVersion }: { baseVersion: string })
                   }
                   detail={
                     itemResult.status === "明确失败" ? (
-                      <Feedback error="明确失败，文件已移走。" />
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="error"
+                        message="明确失败，文件已移走。"
+                      />
                     ) : itemResult.status === "结果未知" ? (
-                      <Feedback
-                        message={`结果未知。操作标识：${itemResult.operationId}。请显式核对结果。`}
+                      <FeedbackNotice
+                        layout="stacked"
+                        {...feedbackProps(
+                          (id) => id,
+                          undefined,
+                          `结果未知。操作标识：${itemResult.operationId}。请显式核对结果。`,
+                        )}
                       />
                     ) : undefined
                   }
@@ -209,7 +219,11 @@ export function ArtifactReviewExercise({ baseVersion }: { baseVersion: string })
             })}
           </SettingsGroupCard>
         ) : (
-          <Feedback message="此类型下没有交付物。请选择其他类型。" />
+          <FeedbackNotice
+            layout="stacked"
+            tone="info"
+            message="此类型下没有交付物。请选择其他类型。"
+          />
         )}
       </SettingsSection>
 
@@ -253,15 +267,39 @@ export function ArtifactReviewExercise({ baseVersion }: { baseVersion: string })
                 detail={
                   <>
                     {selected.outcome === "unavailable" && (
-                      <Feedback message="本地核对不可用，此交付物仅远端可用，本地没有可核对的文件。" />
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="info"
+                        message="本地核对不可用，此交付物仅远端可用，本地没有可核对的文件。"
+                      />
                     )}
                     {result.status === "处理中" && (
-                      <Feedback message="处理中，正在等待此交付物的本地模拟结果。" />
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="info"
+                        message="处理中，正在等待此交付物的本地模拟结果。"
+                      />
                     )}
-                    {result.status === "已核对" && <Feedback message="已核对，内容与记录一致。" />}
-                    {result.status === "明确失败" && <Feedback error="明确失败，文件已移走。" />}
+                    {result.status === "已核对" && (
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="info"
+                        message="已核对，内容与记录一致。"
+                      />
+                    )}
+                    {result.status === "明确失败" && (
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="error"
+                        message="明确失败，文件已移走。"
+                      />
+                    )}
                     {result.status === "结果未知" && (
-                      <Feedback message="结果未知，不会自动重复核对。请点击核对结果确认本次操作。" />
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="info"
+                        message="结果未知，不会自动重复核对。请点击核对结果确认本次操作。"
+                      />
                     )}
                     {result.status !== "未核对" && (
                       <p className="text-ui-sm text-foreground-subtle">

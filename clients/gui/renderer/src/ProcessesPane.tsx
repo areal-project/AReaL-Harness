@@ -7,7 +7,15 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@areal/ui";
+  Textarea,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@areal/ui-web";
 import { Terminal } from "lucide-react";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
@@ -15,16 +23,6 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useOperation } from "./useOperation.js";
-import { Textarea } from "./components/ui/textarea.js";
-import { Button } from "./components/ui/button.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./components/ui/dialog.js";
 import type { Action, Data } from "./services.js";
 import { observedServiceUrls } from "./developmentService.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

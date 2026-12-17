@@ -1,9 +1,9 @@
+import { Popover, PopoverContent } from "@areal/ui-web";
 import { Children, createElement, isValidElement, type ReactNode } from "react";
-import { Popover, PopoverContent } from "@areal/ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { FeedbackNotice } from "./FeedbackNotice.js";
-import type { ToastMessage } from "./components/ui/toast.js";
+import type { ToastMessage } from "./state/toastBus.js";
 
 const observed = vi.hoisted(() => {
   vi.stubGlobal("document", new EventTarget());

@@ -1,6 +1,5 @@
-import { DelayedVisible } from "@areal/ui";
-import { Button, Input } from "@areal/ui";
-import { observeResize } from "@areal/ui/observe-resize";
+import { DelayedVisible, Button, Input } from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ComposerMentionPrefill } from "../mentions/composerTypes.js";
 import type { AppSlashCommand } from "../slashCommandHelpers.js";

@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import React from "react";
-import { Button } from "../components/ui/button.js";
 import { navigateToSafeMode, recordRootRenderCrash } from "./crashBreaker.js";
 import { buildPrefilledGithubIssueUrl, openFeedbackUrl } from "./feedbackLinks.js";
 import {

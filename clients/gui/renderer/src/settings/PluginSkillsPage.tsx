@@ -1,22 +1,24 @@
-import { DelayedVisible } from "@areal/ui";
-import { projectUserState } from "../state/userStates.js";
-import { errorText } from "../errors/errorCopy.js";
-import { TitleTooltip } from "@areal/ui";
-import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { BookOpen, Check, MoreHorizontal } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Switch } from "../components/ui/switch.js";
 import {
+  FeedbackNotice,
+  DelayedVisible,
+  TitleTooltip,
+  Button,
+  Switch,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
+  SegmentedControl,
+} from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
+import { projectUserState } from "../state/userStates.js";
+import { errorText } from "../errors/errorCopy.js";
+import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { BookOpen, Check, MoreHorizontal } from "lucide-react";
 import { MessageResponse } from "../components/ai-elements/message.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
-import { Feedback } from "./common.js";
+
 import { skillErrorText } from "./pluginResources.js";
 import type { ComposerSkill } from "../ComposerSkills.js";
 import type { Action, Data } from "../services.js";
@@ -377,7 +379,7 @@ export function PluginSkillsPage({
             </DropdownMenu>
           </div>
         </header>
-        <Feedback error={displayedError} message={message} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
         <dl className="plugin-metadata">
           <dt>{t("settings.pluginSkillsPage.source")}</dt>
           <dd>{sourceLabel(selected)}</dd>
@@ -541,7 +543,7 @@ export function PluginSkillsPage({
             {t("settings.pluginSkillsPage.createSkill")}
           </Button>
         </div>
-        <Feedback error={displayedError} message={message} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
         <div className="plugin-row-list">{visible.map(row)}</div>
         {!visible.length && (
           <div className="resource-empty">
@@ -580,7 +582,7 @@ export function PluginSkillsPage({
         </div>
       </header>
       {workspaceNav}
-      <Feedback error={displayedError} message={message} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
       {!all.length ? (
         !displayedError && (
           <div className="resource-empty">
@@ -602,7 +604,7 @@ export function PluginSkillsPage({
           </div>
           {preview(visible, "installed", t("settings.pluginSkillsPage.installedSkills"))}
           <div className="plugin-skill-source-tabs">
-            <SettingsSegmentedTabs
+            <SegmentedControl
               ariaLabel={t("settings.pluginSkillsPage.skillSource")}
               items={owners}
               value={activeScope}

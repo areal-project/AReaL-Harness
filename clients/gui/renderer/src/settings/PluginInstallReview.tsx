@@ -1,9 +1,10 @@
+import { FeedbackNotice, Button } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { RefObject } from "react";
 import type { Data } from "../services.js";
 import type { PluginDetail, PluginPreview } from "./pluginTypes.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Feedback } from "./common.js";
+
 import { ResourceScope } from "./ScopedSkillsSettings.js";
 
 export function PluginInstallReview({
@@ -56,7 +57,7 @@ export function PluginInstallReview({
         {t("settings.pluginCenter.reviewTheSourceThenChooseAnInstallation")}
       </p>
       <div className="plugin-install-review">
-        <Feedback error={sourceError} message={sourceMessage} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, sourceError, sourceMessage)} />
         {preview?.id === detail.id && (
           <dl className="plugin-metadata">
             <dt>{t("settings.pluginCenter.source2")}</dt>

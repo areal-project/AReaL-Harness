@@ -1,15 +1,15 @@
+import { FeedbackNotice, Button, Textarea } from "@areal/ui-web";
+import { QuestionCard, QuestionSummary } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "./i18n/IntlProvider.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, MessageCircleQuestion, Pencil, X } from "lucide-react";
-import { QuestionCard, QuestionSummary } from "@areal/ui/compositions";
-import { Feedback } from "./components/ui/feedback.js";
+
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import type { Action, Data } from "./services.js";
 import { usePlatformReads } from "./PlatformReadContext.js";
 import { errorText } from "./errors/errorCopy.js";
-import "@areal/ui/conversation.css";
+import "@areal/harness-ui/conversation.css";
 
 type Draft = { mode: "option" | "custom"; option: string; text: string };
 const empty: Draft = { mode: "option", option: "", text: "" };
@@ -130,9 +130,13 @@ export function AskUserQuestion({
         onSelect={() => {}}
         busy={!detailFailed}
         feedback={
-          <Feedback
-            error={detailFailed ? currentDetail?.error || t("decision.loadQuestionsFailed") : ""}
-            message={detailFailed ? undefined : t("decision.loadingQuestions")}
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps(
+              t,
+              detailFailed ? currentDetail?.error || t("decision.loadQuestionsFailed") : "",
+              detailFailed ? undefined : t("decision.loadingQuestions"),
+            )}
           />
         }
         footer={
@@ -298,9 +302,9 @@ export function AskUserQuestion({
           onSelect={(option) => update({ mode: "option", option })}
           busy={busy}
           feedback={
-            <Feedback
-              error={error}
-              message={submitted ? "回答已提交，等待执行状态更新。" : undefined}
+            <FeedbackNotice
+              layout="stacked"
+              {...feedbackProps(t, error, submitted ? "回答已提交，等待执行状态更新。" : undefined)}
             />
           }
           onKeyDown={(event) => {

@@ -1,5 +1,5 @@
-@import "@areal/ui/settings.css";
-@import "@areal/ui/workbench.css";
+@import "@areal/harness-ui/settings.css";
+@import "@areal/harness-ui/workbench.css";
 .settings-sections section:not(.settings-section) {
   display: flex;
   flex-direction: column;

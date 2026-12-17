@@ -1,4 +1,18 @@
-import { DelayedVisible, EmptyState, Checkbox } from "@areal/ui";
+import {
+  FeedbackNotice as InlineFeedback,
+  DelayedVisible,
+  EmptyState,
+  Checkbox,
+  Button,
+  Input,
+  Switch,
+  DialogFooter,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
 import { formatUiMessage, useI18n, UiMessageError } from "../i18n/IntlProvider.js";
 import { outcomeUnknown } from "../host-workbench.js";
@@ -28,12 +42,8 @@ import {
   RefreshCw,
   MoreHorizontal,
 } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
-import { DialogFooter } from "../components/ui/dialog.js";
-import { EmptySettings, Feedback, SettingsDialog, useResource } from "./common.js";
+import { EmptySettings, SettingsDialog, useResource } from "./common.js";
 import {
   discoveredModels,
   newConnectionDraft,
@@ -47,12 +57,6 @@ import {
 import { ProviderApiFormatSelect } from "./model-provider-section/ProviderApiFormatSelect.js";
 import { useApiKeyReveal } from "./useApiKeyReveal.js";
 import { useProviderDiscovery, type DiscoveryConnection } from "./useProviderDiscovery.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "../components/ui/dropdown-menu.js";
 import "./ModelSettings.css";
 import type { Action, CommandParams, Data } from "../services.js";
 
@@ -549,7 +553,7 @@ export function ModelSettings({
           detail={feedbackDetail}
         />
       ) : (
-        <Feedback error={feedbackError} message={message} />
+        <InlineFeedback layout="stacked" {...feedbackProps(t, feedbackError, message)} />
       )}
       <div
         className="provider-settings"
@@ -1348,7 +1352,7 @@ export function ModelSettings({
           onClose={() => setResetStorageOpen(false)}
           busy={busy}
         >
-          <Feedback error={error} />
+          <InlineFeedback layout="stacked" {...feedbackProps(t, error, undefined)} />
           <DialogFooter className="mt-1">
             <Button
               variant="outline"
@@ -1382,7 +1386,7 @@ export function ModelSettings({
           onClose={() => setRemove(null)}
           busy={busy}
         >
-          <Feedback error={error} />
+          <InlineFeedback layout="stacked" {...feedbackProps(t, error, undefined)} />
           <DialogFooter className="mt-1">
             <Button
               variant="outline"

@@ -1,1 +1,1 @@
-export * from "@areal/ui/code-preview-settings";
+export * from "@areal/harness-ui/code-preview-settings";

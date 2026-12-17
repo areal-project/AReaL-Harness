@@ -1,16 +1,16 @@
-import { TitleTooltip } from "@areal/ui";
+import { FeedbackNotice, TitleTooltip, Textarea, Button, Input, Switch } from "@areal/ui-web";
+import {
+  ResourceScope as ScopeView,
+  CatalogEmpty as EmptyView,
+} from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { ResourceRequest, Scope } from "../services.js";
-import { Textarea } from "@areal/ui";
-import { ResourceScope as ScopeView, CatalogEmpty as EmptyView } from "@areal/ui/compositions";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import { BookOpen } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
 import { SettingsBadge } from "./SettingsPageParts.js";
-import { Feedback, SettingsDialog, SettingsToolbar, useResource } from "./common.js";
+import { SettingsDialog, SettingsToolbar, useResource } from "./common.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import type { Action, Data } from "../services.js";
 import { pluginSourceLabel, skillErrorText, type PluginSkillResource } from "./pluginResources.js";
@@ -198,9 +198,16 @@ export function ScopedSkillsSettings({
         onAdd={add}
         addLabel={t("settings.scopedSkillsSettings.createSkill")}
       />
-      <Feedback error={state.error || error} message={message} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, state.error || error, message)} />
       {state.value?.customDeployment && (
-        <Feedback message={t("settings.scopedSkillsSettings.aCustomDeploymentIsInUseTask")} />
+        <FeedbackNotice
+          layout="stacked"
+          {...feedbackProps(
+            t,
+            undefined,
+            t("settings.scopedSkillsSettings.aCustomDeploymentIsInUseTask"),
+          )}
+        />
       )}
       <div className="settings-resource-list">
         {!state.loading &&
@@ -391,7 +398,7 @@ export function ScopedSkillsSettings({
                 />
               </label>
             </fieldset>
-            <Feedback error={error} />
+            <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
             <div className="settings-form-actions">
               <Button
                 type="button"

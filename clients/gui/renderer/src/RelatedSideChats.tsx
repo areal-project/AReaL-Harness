@@ -1,4 +1,4 @@
-import { Button, Checkbox } from "@areal/ui";
+import { Button, Checkbox } from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, useRef, useId, useState } from "react";
 import type { Action, Data } from "./services.js";

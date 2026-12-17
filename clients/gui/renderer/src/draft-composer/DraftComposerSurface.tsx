@@ -1,4 +1,11 @@
-import { FileTrigger } from "@areal/ui";
+import {
+  FileTrigger,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  Button,
+} from "@areal/ui-web";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { snapShotCommandEntries } from "../snapshots/shortcut.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
@@ -12,14 +19,7 @@ import { ChatPromptEditor } from "../prompt-editor/ChatPromptEditor.js";
 import { ComposerFileList, composerPaste } from "../ComposerAttachments.js";
 import { composerFeatureEntries } from "../composerFeatures.js";
 import { CircleAlert } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "../components/ui/dropdown-menu.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { Button } from "../components/ui/button.js";
 import type { Data } from "../services.js";
 import { isTechnicalErrorMessage } from "../recoveryPresentation.js";
 import { detachReviewComments } from "../reviewComments.js";

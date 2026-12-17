@@ -1,4 +1,4 @@
-import { Button } from "@areal/ui";
+import { Button } from "@areal/ui-web";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CopiedIcon, MessageCopy } from "./interfaceIcons.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";

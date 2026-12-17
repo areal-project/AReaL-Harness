@@ -1,11 +1,13 @@
+import { FeedbackNotice } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { readLibraryRequest } from "../services.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { useRef, useState } from "react";
 import type { Action, Data } from "../services.js";
-import { Feedback } from "../components/ui/feedback.js";
+
 import { SettingsSwitch } from "./SettingsPageParts.js";
 
 export function NotificationSettings({
@@ -44,7 +46,7 @@ export function NotificationSettings({
   };
   return (
     <SettingsSection title={t("settings.notificationSettings.notifications")}>
-      <Feedback error={error} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
       <SettingsGroupCard>
         <SettingsRow
           label={t("settings.desktop.taskNotifications")}

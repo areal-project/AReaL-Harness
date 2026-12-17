@@ -119,7 +119,7 @@ export function renderFoundations(tokens) {
       banner +
       `:root, :root.light, .aui-root, .aui-root.light {\n${definitions.join("\n")}\n}\n:root.dark, .aui-root.dark {\n${dark.join("\n")}\n}\n` +
       `:root[data-reduced-motion="true"] { ${reducedMotion} }\n@media (prefers-reduced-motion: reduce) { :root:not([data-reduced-motion="false"]) { ${reducedMotion} } }\n`,
-    tailwind: banner + `@theme inline {\n${mappings.join("\n")}\n}\n`,
+    tailwind: banner + `@theme inline reference {\n${mappings.join("\n")}\n}\n`,
   };
 }
 // 给使用者和 Agent 的速查表：从 tokens.json 与 theme.ts 生成，不手工维护数值。
@@ -289,7 +289,7 @@ export async function generateFoundations(check = false) {
   const names = Object.keys({ ...defaultVariables, ...aliases }).filter((name) =>
     /^--(?:color|shadow|text)-/.test(name),
   );
-  result.tailwind += `@theme inline {\n${names.map((name) => `  ${name}: var(--aui-${name.slice(2)});`).join("\n")}\n}\n`;
+  result.tailwind += `@theme inline reference {\n${names.map((name) => `  ${name}: var(--aui-${name.slice(2)});`).join("\n")}\n}\n`;
   const runtime = [
     ...new Set([...result.tailwind.matchAll(/^  (--[\w-]+):/gm)].map((match) => match[1])),
   ];

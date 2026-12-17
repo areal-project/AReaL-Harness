@@ -1,9 +1,8 @@
+import { Button, Spinner } from "@areal/ui-web";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
 import startupIcon from "../../../app/assets/icon-1024.png";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Spinner } from "../components/ui/spinner.js";
 import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
 import { useIsQuitting } from "../QuitProgressDialog.js";
 import {

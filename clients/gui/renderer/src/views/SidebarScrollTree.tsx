@@ -1,9 +1,8 @@
+import { EmptyState, Button } from "@areal/ui-web";
 import { useReadOnly, useLibraryReadOnly } from "../PlatformReadContext.js";
-import { EmptyState } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { memo, useMemo } from "react";
 import { SidebarSectionToggle } from "../app-shell/ApplicationNavigation.js";
-import { Button } from "../components/ui/button.js";
 import { NavAddProjectIcon } from "../navigationIcons.js";
 import type { Data, Snapshot } from "../services.js";
 import { SidebarDragSurface, type SidebarDropResolver } from "../sidebarDrag.js";

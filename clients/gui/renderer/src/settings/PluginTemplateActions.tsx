@@ -1,3 +1,5 @@
+import { FeedbackNotice, Button, Input } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import type { ManagementResponseMap } from "../services.js";
@@ -5,10 +7,7 @@ import type { PluginCommandRef } from "../services.js";
 import type { PluginDetail } from "./pluginTypes.js";
 import type { ResourceDraftSeed } from "./PluginSkillsPage.js";
 import { UiMessageError, formatUiMessage, useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
-import { Feedback } from "./common.js";
 
 export function PluginTemplateActions({
   detail,
@@ -51,7 +50,7 @@ export function PluginTemplateActions({
     return null;
   return (
     <>
-      <Feedback error={error} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
       {components.commands.length > 0 && (
         <SettingsDisclosure
           className="plugin-detail-fold"
@@ -140,7 +139,10 @@ export function PluginTemplateActions({
         </SettingsDisclosure>
       )}
       {!!components.agentDiagnostics.length && (
-        <Feedback error={components.agentDiagnostics.join("\n")} />
+        <FeedbackNotice
+          layout="stacked"
+          {...feedbackProps(t, components.agentDiagnostics.join("\n"), undefined)}
+        />
       )}
     </>
   );

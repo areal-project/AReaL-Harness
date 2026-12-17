@@ -1,6 +1,6 @@
+import { ScheduledWorkspace } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
-import { ScheduledWorkspace } from "@areal/ui/compositions";
-import { Button } from "@areal/ui";
 import { CalendarClock, BookOpen, Clock, MoreHorizontal } from "lucide-react";
 export function ScheduledWorkspaceExample() {
   const [empty, setEmpty] = useState(false),

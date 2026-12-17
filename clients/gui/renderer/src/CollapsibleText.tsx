@@ -1,5 +1,5 @@
-import "@areal/ui/conversation.css";
-export { CollapsibleText } from "@areal/ui/compositions";
+import "@areal/harness-ui/conversation.css";
+export { CollapsibleText } from "@areal/harness-ui/compositions";
 
 /**
  * 聊天时间线内手动收起长正文时，在绘制前同步通过当前滚动容器保持预览区可达；

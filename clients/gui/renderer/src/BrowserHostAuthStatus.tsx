@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
-import { Button } from "@areal/ui";
 import { BrowserApprovalPending } from "./state/useStartupPresentation.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useI18n } from "./i18n/IntlProvider.js";

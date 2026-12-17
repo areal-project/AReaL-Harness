@@ -1,8 +1,8 @@
+import { Button } from "@areal/ui-web";
 import type { ReactNode } from "react";
 import { FileMenuChevronIcon } from "../interfaceIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { NavSearchIcon } from "../navigationIcons.js";
-import { Button } from "../components/ui/button.js";
 
 export type ApplicationEntryStatus = "none" | "working" | "attention" | "failed" | "unread";
 

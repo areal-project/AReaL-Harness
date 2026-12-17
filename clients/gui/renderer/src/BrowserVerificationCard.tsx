@@ -1,8 +1,8 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { commandResult } from "./conversationPresentation.js";
 import { verifiedWrittenFiles } from "./TurnFileSummary.js";
 import { SentAttachment } from "./MessageAttachment.js";
-import { Button } from "./components/ui/button.js";
 import type { Action, Data } from "./services.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 

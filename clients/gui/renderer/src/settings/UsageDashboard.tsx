@@ -1,8 +1,6 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip, Button, Input, ActionButton } from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { Button, Input } from "@areal/ui";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { ActionButton } from "../components/ui/action-button.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useCallback, useEffect, useRef, useState } from "react";

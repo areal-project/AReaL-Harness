@@ -1,10 +1,8 @@
-import { Checkbox } from "@areal/ui";
+import { FeedbackNotice, Checkbox, Button, Input, Switch } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { useId, useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
-import { Feedback } from "../components/ui/feedback.js";
+
 import { SettingsDialog } from "./common.js";
 import type { Data } from "../services.js";
 import { defaultReasoningEfforts, sortReasoningEfforts } from "../lib/draftModelSelection.js";
@@ -274,7 +272,7 @@ export function ModelEditor({
             </div>
           )}
         </section>
-        <Feedback id={errorId} error={error} />
+        <FeedbackNotice layout="stacked" id={errorId} {...feedbackProps(t, error, undefined)} />
         <p className="settings-muted model-editor-save-note">
           {t("settings.modelEditor.savedToTheProviderDraftTakesEffect")}
         </p>

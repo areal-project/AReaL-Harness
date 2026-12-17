@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { call, type CommandResponse, type PlatformServices } from "../services.js";
 

@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { AgentsPane } from "./AgentsPane.js";
 import { WorkgroupsPane } from "./WorkgroupsPane.js";
 import type { Action, Data } from "./services.js";

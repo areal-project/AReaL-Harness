@@ -1,7 +1,6 @@
-import { Textarea } from "@areal/ui";
+import { Textarea, Button } from "@areal/ui-web";
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Check, SlidersHorizontal } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import "./AnnotationNoteEditor.css";
 
 export function AnnotationNoteEditor({

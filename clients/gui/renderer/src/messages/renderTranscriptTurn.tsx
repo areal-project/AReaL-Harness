@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   MessageTime,
@@ -36,7 +37,6 @@ import { UserFeedback } from "../UserFeedback.js";
 import { TurnHookStats } from "../TurnHookStats.js";
 import { TurnActivity } from "../TurnExecution.js";
 import { Fragment, memo, type CSSProperties, type ReactNode } from "react";
-import { Button } from "../components/ui/button.js";
 import { navigateToReadingTarget } from "../conversationReadingDom.js";
 import { settledTurnClassName, settledTurnStyle } from "../turnVisibility.js";
 import { ScheduledTaskCards } from "../ScheduledTasks.js";

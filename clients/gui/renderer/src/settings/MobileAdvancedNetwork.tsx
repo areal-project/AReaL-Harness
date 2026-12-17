@@ -1,11 +1,9 @@
-import { Checkbox } from "@areal/ui";
+import { Checkbox, Button, Input } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { useEffect, useState } from "react";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { useI18n, type MessageId, type Translate } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import type { CommandParams, Data } from "../services.js";
 
 type Run = (request: CommandParams<"remoteControl">) => Promise<Data | undefined>;

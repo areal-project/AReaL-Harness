@@ -1,8 +1,8 @@
+import { DelayedVisible, ActionButton, Button } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useTransientValue } from "../lib/useTransientFlag.js";
-import { DelayedVisible } from "@areal/ui";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import {
   BackendServiceStatus,
   blockerReason,
@@ -10,8 +10,6 @@ import {
 } from "../BackendStatusNotice.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Button } from "../components/ui/button.js";
 import { SpaceReclamation } from "./SpaceReclamation.js";
 import { CreationRecoverySettings } from "./CreationRecoverySettings.js";
 import type { Action, CommandResponse, Snapshot } from "../services.js";

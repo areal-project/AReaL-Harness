@@ -6,7 +6,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@areal/ui";
+} from "@areal/ui-web";
 import { useEffect, useRef, useState } from "react";
 import type { PlatformServices, Data, Action } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";

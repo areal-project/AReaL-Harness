@@ -1,11 +1,11 @@
-import { recordItems } from "./data-shapes.js";
-import { DelayedVisible, Skeleton, TitleTooltip } from "@areal/ui";
-import { errorText } from "./errors/errorCopy.js";
-import { useI18n } from "./i18n/IntlProvider.js";
-// Adapted from ZCode ToolSummaryRow / ToolLayout; Codex reference guides presentation.
-// Core owns all outcomes.
-import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  DelayedVisible,
+  Skeleton,
+  TitleTooltip,
+  DisclosureRoot,
+  DisclosurePanel,
+  Button,
+} from "@areal/ui-web";
 import {
   ActivityRow,
   ActivityRowButton,
@@ -14,9 +14,15 @@ import {
   ActivityRowStatus,
   ActivityRowText,
   ImageDisclosure,
-} from "@areal/ui/compositions";
-import "@areal/ui/conversation.css";
-import { Collapsible } from "@base-ui/react/collapsible";
+} from "@areal/harness-ui/compositions";
+import { recordItems } from "./data-shapes.js";
+import { errorText } from "./errors/errorCopy.js";
+import { useI18n } from "./i18n/IntlProvider.js";
+// Adapted from ZCode ToolSummaryRow / ToolLayout; Codex reference guides presentation.
+// Core owns all outcomes.
+import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import "@areal/harness-ui/conversation.css";
 import {
   agentName,
   agentTask,
@@ -34,9 +40,8 @@ import {
 import { PlanUpdateCard } from "./PlanUpdateCard.js";
 import { CommandDetails } from "./CommandDetails.js";
 import { ToolCallDuration } from "./ToolCallDuration.js";
-import { Button } from "./components/ui/button.js";
 import { verifiedFileReceipts } from "./TurnFileSummary.js";
-import { DiffViewer } from "./components/ui/diff-viewer.js";
+import { DiffViewer } from "./features/code/ConfiguredDiffViewer.js";
 import { MessageActions } from "./MessageActions.js";
 import { SentAttachment } from "./MessageAttachment.js";
 import type { Action, Data } from "./services.js";
@@ -553,9 +558,9 @@ export function ToolEvent({
       }
     : undefined;
   return (
-    <Collapsible.Root
+    <DisclosureRoot
       open={open}
-      className="tool-event"
+      render={<div className="tool-event" />}
       data-tool-id={item.id}
       data-tool-status={view.status}
     >
@@ -826,7 +831,10 @@ export function ToolEvent({
           )}
         </div>
       )}
-      <Collapsible.Panel keepMounted className="conversation-disclosure command-motion-panel">
+      <DisclosurePanel
+        keepMounted
+        render={<div className="conversation-disclosure command-motion-panel" />}
+      >
         {(open || hasOpened) &&
           (pending ? (
             <div className="tool-event-body min-h-12" aria-busy={fetching || !!detailsLoading}>
@@ -905,7 +913,7 @@ export function ToolEvent({
               );
             })()
           ))}
-      </Collapsible.Panel>
+      </DisclosurePanel>
       {open && action && projectId && threadId && item.execution?.resultSnapshot?.uri && (
         <SentAttachment
           mediaSource={mediaSource}
@@ -915,6 +923,6 @@ export function ToolEvent({
           action={action}
         />
       )}
-    </Collapsible.Root>
+    </DisclosureRoot>
   );
 }

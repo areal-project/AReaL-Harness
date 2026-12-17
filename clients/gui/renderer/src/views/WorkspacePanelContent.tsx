@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import React from "react";
 import { navigateToReadingTarget } from "../conversationReadingDom.js";
 import { getTranscriptHandle } from "../messages/threadFindHighlights.js";
@@ -15,7 +16,6 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import { PlanPane } from "../PlanPane.js";
 import { RuntimePanel } from "../host-browser/RuntimePanel.js";
 import { Preview } from "../Preview.js";
-import { Button } from "../components/ui/button.js";
 import { ProcessesPane } from "../ProcessesPane.js";
 import { Queue } from "../Queue.js";
 import { SavedPermissionsPane } from "../SavedPermissionsPane.js";

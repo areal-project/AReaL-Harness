@@ -9,12 +9,13 @@ const { default: tailwind } = await import(renderer.resolve("@tailwindcss/vite")
 export function uiBrowserConfig(launchOptions: LaunchOptions) {
   return defineConfig({
     plugins: [tailwind()],
-    optimizeDeps: { entries: ["packages/ui/src/**/*.browser.test.tsx"] },
+    resolve: { dedupe: ["react", "react-dom"] },
+    optimizeDeps: { entries: ["packages/ui-web/src/**/*.browser.test.tsx"] },
     define: { __LINUX__: process.platform === "linux" },
     test: {
       setupFiles: ["./renderer/src/design-system/library-example.css"],
       reporters: ["verbose"],
-      include: ["packages/ui/src/**/*.browser.test.tsx"],
+      include: ["packages/ui-web/src/**/*.browser.test.tsx"],
       browser: {
         enabled: true,
         headless: true,

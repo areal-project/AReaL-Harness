@@ -1,6 +1,6 @@
+import { Button, Input, Checkbox } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsSection } from "@areal/harness-ui/compositions";
 import { useEffect, useState } from "react";
-import { Button, Input, Checkbox } from "@areal/ui";
-import { SettingsGroupCard, SettingsSection } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { RelayEnrollForm } from "./MobileAdvancedNetwork.js";

@@ -1,5 +1,5 @@
+import { Badge, Button, Input, Tabs, TabsList, TabsTrigger, TitleTooltip } from "@areal/ui-web";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, Input, Tabs, TabsList, TabsTrigger, TitleTooltip } from "@areal/ui";
 import { ChevronDown, ChevronRight, Wrench, X } from "lucide-react";
 import type { Action } from "../services.js";
 import type { TraceNode } from "../trajectory-inspection.js";

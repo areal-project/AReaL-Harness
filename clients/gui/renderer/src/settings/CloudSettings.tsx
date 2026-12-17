@@ -1,10 +1,9 @@
+import { Button, Input } from "@areal/ui-web";
+import { SettingsSection, SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import type { Action } from "../services.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { SettingsSection, SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
 
 export function CloudSettings({ action }: { action: Action }) {
   const { t } = useI18n();

@@ -1,4 +1,4 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip } from "@areal/ui-web";
 import type { Data } from "./services.js";
 
 /** A durable Core call receipt, not a client timer or process/turn duration. */

@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import { useI18n, type MessageId } from "../i18n/IntlProvider.js";
 import { ArrowLeft } from "lucide-react";
-import { Button } from "../components/ui/button.js";
 import type { Data } from "../services.js";
 
 const methods: Record<string, { label: MessageId; description: MessageId }> = {

@@ -1,9 +1,10 @@
+import { FeedbackNotice, Button, Switch } from "@areal/ui-web";
+import { feedbackProps } from "../../i18n/IntlProvider.js";
 import { ArrowUpRight, Command } from "lucide-react";
-import { Button, Switch } from "@areal/ui";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { supportBlocked } from "../PluginComponentSupport.js";
-import { Feedback } from "../common.js";
+
 import type { CenterSkill } from "../PluginSkillsPage.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginDrafts } from "./usePluginDrafts.js";
@@ -252,21 +253,21 @@ export function PluginMetadata({
             )}
           </dl>
           {metadataCopy && (
-            <Feedback
-              error={
+            <FeedbackNotice
+              layout="stacked"
+              {...feedbackProps(
+                t,
                 metadataCopy.kind === "failed"
                   ? t("settings.pluginCenter.metadataLinkCopyFailed", {
                       name: metadataCopy.name,
                     })
-                  : ""
-              }
-              message={
+                  : "",
                 metadataCopy.kind === "copied"
                   ? t("settings.pluginCenter.metadataLinkCopied", {
                       name: metadataCopy.name,
                     })
-                  : ""
-              }
+                  : "",
+              )}
             />
           )}
         </>

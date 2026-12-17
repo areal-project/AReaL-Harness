@@ -1,12 +1,11 @@
-import { ComposerActionButton } from "@areal/ui/compositions";
+import { ComposerActionButton } from "@areal/harness-ui/compositions";
+import { Spinner, Button } from "@areal/ui-web";
 import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { permissionOptions, planModeOptions } from "../permissions.js";
 import { ComposerGoalMode, ComposerPlanMode } from "../ComposerPlanMode.js";
 import { ControlHintTooltip } from "../ControlHintTooltip.js";
-import { Spinner } from "../components/ui/spinner.js";
-import { Button } from "../components/ui/button.js";
 import { SendMessageIcon, StopIcon, ContinueExecutionIcon } from "../interfaceIcons.js";
 import type { Data } from "../services.js";
 import { sending } from "../composerDraftAttachments.js";

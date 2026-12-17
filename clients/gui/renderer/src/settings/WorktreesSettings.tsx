@@ -1,20 +1,33 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import {
+  SettingsGroupCard,
+  SettingsRow,
+  SettingsSection,
+  WorktreeDirectory,
+  WorktreeSettings,
+} from "@areal/harness-ui/compositions";
+import {
+  Button,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  SegmentedControl,
+  DelayedVisible,
+} from "@areal/ui-web";
 import { errorText } from "../errors/errorCopy.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.js";
-import { Textarea } from "../components/ui/textarea.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Action, Data } from "../services.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
-import { WorktreeDirectory, WorktreeSettings } from "@areal/ui/compositions";
-import { DelayedVisible } from "@areal/ui";
 import "./WorktreesSettings.css";
 
 type Platform = "default" | "macos" | "linux";
@@ -496,7 +509,7 @@ export function WorktreesSettings({
         </>
       ) : (
         <div className="worktrees-overview">
-          <SettingsSegmentedTabs
+          <SegmentedControl
             ariaLabel={t("settings.worktrees.title")}
             value={tab}
             disabled={busy}

@@ -1,3 +1,4 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { sessionLoadTiming } from "@areal/client";
 import * as readingDom from "../conversationReadingDom.js";
 import {
@@ -9,7 +10,6 @@ import {
   resetReadingGeneration,
   settleReadingRestore,
 } from "../conversationReading.js";
-import { observeResize } from "@areal/ui/observe-resize";
 import { readingViews, cancelTurnStart, saveReadingViews } from "../readingViews.js";
 import type { useConversationHistory } from "../ConversationHistory.js";
 import { goalContinuationLabel, isManualPause } from "../conversationPresentation.js";

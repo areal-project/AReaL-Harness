@@ -1,6 +1,8 @@
+import { FeedbackNotice } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageResponse } from "../components/ai-elements/message.js";
-import { Feedback } from "../components/ui/feedback.js";
+
 import { useAppearance } from "../settings/applicationPreferences.js";
 import manifestText from "@areal/ui/components.json?raw";
 
@@ -45,9 +47,10 @@ const contracts = import.meta.glob<string>("../**/*.md", {
 });
 const uiDocuments = import.meta.glob<string>(
   [
-    "../../../packages/ui/src/**/*.md",
-    "../../../packages/ui/agent-guide.md",
-    "../../../packages/ui/README*.md",
+    "../../../packages/ui-web/src/**/*.md",
+    "../../../packages/harness-ui/src/**/*.md",
+    "../../../packages/ui-web/agent-guide.md",
+    "../../../packages/ui-web/README*.md",
   ],
   { eager: true, query: "?raw", import: "default" },
 );
@@ -188,7 +191,7 @@ export function DesignDocument({ path }: { path: string }) {
         </label>
       </header>
       <p className="design-document-path">{path}</p>
-      <Feedback message={notice} />
+      <FeedbackNotice layout="stacked" {...feedbackProps((id) => id, undefined, notice)} />
       <article ref={article} aria-label="设计文档正文">
         {component && (
           <section className="design-component-meta" aria-label="组件元数据">
@@ -244,7 +247,10 @@ export function DesignDocument({ path }: { path: string }) {
             {markdown}
           </MessageResponse>
         ) : (
-          <Feedback error={`未收录此设计文档。原路径 ${path}`} />
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps((id) => id, `未收录此设计文档。原路径 ${path}`, undefined)}
+          />
         )}
         {component && (
           <section className="design-component-example" aria-label="组件可操作示例">

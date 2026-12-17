@@ -1,3 +1,4 @@
+import { Button, Spinner } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
 import "./UserPromptEdit.css";
@@ -5,8 +6,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import { EditMessageIcon } from "./interfaceIcons.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
-import { Button } from "./components/ui/button.js";
-import { Spinner } from "./components/ui/spinner.js";
 import { markSending, sending, subscribeSending } from "./Composer.js";
 import type { Data, Action } from "./services.js";
 

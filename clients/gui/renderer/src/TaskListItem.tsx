@@ -1,6 +1,6 @@
+import { MemoTaskItem as View } from "@areal/harness-ui/compositions";
 import { useReadOnly, useLibraryReadOnly } from "./PlatformReadContext.js";
 import { memo, useCallback, useMemo, type ComponentProps } from "react";
-import { MemoTaskItem as View } from "@areal/ui/compositions";
 import { presentError } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useReducedMotion } from "./settings/applicationPreferences.js";

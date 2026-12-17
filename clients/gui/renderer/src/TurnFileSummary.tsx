@@ -1,10 +1,9 @@
+import { TitleTooltip, Button } from "@areal/ui-web";
 import "./TurnFileSummary.layout.css";
 import { recordItems } from "./data-shapes.js";
-import { TitleTooltip } from "@areal/ui";
 import { errorText } from "./errors/errorCopy.js";
 import { FileChanges } from "./interfaceIcons.js";
 import { memo, useEffect, useId, useMemo, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import type { Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import {

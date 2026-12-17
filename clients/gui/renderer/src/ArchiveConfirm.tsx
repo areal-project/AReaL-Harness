@@ -1,6 +1,5 @@
-import { useCallback, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import {
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
@@ -8,7 +7,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "./components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useCallback, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 
 /** 归档后会话不能再发送消息，先确认；桌面与网页同一份对话框。 */

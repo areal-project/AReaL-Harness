@@ -1,10 +1,16 @@
+import {
+  Badge,
+  TitleTooltip,
+  Textarea,
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@areal/ui-web";
 import type { MediaOwner } from "./PlatformReadContext.js";
-import { Badge, TitleTooltip } from "@areal/ui";
-import { Textarea } from "@areal/ui";
 import { MessageSquare, Trash2 } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
 import { DraftAttachment } from "./MessageAttachment.js";
 import { SentAttachment } from "./MessageAttachment.js";
 import { isComposerFile, type ComposerDraftAttachment } from "./ComposerAttachments.js";

@@ -1,7 +1,7 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 export type ProfileAction = (operation: "clearCache" | "clearAll") => Promise<unknown>;
 
 export function BrowserDataSettings({

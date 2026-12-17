@@ -1,6 +1,6 @@
+import { applyThemeWithoutTransitions } from "@areal/ui-web/theme";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { applyThemeWithoutTransitions } from "@areal/ui/theme";
 import type { PlatformServices } from "../services.js";
 import { useAppearance } from "../settings/applicationPreferences.js";
 import { markRendererStartup } from "./startupTiming.js";

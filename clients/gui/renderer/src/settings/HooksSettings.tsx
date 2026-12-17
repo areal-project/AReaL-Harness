@@ -1,13 +1,12 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
-import { EmptyState, Textarea } from "@areal/ui";
+import { FeedbackNotice, EmptyState, Textarea, Button, Input } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { useRef, useState } from "react";
 import type { Action } from "../services.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Feedback, SettingsDialog, useResource } from "./common.js";
+import { SettingsDialog, useResource } from "./common.js";
 
 import type { Hook } from "../services.js";
 type Hooks = {
@@ -170,7 +169,10 @@ export function HooksSettings({
           : event;
   return (
     <div className="settings-sections" aria-label={t("settings.hooksSettings.hookManagement")}>
-      <Feedback error={draft ? undefined : error || state.error} message={notice} />
+      <FeedbackNotice
+        layout="stacked"
+        {...feedbackProps(t, draft ? undefined : error || state.error, notice)}
+      />
       <SettingsSection
         title={t("settings.hooksSettings.toolHooks")}
         action={
@@ -318,7 +320,10 @@ export function HooksSettings({
             }}
             className="grid gap-3"
           >
-            <Feedback error={error || state.error} />
+            <FeedbackNotice
+              layout="stacked"
+              {...feedbackProps(t, error || state.error, undefined)}
+            />
             {state.error && (
               <Button
                 type="button"

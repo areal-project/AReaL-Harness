@@ -1,6 +1,6 @@
+import { SettingsNavigation as UiSettingsNavigation } from "@areal/harness-ui/compositions";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IntlProvider } from "react-intl";
-import { SettingsNavigation as UiSettingsNavigation } from "@areal/ui/compositions";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ApplicationRail, SidebarWorkspaceHeader } from "./app-shell/ApplicationNavigation.js";
 import { catalogs } from "./i18n/messages.js";

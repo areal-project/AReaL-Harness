@@ -7,10 +7,10 @@ import {
   SheetTitle,
   SheetTrigger,
   TitleTooltip,
-} from "@areal/ui";
+  Button,
+} from "@areal/ui-web";
 import { recordItems } from "./data-shapes.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Button } from "./components/ui/button.js";
 import { HookStatsIcon } from "./interfaceIcons.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 import type { Data } from "./services.js";

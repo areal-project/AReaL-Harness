@@ -1,15 +1,13 @@
+import { FeedbackNotice, Textarea, Checkbox, Button, Input, Switch } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { recordItems } from "../data-shapes.js";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { errorText, rawText } from "../errors/errorCopy.js";
-import { Textarea, Checkbox } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
 import type { Action, Data } from "../services.js";
-import { EmptySettings, Feedback } from "./common.js";
+import { EmptySettings } from "./common.js";
 
 import { useDraftBlocker } from "./UnsavedChanges.js";
 
@@ -476,7 +474,7 @@ export function SessionSettings({
             {t("settings.sessionSettings.theConfigurationResultNeedsCheckingYourDraft")}
           </p>
         )}
-        <Feedback error={error} message={message} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, error, message)} />
         <div className="settings-form-actions">
           <Button type="submit" disabled={fieldsDisabled || conflict}>
             {t("settings.sessionSettings.saveSessionSettings")}

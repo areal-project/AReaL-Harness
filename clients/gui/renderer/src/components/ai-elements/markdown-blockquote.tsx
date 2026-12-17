@@ -1,1 +1,1 @@
-export { type MarkdownBlockquoteProps, MarkdownBlockquote } from "@areal/ui/compositions";
+export { type MarkdownBlockquoteProps, MarkdownBlockquote } from "@areal/harness-ui/compositions";

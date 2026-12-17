@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { ActivityIcon } from "./ActivityIcon.js";
-import { Button } from "./components/ui/button.js";
 
 /** Explicit local reading navigation, shared independently of Core execution. */
 export function TimelineBottomButton({ onClick }: { onClick: () => void }) {

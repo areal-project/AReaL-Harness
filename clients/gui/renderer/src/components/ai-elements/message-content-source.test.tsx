@@ -11,7 +11,7 @@ vi.mock("../../i18n/IntlProvider.js", () => ({
 vi.mock("../../settings/preferences.js", () => ({
   useCodePreferences: () => ({ fontSizePx: 13 }),
 }));
-vi.mock("../ui/code-viewer.js", () => ({
+vi.mock("../../features/code/ConfiguredCodeViewer.js", () => ({
   CodeViewer: ({ code }: { code: string }) => createElement("pre", null, code),
 }));
 // 只截获表格展示边界；Markdown 解析、流式分块和清理使用生产实现。

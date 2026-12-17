@@ -235,18 +235,38 @@ export default defineConfig({
     cache: { scripts: false, tasks: true },
     tasks: {
       "ui-build": {
-        command: "pnpm run build",
-        cwd: "packages/ui",
+        command:
+          "pnpm --filter @areal/ui-tokens build && pnpm --filter @areal/ui-contracts build && pnpm --filter @areal/ui-web build && pnpm --filter @areal/harness-ui build && pnpm --filter @areal/ui build",
         cache: {
           input: [
-            { pattern: "packages/ui/src/**", base: "workspace" },
-            { pattern: "packages/ui/scripts/**", base: "workspace" },
-            { pattern: "packages/ui/skills/**", base: "workspace" },
-            { pattern: "packages/ui/*.json", base: "workspace" },
-            { pattern: "packages/ui/*.md", base: "workspace" },
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/src/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/scripts/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/skills/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/*.json",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/*.md",
+              base: "workspace",
+            },
             { pattern: "pnpm-lock.yaml", base: "workspace" },
           ],
-          output: [{ pattern: "packages/ui/dist/**", base: "workspace" }],
+          output: [
+            {
+              pattern: "packages/{ui,ui-web,ui-tokens,ui-contracts,harness-ui}/dist/**",
+              base: "workspace",
+            },
+          ],
         },
       },
       "browser-automation-build": {

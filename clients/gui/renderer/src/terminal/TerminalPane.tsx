@@ -6,7 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
   TitleTooltip,
-} from "@areal/ui";
+} from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";

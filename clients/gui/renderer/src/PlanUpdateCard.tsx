@@ -1,7 +1,7 @@
+import { ActivityRowChevron } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
 import { CheckCircle2, Circle, CircleDot, ListChecks, XCircle } from "lucide-react";
-import { ActivityRowChevron } from "@areal/ui/compositions";
-import { Button } from "./components/ui/button.js";
 import type { PlanUpdateStep, PlanUpdateSummary } from "./conversationPresentation.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 

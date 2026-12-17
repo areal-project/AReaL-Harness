@@ -1,5 +1,4 @@
-import { TitleTooltip } from "@areal/ui";
-import { Button } from "@areal/ui";
+import { TitleTooltip, Button } from "@areal/ui-web";
 import { useCallback, useEffect, useState } from "react";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { Messages } from "./Messages.js";

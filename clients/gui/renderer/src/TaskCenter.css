@@ -1,4 +1,4 @@
-@import "@areal/ui/workbench.css";
+@import "@areal/harness-ui/workbench.css";
 .task-center,
 .task-chat-pane {
   display: flex;

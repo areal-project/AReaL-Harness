@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import { usePlatformReads } from "./PlatformReadContext.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import type { Action, Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ReadingAnchor } from "./readingViews.js";

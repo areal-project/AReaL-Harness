@@ -1,12 +1,12 @@
+import { FeedbackNotice, Button, Switch } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { PluginCommand, PluginMutate } from "./pluginTypes.js";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Feedback } from "./common.js";
+
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { PluginAuthConfiguration } from "./PluginAuthConfiguration.js";
 import { supportBlocked } from "./PluginComponentSupport.js";
-import { Switch } from "../components/ui/switch.js";
 import { pluginMcpStateLabel } from "./pluginResources.js";
 import type { PluginDetail } from "./pluginTypes.js";
 import type { PluginConnectionFacts } from "./pluginPresentation.js";
@@ -299,7 +299,7 @@ export function PluginConnectionPanel({
           {t("settings.pluginConnectionPanel.componentReconnectRequired")}
         </p>
       )}
-      <Feedback error={error || authError} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, error || authError, undefined)} />
       {!!error && (
         <Button variant="outline" onClick={onRefresh}>
           {t("settings.pluginConnectionPanel.reloadConnectionStatus")}
@@ -336,7 +336,12 @@ export function PluginConnectionPanel({
                   {server.projectEnabled !== false && server.config?.enabled === false && (
                     <p>{t("settings.pluginCenter.componentOnRestricted")}</p>
                   )}
-                  {server.message && <Feedback error={String(server.message)} />}
+                  {server.message && (
+                    <FeedbackNotice
+                      layout="stacked"
+                      {...feedbackProps(t, String(server.message), undefined)}
+                    />
+                  )}
                 </div>
                 <Switch
                   checked={server.projectEnabled !== false}

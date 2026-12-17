@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
-import { Button } from "@areal/ui";
 import { ChevronDown, ChevronRight, WrapText } from "lucide-react";
 import { CopyTextAction } from "../MessageActions.js";
 import { useI18n } from "../i18n/IntlProvider.js";

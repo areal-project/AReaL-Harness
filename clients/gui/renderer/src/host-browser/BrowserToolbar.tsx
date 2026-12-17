@@ -1,4 +1,13 @@
-import { SidePaneFrame } from "@areal/ui/compositions";
+import { SidePaneFrame } from "@areal/harness-ui/compositions";
+import {
+  ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+} from "@areal/ui-web";
 import type { AddressDraft } from "./useBrowserLaunch.js";
 import { useLayoutEffect, useState, type RefObject } from "react";
 import {
@@ -15,15 +24,6 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import {
-  ConfirmDialog,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Input,
-} from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Data } from "../services.js";
 import { displayHost } from "./address.js";

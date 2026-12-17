@@ -1,12 +1,11 @@
+import { FeedbackNotice, Textarea, Button, Input } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { PluginCommand } from "./pluginTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { Textarea } from "@areal/ui";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useEffect, useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Feedback } from "./common.js";
+
 import type { Data } from "../services.js";
 
 export function PluginAuthConfiguration({
@@ -206,7 +205,7 @@ export function PluginAuthConfiguration({
           </label>
         </>
       )}
-      <Feedback error={error} message={message} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, error, message)} />
       <Button
         variant="outline"
         disabled={

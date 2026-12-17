@@ -1,5 +1,6 @@
+import { FeedbackNotice, DelayedVisible, EmptyState, Spinner, Button } from "@areal/ui-web";
+import { feedbackProps } from "../../i18n/IntlProvider.js";
 import type { PluginSession } from "./usePluginSession.js";
-import { DelayedVisible, EmptyState, Spinner, FeedbackNotice } from "@areal/ui";
 import { useI18n, formatUiMessage } from "../../i18n/IntlProvider.js";
 import { PluginHookSettings } from "../PluginHookSettings.js";
 import { useState, useRef } from "react";
@@ -7,8 +8,7 @@ import { PluginOverview } from "../PluginOverview.js";
 import { PluginDetailHeader, detailAction } from "./PluginDetailHeader.js";
 import type { CenterSkill } from "../PluginSkillsPage.js";
 import { supportBlocked } from "../PluginComponentSupport.js";
-import { Button } from "../../components/ui/button.js";
-import { Feedback } from "../common.js";
+
 import { PluginConfiguration, PluginDevelopmentSource } from "../PluginConfiguration.js";
 import { PluginTemplateActions } from "../PluginTemplateActions.js";
 import type { PluginOperations } from "./usePluginOperations.js";
@@ -201,7 +201,7 @@ export function PluginDetailPage({
             onReviewChange={setConnectionReview}
           />
           {operationMessage && pendingKind !== "unknown" && !busy && (
-            <Feedback message={operationMessage} />
+            <FeedbackNotice layout="stacked" {...feedbackProps(t, undefined, operationMessage)} />
           )}
           {missing && configuration}
           {connected && detail.installed && detail.installedDigest && (
@@ -243,7 +243,7 @@ export function PluginDetailPage({
           {!missing && configuration}
           {detail.installed && (
             <>
-              <Feedback error={componentError} />
+              <FeedbackNotice layout="stacked" {...feedbackProps(t, componentError, undefined)} />
               <PluginTemplateActions
                 detail={detail}
                 components={components}
@@ -251,7 +251,12 @@ export function PluginDetailPage({
                 onRunCommand={onRunCommand}
                 onStartDraft={onStartDraft}
               />
-              {components?.developmentError && <Feedback error={components.developmentError} />}
+              {components?.developmentError && (
+                <FeedbackNotice
+                  layout="stacked"
+                  {...feedbackProps(t, components.developmentError, undefined)}
+                />
+              )}
               {connected && apps?.(detail.id)}
             </>
           )}

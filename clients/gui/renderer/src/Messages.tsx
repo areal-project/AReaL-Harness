@@ -1,3 +1,4 @@
+import { DelayedVisible, Button, Popover, PopoverContent } from "@areal/ui-web";
 import { useTurnStopping } from "./conversationStop.js";
 import { ConversationDiagramDialog } from "./ConversationDiagramDialog.js";
 import { scheduledRunTask } from "./scheduleText.js";
@@ -10,7 +11,6 @@ import {
 import { ModelChanges } from "./ConversationTimeline.js";
 import { attachHoldingAnchor, detachToHolding, navigateToTurn } from "./conversationReading.js";
 import * as readingDom from "./conversationReadingDom.js";
-import { DelayedVisible } from "@areal/ui";
 import { PendingMessageView } from "./UserMessageBody.js";
 import { cancelTurnStart, hydrateReadingViews, readingViews } from "./readingViews.js";
 import { pendingMessageProjected, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
@@ -48,8 +48,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent } from "./components/ui/popover.js";
 import { latestScheduleItems } from "./ScheduledTasks.js";
 import type { Data, Action, PlatformServices } from "./services.js";
 import { useReadingPosition } from "./messages/useReadingPosition.js";

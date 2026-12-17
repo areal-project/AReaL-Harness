@@ -1,6 +1,6 @@
-@import "@areal/ui/conversation.css";
+@import "@areal/harness-ui/conversation.css";
 
-/* Host model menus and decision-mode integration; shared geometry lives in @areal/ui. */
+/* Host model menus and decision-mode integration; shared geometry lives in @areal/ui-web. */
 /* 决策面几何由 ComposerSurface layout="decision" 负责；这里只隐藏宿主的模式入口。 */
 .interaction-composer-compact
   :is(

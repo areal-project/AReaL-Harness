@@ -1,5 +1,5 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { Virtualizer, type Range, type Rect, type VirtualItem } from "@tanstack/react-virtual";
-import { observeResize } from "@areal/ui/observe-resize";
 import {
   useCallback,
   useEffect,

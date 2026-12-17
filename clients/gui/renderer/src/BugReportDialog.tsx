@@ -1,3 +1,13 @@
+import {
+  Input,
+  Switch,
+  Textarea,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@areal/ui-web";
 import { useRef, useState } from "react";
 import { rawText } from "./errors/errorCopy.js";
 import {
@@ -5,10 +15,7 @@ import {
   buildPrefilledGithubIssueUrl,
   type RuntimeSnapshotHints,
 } from "./resilience/feedbackLinks.js";
-import { Input, Switch, Textarea } from "@areal/ui";
 import { ImagePlus, Trash2 } from "lucide-react";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
 import {

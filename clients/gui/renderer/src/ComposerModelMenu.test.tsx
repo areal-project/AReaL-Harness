@@ -19,27 +19,15 @@ const menu = vi.hoisted(() => ({
   actions: new Map<string, () => void>(),
 }));
 
-vi.mock("./components/ui/popover.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./components/ui/popover.js")>();
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@areal/ui-web")>();
   return {
     ...original,
     PopoverContent: (props: ComponentProps<typeof original.PopoverContent>) =>
       menu.expanded ? createElement("div", null, props.children) : null,
-  };
-});
 
-vi.mock("./components/ui/tooltip.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./components/ui/tooltip.js")>();
-  return {
-    ...original,
     TooltipTrigger: (props: ComponentProps<typeof original.TooltipTrigger>) => props.render,
-  };
-});
 
-vi.mock("./components/ui/button.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./components/ui/button.js")>();
-  return {
-    ...original,
     Button: (props: ComponentProps<typeof original.Button>) => {
       const label = props["aria-label"];
       if (label && props.onClick) {

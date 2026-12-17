@@ -1,6 +1,6 @@
+import { Button, TitleTooltip } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 import { date, terminal } from "./taskPresentation.js";
 import type { TaskCenterProps } from "./types.js";
 import type { ComponentType } from "react";
@@ -15,7 +15,6 @@ import { goalBudgetMessage } from "../conversationPresentation.js";
 import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
 import { GoalUsageSummary } from "../GoalUsage.js";
 import { recordItems } from "../data-shapes.js";
-import { TitleTooltip } from "@areal/ui";
 
 const statusLabels: Record<string, MessageId> = {
   queued: "operations.schedules.statusQueued",

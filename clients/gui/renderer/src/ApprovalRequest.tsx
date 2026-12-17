@@ -1,16 +1,18 @@
-import { useI18n } from "./i18n/IntlProvider.js";
-import { editFileEntries, toolVerb } from "./conversationPresentation.js";
-import { useEffect, useRef, useState } from "react";
-import { Badge, Callout, TitleTooltip } from "@areal/ui";
-import { Button } from "./components/ui/button.js";
-import { DecisionCard } from "./DecisionCard.js";
-import { AlertCircle, ChevronDown, Clock, Globe, SquareTerminal } from "lucide-react";
 import {
+  Badge,
+  Callout,
+  TitleTooltip,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { editFileEntries, toolVerb } from "./conversationPresentation.js";
+import { useEffect, useRef, useState } from "react";
+import { DecisionCard } from "./DecisionCard.js";
+import { AlertCircle, ChevronDown, Clock, Globe, SquareTerminal } from "lucide-react";
 import type { Action, Data } from "./services.js";
 import { usePlatformReads } from "./PlatformReadContext.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

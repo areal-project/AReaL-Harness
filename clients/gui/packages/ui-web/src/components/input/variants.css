@@ -31,3 +31,6 @@
 .aui-input-strong {
   @apply font-semibold;
 }
+.aui-input-end-action {
+  @apply pr-10;
+}

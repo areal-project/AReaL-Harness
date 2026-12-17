@@ -1,16 +1,16 @@
-import type { ManagementResponseMap } from "./services.js";
-import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Button,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import type { ManagementResponseMap } from "./services.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from "lucide-react";
 import type { Action, Data } from "./services.js";
 
 const statuses = {

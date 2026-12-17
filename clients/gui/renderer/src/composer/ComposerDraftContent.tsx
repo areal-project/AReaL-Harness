@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import { forgetComposerUploads } from "../ComposerUploadState.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
 import { ConversationSelectionReferences } from "../ConversationSelectionReferences.js";
 import { consumeConversationSelections } from "../conversationSelectionReference.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { Button } from "../components/ui/button.js";
 import { ComposerQueueAttachment } from "../ComposerQueueAttachment.js";
 import { ComposerFileList, isComposerFile } from "../ComposerAttachments.js";
 import { BrowserAnnotationAttachments } from "../BrowserAnnotationAttachments.js";

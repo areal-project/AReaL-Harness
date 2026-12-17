@@ -1,8 +1,6 @@
+import { Badge, Callout, ConfirmDialog, Button, Input } from "@areal/ui-web";
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, LogOut, RefreshCw, Server, User } from "lucide-react";
-import { Badge, Callout, ConfirmDialog } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotColorSwatch } from "./BotMascot.js";
 import { AVATAR_COLORS, type BotProbeResult } from "./botTypes.js";

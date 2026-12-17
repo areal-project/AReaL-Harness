@@ -274,13 +274,13 @@ describe("TurnProgress heading", () => {
   it("uses stepped GPU-composited cadence for continuous thinking/spinner animations instead of uncapped linear loops", () => {
     const thinkingCss = readFileSync(
       new URL(
-        "../../packages/ui/src/conversation/thinking-status/thinking-status.css",
+        "../../packages/harness-ui/src/conversation/thinking-status/thinking-status.css",
         import.meta.url,
       ),
       "utf8",
     );
     const uiStylesCss = readFileSync(
-      new URL("../../packages/ui/src/styles.css", import.meta.url),
+      new URL("../../packages/ui-web/src/styles.css", import.meta.url),
       "utf8",
     );
     expect(thinkingCss).toMatch(/animation:\s*areal-thinking-sweep[^;]*steps\(/);

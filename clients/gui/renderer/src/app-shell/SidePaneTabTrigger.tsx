@@ -1,3 +1,11 @@
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  TabsTrigger,
+  Button,
+} from "@areal/ui-web";
 import { TaskSummaryIcon } from "../homeChromeIcons.js";
 import { AgentAvatar } from "../AgentIdentity.js";
 import { CloseIcon as XIcon, SideChatIcon } from "../interfaceIcons.js";
@@ -20,14 +28,6 @@ import {
   TerminalPanelIcon,
 } from "./panelIcons.js";
 import { cn } from "../components/lib/utils.js";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "../components/ui/context-menu.js";
-import { TabsTrigger } from "../components/ui/tabs.js";
-import { Button } from "../components/ui/button.js";
 import { SidePaneTabTitleTooltip } from "./SidePaneTabTitleTooltip.js";
 import type { WorkspaceSidePaneTab } from "./sidePaneModel.js";
 export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {

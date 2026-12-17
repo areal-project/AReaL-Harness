@@ -1,20 +1,20 @@
-import { Checkbox } from "@areal/ui";
-import type { ManagementResponseMap } from "./services.js";
-import { currentErrorText } from "./errors/currentErrorText.js";
-import { errorText } from "./errors/errorCopy.js";
-import { useI18n } from "./i18n/IntlProvider.js";
-import { SubagentPanel, TaskContext } from "@areal/ui/compositions";
-import "@areal/ui/conversation.css";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Checkbox,
+  Button,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import { SubagentPanel, TaskContext } from "@areal/harness-ui/compositions";
+import type { ManagementResponseMap } from "./services.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { errorText } from "./errors/errorCopy.js";
+import { useI18n } from "./i18n/IntlProvider.js";
+import "@areal/harness-ui/conversation.css";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentAvatar, agentName, agentStatus, agentAssignment } from "./AgentIdentity.js";
 import type { Action, Data } from "./services.js";
 import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";

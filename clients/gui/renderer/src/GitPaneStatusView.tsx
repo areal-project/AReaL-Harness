@@ -1,4 +1,4 @@
-import { Button } from "./components/ui/button.js";
+import { Button } from "@areal/ui-web";
 import type { PresentedError } from "./errors/errorCopy.js";
 import type { ReviewScope } from "./gitReviewState.js";
 import { useI18n } from "./i18n/IntlProvider.js";

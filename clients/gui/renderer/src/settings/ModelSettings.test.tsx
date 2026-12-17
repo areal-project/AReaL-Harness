@@ -35,8 +35,8 @@ vi.mock("../lib/useTransientFlag.js", async (importOriginal) => ({
     },
   }),
 }));
-vi.mock("../components/ui/button.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../components/ui/button.js")>();
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@areal/ui-web")>();
   return {
     ...original,
     Button: (props: ComponentProps<typeof original.Button>) => {
