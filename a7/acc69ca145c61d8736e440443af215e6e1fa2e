@@ -1,9 +1,9 @@
 clients/gui/app/src/core/main.cjs
-  s_52543ea7f9fcf2::t_75d6a25e63eb7d 517
+  s_52543ea7f9fcf2::t_3c19441a963db6 517
 clients/gui/app/src/core/service-client.cjs
-  s_52543ea7f9fcf2::t_a3f73c2032e444 61,70,115-118,538-549,552,558,620
+  s_52543ea7f9fcf2::t_b6b770907d3b3f 61,70,115-118,538-549,552,558,620
 clients/gui/scripts/host-lifecycle.test.cjs
-  s_52543ea7f9fcf2::t_3d9a2b8227395b 1948-2004
+  s_52543ea7f9fcf2::t_6a09d0b61ec7ce 1948-2004
 ---
 {
   "schema_version": "authorship/3.0.0",
