@@ -1,0 +1,49 @@
+{
+  "name": "@areal/ui-tokens",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "tokens.json"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/theme.d.ts",
+      "default": "./dist/theme.js"
+    },
+    "./theme": {
+      "types": "./dist/theme.d.ts",
+      "default": "./dist/theme.js"
+    },
+    "./tokens.json": "./tokens.json",
+    "./syntax": {
+      "types": "./dist/generated/syntax.d.ts",
+      "default": "./dist/generated/syntax.js"
+    },
+    "./palette": {
+      "types": "./dist/generated/palette.d.ts",
+      "default": "./dist/generated/palette.js"
+    },
+    "./theme-defaults": {
+      "types": "./dist/generated/theme-defaults.d.ts",
+      "default": "./dist/generated/theme-defaults.js"
+    },
+    "./nsh-export": {
+      "types": "./dist/nsh-export.d.ts",
+      "default": "./dist/nsh-export.js"
+    },
+    "./foundation.css": "./dist/foundation.css",
+    "./themes.css": "./dist/themes.css",
+    "./tailwind-theme.css": "./dist/tailwind-theme.css"
+  },
+  "scripts": {
+    "build": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && tsc && node scripts/nsh-export.mts",
+    "generate": "node scripts/foundations.mjs && node scripts/token-reference.mjs --write",
+    "check": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && node scripts/nsh-export.mts --test"
+  },
+  "devDependencies": {
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "@typescript/native": "npm:typescript@7.0.2"
+  }
+}

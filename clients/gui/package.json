@@ -217,7 +217,8 @@
     "test:connection-recovery": "node scripts/connection-recovery-smoke.mjs",
     "test:connection-recovery-counterexamples": "node scripts/connection-recovery-counterexample.mjs",
     "test:connection-recovery-contracts": "node --test scripts/connection-recovery-counterexample.test.mjs scripts/recovery-exploration.test.mjs scripts/connection-recovery-explore.test.mjs",
-    "test:connection-recovery-explore": "node scripts/connection-recovery-explore.mjs"
+    "test:connection-recovery-explore": "node scripts/connection-recovery-explore.mjs",
+    "sync:nsh-tokens": "node scripts/sync-nsh-tokens.mjs"
   },
   "devDependencies": {
     "@areal/client": "workspace:*",
@@ -230,7 +231,11 @@
     "fake-indexeddb": "6.2.4",
     "knip": "6.45.1",
     "playwright": "1.59.1",
-    "vite-plus": "1.5.1"
+    "vite-plus": "1.5.1",
+    "@areal/ui-tokens": "workspace:*",
+    "@areal/ui-contracts": "workspace:*",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "@typescript/native": "npm:typescript@7.0.2"
   },
   "engines": {
     "node": "^22.19.0 || ^24.11.0 || >=26.0.0"
