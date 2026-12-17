@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Input, Button } from "@areal/ui";
+import { Button, Checkbox, Radio, RadioGroup } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { CommandParams, Data } from "../services.js";
 
@@ -65,14 +65,11 @@ export function GrantReview({
       <div className="remote-project-scope">
         <p className="remote-field-label">{t("settings.mobileConnect.projects")}</p>
         <label className="remote-project-choice" htmlFor={`${fieldId}-all-projects`}>
-          <Input
+          <Checkbox
             id={`${fieldId}-all-projects`}
-            unstyled
-            data-slot={undefined}
-            type="checkbox"
             checked={allProjects}
-            onChange={(event) =>
-              setSelected(event.target.checked ? ["*"] : projects.map((project) => project.id))
+            onCheckedChange={(nextChecked) =>
+              setSelected(nextChecked ? ["*"] : projects.map((project) => project.id))
             }
           />
           {t("settings.mobileConnect.allProjects")}
@@ -83,16 +80,13 @@ export function GrantReview({
             key={project.id}
             htmlFor={`${fieldId}-${project.id}`}
           >
-            <Input
+            <Checkbox
               id={`${fieldId}-${project.id}`}
-              unstyled
-              data-slot={undefined}
-              type="checkbox"
               checked={allProjects || selected.includes(project.id)}
               disabled={allProjects}
-              onChange={(event) =>
+              onCheckedChange={(nextChecked) =>
                 setSelected((old) =>
-                  event.target.checked
+                  nextChecked
                     ? [...old.filter((value) => value !== "*"), project.id]
                     : old.filter((value) => value !== "*" && value !== project.id),
                 )
@@ -110,52 +104,55 @@ export function GrantReview({
         <legend className="remote-field-label">
           {t("settings.mobileSettings.accessPermissions")}
         </legend>
-        <div className="remote-permission-options">
-          {(
-            [
-              {
-                value: "Observer",
-                title: t("settings.mobileSettings.viewOnly"),
-                description: t("settings.mobileConnect.viewOnlyDescription"),
-              },
-              {
-                value: "Operator",
-                title: t("settings.mobileSettings.canOperate"),
-                description: t("settings.mobileConnect.canOperateDescription"),
-              },
-            ] satisfies { value: typeof preset; title: string; description: string }[]
-          ).map((option) => (
-            <label key={option.value} data-selected={preset === option.value}>
-              <Input
-                unstyled
-                data-slot={undefined}
-                type="radio"
-                name={`remote-preset-${id}`}
-                value={option.value}
-                checked={preset === option.value}
-                aria-label={option.title}
-                onChange={() => setPreset(option.value)}
-              />
-              <span>
-                <strong>{option.title}</strong>
-                <small>{option.description}</small>
-              </span>
-            </label>
-          ))}
-        </div>
+        <RadioGroup
+          name={`remote-preset-${id}`}
+          aria-label={t("settings.mobileSettings.permissionPreset")}
+          value={preset}
+          onValueChange={setPreset}
+        >
+          <div className="remote-permission-options">
+            {(
+              [
+                {
+                  value: "Observer",
+                  title: t("settings.mobileSettings.viewOnly"),
+                  description: t("settings.mobileConnect.viewOnlyDescription"),
+                },
+                {
+                  value: "Operator",
+                  title: t("settings.mobileSettings.canOperate"),
+                  description: t("settings.mobileConnect.canOperateDescription"),
+                },
+              ] satisfies { value: typeof preset; title: string; description: string }[]
+            ).map((option) => (
+              <label
+                htmlFor={`${fieldId}-${option.value}`}
+                key={option.value}
+                data-selected={preset === option.value}
+              >
+                <Radio
+                  id={`${fieldId}-${option.value}`}
+                  value={option.value}
+                  aria-label={option.title}
+                />
+                <span>
+                  <strong>{option.title}</strong>
+                  <small>{option.description}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+        </RadioGroup>
         <label
           className="remote-project-choice"
           htmlFor={`${fieldId}-manage`}
           aria-label={t("settings.mobileConnect.canManage")}
         >
-          <Input
+          <Checkbox
             id={`${fieldId}-manage`}
-            unstyled
-            data-slot={undefined}
-            type="checkbox"
             checked={manage && preset === "Operator"}
             disabled={preset !== "Operator"}
-            onChange={(event) => setManage(event.target.checked)}
+            onCheckedChange={(nextChecked) => setManage(nextChecked)}
           />
           <span>
             <strong>{t("settings.mobileConnect.canManage")}</strong>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Input } from "@areal/ui";
+import { Button, Input, Checkbox } from "@areal/ui";
 import { SettingsGroupCard, SettingsSection } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
@@ -111,12 +111,9 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
                 </div>
                 <SettingsDisclosure title={t("settings.relayService.remove")}>
                   <label className="remote-relay-remove-data">
-                    <Input
-                      type="checkbox"
-                      unstyled
-                      data-slot={undefined}
+                    <Checkbox
                       checked={removeData}
-                      onChange={(event) => setRemoveData(event.target.checked)}
+                      onCheckedChange={(nextChecked) => setRemoveData(nextChecked)}
                     />
                     {t("settings.relayService.removeData")}
                   </label>

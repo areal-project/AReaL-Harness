@@ -1,5 +1,5 @@
+import { FileTrigger } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Input } from "@areal/ui";
 import { useRef, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
@@ -27,8 +27,7 @@ export function AttachmentResources({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const locked = useRef(false),
-    picker = useRef<HTMLInputElement>(null);
+  const locked = useRef(false);
   const read = async () => {
     const result = await action("media", { projectId, threadId, operation: "list" });
     setUploads(result.uploads);
@@ -74,41 +73,28 @@ export function AttachmentResources({
             刷新上传记录
           </Button>
           {!archived && (
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || !connected || pending}
-                onClick={() => picker.current?.click()}
-              >
-                上传待用附件
-              </Button>
-              <Input
-                unstyled
-                data-slot={undefined}
-                ref={picker}
-                className="hidden"
-                aria-label="上传待用附件"
-                type="file"
-                disabled={busy || !connected || pending}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file)
-                    void run(async () => {
-                      await action("media", {
-                        projectId,
-                        threadId,
-                        operation: "upload",
-                        mime: file.type || "application/octet-stream",
-                        bytes: new Uint8Array(await file.arrayBuffer()),
-                      });
-                      await read();
-                      setNotice("已上传，尚未加入消息。可释放此上传记录。");
+            <FileTrigger
+              aria-label="上传待用附件"
+              disabled={busy || !connected || pending}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file)
+                  void run(async () => {
+                    await action("media", {
+                      projectId,
+                      threadId,
+                      operation: "upload",
+                      mime: file.type || "application/octet-stream",
+                      bytes: new Uint8Array(await file.arrayBuffer()),
                     });
-                }}
-              />
-            </>
+                    await read();
+                    setNotice("已上传，尚未加入消息。可释放此上传记录。");
+                  });
+              }}
+            >
+              上传待用附件
+            </FileTrigger>
           )}
           {archived && <p>归档会话只读，不能释放附件。</p>}
           <div className="max-h-64 overflow-y-auto">

@@ -1,5 +1,4 @@
-import { TitleTooltip } from "@areal/ui";
-import { Input } from "@areal/ui";
+import { TitleTooltip, Slider, Radio, RadioGroup } from "@areal/ui";
 import { ChevronDown, Cpu, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -143,7 +142,7 @@ export function ComposerModelMenu({
     effort: string;
   } | null>(null);
   const [committing, setCommitting] = useState(false);
-  const pointerActive = useRef(false);
+
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -250,41 +249,43 @@ export function ComposerModelMenu({
         : unspecified;
   const modelLabel = identityLabel;
   const emptyGuidance = `${model ? `${modelLabel}. ` : ""}${t("chat.composer.noModelsGuidance")}`;
-  // 原生滑块拇指在半径内缩的两个端点之间移动。
+  // 滑块拇指在半径内缩的两个端点之间移动。
   const sliderPosition = (step: number) => {
     const fraction = Math.max(0, step) / Math.max(1, efforts.length - 1);
-    return `calc(${fraction * 100}% + ${14 - fraction * 28}px)`;
+    return `calc(${fraction * 100}% + ${0.5 - fraction} * var(--spacing-control))`;
   };
   const modelOptions = (models: ComposerModelOption[]) => (
-    <div role="radiogroup" aria-label={t("chat.composer.models")}>
+    <RadioGroup
+      name={radioName}
+      readOnly={busy}
+      value={value}
+      onValueChange={(next) => {
+        if (busy || disabled) return;
+        onChange(next);
+        setModelOpen(false);
+      }}
+      aria-label={t("chat.composer.models")}
+    >
       {models.map((option) => (
         <div className="flex items-center" key={option.value} data-model-value={option.value}>
-          <label className="composer-model-option">
-            <Input
-              unstyled
-              data-slot={undefined}
-              type="radio"
-              name={radioName}
-              value={option.value}
-              checked={value === option.value}
-              disabled={disabled || busy}
-              onClick={() => {
-                if (option.value === value) {
-                  onChange(option.value);
-                  setModelOpen(false);
-                }
-              }}
-              onChange={() => {
+          <Radio
+            variant="row"
+            value={option.value}
+            disabled={disabled}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy && !disabled && option.value === value) {
                 onChange(option.value);
                 setModelOpen(false);
-              }}
-            />
+              }
+            }}
+          >
             <span className="composer-model-option-text">{option.label}</span>
             {value === option.value && <MenuSelectedIcon size={16} aria-hidden="true" />}
-          </label>
+          </Radio>
         </div>
       ))}
-    </div>
+    </RadioGroup>
   );
   if (!availableOptions.length && !unavailableOptions.length && !model)
     return openSettings ? (
@@ -476,7 +477,6 @@ export function ComposerModelMenu({
             setHoveredIndex(null);
             setSliderFocused(false);
             setPointerIndex(null);
-            pointerActive.current = false;
             if (next) setModelOpen(false);
           }}
         >
@@ -585,28 +585,10 @@ export function ComposerModelMenu({
                     <Tooltip open={feedbackIndex >= 0}>
                       <TooltipTrigger
                         render={
-                          <Input
-                            unstyled
-                            data-slot={undefined}
-                            type="range"
+                          <Slider
                             disabled={disabled}
                             aria-disabled={busy || undefined}
-                            onKeyDown={(event) => {
-                              if (
-                                busy &&
-                                [
-                                  "ArrowLeft",
-                                  "ArrowRight",
-                                  "ArrowUp",
-                                  "ArrowDown",
-                                  "Home",
-                                  "End",
-                                  "PageUp",
-                                  "PageDown",
-                                ].includes(event.key)
-                              )
-                                event.preventDefault();
-                            }}
+                            customTrack
                             aria-label={t("chat.composer.chooseEffort")}
                             aria-valuetext={effortName(efforts[sliderIndex])}
                             min={0}
@@ -618,39 +600,16 @@ export function ComposerModelMenu({
                               setSliderFocused(false);
                               setHoveredIndex(null);
                               setPointerIndex(null);
-                              pointerActive.current = false;
-                            }}
-                            onPointerDown={(event) => {
-                              if (busy) {
-                                event.preventDefault();
-                                return;
-                              }
-                              pointerActive.current = true;
-                              setPointerIndex(sliderIndex >= 0 ? sliderIndex : index);
-                              event.currentTarget.setPointerCapture(event.pointerId);
-                            }}
-                            onPointerUp={(event) => {
-                              if (!pointerActive.current) return;
-                              pointerActive.current = false;
-                              const next = Number(event.currentTarget.value);
-                              if (next !== index) void commitEffort(next);
-                              else setPointerIndex(null);
                             }}
                             onPointerCancel={() => {
-                              pointerActive.current = false;
                               setPointerIndex(null);
                               setHoveredIndex(null);
-                            }}
-                            onLostPointerCapture={() => {
-                              if (pointerActive.current) {
-                                pointerActive.current = false;
-                                setPointerIndex(null);
-                              }
                             }}
                             onPointerMove={(event) => {
                               const bounds = event.currentTarget.getBoundingClientRect();
                               const fraction =
-                                (event.clientX - bounds.left - 14) / Math.max(1, bounds.width - 28);
+                                (event.clientX - bounds.left - bounds.height / 2) /
+                                Math.max(1, bounds.width - bounds.height);
                               setHoveredIndex(
                                 Math.round(
                                   Math.max(0, Math.min(1, fraction)) * (efforts.length - 1),
@@ -658,17 +617,19 @@ export function ComposerModelMenu({
                               );
                             }}
                             onPointerLeave={() => setHoveredIndex(null)}
-                            onChange={(event) => {
-                              if (busy) return;
-                              const next = Number(event.target.value);
-                              if (pointerActive.current) {
+                            onValueChange={(next, details) => {
+                              if (busy) {
+                                details.cancel();
+                                return;
+                              }
+                              if (details.reason === "drag" || details.reason === "track-press") {
                                 setHoveredIndex(next);
                                 setPointerIndex(next);
-                              } else {
-                                // 键盘变更不写入静态悬停索引，让提示始终跟随按值解析的 sliderIndex。
-                                setHoveredIndex(null);
-                                void commitEffort(next);
-                              }
+                              } else setHoveredIndex(null);
+                            }}
+                            onValueCommitted={(next) => {
+                              if (!busy && next !== index) void commitEffort(next);
+                              else setPointerIndex(null);
                             }}
                           />
                         }

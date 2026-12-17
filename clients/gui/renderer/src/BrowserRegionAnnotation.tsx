@@ -1,5 +1,5 @@
+import { NumberInput } from "@areal/ui";
 import { observeResize } from "@areal/ui/observe-resize";
-import { Input } from "@areal/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MousePointer2, Square, X } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -383,15 +383,12 @@ export function BrowserRegionAnnotation({
           {(["x", "y", "width", "height"] as const).map((name) => (
             <label key={name}>
               {name}
-              <Input
-                unstyled
-                data-slot={undefined}
-                type="number"
+              <NumberInput
                 min={0}
                 max={name === "x" || name === "width" ? bitmapWidth : bitmapHeight}
                 disabled={busy}
-                value={region?.[name] ?? ""}
-                onChange={(event) => setCoordinate(name, Number(event.target.value))}
+                value={region?.[name] ?? null}
+                onValueChange={(next) => setCoordinate(name, next ?? 0)}
               />
             </label>
           ))}

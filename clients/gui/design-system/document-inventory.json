@@ -225,6 +225,11 @@
     "status": "active"
   },
   {
+    "path": "clients/gui/packages/ui/src/components/checkbox/checkbox.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
     "path": "clients/gui/packages/ui/src/components/code-viewer/code-viewer.md",
     "role": "consumer",
     "status": "active"
@@ -241,6 +246,11 @@
   },
   {
     "path": "clients/gui/packages/ui/src/components/control-hint-tooltip/control-hint-tooltip.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
+    "path": "clients/gui/packages/ui/src/components/copy-button/copy-button.md",
     "role": "consumer",
     "status": "active"
   },
@@ -270,6 +280,11 @@
     "status": "active"
   },
   {
+    "path": "clients/gui/packages/ui/src/components/file-trigger/file-trigger.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
     "path": "clients/gui/packages/ui/src/components/input-group/input-group.md",
     "role": "consumer",
     "status": "active"
@@ -290,7 +305,22 @@
     "status": "active"
   },
   {
+    "path": "clients/gui/packages/ui/src/components/number-input/number-input.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
     "path": "clients/gui/packages/ui/src/components/popover/popover.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
+    "path": "clients/gui/packages/ui/src/components/progress/progress.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
+    "path": "clients/gui/packages/ui/src/components/radio-group/radio-group.md",
     "role": "consumer",
     "status": "active"
   },
@@ -306,6 +336,11 @@
   },
   {
     "path": "clients/gui/packages/ui/src/components/skeleton/skeleton.md",
+    "role": "consumer",
+    "status": "active"
+  },
+  {
+    "path": "clients/gui/packages/ui/src/components/slider/slider.md",
     "role": "consumer",
     "status": "active"
   },

@@ -1,3 +1,4 @@
+import { Checkbox } from "@areal/ui";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { useId, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
@@ -253,23 +254,20 @@ export function ModelEditor({
               <span>{t("settings.modelEditor.allowedReasoningEfforts")}</span>
               <div className="model-effort-options">
                 {reasoningEfforts.map(([value, label]) => (
-                  <label className="model-effort-option" key={value}>
-                    <Input
-                      type="checkbox"
-                      checked={efforts.includes(value)}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setEfforts((previous) =>
-                          reasoningEfforts
-                            .map(([option]) => option)
-                            .filter((option) =>
-                              option === value ? checked : previous.includes(option),
-                            ),
-                        );
-                      }}
-                    />
-                    <span>{t(label)}</span>
-                  </label>
+                  <Checkbox
+                    key={value}
+                    chipLabel={t(label)}
+                    checked={efforts.includes(value)}
+                    onCheckedChange={(checked) => {
+                      setEfforts((previous) =>
+                        reasoningEfforts
+                          .map(([option]) => option)
+                          .filter((option) =>
+                            option === value ? checked : previous.includes(option),
+                          ),
+                      );
+                    }}
+                  />
                 ))}
               </div>
               <p>{t("settings.modelEditor.leaveUnselectedToKeepTheAvailableReasoning")}</p>

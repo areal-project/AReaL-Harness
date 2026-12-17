@@ -1,3 +1,4 @@
+import { Checkbox } from "@areal/ui";
 import { useEffect, useState } from "react";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { useI18n, type MessageId, type Translate } from "../i18n/IntlProvider.js";
@@ -206,12 +207,9 @@ export function RelayEnrollForm({ state, busy, run }: { state: Data; busy: boole
         </p>
       )}
       <label className="remote-relay-consent">
-        <Input
-          unstyled
-          data-slot={undefined}
-          type="checkbox"
+        <Checkbox
           checked={relayConfirmed}
-          onChange={(event) => setRelayConfirmed(event.target.checked)}
+          onCheckedChange={(nextChecked) => setRelayConfirmed(nextChecked)}
         />
         <span>{t("settings.mobileSettings.iTrustTheRemotePageProvidedBy")}</span>
       </label>
@@ -421,12 +419,9 @@ export function MobileAdvancedNetwork({
                       {t("settings.mobileSettings.entryAddress", { origin: proposal.publicOrigin })}
                     </p>
                     <label>
-                      <Input
-                        unstyled
-                        data-slot={undefined}
-                        type="checkbox"
+                      <Checkbox
                         checked={serveConfirmed}
-                        onChange={(event) => setServeConfirmed(event.target.checked)}
+                        onCheckedChange={(nextChecked) => setServeConfirmed(nextChecked)}
                       />
                       {t("settings.mobileSettings.iConfirmThisPlanMayChangeThe")}
                     </label>
@@ -560,23 +555,17 @@ export function MobileAdvancedNetwork({
                       })}
                     </p>
                     <label className="block">
-                      <Input
-                        unstyled
-                        data-slot={undefined}
-                        type="checkbox"
+                      <Checkbox
                         checked={scopeConfirmed}
-                        onChange={(event) => setScopeConfirmed(event.target.checked)}
+                        onCheckedChange={(nextChecked) => setScopeConfirmed(nextChecked)}
                       />
                       {t("settings.mobileSettings.iConfirmThisPlanMayChangeThe2")}
                     </label>
                     {proposal.scope === "public" && (
                       <label className="block">
-                        <Input
-                          unstyled
-                          data-slot={undefined}
-                          type="checkbox"
+                        <Checkbox
                           checked={funnelConfirmed}
-                          onChange={(event) => setFunnelConfirmed(event.target.checked)}
+                          onCheckedChange={(nextChecked) => setFunnelConfirmed(nextChecked)}
                         />
                         {t("settings.mobileSettings.iConfirmAgainThatThisRemoteEntry")}
                       </label>
@@ -647,23 +636,17 @@ export function MobileAdvancedNetwork({
                   <p>{t("settings.mobileSettings.thisSavesOnlyTheExactHTTPSOrigin")}</p>
                 </SettingsDisclosure>
                 <label className="block">
-                  <Input
-                    unstyled
-                    data-slot={undefined}
-                    type="checkbox"
+                  <Checkbox
                     checked={organizationConfirmed}
-                    onChange={(event) => setOrganizationConfirmed(event.target.checked)}
+                    onCheckedChange={(nextChecked) => setOrganizationConfirmed(nextChecked)}
                   />
                   {t("settings.mobileSettings.iConfirmTheOrganizationEntryIsReady")}
                 </label>
                 {visibility === "public" && (
                   <label className="block">
-                    <Input
-                      unstyled
-                      data-slot={undefined}
-                      type="checkbox"
+                    <Checkbox
                       checked={publicConfirmed}
-                      onChange={(event) => setPublicConfirmed(event.target.checked)}
+                      onCheckedChange={(nextChecked) => setPublicConfirmed(nextChecked)}
                     />
                     {t("settings.mobileSettings.iConfirmAgainThatThisHTTPSEntry")}
                   </label>
@@ -715,12 +698,9 @@ export function MobileAdvancedNetwork({
                   <fieldset disabled={busy} className="p-4">
                     <p>{t("settings.mobileSettings.restoreChecksTheActualScopeOfThe")}</p>
                     <label>
-                      <Input
-                        unstyled
-                        data-slot={undefined}
-                        type="checkbox"
+                      <Checkbox
                         checked={recoveryConfirmed}
-                        onChange={(event) => setRecoveryConfirmed(event.target.checked)}
+                        onCheckedChange={(nextChecked) => setRecoveryConfirmed(nextChecked)}
                       />
                       {t("settings.mobileSettings.iConfirmOnlyThisAppSRecords")}
                     </label>

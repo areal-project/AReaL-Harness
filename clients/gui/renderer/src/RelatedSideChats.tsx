@@ -1,6 +1,6 @@
-import { Button, Input } from "@areal/ui";
+import { Button, Checkbox } from "@areal/ui";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useId, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { useArchiveConfirm } from "./ArchiveConfirm.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -20,6 +20,7 @@ export function RelatedSideChats({
   action: Action;
   showNew?: boolean;
 }) {
+  const archiveId = useId();
   const archive = useArchiveConfirm();
   const { t } = useI18n();
   const [archived, setArchived] = useState(false);
@@ -133,13 +134,11 @@ export function RelatedSideChats({
         >
           刷新
         </Button>
-        <label>
-          <Input
-            unstyled
-            data-slot={undefined}
-            type="checkbox"
+        <label htmlFor={archiveId}>
+          <Checkbox
+            id={archiveId}
             checked={archived}
-            onChange={(event) => setArchived(event.target.checked)}
+            onCheckedChange={(nextChecked) => setArchived(nextChecked)}
           />
           包含已归档
         </label>

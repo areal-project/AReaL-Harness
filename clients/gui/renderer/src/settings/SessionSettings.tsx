@@ -1,7 +1,7 @@
 import { recordItems } from "../data-shapes.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { errorText, rawText } from "../errors/errorCopy.js";
-import { Textarea } from "@areal/ui";
+import { Textarea, Checkbox } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { useEffect, useRef, useState } from "react";
@@ -386,15 +386,12 @@ export function SessionSettings({
                     const key = skillKey(skill);
                     return (
                       <label key={key} className="flex items-center gap-2">
-                        <Input
-                          unstyled
-                          data-slot={undefined}
-                          type="checkbox"
+                        <Checkbox
                           aria-label={skill.name || skill.id}
                           checked={draft.skills.includes(key)}
-                          onChange={(event) =>
+                          onCheckedChange={(nextChecked) =>
                             update({
-                              skills: event.target.checked
+                              skills: nextChecked
                                 ? [...draft.skills, key]
                                 : draft.skills.filter((item: string) => item !== key),
                             })

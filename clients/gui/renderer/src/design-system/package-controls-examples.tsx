@@ -156,6 +156,14 @@ const fields = new Set([
   "input",
   "textarea",
   "switch",
+  "checkbox",
+  "number-input",
+  "file-trigger",
+  "radio-group",
+  "slider",
+  "progress",
+  "copy-button",
+
   "select",
   "tabs",
   "settings-search-input",
@@ -231,6 +239,7 @@ export function PackageControlsExamples({ only }: { only: string | null }) {
   );
 }
 function Fields() {
+  const [percent, setPercent] = useState(40);
   const [text, setText] = useState("保留的输入");
   const [checked, setChecked] = useState(true);
   const [value, setValue] = useState("first");
@@ -238,6 +247,34 @@ function Fields() {
   return (
     <>
       <h2>输入与选择</h2>
+      <Stable.Checkbox aria-label="启用提醒" disabled={disabled} />
+      <Stable.RadioGroup aria-label="预览模式" disabled={disabled} defaultValue="text">
+        <Stable.Radio value="text">文本</Stable.Radio>
+        <Stable.Radio value="file">文件</Stable.Radio>
+      </Stable.RadioGroup>
+      <Stable.NumberInput aria-label="重试次数" disabled={disabled} defaultValue={2} />
+      <Stable.FileTrigger
+        disabled={disabled}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) setText(file.name);
+        }}
+      >
+        选择文件
+      </Stable.FileTrigger>
+      <Stable.Slider
+        aria-label="完成比例"
+        disabled={disabled}
+        value={percent}
+        onValueChange={setPercent}
+      />
+      <Stable.Progress aria-label="完成进度" value={percent} />
+      <Stable.CopyButton
+        disabled={disabled}
+        text={text}
+        labels={{ copy: "复制内容", copied: "已复制", failed: "复制失败，重试" }}
+      />
+
       <label>
         <input
           type="checkbox"

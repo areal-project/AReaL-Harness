@@ -10,6 +10,13 @@
 
 | 生产成员与源码 |
 | --- |
+| [Checkbox](../packages/ui/src/components/checkbox/checkbox.tsx) |
+| [NumberInput](../packages/ui/src/components/number-input/number-input.tsx) |
+| [FileTrigger](../packages/ui/src/components/file-trigger/file-trigger.tsx) |
+| [RadioGroup](../packages/ui/src/components/radio-group/radio-group.tsx) |
+| [Slider](../packages/ui/src/components/slider/slider.tsx) |
+| [Progress](../packages/ui/src/components/progress/progress.tsx) |
+| [CopyButton](../packages/ui/src/components/copy-button/copy-button.tsx) |
 | [Button](../packages/ui/src/components/button/button.tsx) |
 | [ActionButton](../packages/ui/src/components/action-button/action-button.tsx) |
 | [Switch](../packages/ui/src/components/switch/switch.tsx) |

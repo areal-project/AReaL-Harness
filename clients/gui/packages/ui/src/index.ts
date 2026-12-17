@@ -1,3 +1,10 @@
+export { Checkbox } from "./components/checkbox/checkbox.js";
+export { NumberInput } from "./components/number-input/number-input.js";
+export { FileTrigger } from "./components/file-trigger/file-trigger.js";
+export { RadioGroup, Radio } from "./components/radio-group/radio-group.js";
+export { Slider } from "./components/slider/slider.js";
+export { Progress } from "./components/progress/progress.js";
+export { CopyButton } from "./components/copy-button/copy-button.js";
 export { Button, buttonVariants } from "./components/button/button.js";
 export { Input, inputVariants, type InputProps } from "./components/input/input.js";
 export { Textarea } from "./components/textarea/textarea.js";

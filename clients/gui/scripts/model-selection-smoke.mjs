@@ -108,6 +108,7 @@ const composerFast = process.argv.includes("--composer-fast");
 const sendContinuity = process.argv.includes("--send-continuity");
 const coreOnly = process.argv.includes("--core-only");
 const defaultsOnly = process.argv.includes("--defaults-only");
+const capabilitiesOnly = process.argv.includes("--capabilities-only");
 await writeFile(
   config,
   `schema_version=1\n[model]\ncatalog_version=1\nprovider="theta"\nname="theta-model"\n` +
@@ -123,7 +124,7 @@ await writeFile(
   (await readFile(config, "utf8")) +
     `\n[model.providers.env]\nname="env"\nenabled=false\nendpoint="http://127.0.0.1:${server.address().port}/v1/chat/completions"\nprotocol="chat-completions"\napi_key_env="AREAL_MODEL_FIXTURE_KEY"\nmodels=[{id="env-model",enabled=true}]\n`,
 );
-if (defaultsOnly) {
+if (defaultsOnly || capabilitiesOnly) {
   await writeFile(config, "schema_version=1\n[model]\ncatalog_version=1\n");
 } else if (composerPicker || composerFast || sendContinuity) {
   await writeFile(
@@ -244,7 +245,8 @@ async function captureModelThemes(name, menu = false) {
       });
       const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
       const selected = await slider.getAttribute("aria-valuetext");
-      await slider.hover({ position: { x: 14, y: 14 } });
+      const { control, thumb } = await sliderGeometry(slider);
+      await control.hover({ position: { x: thumb.width / 2, y: thumb.height / 2 } });
       await page.getByRole("tooltip").filter({ hasText: /^低$/ }).waitFor();
       await page.waitForFunction(() => {
         const tooltip = document.querySelector('[role="tooltip"]');
@@ -357,6 +359,12 @@ async function assertCompactEffort() {
     0,
     "strength feedback stays hidden before interaction",
   );
+}
+async function sliderGeometry(slider) {
+  const control = page.locator('[data-slot="slider-control"]').filter({ has: slider });
+  const [track, thumb] = await Promise.all([control.boundingBox(), slider.boundingBox()]);
+  assert.ok(track && thumb && track.width > thumb.width && thumb.width >= 24 && thumb.height >= 24);
+  return { control, track, thumb };
 }
 async function chooseEffort(name, key) {
   const slider = page.getByRole("slider", { name: "选择思考强度", exact: true });
@@ -781,21 +789,33 @@ async function verifyModelCapabilities() {
     () =>
       document.querySelector('input[type=range][aria-label="选择思考强度"]')?.disabled === false,
   );
-  const dragBounds = await dragSlider.boundingBox();
-  assert.ok(dragBounds);
-  const dragX = (index) => dragBounds.x + 14 + ((dragBounds.width - 28) * index) / 3;
-  await page.mouse.move(dragX(3), dragBounds.y + 14);
+  const { track, thumb } = await sliderGeometry(dragSlider);
+  const dragX = (index) => track.x + thumb.width / 2 + ((track.width - thumb.width) * index) / 3;
+  const dragY = track.y + track.height / 2;
+  await page.mouse.move(dragX(3), dragY);
   await page.mouse.down();
-  await page.mouse.move(dragX(0), dragBounds.y + 14, { steps: 8 });
+  await page.mouse.move(dragX(0), dragY, { steps: 8 });
+  assert.equal(
+    await page.locator(".composer-effort-center strong").innerText(),
+    "极高",
+    "no save while dragging",
+  );
+  assert.equal(await dragSlider.isEnabled(), true);
   await page.mouse.up();
   await waitForSavedEffort("低");
   await page.waitForFunction(
     () =>
       document.querySelector('input[type=range][aria-label="选择思考强度"]')?.disabled === false,
   );
-  await page.mouse.move(dragX(0), dragBounds.y + 14);
+  await page.mouse.move(dragX(0), dragY);
   await page.mouse.down();
-  await page.mouse.move(dragX(3), dragBounds.y + 14, { steps: 8 });
+  await page.mouse.move(dragX(3), dragY, { steps: 8 });
+  assert.equal(
+    await page.locator(".composer-effort-center strong").innerText(),
+    "低",
+    "no save while dragging",
+  );
+  assert.equal(await dragSlider.isEnabled(), true);
   await page.mouse.up();
   await waitForSavedEffort("极高");
   await page.keyboard.press("Escape");
@@ -2848,6 +2868,13 @@ try {
     await verifyComposerFast();
   } else if (composerPicker) {
     await verifyComposerPicker();
+  } else if (capabilitiesOnly) {
+    await until(
+      (s) => fixtureProject(s)?.state?.connected,
+      "fixture project connected for capabilities",
+    );
+    await openModelSettings();
+    await timed("model capabilities", verifyModelCapabilities);
   } else if (defaultsOnly) {
     await runDefaultsOnly();
   } else {

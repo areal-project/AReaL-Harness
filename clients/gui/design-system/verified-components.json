@@ -3,6 +3,55 @@
   "contractMaxLines": 80,
   "components": [
     {
+      "id": "checkbox",
+      "contract": "clients/gui/packages/ui/src/components/checkbox/checkbox.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "number-input",
+      "contract": "clients/gui/packages/ui/src/components/number-input/number-input.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "file-trigger",
+      "contract": "clients/gui/packages/ui/src/components/file-trigger/file-trigger.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "radio-group",
+      "contract": "clients/gui/packages/ui/src/components/radio-group/radio-group.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "slider",
+      "contract": "clients/gui/packages/ui/src/components/slider/slider.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "progress",
+      "contract": "clients/gui/packages/ui/src/components/progress/progress.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
+      "id": "copy-button",
+      "contract": "clients/gui/packages/ui/src/components/copy-button/copy-button.md",
+      "styles": [],
+      "internalSelectors": [],
+      "enforces": []
+    },
+    {
       "id": "activity-group",
       "contract": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md",
       "styles": ["clients/gui/packages/ui/src/conversation/activity-group/activity-group.css"],

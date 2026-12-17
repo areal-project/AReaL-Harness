@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from "node:fs";
+import { parseComponentMetadata } from "../packages/ui/scripts/documents.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -7,145 +9,19 @@ export async function runUiLibrary(page, scratch, checks) {
   const manifest = await page.evaluate(async () => (await fetch("/components.json")).json());
   assert.equal(manifest.name, "@areal/ui");
   assert.equal(manifest.private, true);
-  assert.deepEqual(
-    manifest.components.map(({ title, status, entry, layer }) => [title, status, entry, layer]),
-    [
-      ["ActionButton", "stable", "index", "core"],
-      ["ActivityGroup", "stable", "compositions", "conversation"],
-      ["ActivityRow", "stable", "compositions", "conversation"],
-      ["AttachmentCard", "stable", "compositions", "conversation"],
-      ["Button", "stable", "index", "core"],
-      ["Card", "stable", "index", "core"],
-      ["CodeViewer", "stable", "index", "core"],
-      ["CollapsibleText", "stable", "compositions", "conversation"],
-      ["Command", "stable", "index", "core"],
-      ["CommandDetails", "stable", "compositions", "conversation"],
-      ["ComposerSurface", "stable", "compositions", "conversation"],
-      ["ComposerToolbar", "stable", "compositions", "conversation"],
-      ["ContextMenu", "stable", "index", "core"],
-      ["ControlHintTooltip", "stable", "index", "core"],
-      ["DecisionCard", "stable", "compositions", "conversation"],
-      ["Dialog", "stable", "index", "core"],
-      ["DiffViewer", "stable", "index", "core"],
-      ["Disclosure", "stable", "index", "core"],
-      ["DropdownMenu", "stable", "index", "core"],
-      ["FeedbackNotice", "stable", "index", "core"],
-      ["HoverActions", "stable", "index", "core"],
-      ["ImageDisclosure", "stable", "compositions", "conversation"],
-      ["Input", "stable", "index", "core"],
-      ["InputGroup", "stable", "index", "core"],
-      ["MarkdownBlockquote", "stable", "compositions", "conversation"],
-      ["MarkdownUnorderedList", "stable", "compositions", "conversation"],
-      ["MarkdownSurface", "stable", "compositions", "conversation"],
-      ["MarkdownTable", "experimental", "experimental", "conversation"],
-      ["Attachments", "experimental", "experimental", "conversation"],
-      ["MessageCodeBlock", "stable", "compositions", "conversation"],
-      ["NativeContent", "stable", "compositions", "conversation"],
-      ["NotificationToast", "stable", "index", "core"],
-      ["Popover", "stable", "index", "core"],
-      ["QuestionCard", "stable", "compositions", "conversation"],
-      ["ResourceScope", "stable", "compositions", "workbench"],
-      ["ScheduledWorkspace", "stable", "compositions", "workbench"],
-      ["Select", "stable", "index", "core"],
-      ["SettingsDialog", "stable", "compositions", "settings"],
-      ["SettingsDisclosure", "stable", "compositions", "core"],
-      ["SettingsGroupCard", "stable", "compositions", "settings"],
-      ["SettingsNavigation", "stable", "compositions", "workbench"],
-      ["SettingsPage", "stable", "compositions", "settings"],
-      ["SettingsRow", "stable", "compositions", "settings"],
-      ["SettingsSearchInput", "stable", "compositions", "settings"],
-      ["SettingsSection", "stable", "compositions", "settings"],
-      ["SettingsSegmentedTabs", "stable", "compositions", "settings"],
-      ["SettingsSelect", "stable", "compositions", "settings"],
-      ["SidePaneFrame", "stable", "compositions", "workbench"],
-      ["SidePaneLauncher", "stable", "compositions", "workbench"],
-      ["Skeleton", "stable", "index", "core"],
-      ["Spinner", "stable", "index", "core"],
-      ["SubagentPanel", "stable", "compositions", "conversation"],
-      ["Switch", "stable", "index", "core"],
-      ["Tabs", "stable", "index", "core"],
-      ["TaskContext", "stable", "compositions", "conversation"],
-      ["MemoTaskItem", "stable", "compositions", "workbench"],
-      ["TaskTitleOverflowText", "stable", "compositions", "workbench"],
-      ["Textarea", "stable", "index", "core"],
-      ["ThinkingStatus", "stable", "compositions", "conversation"],
-      ["Tooltip", "stable", "index", "core"],
-      ["WorkbenchShell", "stable", "compositions", "workbench"],
-      ["WorktreeDirectory", "stable", "compositions", "worktree"],
-      ["WorktreePicker", "stable", "compositions", "worktree"],
-      ["WorktreeSettings", "stable", "compositions", "worktree"],
-      ["WorktreeStatus", "stable", "compositions", "worktree"],
-      ["WorktreeWorkspace", "stable", "compositions", "worktree"],
-    ],
-  );
+  const src = new URL("../packages/ui/src/", import.meta.url);
+  const contracts = globSync("**/*.md", { cwd: src, exclude: ["generated/**"] })
+    .map((path) => parseComponentMetadata(readFileSync(new URL(path, src), "utf8"), path))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const identity = ({ id, title, status, entry, layer }) => [id, title, status, entry, layer];
+  assert.ok(contracts.length);
+  assert.deepEqual(manifest.components.map(identity), contracts.map(identity));
   assert.ok(
     manifest.components
       .find((component) => component.title === "Button")
       .api.includes("declare function Button"),
   );
-  for (const id of [
-    "action-button",
-    "activity-group",
-    "attachment-card",
-    "card",
-    "code-viewer",
-    "collapsible-text",
-    "command",
-    "command-details",
-    "composer-surface",
-    "composer-toolbar",
-    "context-menu",
-    "control-hint-tooltip",
-    "decision-card",
-    "dialog",
-    "diff-viewer",
-    "dropdown-menu",
-    "feedback-notice",
-    "image-disclosure",
-    "input",
-    "input-group",
-    "markdown-blockquote",
-    "markdown-list",
-    "markdown-surface",
-    "markdown-table",
-    "message-attachments",
-    "message-code-block",
-    "native-content",
-    "notification-toast",
-    "popover",
-    "question-card",
-    "resource-controls",
-    "select",
-    "settings-dialog",
-    "settings-disclosure",
-    "settings-group-card",
-    "settings-navigation",
-    "settings-page",
-    "settings-row",
-    "settings-search-input",
-    "settings-section",
-    "settings-segmented-tabs",
-    "settings-select",
-    "side-pane-frame",
-    "side-pane-launcher",
-    "skeleton",
-    "spinner",
-    "subagent-panel",
-    "switch",
-    "tabs",
-    "task-context",
-    "task-list-item",
-    "task-title-overflow",
-    "textarea",
-    "thinking-status",
-    "tooltip",
-    "workbench-shell",
-    "worktree-directory",
-    "worktree-picker",
-    "worktree-settings",
-    "worktree-status",
-    "worktree-workspace",
-  ]) {
+  for (const { id } of contracts) {
     const document = await page.evaluate(
       async (id) => (await fetch(`/docs/ui/${id}.md`)).text(),
       id,
@@ -388,6 +264,7 @@ export async function runUiLibrary(page, scratch, checks) {
       );
       assert.equal(colors.size, 4, "four levels have distinct rendered semantic colors");
       await live.getByRole("button", { name: "关闭示例提示", exact: true }).click();
+      await live.locator(".areal-notification-toast").waitFor({ state: "detached" });
       assert.equal(await live.locator(".areal-notification-toast").count(), 0);
       await live.getByRole("button", { name: "触发成功提示", exact: true }).click();
       await live.getByRole("status").filter({ hasText: "设置已保存" }).waitFor();
