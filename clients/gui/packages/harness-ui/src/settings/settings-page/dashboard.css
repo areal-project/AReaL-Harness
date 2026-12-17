@@ -67,6 +67,10 @@
   max-width: calc(var(--spacing-1) * 45);
   min-width: 0;
 }
+.usage-section-heading input:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-offset);
+}
 .usage-weekdays {
   flex: none;
   display: grid;

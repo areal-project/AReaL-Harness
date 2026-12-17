@@ -41,6 +41,9 @@
 .plugin-center .settings-segmented-tabs {
   margin-bottom: var(--spacing-section);
 }
+.plugin-center h2 {
+  margin: 0 0 calc(var(--spacing-inline) * 3 / 2);
+}
 .plugin-market-group {
   margin: var(--spacing-section) 0 calc(var(--spacing-field) * 2);
 }

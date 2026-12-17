@@ -65,7 +65,6 @@
   font-size: var(--text-ui-base);
   line-height: 1.5;
   font-weight: 600;
-  margin: 0 0 calc(var(--spacing-inline) * 3 / 2);
 }
 .plugin-catalog-row {
   display: flex;

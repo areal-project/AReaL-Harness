@@ -87,3 +87,7 @@
   font-size: var(--text-ui-sm);
   resize: none;
 }
+.browser-annotation-editor.expanded > textarea:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-offset);
+}
