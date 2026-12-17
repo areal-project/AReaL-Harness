@@ -739,7 +739,29 @@ async fn run_local_mode_inner(
                 // 新进程已持有 Host 锁；仅结算原准备中断，不重放停止或放行已派发的 UNKNOWN。
                 host.reconcile(&request_id).await?;
             }
-            Ok(_) => {}
+            Ok(record) => {
+                // 本代已独占 host.lock。只解除同一 Host 旧代的全局准入限制，项目仍须核查原服务代际。
+                let stale = host.stop.borrow().as_ref().is_some_and(|stop| {
+                    host.previous_generation_stop(stop)
+                        && record.as_ref().is_none_or(|op| {
+                            op.receipt["requestId"] == request_id
+                                && op.receipt["generation"] == stop["generation"]
+                                && host.previous_generation_stop(&op.receipt)
+                        })
+                });
+                if stale {
+                    // 缺失原操作时保留唯一的磁盘证据，不补造终态或重放停止。
+                    if let Some(record) = record {
+                        // 早期准入回执可能只在指针中保存目标。先持久化恢复后的原操作，再解除引用。
+                        let path = wire::operation_path(&host.home, &request_id);
+                        if !storage::read::<Operation>(&path)?.receipt["projects"].is_array() {
+                            storage::write(&path, &record)?;
+                        }
+                        std::fs::remove_file(directory.join("stop.json"))?;
+                    }
+                    host.stop.borrow_mut().take();
+                }
+            }
             Err(_) => {
                 // 未结算 stop 对应的操作文件损坏时，保留 host.stop 未知占位阻断新停止，但不拖垮 Host 启动。
                 crate::fault_events::record_and_log(
@@ -3868,6 +3890,20 @@ impl Host {
             "original generation has no confirmed Runtime cleanup receipt",
         ))
     }
+    fn previous_generation_stop(&self, receipt: &Value) -> bool {
+        receipt["version"] == VERSION
+            && receipt["hostId"] == self.identity.host_id
+            && receipt["generation"].as_str().is_some_and(|generation| {
+                generation != self.identity.generation && uuid::Uuid::parse_str(generation).is_ok()
+            })
+            && receipt["requestId"]
+                .as_str()
+                .is_some_and(|id| wire::request_id(id).is_ok())
+            && receipt["projects"].is_array()
+            && matches!(receipt["strategy"].as_str(), Some("ifIdle" | "cancel"))
+            && ReceiptState::of(receipt).is_some()
+    }
+
     async fn stop_target_superseded(
         &self,
         project_id: &str,
@@ -3919,8 +3955,9 @@ impl Host {
                 let prior_host_generation = record.receipt["generation"]
                     .as_str()
                     .is_some_and(|generation| generation != self.identity.generation);
-                // 桌面新代 Host 或激活后继项目时，若旧停止目标对应的服务代际已被替换或已停止，则放行而不篡改历史回执。
+                // 仅在目标服务已停止或被替换时放行后继，保留原代未结算回执。
                 let allow_superseded = activating
+                    || self.previous_generation_stop(&record.receipt)
                     || (prior_host_generation && self.stop_admission.app_run_id.is_some());
                 for target in targets {
                     if target["projectId"] != project_id

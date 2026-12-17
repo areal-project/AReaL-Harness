@@ -41,8 +41,17 @@ pub enum TransportConfig {
     },
 }
 
+pub(crate) fn validate_server_count(count: usize) -> Result<()> {
+    const MAX_MCP_SERVERS: usize = 64;
+    ensure!(
+        count <= MAX_MCP_SERVERS,
+        "at most {MAX_MCP_SERVERS} MCP servers are supported"
+    );
+    Ok(())
+}
+
 pub fn validate(servers: &BTreeMap<String, ServerConfig>) -> Result<()> {
-    ensure!(servers.len() <= 16, "at most 16 MCP servers are supported");
+    validate_server_count(servers.len())?;
     for (name, config) in servers {
         ensure!(
             !name.is_empty()
@@ -58,7 +67,8 @@ pub fn validate(servers: &BTreeMap<String, ServerConfig>) -> Result<()> {
         }
         if let Some(names) = &config.enabled_tools {
             ensure!(
-                names.len() <= 128 && names.iter().all(|v| !v.is_empty() && v.len() <= 256),
+                names.len() <= areal_protocol::MAX_REGISTERED_TOOLS
+                    && names.iter().all(|v| !v.is_empty() && v.len() <= 256),
                 "invalid MCP enabledTools"
             );
         }

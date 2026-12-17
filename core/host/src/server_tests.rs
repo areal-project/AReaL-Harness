@@ -3358,3 +3358,104 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
 
 #[path = "activation_recovery_tests.rs"]
 mod activation_recovery;
+
+#[tokio::test(flavor = "current_thread")]
+async fn fresh_host_detaches_dead_generation_stop_before_activation() {
+    for snapshot_only_targets in [false, true] {
+        tokio::task::LocalSet::new()
+            .run_until(check_fresh_host_stop(snapshot_only_targets))
+            .await;
+    }
+}
+
+async fn check_fresh_host_stop(snapshot_only_targets: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    storage::private_dir(&home.join("host/operations")).unwrap();
+    let host_id = uuid::Uuid::new_v4().to_string();
+    storage::write(&home.join("host/identity.json"), &host_id).unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    let workspace = root.path().canonicalize().unwrap().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    storage::private_dir(&home.join("data")).unwrap();
+    let registration = ProjectRegistration {
+        project_id: "project".into(),
+        workspace,
+        data_dir: home.join("data"),
+        source: ProjectSource::Cli,
+        default_binding: false,
+    };
+    let instance = Host::service_id(&registration);
+    let service_dir = storage::registry(&home, &instance).unwrap();
+    storage::private_dir(&service_dir).unwrap();
+    let generation = uuid::Uuid::new_v4().to_string();
+    let service_generation = uuid::Uuid::new_v4().to_string();
+    let service: Service = serde_json::from_value(json!({
+            "protocolVersion":1,"serviceId":instance,"generation":service_generation,
+            "workspace":registration.workspace,"dataDir":registration.data_dir,
+            "configFingerprint":"fixture","owner":{"kind":"host","hostId":host_id,"generation":generation},
+            "endpoint":"ws://127.0.0.1:1/","webUrl":"","authFile":service_dir.join("auth.json"),
+            "logFile":service_dir.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"
+        })).unwrap();
+    storage::write(&service_dir.join("service.json"), &service).unwrap();
+    let snapshot = json!({"version":1,"requestId":request,"hostId":host_id,
+            "generation":generation,"strategy":"ifIdle",
+            "state":"admissionUnknown","localRelay":{"state":"acceptedPending"},
+            "projects":[{"projectId":"project","serviceId":instance,
+                "serviceGeneration":service_generation,"requestId":uuid::Uuid::new_v4().to_string(),
+                "dispatch":"started","receipt":{"state":"admissionUnknown"}}]});
+    storage::write(&home.join("host/stop.json"), &snapshot).unwrap();
+    let mut receipt = snapshot.clone();
+    if snapshot_only_targets {
+        receipt["method"] = json!("host.stop");
+        receipt.as_object_mut().unwrap().remove("projects");
+    }
+    storage::write(
+        &wire::operation_path(&home, &request),
+        &Operation {
+            digest: "fixture".into(),
+            receipt,
+            evidence: Value::Null,
+        },
+    )
+    .unwrap();
+    let bin = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let task = tokio::task::spawn_local(run_local(RunOptions {
+        home: home.clone(),
+        bin_dir: bin,
+    }));
+    let client = loop {
+        if let Ok(client) = Client::connect_at(home.clone()).await {
+            break client;
+        }
+        assert!(!task.is_finished());
+        tokio::task::yield_now().await;
+    };
+    let status = client.status().await.unwrap();
+    assert_eq!(status.state, "running");
+    assert!(!status.stop_intent);
+    assert_ne!(status.generation, snapshot["generation"]);
+    assert!(!home.join("host/stop.json").exists());
+    assert_eq!(
+        client.operation(&request).await.unwrap().unwrap()["state"],
+        "admissionUnknown"
+    );
+    client
+        .register(&uuid::Uuid::new_v4().to_string(), registration)
+        .await
+        .unwrap();
+    let result = client
+        .stop(
+            &uuid::Uuid::new_v4().to_string(),
+            &status.generation,
+            StopStrategy::Cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["state"], "completed");
+    task.await.unwrap().unwrap();
+}

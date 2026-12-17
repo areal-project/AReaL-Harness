@@ -1,5 +1,7 @@
 use super::*;
-use areal_protocol::{DynamicToolResponse, ToolDefinition};
+use areal_protocol::{
+    DynamicToolResponse, MAX_REGISTERED_TOOLS, MAX_TOOL_DESCRIPTION_BYTES, ToolDefinition,
+};
 use serde::Serialize;
 
 pub const MAX_ARGUMENT_BYTES: usize = crate::model::MAX_TOOL_ARGUMENT_BYTES;
@@ -530,7 +532,10 @@ impl Registry {
         definition: ToolDefinition,
         backend: Backend,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(self.tools.len() < 128, "tool registry exceeds 128 tools");
+        anyhow::ensure!(
+            self.tools.len() < MAX_REGISTERED_TOOLS,
+            "tool registry exceeds {MAX_REGISTERED_TOOLS} tools"
+        );
         anyhow::ensure!(
             !definition.name.is_empty()
                 && definition.name.len() <= 64
@@ -541,8 +546,9 @@ impl Registry {
             "tool names must be 1..64 ASCII letters, digits, underscores or hyphens"
         );
         anyhow::ensure!(
-            !definition.description.is_empty() && definition.description.len() <= 8192,
-            "tool descriptions must be 1..8192 bytes"
+            !definition.description.is_empty()
+                && definition.description.len() <= MAX_TOOL_DESCRIPTION_BYTES,
+            "tool descriptions must be 1..{MAX_TOOL_DESCRIPTION_BYTES} bytes"
         );
         anyhow::ensure!(
             !self.tools.contains_key(&definition.name),
@@ -881,6 +887,81 @@ mod tests {
             );
         }
     }
+    #[cfg(unix)]
+    async fn discovered_tools(mode: &str) -> Vec<areal_mcp::McpTool> {
+        let root = tempfile::tempdir().unwrap();
+        let config = serde_json::from_value(json!({"transport":{"type":"stdio","command":"python3",
+            "args":[concat!(env!("CARGO_MANIFEST_DIR"),"/../mcp/tests/optional-server.py"),root.path().join("log"),mode]}})).unwrap();
+        let mut connections = areal_mcp::Connections::connect(
+            &[("fixture".into(), config)].into(),
+            &[("PATH".into(), std::env::var_os("PATH").unwrap())].into(),
+            root.path(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let tools = connections.tools();
+        connections.shutdown().await.unwrap();
+        tools
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn large_catalog_exposes_discovered_mcp_tools() {
+        let registry = Registry::new(true, &ToolExtensions::default()).unwrap();
+        let before = registry.definitions(true).len();
+        let registry = registry.with_mcp(discovered_tools("many").await).unwrap();
+        let definitions = registry.definitions(true);
+        assert_eq!(definitions.len(), before + 200);
+        assert_eq!(
+            definitions.last().unwrap()["function"]["name"],
+            "mcp__fixture__tool199"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn large_catalog_normalizes_only_external_descriptions() {
+        let tools = discovered_tools("descriptions").await;
+        let registry = Registry::default().with_mcp(tools).unwrap();
+        let description = |i| {
+            registry
+                .get(&format!("mcp__fixture__tool{i}"))
+                .unwrap()
+                .definition
+                .description
+                .clone()
+        };
+        assert_eq!(description(0), format!("{}界…", "界🚀".repeat(1169)));
+        assert_eq!(description(1), "MCP fixture: tool1");
+        assert_eq!(description(2), "MCP fixture: tool2");
+        assert_eq!(description(3), "x".repeat(8192));
+    }
+
+    #[test]
+    fn large_catalog_enforces_total_and_native_description_limits() {
+        let mut registry = Registry::new(true, &ToolExtensions::default()).unwrap();
+        let mut tool = definition(json!({"type":"object"}));
+        for invalid in [String::new(), "x".repeat(8193)] {
+            tool.description = invalid;
+            assert!(registry.insert(tool.clone(), Backend::Builtin).is_err());
+        }
+        tool.description = "valid".into();
+        for i in registry.tools.len()..512 {
+            tool.name = format!("extra_{i}");
+            registry.insert(tool.clone(), Backend::Client).unwrap();
+        }
+        assert_eq!(registry.definitions(true).len(), 512);
+        tool.name = "overflow".into();
+        assert_eq!(
+            registry
+                .insert(tool, Backend::Client)
+                .unwrap_err()
+                .to_string(),
+            "tool registry exceeds 512 tools"
+        );
+    }
+
     fn definition(schema: Value) -> ToolDefinition {
         ToolDefinition {
             name: "lookup".into(),

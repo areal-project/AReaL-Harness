@@ -29,6 +29,8 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
   - 拒绝回执结算：`state === "blocked"` 且空项目列表时须具备 `hostBlocked === true` 或 `preparationInterrupted === true`（Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`）。
   - 共享契约向量：[host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json) 由 Rust `core/host/tests/lifecycle_contract_vectors.rs` 与 GUI `clients/gui/scripts/desktop-owner.test.cjs` 共同校验。
 
+独立 Host 取得 `host.lock` 后，解除同一 Host 旧代的全局停止意图。原操作回执保留，未确认的项目停止仍阻止该项目的新操作，直到服务已停止或代际已更换。同代停止仍阻止新激活。
+
 桌面应用从当前安装包启动，忽略旧版本遗留的停止意图、构建缓存和升级记录。项目、历史与 Host 原始操作回执仍由各自的存储持有。
 
 ## 桌面退出受阻

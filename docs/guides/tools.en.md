@@ -112,7 +112,7 @@ Sent views are persisted with history and are not rewritten after configuration 
 
 Set `[tools] extensions_file="tools.json"` in user TOML. JSON may contain policy, tools, hooks, mcpServers, plugins and agents. It is limited to 1 MiB, validated at startup and never implicitly loaded from the workspace. See runnable plugin [tools.json](../../core/sdk-typescript/examples/tools.json) and the [MCP guide](mcp.en.md).
 
-Command definitions are `{definition:{name,description,inputSchema,outputSchema?},argv,timeoutMs}`. The registry allows 128 tools total, with unique 1–64-character ASCII letter/digit/underscore/hyphen names. Schemas use Draft 2020-12 without external `$ref`; input roots are objects and schema defaults are not injected.
+Command definitions are `{definition:{name,description,inputSchema,outputSchema?},argv,timeoutMs}`. The registry allows 512 tools total, with unique 1–64-character ASCII letter/digit/underscore/hyphen names. Schemas use Draft 2020-12 without external `$ref`; input roots are objects and schema defaults are not injected.
 
 Commands run at workspace root, reading one parameter JSON line without waiting for EOF. stdout contains one [DynamicToolResponse](../api/core.en.md#dynamic-tools); diagnostics go to stderr. Exit 0 with success=false is a confirmed business failure. Nonzero exit, timeout, truncation or malformed results may follow side effects and become UNKNOWN. Command-tool stdout is limited to 8 MiB and stderr to 16 KiB; hook stdout remains limited to 16 KiB. Larger text/structured results use the snapshot projection above. argv has no implicit shell or variable expansion.
 

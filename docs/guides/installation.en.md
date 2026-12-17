@@ -15,7 +15,7 @@ Only these architectures are validated. No Windows, Intel macOS or Linux arm64 p
 
 Before starting a new backend, the macOS GUI checks developer tools and system Python. If a dependency is missing, follow the installation guidance and click **Check again** after installation. The system interpreter remains a runtime prerequisite declared in the complete bundle's `manifest.json`.
 
-macOS bundles are ad-hoc signed, without Developer ID signing or notarization. Linux defaults to YOLO/full-access under the current user's permissions. Restricted/read-only scopes require `/usr/bin/bwrap` and usable user namespaces. Install `bubblewrap` on Ubuntu; restricted operations fail if user namespaces are disabled or AppArmor denies them, without silently expanding permissions. See [Runtime deployment](runtime.en.md).
+The macOS CLI may use Developer ID or retain its build signature. See `signing` in the bundled `manifest.json`. The CLI is not notarized. Linux defaults to YOLO/full-access under the current user's permissions. Restricted/read-only scopes require `/usr/bin/bwrap` and usable user namespaces. Install `bubblewrap` on Ubuntu; restricted operations fail if user namespaces are disabled or AppArmor denies them, without silently expanding permissions. See [Runtime deployment](runtime.en.md).
 
 ## Homebrew (macOS / Linux)
 

@@ -13,6 +13,11 @@ for line in sys.stdin:
   if mode=="fail":
    print(json.dumps({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"private-provider-secret"}}),flush=True);continue
   result={"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}
+  if mode=="descriptions":
+   descriptions=["界🚀"*1355+"!", "", "  ", "x"*8192]
+   result={"tools":[{"name":f"tool{i}","description":d,"inputSchema":{"type":"object"}} for i,d in enumerate(descriptions)]}
+  if mode=="many":
+   result={"tools":[{"name":f"tool{i}","description":"example","inputSchema":{"type":"object"}} for i in range(200)]}
  elif method=="tools/call":result={"content":[{"type":"text","text":"alive"}]}
  else:continue
  print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}),flush=True)

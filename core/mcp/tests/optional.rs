@@ -124,3 +124,38 @@ async fn required_failure_and_cancellation_rollback_every_started_server() {
         assert!(log(root.path(), "last").is_empty());
     }
 }
+
+#[tokio::test]
+async fn large_catalog_connects_many_servers_and_enforces_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let servers = |count| {
+        Value::Object(
+            (0..count)
+                .map(|i| {
+                    let name = format!("server_{i}");
+                    let server = required_server(root.path(), &name, "ok");
+                    (name, server)
+                })
+                .collect(),
+        )
+    };
+    let normalize =
+        |count| normalize_plugin_document(false, &servers(count), root.path(), root.path());
+    let configs = normalize(24).unwrap();
+    let mut connections = Connections::connect_plugins(
+        &configs.servers,
+        &env(),
+        root.path(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(connections.servers().len(), 24);
+    connections.shutdown().await.unwrap();
+    let configs = normalize(64).unwrap();
+    assert_eq!(configs.servers.len(), 64);
+    assert_eq!(
+        normalize(65).unwrap_err().to_string(),
+        "at most 64 MCP servers are supported"
+    );
+}

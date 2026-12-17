@@ -488,7 +488,7 @@ impl PluginDeclaration {
             bail!(error);
         }
         let servers = self.servers().expect("validated MCP envelope");
-        ensure!(servers.len() <= 16, "at most 16 MCP servers are supported");
+        crate::config::validate_server_count(servers.len())?;
         let root = absolute(package_root)?;
         let data = absolute(data_root)?;
         let mut out = PluginConfigOutcome::default();

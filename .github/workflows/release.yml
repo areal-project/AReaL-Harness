@@ -93,7 +93,22 @@ jobs:
           fi
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           python3 -m unittest discover -s scripts/tests -p test_release.py
+      - name: Select macOS CLI signing
+        id: signing
+        if: runner.os == 'macOS' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          CSC_NAME: ${{ secrets.CSC_NAME }}
+        run: |
+          if [[ -n "$CSC_NAME" ]]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Import CLI signing certificate
+        if: steps.signing.outputs.enabled == 'true'
+        uses: apple-actions/import-codesign-certs@fe74d46e82474f87e1ba79832ad28a4013d0e33a
+        with:
+          p12-file-base64: ${{ secrets.CSC_LINK }}
+          p12-password: ${{ secrets.CSC_KEY_PASSWORD }}
       - name: Package the complete release
+        env:
+          CSC_NAME: ${{ steps.signing.outputs.enabled == 'true' && secrets.CSC_NAME || '' }}
         run: |
           mkdir -p target/ci
           exec > >(tee -a target/ci/release.log) 2>&1

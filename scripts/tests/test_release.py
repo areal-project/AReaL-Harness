@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -374,36 +375,79 @@ class ReleaseTests(unittest.TestCase):
             result = "fixture-revision\n" if command[1] == "rev-parse" else ""
             return result if kwargs.get("text") else result.encode()
 
-        for valid in [True, False]:
-            destination = self.root / ("valid-package" if valid else "invalid-package")
+        identity = "Developer ID Application: Example (AAAAAAAAAA)"
+        for valid, signer, unsigned in [
+            (True, "", False),
+            (False, "", False),
+            (True, identity, False),
+            (False, identity, False),
+            (True, identity, True),
+        ]:
+            destination = self.root.resolve() / f"package-{valid}-{bool(signer)}-{unsigned}"
             calls = []
 
             def verify(command, **kwargs):
                 calls.append(command)
-                self.assertEqual(command[:3], ["/usr/bin/codesign", "--verify", "--strict"])
                 self.assertTrue(kwargs["check"])
-                if not valid:
-                    raise subprocess.CalledProcessError(1, command, stderr=b"invalid signature")
+                if signer and len(calls) == 2:
+                    self.assertEqual(
+                        command,
+                        [
+                            "/usr/bin/codesign",
+                            "--force",
+                            "--sign",
+                            signer,
+                            "--identifier",
+                            "org.areal.harness.core",
+                            "--options",
+                            "runtime",
+                            "--timestamp",
+                            str(destination / "bin/areal"),
+                        ],
+                    )
+                    Path(command[-1]).write_bytes(b"developer signed")
+                else:
+                    self.assertEqual(command[:3], ["/usr/bin/codesign", "--verify", "--strict"])
+                    if not valid and len(calls) == (3 if signer else 1):
+                        raise subprocess.CalledProcessError(1, command, stderr=b"invalid signature")
                 return subprocess.CompletedProcess(command, 0)
 
             with (
+                patch.dict(os.environ, {"CSC_NAME": signer}),
                 patch.object(package, "__file__", str(repository / "scripts/package.py")),
                 patch.object(package.platform, "system", return_value="Darwin"),
                 patch.object(package.platform, "machine", return_value="arm64"),
                 patch.object(package.subprocess, "run", side_effect=verify),
                 patch.object(package.subprocess, "check_output", side_effect=metadata),
                 patch.object(
-                    sys, "argv", ["package.py", "--profile", "debug", "--output", str(destination)]
+                    sys,
+                    "argv",
+                    ["package.py", "--profile", "debug", "--output", str(destination)]
+                    + (["--unsigned-local"] if unsigned else []),
                 ),
                 redirect_stdout(io.StringIO()),
-                self.subTest(valid=valid),
+                self.subTest(valid=valid, signer=bool(signer), unsigned=unsigned),
             ):
                 if valid:
                     package.main()
                     manifest = json.loads((destination / "manifest.json").read_text())
                     self.assertEqual(manifest["apiVersion"], "fixture-api-v1")
                     self.assertEqual(manifest["stateVersion"], 42)
-                    self.assertEqual(len(calls), len(names) + 2)
+                    if unsigned:
+                        self.assertEqual(calls, [])
+                        self.assertIn("no new signatures", manifest["signing"])
+                    else:
+                        self.assertEqual(len(calls), len(names) + 2 + (2 if signer else 0))
+                    if signer and not unsigned:
+                        self.assertIn("Developer ID", manifest["signing"])
+                        self.assertEqual(calls[2][-1], str(destination / "bin/areal"))
+                        self.assertEqual(calls[2][3], "-R")
+                        self.assertTrue(
+                            calls[2][4].startswith('=identifier "org.areal.harness.core"')
+                        )
+                        self.assertIn(
+                            "certificate leaf[field.1.2.840.113635.100.6.1.13]", calls[2][4]
+                        )
                     self.assertEqual(
                         manifest["thirdPartyComponents"][0]["license"], "GPL-3.0-or-later"
                     )
@@ -413,6 +457,9 @@ class ReleaseTests(unittest.TestCase):
                     for name in names:
                         relative = Path("bin" if name == "areal" else "libexec/areal") / name
                         original = (source / name).read_bytes()
+                        if signer and not unsigned and name == "areal":
+                            self.assertTrue(original.startswith(b"signed build artifact"))
+                            original = b"developer signed"
                         self.assertEqual((destination / relative).read_bytes(), original)
                         self.assertEqual(
                             manifest["files"][str(relative)], hashlib.sha256(original).hexdigest()
@@ -420,7 +467,7 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     with self.assertRaises(subprocess.CalledProcessError):
                         package.main()
-                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(len(calls), 3 if signer else 1)
                     self.assertFalse((destination / "manifest.json").exists())
 
     @unittest.skipUnless(
