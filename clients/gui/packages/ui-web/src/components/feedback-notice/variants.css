@@ -1,0 +1,30 @@
+.aui-feedback-notice {
+  @apply pointer-events-auto mx-2 mb-2 min-w-0 shrink-0 rounded-lg border border-border bg-surface px-3 py-2 text-ui-caption text-foreground;
+}
+.aui-feedback-notice-2 {
+  @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1;
+}
+.aui-feedback-notice-3 {
+  @apply flex min-w-0 flex-1 basis-64 items-start gap-2;
+}
+.aui-feedback-notice-4 {
+  @apply mt-0.5 shrink-0 text-destructive;
+}
+.aui-feedback-notice-text-destructive {
+  @apply mt-0.5 shrink-0 text-foreground-subtle;
+}
+.aui-feedback-notice-5 {
+  @apply min-w-0 break-words;
+}
+.aui-feedback-notice-6 {
+  @apply flex flex-wrap items-center gap-1;
+}
+.aui-feedback-notice-7 {
+  @apply size-7 shrink-0;
+}
+.aui-feedback-notice-8 {
+  @apply mt-1 min-w-0;
+}
+.aui-feedback-notice-9 {
+  @apply max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap text-foreground-subtle [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere];
+}

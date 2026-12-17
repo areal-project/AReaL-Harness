@@ -1,0 +1,42 @@
+.settings-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-field);
+  margin-bottom: calc(var(--spacing-inline) * 5 / 2);
+}
+.settings-toolbar > div {
+  display: flex;
+  gap: var(--spacing-inline);
+  flex-shrink: 0;
+}
+.settings-toolbar p {
+  flex: 1;
+  font-size: var(--text-ui-base);
+}
+.settings-empty {
+  padding: calc(var(--spacing-inline) * 5) var(--spacing-section);
+  text-align: center;
+  color: var(--color-foreground-subtle);
+}
+.settings-dialog {
+  max-height: calc(100dvh - var(--spacing-inline) * 8);
+  overflow: auto;
+}
+.resource-settings > .settings-toolbar {
+  align-items: center;
+  margin-bottom: var(--spacing-field);
+}
+.resource-settings > .settings-toolbar p {
+  color: var(--color-foreground);
+  font-weight: 500;
+}
+.resource-settings > .settings-toolbar p {
+  color: var(--color-muted-foreground);
+  font-size: var(--text-ui-sm);
+  font-weight: 400;
+}
+.plugin-settings .settings-toolbar {
+  margin: 0 0 var(--spacing-field);
+  gap: calc(var(--spacing-inline) * 3 / 2);
+}

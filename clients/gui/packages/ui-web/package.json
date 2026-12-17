@@ -1,0 +1,72 @@
+{
+  "name": "@areal/ui-web",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./command": {
+      "types": "./dist/command.d.ts",
+      "default": "./dist/command.js"
+    },
+    "./cn": {
+      "types": "./dist/lib/utils.d.ts",
+      "default": "./dist/lib/utils.js"
+    },
+    "./theme": {
+      "types": "./dist/theme.d.ts",
+      "default": "./dist/theme.js"
+    },
+    "./styles.css": "./dist/styles.css",
+    "./icons": {
+      "types": "./dist/icons.d.ts",
+      "default": "./dist/icons.js"
+    },
+    "./keyboard-shortcuts": {
+      "types": "./dist/lib/keyboard-shortcuts.d.ts",
+      "default": "./dist/lib/keyboard-shortcuts.js"
+    },
+    "./experimental": {
+      "types": "./dist/experimental.d.ts",
+      "default": "./dist/experimental.js"
+    },
+    "./observe-resize": {
+      "types": "./dist/lib/observe-resize.d.ts",
+      "default": "./dist/lib/observe-resize.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc && node scripts/build-css.mjs"
+  },
+  "devDependencies": {
+    "@typescript/native": "npm:typescript@7.0.2",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    "tailwindcss": "4.2.2",
+    "@tailwindcss/vite": "4.2.2",
+    "postcss": "8.5.34",
+    "lightningcss": "1.33.0"
+  },
+  "peerDependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.8.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.0",
+    "lucide-react": "1.47.0",
+    "cmdk": "1.1.1",
+    "@areal/ui-tokens": "workspace:*",
+    "@areal/ui-contracts": "workspace:*"
+  }
+}

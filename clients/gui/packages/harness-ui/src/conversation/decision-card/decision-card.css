@@ -1,0 +1,312 @@
+@keyframes areal-decision-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--spacing-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.decision-card {
+  container: decision-card / inline-size;
+  margin-bottom: var(--spacing-field);
+  padding: var(--spacing-field);
+  border: var(--border-width-default) solid var(--color-border-hairline);
+  border-radius: var(--radius-dialog);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-subtle);
+  color: var(--color-foreground);
+  font-size: var(--text-ui-base);
+  line-height: var(--line-height-ui);
+  animation: areal-decision-enter var(--motion-normal) var(--ease-enter);
+}
+.decision-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-inline) var(--spacing-field);
+  min-height: var(--line-height-ui);
+  margin-bottom: calc(var(--spacing-inline) / 2);
+}
+.decision-card-label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-ui-subtle);
+}
+.decision-card-label > svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+}
+.decision-card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+.decision-card-body {
+  max-height: min(40dvh, calc(var(--spacing-inline) * 48));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.decision-card-title {
+  margin: 0 0 var(--spacing-inline);
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-ui);
+  outline: none;
+}
+.decision-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+  margin-top: var(--composer-inset);
+}
+.decision-card-footer:empty {
+  display: none;
+}
+.decision-card .decision-button,
+.decision-card-footer [data-slot="button"] {
+  height: var(--spacing-control);
+  padding: 0 var(--composer-inset);
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-ui);
+}
+.decision-card .decision-primary {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+.decision-card .decision-primary:disabled {
+  background: var(--color-foreground-subtle);
+  color: var(--color-primary-foreground);
+}
+.decision-card kbd {
+  color: var(--color-foreground-subtlest);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--line-height-ui-sm);
+  padding: 0 calc(var(--spacing-inline) / 4);
+  border-radius: var(--radius-micro);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-ui-sm);
+}
+.decision-card .decision-primary kbd,
+.decision-card .decision-card-footer [data-variant="default"] kbd {
+  color: var(--color-primary-foreground);
+  background: transparent;
+  opacity: 0.78;
+}
+.decision-card .ui-feedback {
+  margin: var(--spacing-inline) 0 0;
+}
+.approval-preview {
+  margin: 0;
+  padding: var(--spacing-inline) var(--spacing-field);
+  border-radius: var(--radius-inset);
+  background: var(--color-surface-elevated);
+  color: var(--color-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-caption);
+  line-height: var(--line-height-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-browser-preview p {
+  margin: calc(var(--spacing-inline) / 2) 0;
+}
+.approval-browser-preview ol {
+  margin: var(--spacing-inline) 0;
+}
+.approval-browser-preview details {
+  margin-top: var(--spacing-inline);
+}
+.approval-scope-details {
+  margin-top: var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+  line-height: var(--line-height-ui-sm);
+}
+.approval-scope-details p {
+  margin: var(--spacing-inline) 0 0;
+}
+.approval-split {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+.decision-card .approval-split .decision-primary,
+.decision-card .approval-split > [data-slot="button"]:first-child {
+  border-radius: 0;
+  padding: 0 var(--spacing-inline) 0 var(--composer-inset);
+}
+.decision-card .approval-split .approval-scope-trigger,
+.decision-card .approval-split > [data-slot="button"]:last-child {
+  width: calc(var(--spacing-inline) * 13 / 4);
+  padding: 0 calc(var(--spacing-inline) * 3 / 4) 0 calc(var(--spacing-inline) / 2);
+  border-left: var(--border-width-default) solid
+    color-mix(in oklab, var(--color-primary-foreground) 22%, transparent);
+  border-radius: 0;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+.approval-scope-menu {
+  width: calc(var(--spacing-inline) * 141 / 4);
+  padding: calc(var(--spacing-inline) * 3 / 4);
+}
+.approval-scope-menu [role="menuitem"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--spacing-inline) / 4);
+  padding: var(--spacing-inline);
+}
+.approval-scope-menu small {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+}
+@container decision-card (max-width: 440px) {
+  .decision-card-footer {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 600px) {
+  .decision-card-footer {
+    flex-wrap: wrap;
+  }
+}
+
+.question-answer-bubble {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui-base);
+  line-height: var(--line-height-ui);
+}
+.question-answer-bubble p {
+  margin: 0;
+}
+.question-answer-bubble > div + div {
+  margin-top: calc(var(--spacing-inline) * 3 / 2);
+}
+.question-answer-title {
+  opacity: 0.7;
+  font-size: var(--text-ui-caption);
+  margin-bottom: calc(var(--spacing-inline) / 2) !important;
+}
+
+.decision-card:focus-visible {
+  outline: var(--focus-width) solid var(--color-foreground-subtle);
+  outline-offset: var(--focus-offset);
+}
+.decision-card-details {
+  margin-top: calc(var(--spacing-inline) / 2);
+}
+.decision-card-details > summary {
+  justify-content: flex-start;
+  width: fit-content;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  margin-inline-start: calc(-1 * var(--spacing-inline));
+  border-radius: var(--radius-control);
+  color: var(--color-foreground-subtle);
+}
+.decision-card-details > summary:hover {
+  background: var(--color-hover);
+  color: var(--color-foreground);
+}
+.decision-card-details > summary .settings-disclosure-action {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-ui-xs);
+  opacity: 0.75;
+}
+.decision-card-details > summary:hover .settings-disclosure-action {
+  background: transparent;
+  opacity: 1;
+}
+.decision-card-details > div {
+  padding-top: calc(var(--spacing-inline) / 2);
+}
+.approval-summary {
+  margin: 0 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  overflow-wrap: anywhere;
+}
+.approval-target {
+  margin: 0 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+  overflow-wrap: anywhere;
+}
+.approval-command-summary {
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: var(--spacing-inline) var(--composer-inset);
+  border: var(--border-width-default) solid var(--color-border-hairline);
+  background: var(--color-surface);
+  color: var(--color-foreground-subtle);
+  border-radius: var(--radius-inset);
+  font: var(--text-ui-caption)/var(--line-height-ui) var(--font-mono);
+}
+
+.approval-command-summary > code {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font: inherit;
+}
+
+/* Approval summaries stay bounded; complete values remain in the closed details. */
+.decision-card[data-interaction="approval"] .decision-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.approval-summary {
+  margin: 0 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  overflow-wrap: anywhere;
+}
+.approval-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-request-context {
+  display: grid;
+  gap: var(--spacing-inline);
+  margin: 0 0 var(--spacing-field);
+  font-size: var(--text-ui-sm);
+}
+.approval-request-context dt {
+  color: var(--color-foreground-subtle);
+}
+.approval-request-context dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

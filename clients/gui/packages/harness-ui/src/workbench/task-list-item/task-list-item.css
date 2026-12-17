@@ -1,0 +1,51 @@
+.navigation-task-row[data-state="idle"]:not([aria-current="page"]):not(:hover)
+  .navigation-task-title {
+  color: color-mix(in srgb, var(--color-foreground) 36%, var(--color-foreground-subtle));
+}
+
+.task-status-slot {
+  position: relative;
+  display: flex;
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  order: 1;
+}
+
+.task-row-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-shrink: 0;
+}
+
+.task-status-dot {
+  display: inline-block;
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.task-status-dot[data-status="needsYou"] {
+  background: var(--color-status-attention);
+}
+
+.task-status-failed {
+  width: var(--activity-chevron-size);
+  height: var(--activity-chevron-size);
+  color: var(--color-status-attention);
+}
+
+.task-status-dot[data-status="unread"] {
+  background: var(--color-brand);
+}
+
+.task-status-arc {
+  width: var(--activity-chevron-size);
+  height: var(--activity-chevron-size);
+  color: var(--color-status-running);
+  flex-shrink: 0;
+}

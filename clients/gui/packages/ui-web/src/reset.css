@@ -1,0 +1,13 @@
+:where([data-aui-slot], .aui-root) {
+  box-sizing: border-box;
+  border: 0 solid;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+.aui-root {
+  font: var(--text-ui-base)/1.5 var(--font-sans);
+  color: var(--color-foreground);
+}

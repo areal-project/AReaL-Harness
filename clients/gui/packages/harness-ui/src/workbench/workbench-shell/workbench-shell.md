@@ -1,0 +1,42 @@
+---
+id: workbench-shell
+title: WorkbenchShell
+summary: 工作台框架、页头、侧栏和面板宽度过渡。
+status: stable
+entry: compositions
+layer: workbench
+category: composition
+aliases: ["工作台框架、页头、侧栏和面板宽度过渡"]
+related: ["button"]
+exports: ["WorkbenchShell", "WorkspaceHeader", "WorkSurface", "NavigationSidebar"]
+---
+
+# WorkbenchShell 工作台框架、页头、侧栏和面板宽度过渡
+
+## 何时使用
+
+工作台框架、页头、侧栏和面板宽度过渡，沿现有生产用途。
+
+## 组成
+
+本合同覆盖WorkbenchShell, WorkspaceHeader, WorkSurface, NavigationSidebar。API由同目录TS声明生成，复合组件共用一份合同。
+
+## 状态
+
+引用 [R-UI-COMMON-009](../../../README.md#共同合同)。
+
+## 内容
+
+引用 [R-UI-COMMON-011](../../../README.md#共同合同)。
+
+## 可访问性
+
+引用 [R-UI-COMMON-012](../../../README.md#共同合同)。
+
+## 规则
+
+引用 [R-UI-COMMON-013](../../../README.md#共同合同)。
+
+## 示例
+
+[组件目录与可操作实例](../../../../../renderer/design-system.html?ui-library#component-workbench-shell)。真实业务路径沿原生产专项验证。

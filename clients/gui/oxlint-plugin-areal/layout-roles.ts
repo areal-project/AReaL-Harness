@@ -18,5 +18,9 @@ const shellOwners = new Set([
 ]);
 
 export function ownsLayoutRole(file: string) {
-  return file.startsWith("packages/ui/src/") || shellOwners.has(file);
+  return (
+    file.startsWith("packages/ui-web/src/") ||
+    file.startsWith("packages/harness-ui/src/") ||
+    shellOwners.has(file)
+  );
 }

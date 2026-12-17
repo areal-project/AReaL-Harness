@@ -1,0 +1,21 @@
+.aui-slider {
+  @apply w-full;
+}
+.aui-slider-2 {
+  @apply min-w-control-lg;
+}
+.aui-slider-3 {
+  @apply min-w-[calc(var(--spacing-inline)*17)];
+}
+.aui-slider-control {
+  @apply relative flex h-control w-full touch-none items-center select-none;
+}
+.aui-slider-control-2 {
+  @apply h-1 w-full rounded-full bg-foreground/15;
+}
+.aui-slider-control-3 {
+  @apply h-full rounded-full bg-brand;
+}
+.aui-slider-thumb {
+  @apply size-control rounded-full border border-border bg-control-thumb shadow-subtle has-focus-visible:ring-2 has-focus-visible:ring-brand;
+}

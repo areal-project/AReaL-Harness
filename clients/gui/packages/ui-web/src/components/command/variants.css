@@ -1,0 +1,63 @@
+.aui-command {
+  @apply flex size-full flex-col overflow-hidden bg-transparent p-0 text-foreground;
+}
+.aui-command-2 {
+  @apply flex size-full flex-col overflow-hidden rounded-xl bg-popover p-1 text-popover-foreground;
+}
+.aui-command-3 {
+  @apply top-1/3 translate-y-0 overflow-hidden p-0;
+}
+.aui-command-4 {
+  @apply sr-only;
+}
+.aui-command-input-wrapper {
+  @apply p-1 border-b border-border;
+}
+.aui-command-input-wrapper-2 {
+  @apply h-8 border-0 !bg-transparent hover:border-input-border-hover;
+}
+.aui-command-input {
+  @apply min-h-(--spacing-6) w-full text-ui-base/relaxed text-foreground outline-hidden placeholder:text-foreground-subtlest disabled:cursor-not-allowed disabled:opacity-50;
+}
+.aui-command-input-2 {
+  @apply size-4 shrink-0 text-foreground-subtlest;
+}
+.aui-command-list {
+  @apply max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none;
+}
+.aui-command-empty {
+  @apply px-4 py-5 text-center text-ui-base/relaxed text-foreground-subtle;
+}
+.aui-command-empty-2 {
+  @apply py-6 text-center text-ui-base/relaxed;
+}
+.aui-command-group {
+  @apply overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2.5 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-ui-base **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-foreground-subtle;
+}
+.aui-command-group-2 {
+  @apply border-b border-border last:border-b-0;
+}
+.aui-command-separator {
+  @apply -mx-1 my-1 h-px bg-border/50;
+}
+.aui-command-item {
+  @apply relative flex cursor-default items-center gap-2 rounded-lg text-ui-base/relaxed outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 hover:bg-menu-hover data-selected:bg-menu-hover data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-selected:*:[svg]:text-foreground;
+}
+.aui-command-item-2 {
+  @apply size-6 min-h-6 shrink-0 justify-center p-0 text-foreground-subtle;
+}
+.aui-command-item-3 {
+  @apply min-h-8 cursor-pointer px-2 py-1 text-ui-base;
+}
+.aui-command-item-4 {
+  @apply min-h-7 px-2.5 py-1.5;
+}
+.aui-command-item-5 {
+  @apply bg-selected data-selected:bg-selected;
+}
+.aui-command-item-6 {
+  @apply size-4 ml-auto !text-foreground-subtle hidden group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:inline-block;
+}
+.aui-command-shortcut {
+  @apply ml-auto text-ui-xs tracking-widest text-foreground-subtlest group-data-selected/command-item:text-foreground;
+}

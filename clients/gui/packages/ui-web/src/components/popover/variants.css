@@ -1,0 +1,30 @@
+.aui-popover {
+  @apply z-(--layer-popover) outline-none;
+}
+.aui-popover-content {
+  @apply flex max-w-(--available-width) max-h-(--available-height) rounded-overlay border border-popover-border text-ui-base text-popover-foreground shadow-overlay overflow-x-hidden overflow-y-auto outline-none [app-region:no-drag];
+}
+.aui-popover-content-2 {
+  @apply w-72 flex-col gap-0 bg-menu p-0;
+}
+.aui-popover-content-3 {
+  @apply w-auto flex-row gap-inline bg-popover p-1;
+}
+.aui-popover-content-4 {
+  @apply w-auto flex-col gap-0 bg-popover p-0;
+}
+.aui-popover-content-5 {
+  @apply w-72 flex-col gap-field bg-popover p-2.5;
+}
+.aui-popover-header {
+  @apply flex flex-col gap-1 text-ui-base;
+}
+.aui-popover-title {
+  @apply text-ui-base font-medium;
+}
+.aui-popover-description {
+  @apply text-ui-sm leading-normal wrap-anywhere text-foreground;
+}
+.aui-popover-description-2 {
+  @apply text-muted-foreground;
+}

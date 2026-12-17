@@ -235,7 +235,9 @@
     "@areal/ui-tokens": "workspace:*",
     "@areal/ui-contracts": "workspace:*",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "@typescript/native": "npm:typescript@7.0.2"
+    "@typescript/native": "npm:typescript@7.0.2",
+    "@areal/ui-web": "workspace:*",
+    "@areal/harness-ui": "workspace:*"
   },
   "engines": {
     "node": "^22.19.0 || ^24.11.0 || >=26.0.0"

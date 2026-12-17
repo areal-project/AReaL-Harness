@@ -1,0 +1,20 @@
+@import "./workbench/workbench-shell/workbench-shell.css";
+@import "./workbench/settings-navigation/settings-navigation.css";
+@import "./workbench/scheduled-workspace/scheduled-workspace.css";
+@import "./workbench/task-title-overflow/task-title-overflow.css";
+@import "./workbench/bots-workspace/bots-workspace.css";
+@import "./workbench/popover-sidebar/popover-sidebar.css";
+@import "./workbench/automation-template-dialog/automation-template-dialog.css";
+@import "./workbench/task-list-item/task-list-item.css";
+/* 单行尾部渐隐截断：用于摘要条、导航项等高密度文本，替代生硬省略号。 */
+.text-fade-truncate {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(
+    to right,
+    var(--color-foreground) calc(100% - var(--spacing-section)),
+    transparent 100%
+  );
+}
