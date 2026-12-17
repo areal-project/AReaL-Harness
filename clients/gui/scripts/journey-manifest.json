@@ -288,6 +288,8 @@
         "clients/gui/packages/ui/tokens.json",
         "clients/gui/packages/ui/src/styles.css",
         "clients/gui/packages/ui/src/components/**",
+        "clients/gui/packages/ui/src/testing/physics-dom.ts",
+        "clients/gui/packages/ui/src/settings/settings-segmented-tabs/**",
         "clients/gui/packages/ui/src/workbench/**",
         "clients/gui/packages/ui/src/conversation/**",
         "clients/gui/renderer/src/app-shell/**",

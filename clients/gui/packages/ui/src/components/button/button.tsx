@@ -44,14 +44,15 @@ const buttonVariants = cva(
       size: {
         default:
           "h-control gap-1 px-2 text-ui-caption has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        xs: "h-control-xs gap-1 rounded-sm px-2 text-ui-caption has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-2.5",
+        xs: "min-h-6 min-w-6 h-control-xs gap-1 rounded-sm px-2 text-ui-caption has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-2.5",
         sm: "h-control-sm gap-1 px-2 text-ui-caption/(--line-height-relaxed) has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         lg: "h-control-lg gap-1 rounded-button px-2.5 text-ui-caption has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
-        chip: "h-control-xs gap-1 rounded-pill px-2 text-ui-caption [&_svg:not([class*='size-'])]:size-3.5",
+        chip: "min-h-6 min-w-6 h-control-xs gap-1 rounded-pill px-2 text-ui-caption [&_svg:not([class*='size-'])]:size-3.5",
         auto: "h-auto min-h-0 gap-inline px-2 py-1.5 text-ui-caption whitespace-normal text-start",
         rail: "size-(--rail-button-size) rounded-navigation [&_svg:not([class*='size-'])]:size-(--icon-size-rail)",
         icon: "size-control [&_svg:not([class*='size-'])]:size-4",
-        "icon-xs": "size-control-xs rounded-sm [&_svg:not([class*='size-'])]:size-2.5",
+        "icon-xs":
+          "min-h-6 min-w-6 size-control-xs rounded-sm [&_svg:not([class*='size-'])]:size-2.5",
         "icon-sm": "size-control-sm [&_svg:not([class*='size-'])]:size-3",
         "icon-lg": "size-control-lg rounded-button [&_svg:not([class*='size-'])]:size-4",
         none: "h-auto min-h-0 p-0",

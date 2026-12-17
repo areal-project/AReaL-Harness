@@ -171,7 +171,7 @@ function applyTableFocusTarget(
   control?.focus({ preventScroll: true });
 }
 export {
-  MarkdownTableRows,
+  type MarkdownTableRows,
   buildMarkdownTableText,
   buildCsvTableText,
   resolveMarkdownTableStickyScrollbarMode,

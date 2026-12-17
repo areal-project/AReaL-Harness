@@ -32,7 +32,7 @@ const selectTriggerVariants = cva(
           "border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-expanded:bg-destructive aria-expanded:text-destructive-foreground",
       },
       size: {
-        xs: "h-control-xs rounded-sm pl-2 pr-1 text-ui-base [&_svg:not([class*='size-'])]:size-2.5",
+        xs: "min-h-6 min-w-6 h-control-xs rounded-sm pl-2 pr-1 text-ui-base [&_svg:not([class*='size-'])]:size-2.5",
         sm: "h-control-sm rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3",
         default:
           "h-control rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3.5",
