@@ -97,6 +97,7 @@
 | [MarkdownTableRow](../packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx) |
 | [MarkdownTableHead](../packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx) |
 | [MarkdownTableCell](../packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx) |
+| [TrajectoryWorkspace](../packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.tsx) |
 
 <!-- END GENERATED: components -->
 

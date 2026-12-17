@@ -1,3 +1,4 @@
+import { ComposerDock } from "@areal/harness-ui/compositions";
 import { FileTrigger, Button } from "@areal/ui-web";
 import { ComposerRequestStack } from "@areal/harness-ui/compositions";
 import { composerUploads } from "../ComposerUploadState.js";
@@ -46,7 +47,7 @@ export function renderComposerDock({
     composerUploads(draft.uploadOwner).states.get(failedAttachment)?.state === "unknown";
   const technicalAdmissionError = isTechnicalErrorMessage(draft.admissionError);
   return (
-    <div className="composer-dock" data-v4-composer-dock="true">
+    <ComposerDock>
       {desktopUnsupported && (
         <span id={session.compatibilityDescription} className="sr-only">
           {t("backend.updateRequired")}
@@ -215,6 +216,6 @@ export function renderComposerDock({
         {session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"} 发送 · Shift+Enter 换行
         · / 命令
       </div>
-    </div>
+    </ComposerDock>
   );
 }

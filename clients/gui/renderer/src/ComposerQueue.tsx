@@ -247,8 +247,8 @@ export function ComposerQueue({
           <span>{editingId ? "编辑期间队列暂停" : "队列已暂停"}</span>
           {!editingId && (
             <Button
-              unstyled
-              data-slot={undefined}
+              variant="inline-link"
+              size="none"
               type="submit"
               disabled={locked}
               onClick={() => void edit({ operation: "resume" })}
@@ -346,27 +346,27 @@ export function ComposerQueue({
                 <span>{t("chat.queue.sendNow")}</span>
               </Button>
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="ghost"
+                size="icon-sm"
                 type="submit"
                 disabled={locked}
                 aria-label={`删除排队消息 ${queueLabel(item)}`}
                 title="删除"
                 onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
               >
-                <Trash2 size={17} />
+                <Trash2 className="size-4" />
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
                     <Button
-                      unstyled
-                      data-slot={undefined}
+                      variant="ghost"
+                      size="icon-sm"
                       type="submit"
                       disabled={locked}
                       aria-label={`更多操作 ${queueLabel(item)}`}
                     >
-                      <Ellipsis size={18} />
+                      <Ellipsis className="size-4" />
                     </Button>
                   }
                 />

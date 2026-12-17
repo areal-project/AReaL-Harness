@@ -27,10 +27,10 @@ export { SettingsSearchInput } from "@areal/harness-ui/compositions";
 export { SettingsDialog, SettingsToolbar } from "@areal/harness-ui/compositions";
 export { EmptySettings } from "@areal/harness-ui/compositions";
 export { SettingsNavigation } from "@areal/harness-ui/compositions";
-export { ComposerSurface } from "@areal/harness-ui/compositions";
+export { ComposerSurface, ComposerDock } from "@areal/harness-ui/compositions";
 export { CommandDetails } from "@areal/harness-ui/compositions";
 export { TaskContext } from "@areal/harness-ui/compositions";
-export { ActivityGroup } from "@areal/harness-ui/compositions";
+export { ActivityGroup, UserMessageBubble } from "@areal/harness-ui/compositions";
 export {
   ActivityRow,
   ActivityRowButton,
@@ -60,12 +60,13 @@ export {
   WorkspaceHeader,
   WorkSurface,
   NavigationSidebar,
+  StartupSurface,
 } from "@areal/harness-ui/compositions";
 export { SidePaneFrame } from "@areal/harness-ui/compositions";
 export { SidePaneLauncher } from "@areal/harness-ui/compositions";
 export { TaskTitleOverflowText } from "@areal/harness-ui/compositions";
 export { MemoTaskItem } from "@areal/harness-ui/compositions";
-export { ResourceScope, CatalogEmpty } from "@areal/harness-ui/compositions";
+export { ResourceScope, CatalogEmpty, ResourceCatalog } from "@areal/harness-ui/compositions";
 export { ScheduledWorkspace } from "@areal/harness-ui/compositions";
 export { WorktreePicker } from "@areal/harness-ui/compositions";
 export { WorktreeStatus } from "@areal/harness-ui/compositions";
@@ -105,3 +106,4 @@ export { MarkdownTableBody } from "@areal/harness-ui/compositions";
 export { MarkdownTableRow } from "@areal/harness-ui/compositions";
 export { MarkdownTableHead } from "@areal/harness-ui/compositions";
 export { MarkdownTableCell } from "@areal/harness-ui/compositions";
+export { TrajectoryWorkspace } from "@areal/harness-ui/compositions";

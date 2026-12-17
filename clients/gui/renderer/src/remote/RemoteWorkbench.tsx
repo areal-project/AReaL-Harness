@@ -24,7 +24,7 @@ import type { Action, CommandName, Data } from "../services.js";
 import type { LexicalChatInputHandle } from "../LexicalChatInput.js";
 import { remoteQueueInput } from "../data-shapes.js";
 import "../styles.css";
-import "../workbench.css";
+import "@areal/harness-ui/surfaces.css";
 import "./remote.css";
 
 type API = {

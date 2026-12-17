@@ -2940,7 +2940,14 @@ try {
     "renderer/src/DraftComposer.tsx",
     "renderer/src/ProjectlessDraft.tsx",
     "renderer/src/WorktreeStarter.tsx",
-    "renderer/src/workbench.css",
+    "renderer/src/workspace.layout.css",
+    "packages/harness-ui/src/surfaces.css",
+    ...Array.from(
+      (await readFile(join(gui, "packages/harness-ui/src/surfaces.css"), "utf8")).matchAll(
+        /@import "\.\/([^"]+\.css)";/g,
+      ),
+      ([, path]) => `packages/harness-ui/src/${path}`,
+    ),
   ];
   files.push(
     "../../core/engine/src/desktop/model_selection.rs",

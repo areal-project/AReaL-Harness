@@ -1,3 +1,4 @@
+import { TrajectoryWorkspace } from "@areal/harness-ui/compositions";
 import { Button, EmptyState } from "@areal/ui-web";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
@@ -523,9 +524,8 @@ export function ModelTrajectoryPane({
     !initialLoading && (coverage.length > 0 || hasActiveFilter || timelineRange !== null);
 
   return (
-    <section
+    <TrajectoryWorkspace
       ref={paneRef}
-      className="trajectory-pane"
       aria-label={t("trace.panel")}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
@@ -641,88 +641,88 @@ export function ModelTrajectoryPane({
         </div>
       )}
 
-      <div className="trajectory-split">
-        <div className="trajectory-ledger-scroll trajectory-scroll">
-          {initialLoading ? (
-            <div className="trajectory-empty" role="status">
-              <EmptyState size="compact" title={t("trace.loading")} />
-            </div>
-          ) : projection.allRecords.length === 0 && !tree.turns.length && !tree.children.length ? (
-            <div className="trajectory-empty">
-              <EmptyState
-                size="compact"
-                title={t("trace.empty")}
-                description={t("trace.emptyDescription")}
-              />
-            </div>
-          ) : hasActiveFilter && filteredRecords.length === 0 ? (
-            <div className="trajectory-empty">
-              <EmptyState
-                size="compact"
-                title={t("trace.noMatches")}
-                description={t("trace.notice")}
-                action={
-                  <Button size="xs" variant="outline" type="button" onClick={resetFilters}>
-                    {t("trace.clearFilters")}
-                  </Button>
-                }
-              />
-            </div>
-          ) : (
-            <TrajectoryLedger
-              rootModel={projection.root}
+      <TrajectoryWorkspace.Split
+        inspector={
+          effectiveSelectedTarget && (
+            <TrajectoryInspector
+              target={effectiveSelectedTarget}
               title={title}
-              now={now}
+              projectId={projectId}
+              action={action}
+              query={query}
               readErrors={readErrors}
+              recordsById={projection.recordsById}
+              requestsById={projection.requestsById}
               turnsByKey={projection.turnsByKey}
-              collapsedTurns={collapsedTurns}
-              collapsedAssistants={collapsedAssistants}
-              openExecutions={openExecutions}
-              expandedSubagentsDefault={hasActiveFilter}
-              selectedTarget={effectiveSelectedTarget}
-              activeTurnKey={activeTurnKey}
-              timelineFocusIds={timelineFocusIds}
-              visibleRecordIds={filteredIdSet}
-              sortedRecords={sort === "duration" ? filteredRecords : null}
+              width={inspectorWidth}
+              onWidthChange={setInspectorWidth}
               onSelectTarget={(nextTarget) => {
-                setSelectedTarget(nextTarget);
                 if (nextTarget.type === "record") {
-                  setFocusRecordId(nextTarget.recordId);
+                  revealRecord(nextTarget.recordId, true);
+                } else {
+                  setSelectedTarget(nextTarget);
                 }
               }}
-              onToggleTurn={toggleTurn}
-              onToggleAssistant={toggleAssistant}
-              onToggleExecution={toggleExecution}
-              onClearTimelineSelection={() => setTimelineRange(null)}
+              onJumpExecution={jumpExecution}
+              onClose={() => setSelectedTarget(null)}
             />
-          )}
-        </div>
-
-        {effectiveSelectedTarget && (
-          <TrajectoryInspector
-            target={effectiveSelectedTarget}
+          )
+        }
+      >
+        {initialLoading ? (
+          <div className="trajectory-empty" role="status">
+            <EmptyState size="compact" title={t("trace.loading")} />
+          </div>
+        ) : projection.allRecords.length === 0 && !tree.turns.length && !tree.children.length ? (
+          <div className="trajectory-empty">
+            <EmptyState
+              size="compact"
+              title={t("trace.empty")}
+              description={t("trace.emptyDescription")}
+            />
+          </div>
+        ) : hasActiveFilter && filteredRecords.length === 0 ? (
+          <div className="trajectory-empty">
+            <EmptyState
+              size="compact"
+              title={t("trace.noMatches")}
+              description={t("trace.notice")}
+              action={
+                <Button size="xs" variant="outline" type="button" onClick={resetFilters}>
+                  {t("trace.clearFilters")}
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <TrajectoryLedger
+            rootModel={projection.root}
             title={title}
-            projectId={projectId}
-            action={action}
-            query={query}
+            now={now}
             readErrors={readErrors}
-            recordsById={projection.recordsById}
-            requestsById={projection.requestsById}
             turnsByKey={projection.turnsByKey}
-            width={inspectorWidth}
-            onWidthChange={setInspectorWidth}
+            collapsedTurns={collapsedTurns}
+            collapsedAssistants={collapsedAssistants}
+            openExecutions={openExecutions}
+            expandedSubagentsDefault={hasActiveFilter}
+            selectedTarget={effectiveSelectedTarget}
+            activeTurnKey={activeTurnKey}
+            timelineFocusIds={timelineFocusIds}
+            visibleRecordIds={filteredIdSet}
+            sortedRecords={sort === "duration" ? filteredRecords : null}
             onSelectTarget={(nextTarget) => {
+              setSelectedTarget(nextTarget);
               if (nextTarget.type === "record") {
-                revealRecord(nextTarget.recordId, true);
-              } else {
-                setSelectedTarget(nextTarget);
+                setFocusRecordId(nextTarget.recordId);
               }
             }}
-            onJumpExecution={jumpExecution}
-            onClose={() => setSelectedTarget(null)}
+            onToggleTurn={toggleTurn}
+            onToggleAssistant={toggleAssistant}
+            onToggleExecution={toggleExecution}
+            onClearTimelineSelection={() => setTimelineRange(null)}
           />
         )}
-      </div>
-    </section>
+      </TrajectoryWorkspace.Split>
+    </TrajectoryWorkspace>
   );
 }

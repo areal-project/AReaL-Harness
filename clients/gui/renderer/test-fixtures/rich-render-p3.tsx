@@ -19,12 +19,13 @@ import {
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { CollapsibleText, revealCollapsedInChat } from "../src/CollapsibleText";
+import { MessageResponse } from "../src/components/ai-elements/message";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { TooltipProvider } from "@areal/ui-web";
 import type { Action, Data, PlatformServices } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const params = new URLSearchParams(window.location.search);
 const testCase = params.get("case") ?? "rich-turn";
@@ -786,7 +787,17 @@ function App() {
   return (
     <ApplicationIntlProvider>
       <TooltipProvider>
-        {testCase === "markdown-recovery" ? (
+        {testCase === "prose-links" ? (
+          <main className="assistant-message">
+            <MessageResponse fileLinks onOpenFileLink={noop} onOpenExternalUrl={noop} webPreviews>
+              {[
+                "See [https://example.org/" + "long".repeat(20) + "](https://example.org/guide).",
+                "## Read [src/renderer/components/markdown/MessageResponse.tsx](./src/MessageResponse.tsx)",
+                "[Preview](http://localhost/preview)",
+              ].join("\n\n")}
+            </MessageResponse>
+          </main>
+        ) : testCase === "markdown-recovery" ? (
           <MarkdownRecoveryHarness />
         ) : testCase === "chunk-8-to-9" ? (
           <Chunk8To9Harness />

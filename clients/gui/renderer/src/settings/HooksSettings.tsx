@@ -382,8 +382,7 @@ export function HooksSettings({
               {t("settings.hooksSettings.commandArgumentsJSONArray")}
               <div className="w-full font-mono">
                 <Textarea
-                  unstyled
-                  data-slot={undefined}
+                  variant="default"
                   aria-label={t("settings.hooksSettings.commandArgumentsJSONArray")}
                   placeholder={t("settings.hooksSettings.commandArgumentsPlaceholder")}
                   className="w-full min-h-32"

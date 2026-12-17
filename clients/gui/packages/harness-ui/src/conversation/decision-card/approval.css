@@ -1,0 +1,26 @@
+.interaction {
+  padding: var(--spacing-field);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-popover);
+  margin: 0 0 calc(var(--spacing-inline) * 3 / 2);
+  max-height: min(45dvh, calc(var(--spacing-inline) * 45));
+  overflow: auto;
+}
+.interaction strong {
+  display: block;
+  margin-bottom: var(--spacing-inline);
+}
+.interaction pre {
+  max-height: calc(var(--spacing-inline) * 30);
+  overflow: auto;
+  margin: var(--spacing-inline) 0;
+}
+.permission-choice-label {
+  font-size: var(--text-ui-caption);
+  font-weight: 430;
+}
+.permission-choice-description {
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--ui-font-size) + 0px);
+}

@@ -389,8 +389,8 @@ export function ScopedSkillsSettings({
               <label>
                 {t("settings.scopedSkillsSettings.skillInstructions")}
                 <Textarea
-                  unstyled
-                  data-slot={undefined}
+                  variant="default"
+                  className="min-h-48! max-h-120"
                   required
                   rows={8}
                   value={draft.content}

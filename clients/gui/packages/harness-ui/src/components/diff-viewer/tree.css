@@ -1,0 +1,117 @@
+.review-resource-layout {
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.review-tree-pane {
+  position: relative;
+}
+.review-change-scroll {
+  padding: 0 0 calc(var(--spacing-inline) * 3 / 2);
+}
+.review-file-tree {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0 calc(var(--spacing-inline) / 2);
+}
+.review-file-tree-filter {
+  display: flex;
+  flex-shrink: 0;
+  padding: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) / 2)
+    var(--border-width-default);
+}
+.review-file-filter-field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: var(--spacing-control);
+  gap: calc(var(--spacing-inline) / 2);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-navigation);
+  background: var(--color-viewer-control);
+}
+.review-file-filter-icon {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+  margin-left: var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  pointer-events: none;
+}
+.review-file-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+  width: calc(100% - var(--spacing-inline));
+  height: var(--navigation-row-height);
+  margin: 0 calc(var(--spacing-inline) / 2);
+  padding: 0 calc(var(--spacing-inline) / 2);
+  border: 0;
+  border-radius: var(--radius-compact);
+  font-size: var(--text-ui-caption);
+  font-weight: 400;
+  line-height: var(--line-height-ui-sm);
+  color: var(--color-foreground);
+}
+.review-tree-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: var(--border-width-default) solid
+    color-mix(in lab, var(--color-review-tree-guide-ink) 25%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-normal) var(--ease-standard);
+  pointer-events: none;
+}
+.review-file-tree [role="tree"]:hover .review-tree-guide {
+  opacity: 0.75;
+}
+.review-file-tree .review-tree-guide[data-active-ancestor="true"] {
+  opacity: 1;
+}
+.review-file-tree-row:hover {
+  background: var(--color-surface-hover);
+}
+.review-file-tree-row[aria-selected="true"] {
+  background: var(--color-selected);
+}
+.review-file-tree-row:focus-visible {
+  outline: var(--border-width-default) solid var(--color-input-border-focused);
+  outline-offset: calc(var(--border-width-default) * -1);
+}
+.review-file-tree-stats {
+  display: flex;
+  gap: calc(var(--spacing-inline) / 2);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Workspace and review trees share search/row roles; each keeps its own state. */
+.workspace-tree-search-row {
+  display: flex;
+  flex-shrink: 0;
+  padding: var(--spacing-inline) calc(var(--spacing-inline) / 2) var(--border-width-default);
+}
+.workspace-tree-search-row [aria-label="文件树更多"] {
+  flex-shrink: 0;
+  margin-right: calc(var(--spacing-inline) / 4);
+}
+[data-changed-only="true"] .workspace-tree-search-row .review-file-filter-field {
+  border-color: var(--color-input-border-focused);
+}
+.workspace-file-tree-row.review-file-tree-row {
+  width: 100%;
+  height: var(--spacing-control);
+  margin: 0;
+  line-height: var(--spacing-control);
+  padding-left: calc(
+    calc(var(--spacing-inline) / 4) + var(--workspace-file-tree-depth) * var(--spacing-inline)
+  );
+  outline: none;
+}
+.workspace-file-tree-row.review-file-tree-row:focus-visible {
+  outline: var(--border-width-default) solid var(--color-input-border-focused);
+  outline-offset: calc(var(--border-width-default) * -1);
+}

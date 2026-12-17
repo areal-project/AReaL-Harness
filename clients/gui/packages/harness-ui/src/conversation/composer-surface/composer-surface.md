@@ -8,11 +8,14 @@ layer: conversation
 category: input
 aliases: ["对话输入表面"]
 related: ["composer-toolbar", "button"]
+exports: ["ComposerSurface", "ComposerDock"]
 ---
 
 # ComposerSurface 对话输入表面
 
 ## 何时使用
+
+ComposerDock 为草稿与会话提供同宽的输入区域，队列、附件和目录在此组合。编辑状态与发送顺序由调用方提供。
 
 `R-COMPOSERSURFACE-001` 主聊天、Side和草稿等任务输入。普通设置值不使用此表面，仍用原Input/SettingsRow。
 

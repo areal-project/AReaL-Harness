@@ -1,0 +1,150 @@
+.user-message {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+.user-message-content {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.user-attachments {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+  margin-bottom: var(--spacing-inline);
+}
+.user-bubble {
+  max-width: var(--message-bubble-max);
+  min-width: 0;
+  padding: var(--spacing-inline) var(--spacing-field);
+  border: 0;
+  background: var(--color-user-message);
+  color: var(--color-user-message-text);
+  border-radius: var(--radius-message);
+  line-height: var(--conversation-line);
+}
+.assistant-message {
+  margin: 0 0 var(--conversation-gap);
+}
+.assistant-message-final {
+  margin-bottom: 0;
+}
+/* Compact top-level Markdown blocks without changing list/code internals or line height. */
+.conversation-markdown:not(.user-message-body) > :not(:last-child),
+.conversation-markdown:not(.user-message-body) > div > :not(:last-child) {
+  margin-block: 0 var(--conversation-gap);
+}
+.conversation-markdown:not(.user-message-body) > p + p,
+.conversation-markdown:not(.user-message-body) > div > p + p {
+  margin-block-start: 0;
+}
+.conversation-markdown,
+.conversation-markdown > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--conversation-line);
+}
+
+.user-message-body,
+.user-message-body > div {
+  white-space: normal;
+  letter-spacing: normal;
+}
+.user-message-body > *,
+.user-message-body > div > * {
+  margin-block: 0;
+}
+.user-message-body > p,
+.user-message-body > div > p {
+  white-space: pre-wrap;
+}
+.user-message-body > * + p,
+.user-message-body > div > * + p {
+  margin-block-start: var(--content-font-size, var(--text-ui-base));
+}
+.user-message-body > p + *,
+.user-message-body > div > p + * {
+  margin-block-start: var(--content-font-size, var(--text-ui-base));
+}
+.user-message-body > h1,
+.user-message-body > div > h1 {
+  font-size: var(--text-user-message-heading);
+  line-height: 1.333333;
+  margin-block: calc(var(--text-user-message-heading) * 2 / 3)
+    calc(var(--text-user-message-heading) / 3);
+}
+.user-message-body > h1:first-child,
+.user-message-body > div > h1:first-child {
+  margin-block-start: 0;
+}
+.user-message-body > ul,
+.user-message-body > div > ul {
+  padding-inline-start: var(--spacing-section);
+}
+.user-message-body li {
+  padding-inline-start: calc(var(--spacing-inline) * 3 / 4);
+  margin-block: 0;
+}
+.user-message-body li::marker {
+  color: currentColor;
+}
+.user-message-with-skills > .user-message-body,
+.user-message-with-skills > .user-message-body > div,
+.user-message-with-skills > .user-message-body > p:first-child,
+.user-message-with-skills > .user-message-body > div > p:first-child {
+  display: inline;
+}
+.user-message-skill {
+  display: inline;
+  white-space: nowrap;
+  margin-inline-end: calc(var(--spacing-inline) * 3 / 4);
+  color: var(--color-file-reference);
+}
+.user-message-skill > svg {
+  display: inline-block;
+  margin-inline-end: calc(var(--spacing-inline) / 2);
+}
+.tool-call {
+  font-size: var(--text-ui-caption);
+  margin: var(--spacing-inline) 0;
+  border-radius: var(--radius-control);
+  border: var(--border-width-default) solid var(--color-border);
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 3 / 2);
+}
+.tool-call summary {
+  cursor: var(--interactive-cursor, pointer);
+}
+.tool-call pre {
+  padding: var(--spacing-inline) 0;
+  max-height: calc(var(--spacing-inline) * 35);
+  overflow: auto;
+  color: var(--color-foreground-subtle);
+}
+.turn-status {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-content-caption);
+  margin: var(--spacing-inline) 0 var(--spacing-field);
+}
+/* Application appearance preferences: independent typography roles and compact settings. */
+.assistant-message,
+.user-bubble {
+  font-family: var(--font-content, var(--font-sans));
+  font-size: var(--content-font-size, var(--text-ui-base));
+  --text-ui-base: var(--text-conversation);
+  font-weight: var(--ui-font-weight);
+  letter-spacing: normal;
+}
+.user-bubble {
+  line-height: var(--conversation-line);
+}
+.assistant-message > * {
+  letter-spacing: normal;
+}
+.assistant-message {
+  font-weight: 400;
+}

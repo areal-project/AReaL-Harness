@@ -112,7 +112,7 @@ export function UserMessageBody({
           key={`${skill.source}:${skill.id}:${skill.revision}:${index}`}
           className="user-message-skill"
         >
-          <Box size={16} aria-hidden="true" />
+          <Box size={16} aria-hidden="true" className="align-[-0.125em]" />
           {formatSkillMentionDisplayLabel(skill.name)}
         </span>
       ))}

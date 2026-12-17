@@ -1,3 +1,4 @@
+import { StartupSurface } from "@areal/harness-ui/compositions";
 import { Button, Spinner } from "@areal/ui-web";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
@@ -123,8 +124,7 @@ export function StartupScreen({
     onQuit();
   };
   return (
-    <div className="startup-screen" data-testid="startup-loading">
-      <div className="startup-drag-region" aria-hidden="true" />
+    <StartupSurface>
       {settingsPage !== undefined ? (
         <div className="startup-settings">
           <Button variant="ghost" size="sm" onClick={onCloseSettings}>
@@ -226,6 +226,6 @@ export function StartupScreen({
           )}
         </div>
       )}
-    </div>
+    </StartupSurface>
   );
 }

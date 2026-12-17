@@ -24,7 +24,7 @@ import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles.css";
-import "../workbench.css";
+import "@areal/harness-ui/surfaces.css";
 import "./preview.css";
 import { ConversationComposer } from "../ConversationComposer.js";
 import { ApprovalRequest } from "../ApprovalRequest.js";

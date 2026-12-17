@@ -57,7 +57,19 @@ function BrowserButton({ className, ...props }: ComponentProps<typeof Button>) {
     <Button {...props} variant="ghost" size="none" className={cn("browser-icon", className)} />
   );
 }
+function BrowserNavigation({ children }: Pick<ComponentProps<"div">, "children">) {
+  return <div className="browser-navigation-controls">{children}</div>;
+}
+function ReviewTree({ children }: Pick<ComponentProps<"section">, "children">) {
+  return (
+    <section className="review-file-tree" data-testid="review-file-tree">
+      {children}
+    </section>
+  );
+}
 export const SidePaneFrame = Object.assign(Frame, {
+  BrowserNavigation,
+  ReviewTree,
   BrowserButton,
   Header,
   Layout,

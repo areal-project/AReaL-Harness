@@ -1,0 +1,38 @@
+.composer-attachments {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-inline);
+}
+.composer-attachments {
+  align-items: flex-start;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  margin-bottom: calc(var(--spacing-inline) * 3 / 2);
+  max-height: calc(var(--spacing-1) * 67.5);
+  overflow-y: auto;
+  padding: calc(var(--spacing-inline) / 4);
+}
+.composer-attachment-row {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-inline);
+  margin-bottom: var(--spacing-inline);
+  max-height: calc(var(--spacing-1) * 67.5);
+  overflow-y: auto;
+  padding: calc(var(--spacing-inline) / 4);
+}
+.composer-attachment-row:empty {
+  display: none;
+}
+.composer-attachment-row > .composer-attachments {
+  display: contents;
+}
+.composer-attachment-row .review-comment-attachment {
+  order: 1;
+  padding: 0;
+  max-width: 100%;
+}

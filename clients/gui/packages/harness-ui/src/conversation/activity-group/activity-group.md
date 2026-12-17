@@ -8,11 +8,14 @@ layer: conversation
 category: activity
 aliases: ["活动组"]
 related: ["activity-row", "disclosure", "image-disclosure", "thinking-status"]
+exports: ["ActivityGroup", "UserMessageBubble"]
 ---
 
 # ActivityGroup 活动分组
 
 ## 何时使用
+
+UserMessageBubble 使用阅读字号并限制消息行宽。展开状态、附件和消息操作由会话保留，过程正文与最终答复共享行高。
 
 `R-ACTIVITYGROUP-001` 同一轮、同一项目内连续工具活动的按需阅读；单条活动用 `presentation="inline"` 直接呈现，数量增长后切回 `collapsible`，保持同一实例和子记录身份。不跨用户消息、助手说明或最终回答合并，不混合不同轮次或项目。
 

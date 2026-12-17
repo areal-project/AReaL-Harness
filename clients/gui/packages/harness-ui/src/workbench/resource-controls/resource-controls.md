@@ -8,12 +8,14 @@ layer: workbench
 category: composition
 aliases: ["资源作用范围选择与目录空态"]
 related: ["button"]
-exports: ["ResourceScope", "CatalogEmpty"]
+exports: ["ResourceScope", "CatalogEmpty", "ResourceCatalog"]
 ---
 
 # ResourceScope 资源作用范围选择与目录空态
 
 ## 何时使用
+
+ResourceCatalog 为技能和工具提供一致的标题、搜索与资源行，窄栏下保留图标、名称和操作入口。
 
 资源作用范围选择与目录空态，沿现有生产用途。
 

@@ -37,3 +37,11 @@ export function ComposerSurface({
     </div>
   );
 }
+
+export function ComposerDock({ children }: { children: ReactNode }) {
+  return (
+    <div className="composer-dock" data-v4-composer-dock="true">
+      {children}
+    </div>
+  );
+}

@@ -31,7 +31,7 @@ import type { ThreadFindMatch, VirtualTranscriptHandle } from "../src/messages/t
 import { turnUiStateStore } from "../src/messages/turnUiStateStore";
 import type { Action, CommandName, Data, Snapshot } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 // --- 仅测试夹具使用的资源与渲染计数探针（必须在首次挂载 Messages 之前安装） ---
 

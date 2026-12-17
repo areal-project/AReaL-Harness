@@ -1,0 +1,246 @@
+/* === 2. Three-lane interactive overview timeline === */
+
+.trajectory-timeline {
+  position: relative;
+  flex: none;
+  border-bottom: var(--border-width-default) solid var(--color-border);
+  background: var(--color-surface-fog);
+  user-select: none;
+}
+
+.trajectory-timeline-plot {
+  display: grid;
+  grid-template-columns: calc(var(--spacing-inline) * 6) minmax(0, 1fr);
+  height: calc(var(--spacing-inline) * 7);
+  overflow: hidden;
+}
+
+.trajectory-timeline-labels {
+  position: relative;
+  border-right: var(--border-width-default) solid var(--color-border-hairline);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  line-height: 1;
+}
+
+.trajectory-timeline-labels span {
+  position: absolute;
+  right: var(--spacing-1);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: calc(var(--spacing-1) * 5 / 2);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.trajectory-timeline-labels span:nth-child(1) {
+  top: calc(var(--spacing-1) * 7 / 4);
+}
+
+.trajectory-timeline-labels span:nth-child(2) {
+  top: calc(var(--spacing-1) * 23 / 4);
+}
+
+.trajectory-timeline-labels span:nth-child(3) {
+  top: calc(var(--spacing-1) * 39 / 4);
+}
+
+.trajectory-timeline-track {
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.trajectory-timeline-track[data-panning="true"] {
+  cursor: grabbing;
+}
+
+.trajectory-timeline-track:focus-visible {
+  outline: var(--border-width-default) solid var(--color-brand);
+  outline-offset: -1px;
+}
+
+.trajectory-timeline-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  white-space: nowrap;
+}
+
+.trajectory-timeline-lanes {
+  position: absolute;
+  z-index: 2;
+  top: var(--spacing-2);
+  bottom: var(--spacing-2);
+  left: var(--trajectory-domain-left);
+  width: var(--trajectory-domain-width);
+}
+
+.trajectory-timeline-boundaries {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: var(--trajectory-domain-left);
+  width: var(--trajectory-domain-width);
+  pointer-events: none;
+}
+
+.trajectory-timeline-lanes[data-animate-viewport="true"],
+.trajectory-timeline-boundaries[data-animate-viewport="true"] {
+  transition: left var(--motion-normal) var(--ease-standard);
+}
+
+.trajectory-timeline-boundary {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--trajectory-turn-left);
+  width: var(--border-width-default);
+  background: var(--color-border);
+}
+
+.trajectory-timeline-span {
+  position: absolute;
+  top: calc(var(--trajectory-span-lane) * var(--spacing-4));
+  left: calc(var(--trajectory-span-left) + var(--trajectory-span-gap));
+  width: max(
+    calc(var(--spacing-1) * 3 / 4),
+    calc(var(--trajectory-span-width) - var(--trajectory-span-gap) - var(--trajectory-span-gap))
+  );
+  height: calc(var(--spacing-1) * 9 / 4);
+  min-width: calc(var(--spacing-1) * 3 / 4);
+  border-radius: var(--radius-indicator);
+  background: var(--color-foreground-subtle);
+  opacity: 0.85;
+  cursor: pointer;
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.trajectory-timeline-span[data-timeline-span="user"] {
+  background: var(--color-trajectory-user);
+}
+
+.trajectory-timeline-span[data-timeline-span="context"] {
+  background: var(--trajectory-context-color);
+}
+
+.trajectory-timeline-span[data-timeline-span="assistant"] {
+  background: var(--trajectory-assistant-color);
+  opacity: 1;
+}
+
+.trajectory-timeline-span[data-timeline-span="assistant"][data-assistant-timing="true"] {
+  background: linear-gradient(
+    to right,
+    var(--trajectory-assistant-ttft-color) 0,
+    var(--trajectory-assistant-ttft-color) var(--trajectory-assistant-ttft),
+    var(--trajectory-assistant-color) var(--trajectory-assistant-ttft),
+    var(--trajectory-assistant-color) 100%
+  );
+}
+
+.trajectory-timeline-span[data-timeline-span="tool"],
+.trajectory-timeline-span[data-timeline-span="subtool"] {
+  background: var(--color-trajectory-tool-call);
+  opacity: 1;
+}
+
+.trajectory-timeline-span[data-error="true"] {
+  background: var(--color-status-error);
+  opacity: 1;
+}
+
+.trajectory-timeline-span[data-selected="false"] {
+  opacity: 0.2;
+}
+
+.trajectory-timeline-span[data-search-match="false"] {
+  opacity: 0.14;
+}
+
+.trajectory-timeline-span[data-hovered="true"]:not([data-current="true"]) {
+  z-index: 2;
+  opacity: 1;
+  box-shadow:
+    0 0 0 1px var(--color-background),
+    0 0 0 calc(var(--spacing-1) / 2) color-mix(in srgb, var(--color-brand) 80%, transparent);
+}
+
+.trajectory-timeline-span[data-current="true"] {
+  z-index: 3;
+  opacity: 1;
+  box-shadow:
+    0 0 0 1px var(--color-background),
+    0 0 0 calc(var(--spacing-1) / 2) var(--color-brand);
+}
+
+.trajectory-timeline-hover-line {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  left: clamp(
+    0px,
+    calc(var(--trajectory-hover-left) - 1px),
+    calc(100% - calc(var(--spacing-1) / 2))
+  );
+  width: calc(var(--spacing-1) / 2);
+  background: var(--color-brand);
+  pointer-events: none;
+}
+
+.trajectory-timeline-selection {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: var(--trajectory-selection-left);
+  width: var(--trajectory-selection-width);
+  min-width: 1px;
+  background: color-mix(in srgb, var(--color-brand) 14%, transparent);
+  box-shadow:
+    -100vw 0 0 100vw color-mix(in srgb, var(--color-background) 55%, transparent),
+    100vw 0 0 100vw color-mix(in srgb, var(--color-background) 55%, transparent);
+  pointer-events: none;
+}
+
+.trajectory-timeline-selection[data-dragging="true"] {
+  background: color-mix(in srgb, var(--color-brand) 20%, transparent);
+}
+
+.trajectory-timeline-selection-edges {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  left: var(--trajectory-selection-left);
+  width: var(--trajectory-selection-width);
+  min-width: 1px;
+  pointer-events: none;
+}
+
+.trajectory-timeline-selection-edges::before,
+.trajectory-timeline-selection-edges::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--spacing-1) / 2);
+  background: var(--color-brand);
+  content: "";
+}
+
+.trajectory-timeline-selection-edges::before {
+  left: 0;
+}
+
+.trajectory-timeline-selection-edges::after {
+  right: 0;
+}

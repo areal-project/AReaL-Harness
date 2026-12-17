@@ -17,7 +17,7 @@ export {
 } from "./settings/settings-dialog/settings-dialog.js";
 export { DecisionCard } from "./conversation/decision-card/decision-card.js";
 export { CollapsibleText } from "./conversation/collapsible-text/collapsible-text.js";
-export { ActivityGroup } from "./conversation/activity-group/activity-group.js";
+export { ActivityGroup, UserMessageBubble } from "./conversation/activity-group/activity-group.js";
 export {
   ActivityRow,
   ActivityRowButton,
@@ -30,7 +30,7 @@ export { ImageDisclosure } from "./conversation/image-disclosure/image-disclosur
 export { TaskContext } from "./conversation/task-context/task-context.js";
 export { SubagentPanel } from "./conversation/subagent-panel/subagent-panel.js";
 export { ThinkingStatus } from "./conversation/thinking-status/thinking-status.js";
-export { ComposerSurface } from "./conversation/composer-surface/composer-surface.js";
+export { ComposerSurface, ComposerDock } from "./conversation/composer-surface/composer-surface.js";
 export {
   ComposerToolbar,
   ComposerActionButton,
@@ -85,6 +85,7 @@ export {
 } from "./settings/shortcut-capture/shortcut-capture.js";
 export {
   WorkbenchShell,
+  StartupSurface,
   WorkspaceHeader,
   WorkSurface,
   NavigationSidebar,
@@ -95,7 +96,11 @@ export { SettingsNavigation } from "./workbench/settings-navigation/settings-nav
 export type { SettingsNavigationGroup } from "./workbench/settings-navigation/settings-navigation.js";
 export { TaskTitleOverflowText } from "./workbench/task-title-overflow/task-title-overflow.js";
 export { MemoTaskItem } from "./workbench/task-list-item/task-list-item.js";
-export { ResourceScope, CatalogEmpty } from "./workbench/resource-controls/resource-controls.js";
+export {
+  ResourceScope,
+  ResourceCatalog,
+  CatalogEmpty,
+} from "./workbench/resource-controls/resource-controls.js";
 export { ScheduledWorkspace } from "./workbench/scheduled-workspace/scheduled-workspace.js";
 export { WorktreePicker } from "./worktree/worktree-picker/worktree-picker.js";
 export { WorktreeStatus } from "./worktree/worktree-status/worktree-status.js";
@@ -133,3 +138,4 @@ export {
   type MarkdownTableHeadProps,
   type MarkdownTableCellProps,
 } from "./conversation/markdown-table/markdown-table.js";
+export { TrajectoryWorkspace } from "./workbench/trajectory-workspace/trajectory-workspace.js";

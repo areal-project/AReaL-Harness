@@ -437,8 +437,8 @@ function ComposerSkillTag({
         </PopoverContent>
       </Popover>
       <Button
-        unstyled
-        data-slot={undefined}
+        variant="ghost"
+        size="icon-sm"
         type="button"
         disabled={disabled}
         aria-label={`移除技能 ${skill.name} ${skill.source}`}

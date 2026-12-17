@@ -7,7 +7,7 @@ import { useTaskWorkspace } from "../src/state/taskWorkspace";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import type { Action, Data } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const query = new URLSearchParams(location.search);
 const recovery = query.get("recovery");

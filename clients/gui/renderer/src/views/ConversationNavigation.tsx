@@ -349,7 +349,8 @@ function SidebarSearch() {
             <div className="search">
               <SearchIcon size={18} />
               <Input
-                unstyled
+                variant="bare"
+                size="sm"
                 autoFocus
                 role="combobox"
                 aria-expanded={results.length > 0}
@@ -419,7 +420,9 @@ function SidebarSearch() {
                       role="option"
                       aria-selected={isActive}
                       data-search-active={isActive ? "true" : undefined}
-                      unstyled
+                      variant="row"
+                      align="start"
+                      size="none"
                       key={`${entry.row.owner.id}:${entry.row.summary.id}`}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => selectResult(entry)}

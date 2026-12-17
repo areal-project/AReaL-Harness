@@ -111,8 +111,8 @@ export function ComposerCatalog({
         <div className="composer-catalog-search">
           <SearchIcon />
           <Input
-            unstyled
-            data-slot={undefined}
+            variant="bare"
+            size="sm"
             ref={search}
             aria-label={catalog.searchLabel ?? t("chat.composer.catalogSearch")}
             placeholder={catalog.searchLabel ?? t("chat.composer.catalogSearch")}
@@ -185,8 +185,8 @@ export function ComposerCatalog({
                   <p role="alert" className="composer-catalog-empty">
                     {catalog.files.error}
                     <Button
-                      unstyled
-                      data-slot={undefined}
+                      variant="inline-link"
+                      size="none"
                       type="button"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={catalog.files.refresh}
@@ -210,13 +210,12 @@ export function ComposerCatalog({
             {rows.map((row, i) =>
               row.group !== group ? null : (
                 <Button
-                  unstyled
-                  data-slot={undefined}
+                  align="start"
                   id={`${id}-${i}`}
                   key={row.value}
                   type="button"
-                  variant="ghost"
-                  size="sm"
+                  variant="row"
+                  size="none"
                   className="w-full"
                   role="option"
                   aria-label={
@@ -263,7 +262,7 @@ export function ComposerCatalog({
         {catalog.error && (
           <p role="alert" className="composer-catalog-empty">
             {catalog.error}
-            <Button unstyled data-slot={undefined} type="button" onClick={catalog.refresh}>
+            <Button variant="inline-link" size="none" type="button" onClick={catalog.refresh}>
               {t("chat.composer.retryCatalog")}
             </Button>
           </p>

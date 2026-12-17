@@ -246,7 +246,7 @@ export function WorkbenchSettings({
       ) : !project ? (
         <div className="settings-empty">
           <p>{t("settings.chooseProject")}</p>
-          <Button unstyled onClick={() => void choose()}>
+          <Button variant="outline" size="sm" onClick={() => void choose()}>
             {t("settings.openProject")}
           </Button>
         </div>

@@ -142,7 +142,8 @@ export function BrowserToolbar({
           <Globe />
         )}
         <Input
-          unstyled
+          variant="bare"
+          size="sm"
           key={draft ? "draft" : url}
           ref={address}
           name="url"

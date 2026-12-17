@@ -55,7 +55,14 @@
       "id": "activity-group",
       "contract": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.css"
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/transcript.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/messages.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/progress.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/tools.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/turn-navigation.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/hook-stats.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/actions.css"
       ],
       "internalSelectors": [
         ".areal-activity-group",
@@ -238,7 +245,15 @@
     {
       "id": "diff-viewer",
       "contract": "clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.md",
-      "styles": [],
+      "styles": [
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/totals.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/toolbar.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/comments.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/turn-summary.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/tree.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/files.css",
+        "clients/gui/packages/harness-ui/src/components/diff-viewer/pierre.css"
+      ],
       "internalSelectors": [],
       "enforces": []
     },
@@ -305,14 +320,19 @@
     {
       "id": "resource-controls",
       "contract": "clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md",
-      "styles": [],
+      "styles": ["clients/gui/packages/harness-ui/src/workbench/resource-controls/catalog.css"],
       "internalSelectors": [],
       "enforces": []
     },
     {
       "id": "side-pane-frame",
       "contract": "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md",
-      "styles": [],
+      "styles": [
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/terminal.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/utility.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/browser.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/preview.css"
+      ],
       "internalSelectors": [],
       "enforces": []
     },
@@ -464,7 +484,8 @@
       "id": "decision-card",
       "contract": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.css"
+        "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.css",
+        "clients/gui/packages/harness-ui/src/conversation/decision-card/approval.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -500,7 +521,8 @@
       "id": "image-disclosure",
       "contract": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.css"
+        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.css",
+        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/inspection.css"
       ],
       "internalSelectors": [".areal-image-disclosure", ".areal-image-content"],
       "enforces": []
@@ -509,7 +531,13 @@
       "id": "composer-surface",
       "contract": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.css"
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/draft.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/dock.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/attachments.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/catalog.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/models.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -517,7 +545,10 @@
     {
       "id": "task-context",
       "contract": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md",
-      "styles": ["clients/gui/packages/harness-ui/src/conversation/task-context/task-context.css"],
+      "styles": [
+        "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.css",
+        "clients/gui/packages/harness-ui/src/conversation/task-context/usage.css"
+      ],
       "internalSelectors": [".areal-task-context"],
       "enforces": []
     },
@@ -569,7 +600,12 @@
     {
       "id": "settings-page",
       "contract": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md",
-      "styles": ["clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.css"],
+      "styles": [
+        "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/fields.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/usage.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/providers.css"
+      ],
       "internalSelectors": [],
       "enforces": []
     },
@@ -602,7 +638,12 @@
       "id": "workbench-shell",
       "contract": "clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css"
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/base.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/startup.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/navigation.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/frame.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/search.css"
       ],
       "internalSelectors": [".areal-workbench"],
       "enforces": []
@@ -710,6 +751,19 @@
       "contract": "clients/gui/packages/ui-web/src/components/sheet/sheet.md",
       "styles": ["clients/gui/packages/ui-web/src/components/sheet/sheet.css"],
       "internalSelectors": [".areal-sheet-overlay", ".areal-sheet-content"],
+      "enforces": []
+    },
+    {
+      "id": "trajectory-workspace",
+      "contract": "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.md",
+      "styles": [
+        "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-toolbar.css",
+        "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-timeline.css",
+        "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-ledger.css",
+        "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-inspector.css",
+        "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-json.css"
+      ],
+      "internalSelectors": [".trajectory-pane", ".trajectory-split", ".trajectory-ledger-scroll"],
       "enforces": []
     }
   ],

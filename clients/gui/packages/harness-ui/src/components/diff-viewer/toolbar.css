@@ -1,0 +1,87 @@
+.review-toolbar {
+  height: calc(var(--spacing-control-lg) + var(--spacing-field));
+  padding: var(--spacing-inline);
+  gap: var(--spacing-inline);
+  border-bottom: 0;
+}
+.review-toolbar-source,
+.review-toolbar-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  height: var(--spacing-control-lg);
+  padding: calc(var(--spacing-inline) / 4);
+  gap: calc(var(--spacing-inline) / 4);
+  border-radius: var(--radius-pill);
+  background: var(--color-viewer-control);
+}
+.review-totals {
+  display: flex;
+  flex-shrink: 0;
+  gap: calc(var(--spacing-inline) / 2);
+  margin: 0 calc(var(--spacing-inline) / 2) 0 0;
+  font-size: var(--text-ui-base);
+  line-height: 1;
+  letter-spacing: var(--tracking-heading-tight);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv01", "cv02";
+}
+.review-toolbar-actions {
+  flex-shrink: 0;
+  margin-left: auto;
+  gap: calc(var(--spacing-inline) / 2);
+}
+/* Historical review separates its version choice from authoritative totals;
+   the live Git overview retains its observed combined control. */
+.workspace-review[data-review-source="history"] .review-toolbar-source {
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.workspace-review[data-review-source="history"] .review-totals {
+  margin-left: calc(var(--spacing-inline) / 2);
+}
+.review-workspace-context {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--spacing-inline) 0 var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--spacing-1) * 5);
+}
+.review-reference-context {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--spacing-1) * 5);
+}
+.review-branch-row {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 0 var(--spacing-inline) var(--spacing-inline);
+}
+.review-current-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 calc(var(--spacing-inline) * 3 / 4) 0 var(--spacing-inline);
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--spacing-1) * 5);
+}
+.review-toolbar-actions > button {
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  color: var(--color-foreground-subtle);
+}
+.review-toolbar-actions > button {
+  padding: 0;
+  border-radius: var(--radius-pill);
+}

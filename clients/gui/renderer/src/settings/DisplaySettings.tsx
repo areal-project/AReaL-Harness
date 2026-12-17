@@ -392,16 +392,16 @@ function ColorField({
   return (
     <div className="theme-color-field">
       <Input
-        unstyled
-        data-slot={undefined}
+        variant="bare"
+        size="sm"
         type="color"
         aria-label={t("settings.displaySettings.valueColorPicker", { value0: label })}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
       <Input
-        unstyled
-        data-slot={undefined}
+        variant="bare"
+        size="sm"
         aria-label={label}
         value={draft}
         maxLength={7}

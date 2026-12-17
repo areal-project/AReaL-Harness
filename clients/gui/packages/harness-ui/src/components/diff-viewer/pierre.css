@@ -1,0 +1,46 @@
+/* Review uses the observed Pierre layout while respecting code font settings. */
+.workspace-review {
+  position: relative;
+  --diffs-addition-color-override: var(--color-success);
+  --diffs-deletion-color-override: var(--color-destructive);
+  --diffs-modified-color-override: var(--color-diff-modified);
+}
+.review-index-actions {
+  position: absolute;
+  left: var(--spacing-field);
+  right: var(--spacing-field);
+  bottom: var(--spacing-section);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  pointer-events: none;
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--spacing-1) * 9 / 2);
+}
+.review-index-actions p {
+  max-width: 100%;
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline);
+  border-radius: var(--radius-inset);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  pointer-events: auto;
+  text-align: center;
+}
+/* Diff colors must not replace the theme's destructive-action color. */
+.dark .workspace-review {
+  --diffs-addition-color-override: var(--color-content-diff-added);
+  --diffs-deletion-color-override: var(--color-content-diff-removed);
+}
+.dark .workspace-review .review-totals .text-success {
+  color: var(--diffs-addition-color-override);
+}
+.dark .workspace-review .review-totals .text-destructive {
+  color: var(--diffs-deletion-color-override);
+}
+.review-change-scroll [data-diff-viewer] {
+  --diffs-line-height: calc(var(--diffs-font-size) * 1.8);
+  --diffs-min-number-column-width: 4ch;
+  --diffs-gap-block: 0;
+}

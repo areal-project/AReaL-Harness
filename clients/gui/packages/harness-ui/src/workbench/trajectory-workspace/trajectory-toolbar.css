@@ -1,0 +1,147 @@
+/* Trajectory inspection ledger: compact toolbar, 3-lane interactive timeline,
+ * high-density 2-column event ledger, and resizable local record inspector. */
+
+.trajectory-pane {
+  --trajectory-event-col-width: calc(var(--spacing-inline) * 14);
+  --trajectory-kind-slot-width: calc(var(--spacing-1) * 19.5);
+  --trajectory-dot-left: calc(var(--spacing-1) * 5 / 2);
+  --trajectory-row-height: calc(var(--spacing-1) * 7.5);
+  --trajectory-assistant-color: var(--color-trajectory-reasoning);
+  --trajectory-assistant-tint: color-mix(
+    in srgb,
+    var(--color-trajectory-reasoning) 14%,
+    var(--color-background)
+  );
+  --trajectory-assistant-ttft-color: color-mix(
+    in srgb,
+    var(--color-trajectory-reasoning) 48%,
+    var(--color-surface-fog)
+  );
+  --trajectory-user-tint: color-mix(
+    in srgb,
+    var(--color-trajectory-user) 14%,
+    var(--color-background)
+  );
+  --trajectory-context-color: var(--color-success);
+  --trajectory-context-tint: color-mix(in srgb, var(--color-success) 14%, var(--color-background));
+  --trajectory-tool-tint: color-mix(
+    in srgb,
+    var(--color-trajectory-tool-call) 15%,
+    var(--color-background)
+  );
+  --trajectory-subtool-color: color-mix(
+    in srgb,
+    var(--color-trajectory-tool-call) 72%,
+    var(--color-foreground-subtle)
+  );
+  --trajectory-subtool-tint: color-mix(
+    in srgb,
+    var(--color-trajectory-tool-call) 10%,
+    var(--color-background)
+  );
+  --trajectory-turn-accent: color-mix(in srgb, var(--color-brand) 24%, var(--color-background));
+
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-size: var(--text-ui-sm);
+}
+
+/* === 1. Sticky compact toolbar === */
+
+.trajectory-toolbar-header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-bottom: var(--border-width-default) solid var(--color-border);
+  background: var(--color-background);
+}
+
+.trajectory-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-height: var(--spacing-control-lg);
+  padding: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.trajectory-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.trajectory-toolbar-trailing {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin-left: auto;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.trajectory-toolbar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: calc(var(--spacing-inline) * 14);
+  max-width: calc(var(--spacing-1) * 55);
+  flex: 1 1 calc(var(--spacing-inline) * 20);
+}
+
+.trajectory-toolbar-search-icon {
+  flex: none;
+  color: var(--color-foreground-subtle);
+}
+
+.trajectory-filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-2);
+  border-top: var(--border-width-default) solid var(--color-border-hairline);
+  background: var(--color-surface-fog);
+}
+
+.trajectory-status-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-3);
+  border-bottom: var(--border-width-default) solid var(--color-border-hairline);
+  background: var(--color-surface-fog);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+}
+
+.trajectory-status-bar[data-tone="warning"] {
+  color: var(--color-status-attention);
+}
+
+.trajectory-status-bar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trajectory-status-bar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}

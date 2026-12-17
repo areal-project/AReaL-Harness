@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useRef } from "react";
 import type { HostReadCache } from "@areal/client";
 import "./styles.css";
-import "./workbench.css";
+import "@areal/harness-ui/surfaces.css";
 import { App } from "./App.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";

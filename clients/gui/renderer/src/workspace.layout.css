@@ -1,0 +1,60 @@
+.work-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+.conversation-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.conversation-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.conversation-pane.draft-pane {
+  justify-content: flex-end;
+  gap: 0;
+  padding: 0;
+}
+.active-composer {
+  position: relative;
+  container: composer-column / inline-size;
+  flex-shrink: 0;
+}
+.messages {
+  container: conversation-column / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Messages.tsx 独占贴底跟随与逻辑锚点恢复，关闭浏览器原生滚动锚定避免双头抢写 scrollTop。 */
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+/* Only the timeline scrolls during execution. The composer never participates in auto-scroll. */
+/* Clip chrome without creating a second programmatically scrollable owner.
+   Focus/scrollIntoView must never move the composer along with the transcript. */
+.conversation-pane:not(.draft-pane) {
+  overflow: clip;
+}
+.messages-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.messages-shell > .messages {
+  min-width: 0;
+}

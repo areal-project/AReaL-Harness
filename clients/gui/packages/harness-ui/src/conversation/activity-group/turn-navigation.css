@@ -1,0 +1,111 @@
+.turn-navigation {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: calc(var(--spacing-inline) * 5);
+  z-index: 2;
+  max-height: min(calc(var(--spacing-inline) * 30), calc(100% - var(--spacing-control-lg)));
+  padding: var(--spacing-inline) 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  opacity: var(--opacity-resting);
+  transition: opacity var(--motion-normal) var(--ease-standard);
+}
+.messages-shell:hover > .turn-navigation {
+  opacity: 0.7;
+}
+.messages-shell > .turn-navigation:hover,
+.messages-shell > .turn-navigation:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .turn-navigation {
+    opacity: 1;
+  }
+}
+.turn-navigation button {
+  position: relative;
+  width: calc(var(--spacing-inline) * 5);
+  height: calc(var(--spacing-inline) * 3 / 2);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 0 0 var(--spacing-inline);
+  border-radius: var(--radius-micro);
+}
+.turn-marker {
+  display: block;
+  flex: none;
+  width: var(--turn-marker-length);
+  height: var(--turn-marker-thickness);
+  border-radius: var(--radius-indicator);
+  background: var(--turn-marker-color, var(--color-foreground-subtle));
+  opacity: var(--turn-opacity, 0.55);
+  transform-origin: left center;
+  pointer-events: none;
+}
+.turn-navigation button[aria-current] .turn-marker {
+  --turn-marker-color: var(--color-foreground);
+  opacity: 1;
+}
+.turn-navigation button[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc((var(--spacing-inline) - var(--turn-marker-thickness)) / 2);
+  width: var(--turn-marker-thickness);
+  height: var(--turn-marker-thickness);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 var(--turn-marker-thickness) var(--color-foreground);
+}
+.turn-navigation button:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-ring);
+  outline-offset: calc(calc(var(--border-width-default) * 2) * -1);
+}
+.turn-preview {
+  position: fixed;
+  z-index: var(--layer-tooltip);
+  box-sizing: border-box;
+  width: calc(var(--spacing-inline) * 35);
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-popover);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+  font-size: var(--text-ui-sm);
+  line-height: 1.55;
+}
+.turn-preview small {
+  display: block;
+  margin-bottom: calc(var(--spacing-inline) * 3 / 4);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  font-variant-numeric: tabular-nums;
+}
+.turn-preview strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 500;
+}
+.turn-preview p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: calc(var(--spacing-inline) / 2) 0 0;
+  color: var(--color-foreground-subtle);
+  white-space: pre-line;
+}
+@scope (:root[data-reduced-motion="true"]) {
+  .turn-navigation {
+    transition: none;
+  }
+}

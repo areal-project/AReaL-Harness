@@ -6,7 +6,7 @@ import { TooltipProvider } from "@areal/ui-web";
 import { Messages } from "../src/Messages";
 import type { Action, Data } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const model = new CoreTaskModel();
 const threadId = "message-cache-thread";

@@ -148,6 +148,7 @@ export const baseCandidate = {
     "MarkdownTableRow",
     "MarkdownTableHead",
     "MarkdownTableCell",
+    "TrajectoryWorkspace",
   ],
   patterns: ["P-SETTINGS", "P-DECISION", "P-RESOURCES"],
   acceptance: [
@@ -387,10 +388,15 @@ export const baseCandidate = {
     {
       id: "ComposerSurface",
       contract: "packages/harness-ui/src/conversation/composer-surface/composer-surface.md",
-      consumers: ["renderer/src/prompt-editor/ComposerSurface.tsx"],
+      consumers: [
+        "renderer/src/prompt-editor/ComposerSurface.tsx",
+        "renderer/src/composer/ComposerDock.tsx",
+        "renderer/src/draft-composer/DraftComposerSurface.tsx",
+      ],
       variants: ["default"],
       states: ["ready", "busy"],
       evidence: ["E-CONVERSATION"],
+      exports: ["ComposerSurface", "ComposerDock"],
     },
     {
       id: "CommandDetails",
@@ -411,10 +417,15 @@ export const baseCandidate = {
     {
       id: "ActivityGroup",
       contract: "packages/harness-ui/src/conversation/activity-group/activity-group.md",
-      consumers: ["renderer/src/TurnExecution.tsx"],
+      consumers: [
+        "renderer/src/TurnExecution.tsx",
+        "renderer/src/SentUserMessage.tsx",
+        "renderer/src/draft-composer/DraftComposerSurface.tsx",
+      ],
       variants: ["default"],
       states: ["collapsed", "expanded"],
       evidence: ["E-CONVERSATION"],
+      exports: ["ActivityGroup", "UserMessageBubble"],
     },
     {
       id: "ActivityRow",
@@ -538,16 +549,29 @@ export const baseCandidate = {
     {
       id: "WorkbenchShell",
       contract: "packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md",
-      consumers: ["renderer/src/app-shell/WorkbenchShell.tsx"],
+      consumers: [
+        "renderer/src/app-shell/WorkbenchShell.tsx",
+        "renderer/src/views/StartupScreen.tsx",
+      ],
       variants: ["default"],
       states: ["wide", "narrow"],
       evidence: ["E-SETTINGS"],
-      exports: ["WorkbenchShell", "WorkspaceHeader", "WorkSurface", "NavigationSidebar"],
+      exports: [
+        "WorkbenchShell",
+        "WorkspaceHeader",
+        "WorkSurface",
+        "NavigationSidebar",
+        "StartupSurface",
+      ],
     },
     {
       id: "SidePaneFrame",
       contract: "packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md",
-      consumers: ["renderer/src/app-shell/SidePane.tsx"],
+      consumers: [
+        "renderer/src/app-shell/SidePane.tsx",
+        "renderer/src/EmbeddedBrowserPaneParts.tsx",
+        "renderer/src/ReviewFileTree.tsx",
+      ],
       variants: ["default"],
       states: ["open", "closed"],
       evidence: ["E-CONVERSATION"],
@@ -579,11 +603,14 @@ export const baseCandidate = {
     {
       id: "ResourceScope",
       contract: "packages/harness-ui/src/workbench/resource-controls/resource-controls.md",
-      consumers: ["renderer/src/settings/ScopedSkillsSettings.tsx"],
+      consumers: [
+        "renderer/src/settings/ScopedSkillsSettings.tsx",
+        "renderer/src/settings/ResourceSettings.tsx",
+      ],
       variants: ["default"],
       states: ["ready", "empty"],
       evidence: ["E-RESOURCES"],
-      exports: ["ResourceScope", "CatalogEmpty"],
+      exports: ["ResourceScope", "CatalogEmpty", "ResourceCatalog"],
     },
     {
       id: "ScheduledWorkspace",
@@ -849,6 +876,14 @@ export const baseCandidate = {
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],
+      evidence: ["E-CONVERSATION"],
+    },
+    {
+      id: "TrajectoryWorkspace",
+      contract: "packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.md",
+      consumers: ["renderer/src/ModelTrajectoryPane.tsx"],
+      variants: ["default"],
+      states: ["loading", "empty", "split", "narrow"],
       evidence: ["E-CONVERSATION"],
     },
   ],

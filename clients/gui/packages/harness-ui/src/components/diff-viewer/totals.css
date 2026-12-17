@@ -1,0 +1,37 @@
+.diff-count {
+  display: flex;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  margin-left: auto;
+  font-size: var(--text-ui-sm);
+}
+.diff-count b {
+  color: var(--color-diff-count-added);
+  font-weight: 500;
+}
+.diff-count em {
+  color: var(--color-diff-count-removed);
+  font-style: normal;
+}
+/* One readable light palette follows the same totals from the historical card
+   into the review capsule, file header and tree. Keep this host adaptation
+   scoped to small counts; syntax markers and destructive actions keep theirs. */
+:root:not(.dark)
+  :is(
+    .turn-file-summary-stats .added,
+    .turn-file-summary-totals .added,
+    .workspace-review .review-totals .text-success,
+    .workspace-review .review-file-stats .text-diff-added,
+    .workspace-review .review-file-tree-stats .text-diff-added
+  ) {
+  color: color-mix(in oklab, var(--color-diff-added) 88%, var(--color-foreground));
+}
+:root:not(.dark)
+  :is(
+    .turn-file-summary-stats .deleted,
+    .turn-file-summary-totals .deleted,
+    .workspace-review .review-totals .text-destructive,
+    .workspace-review .review-file-stats .text-diff-removed,
+    .workspace-review .review-file-tree-stats .text-diff-removed
+  ) {
+  color: color-mix(in oklab, var(--color-diff-removed) 88%, var(--color-foreground));
+}

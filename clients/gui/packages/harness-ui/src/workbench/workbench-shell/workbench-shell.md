@@ -8,12 +8,14 @@ layer: workbench
 category: composition
 aliases: ["工作台框架、页头、侧栏和面板宽度过渡"]
 related: ["button"]
-exports: ["WorkbenchShell", "WorkspaceHeader", "WorkSurface", "NavigationSidebar"]
+exports: ["WorkbenchShell", "WorkspaceHeader", "WorkSurface", "NavigationSidebar", "StartupSurface"]
 ---
 
 # WorkbenchShell 工作台框架、页头、侧栏和面板宽度过渡
 
 ## 何时使用
+
+启动与恢复共用 StartupSurface 的拖动区和内容列。启动状态、重试与退出仍由调用方控制。
 
 工作台框架、页头、侧栏和面板宽度过渡，沿现有生产用途。
 

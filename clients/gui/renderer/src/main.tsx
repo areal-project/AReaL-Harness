@@ -11,9 +11,9 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { parseStandaloneSurface } from "./standaloneSurfaceRoute.js";
 // Stylesheets load before the app module so SettingsWorkspace.css (imported through App)
-// is emitted after workbench.css and wins over the legacy `.settings-*` rules still there.
+// is emitted after surfaces.css and wins over the legacy `.settings-*` rules still there.
 import "./styles.css";
-import "./workbench.css";
+import "@areal/harness-ui/surfaces.css";
 import { App } from "./App.js";
 import { initializeDesktopServices, notifyDesktopPresentReady } from "./desktop-services.js";
 import { createDesktopSessionCache } from "./desktop-session-cache.js";

@@ -1,0 +1,33 @@
+/* Turn Fork and Side Chat share the conversation surfaces; their controllers retain separate owners. */
+.turn-fork-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+  color: var(--color-foreground-subtle);
+  padding: calc(var(--spacing-inline) / 4) calc(var(--spacing-inline) * 3 / 4);
+  border-radius: var(--radius-compact);
+  font-size: var(--text-ui-xs);
+}
+.turn-fork-trigger:hover {
+  background: var(--color-surface);
+  color: var(--color-foreground);
+}
+.fork-target-dialog {
+  width: 100%;
+  max-height: calc(100dvh - var(--icon-size-control));
+  overflow-y: auto;
+  gap: calc(var(--spacing-inline) / 2);
+}
+.fork-target-error {
+  margin: 0;
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline);
+  font-size: var(--text-ui-sm);
+  overflow-wrap: anywhere;
+}
+
+.message-actions > .turn-fork-trigger,
+.message-actions > .side-bring-action {
+  width: auto;
+  padding-inline: calc(var(--spacing-inline) * 3 / 4);
+  white-space: nowrap;
+}

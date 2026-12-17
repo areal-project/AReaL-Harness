@@ -20,6 +20,7 @@ const buttonVariants = cva("aui-button ui-control", {
       "ghost-subtle": "aui-button-ghost-subtle",
       floating: "aui-button-floating",
       "inline-link": "aui-button-inline-link",
+      "prose-link": "aui-button-prose-link",
       row: "aui-button-row",
       "media-trigger": "aui-button-media-trigger",
       "media-overlay": "aui-button-media-overlay",

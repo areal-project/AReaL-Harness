@@ -513,6 +513,15 @@ async function verifyMigratedExample(id, live) {
     await live.getByRole("button", { name: "外观", exact: true }).click();
     await live.getByRole("status").filter({ hasText: "当前分类 two" }).waitFor();
   }
+  if (id === "trajectory-workspace") {
+    const trigger = live.getByRole("button", { name: "查看测试命令", exact: true });
+    await trigger.click();
+    const inspector = live.getByRole("complementary", { name: "记录详情", exact: true });
+    await inspector.getByText("pnpm test", { exact: true }).waitFor();
+    await inspector.getByRole("button", { name: "关闭详情", exact: true }).click();
+    await inspector.waitFor({ state: "hidden" });
+    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  }
   if (id === "task-list-item") {
     await live.getByTestId("task-item-sample").press("Enter");
     await live.getByRole("status").filter({ hasText: "本地动作 1" }).waitFor();
