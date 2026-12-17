@@ -53,6 +53,51 @@ async function openIsolatedPage(t, viewport) {
   return context.newPage();
 }
 
+test("Markdown links wrap in narrow prose and inherit paragraph and heading fonts", async (t) => {
+  const page = await openIsolatedPage(t, { width: 320, height: 640 });
+  await page.goto(server.url("prose-links"));
+  const file = page.locator(".markdown-file-reference");
+  await file.waitFor();
+  for (const selector of ["p button", "h2 button"]) {
+    const metrics = await page.locator(selector).evaluate((button) => {
+      const container = button.parentElement;
+      const prose = getComputedStyle(container);
+      const style = getComputedStyle(button);
+      const range = document.createRange();
+      range.selectNodeContents(button.querySelector(":scope > span > span:last-child"));
+      return {
+        fontSize: style.fontSize,
+        expectedSize: prose.fontSize,
+        fontWeight: style.fontWeight,
+        expectedWeight: prose.fontWeight,
+        lineHeight: style.lineHeight,
+        expectedLineHeight: prose.lineHeight,
+        lines: range.getClientRects().length,
+        overflow: container.scrollWidth - container.clientWidth,
+      };
+    });
+    assert.equal(metrics.fontSize, metrics.expectedSize, selector);
+    assert.equal(metrics.lineHeight, metrics.expectedLineHeight, selector);
+    assert.equal(metrics.fontWeight, metrics.expectedWeight, selector);
+    assert.ok(metrics.lines > 1, selector);
+    assert.ok(metrics.overflow <= 1, selector);
+  }
+  await file.hover();
+  assert.equal(
+    await file.evaluate((el) => getComputedStyle(el.closest("button")).textDecorationLine),
+    "none",
+  );
+  assert.equal(
+    await file
+      .locator(":scope > span:last-child")
+      .evaluate((el) => getComputedStyle(el).textDecorationLine),
+    "underline",
+  );
+  const preview = page.locator(".conversation-web-preview > button");
+  await preview.hover();
+  assert.equal(await preview.evaluate((el) => getComputedStyle(el).textDecorationLine), "none");
+});
+
 // =============================================================================
 // 1. Markdown recovery DOM test (same-length valid text + bounded identical retry)
 // =============================================================================

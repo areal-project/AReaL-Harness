@@ -1264,6 +1264,7 @@ function SideChatEditor({
             {bringPreview.stale && <p role="status">{t("chat.side.staleSource")}</p>}
             <Textarea
               variant="default"
+              className="min-h-25 max-h-120"
               aria-label="编辑带回文字"
               value={bringPreview.text}
               onChange={(event) => setBringPreview({ ...bringPreview, text: event.target.value })}

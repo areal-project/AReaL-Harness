@@ -158,6 +158,7 @@ export function Queue({
             {open ? (
               <Textarea
                 variant="default"
+                className="min-h-25 max-h-120"
                 aria-label="编辑排队消息"
                 value={open.text}
                 onChange={(event) => setDraft({ ...open, text: event.target.value })}

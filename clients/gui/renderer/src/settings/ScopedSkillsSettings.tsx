@@ -390,6 +390,7 @@ export function ScopedSkillsSettings({
                 {t("settings.scopedSkillsSettings.skillInstructions")}
                 <Textarea
                   variant="default"
+                  className="min-h-48! max-h-120"
                   required
                   rows={8}
                   value={draft.content}

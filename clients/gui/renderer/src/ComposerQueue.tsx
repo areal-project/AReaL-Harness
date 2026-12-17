@@ -354,7 +354,7 @@ export function ComposerQueue({
                 title="删除"
                 onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
               >
-                <Trash2 size={17} />
+                <Trash2 className="size-4" />
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -366,7 +366,7 @@ export function ComposerQueue({
                       disabled={locked}
                       aria-label={`更多操作 ${queueLabel(item)}`}
                     >
-                      <Ellipsis size={18} />
+                      <Ellipsis className="size-4" />
                     </Button>
                   }
                 />

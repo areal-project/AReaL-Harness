@@ -46,7 +46,7 @@
   padding: 0;
 }
 .settings-confirm-dialog {
-  width: min(100%, var(--container-md));
+  width: min(100%, calc(var(--spacing-1) * 112));
   gap: var(--spacing-field);
 }
 .settings-form {

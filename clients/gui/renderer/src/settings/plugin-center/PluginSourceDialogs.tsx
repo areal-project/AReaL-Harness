@@ -150,6 +150,7 @@ export function PluginSourceDialogs({
                     {t("settings.pluginCenter.sparseCheckoutPathsOptional")}
                     <Textarea
                       variant="default"
+                      className="min-h-20 max-h-120"
                       rows={3}
                       value={sparsePaths}
                       onChange={(event) => setSparsePaths(event.target.value)}

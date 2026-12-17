@@ -17,6 +17,7 @@ related: ["disclosure"]
 | 场景 | 选择 |
 | --- | --- |
 | 提交、打开或执行一次动作 | Button |
+| 正文或标题内可换行的链接动作 | 使用 `variant="prose-link"` 和 `size="none"` 继承上下文字体，由文字子节点控制下划线，避免影响相邻图标 |
 | 按需展开阅读 | [Disclosure](../disclosure/disclosure.md) |
 | `R-BUTTON-001` 持续状态/取值选择 | 原 Switch / Select，不用按钮模拟 |
 

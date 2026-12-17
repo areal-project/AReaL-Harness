@@ -41,6 +41,7 @@ export function McpConfigEditor({
           {t("settings.mcpConfigEditor.mcpConfigurationJSON")}
           <Textarea
             variant="default"
+            className="min-h-60! max-h-120"
             rows={12}
             spellCheck={false}
             value={value}
@@ -84,6 +85,7 @@ export function McpConfigEditor({
                 {t("settings.mcpConfigEditor.argumentsOnePerLine")}
                 <Textarea
                   variant="default"
+                  className="min-h-20 max-h-120"
                   rows={2}
                   value={(config.args ?? []).join("\n")}
                   onChange={(e) =>
@@ -135,6 +137,7 @@ export function McpConfigEditor({
                     {t("settings.mcpConfigEditor.inheritedEnvironmentVariablesOneNamePerLine")}
                     <Textarea
                       variant="default"
+                      className="min-h-20 max-h-120"
                       rows={2}
                       value={(config.env_vars ?? []).join("\n")}
                       onChange={(e) =>

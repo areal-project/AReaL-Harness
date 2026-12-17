@@ -28,6 +28,10 @@
 .aui-button-inline-link {
   @apply h-auto min-h-0 min-w-0 shrink border-0 bg-transparent p-0 text-inherit hover:bg-transparent hover:text-foreground hover:underline;
 }
+.aui-button-prose-link {
+  @apply inline h-auto min-h-0 border-0 bg-transparent p-0 text-left align-baseline whitespace-normal wrap-anywhere text-inherit;
+  font: inherit;
+}
 .aui-button-row {
   @apply w-full justify-start border-0 bg-transparent text-left text-foreground hover:bg-hover aria-current:bg-selected;
 }

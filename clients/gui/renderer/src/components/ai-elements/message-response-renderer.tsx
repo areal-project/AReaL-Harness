@@ -395,7 +395,7 @@ export const MessageResponse = memo(function MessageResponse({
           (!!callbacks.current.onOpenFileLink || !!fileReferenceRoot);
         const link = (
           <Button
-            variant="inline-link"
+            variant="prose-link"
             size="none"
             type="button"
             title={fileReference ? undefined : href}
@@ -514,7 +514,7 @@ export const MessageResponse = memo(function MessageResponse({
                 <small>{url}</small>
               </span>
               <Button
-                variant="inline-link"
+                variant="outline"
                 size="none"
                 type="button"
                 onClick={() => callbacks.current.onOpenExternalUrl?.(url)}
