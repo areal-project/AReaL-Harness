@@ -1,0 +1,47 @@
+clients/gui/packages/harness-ui/src/settings/settings-page/fields.css
+  s_765f73a6c2ba02::t_51b7eca6f0cadd 49
+clients/gui/packages/ui-web/src/components/button/button.md
+  s_765f73a6c2ba02::t_526633a6e83049 20
+clients/gui/packages/ui-web/src/components/button/button.tsx
+  s_765f73a6c2ba02::t_ffa83021163bcf 23
+clients/gui/packages/ui-web/src/components/button/variants.css
+  s_765f73a6c2ba02::t_f4f83a5e08b11b 31-34
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_765f73a6c2ba02::t_e7702b59de5258 357,369
+clients/gui/renderer/src/Queue.tsx
+  s_765f73a6c2ba02::t_0bed7952e88a68 161
+clients/gui/renderer/src/SideChatPane.tsx
+  s_765f73a6c2ba02::t_3f7356b48cb045 1267
+clients/gui/renderer/src/components/ai-elements/message-response-renderer.tsx
+  s_765f73a6c2ba02::t_731b5ea6647cf2 398,517
+clients/gui/renderer/src/settings/McpConfigEditor.tsx
+  s_765f73a6c2ba02::t_fb183c0d1ee25f 44,88,140
+clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx
+  s_765f73a6c2ba02::t_cf4d3a3360fde0 154
+clients/gui/renderer/src/settings/ScopedSkillsSettings.tsx
+  s_765f73a6c2ba02::t_51c970b4b8d93a 393
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_765f73a6c2ba02::t_ba57fb58c73e41 342
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_765f73a6c2ba02::t_9fbbb54419457f 153
+clients/gui/renderer/test-fixtures/rich-render-p3.tsx
+  s_765f73a6c2ba02::t_1113fd7145f6f7 22,790-800
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  s_765f73a6c2ba02::t_948a8760f381bb 56-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a9c326c13f5a0316dc3c2d62d3f995772cbdf095",
+  "prompts": {},
+  "sessions": {
+    "s_765f73a6c2ba02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a284cb-51bf-70d1-b468-fa30fbd0f5cf",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
