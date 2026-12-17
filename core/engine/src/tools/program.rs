@@ -394,7 +394,7 @@ impl Engine {
             let visible = self
                 .project_native_tools(invocation.cell, visible, &menu)
                 .await;
-            let allowed: std::collections::HashSet<String> = {
+            let mut allowed: std::collections::HashSet<String> = {
                 let bindings = invocation.cell.bindings.read().await;
                 visible
                     .iter()
@@ -403,6 +403,25 @@ impl Engine {
                     .map(str::to_owned)
                     .collect()
             };
+            if !menu.compact && allowed.contains("edit_files") {
+                let authorized = self
+                    .authorized_tools(invocation.cell, &config, thread.desktop.is_some(), &thread)
+                    .await;
+                let bindings = invocation.cell.bindings.read().await;
+                if bindings
+                    .registry
+                    .get("edit_files")
+                    .is_ok_and(|entry| matches!(entry.backend, crate::tools::Backend::Core))
+                {
+                    for name in ["fs_create", "fs_write", "fs_apply_patches"] {
+                        if authorized.iter().any(|d| d["function"]["name"] == name)
+                            && bindings.registry.get(name).is_ok_and(|e| eligible(&e))
+                        {
+                            allowed.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
             let reserve = source_bytes
                 .saturating_mul(4)
                 .saturating_add(RECEIPT_RESERVE);

@@ -37,7 +37,13 @@ impl Model for ToolModel {
         assert!(
             tools
                 .iter()
-                .any(|tool| tool["function"]["name"] == "fs_write")
+                .any(|tool| tool["function"]["name"] == "edit_files")
+        );
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool["function"]["name"] == "fs_write"),
+            "top-level menu deduplicates fs_write into edit_files while keeping low-level dispatch authorized"
         );
         let event = if messages.last().unwrap().role == "tool" {
             assert_eq!(
@@ -1138,7 +1144,8 @@ async fn http_tool_loop(done_marker: bool) {
         post(move |Json(request): Json<Value>| {
             let seen = seen.clone();
             async move {
-                assert!(request["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "fs_write"));
+                assert!(request["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "edit_files"));
+                assert!(!request["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "fs_write"));
                 assert_eq!(request["parallel_tool_calls"], true);
                 assert_eq!(request["stream_options"]["include_usage"], true);
                 let messages: Vec<_> = request["messages"].as_array().unwrap().iter().filter(|m| m["role"] != "system").collect();

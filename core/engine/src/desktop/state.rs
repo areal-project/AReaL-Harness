@@ -1255,6 +1255,36 @@ impl Engine {
         let hide_headless_conversation_ref = headless && !has_conversation_refs;
 
         let bindings = cell.bindings.read().await;
+        let has_core_tool = |defs: &[Value], target: &str| {
+            defs.iter().any(|d| d["function"]["name"] == target)
+                && bindings
+                    .registry
+                    .get(target)
+                    .is_ok_and(|entry| matches!(entry.backend, crate::tools::Backend::Core))
+        };
+        let writable_runtime = !config.read_only
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.writable);
+        let has_edit_files = writable_runtime && has_core_tool(&definitions, "edit_files");
+        let has_plan_update = has_core_tool(&definitions, "plan_update");
+        let explicitly_requested_plan = config
+            .profile
+            .as_ref()
+            .and_then(|p| p.tool_allowlist.as_ref())
+            .is_some_and(|allow| {
+                allow
+                    .iter()
+                    .any(|n| matches!(n.as_str(), "plan_read" | "plan_update"))
+            })
+            || !definitions.iter().any(|d| {
+                !matches!(
+                    d["function"]["name"].as_str(),
+                    Some("plan_read" | "plan_update" | "tool_search")
+                )
+            });
+
         definitions.retain(|d| {
             let name = d["function"]["name"].as_str().unwrap_or("");
             let is_core_or_builtin = bindings.registry.get(name).is_ok_and(|entry| {
@@ -1279,6 +1309,23 @@ impl Engine {
                 && !goal_enabled
                 && (name == "ask_user_question" || name.starts_with("scheduled_task_"))
             {
+                return false;
+            }
+            if headless
+                && !goal_enabled
+                && !config.read_only
+                && !explicitly_requested_plan
+                && matches!(name, "plan_read" | "plan_update")
+            {
+                return false;
+            }
+            if !compact
+                && matches!(name, "fs_create" | "fs_write" | "fs_apply_patches")
+                && has_edit_files
+            {
+                return false;
+            }
+            if name == "plan_read" && has_plan_update && !config.read_only {
                 return false;
             }
             true

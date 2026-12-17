@@ -2,7 +2,7 @@
   "fixedEnvironmentUtf8Bytes": 612,
   "profile": "desktop-default-no-runtime-or-plugins",
   "protocol": "chatCompletions",
-  "systemInstructionsUtf8Bytes": 16647,
+  "systemInstructionsUtf8Bytes": 16587,
   "tools": {
     "agent_artifact": {
       "descriptionUtf8Bytes": 215,
@@ -49,11 +49,6 @@
       "nameUtf8Bytes": 27,
       "parametersJsonUtf8Bytes": 179
     },
-    "plan_read": {
-      "descriptionUtf8Bytes": 57,
-      "nameUtf8Bytes": 9,
-      "parametersJsonUtf8Bytes": 76
-    },
     "plan_update": {
       "descriptionUtf8Bytes": 144,
       "nameUtf8Bytes": 11,
@@ -75,5 +70,5 @@
       "parametersJsonUtf8Bytes": 252
     }
   },
-  "toolsJsonUtf8Bytes": 8430
+  "toolsJsonUtf8Bytes": 8245
 }

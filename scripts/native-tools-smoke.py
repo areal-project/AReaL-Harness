@@ -79,7 +79,8 @@ def main():
                     requests.append(request)
                     names = {tool["function"]["name"] for tool in request["tools"]}
                     assert "fs_apply_patch" not in names
-                    assert "fs_apply_patches" in names
+                    assert "fs_apply_patches" not in names
+                    assert "edit_files" in names
                     assert "mcp__inventory__snapshot" in names
                     assert "read_tool_result" in names
                     results = [

@@ -220,14 +220,26 @@ impl Engine {
             }
             "plan_read" => Ok(json!(self.plan(&thread_id).await?)),
             "plan_update" => {
+                let expected_revision = args["expectedRevision"]
+                    .as_u64()
+                    .ok_or_else(|| invalid("expectedRevision required"))?;
                 let request = PlanUpdate {
-                    thread_id,
-                    expected_revision: args["expectedRevision"]
-                        .as_u64()
-                        .ok_or_else(|| invalid("expectedRevision required"))?,
+                    thread_id: thread_id.clone(),
+                    expected_revision,
                     steps: serde_json::from_value(args["steps"].clone()).map_err(invalid)?,
                 };
-                Ok(json!(self.update_plan_inner(request).await?))
+                match self.update_plan_inner(request).await {
+                    Ok(plan) => Ok(json!(plan)),
+                    Err(Error::Conflict) => {
+                        let current = self.plan(&thread_id).await?;
+                        Err(Error::Invalid(format!(
+                            "plan revision conflict: expectedRevision {expected_revision} != current revision {}; currentPlan={}",
+                            current.revision,
+                            serde_json::to_string(&current).unwrap_or_default()
+                        )))
+                    }
+                    Err(error) => Err(error),
+                }
             }
             "skill_list" => self.skills_for_turn(&thread_id, Some(turn_id)).await,
             "skill_load" => {

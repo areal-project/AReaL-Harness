@@ -372,6 +372,15 @@ async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_cons
                     "skills": [{"id": "demo-skill", "revision": "v1"}],
                     "readOnly": false,
                     "allowThreadProcesses": false
+                },
+                {
+                    "id": "readonly-plan",
+                    "revision": "v1",
+                    "displayName": "Read-only planner",
+                    "instructions": "",
+                    "skills": [],
+                    "readOnly": true,
+                    "allowThreadProcesses": false
                 }
             ],
             "skills": [
@@ -503,13 +512,15 @@ async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_cons
         "development_service_start",
         "development_service_inspect",
         "read_conversation_context",
+        "plan_read",
+        "plan_update",
         "skill_list",
         "skill_load",
         "skill_resource_read",
     ] {
         assert!(
             !seen_t1[0].iter().any(|n| n == hidden),
-            "Headless one-shot turn must omit dead tool {hidden}; got {:?}",
+            "Headless one-shot turn must omit dead/headless-suppressed tool {hidden}; got {:?}",
             seen_t1[0]
         );
     }
@@ -520,7 +531,7 @@ async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_cons
         );
     }
 
-    // 3. 同一会话跨端 Interactive Resume：下一 Turn 启动时干净恢复 ask_user_question、scheduled_task_* 与 read_conversation_context。
+    // 3. 同一会话跨端 Interactive Resume：下一 Turn 启动时干净恢复 ask_user_question、scheduled_task_*、plan_update 与 read_conversation_context，且继续去重 plan_read。
     submit_turn(
         "t2",
         InteractionMode::Interactive,
@@ -534,12 +545,17 @@ async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_cons
         "scheduled_task_list",
         "scheduled_task_create",
         "read_conversation_context",
+        "plan_update",
     ] {
         assert!(
             t2_tools.iter().any(|n| n == restored),
             "Interactive resume must re-expose {restored}; got {t2_tools:?}"
         );
     }
+    assert!(
+        !t2_tools.iter().any(|n| n == "plan_read"),
+        "Interactive writable turn deduplicates plan_read into plan_update"
+    );
 
     // 4. Headless Turn 携带合法 [#Ref](#sess_UUID) 并启用含技能的 Profile 后：下一 Turn 干净暴露 read_conversation_context 与 skill_*。
     let rev = engine
@@ -574,5 +590,145 @@ async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_cons
         );
     }
 
+    // 5. 只读模式（如 --permission-mode plan）保留 plan_read。
+    let rev_ro = engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId": thread.id,
+                "expectedRevision": rev,
+                "agentProfile": {"id": "readonly-plan", "revision": "v1"}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .revision;
+    submit_turn(
+        "t4",
+        InteractionMode::Headless,
+        "Read plan only".into(),
+        rev_ro,
+    )
+    .await;
+    let t4_tools = model.seen.lock().unwrap().last().unwrap().clone();
+    assert!(
+        t4_tools.iter().any(|n| n == "plan_read"),
+        "Read-only headless turn must retain plan_read; got {t4_tools:?}"
+    );
+
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn plan_update_tool_conflict_reports_current_revision_and_plan_while_rpc_keeps_conflict_code()
+{
+    use areal_engine::model::{Message, Model, ModelEvent, ModelStream, ToolCall};
+    use areal_protocol::{Item, desktop::PlanUpdate};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PlanConflictModel(AtomicUsize);
+    #[async_trait]
+    impl Model for PlanConflictModel {
+        fn name(&self) -> &str {
+            "plan-conflict-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<ModelStream> {
+            let round = self.0.fetch_add(1, Ordering::SeqCst);
+            let event = if round == 0 {
+                ModelEvent::ToolCall(ToolCall {
+                    id: "p1".into(),
+                    name: "plan_update".into(),
+                    arguments: json!({
+                        "expectedRevision": 0,
+                        "steps": [{"id": "s1", "text": "stale write", "status": "inProgress"}]
+                    })
+                    .to_string(),
+                })
+            } else {
+                let last_tool = messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == "tool")
+                    .unwrap()
+                    .text_content();
+                assert!(
+                    last_tool.contains("expectedRevision 0 != current revision 1")
+                        && last_tool.contains("external step"),
+                    "plan_update conflict error must expose current revision and plan when plan_read is deduplicated; got: {last_tool}"
+                );
+                ModelEvent::text("recovered with authoritative revision")
+            };
+            Ok(Box::pin(futures_util::stream::iter([Ok(event)])))
+        }
+    }
+
+    let data = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        data.path(),
+        Arc::new(PlanConflictModel(AtomicUsize::new(0))),
+        Limits::default(),
+    )
+    .unwrap();
+    let thread = engine
+        .create_configured(
+            "gui-owner".into(),
+            ThreadStart {
+                first_input: None,
+                prepare_task_directory: None,
+                creation_admission: None,
+                request_id: "create-plan".into(),
+                cwd: Some(data.path().to_string_lossy().into_owned()),
+                options: None,
+                admission_guard: None,
+                agent_profile: None,
+                model: None,
+                parameters: Default::default(),
+                dynamic_tools: vec![],
+            },
+            Arc::new(NoDynamicTools),
+        )
+        .await
+        .unwrap();
+
+    engine
+        .update_plan(
+            serde_json::from_value::<PlanUpdate>(json!({
+                "threadId": thread.id,
+                "expectedRevision": 0,
+                "steps": [{"id": "ext", "text": "external step", "status": "pending"}]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let rpc_err = engine
+        .update_plan(
+            serde_json::from_value::<PlanUpdate>(json!({
+                "threadId": thread.id,
+                "expectedRevision": 0,
+                "steps": []
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(rpc_err, areal_engine::Error::Conflict));
+
+    engine
+        .start(&thread.id, vec![Input::text("Update plan")])
+        .await
+        .unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.turns[0].status, TurnStatus::Completed);
+    assert!(done.turns[0]
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::DynamicToolCall { tool, success: Some(false), .. } if tool == "plan_update")));
     engine.shutdown().await;
 }
