@@ -21,7 +21,7 @@ import {
 } from "./browserAnnotations.js";
 import type { Action, Data } from "./services.js";
 import "./BrowserRegionAnnotation.css";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 export function BrowserAnnotationAttachments({
   files,
@@ -159,10 +159,10 @@ export function SentBrowserAnnotations({
                 <TitleTooltip title={note.url}>
                   <small>{note.url}</small>
                 </TitleTooltip>
-                <SettingsDisclosure title="截图来源">
+                <Disclosure variant="text-action" title="截图来源">
                   <p>{note.capturedAt}</p>
                   <pre>{note.evidence}</pre>
-                </SettingsDisclosure>
+                </Disclosure>
               </div>
             </section>
           ))}

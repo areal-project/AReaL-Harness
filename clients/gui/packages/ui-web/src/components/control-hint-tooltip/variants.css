@@ -1,30 +1,30 @@
 .aui-control-hint-tooltip {
   @apply rounded-(--radius-compact) h-(--icon-size-control) inline-flex items-center bg-tooltip-tag px-[calc(var(--spacing-inline)*3/4)] text-ui-xs font-medium text-tooltip-tag-foreground;
 }
-.aui-control-hint-tooltip-2 {
+.aui-control-hint-tooltip-apple {
   @apply tracking-normal;
 }
-.aui-control-hint-tooltip-3 {
+.aui-control-hint-tooltip-mono {
   @apply font-mono;
 }
-.aui-control-hint-tooltip-4 {
+.aui-control-hint-tooltip-trigger {
   @apply shrink-0;
 }
-.aui-control-hint-tooltip-5 {
+.aui-control-hint-tooltip-wrapper {
   @apply inline-flex shrink-0;
 }
-.aui-control-hint-tooltip-6 {
+.aui-control-hint-tooltip-detailed {
   @apply flex-col items-start gap-[calc(var(--spacing-inline)*3/4)] py-inline text-left;
 }
-.aui-control-hint-tooltip-7 {
+.aui-control-hint-tooltip-plain {
   @apply text-left;
 }
-.aui-control-hint-tooltip-8 {
+.aui-control-hint-tooltip-header {
   @apply flex w-full items-start justify-between gap-inline;
 }
-.aui-kbd {
+.aui-control-hint-title {
   @apply whitespace-pre-line break-words;
 }
-.aui-kbd-2 {
+.aui-control-hint-description {
   @apply font-normal text-tooltip-foreground/80;
 }

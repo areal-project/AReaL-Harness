@@ -6,7 +6,7 @@
 
 ## 由小到大
 
-1. 单元测试：在 `renderer` 或 `packages/ui` 运行 `vp test run <文件>`；改动 `clients/gui/packages/client/` 时运行 `pnpm --dir clients/gui test:host-client`（或 `pnpm --dir clients/gui/packages/client test`）。传输、状态和读写服务（如 `paired-transport.test.ts`）写成纯逻辑测试。
+1. 单元测试：在 `renderer` 或 `packages/ui-web` 运行 `vp test run <文件>`；改动 `clients/gui/packages/client/` 时运行 `pnpm --dir clients/gui test:host-client`（或 `pnpm --dir clients/gui/packages/client test`）。传输、状态和读写服务（如 `paired-transport.test.ts`）写成纯逻辑测试。
 2. 类型与格式：`pnpm --dir clients/gui typecheck`（或改动包的 typecheck）、lint、fmt。
 3. 真实 Host 提供的页面：
    - `pnpm --dir clients/gui test:shared-host-consumers`

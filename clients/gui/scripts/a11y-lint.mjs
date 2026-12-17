@@ -13,7 +13,10 @@ const rules = [
   "label-has-associated-control",
 ];
 
-export async function runA11yLint(files = ["renderer/src", "packages/ui/src"], extraLintArgs = []) {
+export async function runA11yLint(
+  files = ["renderer/src", "packages/ui-web/src", "packages/harness-ui/src"],
+  extraLintArgs = [],
+) {
   const result = spawnSync(
     process.execPath,
     [

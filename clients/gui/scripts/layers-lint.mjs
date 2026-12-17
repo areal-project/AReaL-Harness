@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 const gui = fileURLToPath(new URL("../", import.meta.url));
 const repository = resolve(gui, "../..");
 const baselinePath = resolve(gui, "design-system/layers-baseline.json");
-const CSS_ROOTS = ["renderer/src", "packages/ui/src"];
+const CSS_ROOTS = ["renderer/src", "packages/ui-web/src", "packages/harness-ui/src"];
 const SKIP = /(?:^|\/)(?:node_modules|dist|generated|vendor|design-system)\//;
 
 // 原料层：只有生成器能用，组件和页面引用用途名。
 const PRIMITIVE = /var\(\s*--(radius-(?:2xs|xs|sm|md|lg|xl|2xl|3xl|4xl))\s*[,)]/g;
 // 材质：模糊只在材质定义里出现，其余地方只能引用材质变量。
-const MATERIAL_FILES = new Set(["packages/ui/src/materials.css"]);
+const MATERIAL_FILES = new Set(["packages/ui-web/src/materials.css"]);
 const BACKDROP = /backdrop-filter\s*:\s*([^;{}]+)/g;
 const VAR_FALLBACK = /var\(\s*--([\w-]+)\s*,/g;
 const CLASS = /\.(-?[_a-zA-Z][\w-]*)/g;
@@ -156,18 +156,20 @@ export async function collectLayersLint({
   root = gui,
   specRoot = resolve(repository, "design/spec"),
 } = {}) {
-  const generated = await readdir(resolve(root, "packages/ui/src/generated"));
+  const generated = await readdir(resolve(root, "packages/ui-tokens/src/generated"));
   let generatedCss = "";
   for (const name of generated.filter((name) => name.endsWith(".css")))
-    generatedCss += await readFile(resolve(root, "packages/ui/src/generated", name), "utf8");
+    generatedCss += await readFile(resolve(root, "packages/ui-tokens/src/generated", name), "utf8");
   const tokens = definedTokens(generatedCss);
   let rendered = "";
-  for (const path of await files(root, "packages/ui/src", ".tsx"))
-    rendered += await readFile(resolve(root, path), "utf8");
+  for (const dir of CSS_ROOTS.slice(1))
+    for (const path of await files(root, dir, ".tsx"))
+      rendered += await readFile(resolve(root, path), "utf8");
   const classes = new Set();
-  for (const path of await files(root, "packages/ui/src", ".css"))
-    for (const name of componentClasses(await readFile(resolve(root, path), "utf8"), rendered))
-      classes.add(name);
+  for (const dir of CSS_ROOTS.slice(1))
+    for (const path of await files(root, dir, ".css"))
+      for (const name of componentClasses(await readFile(resolve(root, path), "utf8"), rendered))
+        classes.add(name);
   const findings = [];
   for (const base of CSS_ROOTS)
     for (const path of await files(root, base, ".css"))

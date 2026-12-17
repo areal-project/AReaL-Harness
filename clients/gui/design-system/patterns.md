@@ -25,23 +25,23 @@
 
 ## 设置组合布局
 
-组件专属合同见[设置组合布局](../packages/ui/src/settings/settings-page/settings-page.md#设置组合布局)。
+组件专属合同见[设置组合布局](../packages/harness-ui/src/settings/settings-page/settings-page.md#设置组合布局)。
 
 ### 设置控件与反馈
 
-见[组件合同](../packages/ui/src/settings/settings-page/settings-page.md#设置控件与反馈)。
+见[组件合同](../packages/harness-ui/src/settings/settings-page/settings-page.md#设置控件与反馈)。
 
 #### 按功能分组并保持对齐
 
-见[组件合同](../packages/ui/src/settings/settings-page/settings-page.md#按功能分组并保持对齐)。
+见[组件合同](../packages/harness-ui/src/settings/settings-page/settings-page.md#按功能分组并保持对齐)。
 
 #### 按交互类型选择控件
 
-见[组件合同](../packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件)。
+见[组件合同](../packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件)。
 
 #### 用状态反馈代替大段操作说明
 
-见[组件合同](../packages/ui/src/settings/settings-page/settings-page.md#用状态反馈代替大段操作说明)。
+见[组件合同](../packages/harness-ui/src/settings/settings-page/settings-page.md#用状态反馈代替大段操作说明)。
 
 ## 对话信息流
 
@@ -49,7 +49,7 @@
 
 ### 输入区与面板组合
 
-组件专属合同见[输入区与面板组合](../packages/ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合)。
+组件专属合同见[输入区与面板组合](../packages/harness-ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合)。
 
 ### Electron 宿主与输入边界
 

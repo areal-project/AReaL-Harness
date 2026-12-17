@@ -30,6 +30,6 @@
 
 | 客户端 | 现有设计与实现入口 | 平台责任 |
 | --- | --- | --- |
-| 桌面 GUI | [GUI 设计入口](../clients/gui/design-system/README.md)、[@areal/ui](../clients/gui/packages/ui/README.md)、[生产目录](../clients/gui/design-system/inventory.md) | React 控件、布局、窗口与原生视图的适配和准入 |
+| 桌面 GUI | [GUI 设计入口](../clients/gui/design-system/README.md)、[@areal/ui-web](../clients/gui/packages/ui-web/README.md)、[生产目录](../clients/gui/design-system/inventory.md) | React 控件、布局、窗口与原生视图的适配和准入 |
 
 已完成的过程记录与调研材料在[设计归档](archive/README.md)，不是现行规则。

@@ -3,7 +3,7 @@ id: diff-viewer
 title: DiffViewer
 summary: 变更对比与行级批注呈现。
 status: stable
-entry: index
+entry: harness
 layer: core
 category: reading
 aliases: ["变更对比与行级批注呈现"]
@@ -23,19 +23,19 @@ exports: ["DiffViewer"]
 
 ## 状态
 
-引用 [R-UI-COMMON-005](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-005](../../../../ui-web/README.md#共同合同)。
 
 ## 内容
 
-引用 [R-UI-COMMON-006](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-006](../../../../ui-web/README.md#共同合同)。
 
 ## 可访问性
 
-引用 [R-UI-COMMON-007](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-007](../../../../ui-web/README.md#共同合同)。
 
 ## 规则
 
-引用 [R-UI-COMMON-008](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-008](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

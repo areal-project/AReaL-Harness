@@ -161,8 +161,8 @@ function TitleTooltip({
   return (
     <Tooltip>
       <TooltipTrigger render={children} aria-description={description} />
-      <TooltipContent sideOffset={2} className="aui-tooltip-content-2">
-        <span className="aui-tooltip-content-3">{title}</span>
+      <TooltipContent sideOffset={2} className="aui-tooltip-content-title">
+        <span className="aui-tooltip-content-label">{title}</span>
       </TooltipContent>
     </Tooltip>
   );

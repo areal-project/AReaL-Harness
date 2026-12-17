@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { MessageResponse } from "../components/ai-elements/message.js";
 
 import { useAppearance } from "../settings/applicationPreferences.js";
-import manifestText from "@areal/ui/components.json?raw";
+import manifestText from "@areal/harness-ui/components.json?raw";
 
 type ComponentDoc = {
   id: string;
@@ -47,6 +47,8 @@ const contracts = import.meta.glob<string>("../**/*.md", {
 });
 const uiDocuments = import.meta.glob<string>(
   [
+    "../../../packages/ui-tokens/token-reference.md",
+    "../../../packages/ui-tokens/src/generated/tokens.md",
     "../../../packages/ui-web/src/**/*.md",
     "../../../packages/harness-ui/src/**/*.md",
     "../../../packages/ui-web/agent-guide.md",

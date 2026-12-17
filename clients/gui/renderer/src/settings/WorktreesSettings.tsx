@@ -25,7 +25,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Action, Data } from "../services.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
 import "./WorktreesSettings.css";
@@ -638,22 +638,21 @@ export function WorktreesSettings({
                 }
               />
             </SettingsGroupCard>
-            <SettingsDisclosure
-              title={t("worktree.settings.advanced")}
-              className="worktrees-advanced"
-            >
-              <SettingsRow
-                label={t("worktree.prefix")}
-                control={
-                  <Input
-                    aria-label={t("worktree.prefix")}
-                    disabled={disabled}
-                    value={defaults?.value.branchPrefix ?? "areal"}
-                    onChange={(event) => changeDefaults({ branchPrefix: event.target.value })}
-                  />
-                }
-              />
-            </SettingsDisclosure>
+            <div className="worktrees-advanced">
+              <Disclosure variant="text-action" title={t("worktree.settings.advanced")}>
+                <SettingsRow
+                  label={t("worktree.prefix")}
+                  control={
+                    <Input
+                      aria-label={t("worktree.prefix")}
+                      disabled={disabled}
+                      value={defaults?.value.branchPrefix ?? "areal"}
+                      onChange={(event) => changeDefaults({ branchPrefix: event.target.value })}
+                    />
+                  }
+                />
+              </Disclosure>
+            </div>
             {defaultsDirty && (
               <div className="worktrees-save-row">
                 <p className="settings-section-desc">{t("worktree.futureOnly")}</p>

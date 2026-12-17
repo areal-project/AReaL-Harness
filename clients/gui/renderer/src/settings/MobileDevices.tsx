@@ -13,7 +13,7 @@ import { useState } from "react";
 import { Monitor, MoreHorizontal, Smartphone } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDialog } from "./common.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { GrantReview } from "./RemoteGrantReview.js";
 import type { CommandParams, Data } from "../services.js";
 
@@ -189,45 +189,48 @@ export function MobileDevices({
         )}
       </SettingsGroupCard>
       {revoked.length > 0 && (
-        <SettingsDisclosure
-          className="remote-revoked"
-          title={
-            <span>{t("settings.mobileConnect.revokedDevices", { count: revoked.length })}</span>
-          }
-        >
-          <div className="remote-revoked-body">
-            <SettingsGroupCard className="justify-self-stretch">
-              {revoked.map((device) => (
-                <DeviceRow
-                  key={`${device.devicePeerId}:${device.revision}`}
-                  device={device}
-                  meta={[
-                    t(
-                      device.clientKind === "ios"
-                        ? "settings.mobileSettings.clientKindIOS"
-                        : device.clientKind === "android"
-                          ? "settings.mobileSettings.clientKindAndroid"
-                          : "settings.mobileSettings.clientKindWeb",
-                    ),
-                    device.revokedAt
-                      ? t("settings.mobileConnect.revokedAt", { time: when(device.revokedAt) })
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  status={t("settings.mobileSettings.revoked")}
-                />
-              ))}
-            </SettingsGroupCard>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => void run({ operation: "forgetRevoked" })}
-            >
-              {t("settings.mobileConnect.forgetRevoked")}
-            </Button>
-          </div>
-        </SettingsDisclosure>
+        <div className="remote-revoked">
+          <Disclosure
+            variant="text-action"
+
+            title={
+              <span>{t("settings.mobileConnect.revokedDevices", { count: revoked.length })}</span>
+            }
+          >
+            <div className="remote-revoked-body">
+              <SettingsGroupCard className="justify-self-stretch">
+                {revoked.map((device) => (
+                  <DeviceRow
+                    key={`${device.devicePeerId}:${device.revision}`}
+                    device={device}
+                    meta={[
+                      t(
+                        device.clientKind === "ios"
+                          ? "settings.mobileSettings.clientKindIOS"
+                          : device.clientKind === "android"
+                            ? "settings.mobileSettings.clientKindAndroid"
+                            : "settings.mobileSettings.clientKindWeb",
+                      ),
+                      device.revokedAt
+                        ? t("settings.mobileConnect.revokedAt", { time: when(device.revokedAt) })
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    status={t("settings.mobileSettings.revoked")}
+                  />
+                ))}
+              </SettingsGroupCard>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void run({ operation: "forgetRevoked" })}
+              >
+                {t("settings.mobileConnect.forgetRevoked")}
+              </Button>
+            </div>
+          </Disclosure>
+        </div>
       )}
       {managing && (
         <SettingsDialog

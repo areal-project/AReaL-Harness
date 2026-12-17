@@ -15,8 +15,8 @@
 
 | 查阅目的 | 就近合同 |
 | --- | --- |
-| 选择按钮变体与尺寸 | [Button 合同](../../clients/gui/packages/ui/src/components/button/button.md) |
-| 表达工作台内的普通操作与提交中状态 | [ActionButton 合同](../../clients/gui/renderer/src/components/ui/action-button.md) |
-| 从候选中选择一个值 | [Select 合同](../../clients/gui/renderer/src/components/ui/select.md) |
-| 切换持续状态 | [Switch 合同](../../clients/gui/renderer/src/components/ui/switch.md) |
-| 展示所属区域的消息与错误 | [Feedback 合同](../../clients/gui/renderer/src/components/ui/feedback.md) |
+| 选择按钮变体与尺寸 | [Button 合同](../../clients/gui/packages/ui-web/src/components/button/button.md) |
+| 表达工作台内的普通操作与提交中状态 | [ActionButton 合同](../../clients/gui/packages/ui-web/src/components/action-button/action-button.md) |
+| 从候选中选择一个值 | [Select 合同](../../clients/gui/packages/ui-web/src/components/select/select.md) |
+| 切换持续状态 | [Switch 合同](../../clients/gui/packages/ui-web/src/components/switch/switch.md) |
+| 展示所属区域的消息与错误 | [Feedback 合同](../../clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md) |

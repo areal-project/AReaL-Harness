@@ -15,7 +15,6 @@
     "@areal/provider-config": "workspace:*",
     "@areal/remote": "workspace:*",
     "@areal/remote-client": "workspace:*",
-    "@areal/ui": "workspace:*",
     "@areal/workbench": "workspace:*",
     "@capacitor/app": "8.1.2",
     "@capacitor/barcode-scanner": "3.1.3",

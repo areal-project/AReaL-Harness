@@ -13,7 +13,7 @@
   "slots": {
     "label": ["SettingsSection"],
     "control": ["Button"],
-    "detail": ["SettingsDisclosure"]
+    "detail": ["Disclosure"]
   },
   "states": [
     {

@@ -1,7 +1,7 @@
 import { Textarea, Input, SegmentedControl } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useState } from "react";
 import type { Data } from "../services.js";
 
@@ -119,7 +119,10 @@ export function McpConfigEditor({
               </label>
             </>
           )}
-          <SettingsDisclosure title={<> {t("settings.mcpConfigEditor.advancedSettings")}</>}>
+          <Disclosure
+            variant="text-action"
+            title={<> {t("settings.mcpConfigEditor.advancedSettings")}</>}
+          >
             <div className="settings-form mt-3">
               {!http && (
                 <>
@@ -181,7 +184,7 @@ export function McpConfigEditor({
                 />
               </label>
             </div>
-          </SettingsDisclosure>
+          </Disclosure>
         </>
       )}
     </>

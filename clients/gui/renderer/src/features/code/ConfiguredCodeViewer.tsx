@@ -10,7 +10,7 @@ export {
 } from "@areal/harness-ui";
 export type { CodeViewerProps, CodeCommentLabels } from "@areal/harness-ui";
 export function CodeViewer(props: CodeViewerProps) {
-  const prefs = useCodePreferences();
+  const { lightTheme, darkTheme, ...prefs } = useCodePreferences();
   const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
-  return <View {...prefs} theme={prefs[`${mode}Theme`]} {...props} />;
+  return <View {...prefs} theme={mode === "dark" ? darkTheme : lightTheme} {...props} />;
 }

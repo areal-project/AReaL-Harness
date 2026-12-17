@@ -16,15 +16,15 @@ export function Checkbox({
       indeterminate={indeterminate}
       data-aui-slot="checkbox"
       data-slot="checkbox"
-      className={chipLabel ? "aui-checkbox" : "aui-checkbox-2"}
+      className={chipLabel ? "aui-checkbox" : "aui-checkbox-standalone"}
     >
       {chipLabel || (
-        <span className="aui-checkbox-3">
-          <Base.Indicator className="aui-checkbox-4">
+        <span className="aui-checkbox-box">
+          <Base.Indicator className="aui-checkbox-indicator">
             {indeterminate ? (
-              <Minus aria-hidden className="aui-checkbox-5" />
+              <Minus aria-hidden className="aui-checkbox-mark" />
             ) : (
-              <Check aria-hidden className="aui-checkbox-5" />
+              <Check aria-hidden className="aui-checkbox-mark" />
             )}
           </Base.Indicator>
         </span>

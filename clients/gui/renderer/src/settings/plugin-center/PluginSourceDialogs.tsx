@@ -2,7 +2,7 @@ import { FeedbackNotice, Textarea, Button, Input } from "@areal/ui-web";
 import { feedbackProps } from "../../i18n/IntlProvider.js";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "../SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsSelect } from "../SettingsPageParts.js";
 import { SettingsDialog } from "../common.js";
 import type { PluginOperations } from "./usePluginOperations.js";
@@ -136,7 +136,7 @@ export function PluginSourceDialogs({
               />
             </div>
             {addKind === "git" && (
-              <SettingsDisclosure title={t("settings.pluginCenter.gitOptions")}>
+              <Disclosure variant="text-action" title={t("settings.pluginCenter.gitOptions")}>
                 <div className="settings-form">
                   <label>
                     {t("settings.pluginCenter.branchTagOrCommitOptional")}
@@ -158,7 +158,7 @@ export function PluginSourceDialogs({
                     />
                   </label>
                 </div>
-              </SettingsDisclosure>
+              </Disclosure>
             )}
             <FeedbackNotice
               layout="stacked"

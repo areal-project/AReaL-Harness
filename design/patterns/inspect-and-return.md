@@ -10,4 +10,4 @@
 
 | 平台 | 实现所有者 | 应核对的结果 |
 | --- | --- | --- |
-| 桌面 GUI | [长文本组件指南](../../clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线)、原资源宿主 | 全文可达、展开与收起、身份、返回、焦点及原生视图 |
+| 桌面 GUI | [长文本组件指南](../../clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线)、原资源宿主 | 全文可达、展开与收起、身份、返回、焦点及原生视图 |

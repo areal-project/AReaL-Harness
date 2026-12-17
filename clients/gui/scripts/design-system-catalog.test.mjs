@@ -28,9 +28,11 @@ async function fixture(t) {
     ...registry.patterns.map((item) => item.reference),
     "renderer/src/design-system/catalog.ts",
     "renderer/src/design-system/base-components.ts",
-    "packages/ui/src/index.ts",
-    "packages/ui/src/compositions.ts",
-    "packages/ui/src/experimental.ts",
+    "packages/ui-web/src/index.ts",
+    "packages/ui-web/src/command.ts",
+    "packages/harness-ui/src/index.ts",
+    "packages/harness-ui/src/compositions.ts",
+    "packages/ui-web/src/experimental.ts",
     registry.baseCandidate.snapshot.owner.split("#")[0],
     ...registry.baseCandidate.admissions.flatMap((item) => [
       item.contract.split("#")[0],
@@ -245,9 +247,9 @@ test("Base rejects a broken evidence anchor", async (t) => {
 test("Base package admission rejects experimental entry migration", async (t) => {
   const f = await fixture(t);
   f.registry.components.find((item) => item.id === "SettingsRow").importFrom =
-    "@areal/ui/experimental";
-  const compositions = join(f.root, "packages/ui/src/compositions.ts");
-  const experimental = join(f.root, "packages/ui/src/experimental.ts");
+    "@areal/ui-web/experimental";
+  const compositions = join(f.root, "packages/harness-ui/src/compositions.ts");
+  const experimental = join(f.root, "packages/ui-web/src/experimental.ts");
   const declaration = (await readFile(compositions, "utf8"))
     .split("\n")
     .find((line) => line.includes("{ SettingsRow }"));

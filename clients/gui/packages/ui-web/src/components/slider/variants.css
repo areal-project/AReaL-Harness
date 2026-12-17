@@ -1,19 +1,19 @@
 .aui-slider {
   @apply w-full;
 }
-.aui-slider-2 {
+.aui-slider-custom {
   @apply min-w-control-lg;
 }
-.aui-slider-3 {
+.aui-slider-default {
   @apply min-w-[calc(var(--spacing-inline)*17)];
 }
 .aui-slider-control {
   @apply relative flex h-control w-full touch-none items-center select-none;
 }
-.aui-slider-control-2 {
+.aui-slider-control-track {
   @apply h-1 w-full rounded-full bg-foreground/15;
 }
-.aui-slider-control-3 {
+.aui-slider-control-indicator {
   @apply h-full rounded-full bg-brand;
 }
 .aui-slider-thumb {

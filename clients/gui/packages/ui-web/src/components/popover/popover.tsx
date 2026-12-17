@@ -44,12 +44,12 @@ function PopoverContent({
           className={cn(
             "aui-popover-content ui-popup scrollbar-hide",
             variant === "menu"
-              ? "aui-popover-content-2"
+              ? "aui-popover-content-menu"
               : variant === "compact"
-                ? "aui-popover-content-3"
+                ? "aui-popover-content-compact"
                 : variant === "flush"
-                  ? "aui-popover-content-4"
-                  : "aui-popover-content-5",
+                  ? "aui-popover-content-flush"
+                  : "aui-popover-content-default",
             className,
           )}
           {...props}
@@ -88,7 +88,7 @@ function PopoverDescription({
       data-aui-slot="popover-description"
       data-slot="popover-description"
       className={cn(
-        tone === "foreground" ? "aui-popover-description" : "aui-popover-description-2",
+        tone === "foreground" ? "aui-popover-description" : "aui-popover-description-muted",
         className,
       )}
       {...props}

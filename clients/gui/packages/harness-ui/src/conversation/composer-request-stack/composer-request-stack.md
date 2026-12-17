@@ -19,7 +19,7 @@ exports: ["ComposerRequestStack"]
 
 ## 可访问性
 
-`R-COMPOSERREQUESTSTACK-002` 上下切换按钮具名并在首尾禁用，页码使用 `aria-live="polite"` 播报。**检查：**`clients/gui/packages/ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx`
+`R-COMPOSERREQUESTSTACK-002` 上下切换按钮具名并在首尾禁用，页码使用 `aria-live="polite"` 播报。**检查：**`clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx`
 
 ## 示例
 

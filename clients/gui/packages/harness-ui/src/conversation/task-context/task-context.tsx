@@ -6,9 +6,8 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
 import { ArrowLeftIcon, PlusIcon, NetworkIcon } from "lucide-react";
-import { Button } from "@areal/ui-web";
+import { Button, DisclosureRoot, DisclosureTrigger, DisclosurePanel } from "@areal/ui-web";
 
 export type TaskContextProps = {
   title: string;
@@ -145,23 +144,23 @@ function ContextSources<T extends { id: string }>({
   const id = useId();
   return (
     <ContextSection label={sectionLabel}>
-      <Collapsible.Root className="areal-context-sources" open={open} onOpenChange={setOpen}>
+      <DisclosureRoot className="areal-context-sources" open={open} onOpenChange={setOpen}>
         <div className="areal-sources-heading">
-          <Collapsible.Trigger
+          <DisclosureTrigger
             render={<Button variant="ghost" className="areal-sources-trigger" />}
             aria-label={`${title} ${open ? collapseLabel : expandLabel}`}
             aria-controls={id}
           >
             <span>{title}</span>
             <span className="areal-sources-toggle-label">{open ? collapseLabel : expandLabel}</span>
-          </Collapsible.Trigger>
+          </DisclosureTrigger>
           {onAdd && (
             <Button variant="ghost" size="icon-sm" aria-label={addLabel} onClick={onAdd}>
               <PlusIcon size={16} />
             </Button>
           )}
         </div>
-        <Collapsible.Panel id={id} keepMounted>
+        <DisclosurePanel id={id} keepMounted>
           {items.length ? (
             items.slice(0, 3).map((item) => <div key={item.id}>{children(item)}</div>)
           ) : (
@@ -183,8 +182,8 @@ function ContextSources<T extends { id: string }>({
               {viewAllLabel}
             </Button>
           )}
-        </Collapsible.Panel>
-      </Collapsible.Root>
+        </DisclosurePanel>
+      </DisclosureRoot>
     </ContextSection>
   );
 }

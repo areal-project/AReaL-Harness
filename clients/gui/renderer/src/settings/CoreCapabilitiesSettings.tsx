@@ -4,7 +4,7 @@ import { projectUserState } from "../state/userStates.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useEffect, useState } from "react";
 import { SettingsDialog } from "./common.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 import { modelRecord, type Action, type Data, type ManagementResponseMap } from "../services.js";
 
@@ -247,7 +247,8 @@ export function CoreCapabilitiesSettings({
                   )}
                   {hasDiagnostics && (
                     <div className="px-4 py-2">
-                      <SettingsDisclosure
+                      <Disclosure
+                        variant="text-action"
                         title={t("settings.coreCapabilitiesSettings.technicalDiagnostics")}
                       >
                         {core?.binary && (
@@ -288,7 +289,7 @@ export function CoreCapabilitiesSettings({
                             description={<span className="break-all">{core.runtimeEpoch}</span>}
                           />
                         )}
-                      </SettingsDisclosure>
+                      </Disclosure>
                     </div>
                   )}
                 </SettingsGroupCard>

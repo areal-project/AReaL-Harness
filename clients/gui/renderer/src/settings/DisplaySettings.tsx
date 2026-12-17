@@ -23,7 +23,7 @@ import {
 import { colorContrastRatio } from "@areal/ui-tokens/theme";
 import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { DesktopEnvironmentSettings } from "./DesktopEnvironmentSettings.js";
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
@@ -700,7 +700,7 @@ export function AppearanceSettings({
         </SettingsGroupCard>
       </SettingsSection>
       <SettingsSection>
-        <SettingsDisclosure title={t("settings.displaySettings.readingAndCode")}>
+        <Disclosure variant="text-action" title={t("settings.displaySettings.readingAndCode")}>
           <div className="appearance-theme-content">
             <SettingsGroupCard>
               <SettingsRow
@@ -765,10 +765,10 @@ export function AppearanceSettings({
             </SettingsGroupCard>
             <ThemeDiffPreview />
           </div>
-        </SettingsDisclosure>
+        </Disclosure>
       </SettingsSection>
       <SettingsSection>
-        <SettingsDisclosure title={t("settings.displaySettings.customizeColors")}>
+        <Disclosure variant="text-action" title={t("settings.displaySettings.customizeColors")}>
           <div className="appearance-theme-content">
             <div className="settings-section-action">
               <SegmentedControl
@@ -895,7 +895,7 @@ export function AppearanceSettings({
               />
             </SettingsGroupCard>
           </div>
-        </SettingsDisclosure>
+        </Disclosure>
       </SettingsSection>
     </div>
   );

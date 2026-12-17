@@ -14,7 +14,7 @@
 ## 分层边界
 
 - `app-shell/`：唯一组合根，装配传输适配与 Feature 入口。
-- `ui-kit/`：对齐 `clients/gui/packages/ui/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
+- `ui-kit/`：对齐 `clients/gui/packages/ui-tokens/tokens.json` 的单一设计原语，禁止导入 Feature 或传输实现。
 - `features/chat/`：首个垂直切片，消费 `timeline + readingState + editor + availableActions`，经 `areal-nsh-native` 委托纯 Rust 共享状态机 `clients/client-core`。
 - `transports/`：普通 Host WebSocket 协议客户端（不注册 Electron 原生前端 `source`，不持有 Host 生命周期管道）。
 - `ext/areal-nsh-native/`：独立 `[workspace]` nshm crate，桥接 `clients/client-core`。

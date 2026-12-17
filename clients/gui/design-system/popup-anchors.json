@@ -2,7 +2,7 @@
   {
     "id": "task-row-more",
     "page": "ui-library",
-    "source": "packages/ui/src/workbench/task-list-item/task-list-item.tsx",
+    "source": "packages/harness-ui/src/workbench/task-list-item/task-list-item.tsx",
     "triggerName": "DropdownMenuTrigger",
     "row": "#popup-anchor-examples [data-testid=\"task-item-sample\"]",
     "trigger": "button[aria-haspopup=\"menu\"]",

@@ -1,6 +1,7 @@
+import { existsSync } from "node:fs";
 // 组件成熟度守卫：stable / experimental 必须反映真实使用，而不是停留在初始标签。
 // 规则（design/components/README.md#成熟度）：
-// - core 层组件在 ≥3 个生产文件中使用，就应进入稳定入口 @areal/ui；
+// - core 层组件在 ≥3 个生产文件中使用，就应进入稳定入口 @areal/ui-web；
 //   暂不升级时在合同 front matter 写 `hold: <原因>`，原因会出现在审计输出中。
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
@@ -11,27 +12,29 @@ export const STABLE_THRESHOLD = 3;
 const gui = fileURLToPath(new URL("../", import.meta.url));
 
 async function components(root = gui) {
-  const ui = resolve(root, "packages/ui/src");
   const out = [];
-  for (const file of (await readdir(ui, { recursive: true })).filter(
-    (file) => file.endsWith(".md") && !file.startsWith("generated/"),
-  )) {
-    const front = (await readFile(resolve(ui, file), "utf8")).match(/^---\n([\s\S]+?)\n---\n/);
-    const data = Object.fromEntries(
-      front[1].split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2)),
-    );
-    out.push({
-      id: data.id,
-      layer: data.layer,
-      status: data.status,
-      hold: data.hold,
-      exports: data.exports ? JSON.parse(data.exports) : [data.title],
-    });
+  for (const dir of uiSources(root)) {
+    const ui = resolve(root, dir);
+    for (const file of (await readdir(ui, { recursive: true })).filter(
+      (file) => file.endsWith(".md") && !file.startsWith("generated/"),
+    )) {
+      const front = (await readFile(resolve(ui, file), "utf8")).match(/^---\n([\s\S]+?)\n---\n/);
+      const data = Object.fromEntries(
+        front[1].split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2)),
+      );
+      out.push({
+        id: data.id,
+        layer: data.layer,
+        status: data.status,
+        hold: data.hold,
+        exports: data.exports ? JSON.parse(data.exports) : [data.title],
+      });
+    }
   }
   return out;
 }
 
-// 生产消费者：renderer/src 中除设计站外、直接或经 components/ui 转接文件导入该组件的文件。
+// 生产消费者：renderer/src 中除设计站外、直接或经本地纯导出文件导入该组件的文件。
 async function consumers(list, root = gui) {
   const renderer = resolve(root, "renderer/src");
   const files = (await readdir(renderer, { recursive: true })).filter(
@@ -43,7 +46,7 @@ async function consumers(list, root = gui) {
     ),
   );
   const shim = (source) =>
-    /^(?:\s*export\s*\{[^}]+\}\s*from\s*["']@areal\/ui(?:\/[\w-]+)?["'];?\s*)+$/.test(
+    /^(?:\s*export\s*\{[^}]+\}\s*from\s*["']@areal\/(?:ui-web|harness-ui|ui)(?:\/[\w-]+)?["'];?\s*)+$/.test(
       source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/[^\n]*$/gm, ""),
     );
   const shims = new Set(
@@ -60,7 +63,7 @@ async function consumers(list, root = gui) {
           from.startsWith("@/") ? from.slice(2) : posix.normalize(posix.join(dirname(file), from))
         ).replace(/\.js$/, "");
         if (!shims.has(target)) continue;
-      } else if (!from.startsWith("@areal/ui")) continue;
+      } else if (!/^@areal\/(ui-web|harness-ui|ui)(?:\/|$)/.test(from)) continue;
       const names = body
         .split(",")
         .map(
@@ -112,7 +115,7 @@ export async function verifyMaturity() {
   assert.deepEqual(
     pending,
     [],
-    `以下 core 组件已达到稳定标准，请移入 @areal/ui 稳定入口，或在合同中写 hold: <原因>：\n${pending.join("\n")}`,
+    `以下 core 组件已达到稳定标准，请移入 @areal/ui-web 稳定入口，或在合同中写 hold: <原因>：\n${pending.join("\n")}`,
   );
   const count = (status) => list.filter((component) => component.status === status).length;
   return {
@@ -126,4 +129,12 @@ export async function verifyMaturity() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   console.log(JSON.stringify(await verifyMaturity()));
+}
+
+// 基准归档按当代目录发现原语与业务合同，当前树没有旧包依赖。
+export function uiSources(root) {
+  const dirs = ["packages/ui-web/src", "packages/harness-ui/src"].filter((dir) =>
+    existsSync(resolve(root, dir)),
+  );
+  return dirs.length ? dirs : ["packages/ui/src"];
 }

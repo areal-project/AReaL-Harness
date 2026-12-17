@@ -3,7 +3,7 @@ import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { PluginCommand } from "./pluginTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useEffect, useState } from "react";
 
 import type { Data } from "../services.js";
@@ -128,7 +128,8 @@ export function PluginAuthConfiguration({
     }
   };
   return (
-    <SettingsDisclosure
+    <Disclosure
+      variant="text-action"
       title={<> {t("settings.pluginAuthConfiguration.authenticationConfiguration")}</>}
     >
       <p>{t("settings.pluginAuthConfiguration.disconnectThePluginFirstCredentialsAreSaved")}</p>
@@ -223,6 +224,6 @@ export function PluginAuthConfiguration({
           {t("settings.pluginAuthConfiguration.checkAuthenticationSubmission")}
         </Button>
       )}
-    </SettingsDisclosure>
+    </Disclosure>
   );
 }

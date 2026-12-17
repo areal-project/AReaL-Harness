@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { dismissToast, toast, type ToastTone } from "./state/toastBus.js";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import type { Snapshot } from "./services.js";
 
 export type BackendStatusAction = "check" | "reconnect" | "status";
@@ -202,10 +202,10 @@ export function BackendServiceStatus(props: BackendStatusProps) {
         }
       />
       {blocker?.workspace && (
-        <SettingsDisclosure title={t("backend.inspectWorkspace")}>
+        <Disclosure variant="text-action" title={t("backend.inspectWorkspace")}>
           {blocker.hidden && <p>{t("backend.hiddenWorkspace")}</p>}
           <code className="break-all select-text">{blocker.workspace}</code>
-        </SettingsDisclosure>
+        </Disclosure>
       )}
     </div>
   );

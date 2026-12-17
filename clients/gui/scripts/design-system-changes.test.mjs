@@ -101,19 +101,31 @@ test("Git 识别的重命名继承原文件基线，复制为新文件需遵守�
   assert.equal((await f.audit()).violations.length, 3);
 });
 
+test("旧转接目录不能豁免原生控件", async (t) => {
+  const f = await fixture(t);
+  await f.put("components/ui/new-control.tsx", '<button className="text-ui-base">Send</button>');
+  assert.ok((await f.audit()).violations.some((item) => item.finding.includes("native control")));
+});
+
 test("共享语义与合法基础值放行；裸控件仅允许在公共基础控件所有者内新增", async (t) => {
   const f = await fixture(t);
   await f.put(
     "Good.tsx",
     '<Button className="text-ui-sm text-foreground" style={{ width: 280 }}>Send</Button>',
   );
-  await f.put("components/ui/new-control.tsx", '<button className="text-ui-base">Send</button>');
+  await f.put(
+    "new-control.tsx",
+    '<Button variant="default" className="text-ui-base">Send</Button>',
+  );
   await f.put(
     "styles.css",
     ":root { --color-example: #123456; } .x { color: var(--color-foreground); padding: 12px; }",
   );
   assert.deepEqual((await f.audit()).violations, []);
-  await f.put("components/ui/new-control.tsx", '<button className="text-red-500">Send</button>');
+  await f.put(
+    "new-control.tsx",
+    '<Button variant="default" className="text-red-500">Send</Button>',
+  );
   assert.equal((await f.audit()).violations.length, 1);
 });
 
@@ -186,10 +198,13 @@ test("域样式例外必须精确对应当前文件且包含退出条件", async
 test("同一组件的存量 Button 可移行，复制、改写或挪到另一组件须明示 variant", async (t) => {
   const f = await fixture(t);
   const render = (name, children) =>
-    `import {Button as Action} from "../components/ui/button.js";
+    `import {Button as Action} from "@areal/ui-web";
      const ${name} = () => <>${children}</>;`;
   const old = "<Action>试用</Action>";
-  await f.put("Panel.tsx", render("Panel", old));
+  await f.put(
+    "Panel.tsx",
+    render("Panel", old).replace("@areal/ui-web", "./components/ui/button.js"),
+  );
   f.git("add", ".");
   f.git("commit", "--quiet", "-m", "existing action");
   const base = f.git("rev-parse", "HEAD");
@@ -207,7 +222,7 @@ test("同一组件的存量 Button 可移行，复制、改写或挪到另一组
 
 test("插件四个隐式主动作均报错，排除局部遮蔽、非生产文件和未知透传", async (t) => {
   const f = await fixture(t);
-  const source = `import { Button } from "@areal/ui";
+  const source = `import { Button } from "@areal/ui-web";
     function Local({ Button }) { return <Button /> }
     export const Detail = () => <>
       <Button>试用</Button><Button>查看逐项声明与前提</Button>

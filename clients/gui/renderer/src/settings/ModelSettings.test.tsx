@@ -95,7 +95,8 @@ vi.mock("react", async (importOriginal) => {
     },
   };
 });
-vi.mock("../i18n/IntlProvider.js", () => ({
+vi.mock("../i18n/IntlProvider.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../i18n/IntlProvider.js")>()),
   formatUiMessage: (t: (id: string) => string, message: string | { id: string }) =>
     typeof message === "string" ? message : t(message.id),
   useI18n: () => ({ t: (id: string) => id, locale: "zh-CN" }),

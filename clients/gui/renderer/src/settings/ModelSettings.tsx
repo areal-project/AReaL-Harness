@@ -26,7 +26,7 @@ import {
 } from "../resilience/safeStorage.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useTransientValue } from "../lib/useTransientFlag.js";
 import { useSettingsOperation } from "./useSettingsOperation.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
@@ -1239,7 +1239,8 @@ export function ModelSettings({
                       />
                     )}
                   </div>
-                  <SettingsDisclosure
+                  <Disclosure
+                    variant="text-action"
                     title={<> {t("settings.modelSettings.advancedParameters")}</>}
                   >
                     <div className="settings-field-pair mt-3">
@@ -1262,7 +1263,7 @@ export function ModelSettings({
                         />
                       </label>
                     </div>
-                  </SettingsDisclosure>
+                  </Disclosure>
                 </fieldset>
               ) : null}
             </div>

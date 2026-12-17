@@ -1,7 +1,7 @@
 import { DelayedVisible, ActionButton, Button } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useTransientValue } from "../lib/useTransientFlag.js";
 import {
   BackendServiceStatus,
@@ -260,7 +260,7 @@ export function ServiceStatusSettings({
           />
         </SettingsGroupCard>
         {(host || backendStatus?.lifecycle?.requestId) && (
-          <SettingsDisclosure title={t("settings.diagnostics.technical")}>
+          <Disclosure variant="text-action" title={t("settings.diagnostics.technical")}>
             {host && (
               <SettingsRow
                 label={t("settings.diagnostics.generation")}
@@ -297,7 +297,7 @@ export function ServiceStatusSettings({
                 control={null}
               />
             )}
-          </SettingsDisclosure>
+          </Disclosure>
         )}
         {exportNotice && <p role="status">{formatUiMessage(t, exportNotice)}</p>}
         {exportError && (

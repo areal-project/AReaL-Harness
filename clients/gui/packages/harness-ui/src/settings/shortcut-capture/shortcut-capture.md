@@ -19,7 +19,7 @@ exports: ["ShortcutCapture"]
 
 ## 可访问性
 
-`R-SHORTCUTCAPTURE-002` 使用原生按钮暴露 `aria-label` 与 `aria-pressed` 录制态，恢复默认按钮配有 `TitleTooltip`。**检查：**`clients/gui/packages/ui/src/settings/shortcut-capture/shortcut-capture.test.tsx`
+`R-SHORTCUTCAPTURE-002` 使用原生按钮暴露 `aria-label` 与 `aria-pressed` 录制态，恢复默认按钮配有 `TitleTooltip`。**检查：**`clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.test.tsx`
 
 ## 示例
 

@@ -74,7 +74,7 @@ import {
   type ReviewCommentDraft,
   type ReviewVersion,
 } from "./reviewComments.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 // File lookup glyph from the saved Codex 26.928 readonly CDP geometry.
 
 export function GitPane({
@@ -1197,22 +1197,25 @@ export function GitPane({
         </p>
       )}
       {!busy && !error && unavailableFiles.length > 0 && (
-        <SettingsDisclosure
-          className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle"
-          title={
-            <span role="status">
-              {t("chat.files.excluded", { count: unavailableFiles.length })}
-            </span>
-          }
-        >
-          <ul className="max-h-32 overflow-auto">
-            {unavailableFiles.map((file) => (
-              <li key={file.path} className="break-words">
-                {file.path}：{file.reason}
-              </li>
-            ))}
-          </ul>
-        </SettingsDisclosure>
+        <div className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle">
+          <Disclosure
+            variant="text-action"
+
+            title={
+              <span role="status">
+                {t("chat.files.excluded", { count: unavailableFiles.length })}
+              </span>
+            }
+          >
+            <ul className="max-h-32 overflow-auto">
+              {unavailableFiles.map((file) => (
+                <li key={file.path} className="break-words">
+                  {file.path}：{file.reason}
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        </div>
       )}
       {(storageError || commentError) && (
         <p role="alert" className="px-3 py-2 text-ui-sm text-destructive">

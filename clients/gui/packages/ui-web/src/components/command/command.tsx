@@ -26,7 +26,7 @@ function Command({
       data-aui-slot="command"
       data-slot="command"
       loop={loop}
-      className={cn(variant === "embedded" ? "aui-command" : "aui-command-2", className)}
+      className={cn(variant === "embedded" ? "aui-command" : "aui-command-panel", className)}
       {...props}
     />
   );
@@ -49,8 +49,11 @@ function CommandDialog({
   const labels = useUiLabels();
   return (
     <Dialog {...props}>
-      <DialogContent className={cn("aui-command-3", className)} showCloseButton={showCloseButton}>
-        <DialogHeader className="aui-command-4">
+      <DialogContent
+        className={cn("aui-command-dialog", className)}
+        showCloseButton={showCloseButton}
+      >
+        <DialogHeader className="aui-command-heading">
           <DialogTitle>{title ?? labels.command.title}</DialogTitle>
           <DialogDescription>{description ?? labels.command.description}</DialogDescription>
         </DialogHeader>
@@ -73,7 +76,7 @@ function CommandInput({
       data-slot="command-input-wrapper"
       className="aui-command-input-wrapper"
     >
-      <InputGroup className={cn("aui-command-input-wrapper-2", inputGroupClassName)}>
+      <InputGroup className={cn("aui-command-input-wrapper-field", inputGroupClassName)}>
         <CommandPrimitive.Input
           data-aui-slot="command-input"
           data-slot="command-input"
@@ -81,7 +84,7 @@ function CommandInput({
           {...props}
         />
         <InputGroupAddon>
-          <SearchIcon className="aui-command-input-2" />
+          <SearchIcon className="aui-command-input-icon" />
         </InputGroupAddon>
       </InputGroup>
     </div>
@@ -110,7 +113,10 @@ function CommandEmpty({
     <CommandPrimitive.Empty
       data-aui-slot="command-empty"
       data-slot="command-empty"
-      className={cn(density === "compact" ? "aui-command-empty" : "aui-command-empty-2", className)}
+      className={cn(
+        density === "compact" ? "aui-command-empty" : "aui-command-empty-default",
+        className,
+      )}
       {...props}
     />
   );
@@ -127,7 +133,7 @@ function CommandGroup({
     <CommandPrimitive.Group
       data-aui-slot="command-group"
       data-slot="command-group"
-      className={cn("aui-command-group", divided && "aui-command-group-2", className)}
+      className={cn("aui-command-group", divided && "aui-command-group-divided", className)}
       {...props}
     />
   );
@@ -169,17 +175,17 @@ function CommandItem({
         // 导致键盘选中态和鼠标 hover 态看起来不是同一个状态。这里让两者共用 menu-hover。
         "aui-command-item",
         size === "icon"
-          ? "aui-command-item-2"
+          ? "aui-command-item-icon"
           : size === "md"
-            ? "aui-command-item-3"
-            : "aui-command-item-4",
-        active && "aui-command-item-5",
+            ? "aui-command-item-medium"
+            : "aui-command-item-default",
+        active && "aui-command-item-active",
         className,
       )}
       {...props}
     >
       {children}
-      <CheckIcon className="aui-command-item-6" />
+      <CheckIcon className="aui-command-item-mark" />
     </CommandPrimitive.Item>
   );
 }

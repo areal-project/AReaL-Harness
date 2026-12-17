@@ -11,18 +11,9 @@
     "visualTarget": null
   },
   "slots": {
-    "label": [
-      "SettingsRow"
-    ],
-    "control": [
-      "ActionButton",
-      "Switch",
-      "SettingsSelect",
-      "SettingsSegmentedTabs"
-    ],
-    "detail": [
-      "SettingsDisclosure"
-    ]
+    "label": ["SettingsRow"],
+    "control": ["ActionButton", "Switch", "SettingsSelect", "SegmentedControl"],
+    "detail": ["Disclosure"]
   },
   "states": [
     {
@@ -52,22 +43,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "复用生产设置、偏好与Core保存所有者",
@@ -84,9 +63,5 @@
       "失败/UNKNOWN全矩阵、安装包和其他平台不在此次运行范围"
     ]
   },
-  "interactionFamilies": [
-    "I-MANAGE",
-    "I-DECIDE",
-    "I-READ"
-  ]
+  "interactionFamilies": ["I-MANAGE", "I-DECIDE", "I-READ"]
 }

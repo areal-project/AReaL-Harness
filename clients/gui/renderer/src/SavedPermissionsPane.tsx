@@ -10,7 +10,7 @@ import {
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 type Grant = { key: string; tool: string; arguments: unknown };
 type Permissions = {
@@ -169,38 +169,42 @@ export function SavedPermissionsPane({
                 <p className="text-foreground-subtle">暂无已保存授权</p>
               )}
               {permissions[scope]?.map((grant) => (
-                <SettingsDisclosure
-                  key={grant.key}
-                  className="rounded-control border border-border p-2"
-                  title={grant.tool}
-                >
-                  <pre className="mt-2 whitespace-pre-wrap break-words">
-                    {JSON.stringify(grant.arguments, null, 2)}
-                  </pre>
-                </SettingsDisclosure>
+                <div className="rounded-control border border-border p-2" key={grant.key}>
+                  <Disclosure
+                    variant="text-action"
+
+                    title={grant.tool}
+                  >
+                    <pre className="mt-2 whitespace-pre-wrap break-words">
+                      {JSON.stringify(grant.arguments, null, 2)}
+                    </pre>
+                  </Disclosure>
+                </div>
               ))}
             </section>
           ))}
         {permissions && (
-          <SettingsDisclosure className="border-t border-border pt-3" title="部署审批规则">
-            <p className="mt-2 text-foreground-subtle">
-              {permissions.configuration.mode === "ASK_PERMISSIONS"
-                ? "默认请求审批"
-                : "默认自动执行"}
-              ；会话与预设限制仍然生效。
-            </p>
-            {(
-              [
-                ["deny", "始终拒绝"],
-                ["ask", "每次询问"],
-                ["allow", "允许"],
-              ] as const
-            ).map(([key, label]) => (
-              <p key={key} className="mt-1 break-words">
-                {label}：{permissions.configuration[key].join("、") || "未配置"}
+          <div className="border-t border-border pt-3">
+            <Disclosure variant="text-action" title="部署审批规则">
+              <p className="mt-2 text-foreground-subtle">
+                {permissions.configuration.mode === "ASK_PERMISSIONS"
+                  ? "默认请求审批"
+                  : "默认自动执行"}
+                ；会话与预设限制仍然生效。
               </p>
-            ))}
-          </SettingsDisclosure>
+              {(
+                [
+                  ["deny", "始终拒绝"],
+                  ["ask", "每次询问"],
+                  ["allow", "允许"],
+                ] as const
+              ).map(([key, label]) => (
+                <p key={key} className="mt-1 break-words">
+                  {label}：{permissions.configuration[key].join("、") || "未配置"}
+                </p>
+              ))}
+            </Disclosure>
+          </div>
         )}
       </div>
       <Dialog

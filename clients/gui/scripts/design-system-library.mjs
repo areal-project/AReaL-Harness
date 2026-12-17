@@ -1,5 +1,5 @@
 import { globSync, readFileSync } from "node:fs";
-import { parseComponentMetadata } from "../packages/ui/scripts/documents.mjs";
+import { parseComponentMetadata } from "./ui-documents.mts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -7,11 +7,15 @@ export async function runUiLibrary(page, scratch, checks) {
   const library = page.getByRole("region", { name: "UI包设计系统", exact: true });
   await library.waitFor();
   const manifest = await page.evaluate(async () => (await fetch("/components.json")).json());
-  assert.equal(manifest.name, "@areal/ui");
+  assert.equal(manifest.name, "@areal/harness-ui");
   assert.equal(manifest.private, true);
-  const src = new URL("../packages/ui/src/", import.meta.url);
-  const contracts = globSync("**/*.md", { cwd: src, exclude: ["generated/**"] })
-    .map((path) => parseComponentMetadata(readFileSync(new URL(path, src), "utf8"), path))
+  const contracts = ["ui-web", "harness-ui"]
+    .flatMap((name) => {
+      const src = new URL("../packages/" + name + "/src/", import.meta.url);
+      return globSync("**/*.md", { cwd: src, exclude: ["generated/**"] }).map((path) =>
+        parseComponentMetadata(readFileSync(new URL(path, src), "utf8"), path),
+      );
+    })
     .sort((a, b) => a.id.localeCompare(b.id));
   const identity = ({ id, title, status, entry, layer }) => [id, title, status, entry, layer];
   assert.ok(contracts.length);
@@ -308,7 +312,7 @@ export async function runUiLibrary(page, scratch, checks) {
     await library.waitFor();
   }
   const llms = await page.evaluate(async () => (await fetch("/llms.txt")).text());
-  assert.ok(llms.includes("@areal/ui/compositions"));
+  assert.ok(llms.includes("@areal/harness-ui/compositions"));
   const guide = await page.evaluate(async () => (await fetch("/docs/ui/agent-guide.md")).text());
   assert.ok(guide.includes("Agent 使用入口"));
   const frame = page.frameLocator('iframe[title="独立UI包示例"]');
@@ -424,7 +428,7 @@ async function verifyMigratedExample(id, live) {
     "select",
     "tabs",
     "settings-search-input",
-    "settings-segmented-tabs",
+    "segmented-control",
     "settings-select",
   ];
   if (fields.includes(id)) {

@@ -345,7 +345,7 @@
 .remote-network-settings {
   border-top: var(--border-width-default) solid var(--color-border);
 }
-.remote-network-settings > summary {
+.remote-network-settings > details > summary {
   display: flex;
   gap: calc(var(--spacing-inline) * 3 / 2);
   align-items: center;

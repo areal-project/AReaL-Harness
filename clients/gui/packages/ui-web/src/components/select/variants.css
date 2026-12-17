@@ -25,7 +25,7 @@
 .aui-select-sm {
   @apply h-control-sm rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3;
 }
-.aui-select-default-2 {
+.aui-select-default-size {
   @apply h-control rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3.5;
 }
 .aui-select-lg {
@@ -40,13 +40,14 @@
 .aui-select-trigger {
   @apply pointer-events-none size-3 text-foreground-subtle;
 }
-.aui-select-trigger-2 {
+.aui-select-trigger-chevron {
   @apply z-(--layer-popover) outline-none;
 }
 .aui-select-content {
-  @apply min-w-[max(var(--anchor-width),calc(var(--reading-width)/6))] max-w-(--available-width) overflow-hidden rounded-overlay border-0 bg-menu p-[calc(var(--spacing-inline)/2)] text-foreground shadow-menu [backdrop-filter:var(--material-overlay-filter)] outline-none [app-region:no-drag];
+  @apply min-w-[max(var(--anchor-width),calc(var(--reading-width)/6))] max-w-(--available-width) overflow-hidden rounded-overlay border-0 bg-menu p-[calc(var(--spacing-inline)/2)] text-foreground shadow-menu outline-none [app-region:no-drag];
+  backdrop-filter: var(--material-overlay-filter);
 }
-.aui-select-content-2 {
+.aui-select-content-list {
   @apply flex max-h-(--available-height) flex-col gap-[calc(var(--spacing-inline)/4)] overflow-y-auto outline-none;
 }
 .aui-select-label {
@@ -55,13 +56,13 @@
 .aui-select-item {
   @apply relative flex min-h-control w-full cursor-default items-center gap-inline rounded-inset pl-inline pr-[calc(var(--icon-size-control)+var(--spacing-inline)*2)] py-[calc(var(--spacing-inline)/2)] text-ui-base/(--line-height-ui) text-foreground outline-hidden select-none data-[highlighted]:bg-menu-hover data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:text-foreground-subtlest data-[disabled]:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size-control) *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-inline;
 }
-.aui-select-item-2 {
+.aui-select-item-trailing {
   @apply pointer-events-auto absolute right-inline flex items-center justify-center;
 }
-.aui-select-item-3 {
+.aui-select-item-indicator {
   @apply pointer-events-none absolute right-inline flex items-center justify-center;
 }
-.aui-select-item-4 {
+.aui-select-item-check {
   @apply pointer-events-none size-(--icon-size-control) text-foreground-subtle;
 }
 .aui-select-separator {

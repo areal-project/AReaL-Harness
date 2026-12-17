@@ -2,7 +2,7 @@ import { NativeContent } from "@areal/harness-ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ReactNode } from "react";
 import type { ConversationContentBlock } from "./conversationContent.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 export function ConversationContentView({
   blocks,
@@ -35,12 +35,15 @@ export function ConversationContentView({
               {t("content.preparing")}
             </p>
           ) : (
-            <SettingsDisclosure
-              className="conversation-content-fallback"
-              title={t("content.fallback")}
-            >
-              <pre>{block.raw}</pre>
-            </SettingsDisclosure>
+            <div className="conversation-content-fallback">
+              <Disclosure
+                variant="text-action"
+
+                title={t("content.fallback")}
+              >
+                <pre>{block.raw}</pre>
+              </Disclosure>
+            </div>
           )}
         </div>
       ))}

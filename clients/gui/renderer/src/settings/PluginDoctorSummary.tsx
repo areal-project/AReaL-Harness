@@ -5,7 +5,7 @@ import { currentErrorText } from "../errors/currentErrorText.js";
 import type { ManagementResponseMap } from "../services.js";
 import type { PluginCommand } from "./pluginTypes.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 import { pluginStateMessages } from "./PluginOverview.js";
 export function PluginDoctorSummary({
@@ -37,7 +37,7 @@ export function PluginDoctorSummary({
     }
   };
   return (
-    <SettingsDisclosure title={t("settings.pluginCenter.pluginDoctor")}>
+    <Disclosure variant="text-action" title={t("settings.pluginCenter.pluginDoctor")}>
       <p>{t("settings.pluginCenter.doctorStaticBoundary")}</p>
       <Button variant="outline" disabled={busy} onClick={() => void read()}>
         {t("settings.pluginCenter.readDoctorReport")}
@@ -72,6 +72,6 @@ export function PluginDoctorSummary({
           </ul>
         </>
       )}
-    </SettingsDisclosure>
+    </Disclosure>
   );
 }

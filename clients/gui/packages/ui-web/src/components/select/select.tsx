@@ -28,7 +28,7 @@ const selectTriggerVariants = cva("aui-select ui-control", {
     size: {
       xs: "aui-select-xs",
       sm: "aui-select-sm",
-      default: "aui-select-default-2",
+      default: "aui-select-default-size",
       lg: "aui-select-lg",
     },
   },
@@ -110,7 +110,7 @@ function SelectContent({
         align={align}
         alignItemWithTrigger={alignItemWithTrigger}
         sideOffset={2}
-        className="aui-select-trigger-2"
+        className="aui-select-trigger-chevron"
       >
         <SelectPrimitive.Popup
           data-aui-slot="select-content"
@@ -118,7 +118,9 @@ function SelectContent({
           className={cn("aui-select-content ui-popup", className)}
           {...props}
         >
-          <SelectPrimitive.List className="aui-select-content-2">{children}</SelectPrimitive.List>
+          <SelectPrimitive.List className="aui-select-content-list">
+            {children}
+          </SelectPrimitive.List>
         </SelectPrimitive.Popup>
       </SelectPrimitive.Positioner>
     </SelectPrimitive.Portal>
@@ -150,10 +152,10 @@ const SelectItem = React.forwardRef<React.ElementRef<typeof SelectPrimitive.Item
         className={cn("aui-select-item", className)}
         {...props}
       >
-        {trailing ? <span className="aui-select-item-2">{trailing}</span> : null}
-        <span className="aui-select-item-3">
+        {trailing ? <span className="aui-select-item-trailing">{trailing}</span> : null}
+        <span className="aui-select-item-indicator">
           <SelectPrimitive.ItemIndicator>
-            <CheckIcon className="aui-select-item-4" />
+            <CheckIcon className="aui-select-item-check" />
           </SelectPrimitive.ItemIndicator>
         </span>
         <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>

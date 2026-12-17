@@ -2,7 +2,7 @@ import { FeedbackNotice, EmptyState, Textarea, Button, Input } from "@areal/ui-w
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsSelect } from "./SettingsPageParts.js";
 import { useRef, useState } from "react";
 import type { Action } from "../services.js";
@@ -291,7 +291,7 @@ export function HooksSettings({
           ) : null;
         })()}
       </SettingsSection>
-      <SettingsDisclosure title={t("settings.hooksSettings.configurationDetails")}>
+      <Disclosure variant="text-action" title={t("settings.hooksSettings.configurationDetails")}>
         <p className="settings-section-desc break-all">
           {value?.path ?? t("settings.hooksSettings.loadingConfigurationSource")}
         </p>
@@ -301,7 +301,7 @@ export function HooksSettings({
         <p className="settings-section-desc">
           {t("settings.hooksSettings.restartingDisconnectsAllWindowsRunningTasksTerminals")}
         </p>
-      </SettingsDisclosure>
+      </Disclosure>
       {draft && (
         <SettingsDialog
           title={

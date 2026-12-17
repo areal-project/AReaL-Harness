@@ -1,4 +1,4 @@
-/* Bots 工作台、认证门控、内联卡片、连接服务与右侧检查器样式（由 @areal/ui 统一托管并全量 Token 化）。 */
+/* Bots 工作台、认证门控、内联卡片、连接服务与右侧检查器样式（由 @areal/harness-ui 统一托管并全量 Token 化）。 */
 
 .bots-workspace-root {
   display: flex;

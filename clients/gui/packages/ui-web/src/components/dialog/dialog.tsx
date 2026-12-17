@@ -86,10 +86,8 @@ function DialogContent({
           size !== "fullscreen" &&
             (placement === "bottom" ? "aui-dialog-bottom" : "aui-dialog-center"),
           // 居中模态弹窗默认内置宽度上限与视口留白，避免调用方漏传 size 时撑成全屏横幅。
-          !className?.split(/\s+/).some((token) => token.startsWith("max-w-")) &&
-            size === "default" &&
-            placement === "center" &&
-            "aui-dialog-default",
+
+          size === "default" && placement === "center" && "aui-dialog-default",
           size === "sm" && placement === "center" && "aui-dialog-sm",
           size === "md" && "aui-dialog-md",
           size === "lg" && "aui-dialog-lg",

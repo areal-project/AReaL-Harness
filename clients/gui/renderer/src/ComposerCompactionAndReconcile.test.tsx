@@ -126,7 +126,8 @@ vi.mock("./FeedbackNotice.js", () => ({
   FeedbackNotice: () => null,
 }));
 
-vi.mock("@areal/ui-web", () => ({
+vi.mock("@areal/ui-web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@areal/ui-web")>()),
   Button: () => null,
 }));
 

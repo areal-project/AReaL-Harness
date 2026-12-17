@@ -1,4 +1,4 @@
-// R-CHECK-022：页面不改 @areal/ui 组件的外观。存量写进基线，只减不增。
+// R-CHECK-022：页面不改 @areal/ui-web 组件的外观。存量写进基线，只减不增。
 //   node scripts/restyle-lint.mjs           检查：出现基线外的新改写就失败
 //   node scripts/restyle-lint.mjs --write   重写基线（只允许删掉已修好的条目）
 import assert from "node:assert/strict";
@@ -122,7 +122,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     assert.ok(previous, "missing design-system/restyle-baseline.json");
     const added = compareRestyle(findings, previous);
-    assert.deepEqual(added, [], "new restyles of @areal/ui components (R-CHECK-022)");
+    assert.deepEqual(added, [], "new restyles of @areal/ui-web components (R-CHECK-022)");
     console.log(
       JSON.stringify({ findings: findings.length, resolved: previous.length - findings.length }),
     );

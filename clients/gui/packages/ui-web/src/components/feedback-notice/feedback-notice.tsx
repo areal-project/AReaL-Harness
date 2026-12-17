@@ -56,9 +56,9 @@ export function FeedbackNotice(props: FeedbackNoticeProps) {
       {...data}
       className="aui-feedback-notice"
     >
-      <div className="aui-feedback-notice-2">
+      <div className="aui-feedback-notice-row">
         <div
-          className="aui-feedback-notice-3"
+          className="aui-feedback-notice-status"
           role={tone === "error" ? "alert" : "status"}
           aria-live={tone === "error" ? "assertive" : "polite"}
           aria-atomic="true"
@@ -67,21 +67,23 @@ export function FeedbackNotice(props: FeedbackNoticeProps) {
             size={16}
             aria-hidden="true"
             className={
-              tone === "error" ? "aui-feedback-notice-4" : "aui-feedback-notice-text-destructive"
+              tone === "error"
+                ? "aui-feedback-notice-error-icon"
+                : "aui-feedback-notice-text-destructive"
             }
           />
-          <span className="aui-feedback-notice-5">
+          <span className="aui-feedback-notice-message">
             {title && <strong>{title} </strong>}
             {message}
           </span>
         </div>
-        {actions && <div className="aui-feedback-notice-6">{actions}</div>}
+        {actions && <div className="aui-feedback-notice-actions">{actions}</div>}
         {onDismiss && (
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="aui-feedback-notice-7"
+            className="aui-feedback-notice-dismiss"
             aria-label={dismissLabel ?? labels.feedbackNotice.dismiss}
             onClick={onDismiss}
           >
@@ -92,12 +94,12 @@ export function FeedbackNotice(props: FeedbackNoticeProps) {
       {detail && (
         <Disclosure
           variant="text-action"
-          className="aui-feedback-notice-8"
+          className="aui-feedback-notice-disclosure"
           title={detailsLabel ?? labels.feedbackNotice.details}
           expandLabel={expandLabel ?? labels.disclosure.expand}
           collapseLabel={collapseLabel ?? labels.disclosure.collapse}
         >
-          <div className="aui-feedback-notice-9">{detail}</div>
+          <div className="aui-feedback-notice-detail">{detail}</div>
         </Disclosure>
       )}
     </div>

@@ -37,9 +37,10 @@ test("flags blur outside material definitions but not backdrop-filter none", () 
 test("flags fallbacks on generated tokens only inside the package", () => {
   const css = ".a { color: var(--color-border, #ddd); --x: var(--activity-foreground, red); }";
   const options = { tokens, classes: new Set() };
-  assert.deepEqual(kinds(lintCss("packages/ui/src/a.css", css, { ...options, isPackage: true })), [
-    "fallback",
-  ]);
+  assert.deepEqual(
+    kinds(lintCss("packages/ui-web/src/a.css", css, { ...options, isPackage: true })),
+    ["fallback"],
+  );
   assert.deepEqual(kinds(lintCss("renderer/src/a.css", css, { ...options, isPackage: false })), []);
 });
 

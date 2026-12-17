@@ -19,7 +19,7 @@ exports: ["ThreadFindBar"]
 
 ## 可访问性
 
-`R-THREADFINDBAR-002` 容器暴露 `role="search"`，匹配数用 `aria-live="polite"` 播报，无匹配时禁用上下跳转按钮。**检查：**`clients/gui/packages/ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx`
+`R-THREADFINDBAR-002` 容器暴露 `role="search"`，匹配数用 `aria-live="polite"` 播报，无匹配时禁用上下跳转按钮。**检查：**`clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx`
 
 ## 示例
 

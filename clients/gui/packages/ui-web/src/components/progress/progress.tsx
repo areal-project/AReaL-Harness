@@ -9,7 +9,7 @@ export function Progress(
   return (
     <Base.Root {...props} data-aui-slot="progress" data-slot="progress">
       <Base.Track className="aui-progress">
-        <Base.Indicator className="aui-progress-2" />
+        <Base.Indicator className="aui-progress-indicator" />
       </Base.Track>
     </Base.Root>
   );

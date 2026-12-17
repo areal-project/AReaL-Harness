@@ -23,7 +23,7 @@ exports: ["DecisionCard"]
 
 ## 状态
 
-引用 [R-UI-COMMON-005](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-005](../../../../ui-web/README.md#共同合同)。
 
 ## 行为
 
@@ -31,11 +31,11 @@ exports: ["DecisionCard"]
 
 ## 内容
 
-`R-DECISIONCARD-003` 宿主必须把完整原因、补充说明、目的、目标和命令保留在详情中；摘要裁切不改变原请求或提交参数。提问标题和选项仍完整换行，不能直接套用审批摘要裁切。名称、原因与结果来自宿主事实；未确认不能显示为成功，短时通知不替代原始结果与恢复动作。**检查：**`clients/gui/packages/ui/src/conversation/decision-card/decision-card.test.tsx`
+`R-DECISIONCARD-003` 宿主必须把完整原因、补充说明、目的、目标和命令保留在详情中；摘要裁切不改变原请求或提交参数。提问标题和选项仍完整换行，不能直接套用审批摘要裁切。名称、原因与结果来自宿主事实；未确认不能显示为成功，短时通知不替代原始结果与恢复动作。**检查：**`clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.test.tsx`
 
 ## 可访问性
 
-引用 [R-UI-COMMON-007](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-007](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

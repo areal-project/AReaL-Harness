@@ -23,19 +23,19 @@ exports: ["Attachments", "Attachment", "AttachmentPreview", "AttachmentInfo", "A
 
 ## 状态
 
-引用 [R-UI-COMMON-009](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-009](../../../../ui-web/README.md#共同合同)。
 
 ## 行为
 
-引用 [R-UI-COMMON-010](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-010](../../../../ui-web/README.md#共同合同)。
 
 ## 内容
 
-引用 [R-UI-COMMON-011](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-011](../../../../ui-web/README.md#共同合同)。
 
 ## 可访问性
 
-引用 [R-UI-COMMON-012](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-012](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

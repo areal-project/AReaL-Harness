@@ -7,6 +7,7 @@ entry: index
 layer: core
 category: disclosure
 aliases: ["折叠"]
+exports: ["Disclosure", "DisclosurePanel", "DisclosureRoot", "DisclosureTrigger"]
 related: ["button", "activity-group", "image-disclosure"]
 ---
 
@@ -14,7 +15,9 @@ related: ["button", "activity-group", "image-disclosure"]
 
 ## 何时使用
 
-按需展开一段附加信息；一次动作使用 [Button](../button/button.md)，任务活动列表使用 [ActivityGroup](../../conversation/activity-group/activity-group.md)。
+`R-SETTINGSDISCLOSURE-001` 高级功能、诊断与原始数据的原地展开（依据 P6），默认收起；标题在左，“展开/收起”文字按钮在右，不显示三角。设置页以外的面板与对话框同样使用它，长正文改用 CollapsibleText。 使用 `variant="text-action"`。
+
+按需展开一段附加信息；一次动作使用 [Button](../button/button.md)，任务活动列表使用 [ActivityGroup](../../../../harness-ui/src/conversation/activity-group/activity-group.md)。
 
 ## 状态
 

@@ -5,7 +5,7 @@
   max-width: 100%;
 }
 
-.settings-segmented-tabs [data-slot="tabs-list"] {
+.settings-segmented-tabs [data-aui-slot="tabs-list"] {
   flex-wrap: wrap;
   justify-content: flex-start;
   height: auto;
@@ -18,7 +18,7 @@
   border: var(--border-width-default) solid var(--color-border-hairline);
 }
 
-.settings-segmented-tabs [data-slot="tabs-trigger"] {
+.settings-segmented-tabs [data-aui-slot="tabs-trigger"] {
   flex: none;
   height: var(--spacing-control-sm);
   padding: calc(var(--spacing-inline) / 4) var(--spacing-inline);
@@ -40,25 +40,25 @@
 }
 
 /* Base UI exposes data-active by presence, not a string boolean. */
-.settings-segmented-tabs [data-slot="tabs-trigger"][data-active] {
+.settings-segmented-tabs [data-aui-slot="tabs-trigger"][data-active] {
   background: var(--color-card);
   border-color: var(--color-border-hairline);
   color: var(--color-foreground);
   box-shadow: var(--shadow-subtle);
 }
 
-.settings-segmented-tabs [data-slot="tabs-trigger"]:hover:not([data-active]) {
+.settings-segmented-tabs [data-aui-slot="tabs-trigger"]:hover:not([data-active]) {
   color: var(--color-foreground);
   background: var(--color-surface-elevated);
 }
 
-.settings-segmented-tabs[data-scrollable="true"] [data-slot="tabs-list"] {
+.settings-segmented-tabs[data-scrollable="true"] [data-aui-slot="tabs-list"] {
   flex-wrap: nowrap;
   max-width: none;
   width: max-content;
   gap: var(--spacing-inline);
 }
 
-.settings-segmented-tabs[data-scrollable="true"] [data-slot="tabs-trigger"] {
+.settings-segmented-tabs[data-scrollable="true"] [data-aui-slot="tabs-trigger"] {
   font-size: var(--text-ui-xs);
 }

@@ -23,7 +23,7 @@ exports: ["ConfirmDialog"]
 
 ## 状态与可访问性
 
-`R-CONFIRMDIALOG-002` `pending` 期间禁用双按钮、隐藏关闭按钮并暴露 `aria-busy="true"`，防止重复提交；`tone` 映射到对应语义 `Button` 变体，键盘与焦点回归继承 Base UI Dialog。**检查：**`clients/gui/packages/ui/src/components/confirm-dialog/confirm-dialog.test.tsx`
+`R-CONFIRMDIALOG-002` `pending` 期间禁用双按钮、隐藏关闭按钮并暴露 `aria-busy="true"`，防止重复提交；`tone` 映射到对应语义 `Button` 变体，键盘与焦点回归继承 Base UI Dialog。**检查：**`clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.test.tsx`
 
 ## 示例
 

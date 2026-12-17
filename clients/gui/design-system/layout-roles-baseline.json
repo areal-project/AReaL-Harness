@@ -1,90 +1,90 @@
 [
   {
-    "file": "packages/ui/src/components/button/button.tsx",
+    "file": "packages/ui-web/src/components/button/button.tsx",
     "role": "clipped-media",
     "count": 1,
     "reason": "图片放大入口按圆角裁剪缩略图。"
   },
   {
-    "file": "packages/ui/src/components/command/command.tsx",
+    "file": "packages/ui-web/src/components/command/command.tsx",
     "role": "bleed-divider",
     "count": 1,
     "reason": "分隔线延伸至列表内边距。"
   },
   {
-    "file": "packages/ui/src/components/context-menu/context-menu.tsx",
+    "file": "packages/ui-web/src/components/context-menu/context-menu.tsx",
     "role": "bleed-divider",
     "count": 1,
     "reason": "分隔线延伸至列表内边距。"
   },
   {
-    "file": "packages/ui/src/components/dialog/dialog.tsx",
+    "file": "packages/ui-web/src/components/dialog/dialog.tsx",
     "role": "overlay-affordance",
     "count": 1,
     "reason": "关闭按钮锚定在对话框右上角。"
   },
   {
-    "file": "packages/ui/src/components/dropdown-menu/dropdown-menu.tsx",
+    "file": "packages/ui-web/src/components/dropdown-menu/dropdown-menu.tsx",
     "role": "bleed-divider",
     "count": 1,
     "reason": "分隔线延伸至列表内边距。"
   },
   {
-    "file": "packages/ui/src/components/hover-actions/hover-actions.tsx",
+    "file": "packages/ui-web/src/components/hover-actions/hover-actions.tsx",
     "role": "overlay-affordance",
     "count": 1,
     "reason": "悬停操作覆盖行尾预留区域。"
   },
   {
-    "file": "packages/ui/src/components/select/select.tsx",
+    "file": "packages/ui-web/src/components/select/select.tsx",
     "role": "bleed-divider",
     "count": 1,
     "reason": "分隔线延伸至列表内边距。"
   },
   {
-    "file": "packages/ui/src/conversation/attachment-card/attachment-card.tsx",
+    "file": "packages/harness-ui/src/conversation/attachment-card/attachment-card.tsx",
     "role": "clipped-media",
     "count": 1,
     "reason": "仅图片附件卡片裁剪预览图。"
   },
   {
-    "file": "packages/ui/src/conversation/collapsible-text/collapsible-text.tsx",
+    "file": "packages/harness-ui/src/conversation/collapsible-text/collapsible-text.tsx",
     "role": "clipped-preview",
     "count": 1,
     "reason": "折叠状态下仅显示正文预览。"
   },
   {
-    "file": "packages/ui/src/conversation/image-disclosure/image-disclosure.tsx",
+    "file": "packages/harness-ui/src/conversation/image-disclosure/image-disclosure.tsx",
     "role": "clipped-media",
     "count": 1,
     "reason": "图片详情在内容框内裁剪。"
   },
   {
-    "file": "packages/ui/src/conversation/markdown-table/markdown-table.tsx",
+    "file": "packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx",
     "role": "fade-mask",
     "count": 1,
     "reason": "表格滚动方向由不可点击的边缘渐变提示。"
   },
   {
-    "file": "packages/ui/src/conversation/markdown-table/markdown-table.tsx",
+    "file": "packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx",
     "role": "overlay-affordance",
     "count": 1,
     "reason": "悬停工具栏浮在表格右上角。"
   },
   {
-    "file": "packages/ui/src/conversation/message-attachments/message-attachments.tsx",
+    "file": "packages/harness-ui/src/conversation/message-attachments/message-attachments.tsx",
     "role": "overlay-affordance",
     "count": 2,
     "reason": "行内与网格附件的移除按钮浮在附件右侧。"
   },
   {
-    "file": "packages/ui/src/settings/settings-search-input/settings-search-input.tsx",
+    "file": "packages/harness-ui/src/settings/settings-search-input/settings-search-input.tsx",
     "role": "overlay-affordance",
     "count": 1,
     "reason": "清空操作位于搜索框右侧预留空间。"
   },
   {
-    "file": "packages/ui/src/workbench/workbench-shell/workbench-shell.tsx",
+    "file": "packages/harness-ui/src/workbench/workbench-shell/workbench-shell.tsx",
     "role": "edge-resizer",
     "count": 1,
     "reason": "侧栏拖动热区跨过右侧边界。"

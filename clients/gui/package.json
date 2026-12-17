@@ -19,7 +19,7 @@
     "test:web-journeys": "node scripts/web-journeys.mjs",
     "test:script-units": "node --test scripts/support/test-browser-args.test.mjs scripts/support/test-browser-launch.test.mjs scripts/support/layout-physics.test.mjs scripts/support/contact-sheet.test.mjs scripts/support/acceptance-binary.test.mjs scripts/update.test.cjs scripts/isolated-electron-identity.test.mjs scripts/package-users.test.cjs scripts/development-service-routing.test.mjs scripts/support/performance-fixture.test.mjs scripts/support/desktop-fixture.test.mjs scripts/support/core-observation.test.mjs scripts/support/host-transport-barrier.test.mjs scripts/support/layout-shift-probe.test.mjs scripts/support/vite-smoke-server.test.mjs scripts/support/reading-frame-probe.test.mjs scripts/support/workspace-frames.test.mjs scripts/service-feedback-runner.test.mjs scripts/support/video-qa-bridge.test.mjs && vp test run oxlint-plugin-areal/rules.test.ts",
     "test:manifest": "node --test scripts/test-manifest.test.mjs scripts/test-selection.test.mjs scripts/test-repeat.test.mjs",
-    "test:ui-browser": "vp test run --config vite.ui-browser.config.mts",
+    "test:ui-browser": "node scripts/sync-nsh-tokens.mjs --check && vp test run --config vite.ui-browser.config.mts && node scripts/verify-ui-tarballs.mjs",
     "test:unit": "vp run workbench-build && vp test run",
     "test:content-reading": "node scripts/conversation-content-reading-smoke.mjs",
     "test:conversation-baseline-provider": "node --test scripts/conversation-baseline-provider.test.mjs",
@@ -137,7 +137,7 @@
     "test:remote-network": "node --test scripts/remote-network-settings.test.mjs",
     "export:remote": "node scripts/export-remote-assets.mjs renderer/dist",
     "test:remote-relay": "node --test scripts/remote-relay-system-ca.test.mjs scripts/remote-relay-host.test.mjs scripts/remote-relay-export.test.mjs scripts/remote-relay-wire.test.mjs scripts/remote-client-kind-host.test.mjs scripts/remote-device-management-host.test.mjs",
-    "design:dev": "pnpm --filter @areal/ui build && pnpm --filter @areal/gui-renderer design:dev",
+    "design:dev": "vp run ui-build && pnpm --filter @areal/gui-renderer design:dev",
     "design:build": "vp run design-build",
     "test:design": "node scripts/design-system-smoke.mjs",
     "audit:video": "node scripts/video-qa-runner.mts",
@@ -155,7 +155,7 @@
     "test:desktop-network": "node scripts/desktop-network-smoke.mjs",
     "test:plugin-detail-geometry": "node scripts/plugin-detail-ui-smoke.mjs --geometry",
     "test:plugins": "node --test scripts/plugin-readiness.test.cjs scripts/plugin-presentation.test.mjs scripts/plugin-store-reader.test.cjs scripts/plugin-configuration.test.cjs scripts/plugin-command.test.cjs && node scripts/plugin-p0-smoke.mjs",
-    "design:sync": "pnpm --filter @areal/ui generate && pnpm --filter @areal/ui build && node scripts/design-system-catalog.mjs --write",
+    "design:sync": "pnpm --filter @areal/ui-tokens generate && vp run ui-build && node scripts/design-system-catalog.mjs --write",
     "test:bug-report": "node --test scripts/bug-report.test.cjs",
     "test:bug-report-electron": "node scripts/bug-report-electron-smoke.cjs",
     "test:bug-report-ui": "node scripts/bug-report-ui-smoke.mjs",
@@ -218,7 +218,9 @@
     "test:connection-recovery-counterexamples": "node scripts/connection-recovery-counterexample.mjs",
     "test:connection-recovery-contracts": "node --test scripts/connection-recovery-counterexample.test.mjs scripts/recovery-exploration.test.mjs scripts/connection-recovery-explore.test.mjs",
     "test:connection-recovery-explore": "node scripts/connection-recovery-explore.mjs",
-    "sync:nsh-tokens": "node scripts/sync-nsh-tokens.mjs"
+    "sync:nsh-tokens": "node scripts/sync-nsh-tokens.mjs",
+    "verify:ui": "pnpm --filter @areal/ui-tokens check && node scripts/ui-documents.mts --check && node --test scripts/ui-assets.test.mjs && node scripts/sync-nsh-tokens.mjs --check",
+    "verify:ui-tarballs": "node scripts/verify-ui-tarballs.mjs"
   },
   "devDependencies": {
     "@areal/client": "workspace:*",

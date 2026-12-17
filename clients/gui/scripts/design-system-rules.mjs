@@ -178,8 +178,7 @@ export function implicitButtonFindings(source) {
   for (const statement of tree.statements) {
     if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
     const path = statement.moduleSpecifier.text;
-    if (path !== "@areal/ui" && !/^(?:\.\.?\/)+components\/ui\/button(?:\.js)?$/.test(path))
-      continue;
+    if (path !== "@areal/ui-web") continue;
     for (const specifier of statement.importClause?.namedBindings?.elements ?? [])
       if (!specifier.isTypeOnly && (specifier.propertyName ?? specifier.name).text === "Button")
         imports.add(specifier);

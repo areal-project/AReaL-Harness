@@ -23,11 +23,11 @@ exports: ["ThreadSummaryPanel", "ThreadSummaryItem"]
 
 ## 状态
 
-`R-THREADSUMMARY-002` 展开卡片（`variant="card"`）、紧凑浮条（`variant="compact"`）与固定/取消固定态。**检查：**`clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx`
+`R-THREADSUMMARY-002` 展开卡片（`variant="card"`）、紧凑浮条（`variant="compact"`）与固定/取消固定态。**检查：**`clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx`
 
 ## 可访问性
 
-`R-THREADSUMMARY-003` 触发按钮暴露真实 `aria-expanded`，固定按钮暴露 `aria-pressed` 与可读标签，不使用原生 `title` 属性。**检查：**`clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx`
+`R-THREADSUMMARY-003` 触发按钮暴露真实 `aria-expanded`，固定按钮暴露 `aria-pressed` 与可读标签，不使用原生 `title` 属性。**检查：**`clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx`
 
 ## 示例
 

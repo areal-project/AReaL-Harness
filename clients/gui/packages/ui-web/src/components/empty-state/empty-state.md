@@ -23,7 +23,7 @@ exports: ["EmptyState"]
 
 ## 可访问性
 
-`R-EMPTYSTATE-002` 装饰图标自动带 `aria-hidden="true"`；标题与说明在窄容器与 18px 字号下自然换行且不截断动作按钮。**检查：**`clients/gui/packages/ui/src/components/empty-state/empty-state.test.tsx`
+`R-EMPTYSTATE-002` 装饰图标自动带 `aria-hidden="true"`；标题与说明在窄容器与 18px 字号下自然换行且不截断动作按钮。**检查：**`clients/gui/packages/ui-web/src/components/empty-state/empty-state.test.tsx`
 
 ## 示例
 

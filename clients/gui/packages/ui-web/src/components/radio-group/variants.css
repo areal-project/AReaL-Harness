@@ -1,13 +1,13 @@
 .aui-radio {
   @apply inline-flex min-h-6 min-w-6 items-center gap-inline text-left focus-visible:ring-2 focus-visible:ring-brand data-disabled:opacity-(--opacity-disabled);
 }
-.aui-radio-2 {
+.aui-radio-standalone {
   @apply inline-flex size-6 shrink-0 items-center justify-center rounded-full align-middle focus-visible:ring-2 focus-visible:ring-brand data-disabled:opacity-(--opacity-disabled);
 }
-.aui-radio-3 {
+.aui-radio-row {
   @apply flex w-full min-h-control-lg cursor-pointer justify-between rounded-dialog px-inline py-[calc(var(--spacing-inline)*3/4)] text-ui-base enabled:hover:bg-hover focus-visible:bg-hover disabled:cursor-default disabled:text-foreground-subtle;
 }
-.aui-radio-4 {
+.aui-radio-ring {
   @apply flex size-4 shrink-0 items-center justify-center rounded-full border border-input-border bg-input;
 }
 .aui-radio-indicator {

@@ -17,7 +17,7 @@ import {
 } from "./resilience/feedbackLinks.js";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import {
   call,
   type CommandParams,
@@ -346,11 +346,11 @@ export function BugReportDialog({
                   {t("bugReport.diagnosticHint")}
                 </p>
                 {diagnosticText ? (
-                  <SettingsDisclosure title={t("bugReport.preview")}>
+                  <Disclosure variant="text-action" title={t("bugReport.preview")}>
                     <pre className="bug-report-diagnostics max-h-[220px] overflow-auto whitespace-pre-wrap break-all text-ui-caption">
                       {diagnosticText}
                     </pre>
-                  </SettingsDisclosure>
+                  </Disclosure>
                 ) : (
                   saved && <p>{t("bugReport.noDiagnostics")}</p>
                 )}

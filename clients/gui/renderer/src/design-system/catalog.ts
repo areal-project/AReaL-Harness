@@ -75,7 +75,7 @@ export const baseCandidate = {
     "ActionButton",
     "Switch",
     "Select",
-    "Feedback",
+    "FeedbackNotice",
     "Kbd",
     "Badge",
     "Callout",
@@ -90,7 +90,7 @@ export const baseCandidate = {
     "SettingsRow",
     "SettingsSelect",
     "SegmentedControl",
-    "SettingsDisclosure",
+    "Disclosure",
     "DecisionCard",
     "ApprovalRequest",
     "CollapsibleText",
@@ -211,7 +211,7 @@ export const baseCandidate = {
       exports: ["Select", "SelectTrigger", "SelectValue", "SelectContent", "SelectItem"],
     },
     {
-      id: "Feedback",
+      id: "FeedbackNotice",
       contract: "packages/ui-web/src/components/feedback-notice/feedback-notice.md",
       consumers: ["renderer/src/DecisionCard.tsx", "renderer/src/settings/PluginCenter.tsx"],
       variants: ["inline"],
@@ -267,7 +267,7 @@ export const baseCandidate = {
     },
     {
       id: "SegmentedControl",
-      contract: "renderer/src/settings/SettingsPageParts.md#settingssegmentedtabs",
+      contract: "renderer/src/settings/SettingsPageParts.md#segmentedcontrol",
       consumers: [
         "renderer/src/settings/DisplaySettings.tsx",
         "renderer/src/settings/PluginCenter.tsx",
@@ -277,8 +277,8 @@ export const baseCandidate = {
       evidence: ["E-SETTINGS", "E-PLUGINS"],
     },
     {
-      id: "SettingsDisclosure",
-      contract: "renderer/src/settings/SettingsPageParts.md#settingsdisclosure",
+      id: "Disclosure",
+      contract: "renderer/src/settings/SettingsPageParts.md#disclosure",
       consumers: [
         "renderer/src/settings/DisplaySettings.tsx",
         "renderer/src/settings/PluginCenter.tsx",
@@ -361,7 +361,7 @@ export const baseCandidate = {
     },
     {
       id: "SettingsDialog",
-      contract: "packages/ui-web/src/settings/settings-dialog/settings-dialog.md",
+      contract: "packages/harness-ui/src/settings/settings-dialog/settings-dialog.md",
       consumers: ["renderer/src/settings/common.tsx"],
       variants: ["default"],
       states: ["open", "closed"],
@@ -370,7 +370,7 @@ export const baseCandidate = {
     },
     {
       id: "EmptySettings",
-      contract: "packages/ui-web/src/settings/settings-dialog/settings-dialog.md",
+      contract: "packages/harness-ui/src/settings/settings-dialog/settings-dialog.md",
       consumers: ["renderer/src/settings/common.tsx"],
       variants: ["default"],
       states: ["empty"],
@@ -595,7 +595,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreePicker",
-      contract: "packages/ui-web/src/worktree/worktree-picker/worktree-picker.md",
+      contract: "packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md",
       consumers: ["renderer/src/WorktreeStarter.tsx"],
       variants: ["default"],
       states: ["closed", "open", "selected"],
@@ -603,7 +603,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeStatus",
-      contract: "packages/ui-web/src/worktree/worktree-status/worktree-status.md",
+      contract: "packages/harness-ui/src/worktree/worktree-status/worktree-status.md",
       consumers: ["renderer/src/WorktreeStatus.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -611,7 +611,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeDirectory",
-      contract: "packages/ui-web/src/worktree/worktree-directory/worktree-directory.md",
+      contract: "packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md",
       consumers: ["renderer/src/settings/WorktreesSettings.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -619,7 +619,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeSettings",
-      contract: "packages/ui-web/src/worktree/worktree-settings/worktree-settings.md",
+      contract: "packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md",
       consumers: ["renderer/src/settings/WorktreesSettings.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -627,7 +627,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeWorkspace",
-      contract: "packages/ui-web/src/worktree/worktree-workspace/worktree-workspace.md",
+      contract: "packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md",
       consumers: ["renderer/src/WorktreeStatus.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -636,7 +636,7 @@ export const baseCandidate = {
     {
       id: "Kbd",
       contract: "packages/ui-web/src/components/kbd/kbd.md",
-      consumers: ["packages/ui-web/src/settings/shortcut-capture/shortcut-capture.tsx"],
+      consumers: ["packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.tsx"],
       variants: ["secondary", "primary", "keycap"],
       states: ["default"],
       evidence: ["E-DECISION"],
@@ -756,8 +756,8 @@ export const baseCandidate = {
     },
     {
       id: "ShortcutCapture",
-      contract: "packages/ui-web/src/settings/shortcut-capture/shortcut-capture.md",
-      consumers: ["packages/ui-web/src/settings/shortcut-capture/shortcut-capture.test.tsx"],
+      contract: "packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md",
+      consumers: ["packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.test.tsx"],
       variants: ["default"],
       states: ["idle", "recording", "disabled"],
       evidence: ["E-SETTINGS"],

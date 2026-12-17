@@ -30,7 +30,7 @@ import { ConversationComposer } from "../ConversationComposer.js";
 import { ApprovalRequest } from "../ApprovalRequest.js";
 import { SideChatPane } from "../SideChatPane.js";
 import { RefreshIcon } from "../interfaceIcons.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsPage } from "../settings/SettingsWorkspace.js";
 import { SettingsSelect } from "../settings/SettingsPageParts.js";
 
@@ -481,9 +481,9 @@ function Preview() {
                     }
                   />
                 </SettingsGroupCard>
-                <SettingsDisclosure title="高级设置详情">
+                <Disclosure variant="text-action" title="高级设置详情">
                   <p>原地展开保留明确的展开 / 收起动作和键盘语义。</p>
-                </SettingsDisclosure>
+                </Disclosure>
               </SettingsSection>
               <SettingsSection title="样式与状态">
                 <div className="design-preview-actions" aria-label="按钮样式与状态">

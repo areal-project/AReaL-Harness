@@ -19,7 +19,7 @@ exports: ["AutomationTemplateDialog"]
 
 ## 可访问性
 
-`R-AUTOMATIONTEMPLATE-002` 基于共享 `Dialog` 承载焦点陷阱与 `Escape` 关闭，指令预览区可键盘聚焦滚动。**检查：**`clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx`
+`R-AUTOMATIONTEMPLATE-002` 基于共享 `Dialog` 承载焦点陷阱与 `Escape` 关闭，指令预览区可键盘聚焦滚动。**检查：**`clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx`
 
 ## 示例
 

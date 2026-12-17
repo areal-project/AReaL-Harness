@@ -2,8 +2,8 @@
 
 ## 1. 背景与当前问题
 
-- [tokens.json](../packages/ui/tokens.json) 只声明了约 72 个叶子 Token：foundation 约 67 个（字号、间距、圆角、阴影、动效、层级，以及少量状态色），theme 只有 4 个输入（background、foreground、accent、contrast）。
-- 实际的颜色语义层在 [theme.ts](../packages/ui/src/theme.ts) 的 `paletteVariables` 里**以代码形式在运行时派生**，共 49 个 `--color-*` 变量。存在的问题：
+- [tokens.json](../packages/ui-tokens/tokens.json) 只声明了约 72 个叶子 Token：foundation 约 67 个（字号、间距、圆角、阴影、动效、层级，以及少量状态色），theme 只有 4 个输入（background、foreground、accent、contrast）。
+- 实际的颜色语义层在 [theme.ts](../packages/ui-tokens/src/theme.ts) 的 `paletteVariables` 里**以代码形式在运行时派生**，共 49 个 `--color-*` 变量。存在的问题：
   - 语义层和组件层混在一起：既有 `--color-surface`、`--color-border` 这样的语义角色，也有 `--color-history-comment`、`--color-result-card`、`--color-composer-catalog`、`--color-settings-card` 这样绑定具体组件的变量。
   - 派生参数是魔法数，比如 `mix(2100 / 231)`、`69.5 + contrastDelta * 0.15`；还有针对特定参考色的分支，比如 `p.accent === "#3a83f7"`、`p.background === (dark ? "#181818" : "#ffffff")`。注释写的是"Captured Codex user-message roles""observed dark hierarchy"，说明数值来自参考截图，不是来自规则。
   - 这一层不在 `tokens.json` 和 `registry.json` 的视野里：Token 速查、目录生成和审计都看不到这 49 个变量的派生关系。
@@ -38,7 +38,7 @@
 4. 字面量下降：
    - 从 `literal-baseline.json` 中按文件列出字面量，给每处标注"可替换为某 Token / 需要新 Token / 合理例外"。
    - 按 [D2](D2-design-system-adoption.md) 的界面顺序逐个清理；合理例外需要在基线文件中逐条写原因。
-5. 更新 [Token 速查](../packages/ui/src/generated/tokens.md) 的生成逻辑，让它展示三层关系；同步更新 [基础规则](../design-system/foundations.md) 和 `design/foundations/tokens.md`。
+5. 更新 [Token 速查](../packages/ui-tokens/src/generated/tokens.md) 的生成逻辑，让它展示三层关系；同步更新 [基础规则](../design-system/foundations.md) 和 `design/foundations/tokens.md`。
 
 ## 5. 不确定性路径
 
@@ -77,7 +77,7 @@
 | --- | --- |
 | L1 规则 | `AGENTS.md` 的 GUI 设计入口段落：颜色只能引用语义或组件 Token；新的颜色需求先加到 `tokens.json` 的语义层 |
 | L2 Skill | `.agents/skills/gui-change/SKILL.md`：需要颜色时的决策顺序（语义角色 → 组件 Token → 申请新 Token），附三层结构图 |
-| L3 Lint | 已有的设计审计字面量检查继续增量阻断；新增规则：`packages/ui/src/theme.ts` 以外的 TS/TSX 中禁止 `color-mix(` 和十六进制颜色字面量 |
+| L3 Lint | 已有的设计审计字面量检查继续增量阻断；新增规则：`packages/ui-tokens/src/theme.ts` 以外的 TS/TSX 中禁止 `color-mix(` 和十六进制颜色字面量 |
 | L4 CI | 计算样式快照测试和 Token 依赖方向校验并入 `verify:design` |
 | L5 棘轮 | `literal-baseline.json`（down）；新增 `themeMagicNumbers`（down） |
 

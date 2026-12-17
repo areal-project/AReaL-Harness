@@ -5,7 +5,7 @@
 - 设计相关的文档分布在至少五个位置：
   - `design/`：46 篇，约 186 KB，跨产品的原则、组件、模式、内容、决策和归档
   - `clients/gui/design-system/`：27 篇，约 285 KB，GUI 合同、Base、交互分类、流程和练习
-  - `packages/ui/README.md` 和 `agent-guide.md`
+  - `packages/ui-web/README.md` 和 `agent-guide.md`
   - 组件目录里就近的 `*.md` 合同
   - `registry.json`、`surfaces/*.json` 等结构化数据
 - 最大的几篇单篇就有 24–34 KB：`patterns.md`、`worktrees.md`、`conversation-flow.md`、`exercises/conversation-flow.md`。
@@ -26,7 +26,7 @@
 
 | 决策 | 状态 | 内容 |
 | --- | --- | --- |
-| D1：两个入口 | 已定 | 使用者入口：`packages/ui/README.md`（合并 `agent-guide.md` 的要点）+ 生成的 Token 速查 + 组件合同。维护者入口：`clients/gui/design-system/README.md` |
+| D1：两个入口 | 已定 | 使用者入口：`packages/ui-web/README.md`（合并 `agent-guide.md` 的要点）+ 生成的 Token 速查 + 组件合同。维护者入口：`clients/gui/design-system/README.md` |
 | D2：`design/` 的定位 | 已定 | 只保留跨产品（GUI、Web、Remote）的原则、术语和决策记录；GUI 专属内容搬进 `clients/gui/design-system/`；过程性材料（练习、审查记录、拆解分析）搬进 `design/archive/` |
 | D3：规则编号 | 已定 | 在 `registry.json` 中登记规则：`{id, title, owner(文件#锚点), strength(必须/默认/可探索)}`，例如 `R-COLOR-001`。正文中定义规则时带上 ID；其他文档只写 ID 和链接，不复述内容 |
 | D4：使用者路径的上限 | 已定 | 完成一个普通页面任务（例如新增一个设置分组），使用者最多读 2 篇文档加对应组件合同 |

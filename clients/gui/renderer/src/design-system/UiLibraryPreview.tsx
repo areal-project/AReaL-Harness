@@ -1,5 +1,5 @@
 import { PopupAnchorExamples } from "./package-controls-examples.js";
-import manifestText from "@areal/ui/components.json?raw";
+import manifestText from "@areal/harness-ui/components.json?raw";
 import tokenText from "@areal/ui-tokens/tokens.json?raw";
 import "./ui-library.css";
 
@@ -70,7 +70,13 @@ export function UiLibraryPreview({ dark, fontSize }: { dark: boolean; fontSize: 
                         ? "工作台组合"
                         : "基础控件"}{" "}
                 · {component.status === "stable" ? "稳定 API" : "实验 API"} ·{" "}
-                {component.entry === "index" ? "@areal/ui-web" : `@areal/ui-web/${component.entry}`}
+                {component.entry === "index"
+                  ? "@areal/ui-web"
+                  : component.entry === "harness"
+                    ? "@areal/harness-ui"
+                    : component.entry === "compositions"
+                      ? "@areal/harness-ui/compositions"
+                      : `@areal/ui-web/${component.entry}`}
               </span>
             </div>
             <p>{component.summary}</p>

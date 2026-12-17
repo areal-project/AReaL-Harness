@@ -11,18 +11,9 @@
     "visualTarget": null
   },
   "slots": {
-    "label": [
-      "SettingsRow"
-    ],
-    "control": [
-      "ActionButton",
-      "Switch",
-      "SettingsSelect",
-      "SettingsSegmentedTabs"
-    ],
-    "detail": [
-      "SettingsDisclosure"
-    ]
+    "label": ["SettingsRow"],
+    "control": ["ActionButton", "Switch", "SettingsSelect", "SegmentedControl"],
+    "detail": ["Disclosure"]
   },
   "states": [
     {
@@ -52,22 +43,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "复用生产组件，不连接桌面 bridge/Core/供应商",
@@ -77,9 +56,6 @@
   "evidence": {
     "status": "pending",
     "artifacts": [],
-    "gaps": [
-      "v1 合同声明不是已经完成的运行验收",
-      "视觉目标尚未采集，不能声称 Codex 高保真对齐"
-    ]
+    "gaps": ["v1 合同声明不是已经完成的运行验收", "视觉目标尚未采集，不能声称 Codex 高保真对齐"]
   }
 }

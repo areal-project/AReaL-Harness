@@ -157,7 +157,7 @@ const fields = new Set([
   "select",
   "tabs",
   "settings-search-input",
-  "settings-segmented-tabs",
+  "segmented-control",
   "settings-select",
 ]);
 const overlays = new Set([
@@ -196,7 +196,7 @@ export function PackageControlsExamples({ only }: { only: string | null }) {
         "card",
         "action-button",
         "input-group",
-        "settings-disclosure",
+        "disclosure",
         "settings-dialog",
         "decision-card",
         "collapsible-text",
@@ -536,7 +536,7 @@ function Patterns({ id }: { id: string }) {
         </UI.InputGroupAddon>
       </UI.InputGroup>
     );
-  if (id === "settings-disclosure")
+  if (id === "disclosure")
     return (
       <Stable.Disclosure
         variant="text-action"

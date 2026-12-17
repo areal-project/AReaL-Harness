@@ -3,7 +3,7 @@
 | 查阅目的 | 所有者 |
 | --- | --- |
 | 选择颜色、文字、空间、图标、动效和焦点角色 | [基础表达角色](roles.md) |
-| 数值在哪里改、写样式用哪个变量、有哪些自动检查 | [Token 来源与使用](tokens.md)；变量清单见 [Token 速查](../../clients/gui/packages/ui/src/generated/tokens.md) |
+| 数值在哪里改、写样式用哪个变量、有哪些自动检查 | [Token 来源与使用](tokens.md)；变量清单见 [Token 速查](../../clients/gui/packages/ui-tokens/src/generated/tokens.md) |
 | 命名对象、操作和反馈 | [内容与文案](../content/README.md) |
 
 ## 内容层级与表面

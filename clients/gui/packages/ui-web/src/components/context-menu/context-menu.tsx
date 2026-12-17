@@ -126,7 +126,7 @@ function ContextMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="aui-context-menu-sub-trigger-2" />
+      <ChevronRightIcon className="aui-context-menu-sub-trigger-chevron" />
     </ContextMenuPrimitive.SubmenuTrigger>
   );
 }

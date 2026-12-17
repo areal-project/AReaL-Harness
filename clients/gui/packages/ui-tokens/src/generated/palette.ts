@@ -1,4 +1,4 @@
-// Generated from tokens.json by scripts/palette.mjs. Do not edit.
+// Generated from tokens.json by scripts/palette.mts. Do not edit.
 import type { Palette } from "../theme.js";
 
 export const PALETTE_REFERENCES = {

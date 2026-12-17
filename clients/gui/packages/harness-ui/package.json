@@ -46,10 +46,11 @@
     "./conversation-utils": {
       "types": "./dist/lib/conversation-utils.d.ts",
       "default": "./dist/lib/conversation-utils.js"
-    }
+    },
+    "./components.json": "./dist/components.json"
   },
   "scripts": {
-    "build": "tsc && node scripts/build-css.mjs"
+    "build": "tsc && node scripts/build-css.mts"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.0.2",
@@ -62,7 +63,6 @@
     "react-dom": "^19.2.8"
   },
   "dependencies": {
-    "@base-ui/react": "1.8.0",
     "lucide-react": "1.47.0",
     "@pierre/diffs": "1.4.3",
     "shiki": "4.4.3",

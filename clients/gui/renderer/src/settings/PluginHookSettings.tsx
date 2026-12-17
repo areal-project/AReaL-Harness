@@ -3,7 +3,7 @@ import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { PluginCommand, PluginMutationRequest } from "./pluginTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type RecordValue = Record<string, unknown>;
@@ -257,14 +257,14 @@ export function PluginHookSettings({
       />
       {current && (
         <>
-          <SettingsDisclosure title={t("settings.pluginHookSettings.hookSummary")}>
+          <Disclosure variant="text-action" title={t("settings.pluginHookSettings.hookSummary")}>
             <dl className="text-ui-sm space-y-1">
               <dt>{t("settings.pluginHookSettings.installedPackageDigest")}</dt>
               <dd className="break-all font-mono">{current.installedDigest}</dd>
               <dt>{t("settings.pluginHookSettings.currentDefinitionDigest")}</dt>
               <dd className="break-all font-mono">{current.definitionDigest}</dd>
             </dl>
-          </SettingsDisclosure>
+          </Disclosure>
           {current.diagnostics.map((diagnostic, index) => (
             <p className="text-ui-sm" key={index}>
               {diagnostic}
@@ -325,13 +325,14 @@ export function PluginHookSettings({
                           })}
                         </p>
                       )}
-                      <SettingsDisclosure
+                      <Disclosure
+                        variant="text-action"
                         title={<> {t("settings.pluginHookSettings.fullDefinition")}</>}
                       >
                         <pre className="whitespace-pre-wrap break-all text-ui-sm">
                           {JSON.stringify(definition, null, 2)}
                         </pre>
-                      </SettingsDisclosure>
+                      </Disclosure>
                     </li>
                   ),
                 )}

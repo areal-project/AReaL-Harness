@@ -13,7 +13,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(new URL("../renderer/package.json", import.meta.url));
 const ts = require("typescript");
-const cssRoots = ["renderer/src", "renderer/remote-web", "packages/ui/src", "app/src"];
+const cssRoots = [
+  "renderer/src",
+  "renderer/remote-web",
+  "packages/ui-web/src",
+  "packages/harness-ui/src",
+  "app/src",
+];
 const sourcePattern = /\.(?:[cm]?js|tsx?|html)$/;
 const layoutProperties = new Set([
   "width",
@@ -233,7 +239,9 @@ export function assertPopupCoverage(triggers, entries) {
 export async function verifyPopupCoverage() {
   const paths = (
     await Promise.all(
-      ["renderer/src", "packages/ui/src"].map((dir) => files(resolve(root, dir), /\.[jt]sx$/)),
+      ["renderer/src", "packages/ui-web/src", "packages/harness-ui/src"].map((dir) =>
+        files(resolve(root, dir), /\.[jt]sx$/),
+      ),
     )
   ).flat();
   const triggers = (

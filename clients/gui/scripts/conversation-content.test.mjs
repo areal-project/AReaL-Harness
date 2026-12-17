@@ -4,8 +4,8 @@ import {
   projectNativeContent,
   contentToText,
   nativeContentRegistry,
-} from "../packages/ui/dist/lib/conversation-content.js";
-import { normalizeMessageSingleDollarMath } from "../packages/ui/dist/lib/math-text.js";
+} from "../packages/harness-ui/dist/lib/conversation-content.js";
+import { normalizeMessageSingleDollarMath } from "../packages/harness-ui/dist/lib/math-text.js";
 
 const fence = (value) => "```areal-ui\n" + JSON.stringify(value) + "\n```";
 const metric = { version: 1, type: "metric", title: "构建耗时", value: "12", unit: "秒" };

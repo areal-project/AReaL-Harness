@@ -34,7 +34,7 @@ test("spacingLiteralFindings flags non-zero px/rem/em in padding/margin/gap and 
   assert.ok(findings.some((item) => item.includes("calc(var(--spacing-sm) + 2px)")));
 });
 
-test("hostUiClassFindings only flags .areal-* classes owned by @areal/ui", () => {
+test("hostUiClassFindings only flags .areal-* classes owned by @areal/ui-web", () => {
   const uiClasses = extractUiOwnedClasses(`
     .areal-button { display: inline-flex; }
     .areal-task-context .areal-subagent-name { font-weight: 500; }

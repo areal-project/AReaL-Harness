@@ -237,7 +237,15 @@ def build_steps(
             {"id": "gui-ui-honesty", "cmd": ["node", "clients/gui/scripts/ui-honesty-lint.mjs"]}
         )
         gui_ui_touched = any(
-            p.startswith("clients/gui/renderer/src/") or p.startswith("clients/gui/packages/ui/")
+            p.startswith("clients/gui/renderer/src/")
+            or p.startswith(
+                (
+                    "clients/gui/packages/ui-web/",
+                    "clients/gui/packages/harness-ui/",
+                    "clients/gui/packages/ui-contracts/",
+                    "clients/gui/packages/ui-tokens/",
+                )
+            )
             for p in gui_files
         )
         if gui_ui_touched:

@@ -14,7 +14,7 @@ import type { ManagementRequestMap } from "./services.js";
 import { useCallback, useEffect, useRef, useId, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { WorkgroupPlanEditor, type WorkgroupPlan } from "./WorkgroupPlanEditor.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 const result = (check: Data) => (check.passed ? "通过" : "未通过");
 const status: Record<string, string> = {
@@ -637,7 +637,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
             <p className="text-foreground-subtle">
               在隔离工作区执行并验证产物。完成后审查结果，原项目不会自动被覆盖。
             </p>
-            <SettingsDisclosure title="部署允许的范围">
+            <Disclosure variant="text-action" title="部署允许的范围">
               <p>文件：{policy?.allowedWrites?.join("、") || "无"}</p>
               <p>目录：{policy?.allowedDirectories?.join("、") || "无"}</p>
               <p>
@@ -650,7 +650,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                   </li>
                 ))}
               </ul>
-            </SettingsDisclosure>
+            </Disclosure>
             <div className="flex flex-col gap-3 rounded-control border border-border p-3">
               <h3 className="font-medium">从工作流启动</h3>
               <Select
@@ -866,16 +866,23 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                   </article>
                 ))}
                 {record.finalChecks?.map((check: Data, i: number) => (
-                  <SettingsDisclosure key={i} title={<>检查 {`${i + 1}：${result(check)}`}</>}>
+                  <Disclosure
+                    variant="text-action"
+                    key={i}
+                    title={<>检查 {`${i + 1}：${result(check)}`}</>}
+                  >
                     <pre className="whitespace-pre-wrap break-words">{check.output}</pre>
-                  </SettingsDisclosure>
+                  </Disclosure>
                 ))}
                 {record.finalCheck && (
-                  <SettingsDisclosure title={<>最终检查：{result(record.finalCheck)}</>}>
+                  <Disclosure
+                    variant="text-action"
+                    title={<>最终检查：{result(record.finalCheck)}</>}
+                  >
                     <pre className="whitespace-pre-wrap break-words">
                       {record.finalCheck.output}
                     </pre>
-                  </SettingsDisclosure>
+                  </Disclosure>
                 )}
                 {record.status === "running" &&
                   !record.tasks.every((task: Data) => task.status === "integrated") && (
@@ -985,10 +992,10 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                     <p>
                       {file.path} · {file.bytes}字节{file.exists ? "" : " · 已删除"}
                     </p>
-                    <SettingsDisclosure title="文件校验值">
+                    <Disclosure variant="text-action" title="文件校验值">
                       <p className="break-all">原文件：{file.baseSha256 ?? "不存在"}</p>
                       <p className="break-all">产物：{file.sha256 ?? "不存在"}</p>
-                    </SettingsDisclosure>
+                    </Disclosure>
                     {file.preview === null ? (
                       <p>二进制内容不支持文本预览。</p>
                     ) : (

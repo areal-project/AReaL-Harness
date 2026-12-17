@@ -42,7 +42,7 @@
     }
   },
   "scripts": {
-    "build": "tsc && node scripts/build-css.mjs"
+    "build": "tsc && node scripts/build-css.mts"
   },
   "devDependencies": {
     "@typescript/native": "npm:typescript@7.0.2",

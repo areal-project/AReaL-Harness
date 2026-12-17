@@ -25,7 +25,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useOperation } from "./useOperation.js";
 import type { Action, Data } from "./services.js";
 import { observedServiceUrls } from "./developmentService.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 type Process = ManagementResponseMap["processes"]["data"][number];
 type Runtime = ManagementResponseMap["process"]["runtime"];
@@ -596,7 +596,7 @@ export function ProcessesPane({
                 {detailError}
               </p>
             )}
-            <SettingsDisclosure title="进程信息">
+            <Disclosure variant="text-action" title="进程信息">
               <dl className="break-all">
                 <dt>进程 ID</dt>
                 <dd>{current.id}</dd>
@@ -609,7 +609,7 @@ export function ProcessesPane({
                   </>
                 )}
               </dl>
-            </SettingsDisclosure>
+            </Disclosure>
             <div className="flex flex-col gap-2">
               <Textarea
                 aria-label="标准输入"

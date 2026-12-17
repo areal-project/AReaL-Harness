@@ -12,7 +12,7 @@ import {
 import { recordItems } from "./data-shapes.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { HookStatsIcon } from "./interfaceIcons.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import type { Data } from "./services.js";
 
 /** Read-only projection of this Core turn's execution journal. Configuration is
@@ -86,16 +86,19 @@ export function TurnHookStats({ turn }: { turn: Data }) {
                           <span>{tool}</span>
                         </span>
                       </div>
-                      <SettingsDisclosure
-                        className="hook-stats-details"
-                        title={t("common.hooks.result")}
-                      >
-                        <pre aria-label={t("common.hooks.result")}>
-                          {hook.result == null
-                            ? t("common.hooks.noResult")
-                            : JSON.stringify(hook.result, null, 2)}
-                        </pre>
-                      </SettingsDisclosure>
+                      <div className="hook-stats-details">
+                        <Disclosure
+                          variant="text-action"
+
+                          title={t("common.hooks.result")}
+                        >
+                          <pre aria-label={t("common.hooks.result")}>
+                            {hook.result == null
+                              ? t("common.hooks.noResult")
+                              : JSON.stringify(hook.result, null, 2)}
+                          </pre>
+                        </Disclosure>
+                      </div>
                     </li>
                   ))}
                 </ul>

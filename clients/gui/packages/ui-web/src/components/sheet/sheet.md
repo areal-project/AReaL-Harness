@@ -15,7 +15,7 @@ exports: ["Sheet", "SheetBody", "SheetClose", "SheetContent", "SheetDescription"
 
 ## 何时使用
 
-`R-SHEET-001` 需要编辑详情、筛选配置或临时查阅资料同时保留主画面感知时使用 `Sheet`；常驻分栏使用 [SidePaneFrame](../../workbench/side-pane-frame/side-pane-frame.md)，强阻断短任务使用 [Dialog](../dialog/dialog.md)。
+`R-SHEET-001` 需要编辑详情、筛选配置或临时查阅资料同时保留主画面感知时使用 `Sheet`；常驻分栏使用 [SidePaneFrame](../../../../harness-ui/src/workbench/side-pane-frame/side-pane-frame.md)，强阻断短任务使用 [Dialog](../dialog/dialog.md)。
 
 ## 组成
 
@@ -23,7 +23,7 @@ exports: ["Sheet", "SheetBody", "SheetClose", "SheetContent", "SheetDescription"
 
 ## 可访问性
 
-`R-SHEET-002` 基于 `@base-ui/react/dialog`，保留键盘焦点、Esc 关闭、关闭后归还触发器焦点与 Electron 标题栏 `app-region: no-drag`；动画时长走 `--motion-normal` 且自动响应 reduced motion。**检查：**`clients/gui/packages/ui/src/components/sheet/sheet.test.tsx`
+`R-SHEET-002` 基于 `@base-ui/react/dialog`，保留键盘焦点、Esc 关闭、关闭后归还触发器焦点与 Electron 标题栏 `app-region: no-drag`；动画时长走 `--motion-normal` 且自动响应 reduced motion。**检查：**`clients/gui/packages/ui-web/src/components/sheet/sheet.test.tsx`
 
 ## 示例
 

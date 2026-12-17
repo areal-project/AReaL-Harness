@@ -23,23 +23,23 @@ exports: ["SettingsSearchInput"]
 
 ## 状态
 
-引用 [R-UI-COMMON-005](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-005](../../../../ui-web/README.md#共同合同)。
 
 ## 行为
 
-引用 [R-UI-COMMON-014](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-014](../../../../ui-web/README.md#共同合同)。
 
 ## 内容
 
-引用 [R-UI-COMMON-006](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-006](../../../../ui-web/README.md#共同合同)。
 
 ## 可访问性
 
-引用 [R-UI-COMMON-007](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-007](../../../../ui-web/README.md#共同合同)。
 
 ## 规则
 
-引用 [R-UI-COMMON-015](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-015](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

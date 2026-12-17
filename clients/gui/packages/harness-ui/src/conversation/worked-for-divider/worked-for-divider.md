@@ -19,7 +19,7 @@ exports: ["WorkedForDivider"]
 
 ## 可访问性
 
-`R-WORKEDFOR-002` 容器暴露 `role="separator"` 与可读耗时名称；可选点击触发使用原生按钮语义。**检查：**`clients/gui/packages/ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx`
+`R-WORKEDFOR-002` 容器暴露 `role="separator"` 与可读耗时名称；可选点击触发使用原生按钮语义。**检查：**`clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx`
 
 ## 示例
 

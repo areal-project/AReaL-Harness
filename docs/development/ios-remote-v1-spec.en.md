@@ -286,7 +286,7 @@ Every value in the mockups maps to a token below. Implementation must reference 
 
 `--color-status-attention` (`--color-warning`) and `--color-status-error` (`--color-destructive`) lack text contrast on white, so they are used only for dots and icons. Dark mode uses the existing `.dark` values in `themes.css` and follows the iOS system appearance.
 
-Values the phone needs that have no token yet go into `packages/ui/tokens.json` first, for example the 44px minimum touch target (suggested name `--size-touch-target`) and the sheet grabber size. Do not add literals to the app's CSS.
+Values the phone needs that have no token yet go into `packages/ui-tokens/tokens.json` first, for example the 44px minimum touch target (suggested name `--size-touch-target`) and the sheet grabber size. Do not add literals to the app's CSS.
 
 ### Design system rules applied
 

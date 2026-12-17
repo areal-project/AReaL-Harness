@@ -31,7 +31,7 @@ describe("DialogContent width contract (R-DIALOG-002)", () => {
       DialogContent({ className: "max-w-2xl", children: "body" }),
     );
     expect(String(wideProps.className)).toContain("max-w-2xl");
-    expect(String(wideProps.className)).not.toContain("aui-dialog-default");
+    expect(String(wideProps.className)).toContain("aui-dialog-default");
 
     const bottomProps = extractPopupProps(DialogContent({ placement: "bottom", children: "body" }));
     expect(String(bottomProps.className)).toContain("aui-dialog-bottom");

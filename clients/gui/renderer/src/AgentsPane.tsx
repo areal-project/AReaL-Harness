@@ -17,7 +17,7 @@ import "@areal/harness-ui/conversation.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentAvatar, agentName, agentStatus, agentAssignment } from "./AgentIdentity.js";
 import type { Action, Data } from "./services.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 type Result = Extract<ManagementResponseMap["agentWait"]["data"][number], { threadId: string }>;
 type Child = ManagementResponseMap["agents"]["data"][number];
@@ -532,7 +532,7 @@ export function AgentsPane({
             }}
             placeholder="描述子任务需要完成的分析…"
           />
-          <SettingsDisclosure title="子任务配置">
+          <Disclosure variant="text-action" title="子任务配置">
             <fieldset disabled={creating || unknown} className="mt-3 flex min-w-0 flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <span>预设</span>
@@ -679,7 +679,7 @@ export function AgentsPane({
                 </label>
               )}
             </fieldset>
-          </SettingsDisclosure>
+          </Disclosure>
           {!active && <p role="status">父任务正在执行时才能创建子任务。</p>}
           {unknown && !creating && (
             <div className="flex flex-col gap-2">

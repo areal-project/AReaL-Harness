@@ -10,7 +10,7 @@ import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { useFeedbackAvailability } from "./user-feedback-status.js";
 import type { Action, Data } from "./services.js";
 import "./user-feedback.css";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import {
   isStaleTurnResourceError,
   turnResourceCache,
@@ -586,32 +586,36 @@ export function UserFeedback({
                     )}
                   </div>
                   {side?.turns?.length > 0 && (
-                    <SettingsDisclosure className="feedback-discussion" title="查看润色讨论">
-                      {side.turns.flatMap((value: Data, turnIndex: number) =>
-                        (value.items ?? [])
-                          .filter(
-                            (entry: Data) =>
-                              (turnIndex > 0 && entry.type === "userMessage") ||
-                              (entry.type === "agentMessage" && entry.phase !== "commentary"),
-                          )
-                          .map((entry: Data) => (
-                            <div key={entry.id}>
-                              <strong>{entry.type === "userMessage" ? "你的意见" : "Agent"}</strong>
-                              <MessageResponse
-                                className="conversation-markdown"
-                                theme={dark ? "dark" : "light"}
-                              >
-                                {entry.text ??
-                                  entry.content
-                                    ?.filter((part: Data) => part.type === "text")
-                                    .map((part: Data) => part.text)
-                                    .join("\n") ??
-                                  ""}
-                              </MessageResponse>
-                            </div>
-                          )),
-                      )}
-                    </SettingsDisclosure>
+                    <div className="feedback-discussion">
+                      <Disclosure variant="text-action" title="查看润色讨论">
+                        {side.turns.flatMap((value: Data, turnIndex: number) =>
+                          (value.items ?? [])
+                            .filter(
+                              (entry: Data) =>
+                                (turnIndex > 0 && entry.type === "userMessage") ||
+                                (entry.type === "agentMessage" && entry.phase !== "commentary"),
+                            )
+                            .map((entry: Data) => (
+                              <div key={entry.id}>
+                                <strong>
+                                  {entry.type === "userMessage" ? "你的意见" : "Agent"}
+                                </strong>
+                                <MessageResponse
+                                  className="conversation-markdown"
+                                  theme={dark ? "dark" : "light"}
+                                >
+                                  {entry.text ??
+                                    entry.content
+                                      ?.filter((part: Data) => part.type === "text")
+                                      .map((part: Data) => part.text)
+                                      .join("\n") ??
+                                    ""}
+                                </MessageResponse>
+                              </div>
+                            )),
+                        )}
+                      </Disclosure>
+                    </div>
                   )}
                   {active && (
                     <div className="feedback-progress" role="status">

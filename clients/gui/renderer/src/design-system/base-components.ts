@@ -2,6 +2,7 @@ export { Button } from "@areal/ui-web";
 export { ActionButton } from "@areal/ui-web";
 export { Switch } from "@areal/ui-web";
 export { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@areal/ui-web";
+export { FeedbackNotice } from "@areal/ui-web";
 export { SettingsPage } from "@areal/harness-ui/compositions";
 export { SettingsSection } from "@areal/harness-ui/compositions";
 export { SettingsGroupCard } from "@areal/harness-ui/compositions";
@@ -14,7 +15,7 @@ export {
   SettingsValueAction,
 } from "@areal/harness-ui/compositions";
 export { SegmentedControl } from "@areal/ui-web";
-export { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+export { Disclosure } from "@areal/ui-web";
 export { DecisionCard } from "@areal/harness-ui/compositions";
 export { ApprovalRequest } from "../ApprovalRequest.js";
 export { CollapsibleText } from "@areal/harness-ui/compositions";

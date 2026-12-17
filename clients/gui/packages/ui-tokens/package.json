@@ -18,16 +18,16 @@
     },
     "./tokens.json": "./tokens.json",
     "./syntax": {
-      "types": "./dist/generated/syntax.d.ts",
-      "default": "./dist/generated/syntax.js"
+      "types": "./dist/syntax.d.ts",
+      "default": "./dist/syntax.js"
     },
     "./palette": {
-      "types": "./dist/generated/palette.d.ts",
-      "default": "./dist/generated/palette.js"
+      "types": "./dist/palette.d.ts",
+      "default": "./dist/palette.js"
     },
     "./theme-defaults": {
-      "types": "./dist/generated/theme-defaults.d.ts",
-      "default": "./dist/generated/theme-defaults.js"
+      "types": "./dist/theme-defaults.d.ts",
+      "default": "./dist/theme-defaults.js"
     },
     "./nsh-export": {
       "types": "./dist/nsh-export.d.ts",
@@ -38,9 +38,9 @@
     "./tailwind-theme.css": "./dist/tailwind-theme.css"
   },
   "scripts": {
-    "build": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && tsc && node scripts/nsh-export.mts",
-    "generate": "node scripts/foundations.mjs && node scripts/token-reference.mjs --write",
-    "check": "node scripts/foundations.mjs --check && node scripts/token-reference.mjs && node scripts/nsh-export.mts --test"
+    "build": "node scripts/foundations.mts --check && node scripts/token-reference.mts && tsc && node scripts/nsh-export.mts",
+    "generate": "node scripts/foundations.mts && node scripts/token-reference.mts --write",
+    "check": "node scripts/foundations.mts --check && node scripts/token-reference.mts && node scripts/nsh-export.mts --test"
   },
   "devDependencies": {
     "typescript": "npm:@typescript/typescript6@6.0.2",

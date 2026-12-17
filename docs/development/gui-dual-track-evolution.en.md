@@ -10,7 +10,7 @@ This document defines the incremental evolution plan for the AReaL-Harness deskt
 
 Production code under `clients/gui` totals approximately **249k LOC** (excluding unit tests). The core conversation loop accounts for only **~18% (~44.8k LOC)**; the remaining footprint is spread across:
 
-- Design system, UI primitives, internal previews, and global CSS (`packages/ui`, `renderer/src/design-system`, 5,945-line `workbench.css`): ~39.8k LOC
+- Design system, UI primitives, internal previews, and global CSS (`packages/ui-web`, `renderer/src/design-system`, 5,945-line `workbench.css`): ~39.8k LOC
 - TypeScript/CJS protocol clients, contract validators, and recovery glue (`desktop-contract`, `host-*`, `state/`, `resilience/`): ~35.6k LOC
 - Embedded browser and automation (`app/src/core/preview-native`, `packages/browser-automation`, `packages/browser-data`): ~23.9k LOC
 - Settings & Plugin Center (`renderer/src/settings/`): ~22.8k LOC
@@ -51,7 +51,7 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 | Track | Goal | Primary Directory Ownership (Conflict-Free) |
 | --- | --- | --- |
 | **Track 1: Shared Foundation & Baselines** | Host incremental streaming + shared pure-Rust `clients/client-core` + architecture dependency gates | `core/host/src/conversation_read.rs`, `clients/client-core/`, `scripts/check-architecture.py`, `schemas/architecture-manifest.json` |
-| **Track 2: Electron Core Experience** | Conversation rendering performance surgery + high-frequency path consolidation onto `@areal/ui` with micro-motion polish | `clients/gui/renderer/src/Messages.tsx`, `Composer*`, `app-shell/`, `packages/ui/`, `workbench.css` (delete-only) |
+| **Track 2: Electron Core Experience** | Conversation rendering performance surgery + high-frequency path consolidation onto `@areal/ui-web` with micro-motion polish | `clients/gui/renderer/src/Messages.tsx`, `Composer*`, `app-shell/`, `packages/ui-web/`, `workbench.css` (delete-only) |
 | **Track 3: Product Subtraction & Decoupling** | Extract Bots & Trajectory audit into standalone web/entry surfaces; isolate internal `design-system` preview; split monolith files; narrow `browser_v1` interfaces | `clients/gui/renderer/src/bots/`, `trajectory/`, `design-system/`, `settings/PluginCenter*`, `TaskCenter*`, `packages/browser-automation/`, `app/src/core/preview-native/` |
 | **Track 4: NSH macOS Exploration** | Experimental `clients/nsh/` workspace (`app-shell / ui-kit / features/chat`) connected to real Host & `clients/client-core` | `clients/nsh/` (excluded from default release CI; zero edits to `clients/gui/`) |
 

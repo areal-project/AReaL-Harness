@@ -155,9 +155,7 @@ function SavedSetting({
             />
           )}
           {error && (
-            <p role="alert" className="ui-feedback">
-              {formatUiMessage(t, error)}
-            </p>
+            <FeedbackNotice tone="error" layout="inline" message={formatUiMessage(t, error)} />
           )}
           <FeedbackNotice
             layout="stacked"
@@ -237,9 +235,7 @@ export function DesktopEnvironmentSettings(props: SettingsProps) {
               }
               detail={
                 retryFeedback ? (
-                  <p role="alert" className="ui-feedback">
-                    {t(retryFeedback)}
-                  </p>
+                  <FeedbackNotice tone="error" layout="inline" message={t(retryFeedback)} />
                 ) : undefined
               }
             />

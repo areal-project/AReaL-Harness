@@ -1,4 +1,4 @@
-// 由 @areal/ui-tokens 生成，源 SHA-256 b2c86c1efcd37947ec8eedf7ed87aac3022002c7c778d6bdceadb7e64ec05ad4
+// 由 @areal/ui-tokens 生成，源 SHA-256 dd3ab49899afd7db02a0293447f153af1e323253bebae2edee00a13a564dd440
 export const tokens = {
   "spacing": {
     "xs": 4,

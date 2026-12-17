@@ -11,16 +11,9 @@
     "visualTarget": null
   },
   "slots": {
-    "request": [
-      "ApprovalRequest",
-      "CollapsibleText"
-    ],
-    "actions": [
-      "ApprovalRequest"
-    ],
-    "feedback": [
-      "Feedback"
-    ]
+    "request": ["ApprovalRequest", "CollapsibleText"],
+    "actions": ["ApprovalRequest"],
+    "feedback": ["FeedbackNotice"]
   },
   "states": [
     {
@@ -45,21 +38,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [true]
   },
   "invariants": [
     "不添加题目CSS或生产数值",

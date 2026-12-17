@@ -23,19 +23,19 @@ Markdown代码块与复制/换行操作，沿现有生产用途。
 
 ## 状态
 
-引用 [R-UI-COMMON-009](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-009](../../../../ui-web/README.md#共同合同)。
 
 ## 内容
 
-`R-MESSAGECODEBLOCK-002` Mermaid预览由renderer复用既有Streamdown插件，保持strict安全配置；未闭合围栏只显示代码，闭合后可在后续正文仍生成时预览。解析失败提供状态提示与源码入口。时间线中的放大阅读器由对话宿主持有，不随流式解析器切换或完成后的消息投影重挂卸载；复用Dialog，提供适应窗口、原始尺寸、缩放、滚动/拖动、SVG下载和失败重试，关闭回到触发入口。主题由宿主传入，内联图形约束在容器内。名称、标签、说明与结果由宿主投影；不能由视觉状态推断实际操作已完成。**检查：**`clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx`
+`R-MESSAGECODEBLOCK-002` Mermaid预览由renderer复用既有Streamdown插件，保持strict安全配置；未闭合围栏只显示代码，闭合后可在后续正文仍生成时预览。解析失败提供状态提示与源码入口。时间线中的放大阅读器由对话宿主持有，不随流式解析器切换或完成后的消息投影重挂卸载；复用Dialog，提供适应窗口、原始尺寸、缩放、滚动/拖动、SVG下载和失败重试，关闭回到触发入口。主题由宿主传入，内联图形约束在容器内。名称、标签、说明与结果由宿主投影；不能由视觉状态推断实际操作已完成。**检查：**`clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.test.tsx`
 
 ## 可访问性
 
-引用 [R-UI-COMMON-012](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-012](../../../../ui-web/README.md#共同合同)。
 
 ## 规则
 
-引用 [R-UI-COMMON-013](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-013](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

@@ -23,7 +23,7 @@ exports: ["Callout"]
 
 ## 可访问性
 
-`R-CALLOUT-002` `tone="danger"` 暴露 `role="alert"`，其余语义暴露 `role="note"`，文字在可用宽度内完整换行。**检查：**`clients/gui/packages/ui/src/components/callout/callout.test.tsx`
+`R-CALLOUT-002` `tone="danger"` 暴露 `role="alert"`，其余语义暴露 `role="note"`，文字在可用宽度内完整换行。**检查：**`clients/gui/packages/ui-web/src/components/callout/callout.test.tsx`
 
 ## 示例
 

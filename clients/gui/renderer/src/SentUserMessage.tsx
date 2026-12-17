@@ -10,7 +10,7 @@ import {
 import { isSnapShotDecoration, sentSnapShots } from "./snapshots/source.js";
 import { sentReviewFeedback, reviewCommentsFromContextParts } from "./reviewComments.js";
 import { SentReviewComments } from "./ReviewCommentViews.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SentBrowserAnnotations } from "./BrowserAnnotationAttachments.js";
 import { sentBrowserAnnotations } from "./browserAnnotations.js";
 import { sentImageAnnotations } from "./imageAnnotations.js";
@@ -50,9 +50,12 @@ function McpContentLabel({ block }: { block: McpBlock }) {
     );
   if (block.type === "text")
     return (
-      <SettingsDisclosure title={typeof title === "string" ? title : t("mcp.attachments.text")}>
+      <Disclosure
+        variant="text-action"
+        title={typeof title === "string" ? title : t("mcp.attachments.text")}
+      >
         <p style={{ whiteSpace: "pre-wrap" }}>{block.text ?? ""}</p>
-      </SettingsDisclosure>
+      </Disclosure>
     );
   if (block.type === "resource_link") return <span>{block.title ?? block.name}</span>;
   if (block.type === "resource")

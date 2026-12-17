@@ -169,7 +169,7 @@ export async function runThemeContrast(browser, scratch) {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.setContent(
-    `<style>${await readFile(new URL("../packages/ui/src/generated/foundation.css", import.meta.url), "utf8")}</style>`,
+    `<style>${await readFile(new URL("../packages/ui-tokens/src/generated/foundation.css", import.meta.url), "utf8")}</style>`,
   );
   const rows = [];
   for (const sample of evidence.samples) {
@@ -373,7 +373,7 @@ export async function runAccessibility(page, scratch, gui, checks, samples) {
   );
   assertAccessibleReport({ scans, contrast }, accessibilityBaseline.moderateIssues);
   await runAccessibilityKeyboard(page, checks);
-  const metadata = JSON.parse(await readFile(join(gui, "packages/ui/tokens.json"), "utf8"));
+  const metadata = JSON.parse(await readFile(join(gui, "packages/ui-tokens/tokens.json"), "utf8"));
   assert.equal(
     Object.keys(metadata.palette.roles).filter((name) => name.startsWith("--color-")).length,
     palette.variables,

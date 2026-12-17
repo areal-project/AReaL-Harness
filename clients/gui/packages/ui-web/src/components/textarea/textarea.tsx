@@ -19,8 +19,8 @@ const Textarea = forwardRef<
         unstyled
           ? className
           : cn(
-              variant === "bare" ? "aui-textarea" : "aui-textarea-2",
-              mono && "aui-textarea-3",
+              variant === "bare" ? "aui-textarea" : "aui-textarea-field",
+              mono && "aui-textarea-mono",
               className,
             )
       }

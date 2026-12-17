@@ -380,4 +380,4 @@ export function inspectLayoutPhysics(
   return { violations };
 }
 
-export { inspectComposerToolbar } from "../../packages/ui/src/testing/physics-dom.ts";
+export { inspectComposerToolbar } from "@areal/ui-contracts/physics-dom";

@@ -16,7 +16,11 @@ export function Slider({
     <Base.Root
       {...props}
       thumbAlignment="edge"
-      className={cn("aui-slider", customTrack ? "aui-slider-2" : "aui-slider-3", className)}
+      className={cn(
+        "aui-slider",
+        customTrack ? "aui-slider-custom" : "aui-slider-default",
+        className,
+      )}
     >
       <Base.Control
         data-aui-slot="slider-control"
@@ -24,8 +28,8 @@ export function Slider({
         className="aui-slider-control"
       >
         {!customTrack && (
-          <Base.Track className="aui-slider-control-2">
-            <Base.Indicator className="aui-slider-control-3" />
+          <Base.Track className="aui-slider-control-track">
+            <Base.Indicator className="aui-slider-control-indicator" />
           </Base.Track>
         )}
         <Base.Thumb

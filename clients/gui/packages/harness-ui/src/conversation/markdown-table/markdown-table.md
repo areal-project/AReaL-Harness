@@ -23,23 +23,23 @@ Markdown表格、虚拟横向阅读及复制导出，沿现有生产用途。
 
 ## 状态
 
-引用 [R-UI-COMMON-009](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-009](../../../../ui-web/README.md#共同合同)。
 
 ## 行为
 
-`R-MARKDOWNTABLE-001` 横向滚动属于表格内部；隐藏的虚拟滑块也被轨道裁切，宽容器缩窄后不能撑宽页面。**检查：**`clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.test.ts`
+`R-MARKDOWNTABLE-001` 横向滚动属于表格内部；隐藏的虚拟滑块也被轨道裁切，宽容器缩窄后不能撑宽页面。**检查：**`clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.test.ts`
 
 ## 内容
 
-引用 [R-UI-COMMON-011](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-011](../../../../ui-web/README.md#共同合同)。
 
 ## 可访问性
 
-引用 [R-UI-COMMON-012](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-012](../../../../ui-web/README.md#共同合同)。
 
 ## 规则
 
-引用 [R-UI-COMMON-013](../../../README.md#共同合同)。
+引用 [R-UI-COMMON-013](../../../../ui-web/README.md#共同合同)。
 
 ## 示例
 

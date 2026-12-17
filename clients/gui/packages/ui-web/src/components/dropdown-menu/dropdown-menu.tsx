@@ -135,7 +135,7 @@ function DropdownMenuCheckboxItem({
       {...props}
     >
       <span
-        className="aui-dropdown-menu-checkbox-item-2"
+        className="aui-dropdown-menu-checkbox-item-mark"
         data-aui-slot="dropdown-menu-checkbox-item-indicator"
         data-slot="dropdown-menu-checkbox-item-indicator"
       >
@@ -180,13 +180,15 @@ function DropdownMenuRadioItem({
       data-inset={inset}
       className={cn(
         "aui-dropdown-menu-radio-item",
-        multiline ? "aui-dropdown-menu-radio-item-2" : "aui-dropdown-menu-radio-item-3",
+        multiline
+          ? "aui-dropdown-menu-radio-item-multiline"
+          : "aui-dropdown-menu-radio-item-single",
         className,
       )}
       {...props}
     >
       <span
-        className="aui-dropdown-menu-checkbox-item-2"
+        className="aui-dropdown-menu-checkbox-item-mark"
         data-aui-slot="dropdown-menu-radio-item-indicator"
         data-slot="dropdown-menu-radio-item-indicator"
       >
@@ -217,12 +219,12 @@ function DropdownMenuLabel({
       data-inset={inset}
       className={cn(
         "aui-dropdown-menu-label",
-        wrap ? "aui-dropdown-menu-label-2" : "aui-dropdown-menu-label-3",
+        wrap ? "aui-dropdown-menu-label-wrap" : "aui-dropdown-menu-label-truncate",
         tone === "default"
-          ? "aui-dropdown-menu-label-4"
+          ? "aui-dropdown-menu-label-default"
           : tone === "subtle"
-            ? "aui-dropdown-menu-label-5"
-            : "aui-dropdown-menu-label-6",
+            ? "aui-dropdown-menu-label-subtle"
+            : "aui-dropdown-menu-label-subtlest",
         className,
       )}
       {...props}
@@ -284,7 +286,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="aui-dropdown-menu-sub-trigger-2" />
+      <ChevronRightIcon className="aui-dropdown-menu-sub-trigger-chevron" />
     </DropdownMenuPrimitive.SubmenuTrigger>
   );
 }

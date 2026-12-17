@@ -11,7 +11,8 @@ const gui = fileURLToPath(new URL("../", import.meta.url));
 const baselinePath = resolve(gui, "design-system/literal-baseline.json");
 const roots = [
   { dir: "renderer/src", skip: (file) => file.startsWith("design-system/") },
-  { dir: "packages/ui/src", skip: (file) => file.startsWith("generated/") },
+  { dir: "packages/harness-ui/src", skip: () => false },
+  { dir: "packages/ui-web/src", skip: (file) => file.startsWith("generated/") },
 ];
 const category = (finding) =>
   finding.startsWith("literal typography")

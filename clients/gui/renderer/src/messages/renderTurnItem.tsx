@@ -18,7 +18,7 @@ import { SentUserMessage } from "../SentUserMessage.js";
 import { Fragment, type ReactNode } from "react";
 import { mediaOwner, SentAttachment } from "../MessageAttachment.js";
 import type { Data } from "../services.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import type { TurnContext } from "./turnContext.js";
 import type { turnPresentation } from "./turnPresentation.js";
 
@@ -215,14 +215,17 @@ export function renderTurnItem(
         }
         if (entry.type === "modelContext") return null;
         return (
-          <SettingsDisclosure
-            className="tool-call"
-            data-side-item-id={entry.id}
-            key={entry.id}
-            title={entry.type}
-          >
-            <pre>{JSON.stringify(entry, null, 2)}</pre>
-          </SettingsDisclosure>
+          <div className="tool-call" key={entry.id}>
+            <Disclosure
+              variant="text-action"
+
+              data-side-item-id={entry.id}
+
+              title={entry.type}
+            >
+              <pre>{JSON.stringify(entry, null, 2)}</pre>
+            </Disclosure>
+          </div>
         );
       }}
     />

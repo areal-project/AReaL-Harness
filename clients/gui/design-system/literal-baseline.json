@@ -335,35 +335,35 @@
       },
       {
         "sourceIndex": 358,
-        "file": "packages/ui/src/conversation/attachment-card/attachment-card.css",
+        "file": "packages/harness-ui/src/conversation/attachment-card/attachment-card.css",
         "finding": "literal typography: font-size: 13px",
         "classification": "缺少等价 Token",
         "reason": "现有角色的尺寸、颜色、单位、透明度或缩放关系不等价；本次补充具体语义角色后替换。"
       },
       {
         "sourceIndex": 366,
-        "file": "packages/ui/src/conversation/composer-surface/composer-surface.css",
+        "file": "packages/harness-ui/src/conversation/composer-surface/composer-surface.css",
         "finding": "literal radius: border-radius: 28px",
         "classification": "缺少等价 Token",
         "reason": "现有角色的尺寸、颜色、单位、透明度或缩放关系不等价；本次补充具体语义角色后替换。"
       },
       {
         "sourceIndex": 374,
-        "file": "packages/ui/src/conversation/thinking-status/thinking-status.css",
+        "file": "packages/harness-ui/src/conversation/thinking-status/thinking-status.css",
         "finding": "literal color: mask-image: linear-gradient(90deg, transparent 12.5%, #000 50%, transparent 87.5%)",
         "classification": "合理例外或定量保留债务",
         "reason": "黑色只定义 alpha 遮罩的覆盖度，颜色不进入最终前景。保持现有扫光和遮罩范围。"
       },
       {
         "sourceIndex": 382,
-        "file": "packages/ui/src/workbench/workbench-shell/workbench-shell.css",
+        "file": "packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css",
         "finding": "literal color: box-shadow: -8px 0 16px -8px #0000002e",
         "classification": "缺少等价 Token",
         "reason": "现有角色的尺寸、颜色、单位、透明度或缩放关系不等价；本次补充具体语义角色后替换。"
       },
       {
         "sourceIndex": 390,
-        "file": "packages/ui/src/workbench/workbench-shell/workbench-shell.css",
+        "file": "packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css",
         "finding": "literal radius: border-radius: 14px",
         "classification": "缺少等价 Token",
         "reason": "现有角色的尺寸、颜色、单位、透明度或缩放关系不等价；本次补充具体语义角色后替换。"

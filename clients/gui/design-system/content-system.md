@@ -47,11 +47,11 @@
 
 ## 首轮实现合同
 
-原生内容的围栏、校验、回退和跨渠道边界由[NativeContent 合同](../packages/ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界)维护。
+原生内容的围栏、校验、回退和跨渠道边界由[NativeContent 合同](../packages/harness-ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界)维护。
 
 Messages 的混合投影和公式边界见[消息合同](../renderer/src/Messages.md#混合内容与过程标题)。
 
-审批摘要、完整原文与页脚由[DecisionCard](../packages/ui/src/conversation/decision-card/decision-card.md#行为)定义；逐题选择、明确发送和草稿由[QuestionCard](../packages/ui/src/conversation/question-card/question-card.md#状态)定义。
+审批摘要、完整原文与页脚由[DecisionCard](../packages/harness-ui/src/conversation/decision-card/decision-card.md#行为)定义；逐题选择、明确发送和草稿由[QuestionCard](../packages/harness-ui/src/conversation/question-card/question-card.md#状态)定义。
 
 过程标题、失败工具与断连显示见[消息合同](../renderer/src/Messages.md#混合内容与过程标题)。
 

@@ -35,10 +35,10 @@ export function ActionButton({
           ref={observeVisibleAnimation}
           aria-hidden="true"
           strokeWidth={1.5}
-          className="aui-action-button-2 areal-visible-spin"
+          className="aui-action-button-icon areal-visible-spin"
         />
       ) : Icon ? (
-        <Icon aria-hidden="true" strokeWidth={1.5} className="aui-action-button-2" />
+        <Icon aria-hidden="true" strokeWidth={1.5} className="aui-action-button-icon" />
       ) : null}
       {children}
     </Button>

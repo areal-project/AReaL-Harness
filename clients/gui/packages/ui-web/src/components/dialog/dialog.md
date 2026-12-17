@@ -8,7 +8,7 @@ layer: core
 category: overlay
 aliases: ["模态对话框"]
 related: ["button"]
-exports: ["Dialog", "DialogClose", "DialogContent", "DialogDescription", "DialogFooter", "DialogHeader", "DialogOverlay", "DialogPortal", "DialogTitle", "DialogTrigger"]
+exports: ["Dialog", "DialogClose", "DialogContent", "DialogDescription", "DialogFooter", "DialogHeader", "DialogOverlay", "DialogPortal", "DialogTitle", "DialogTrigger", "DialogViewport", "DialogPopup"]
 ---
 
 # Dialog 模态对话框

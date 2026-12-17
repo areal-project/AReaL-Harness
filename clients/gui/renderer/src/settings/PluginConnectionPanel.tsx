@@ -4,7 +4,7 @@ import type { PluginCommand, PluginMutate } from "./pluginTypes.js";
 import { useI18n, type UiMessage } from "../i18n/IntlProvider.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { PluginAuthConfiguration } from "./PluginAuthConfiguration.js";
 import { supportBlocked } from "./PluginComponentSupport.js";
 import { pluginMcpStateLabel } from "./pluginResources.js";
@@ -497,9 +497,12 @@ export function PluginConnectionPanel({
               />
             ))}
           {!!snapshot.diagnostics?.length && (
-            <SettingsDisclosure title={t("settings.pluginConnectionPanel.connectionDiagnostics")}>
+            <Disclosure
+              variant="text-action"
+              title={t("settings.pluginConnectionPanel.connectionDiagnostics")}
+            >
               <pre>{JSON.stringify(snapshot.diagnostics, null, 2)}</pre>
-            </SettingsDisclosure>
+            </Disclosure>
           )}
         </>
       )}
@@ -515,12 +518,15 @@ export function PluginConnectionPanel({
     !snapshot?.diagnostics?.length
   )
     return (
-      <SettingsDisclosure
-        className="plugin-detail-fold"
-        title={t("settings.pluginCenter.connectionHeading", { status: title })}
-      >
-        {panel}
-      </SettingsDisclosure>
+      <div className="plugin-detail-fold">
+        <Disclosure
+          variant="text-action"
+
+          title={t("settings.pluginCenter.connectionHeading", { status: title })}
+        >
+          {panel}
+        </Disclosure>
+      </div>
     );
   return panel;
 }

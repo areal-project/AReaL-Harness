@@ -70,7 +70,7 @@ def gui_inputs(root):
         if not path or not (root / path).is_file():
             continue
         if path.endswith(".md") or any(
-            part in {"dist", "node_modules", "test-results"} for part in Path(path).parts
+            part in {"dist", "node_modules", "test-results", ".vitest"} for part in Path(path).parts
         ):
             continue
         value.update(path.encode() + b"\0" + (root / path).read_bytes() + b"\0")

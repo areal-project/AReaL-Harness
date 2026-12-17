@@ -47,9 +47,15 @@ async function uiEntryExports(root) {
   const read = async (name) =>
     new Set(
       [
-        ...(await readFile(join(root, `packages/ui/src/${name}.ts`), "utf8")).matchAll(
-          /export\s*\{([^}]+)\}/g,
-        ),
+        ...(
+          await readFile(
+            join(
+              root,
+              `packages/${name === "compositions" || name === "harness" ? "harness-ui" : "ui-web"}/src/${name === "harness" ? "index" : name}.ts`,
+            ),
+            "utf8",
+          )
+        ).matchAll(/export\s*\{([^}]+)\}/g),
       ]
         .flatMap((match) =>
           match[1].split(",").map((item) =>
@@ -64,6 +70,8 @@ async function uiEntryExports(root) {
     );
   return {
     index: await read("index"),
+    command: await read("command"),
+    harness: await read("harness"),
     compositions: await read("compositions"),
     experimental: await read("experimental"),
   };
@@ -137,16 +145,28 @@ export async function verifyDesignCatalog({ write = false, root = guiRoot } = {}
     if (component.importFrom !== undefined)
       assert.ok(
         /^@areal\/[a-z-]+$/.test(component.importFrom) ||
-          ["@areal/ui/compositions", "@areal/ui/experimental"].includes(component.importFrom),
+          [
+            "@areal/ui-web/command",
+            "@areal/harness-ui/compositions",
+            "@areal/ui-web/experimental",
+          ].includes(component.importFrom),
         `invalid package import: ${component.id}`,
       );
     if (
-      ["@areal/ui", "@areal/ui/compositions", "@areal/ui/experimental"].includes(
-        component.importFrom,
-      )
+      [
+        "@areal/ui-web",
+        "@areal/ui-web/command",
+        "@areal/harness-ui",
+        "@areal/harness-ui/compositions",
+        "@areal/ui-web/experimental",
+      ].includes(component.importFrom)
     ) {
       const entry =
-        component.importFrom === "@areal/ui" ? "index" : component.importFrom.split("/").at(-1);
+        component.importFrom === "@areal/ui-web"
+          ? "index"
+          : component.importFrom === "@areal/harness-ui"
+            ? "harness"
+            : component.importFrom.split("/").at(-1);
       assert.ok(
         entries[entry].has(component.id),
         `${component.id} is not exported by ${component.importFrom}; update registry.json importFrom`,
@@ -279,10 +299,13 @@ export async function verifyDesignCatalog({ write = false, root = guiRoot } = {}
   const exports = [];
   for (const item of base.admissions) {
     const component = registry.components.find((component) => component.id === item.id);
-    if (component.importFrom?.startsWith("@areal/ui")) {
+    if (
+      component.importFrom?.startsWith("@areal/ui-web") ||
+      component.importFrom?.startsWith("@areal/harness-ui")
+    ) {
       assert.notEqual(
         component.importFrom,
-        "@areal/ui/experimental",
+        "@areal/ui-web/experimental",
         `admitted package member ${item.id} uses experimental entry`,
       );
       assert.ok(

@@ -18,7 +18,8 @@
 | `core/host` 异步路径禁止新增同步 Vault/Subscription 读取 | `scripts/tests/test_sync_vault_in_async.py`（`make script-test` / CI） |
 | Rust 测试故障注入 hook 必须按路径或 ID 分键 | `scripts/tests/test_rust_test_hooks.py`（`make script-test` / CI） |
 | React Hooks 不可放在早返回或条件分支后 | `clients/gui/vite.config.mts` `react/rules-of-hooks`（`vp check` / `pre-commit` / CI `gui-check`） |
-| 禁止改写 `@areal/ui` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
+| 禁止改写 `@areal/ui-web` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
+| 独立控件抵抗宿主元素重置，渲染器工具类可覆盖默认样式 | `clients/gui/scripts/verify-ui-tarballs.mjs` (`pnpm test:ui-browser`) |
 | 验收脚本禁止 monkey-patch 传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
 | GUI 脚本的 Chromium 启动统一经共享助手保留原生滚动条。 | `areal/no-raw-chromium-launch` · `vp check` · `test:script-units` |
 | 布局角色仅允许共享 UI 和指定外壳组件使用七种物理语义字面量。每个文件、角色、计数和理由登记在 `design-system/layout-roles-baseline.json`，修改须经设计系统审查签核。 | `areal/valid-layout-role` · `ui-guardrails-lint.mjs` · `gui-health.mjs --check --base=<commit>` |

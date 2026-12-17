@@ -34,39 +34,39 @@
 
 ## Composer：上下文条与配置菜单
 
-组件专属合同由[WT-PICKER-01 等规则](../packages/ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单)维护。
+组件专属合同由[WT-PICKER-01 等规则](../packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单)维护。
 
 ### 分支与环境子页
 
-见[组件合同](../packages/ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页)。
+见[组件合同](../packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页)。
 
 ## 时间线：准备、取消与完成
 
-组件专属合同由[WT-PROGRESS-01 等规则](../packages/ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成)维护。
+组件专属合同由[WT-PROGRESS-01 等规则](../packages/harness-ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成)维护。
 
 ## 侧栏与会话工作区身份
 
-侧栏身份见 [WT-IDENTITY-01](../packages/ui/src/workbench/task-list-item/task-list-item.md#worktree-身份)；会话入口与操作位置见 [WorktreeWorkspace](../packages/ui/src/worktree/worktree-workspace/worktree-workspace.md#会话入口与操作位置)。
+侧栏身份见 [WT-IDENTITY-01](../packages/harness-ui/src/workbench/task-list-item/task-list-item.md#worktree-身份)；会话入口与操作位置见 [WorktreeWorkspace](../packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md#会话入口与操作位置)。
 
 ## 设置：页面骨架与 General
 
-组件专属合同由[WT-SETTINGS-01 等规则](../packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置页面骨架与-general)维护。
+组件专属合同由[WT-SETTINGS-01 等规则](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置页面骨架与-general)维护。
 
 ### General
 
-见[组件合同](../packages/ui/src/worktree/worktree-settings/worktree-settings.md#general)。
+见[组件合同](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#general)。
 
 ### 按项目管理目录
 
-见[组件合同](../packages/ui/src/worktree/worktree-settings/worktree-settings.md#按项目管理目录)。
+见[组件合同](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#按项目管理目录)。
 
 ## 设置：Environments 与环境编辑
 
-组件专属合同由[WT-ENV-01 等规则](../packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑)维护。
+组件专属合同由[WT-ENV-01 等规则](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑)维护。
 
 ### Action 的有限形态
 
-见[组件合同](../packages/ui/src/worktree/worktree-settings/worktree-settings.md#action-的有限形态)。
+见[组件合同](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#action-的有限形态)。
 
 ## 状态、内容与可访问性
 

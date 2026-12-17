@@ -23,7 +23,7 @@ exports: ["Badge"]
 
 ## 状态
 
-`R-BADGE-002` 状态色必须伴随可读文字或图标，不单靠颜色传递语义。**检查：**`clients/gui/packages/ui/src/components/badge/badge.test.tsx`
+`R-BADGE-002` 状态色必须伴随可读文字或图标，不单靠颜色传递语义。**检查：**`clients/gui/packages/ui-web/src/components/badge/badge.test.tsx`
 
 ## 示例
 

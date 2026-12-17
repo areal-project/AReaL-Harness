@@ -19,7 +19,7 @@ exports: ["PopoverSidebar"]
 
 ## 可访问性
 
-`R-POPOVERSIDEBAR-002` 未展开时暴露 `aria-hidden="true"` 且不截获指针；支持 `Escape` 收起。**检查：**`clients/gui/packages/ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx`
+`R-POPOVERSIDEBAR-002` 未展开时暴露 `aria-hidden="true"` 且不截获指针；支持 `Escape` 收起。**检查：**`clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx`
 
 ## 示例
 

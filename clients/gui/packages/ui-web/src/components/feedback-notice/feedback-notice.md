@@ -40,3 +40,7 @@ exports: ["FeedbackNotice"]
 ## 示例
 
 [组件目录与独立实例](../../../../../renderer/design-system.html?ui-library#component-feedback-notice)消费同一包实现。真实服务、持久化和桌面生命周期由原专项验证。
+
+## 禁用
+
+`R-FEEDBACK-005` 反馈没有禁用状态。所属动作不可用时，说明原因；提示消失后，原任务/表单仍保留当前输入和必要恢复信息。 **检查：**`clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx`

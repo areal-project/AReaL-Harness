@@ -12,7 +12,7 @@ import { triggerExplanation } from "../TaskDraft.js";
 import { describeMoment } from "../scheduleText.js";
 import { runZone } from "../TaskRunConversations.js";
 import { goalBudgetMessage } from "../conversationPresentation.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { GoalUsageSummary } from "../GoalUsage.js";
 import { recordItems } from "../data-shapes.js";
 
@@ -211,9 +211,9 @@ export function RunHistory({
                     })}{" "}
                     秒{!run.usage.accountingComplete && " · 用量尚未结算完整"}
                   </p>
-                  <SettingsDisclosure title={t("common.schedules.usageDetails")}>
+                  <Disclosure variant="text-action" title={t("common.schedules.usageDetails")}>
                     <GoalUsageSummary usage={run.usage} label="运行用量" />
-                  </SettingsDisclosure>
+                  </Disclosure>
                 </>
               )}
               {messages

@@ -23,7 +23,7 @@ exports: ["Kbd"]
 
 ## 可访问性
 
-`R-KBD-002` 装饰性快捷键提示默认 `aria-hidden="true"`，由宿主按钮的可访问名称或说明承担语义。**检查：**`clients/gui/packages/ui/src/components/kbd/kbd.test.tsx`
+`R-KBD-002` 装饰性快捷键提示默认 `aria-hidden="true"`，由宿主按钮的可访问名称或说明承担语义。**检查：**`clients/gui/packages/ui-web/src/components/kbd/kbd.test.tsx`
 
 ## 示例
 

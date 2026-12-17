@@ -10,7 +10,7 @@
 
 基于当前仓库源码统计，`clients/gui` 生产代码约 **24.9 万行**（不含单测），其中核心对话主链路仅占约 **18%（~4.48 万行）**，其余体量集中在：
 
-- 设计系统、基础组件与全局样式（`packages/ui`、`renderer/src/design-system` 内部预览、`workbench.css` 5,945 行等）：~3.98 万行
+- 设计系统、基础组件与全局样式（`packages/ui-web`、`renderer/src/design-system` 内部预览、`workbench.css` 5,945 行等）：~3.98 万行
 - TS/CJS 侧协议客户端、契约校验与容错恢复（`desktop-contract`、`host-*`、`state/`、`resilience/`）：~3.56 万行
 - 内嵌浏览器与自动化（`app/src/core/preview-native`、`packages/browser-automation`、`packages/browser-data`）：~2.39 万行
 - 设置中心与插件市场（`renderer/src/settings/`）：~2.28 万行
@@ -51,7 +51,7 @@
 | 并行轨 | 核心目标 | 主责目录（避免多 Agent 冲突） |
 | --- | --- | --- |
 | **轨 1：共享底座与性能基线** | Host 增量流式推送 + 纯 Rust 共享状态机 `clients/client-core` + 架构依赖门禁 | `core/host/src/conversation_read.rs`、`clients/client-core/`、`scripts/check-architecture.py`、`schemas/architecture-manifest.json` |
-| **轨 2：Electron 核心体验跃升** | 高频对话流畅度手术 + 高频路径（侧栏/主对话/Composer/工具审批卡/常用设置）收口 `@areal/ui` 与微动效 | `clients/gui/renderer/src/Messages.tsx`、`Composer*`、`app-shell/`、`packages/ui/`、`workbench.css`（只删不增） |
+| **轨 2：Electron 核心体验跃升** | 高频对话流畅度手术 + 高频路径（侧栏/主对话/Composer/工具审批卡/常用设置）收口 `@areal/ui-web` 与微动效 | `clients/gui/renderer/src/Messages.tsx`、`Composer*`、`app-shell/`、`packages/ui-web/`、`workbench.css`（只删不增） |
 | **轨 3：产品减法与巨石解耦** | 剥离 Bots / Trajectory 为独立网页/入口；移出 `design-system` 内部预览；拆分巨石单文件；收窄 `browser_v1` 接口 | `clients/gui/renderer/src/bots/`、`trajectory/`、`design-system/`、`settings/PluginCenter*`、`TaskCenter*`、`packages/browser-automation/`、`app/src/core/preview-native/` |
 | **轨 4：NSH macOS 桌面探索** | 在实验目录 `clients/nsh/` 验证 `app-shell / ui-kit / features/chat` 架构，直连真实 Host 与 `clients/client-core` | `clients/nsh/`（不进默认发布 CI 阻断，不碰 `clients/gui/`） |
 

@@ -348,13 +348,18 @@ const settingsFiles = (await walk("renderer/src/settings")).filter(
   (file) => !file.endsWith("provider-ui-state.js") && !/\.test\.[tj]sx?$/.test(file),
 );
 const shared = [
-  "renderer/src/components/ui/dialog.tsx",
-  "renderer/src/components/ui/feedback.tsx",
+  ...(await walk("packages/ui-web/src/components")).filter(
+    (f) => f.endsWith(".tsx") && !f.endsWith(".test.tsx"),
+  ),
+  "packages/harness-ui/src/components/diff-viewer/diff-viewer.tsx",
   "renderer/src/app-shell/WorkbenchShell.tsx",
 ];
 for (const file of [...settingsFiles, ...shared]) {
   const source = await sourceFile(file);
-  for (const finding of rawCopy(source, file.startsWith("renderer/src/settings/")))
+  for (const finding of rawCopy(
+    source,
+    file.startsWith("renderer/src/settings/") || file.startsWith("packages/"),
+  ))
     add(file, source, finding.node, `Unlocalized UI copy ${JSON.stringify(finding.text)}`);
 }
 const git = (args) =>

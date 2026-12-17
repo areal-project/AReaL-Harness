@@ -2,7 +2,8 @@
   @apply z-(--layer-popover) outline-none;
 }
 .aui-context-menu-content {
-  @apply flex flex-col gap-[calc(var(--spacing-inline)/4)] min-w-[calc(var(--reading-width)/6)] max-h-(--available-height) max-w-(--available-width) overflow-x-hidden overflow-y-auto rounded-overlay border-0 bg-menu p-[calc(var(--spacing-inline)/2)] text-foreground shadow-menu [backdrop-filter:var(--material-overlay-filter)] outline-none [app-region:no-drag];
+  @apply flex flex-col gap-[calc(var(--spacing-inline)/4)] min-w-[calc(var(--reading-width)/6)] max-h-(--available-height) max-w-(--available-width) overflow-x-hidden overflow-y-auto rounded-overlay border-0 bg-menu p-[calc(var(--spacing-inline)/2)] text-foreground shadow-menu outline-none [app-region:no-drag];
+  backdrop-filter: var(--material-overlay-filter);
 }
 .aui-context-menu-item {
   @apply relative flex min-h-control cursor-default items-center gap-inline rounded-inset px-inline py-[calc(var(--spacing-inline)/2)] text-ui-base/(--line-height-ui) text-foreground outline-hidden select-none data-[highlighted]:bg-menu-hover data-[highlighted]:text-foreground data-inset:pl-[calc(var(--icon-size-control)+var(--spacing-inline)*2)] data-[variant=destructive]:text-destructive data-[variant=destructive]:data-[highlighted]:bg-destructive data-[variant=destructive]:data-[highlighted]:text-destructive-foreground data-disabled:pointer-events-none data-disabled:text-foreground-subtlest data-disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size-control) data-[variant=destructive]:*:[svg]:text-current data-[variant=destructive]:data-[highlighted]:*:[svg]:text-destructive-foreground;
@@ -13,6 +14,6 @@
 .aui-context-menu-sub-trigger {
   @apply flex min-h-control cursor-default items-center gap-inline rounded-inset px-inline py-[calc(var(--spacing-inline)/2)] text-ui-base/(--line-height-ui) text-foreground outline-hidden select-none data-[highlighted]:bg-menu-hover data-[highlighted]:text-foreground data-inset:pl-[calc(var(--icon-size-control)+var(--spacing-inline)*2)] data-popup-open:bg-menu-hover data-popup-open:text-foreground data-disabled:pointer-events-none data-disabled:text-foreground-subtlest data-disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size-control);
 }
-.aui-context-menu-sub-trigger-2 {
+.aui-context-menu-sub-trigger-chevron {
   @apply ml-auto size-(--icon-size-control) text-foreground-subtle group-data-[highlighted]/context-menu-sub-trigger:text-foreground-subtle;
 }

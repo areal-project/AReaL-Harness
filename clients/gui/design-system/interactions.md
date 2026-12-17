@@ -20,12 +20,12 @@
 | --- | --- | --- | --- |
 | I-NAV 定位与切换 | P-SETTINGS, P-RESOURCES | SettingsNavigation | NAV-CONTEXT-01, NAV-DEFAULT-01 |
 | I-INPUT 输入与提交 | P-CONVERSATION, P-SETTINGS, P-DETAIL | ConversationComposer, SettingsRow | INPUT-TRUTH-01, INPUT-DEFAULT-01 |
-| I-OBSERVE 等待与观察 | P-CONVERSATION, P-STATUS, P-SETTINGS | TurnExecution, TurnProgress, Feedback | OBSERVE-TRUTH-01, OBSERVE-DEFAULT-01 |
-| I-READ 阅读与探索 | P-CONVERSATION, P-DETAIL, P-SETTINGS | CollapsibleText, SettingsDisclosure | READ-CONTINUITY-01, READ-DEFAULT-01 |
+| I-OBSERVE 等待与观察 | P-CONVERSATION, P-STATUS, P-SETTINGS | TurnExecution, TurnProgress, FeedbackNotice | OBSERVE-TRUTH-01, OBSERVE-DEFAULT-01 |
+| I-READ 阅读与探索 | P-CONVERSATION, P-DETAIL, P-SETTINGS | CollapsibleText, Disclosure | READ-CONTINUITY-01, READ-DEFAULT-01 |
 | I-RETURN 打开与返回 | P-CONVERSATION, P-DETAIL, P-SETTINGS | AgentConversationPane, SettingsDialog, SidePane, SideChatPane | RETURN-CONTEXT-01, RETURN-DEFAULT-01 |
 | I-DECIDE 选择与确认 | P-DECISION, P-SETTINGS, P-DETAIL | SettingsSelect, Switch, DecisionCard | DECIDE-RESULT-01, DECIDE-DEFAULT-01 |
 | I-MANAGE 调整与管理 | P-SETTINGS, P-RESOURCES | SettingsPage, SettingsSection, SettingsGroupCard, SettingsRow | MANAGE-OWNER-01, MANAGE-DEFAULT-01 |
-| I-RECOVER 异常与恢复 | P-STATUS, P-CONVERSATION, P-SETTINGS, P-RESOURCES, P-DETAIL, P-DECISION | Feedback, EmptySettings | RECOVER-TRUTH-01, RECOVER-DEFAULT-01 |
+| I-RECOVER 异常与恢复 | P-STATUS, P-CONVERSATION, P-SETTINGS, P-RESOURCES, P-DETAIL, P-DECISION | FeedbackNotice, EmptySettings | RECOVER-TRUTH-01, RECOVER-DEFAULT-01 |
 
 <!-- END GENERATED: interaction-families -->
 

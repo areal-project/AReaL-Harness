@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { loadPaletteVariables, root } from "./foundations.mjs";
+import { loadPaletteVariables, root } from "./foundations.mts";
 import { DEFAULT_THEME_INPUTS } from "../src/generated/theme-defaults.ts";
 
 const sources = await Promise.all(

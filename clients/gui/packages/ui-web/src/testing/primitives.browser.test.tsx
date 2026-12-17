@@ -747,3 +747,48 @@ test("radio labels retain the visible selection indicator", async () => {
   expect(indicator(a)).toBeNull();
   await audit();
 });
+
+// R-ACTIONBUTTON-007、R-ACTIONBUTTON-008、R-SELECT-005、R-SWITCH-005、R-SWITCH-007、R-FEEDBACK-005：禁用与等待不能改变选择或丢失恢复上下文。
+test("disabled choices retain values, pending actions keep their label and recovery stays with the host", async () => {
+  const changed = vi.fn();
+  const dismiss = vi.fn();
+  mount(
+    <>
+      <UI.ActionButton pending onClick={changed}>
+        Stop
+      </UI.ActionButton>
+      <UI.ActionButton disabled onClick={changed}>
+        Clear
+      </UI.ActionButton>
+      <Switch aria-label="Enabled" checked disabled onCheckedChange={changed} />
+      <Select disabled defaultValue="a" onValueChange={changed}>
+        <SelectTrigger aria-label="Mode">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="a">A</SelectItem>
+        </SelectContent>
+      </Select>
+      <input aria-label="Draft" defaultValue="saved" />
+      <UI.FeedbackNotice
+        tone="error"
+        message="Failed"
+        layout="inline"
+        data-recovery-request-id="operation"
+        onDismiss={dismiss}
+      />
+    </>,
+  );
+  const buttons = host.querySelectorAll("button");
+  expect(buttons[0].textContent).toBe("Stop");
+  expect(buttons[0].getAttribute("aria-busy")).toBe("true");
+  expect(buttons[2].getAttribute("role")).toBe("switch");
+  for (const button of Array.from(buttons).slice(0, 4)) button.click();
+  expect(changed).not.toHaveBeenCalled();
+  expect(buttons[2].getAttribute("aria-checked")).toBe("true");
+  expect(buttons[3].getAttribute("aria-expanded")).toBe("false");
+  const recoveryNotice = host.querySelector('[data-recovery-request-id="operation"]')!;
+  recoveryNotice.querySelector("button")!.click();
+  expect(dismiss).toHaveBeenCalledOnce();
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Draft"]')!.value).toBe("saved");
+});

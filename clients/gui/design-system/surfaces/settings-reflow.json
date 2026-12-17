@@ -11,16 +11,9 @@
     "visualTarget": null
   },
   "slots": {
-    "label": [
-      "SettingsRow"
-    ],
-    "control": [
-      "SettingsSelect",
-      "Switch"
-    ],
-    "detail": [
-      "Feedback"
-    ]
+    "label": ["SettingsRow"],
+    "control": ["SettingsSelect", "Switch"],
+    "detail": ["FeedbackNotice"]
   },
   "states": [
     {
@@ -50,22 +43,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "仅复用生产设置组合，无题目专有控件或布局CSS",

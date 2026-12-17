@@ -36,3 +36,11 @@ exports: ["Switch"]
 ## 示例
 
 [独立实例](../../../../../renderer/design-system.html?ui-library#component-switch)直接使用包导出，生产消费者继续沿原路径。
+
+## 不适用
+
+`R-SWITCH-005` 单向停止、清理或导入使用 [ActionButton](../action-button/action-button.md)。多个候选值使用 [Select](../select/select.md)。没有反向操作能力时不能画成开关。 **检查：**`clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx`
+
+## 禁用
+
+`R-SWITCH-007` 禁用时保留当前值且不能切换。调用方在所属区域说明不可操作的原因。 **检查：**`clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx`

@@ -21,8 +21,7 @@ function findings(file, source) {
     ? cssFindings(source, file === `${prefix}styles.css`)
     : tsxFindings(source, false);
   // 基础控件所有者可实现原生元素，颜色/字号仍受同一增量约束。
-  if (!file.endsWith(".css") && !file.startsWith(`${prefix}components/ui/`))
-    result.push(...nativeControlFindings(source));
+  if (!file.endsWith(".css")) result.push(...nativeControlFindings(source));
   if (!/\.css$|\.(?:test|spec)\.[jt]sx$|\/(?:__tests__|generated|vendor)\//.test(file))
     result.push(...implicitButtonFindings(source));
   return result;
@@ -82,7 +81,17 @@ export async function auditDesignChanges({
   const violations = [];
   let existingFindings = 0;
   for (const [file, oldPath] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
-    const previous = oldPath ? findings(oldPath, git(["show", `${revision}:${oldPath}`])) : [];
+    // 仅在读取拆包前的 Git 快照时将旧 Button 入口映射到同一符号。
+    // 仍按组件、完整 JSX 与出现次数逐条扣减，新增或改写的按钮必须明示 variant。
+    const previous = oldPath
+      ? findings(
+          oldPath,
+          git(["show", `${revision}:${oldPath}`]).replace(
+            /(\bfrom\s*["'])(?:@areal\/ui|(?:\.\.?\/)+components\/ui\/button(?:\.js)?)(?=["'])/g,
+            "$1@areal/ui-web",
+          ),
+        )
+      : [];
     const remaining = new Map();
     for (const finding of previous) {
       const key = fingerprint(finding);

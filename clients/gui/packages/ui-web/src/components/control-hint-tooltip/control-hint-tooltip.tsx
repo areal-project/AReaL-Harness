@@ -51,8 +51,8 @@ export function ControlHintTooltip({
 }: ControlHintTooltipProps) {
   const useAppleShortcutFont = isAppleKeyboardPlatform();
   const shortcutFontClassName = useAppleShortcutFont
-    ? "aui-control-hint-tooltip-2"
-    : "aui-control-hint-tooltip-3";
+    ? "aui-control-hint-tooltip-apple"
+    : "aui-control-hint-tooltip-mono";
   const shortcutFontStyle = useAppleShortcutFont
     ? {
         fontFamily:
@@ -71,10 +71,10 @@ export function ControlHintTooltip({
     cloneElement(children, {
       // Keep one real trigger DOM node when composing with menus and popovers.
       // Base UI render merges the child's event handlers and ref.
-      className: cn("aui-control-hint-tooltip-4", children.props.className, triggerClassName),
+      className: cn("aui-control-hint-tooltip-trigger", children.props.className, triggerClassName),
     })
   ) : (
-    <span className={cn("aui-control-hint-tooltip-5", triggerClassName)}>{children}</span>
+    <span className={cn("aui-control-hint-tooltip-wrapper", triggerClassName)}>{children}</span>
   );
 
   // 大会话会为每条消息动作渲染大量 ControlHintTooltip，逐个创建 Provider
@@ -88,12 +88,12 @@ export function ControlHintTooltip({
         side={side}
         sideOffset={sideOffset}
         className={cn(
-          description ? "aui-control-hint-tooltip-6" : "aui-control-hint-tooltip-7",
+          description ? "aui-control-hint-tooltip-detailed" : "aui-control-hint-tooltip-plain",
           className,
         )}
       >
         {description ? (
-          <div className="aui-control-hint-tooltip-8">
+          <div className="aui-control-hint-tooltip-header">
             <span>{title}</span>
             {shortcut ? (
               <Kbd
@@ -102,7 +102,7 @@ export function ControlHintTooltip({
                 className={cn(
                   shortcutKbdBaseClassName,
                   shortcutFontClassName,
-                  "aui-control-hint-tooltip-4",
+                  "aui-control-hint-tooltip-trigger",
                 )}
                 style={shortcutFontStyle}
               >
@@ -113,9 +113,9 @@ export function ControlHintTooltip({
         ) : (
           // 无描述的提示过去同时受 max-w-xs 和 nowrap 约束，长中英文文案会越界裁剪。
           // 短提示继续按内容宽度展示，超过视口安全宽度时允许自然换行；显式换行用于结构化提示。
-          <span className="aui-kbd">{title}</span>
+          <span className="aui-control-hint-title">{title}</span>
         )}
-        {description ? <span className="aui-kbd-2">{description}</span> : null}
+        {description ? <span className="aui-control-hint-description">{description}</span> : null}
         {!description && shortcut ? (
           <Kbd
             data-aui-slot="kbd"
@@ -123,7 +123,7 @@ export function ControlHintTooltip({
             className={cn(
               shortcutKbdBaseClassName,
               shortcutFontClassName,
-              "aui-control-hint-tooltip-4",
+              "aui-control-hint-tooltip-trigger",
             )}
             style={shortcutFontStyle}
           >

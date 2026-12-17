@@ -31,15 +31,15 @@
 
 ## 主阅读列与活动层级
 
-活动分段与标题由 [CONV-ACTIVITY-01](../renderer/src/Messages.md#对话信息流) 及其行为表决定；活动组呈现、折叠、状态和滚动见 [ActivityGroup 合同](../packages/ui/src/conversation/activity-group/activity-group.md)；单行结构见 [ActivityRow 合同](../packages/ui/src/conversation/activity-row/activity-row.md)。视觉节奏与图标约定见 `R-ACTIVITYGROUP-032`、`R-ACTIVITYGROUP-033`。
+活动分段与标题由 [CONV-ACTIVITY-01](../renderer/src/Messages.md#对话信息流) 及其行为表决定；活动组呈现、折叠、状态和滚动见 [ActivityGroup 合同](../packages/harness-ui/src/conversation/activity-group/activity-group.md)；单行结构见 [ActivityRow 合同](../packages/harness-ui/src/conversation/activity-row/activity-row.md)。视觉节奏与图标约定见 `R-ACTIVITYGROUP-032`、`R-ACTIVITYGROUP-033`。
 
 ## 右侧任务上下文
 
-组件专属合同由[R-TASKCONTEXT-009 等规则](../packages/ui/src/conversation/task-context/task-context.md#右侧任务上下文)维护。
+组件专属合同由[R-TASKCONTEXT-009 等规则](../packages/harness-ui/src/conversation/task-context/task-context.md#右侧任务上下文)维护。
 
 ### Sources 管理输入
 
-见[组件合同](../packages/ui/src/conversation/task-context/task-context.md#sources-管理输入)。
+见[组件合同](../packages/harness-ui/src/conversation/task-context/task-context.md#sources-管理输入)。
 
 ## 组件合同与实现所有者
 

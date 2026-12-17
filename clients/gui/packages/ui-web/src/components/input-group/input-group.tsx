@@ -21,7 +21,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-const inputGroupAddonVariants = cva("aui-input-group-2", {
+const inputGroupAddonVariants = cva("aui-input-group-adornment", {
   variants: {
     align: {
       "inline-start": "aui-input-group-inline-start",
@@ -98,7 +98,7 @@ function InputGroupButton({
 }
 
 function InputGroupText({ className, ...props }: React.ComponentProps<"span">) {
-  return <span className={cn("aui-input-group-addon-2", className)} {...props} />;
+  return <span className={cn("aui-input-group-addon-text", className)} {...props} />;
 }
 
 function InputGroupInput({ className, ...props }: InputProps) {
@@ -117,7 +117,7 @@ function InputGroupTextarea({ className, ...props }: React.ComponentProps<"texta
     <Textarea
       data-aui-slot="input-group-control"
       data-slot="input-group-control"
-      className={cn("aui-input-group-control-2", className)}
+      className={cn("aui-input-group-control-textarea", className)}
       {...props}
     />
   );

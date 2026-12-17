@@ -56,9 +56,9 @@
     "path": "clients/gui/design-system/content-system.md",
     "role": "maintainer",
     "status": "active",
-    "nonNormative": ["3787995016a7b91e30f22da67df4ce8df20c5ef2de5746c2ae80c29350d5037d"],
+    "nonNormative": ["0f9198227815c3e9b153221a7da165a6a0499f6cc5f2f0d4f8f5358b7a4899cb"],
     "nonNormativeNotes": {
-      "3787995016a7b91e30f22da67df4ce8df20c5ef2de5746c2ae80c29350d5037d": "导航或已有生成实例的说明，事实由链接所有者定义"
+      "0f9198227815c3e9b153221a7da165a6a0499f6cc5f2f0d4f8f5358b7a4899cb": "导航或已有生成实例的说明，事实由链接所有者定义"
     }
   },
   {
@@ -193,399 +193,394 @@
     }
   },
   {
-    "path": "clients/gui/packages/ui/README.en.md",
+    "path": "clients/gui/packages/ui-web/README.en.md",
     "role": "consumer",
     "status": "active",
-    "translationOf": "clients/gui/packages/ui/README.md"
+    "translationOf": "clients/gui/packages/ui-web/README.md"
   },
   {
-    "path": "clients/gui/packages/ui/README.md",
+    "path": "clients/gui/packages/ui-web/README.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/agent-guide.md",
+    "path": "clients/gui/packages/ui-web/agent-guide.md",
     "role": "consumer",
     "status": "redirect",
-    "target": "clients/gui/packages/ui/README.md"
+    "target": "clients/gui/packages/ui-web/README.md"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/action-button/action-button.md",
+    "path": "clients/gui/packages/ui-web/src/components/action-button/action-button.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/button/button.md",
+    "path": "clients/gui/packages/ui-web/src/components/button/button.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/card/card.md",
+    "path": "clients/gui/packages/ui-web/src/components/card/card.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/checkbox/checkbox.md",
+    "path": "clients/gui/packages/ui-web/src/components/checkbox/checkbox.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/code-viewer/code-viewer.md",
+    "path": "clients/gui/packages/harness-ui/src/components/code-viewer/code-viewer.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/command/command.md",
+    "path": "clients/gui/packages/ui-web/src/components/command/command.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/context-menu/context-menu.md",
+    "path": "clients/gui/packages/ui-web/src/components/context-menu/context-menu.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/control-hint-tooltip/control-hint-tooltip.md",
+    "path": "clients/gui/packages/ui-web/src/components/control-hint-tooltip/control-hint-tooltip.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/copy-button/copy-button.md",
+    "path": "clients/gui/packages/ui-web/src/components/copy-button/copy-button.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/dialog/dialog.md",
+    "path": "clients/gui/packages/ui-web/src/components/dialog/dialog.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/diff-viewer/diff-viewer.md",
+    "path": "clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/disclosure/disclosure.md",
+    "path": "clients/gui/packages/ui-web/src/components/disclosure/disclosure.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/dropdown-menu/dropdown-menu.md",
+    "path": "clients/gui/packages/ui-web/src/components/dropdown-menu/dropdown-menu.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/feedback-notice/feedback-notice.md",
+    "path": "clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/file-trigger/file-trigger.md",
+    "path": "clients/gui/packages/ui-web/src/components/file-trigger/file-trigger.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/input-group/input-group.md",
+    "path": "clients/gui/packages/ui-web/src/components/input-group/input-group.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/hover-actions/hover-actions.md",
+    "path": "clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/input/input.md",
+    "path": "clients/gui/packages/ui-web/src/components/input/input.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/notification-toast/notification-toast.md",
+    "path": "clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/number-input/number-input.md",
+    "path": "clients/gui/packages/ui-web/src/components/number-input/number-input.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/popover/popover.md",
+    "path": "clients/gui/packages/ui-web/src/components/popover/popover.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/progress/progress.md",
+    "path": "clients/gui/packages/ui-web/src/components/progress/progress.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/radio-group/radio-group.md",
+    "path": "clients/gui/packages/ui-web/src/components/radio-group/radio-group.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/select/select.md",
+    "path": "clients/gui/packages/ui-web/src/components/select/select.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/settings-disclosure/settings-disclosure.md",
+    "path": "clients/gui/packages/ui-web/src/components/skeleton/skeleton.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/skeleton/skeleton.md",
+    "path": "clients/gui/packages/ui-web/src/components/slider/slider.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/slider/slider.md",
+    "path": "clients/gui/packages/ui-web/src/components/spinner/spinner.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/spinner/spinner.md",
+    "path": "clients/gui/packages/ui-web/src/components/switch/switch.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/switch/switch.md",
+    "path": "clients/gui/packages/ui-web/src/components/tabs/tabs.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/tabs/tabs.md",
+    "path": "clients/gui/packages/ui-web/src/components/textarea/textarea.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/textarea/textarea.md",
+    "path": "clients/gui/packages/ui-web/src/components/tooltip/tooltip.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/tooltip/tooltip.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/attachment-card/attachment-card.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/command-details/command-details.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/command-details/command-details.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/decision-card/decision-card.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/markdown-blockquote/markdown-blockquote.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/markdown-list/markdown-list.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/markdown-list/markdown-list.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/markdown-surface/markdown-surface.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/markdown-surface/markdown-surface.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/message-attachments/message-attachments.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/native-content/native-content.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/question-card/question-card.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/question-card/question-card.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/subagent-panel/subagent-panel.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/task-context/task-context.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/thinking-status/thinking-status.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/thinking-status/thinking-status.md",
-    "role": "consumer",
-    "status": "active"
-  },
-  {
-    "path": "clients/gui/packages/ui/src/generated/tokens.md",
+    "path": "clients/gui/packages/ui-tokens/src/generated/tokens.md",
     "role": "consumer",
     "status": "generated"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-dialog/settings-dialog.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-row/settings-row.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-search-input/settings-search-input.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-search-input/settings-search-input.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-section/settings-section.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-section/settings-section.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-segmented-tabs/settings-segmented-tabs.md",
+    "path": "clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/settings-select/settings-select.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/resource-controls/resource-controls.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/settings-navigation/settings-navigation.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/side-pane-frame/side-pane-frame.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/side-pane-launcher/side-pane-launcher.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/worktree/worktree-directory/worktree-directory.md",
+    "path": "clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md",
+    "path": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md",
+    "path": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.md",
+    "path": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.md",
+    "path": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/token-reference.md",
+    "path": "clients/gui/packages/ui-tokens/token-reference.md",
     "role": "consumer",
     "status": "generated"
   },
@@ -601,26 +596,6 @@
   },
   {
     "path": "clients/gui/renderer/src/Messages.md",
-    "role": "consumer",
-    "status": "active"
-  },
-  {
-    "path": "clients/gui/renderer/src/components/ui/action-button.md",
-    "role": "consumer",
-    "status": "active"
-  },
-  {
-    "path": "clients/gui/renderer/src/components/ui/feedback.md",
-    "role": "consumer",
-    "status": "active"
-  },
-  {
-    "path": "clients/gui/renderer/src/components/ui/select.md",
-    "role": "consumer",
-    "status": "active"
-  },
-  {
-    "path": "clients/gui/renderer/src/components/ui/switch.md",
     "role": "consumer",
     "status": "active"
   },
@@ -1003,62 +978,62 @@
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/kbd/kbd.md",
+    "path": "clients/gui/packages/ui-web/src/components/kbd/kbd.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/badge/badge.md",
+    "path": "clients/gui/packages/ui-web/src/components/badge/badge.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/callout/callout.md",
+    "path": "clients/gui/packages/ui-web/src/components/callout/callout.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/composer-request-stack/composer-request-stack.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/worked-for-divider/worked-for-divider.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/conversation/thread-find-bar/thread-find-bar.md",
+    "path": "clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/popover-sidebar/popover-sidebar.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.md",
+    "path": "clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/settings/shortcut-capture/shortcut-capture.md",
+    "path": "clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/empty-state/empty-state.md",
+    "path": "clients/gui/packages/ui-web/src/components/empty-state/empty-state.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/confirm-dialog/confirm-dialog.md",
+    "path": "clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.md",
     "role": "consumer",
     "status": "active"
   },
   {
-    "path": "clients/gui/packages/ui/src/components/sheet/sheet.md",
+    "path": "clients/gui/packages/ui-web/src/components/sheet/sheet.md",
     "role": "consumer",
     "status": "active"
   }

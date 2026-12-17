@@ -147,7 +147,7 @@
 .feedback-discussion {
   color: var(--color-foreground-subtle);
 }
-.feedback-discussion > div {
+.feedback-discussion > details > div {
   margin-top: var(--spacing-inline);
   color: var(--color-foreground);
   overflow-wrap: anywhere;

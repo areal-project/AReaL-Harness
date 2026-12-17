@@ -1,6 +1,6 @@
 .aui-progress {
   @apply h-2 overflow-hidden rounded-full bg-foreground/10;
 }
-.aui-progress-2 {
+.aui-progress-indicator {
   @apply h-full bg-brand data-indeterminate:w-1/3 motion-safe:data-indeterminate:animate-pulse;
 }

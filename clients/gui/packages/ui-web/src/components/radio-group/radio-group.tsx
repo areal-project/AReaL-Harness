@@ -19,13 +19,13 @@ export function Radio<Value>({
       data-aui-slot="radio"
       data-slot="radio"
       className={cn(
-        children ? "aui-radio" : "aui-radio-2",
-        variant === "row" && "aui-radio-3",
+        children ? "aui-radio" : "aui-radio-standalone",
+        variant === "row" && "aui-radio-row",
         className,
       )}
     >
       {variant !== "row" && (
-        <span className="aui-radio-4">
+        <span className="aui-radio-ring">
           <Base.Indicator
             data-aui-slot="radio-indicator"
             data-slot="radio-indicator"

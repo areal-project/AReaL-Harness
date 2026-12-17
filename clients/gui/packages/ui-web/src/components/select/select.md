@@ -40,3 +40,7 @@ exports: ["Select", "SelectContent", "SelectGroup", "SelectItem", "SelectLabel",
 ## 示例
 
 [独立实例](../../../../../renderer/design-system.html?ui-library#component-select)直接使用包导出，生产消费者继续沿原路径。
+
+## 禁用
+
+`R-SELECT-005` 不可用的触发按钮或选项不能用于改变值。调用方保留当前值，不以占位文字冒充已选择。 **检查：**`clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx`

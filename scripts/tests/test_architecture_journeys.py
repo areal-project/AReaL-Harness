@@ -106,7 +106,7 @@ class ArchitectureAndJourneys(unittest.TestCase):
         for paths, expected in (
             ([src + "composer/ComposerToolbar.tsx", src + "Messages.tsx"], [nav]),
             ([src + "settings/plugin-center/PluginDetailPage.tsx"], [plugin]),
-            (["clients/gui/packages/ui/src/components/button/button.tsx"], [nav, plugin]),
+            (["clients/gui/packages/ui-web/src/components/button/button.tsx"], [nav, plugin]),
             ([src + "ApprovalRequest.tsx", src + "AskUserQuestion.tsx"], [audit]),
             (
                 [scripts + "support/ui-geometry.mjs", scripts + "navigation-cache-ui-smoke.mjs"],

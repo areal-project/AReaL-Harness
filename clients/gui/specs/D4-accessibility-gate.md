@@ -2,7 +2,7 @@
 
 ## 1. 背景与当前问题
 
-- 代码里有一定的无障碍意识：`aria-*` 属性约 1260 处，37 个文件使用 `focus-visible`，[theme.ts](../packages/ui/src/theme.ts) 的 `readableForeground` 按 WCAG 相对亮度选择前景色。
+- 代码里有一定的无障碍意识：`aria-*` 属性约 1260 处，37 个文件使用 `focus-visible`，[theme.ts](../packages/ui-tokens/src/theme.ts) 的 `readableForeground` 按 WCAG 相对亮度选择前景色。
 - 但没有任何自动门禁：仓库中没有 axe-core、对比度矩阵或键盘路径检查；`prefers-reduced-motion` 只在 7 个文件中出现。
 - 风险点：主题支持自定义 background、foreground、accent 和 contrast，而大量颜色由 `color-mix` 派生（见 [D3](D3-semantic-tokens-and-literal-debt.md)）。低对比度组合很容易出现，而且只在特定主题下才会暴露。
 - 产品的核心交互（审批、Ask User、停止 Turn、Composer）都需要键盘可达；这些路径一旦回归，用户会被卡住。

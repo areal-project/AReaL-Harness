@@ -85,12 +85,31 @@ class JourneySelection(unittest.TestCase):
             ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"],
         )
 
+    def test_ui_move_cannot_silently_drop_geometry_journeys(self):
+        required = {"layout-physics", "plugin-detail-geometry", "shell-transitions"}
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+
+        def selected(path):
+            return set(
+                scope.build_plan(
+                    ["clients/gui/packages/" + path], {"baseRevision": "base"}, manifest
+                )["affectedJourneys"]
+            )
+
+        for path in (
+            "ui-web/src/components/button/button.tsx",
+            "ui-web/src/components/button/variants.css",
+            "ui-tokens/src/generated/foundation.css",
+        ):
+            self.assertTrue(required <= selected(path), path)
+        self.assertTrue(required.isdisjoint(selected("unrelated/src/components/button/button.tsx")))
+
     def test_layout_journey_only_adds_browser_checks(self):
         manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
         checks = ["smoke:test:cockpit-layout", "smoke:test:browser-runtime-ux"]
         for path in (
-            "clients/gui/packages/ui/src/components/button/button.tsx",
-            "clients/gui/packages/ui/tokens.json",
+            "clients/gui/packages/ui-web/src/components/button/button.tsx",
+            "clients/gui/packages/ui-tokens/tokens.json",
             "clients/gui/renderer/test-fixtures/cockpit.tsx",
             "clients/gui/design-system/layout-roles-baseline.json",
         ):

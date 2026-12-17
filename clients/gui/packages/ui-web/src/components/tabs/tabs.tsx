@@ -64,10 +64,10 @@ function TabsTrigger({ className, ...props }: StyledProps<typeof TabsPrimitive.T
       data-slot="tabs-trigger"
       className={cn(
         "aui-tabs-trigger ui-control",
-        "aui-tabs-trigger-2",
-        "aui-tabs-trigger-3",
-        "aui-tabs-trigger-4",
-        "aui-tabs-trigger-5",
+        "aui-tabs-trigger-line",
+        "aui-tabs-trigger-strip",
+        "aui-tabs-trigger-active",
+        "aui-tabs-trigger-indicator",
         className,
       )}
       {...props}

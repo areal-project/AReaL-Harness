@@ -2,7 +2,7 @@ import { FeedbackNotice, DelayedVisible, Button } from "@areal/ui-web";
 import { feedbackProps } from "../../i18n/IntlProvider.js";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n, formatUiMessage } from "../../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "../SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { PluginHookSettings } from "../PluginHookSettings.js";
 
 import type { PluginOperations } from "./usePluginOperations.js";
@@ -122,39 +122,44 @@ export function PluginCatalogFeedback({
         listRoute.kind === "installed" &&
         listRoute.tab === "plugins" &&
         hookSources.length > 0 && (
-          <SettingsDisclosure title={<> {t("settings.pluginCenter.advancedStandaloneHooks")}</>}>
+          <Disclosure
+            variant="text-action"
+            title={<> {t("settings.pluginCenter.advancedStandaloneHooks")}</>}
+          >
             {hookSources.map((source) => (
-              <SettingsDisclosure
-                key={source.id}
-                className="settings-section"
-                title={
-                  <>
-                    {" "}
-                    {source.id === "__hooks_user__"
-                      ? t("settings.pluginCenter.userHooks")
-                      : t("settings.pluginCenter.projectHooks")}{" "}
-                    ·{" "}
-                    {source.enabled
-                      ? t("settings.pluginCenter.globalToggleEnabled")
-                      : t("settings.pluginCenter.globalToggleDisabled")}{" "}
-                  </>
-                }
-              >
-                <p className="text-ui-sm break-all">{source.origin}</p>
-                <PluginHookSettings
-                  projectId={projectId}
-                  id={source.id}
-                  installedDigest={source.digest}
-                  disabled={disabled}
-                  api={api}
-                  refreshKey={catalog?.revision}
-                  onConfigure={async (params) => {
-                    await mutate({ operation: "pluginHooksConfigure", ...params });
-                  }}
-                />
-              </SettingsDisclosure>
+              <div className="settings-section" key={source.id}>
+                <Disclosure
+                  variant="text-action"
+
+                  title={
+                    <>
+                      {" "}
+                      {source.id === "__hooks_user__"
+                        ? t("settings.pluginCenter.userHooks")
+                        : t("settings.pluginCenter.projectHooks")}{" "}
+                      ·{" "}
+                      {source.enabled
+                        ? t("settings.pluginCenter.globalToggleEnabled")
+                        : t("settings.pluginCenter.globalToggleDisabled")}{" "}
+                    </>
+                  }
+                >
+                  <p className="text-ui-sm break-all">{source.origin}</p>
+                  <PluginHookSettings
+                    projectId={projectId}
+                    id={source.id}
+                    installedDigest={source.digest}
+                    disabled={disabled}
+                    api={api}
+                    refreshKey={catalog?.revision}
+                    onConfigure={async (params) => {
+                      await mutate({ operation: "pluginHooksConfigure", ...params });
+                    }}
+                  />
+                </Disclosure>
+              </div>
             ))}
-          </SettingsDisclosure>
+          </Disclosure>
         )}
       {!isDetail && !adding && recoveryButton}
       {!isDetail && setupThreadId && onOpenThread && (

@@ -1,5 +1,5 @@
 // 设计系统活体体检与规则总览（Rule-as-Code，零手写文档）：
-// 直接从 tokens.json、@areal/ui 组件清单与全部确定性 Lint 基线实时汇总当前生效规矩、债务与组件毕业进度。
+// 直接从 tokens.json、@areal/ui-web 组件清单与全部确定性 Lint 基线实时汇总当前生效规矩、债务与组件毕业进度。
 //
 //   node scripts/design-health-report.mjs                终端可读总览
 //   node scripts/design-health-report.mjs --json         机器可读 JSON
@@ -49,9 +49,9 @@ export async function collectDesignHealth(root = gui) {
     popupBaseline,
     honestyBaseline,
   ] = await Promise.all([
-    readFile(resolve(root, "packages/ui/tokens.json"), "utf8"),
+    readFile(resolve(root, "packages/ui-tokens/tokens.json"), "utf8"),
     readJson(resolve(root, "design-system/verified-components.json")),
-    readJson(resolve(root, "packages/ui/experimental-allowlist.json")),
+    readJson(resolve(root, "packages/ui-web/experimental-allowlist.json")),
     readJson(resolve(root, "design-system/literal-baseline.json")),
     readJson(resolve(root, "design-system/ui-guardrails-baseline.json")),
     readJson(resolve(root, "design-system/restyle-baseline.json")),
@@ -71,23 +71,26 @@ export async function collectDesignHealth(root = gui) {
     countLeafTokens(tokensJson.foundation) + countLeafTokens(tokensJson.themes);
   const paletteEngineTokens = countLeafTokens(tokensJson.palette);
 
-  const uiSrcDir = resolve(root, "packages/ui/src");
-  const uiMdFiles = (await readdir(uiSrcDir, { recursive: true }))
-    .map((file) => file.replaceAll("\\", "/"))
-    .filter((file) => file.endsWith(".md") && !file.startsWith("generated/"))
-    .sort();
   const verifiedIds = new Set((verifiedManifest.components ?? []).map((item) => item.id));
   const components = [];
-  for (const file of uiMdFiles) {
-    const content = await readFile(resolve(uiSrcDir, file), "utf8");
-    const meta = parseFrontmatter(content);
-    if (!meta.id) continue;
-    components.push({
-      id: meta.id,
-      layer: meta.layer || file.split("/")[0],
-      maturity: meta.status || meta.maturity || "unknown",
-      verified: verifiedIds.has(meta.id),
-    });
+  for (const dir of ["packages/ui-web/src", "packages/harness-ui/src"]) {
+    const uiSrcDir = resolve(root, dir);
+    const uiMdFiles = (await readdir(uiSrcDir, { recursive: true }))
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => file.endsWith(".md") && !file.startsWith("generated/"))
+      .sort();
+
+    for (const file of uiMdFiles) {
+      const content = await readFile(resolve(uiSrcDir, file), "utf8");
+      const meta = parseFrontmatter(content);
+      if (!meta.id) continue;
+      components.push({
+        id: meta.id,
+        layer: meta.layer || file.split("/")[0],
+        maturity: meta.status || meta.maturity || "unknown",
+        verified: verifiedIds.has(meta.id),
+      });
+    }
   }
   const byLayer = {};
   for (const comp of components) {
@@ -125,21 +128,21 @@ export async function collectDesignHealth(root = gui) {
     },
     {
       id: "host-ui-class",
-      title: "宿主禁穿透 @areal/ui 类名",
+      title: "宿主禁穿透 @areal/ui-web 类名",
       enforcer: "ui-guardrails-lint.mjs",
-      why: "页面 CSS 不得选中 @areal/ui 内部 .areal-* 类。",
+      why: "页面 CSS 不得选中 @areal/ui-web 内部 .areal-* 类。",
       debt: guardrailsBaseline.total?.["host-ui-class"] ?? 0,
     },
     {
       id: "native-control",
       title: "上层业务禁写裸原生控件",
       enforcer: "ui-guardrails-lint.mjs + design-system-changes.mjs",
-      why: "复用 @areal/ui 共享按钮/输入/选择控件，保持焦点与键盘一致。",
+      why: "复用 @areal/ui-web 共享按钮/输入/选择控件，保持焦点与键盘一致。",
       debt: guardrailsBaseline.total?.["native-control"] ?? 0,
     },
     {
       id: "restyle",
-      title: "禁改 @areal/ui 外观与 [data-slot]",
+      title: "禁改 @areal/ui-web 外观与 [data-slot]",
       enforcer: "restyle-lint.mjs",
       why: "外观差异收敛为组件 variant/slot，页面只管布局。",
       debt: Array.isArray(restyleBaseline) ? restyleBaseline.length : 0,

@@ -43,4 +43,4 @@ exports: ["SegmentedControl"]
 
 ## 示例
 
-[组件目录与独立实例](../../../../../renderer/design-system.html?ui-library#component-settings-segmented-tabs)消费同一包实现。真实服务、持久化和桌面生命周期由原专项验证。
+[组件目录与独立实例](../../../../../renderer/design-system.html?ui-library#component-segmented-control)消费同一包实现。真实服务、持久化和桌面生命周期由原专项验证。
