@@ -1,9 +1,9 @@
 clients/gui/app/src/core/quit-coordinator.ts
-  s_52543ea7f9fcf2::t_a22fc6557ba340 388-417
+  s_52543ea7f9fcf2::t_a4328d3d8869e9 388-417
 clients/gui/scripts/host-quit.test.cjs
-  s_52543ea7f9fcf2::t_aef76c7ea8bcbb 957-995
+  s_52543ea7f9fcf2::t_f01d0526df9279 957-995
 core/engine/tests/lifecycle.rs
-  s_91e3bd1d6b9f2c::t_9235b286126561 109,128-131,133-134,136-139,142
+  s_91e3bd1d6b9f2c::t_37604c5ebffeb4 109,128-131,133-134,136-139,142
 ---
 {
   "schema_version": "authorship/3.0.0",
