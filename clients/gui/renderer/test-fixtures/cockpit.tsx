@@ -274,23 +274,25 @@ function makeShellServices(dark: boolean): PlatformServices {
         configurations: {
           [threadId]: {
             revision: 1,
-            model: { providerId: "fixture", modelId: "long" },
+            model: evidence.noModel ? undefined : { providerId: "fixture", modelId: "long" },
             options: { permissionPreset: "autoReview" },
             permissions: { reviewer: "model" },
             parameters: { reasoningEffort: "high" },
           },
         },
         outcomes: {},
-        models: [
-          {
-            providerId: "fixture",
-            modelId: "long",
-            providerRevision: 1,
-            available: true,
-            isDefault: true,
-            displayName: "Extended Reasoning Model for Workspace 2026-12",
-          },
-        ],
+        models: evidence.noModel
+          ? []
+          : [
+              {
+                providerId: "fixture",
+                modelId: "long",
+                providerRevision: 1,
+                available: true,
+                isDefault: true,
+                displayName: "Extended Reasoning Model for Workspace 2026-12",
+              },
+            ],
         profiles: [],
       },
     ],
@@ -310,7 +312,7 @@ function makeShellServices(dark: boolean): PlatformServices {
   localStorage.setItem("areal-gui:side-width", "50");
 
   const files = [STRESS_LABELS["file:a"], STRESS_LABELS["terminal:b"] + ".ts"];
-  let pages = ["a", "b"].map((pageId) => ({
+  let pages = ["a", "b", "c"].map((pageId) => ({
     pageId,
     title: pageId === "a" ? STRESS_LABELS["browser:a"] : "Documentation",
     url: "https://" + pageId + ".invalid/",

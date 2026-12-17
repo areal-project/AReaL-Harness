@@ -11,7 +11,23 @@ import { oracle } from "../plan.mts";
 
 const ascii = STRESS_LABELS["file:a"];
 const cjk = STRESS_LABELS["terminal:b"];
-const ids = ["browser:a", "browser:b", "files", "changes", "file:" + ascii, "file:" + cjk + ".ts"];
+const ids = [
+  "browser:a",
+  "browser:b",
+  "browser:c",
+  "files",
+  "changes",
+  "file:" + ascii,
+  "file:" + cjk + ".ts",
+];
+const permissionSelector = '[data-composer-leading-actions] [aria-label^="更改权限"]';
+const requiredActions = [
+  permissionSelector,
+  '[data-testid="context-meter"]',
+  '[data-testid="composer-model-trigger"][aria-label*="Extended Reasoning Model"]',
+  '[aria-label^="选择思考强度"]',
+  '[data-testid="chat-send-button"]',
+];
 const tab = "[data-side-pane-tab-id]";
 const close = 'button[aria-hidden="true"]';
 export const composerViewport = { width: 980, height: 620 };
@@ -46,7 +62,10 @@ async function populate(page: Page) {
   await page.getByRole("menuitem", { name: "保留标签页" }).click();
   await page.locator('[data-side-pane-tab-id="files"] [role=tab]').click();
   await tree.getByText(cjk + ".ts", { exact: true }).click();
-  await page.locator(tab).nth(5).waitFor();
+  await page
+    .locator(tab)
+    .nth(ids.length - 1)
+    .waitFor();
   assert.deepEqual(
     await page
       .locator(tab)
@@ -206,6 +225,26 @@ async function switchPages(page: Page) {
   await ack("a");
   await frame(101);
   assert.equal(await root.getAttribute("data-lifecycle"), " hide:a ack:b ack:a show:a");
+  for (const target of ["a", "c"]) {
+    await root.evaluate((el) => {
+      el.dataset.lifecycle = "";
+    });
+    await choose("b");
+    await page.locator('#root[data-pending="b"]').waitFor({ state: "attached" });
+    await page.locator('[data-side-pane-tab-id="files"] [role=tab]').click();
+    await page.getByTestId("workspace-file-tree").waitFor();
+    await choose(target);
+    await page.locator(`[data-side-pane-tab-id="browser:${target}"][data-active]`).waitFor();
+    oracle((await root.getAttribute("data-pending")) === "b", "concurrentSelect");
+    oracle((await root.getAttribute("data-lifecycle")) === " hide:a", "prematureReturnShow");
+    await ack("b");
+    await ack(target);
+    await frame(101);
+    assert.equal(
+      await root.getAttribute("data-lifecycle"),
+      ` hide:a ack:b ack:${target} show:${target}`,
+    );
+  }
   await choose("b");
   await ack("b");
   await frame(101);
@@ -271,7 +310,7 @@ export async function shellSidePaneCase(
         );
         const font = await fonts(page);
         observe("sample", { theme, fontSize, viewport, font });
-        const check = async (step: string, count = 6, full = false) => {
+        const check = async (step: string, count = ids.length, full = false) => {
           const { bounds, violations } = await physics(page, count, full);
           for (const selector of bounds.missingRoles)
             violations.push({ rule: "missing-layout-role", selector });
@@ -302,15 +341,34 @@ export async function shellSidePaneCase(
           oracle(bounds.aligned && !bounds.overflow.length && !violations.length, "layoutPhysics");
           return bounds;
         };
+        if (mutation) {
+          // 单独把权限按钮移到上下文环上，原有标签栏反例仍须独立命中。
+          await page.getByTestId("chat-input").fill("检查布局");
+          const composer = page.locator(".work-surface .composer-toolbar:visible");
+          await composer.getByTestId("context-meter").waitFor();
+          await composer.evaluate((el, selector) => {
+            const permission = el.querySelector<HTMLElement>(selector)!;
+            const context = el.querySelector('[data-testid="context-meter"]')!;
+            permission.style.translate =
+              context.getBoundingClientRect().left - permission.getBoundingClientRect().left + "px";
+          }, permissionSelector);
+          const result = await composer.evaluate(inspectComposerToolbar, requiredActions);
+          observe("composer-mutation", result);
+          assert(
+            result.violations.some(
+              (v) => v.rule === "composer-overlap" && v.selector.includes("context-meter"),
+            ),
+          );
+        }
         const initial = await check("initial");
         if (!mutation && viewport.width === 1280) {
           await page.getByTestId("chat-input").fill("检查布局");
           await page.setViewportSize(composerViewport);
           const composer = page.locator(".work-surface .composer-toolbar:visible");
           await composer.locator('.context-ring-value[stroke-opacity="1"]').waitFor();
-          const { bounds } = await physics(page, 6, false);
+          const { bounds } = await physics(page, ids.length, false);
           oracle(bounds.aligned && bounds.sidebar > 0 && bounds.pane > 0, "threePane");
-          const result = await composer.evaluate(inspectComposerToolbar);
+          const result = await composer.evaluate(inspectComposerToolbar, requiredActions);
           observe("composer", { theme, fontSize, viewport: composerViewport, ...result });
           await emitLayoutEvidence(
             page,
@@ -322,9 +380,9 @@ export async function shellSidePaneCase(
           oracle(!result.violations.length, "layoutPhysics");
           await page.getByTestId("chat-input").fill("");
           await page.setViewportSize(viewport);
-          await physics(page, 6, false);
+          await physics(page, ids.length, false);
         }
-        const inactive = bar.locator(tab).nth(4);
+        const inactive = bar.locator(tab).nth(ids.length - 2);
         await page.mouse.move(0, 0);
         oracle(
           await inactive
@@ -390,25 +448,54 @@ export async function shellSidePaneCase(
           (await page.locator("#root").getAttribute("data-released")) === "a",
           "browserReleased",
         );
-        await check("close", 5);
+        await check("close", ids.length - 1);
         const resizer = page.locator(".side-pane-resize");
         await resizer.press("ArrowRight");
         await page.locator('.side-pane-resize[aria-valuenow="48"]').waitFor();
-        const narrow = await check("narrow", 5);
+        const narrow = await check("narrow", ids.length - 1);
         oracle(narrow.pane < initial.pane, "paneResize");
         await page.locator(".sidebar-resize").press("ArrowRight");
-        const wider = await check("sidebar", 5);
+        const wider = await check("sidebar", ids.length - 1);
         oracle(wider.sidebar > initial.sidebar, "sidebarResize");
         await page.locator(".sidebar-resize").press("Home");
-        oracle((await check("home", 5)).sidebar === 240, "sidebarHome");
+        oracle((await check("home", ids.length - 1)).sidebar === 240, "sidebarHome");
         await bar.locator('button[aria-pressed="false"]').click();
         await page.locator('.work-area[data-workspace-view="panel"]').waitFor();
-        const panel = await check("panel", 5, true);
+        const panel = await check("panel", ids.length - 1, true);
         await bar.locator('button[aria-pressed="true"]').click();
         await page.locator(".work-area:not([data-workspace-view])").waitFor();
-        const split = await check("split", 5);
+        const split = await check("split", ids.length - 1);
         oracle(panel.pane > split.pane && split.pane === narrow.pane, "splitRestore");
         await reset("");
         await page.locator(".areal-workbench").waitFor({ state: "detached" });
       }
+
+  await page.setViewportSize(composerViewport);
+  await page.locator("#root").evaluate((el) => {
+    el.dataset.noModel = "true";
+  });
+  await reset("light");
+  await populate(page);
+  const toolbar = page.locator(".work-surface .composer-toolbar:visible");
+  const model = toolbar.getByRole("button", { name: /暂无可用模型/ });
+  await model.waitFor();
+  await page.getByTestId("chat-input").fill("检查布局");
+  const result = await toolbar.evaluate(inspectComposerToolbar, ["[data-composer-model]"]);
+  observe("no-model", result);
+  await emitLayoutEvidence(page, toolbar, "composer-no-model-980", result.violations, out);
+  oracle(!result.violations.length, "emptyModelFit");
+  // 隐藏左侧操作后，右侧单独超过工具栏宽度时也必须收起模型文字。
+  await toolbar.evaluate((el) => {
+    el.querySelector<HTMLElement>("[data-composer-leading-content]")!.style.display = "none";
+    const trailing = el.querySelector<HTMLElement>("[data-composer-trailing-actions]")!;
+    const model = el.querySelector<HTMLElement>("[data-composer-model]")!;
+    el.style.width =
+      trailing.getBoundingClientRect().width - model.getBoundingClientRect().width + 48 + "px";
+  });
+  await model.locator("svg").waitFor();
+  const compact = await toolbar.evaluate(inspectComposerToolbar, ["[data-composer-model]"]);
+  observe("empty-leading", compact);
+  await emitLayoutEvidence(page, toolbar, "composer-empty-leading", compact.violations, out);
+  oracle(!compact.violations.length, "emptyLeadingFit");
+  oracle((await model.locator("svg").boundingBox())!.width >= 14, "emptyModelIcon");
 }

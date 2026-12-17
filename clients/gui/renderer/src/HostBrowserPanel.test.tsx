@@ -389,3 +389,28 @@ test("unmount cancels the capture alert timeout", async () => {
   unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("provider loss remains actionable until recovery", async () => {
+  vi.useFakeTimers();
+  const panel = await pickerPanel();
+  await panel.update("closed", "failed");
+  expect(panel.render()).toContain(currentTranslate("errors.PROVIDER_LOST"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(panel.render()).toContain(currentTranslate("errors.PROVIDER_LOST"));
+  await panel.update("human");
+  expect(panel.render()).not.toContain('role="alert"');
+});
+
+test.each(["dismiss", "timeout"])(
+  "provider loss after capture alert %s shows only recovery",
+  async (mode) => {
+    const panel = await rejectedPick();
+    if (mode === "dismiss") hooks.dismiss();
+    else await vi.advanceTimersByTimeAsync(3000);
+    expect(panel.render()).not.toContain('role="alert"');
+    await panel.update("closed", "failed");
+    const html = panel.render();
+    expect(html).toContain(currentTranslate("errors.PROVIDER_LOST"));
+    expect(html).not.toContain(currentTranslate("errors.CAPTURE_BLOCKED"));
+  },
+);

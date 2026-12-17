@@ -12,7 +12,7 @@ import {
   conversationSelectionScope,
   selectionLimitMessage,
 } from "./conversationSelectionReference.js";
-import { useTransientFlag } from "./lib/useTransientFlag.js";
+import { useTransientValue } from "./lib/useTransientFlag.js";
 import { Globe, X } from "lucide-react";
 
 import type { Action, Data } from "./services.js";
@@ -48,7 +48,6 @@ export function HostBrowserPanel({
   const address = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(initialAddress);
   const [tools, setTools] = useState(false);
-  const [notice, setNotice] = useState("");
   const [pickMode, setPickMode] = useState<"waiting" | "active">();
   const picking = pickMode !== undefined;
   const [snapshot, setSnapshot] = useState<Data>();
@@ -69,14 +68,17 @@ export function HostBrowserPanel({
   const human = snapshot?.browser?.control === "human";
   const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
-  const [failure, recordFailure] = useState<unknown>();
-  const { active: alertVisible, trigger: showAlert, clear: dismiss } = useTransientFlag(3000);
-  // 即使连续收到相同错误也重新计时。关闭提示不改变页面失败状态。
-  function setFailure(cause: unknown) {
-    recordFailure(cause);
-    if (cause) showAlert();
-    else dismiss();
-  }
+  const [showFailed, setShowFailed] = useState(false);
+  const {
+    value: alert,
+    trigger: notify,
+    clear: dismiss,
+  } = useTransientValue<{
+    failure?: unknown;
+    notice?: string;
+  }>(3000);
+  const failure = alert?.failure;
+  const failed = snapshot?.phase === "failed";
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
@@ -84,10 +86,12 @@ export function HostBrowserPanel({
     if (exiting) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
-    setFailure(undefined);
+    setShowFailed(false);
+    dismiss();
     const update = (value: Data | null) => {
       if (alive) {
         setSnapshot(value ?? undefined);
+        if (value) setShowFailed(false);
         // 试改命令自身也会短暂排空队列。期间隐藏编辑器，只有同一代、同一控制权才能恢复。
         setSelection((prev) =>
           prev &&
@@ -107,7 +111,7 @@ export function HostBrowserPanel({
         .preview({ projectId, threadId, operation: "state" })
         .then(update)
         .catch((cause) => {
-          if (alive) setFailure(cause);
+          if (alive) notify({ failure: cause });
         });
     });
     const off = services.browserFrames?.((image, size) => {
@@ -125,7 +129,10 @@ export function HostBrowserPanel({
       .preview({ ...owner, operation: "show" })
       .then(update)
       .catch((cause) => {
-        if (alive) setFailure(cause);
+        if (alive) {
+          setShowFailed(true);
+          notify({ failure: cause });
+        }
       });
     return () => {
       alive = false;
@@ -219,7 +226,7 @@ export function HostBrowserPanel({
           event,
         });
       },
-      () => setFailure(new UiMessageError({ id: "browser.candidate.failed" })),
+      () => notify({ failure: new UiMessageError({ id: "browser.candidate.failed" }) }),
     );
   }, [
     interactive,
@@ -261,20 +268,18 @@ export function HostBrowserPanel({
         : t("browser.chrome.pageRef", { url: safeUrl }),
     });
     if (!result.ok) {
-      setNotice(selectionLimitMessage(t, result.reason));
-      showAlert();
+      notify({ notice: selectionLimitMessage(t, result.reason) });
     }
   }
   async function perform(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
-    setFailure(undefined);
-    setNotice("");
+    dismiss();
     try {
       await fn();
     } catch (cause) {
       setPickMode(undefined);
-      setFailure(cause);
+      notify({ failure: cause });
     } finally {
       setBusy(false);
     }
@@ -381,16 +386,14 @@ export function HostBrowserPanel({
     setPickMode(undefined);
   }
   const presented = failure ? presentBrowserError(t, failure) : undefined;
-  const message =
-    snapshot?.phase === "failed" && (!presented || presented.code === "CONTROL_BUSY")
-      ? t("errors.PROVIDER_LOST")
-      : presented && !presented.code && !(failure instanceof UiMessageError)
-        ? t("browser.candidate.failed")
-        : (presented?.message ?? notice);
+  const message = failed
+    ? t("errors.PROVIDER_LOST")
+    : presented && !presented.code && !(failure instanceof UiMessageError)
+      ? t("browser.candidate.failed")
+      : (presented?.message ?? alert?.notice);
   useEffect(() => {
     if (exiting) dismiss();
-    else if (snapshot?.phase === "failed") showAlert();
-  }, [exiting, snapshot?.phase, showAlert, dismiss]);
+  }, [exiting, dismiss]);
   return (
     <section className="browser-surface">
       <BrowserToolbar
@@ -398,7 +401,7 @@ export function HostBrowserPanel({
         address={address}
         draft={!snapshot || draft?.value !== undefined ? draft : undefined}
         onCancelDraft={() => setDraft(undefined)}
-        addressFailed={!!failure && !snapshot}
+        addressFailed={showFailed && !snapshot}
         busy={busy}
         picking={picking}
         run={run}
@@ -441,7 +444,7 @@ export function HostBrowserPanel({
             if (point) void perform(() => pick(point));
           }}
         />
-        {snapshot?.phase === "ready" && snapshot.browser?.inspecting ? (
+        {failed ? null : snapshot?.phase === "ready" && snapshot.browser?.inspecting ? (
           <span role="status" className="browser-center">
             {t("browser.chrome.inspecting")}
           </span>
@@ -505,19 +508,21 @@ export function HostBrowserPanel({
               )}
           </div>
         )}
-        {message && alertVisible && (
+        {message && !exiting && (
           <TitleTooltip title={presented?.detail}>
             <div role="alert" className="browser-alert">
               <span>{message}</span>
-              <Button
-                type="button"
-                variant="media-overlay"
-                size="icon-sm"
-                aria-label={t("recovery.dismiss")}
-                onClick={dismiss}
-              >
-                <X aria-hidden="true" />
-              </Button>
+              {!failed && (
+                <Button
+                  type="button"
+                  variant="media-overlay"
+                  size="icon-sm"
+                  aria-label={t("recovery.dismiss")}
+                  onClick={dismiss}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              )}
             </div>
           </TitleTooltip>
         )}

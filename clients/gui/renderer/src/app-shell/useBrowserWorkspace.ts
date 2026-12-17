@@ -18,6 +18,7 @@ export type BrowserWorkspaceRequest = WithoutOwner<OwnedPreviewRequest>;
 export const browserTabId = (pageId: string) => `browser:${pageId}`;
 export const isBrowserTab = (id: string) => id.startsWith("browser:");
 export const browserPageId = (id: string) => (isBrowserTab(id) ? id.slice(8) : undefined);
+type SelectionIntent = { pageId: string | null };
 export interface BrowserPage {
   pageId: string;
   title: string;
@@ -157,7 +158,7 @@ export function useBrowserWorkspace(
       ? value
       : { workspace: value.workspace };
   const workspaceId = value.workspace?.workspaceId;
-  const selection = useRef<{ pageId: string } | null>(null);
+  const selection = useRef<SelectionIntent | null>(null);
   const [selecting, setSelecting] = useState(false);
   useEffect(() => {
     setSelecting(false);
@@ -166,8 +167,9 @@ export function useBrowserWorkspace(
     };
   }, [services, owner, workspaceId]);
   useEffect(() => {
-    if (!activePageId) {
-      selection.current = null;
+    if (!activePageId && selection.current) {
+      // 离开浏览器只取消目标，已发出的选页仍占用当前代际，直到回执返回。
+      selection.current.pageId = null;
       setSelecting(false);
     }
   }, [activePageId]);
@@ -176,14 +178,15 @@ export function useBrowserWorkspace(
   async function selectPage(pageId: string) {
     if (selection.current) {
       selection.current.pageId = pageId;
+      setSelecting(true);
       return;
     }
     if (workspaceId && value.workspace.selectedPageId === pageId) return;
-    const intent = { pageId };
+    const intent: SelectionIntent = { pageId };
     selection.current = intent;
     setSelecting(true);
     try {
-      while (selection.current === intent) {
+      while (selection.current === intent && intent.pageId !== null) {
         const target = intent.pageId;
         try {
           const result = await services.preview({

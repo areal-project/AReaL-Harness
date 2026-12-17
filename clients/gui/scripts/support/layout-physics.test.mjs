@@ -5,6 +5,7 @@ import { seedPreferences } from "./dirty-env-fixtures.mjs";
 import {
   assertLayoutPhysics,
   inspectLayoutPhysics,
+  inspectComposerToolbar,
   inspectStripPhysics,
   LAYOUT_ROLES,
 } from "./layout-physics.mjs";
@@ -410,4 +411,35 @@ test("strip crowding tolerates fractional item height above a reserved gutter", 
   assert(inspectStripPhysics(bar, { epsilonPx: 0 }).violations.some((v) => v.rule === "uniform"));
   first.rect.height = second.rect.height = 31.5;
   assert.equal(crowded(), true);
+});
+
+test("composer checks required actions, cross-group overlap, clipping and actual hits", () => {
+  const toolbar = box("toolbar", 0, 80);
+  const button = (name, left) => {
+    const item = box("button", left, 28);
+    item.dataset.testid = name;
+    item.getClientRects = () => [item.rect];
+    item.matches = (selector) => selector === "button" || selector === "#" + name;
+    return item;
+  };
+  const first = button("left", 0);
+  const second = button("right", 40);
+  const hidden = button("hidden", 0);
+  hidden.getClientRects = () => [];
+  toolbar.add(first, second, hidden);
+  toolbar.ownerDocument = {
+    elementFromPoint: (x) => (x >= second.rect.left ? second : first),
+  };
+  const inspect = (...selectors) => inspectComposerToolbar(toolbar, selectors);
+  assert.deepEqual(inspect("#left", "#right"), { buttons: ["left", "right"], violations: [] });
+  assert.deepEqual(inspect("#hidden").violations, [
+    { rule: "composer-missing", selector: "#hidden" },
+  ]);
+  second.rect = box("button", 10, 28).rect;
+  assert.deepEqual(inspect().violations, [
+    { rule: "composer-hit", selector: "left" },
+    { rule: "composer-overlap", selector: "left / right" },
+  ]);
+  second.rect = box("button", 60, 28).rect;
+  assert.deepEqual(inspect().violations, [{ rule: "composer-bounds", selector: "right" }]);
 });
