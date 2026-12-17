@@ -1,0 +1,45 @@
+docs/design/backend-lifecycle.md
+  s_d8d15143fd24ab::t_8a79eb77574001 32
+.github/workflows/release.yml
+  s_d8d15143fd24ab::t_8a79eb77574001 101-102,104-111,116,126-135
+scripts/package.py
+  s_d8d15143fd24ab::t_8a79eb77574001 14,190-199,287,290-299,301-307
+scripts/tests/test_release.py
+  s_d8d15143fd24ab::t_8a79eb77574001 13,16,380-386,388,413-416,433-434,436,475-479,482-520
+  s_d8d15143fd24ab::t_098869f87c30cb 521
+docs/design/backend-lifecycle.en.md
+  s_d8d15143fd24ab::t_8a79eb77574001 32
+core/host/src/server.rs
+  s_d8d15143fd24ab::t_fd0c7715232444 742-743,746-749,752-754,756-765,768-769,3898-3901,4614-4622,4625,4627-4629
+core/host/src/server_tests.rs
+  s_d8d15143fd24ab::t_3cb6d9d39f8cd4 3364,3366,3371-3409,3431,3438-3446,3448-3467,3472-3474,3477,3481-3501,3519-3549,3554-3557,3559-3576,3582-3593,3595,3603-3609
+core/mcp/src/lib.rs
+  s_d8d15143fd24ab::t_d4070ced352b44 981,1056
+core/mcp/tests/optional-server.py
+  s_d8d15143fd24ab::t_49f0630021083f 19-22
+core/mcp/tests/optional.rs
+  s_d8d15143fd24ab::t_89be0533dcc108 162-198
+docs/development/releasing.en.md
+  s_d8d15143fd24ab::t_36fddf16778e96 21
+docs/development/releasing.md
+  s_d8d15143fd24ab::t_a83118d0d1955f 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c36d60143286e041d8b25333b3e0e70c37856ea4",
+  "prompts": {},
+  "sessions": {
+    "s_d8d15143fd24ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fe-a89a-73e0-b613-2a188e9f15d7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8a79eb77574001": 2
+  }
+}
