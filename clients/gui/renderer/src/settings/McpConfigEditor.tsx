@@ -40,8 +40,7 @@ export function McpConfigEditor({
         <label>
           {t("settings.mcpConfigEditor.mcpConfigurationJSON")}
           <Textarea
-            unstyled
-            data-slot={undefined}
+            variant="default"
             rows={12}
             spellCheck={false}
             value={value}
@@ -84,8 +83,7 @@ export function McpConfigEditor({
               <label>
                 {t("settings.mcpConfigEditor.argumentsOnePerLine")}
                 <Textarea
-                  unstyled
-                  data-slot={undefined}
+                  variant="default"
                   rows={2}
                   value={(config.args ?? []).join("\n")}
                   onChange={(e) =>
@@ -136,8 +134,7 @@ export function McpConfigEditor({
                   <label>
                     {t("settings.mcpConfigEditor.inheritedEnvironmentVariablesOneNamePerLine")}
                     <Textarea
-                      unstyled
-                      data-slot={undefined}
+                      variant="default"
                       rows={2}
                       value={(config.env_vars ?? []).join("\n")}
                       onChange={(e) =>

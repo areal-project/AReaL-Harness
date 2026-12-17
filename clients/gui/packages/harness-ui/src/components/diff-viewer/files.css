@@ -1,0 +1,136 @@
+.review-file-header {
+  padding: var(--spacing-inline) var(--spacing-inline) var(--spacing-inline)
+    calc(var(--spacing-inline) * 3 / 2);
+  margin-bottom: var(--border-width-default);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+  font-size: var(--text-ui-base);
+  line-height: 1.5;
+}
+.review-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.review-file-directory {
+  color: var(--color-foreground-subtle);
+}
+.review-file-stats {
+  line-height: 1;
+  letter-spacing: var(--tracking-heading-tight);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv01", "cv02";
+}
+.review-markdown-preview {
+  padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field);
+  border-radius: var(--radius-navigation);
+  corner-shape: superellipse(1.5);
+  overflow: clip;
+  background: var(--color-surface);
+}
+.review-markdown-content {
+  font-size: var(--text-ui-base);
+  font-weight: 430;
+  line-height: 1.625;
+  letter-spacing: normal;
+}
+.review-markdown-content h1 {
+  font-size: calc(var(--ui-font-size) * 1.5);
+  line-height: calc(var(--ui-font-size) * 2);
+  margin: var(--ui-font-size) 0 calc(var(--ui-font-size) / 2);
+}
+.review-markdown-content > h1:first-child {
+  margin-top: 0;
+}
+.review-markdown-content ul,
+.review-markdown-content ol {
+  padding-left: calc(var(--ui-font-size) * 1.625);
+  margin: 0;
+}
+.review-markdown-content li {
+  margin: 0;
+  padding-left: calc(var(--ui-font-size) * 0.375);
+}
+.review-markdown-content li::marker {
+  color: currentColor;
+}
+
+.markdown-file-reference {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-file-reference);
+  font: inherit;
+  font-weight: 500;
+  text-align: inherit;
+  white-space: normal;
+}
+.markdown-file-reference:hover > span:last-child {
+  text-decoration: underline;
+  text-underline-offset: calc(var(--spacing-1) / 2);
+}
+.markdown-file-reference-icon {
+  display: inline-flex;
+  align-items: center;
+  width: var(--spacing-control-xs);
+  height: 1lh;
+  padding-right: calc(var(--spacing-inline) / 4);
+  vertical-align: bottom;
+}
+.markdown-file-reference-icon > svg {
+  display: block;
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+}
+.review-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  opacity: 0;
+}
+.review-file-header:hover .review-file-actions,
+.review-file-header:has(:focus-visible) .review-file-actions {
+  opacity: 1;
+}
+/* A narrow diff column lays the hover actions over the path end instead of reserving room. */
+.review-change-scroll {
+  container-type: inline-size;
+}
+@container (max-width: 360px) {
+  .review-file-controls {
+    position: relative;
+  }
+  .review-file-actions {
+    position: absolute;
+    right: 100%;
+    background: var(--color-background);
+  }
+}
+/* Public Changes empty-state hierarchy; staged/filter/error states keep their own owner. */
+.review-empty-illustration {
+  height: calc(var(--spacing-inline) * 9);
+  width: auto;
+  max-width: 100%;
+  color: var(--color-foreground-subtle);
+}
+.review-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-inline);
+}
+.review-empty-heading {
+  font-size: var(--text-ui-lg);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--color-foreground);
+}
+.review-empty-description {
+  font-size: var(--text-ui-caption);
+  font-weight: 430;
+  line-height: 1.4285714;
+  color: var(--color-foreground-subtle);
+}

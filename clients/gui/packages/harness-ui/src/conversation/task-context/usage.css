@@ -1,0 +1,224 @@
+.context-ring-track,
+.context-ring-value {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+}
+.context-ring-track {
+  opacity: 0.22;
+}
+.context-ring-value {
+  transform: rotate(-90deg);
+  transform-origin: center;
+  stroke-linecap: round;
+}
+.context-usage-popover {
+  width: calc(var(--spacing-1) * 105);
+  padding: var(--spacing-field) calc(var(--spacing-inline) * 5 / 2);
+  gap: calc(var(--spacing-inline) * 3 / 2);
+}
+.context-meter-popover {
+  height: min(calc(var(--spacing-inline) * 70), var(--available-height));
+  overflow: hidden;
+}
+.context-meter-popover > :not(.context-categories) {
+  flex-shrink: 0;
+}
+.context-meter-popover .context-categories {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.context-usage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  padding-bottom: var(--spacing-inline);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+.context-usage-total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 3 / 2);
+  align-items: baseline;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.context-usage-total strong {
+  font-size: var(--text-ui-xl);
+  font-weight: 550;
+  letter-spacing: -1px;
+}
+.context-usage-total strong small {
+  margin-left: calc(var(--spacing-inline) * 3 / 4);
+  font-size: var(--text-ui-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--color-muted-foreground);
+}
+.context-usage-total > span {
+  font-size: var(--text-ui-sm);
+  color: var(--color-muted-foreground);
+}
+.context-capacity {
+  display: flex;
+  height: var(--spacing-inline);
+  gap: calc(var(--spacing-inline) / 4);
+  overflow: hidden;
+  border-radius: var(--radius-micro);
+  background: var(--color-muted);
+}
+.context-capacity > span {
+  flex-shrink: 0;
+}
+.context-capacity-input {
+  background: var(--color-usage-chart-2);
+}
+.context-capacity-reserve {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-foreground-subtlest) 55%, transparent) 0
+      calc(var(--spacing-1) / 2),
+    color-mix(in srgb, var(--color-foreground-subtlest) 20%, transparent) calc(var(--spacing-1) / 2)
+      var(--spacing-1)
+  );
+}
+.context-budget,
+.context-category-child,
+.usage-details > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+}
+.context-budget {
+  flex-wrap: wrap;
+  gap: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) * 3 / 2);
+  font-variant-numeric: tabular-nums;
+}
+.context-budget,
+.context-model,
+.context-category-child,
+.usage-status {
+  color: var(--color-muted-foreground);
+  font-size: var(--text-ui-sm);
+}
+.context-model {
+  overflow-wrap: anywhere;
+  margin-top: calc(calc(var(--spacing-inline) * 3 / 4) * -1);
+}
+.context-composition-heading {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) * 3 / 2);
+  padding-top: calc(var(--spacing-inline) * 3 / 2);
+  border-top: var(--border-width-default) solid var(--color-border);
+  color: var(--color-muted-foreground);
+  font-size: var(--text-ui-xs);
+}
+.context-category {
+  border-bottom: var(--border-width-default) solid
+    color-mix(in srgb, var(--color-border) 50%, transparent);
+}
+.context-category-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--spacing-1) * 15.5) calc(var(--spacing-1) * 8.75);
+  align-items: baseline;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-inline) 0;
+  font-size: var(--text-ui-sm);
+}
+.context-category-name {
+  overflow-wrap: anywhere;
+}
+.context-category-value,
+.context-category-percent {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.context-category-percent {
+  color: var(--color-muted-foreground);
+  font-size: var(--text-ui-xs);
+}
+.context-category-child {
+  padding: calc(var(--spacing-inline) / 2) 0 calc(var(--spacing-inline) / 2)
+    calc(var(--spacing-inline) * 3 / 2);
+}
+.context-category-child > span:first-child {
+  overflow-wrap: anywhere;
+}
+.context-category-child > span:last-child {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.usage-scope {
+  display: flex;
+  gap: calc(var(--spacing-inline) / 2);
+  padding: calc(var(--spacing-inline) / 4);
+  border-radius: var(--radius-inset);
+  background: var(--color-muted);
+}
+.usage-scope button {
+  flex: 1;
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  border-radius: var(--radius-compact);
+}
+.usage-scope button[aria-pressed="true"] {
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.usage-details {
+  display: grid;
+  gap: var(--spacing-inline);
+  font-variant-numeric: tabular-nums;
+}
+.usage-details dt {
+  color: var(--color-muted-foreground);
+}
+
+.context-composition {
+  display: flex;
+  gap: calc(var(--spacing-inline) / 4);
+  height: calc(var(--spacing-inline) * 3 / 4);
+  border-radius: var(--radius-micro);
+  overflow: hidden;
+}
+.context-composition > span {
+  min-width: 0;
+}
+.context-category-dot {
+  display: inline-block;
+  width: var(--spacing-inline);
+  height: var(--spacing-inline);
+  border-radius: var(--radius-indicator);
+  margin-right: calc(var(--spacing-inline) * 3 / 4);
+}
+.context-color-systemPrompt {
+  background: var(--color-usage-chart-3);
+}
+.context-color-rules {
+  background: var(--color-usage-chart-5);
+}
+.context-color-skills {
+  background: var(--color-usage-chart-2);
+}
+.context-color-toolDefinitions {
+  background: var(--color-usage-chart-1);
+}
+.context-color-conversation {
+  background: var(--color-usage-chart-4);
+}
+.context-color-summary {
+  background: color-mix(in srgb, var(--color-usage-chart-3) 65%, var(--color-usage-chart-4));
+}
+.context-color-attachments {
+  background: color-mix(in srgb, var(--color-usage-chart-2) 65%, var(--color-usage-chart-5));
+}
+.context-color-toolResults {
+  background: var(--color-usage-chart-6);
+}
+.context-color-other {
+  background: var(--color-foreground-subtlest);
+}

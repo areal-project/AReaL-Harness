@@ -1,0 +1,405 @@
+.turn-activity {
+  margin: 0;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-conversation);
+  line-height: var(--conversation-line);
+}
+/* 重复色带的首尾同相位，让等待状态连续滚动；明暗都使用当前主题文字色。 */
+.turn-thinking {
+  display: inline-block;
+  color: var(--color-foreground-subtle);
+}
+@supports (background-clip: text) {
+  .turn-thinking {
+    background: linear-gradient(
+      90deg,
+      var(--color-foreground-subtle) 0%,
+      var(--color-foreground) 25%,
+      var(--color-foreground-subtle) 50%,
+      var(--color-foreground) 75%,
+      var(--color-foreground-subtle) 100%
+    );
+    background-size: 200% 100%;
+    background-position: 100% 0;
+    background-clip: text;
+    color: transparent;
+    animation: turn-thinking-shimmer var(--motion-cycle-slow) linear var(--motion-loop);
+  }
+}
+@keyframes turn-thinking-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+@scope (:root[data-reduced-motion="true"]) {
+  .turn-thinking {
+    animation: none;
+    background: none;
+    color: var(--color-foreground-subtle);
+  }
+}
+.reasoning-details {
+  color: var(--color-foreground-subtle);
+  font-family: var(--font-content, var(--font-sans));
+  font-size: var(--content-font-size, var(--text-ui-base));
+}
+.reasoning-details p {
+  margin: calc(var(--spacing-inline) * 3 / 4) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.turn-execution {
+  --activity-foreground: var(--color-foreground-subtle);
+  margin: var(--conversation-gap) 0;
+  font-weight: 400;
+  min-width: 0;
+}
+.execution-failures {
+  font-size: var(--text-content-caption);
+  color: var(--color-destructive);
+}
+.turn-execution .execution-row {
+  min-width: 0;
+}
+.execution-row[hidden] {
+  display: none;
+}
+.execution-row > .assistant-message[data-message-phase="commentary"] {
+  margin: var(--conversation-gap) 0;
+  line-height: var(--conversation-line);
+}
+.assistant-message[data-message-phase="commentary"] .conversation-markdown {
+  line-height: var(--conversation-line);
+}
+.assistant-message[data-message-phase="commentary"] {
+  margin: var(--conversation-gap) 0;
+}
+/* 过程说明与最终回复共用字号和行高，只用次级前景色弱化过程层级（CONV-RHYTHM-01）。 */
+.turn-progress-body .assistant-message[data-message-phase="commentary"] {
+  color: var(--color-foreground-subtle);
+}
+/* 过程组或独立耗时标题之后的内容只隔一个块间距。 */
+.turn-progress + *,
+.turn-elapsed + * {
+  margin-top: var(--conversation-gap);
+}
+.turn-elapsed {
+  margin: var(--conversation-gap) 0 0;
+}
+.turn-progress > .turn-elapsed {
+  margin: 0;
+}
+.turn-progress-heading {
+  position: sticky;
+  top: var(--thread-sticky-header-top);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  padding-block: calc(var(--spacing-inline) / 2);
+  background: color-mix(in oklab, var(--color-background) 92%, transparent);
+  backdrop-filter: var(--material-chrome-filter);
+}
+.turn-progress-label {
+  display: flex;
+  font-size: var(--text-conversation);
+  font-weight: 400;
+  line-height: var(--conversation-line);
+  font-variant-numeric: tabular-nums;
+}
+.turn-progress-summary {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing-inline) / 2);
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-status-settled);
+  font: inherit;
+  text-align: left;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.turn-progress-summary:hover {
+  color: var(--color-foreground);
+}
+.model-change-notice {
+  margin: var(--spacing-inline) 0;
+  color: var(--color-status-settled);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.turn-progress-divider {
+  display: none;
+}
+.turn-progress:not(:has(> .turn-progress-heading)) {
+  margin: 0;
+}
+.turn-progress-summary > svg,
+.turn-progress-label button > svg {
+  flex-shrink: 0;
+  transition: transform var(--motion-normal) var(--ease-standard);
+}
+.turn-progress-summary > svg.open,
+.turn-progress-label button > svg.open {
+  transform: rotate(90deg);
+}
+.turn-progress-summary .execution-failures {
+  margin-left: auto;
+}
+.turn-progress-body[hidden] {
+  display: none;
+}
+.turn-progress-heading + .turn-progress-body {
+  padding-top: var(--conversation-gap);
+}
+.turn-progress-heading + .turn-progress-body > :first-child {
+  padding-top: 0;
+}
+/* 过程体首尾不叠加外边距：块间距只由 --conversation-gap 提供一次。 */
+.turn-progress-body > :first-child {
+  margin-top: 0;
+}
+.turn-progress-body > :last-child {
+  margin-bottom: 0;
+}
+.message-time {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  opacity: 0;
+}
+.user-message:hover .message-time,
+.user-message:focus-within .message-time,
+.assistant-message:hover .message-time,
+.assistant-message:focus-within .message-time {
+  opacity: 1;
+}
+.message-actions:empty {
+  display: none;
+}
+/* Reference disclosure rhythm; Base UI owns measured height and interrupted
+   transitions. Keep children mounted so disclosure never replays execution. */
+.conversation-disclosure {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  transition: height var(--motion-normal) var(--ease-standard);
+}
+.conversation-disclosure[data-starting-style],
+.conversation-disclosure[data-ending-style],
+.conversation-disclosure[data-closed] {
+  height: 0;
+}
+@scope (:root[data-reduced-motion="true"]) {
+  .conversation-disclosure {
+    transition: none;
+  }
+}
+.turn-stop-heading {
+  margin: var(--spacing-field) 0;
+}
+.turn-stop-heading .turn-status {
+  margin: 0;
+  font: inherit;
+}
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 4);
+  margin: calc(var(--spacing-inline) * 3 / 4) 0 0 calc(var(--spacing-inline) / -2);
+}
+.message-actions > button {
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  padding: calc((var(--spacing-control) - var(--icon-size-control)) / 2);
+  border-radius: var(--radius-control);
+  color: var(--color-foreground-subtle);
+}
+/* Core turn identity determines the latest result; opacity keeps the reading
+   layout stable while prior copy actions remain reachable by mouse/keyboard. */
+:where(
+  [data-latest-turn="false"] > .message-actions,
+  [data-latest-turn="false"] > .assistant-message > .message-actions
+) {
+  opacity: 0;
+}
+.assistant-message:hover > .message-actions,
+.assistant-message:focus-within > .message-actions,
+.assistant-message-final:hover ~ .message-actions,
+.assistant-message-final:focus-within ~ .message-actions,
+.turn-file-summary:hover ~ .message-actions,
+.turn-file-summary:focus-within ~ .message-actions,
+.message-actions:hover,
+.message-actions:focus-within {
+  opacity: 1;
+}
+.user-message .message-actions {
+  opacity: 0;
+  margin: 0 calc(var(--spacing-inline) / 2);
+}
+.user-message:hover .message-actions,
+.user-message:focus-within .message-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .message-actions > button,
+  button.turn-progress-summary {
+    min-width: var(--size-touch-target);
+    min-height: var(--size-touch-target);
+  }
+  .message-actions,
+  .user-message .message-actions {
+    opacity: 1;
+  }
+}
+.turn-progress-summary {
+  gap: var(--spacing-inline);
+  /* 计时数字等宽，秒数变化不改变标题宽度。 */
+  font-variant-numeric: tabular-nums;
+}
+.turn-progress-summary:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-width);
+  border-radius: var(--radius-control);
+}
+
+.turn-activity {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  min-width: 0;
+  min-height: calc(var(--text-conversation) * var(--conversation-line));
+  margin-block: var(--conversation-gap) 0;
+}
+.turn-retry-attention {
+  color: var(--color-status-attention);
+}
+.turn-retry-block {
+  display: flex;
+  flex-direction: column;
+}
+.turn-retry-detail {
+  margin: 0 auto var(--spacing-inline);
+  padding: var(--spacing-inline) var(--spacing-field);
+  max-width: 80%;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-elevated);
+  border: var(--border-width-default) solid var(--color-border);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  line-height: var(--conversation-line);
+  overflow-wrap: anywhere;
+}
+.turn-retry-detail-summary {
+  margin: 0;
+  color: var(--color-foreground);
+}
+.turn-retry-detail-raw {
+  margin: calc(var(--spacing-inline) / 2) 0 0;
+  font-family: var(--font-mono);
+  color: var(--color-foreground-subtlest);
+}
+.conversation-event {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  margin: var(--spacing-field) 0;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+  line-height: var(--conversation-line);
+  text-align: center;
+}
+.conversation-event::before,
+.conversation-event::after {
+  content: "";
+  flex: 1 1 0;
+  border-top: var(--border-width-default) solid var(--color-menu-border);
+  min-width: var(--spacing-field);
+}
+.conversation-event-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  max-width: 80%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.conversation-event-content > svg {
+  flex: none;
+}
+.message-branch-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  flex: none;
+}
+.message-actions .message-time {
+  width: auto;
+  height: auto;
+  padding: 0;
+  opacity: 1;
+  white-space: nowrap;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+.execution-status {
+  color: var(--color-status-running);
+  font-size: var(--text-conversation);
+  line-height: var(--conversation-line);
+  overflow-wrap: anywhere;
+}
+/* 回合末尾实时状态固定一行（CONV-STATUS-01）：状态变化只换文字，不改变高度。 */
+.turn-activity > .execution-status {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  min-width: 0;
+  white-space: nowrap;
+}
+/* 需要注意的状态：橙色只用于图标，文字改用正文色保证对比度。 */
+.turn-activity > .execution-status[data-tone] {
+  color: var(--color-foreground);
+}
+.turn-activity > .execution-status > svg {
+  flex: none;
+  color: var(--color-status-attention);
+}
+.turn-activity > .execution-status[data-tone="unknown"] > svg {
+  color: var(--color-status-unknown);
+}
+.turn-execution .tool-file-diff {
+  max-width: 100%;
+}
+
+.conversation-content-block {
+  min-width: 0;
+}
+.conversation-content-pending {
+  min-height: calc(var(--spacing-inline) * 10);
+  color: var(--color-foreground-subtle);
+}
+.conversation-content-fallback {
+  color: var(--color-foreground-subtle);
+  margin-block: var(--spacing-inline);
+}
+.conversation-content-fallback pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui-sm);
+}
+
+.content-system-preview > section {
+  margin-block: var(--spacing-section);
+}
+.content-system-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -338,8 +338,7 @@ export function SessionSettings({
                   {t("settings.sessionSettings.additionalInstructions")}
                 </div>
                 <Textarea
-                  unstyled
-                  data-slot={undefined}
+                  variant="default"
                   rows={4}
                   aria-label={t("settings.sessionSettings.additionalInstructions")}
                   value={draft.options.appendInstructions ?? ""}

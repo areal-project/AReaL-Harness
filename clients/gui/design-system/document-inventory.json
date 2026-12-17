@@ -1036,5 +1036,10 @@
     "path": "clients/gui/packages/ui-web/src/components/sheet/sheet.md",
     "role": "consumer",
     "status": "active"
+  },
+  {
+    "path": "clients/gui/packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.md",
+    "role": "consumer",
+    "status": "active"
   }
 ]

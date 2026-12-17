@@ -1,0 +1,148 @@
+.model-settings {
+  container-type: inline-size;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  flex: 1;
+  min-height: 0;
+}
+.settings-card {
+  border: var(--border-width-default) solid var(--color-border);
+  background: var(--color-card);
+  border-radius: var(--radius-panel);
+  margin-top: var(--spacing-field);
+  overflow: hidden;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-field);
+  padding: var(--spacing-field);
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.settings-row:first-child {
+  border: 0;
+}
+.settings-row p {
+  margin-top: calc(var(--spacing-inline) / 2);
+}
+.settings-row select,
+.settings-row input {
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-inset);
+  padding: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 3 / 2);
+  background: transparent;
+}
+.settings-row select {
+  width: calc(var(--spacing-inline) * 24);
+}
+.settings-row input {
+  width: calc(var(--spacing-1) * 19);
+}
+.settings-page .areal-core-settings,
+.settings-page .utility-content {
+  padding: 0;
+}
+.settings-confirm-dialog {
+  width: min(100%, var(--container-md));
+  gap: var(--spacing-field);
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+}
+.settings-form fieldset {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+  min-width: 0;
+}
+.settings-form label,
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  font-size: var(--text-ui-base);
+}
+.settings-form input:not([type="checkbox"]),
+.settings-form select,
+.settings-field select,
+.settings-page select {
+  width: 100%;
+  min-width: 0;
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline);
+  min-height: var(--spacing-control-lg);
+  border: var(--border-width-default) solid var(--color-input-border);
+  border-radius: var(--radius-inset);
+  background: var(--color-input);
+}
+.settings-form textarea {
+  resize: vertical;
+}
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+}
+.settings-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-field);
+}
+.settings-form details > summary {
+  cursor: var(--interactive-cursor, pointer);
+  color: var(--color-foreground-subtle);
+  margin-bottom: calc(var(--spacing-inline) * 3 / 2);
+}
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(var(--spacing-inline) * 5);
+}
+.settings-sections > span {
+  align-self: flex-start;
+}
+.settings-preview {
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  overflow: hidden;
+}
+.settings-preview h3 {
+  margin-bottom: calc(var(--spacing-inline) * 3 / 2);
+}
+.skill-content {
+  max-height: 45vh;
+  overflow: auto;
+  padding: var(--spacing-field);
+  background: var(--color-surface);
+  border-radius: var(--radius-inset);
+}
+.settings-tool {
+  padding: var(--spacing-inline) 0;
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+.settings-page input:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+.theme-color-field input[aria-invalid="true"] {
+  outline: var(--border-width-default) solid var(--color-destructive);
+  outline-offset: calc(var(--border-width-default) * -1);
+}
+@media (max-width: 850px) {
+  .plugins-settings-page {
+    padding: calc(var(--spacing-inline) * 5 / 2) calc(var(--spacing-inline) * 5 / 2)
+      calc(var(--spacing-inline) * 5);
+  }
+}
+/* Settings navigation and compact controls: 05-settings General/Plugins/Nav. */
+.settings-workspace .settings-muted {
+  font-size: var(--text-ui-caption);
+  line-height: 1.5;
+}

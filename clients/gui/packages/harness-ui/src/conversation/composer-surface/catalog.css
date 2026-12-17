@@ -1,0 +1,138 @@
+.composer-add-menu:focus-visible {
+  outline: none;
+}
+.composer-add-menu {
+  background: var(--color-composer-catalog);
+  box-shadow: var(--shadow-menu);
+}
+.composer-add-menu button {
+  min-height: var(--spacing-control);
+}
+/* Composer 目录与草稿附件共用表面，不影响消息附件或历史布局。 */
+.composer-catalog-position {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding-bottom: var(--spacing-inline);
+}
+.composer-catalog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  padding: calc(var(--spacing-inline) / 2);
+  background: var(--color-composer-catalog);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-overlay);
+}
+.composer-catalog-search {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-inline);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+  color: var(--color-foreground-subtle);
+}
+.composer-catalog-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-ui-caption);
+  outline: none;
+  background: transparent;
+  color: var(--color-foreground);
+}
+.composer-catalog-search > span {
+  font-size: var(--text-ui-xs);
+}
+.composer-catalog-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.composer-catalog-group {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--spacing-inline) var(--spacing-inline) calc(var(--spacing-inline) / 2);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.composer-catalog-group > span {
+  font-size: var(--text-ui-xs);
+}
+.composer-catalog-scroll [role="option"],
+.composer-catalog-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-height: var(--spacing-control-lg);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  font-size: var(--text-ui-base);
+  text-align: left;
+  border-radius: var(--radius-dialog);
+}
+.composer-catalog-scroll [role="option"][aria-selected="true"],
+.composer-catalog-row[aria-selected="true"] {
+  background: var(--color-selected);
+}
+.composer-catalog-scroll [role="option"][aria-disabled="true"],
+.composer-catalog-row[aria-disabled="true"] {
+  opacity: var(--opacity-disabled);
+}
+.composer-catalog-icon {
+  display: flex;
+  width: var(--icon-size-control);
+  flex: 0 0 var(--spacing-4);
+}
+.composer-catalog-icon svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+}
+.composer-catalog-name {
+  max-width: 48%;
+}
+.composer-catalog-description {
+  flex: 1;
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+}
+.composer-catalog-source {
+  margin-left: auto;
+  font-size: var(--text-ui-sm);
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.composer-catalog-empty {
+  padding: var(--spacing-inline);
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+}
+.composer-catalog-empty button {
+  margin-left: var(--spacing-inline);
+  text-decoration: underline;
+}
+.composer-skill-tags {
+  display: flex;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+}
+.composer-skill-tags:empty {
+  display: none;
+}
+.composer-skill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+  color: var(--color-brand);
+  font-size: var(--text-ui-caption);
+  padding-bottom: var(--spacing-inline);
+}
+.composer-skill-tag button {
+  padding: calc(var(--spacing-inline) / 4);
+  border-radius: 50%;
+}
+.composer-skill-tag button:hover {
+  background: var(--color-hover);
+}

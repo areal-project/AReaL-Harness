@@ -1144,8 +1144,8 @@ function SideChatEditor({
           {validSide && (
             <div className="utility-actions">
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="outline"
+                size="sm"
                 type="button"
                 onClick={() => void loadEvidence()}
                 disabled={evidenceBusy}
@@ -1174,8 +1174,8 @@ function SideChatEditor({
                     </small>
                   )}
                   <Button
-                    unstyled
-                    data-slot={undefined}
+                    variant="outline"
+                    size="sm"
                     type="button"
                     onClick={() => void locateSourceEvidence(row.sourceTurnId, row.sourceItemId)}
                   >
@@ -1185,8 +1185,8 @@ function SideChatEditor({
               ))}
               {evidenceCursor && (
                 <Button
-                  unstyled
-                  data-slot={undefined}
+                  variant="outline"
+                  size="sm"
                   type="button"
                   disabled={evidenceBusy}
                   onClick={() => void loadEvidence(evidenceCursor)}
@@ -1263,19 +1263,18 @@ function SideChatEditor({
             </p>
             {bringPreview.stale && <p role="status">{t("chat.side.staleSource")}</p>}
             <Textarea
-              unstyled
-              data-slot={undefined}
+              variant="default"
               aria-label="编辑带回文字"
               value={bringPreview.text}
               onChange={(event) => setBringPreview({ ...bringPreview, text: event.target.value })}
             />
             <div className="utility-actions">
-              <Button unstyled data-slot={undefined} type="button" onClick={confirmBringBack}>
+              <Button variant="outline" size="sm" type="button" onClick={confirmBringBack}>
                 确认插入主草稿
               </Button>
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="outline"
+                size="sm"
                 type="button"
                 onClick={() => {
                   if (!navigator.clipboard?.writeText) {
@@ -1291,8 +1290,8 @@ function SideChatEditor({
                 复制文字
               </Button>
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="outline"
+                size="sm"
                 type="button"
                 onClick={() => {
                   setBringPreview(null);
@@ -1308,8 +1307,8 @@ function SideChatEditor({
         <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
         {restoreState === "error" && (
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="outline"
+            size="sm"
             type="button"
             disabled={!platformReads?.readWatched && !project.state?.connected}
             onClick={() => {
@@ -1326,8 +1325,8 @@ function SideChatEditor({
           <p role="status">
             提交结果尚未确认；不会自动重发。
             <Button
-              unstyled
-              data-slot={undefined}
+              variant="outline"
+              size="sm"
               type="button"
               onClick={() => {
                 void action("reconcile", {
@@ -1362,8 +1361,8 @@ function SideChatEditor({
         )}
         {!sideId && pendingId && (
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="outline"
+            size="sm"
             type="button"
             onClick={() => void recover()}
             disabled={busy}

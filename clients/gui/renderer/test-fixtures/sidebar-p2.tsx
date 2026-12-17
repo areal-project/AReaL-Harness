@@ -13,7 +13,7 @@ import {
 } from "../src/state/useWorkbenchAppearance.js";
 import { ConversationNavigation } from "../src/views/ConversationNavigation.js";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 declare global {
   interface Window {

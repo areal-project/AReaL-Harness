@@ -1,3 +1,4 @@
+import { SidePaneFrame } from "@areal/harness-ui/compositions";
 import { Button, Input } from "@areal/ui-web";
 import { useRef, type KeyboardEvent } from "react";
 import { DisclosureChevronIcon as ChevronRight, CloseIcon as X } from "./interfaceIcons.js";
@@ -81,7 +82,7 @@ export function ReviewFileTree({
     rows[next]?.focus();
   };
   return (
-    <section className="review-file-tree" data-testid="review-file-tree">
+    <SidePaneFrame.ReviewTree>
       <div className="review-file-tree-filter">
         <div className="review-file-filter-field">
           {/* 与搜索入口共用公开许可图标。 */}
@@ -152,8 +153,9 @@ export function ReviewFileTree({
                 />
               ))}
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="row"
+                align="start"
+                size="none"
                 type="button"
                 role="treeitem"
                 aria-label={node.path}
@@ -209,6 +211,6 @@ export function ReviewFileTree({
           </p>
         )}
       </div>
-    </section>
+    </SidePaneFrame.ReviewTree>
   );
 }

@@ -149,8 +149,7 @@ export function PluginSourceDialogs({
                   <label>
                     {t("settings.pluginCenter.sparseCheckoutPathsOptional")}
                     <Textarea
-                      unstyled
-                      data-slot={undefined}
+                      variant="default"
                       rows={3}
                       value={sparsePaths}
                       onChange={(event) => setSparsePaths(event.target.value)}

@@ -17,6 +17,7 @@ import "./library-example.css";
 
 const query = new URLSearchParams(location.search);
 const only = query.get("component");
+if (only === "trajectory-workspace") await import("@areal/harness-ui/surfaces.css");
 const show = (id: string) => !only || only === id;
 document.documentElement.classList.toggle("dark", query.get("theme") === "dark");
 document.documentElement.style.setProperty(
@@ -53,7 +54,7 @@ function Example() {
       <p>
         {only
           ? "本地固定样例，可操作控件不会提交真实任务。"
-          : "直接消费 @areal/ui-web 的导出与样式，未加载 renderer 的 styles.css、workbench.css 或应用偏好代码。"}
+          : "直接消费 @areal/ui-web 的导出与样式，未加载 renderer 的 styles.css、工作台组合样式或应用偏好代码。"}
       </p>
       {show("button") && (
         <>

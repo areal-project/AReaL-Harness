@@ -1,3 +1,4 @@
+import { ComposerDock, UserMessageBubble } from "@areal/harness-ui/compositions";
 import {
   FileTrigger,
   DropdownMenu,
@@ -118,7 +119,7 @@ export function renderDraftComposerSurface(
     preferenceNotice,
   } = editor;
   return (
-    <div className="composer-dock" data-v4-composer-dock="true">
+    <ComposerDock>
       {outgoing && (
         <div className="draft-message-preview">
           <PendingMessageView message={outgoing} fileReferenceRoot={project.root} />
@@ -128,7 +129,7 @@ export function renderDraftComposerSurface(
         <div className="worktree-creation-preview min-w-0" data-testid="worktree-creation-progress">
           <div className="user-message">
             <div className="user-message-content">
-              <div className="user-bubble">{activeCreation.text}</div>
+              <UserMessageBubble>{activeCreation.text}</UserMessageBubble>
             </div>
           </div>
           <WorktreeStatus
@@ -452,6 +453,6 @@ export function renderDraftComposerSurface(
           {preferenceNotice}
         </p>
       )}
-    </div>
+    </ComposerDock>
   );
 }

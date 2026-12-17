@@ -5,7 +5,7 @@ import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { TooltipProvider } from "@areal/ui-web";
 import type { Action } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const contexts = new URLSearchParams(location.search).get("contexts") === "32" ? 32 : 1;
 const owner = JSON.stringify(["reading-profile", "reading-thread", false]);

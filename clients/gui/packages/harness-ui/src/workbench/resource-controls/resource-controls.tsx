@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { BookOpen, Plug, ChevronDown, Folder, Monitor } from "lucide-react";
 import { Button } from "@areal/ui-web";
 import {
@@ -81,4 +82,8 @@ export function CatalogEmpty({
       )}
     </div>
   );
+}
+
+export function ResourceCatalog({ children }: { children: ReactNode }) {
+  return <div className="settings-resource-list">{children}</div>;
 }

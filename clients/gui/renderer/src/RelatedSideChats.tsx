@@ -5,6 +5,11 @@ import type { Action, Data } from "./services.js";
 import { useArchiveConfirm } from "./ArchiveConfirm.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
+function sideDiscussions(rows: unknown) {
+  if (!Array.isArray(rows)) throw new TypeError("Invalid side conversation list");
+  return rows.filter((item: Data) => item.conversation?.policy?.kind === "sideReadOnlyV1");
+}
+
 export function RelatedSideChats({
   project,
   sourceId,
@@ -44,11 +49,7 @@ export function RelatedSideChats({
     })
       .then((page: Data) => {
         if (current && generation.current === requestGeneration) {
-          setItems(
-            (page.data ?? []).filter(
-              (item: Data) => item.conversation?.policy?.kind === "sideReadOnlyV1",
-            ),
-          );
+          setItems(sideDiscussions(page.data ?? []));
           setCursor(page.nextCursor ?? undefined);
         }
       })
@@ -87,10 +88,8 @@ export function RelatedSideChats({
         cursor: expected,
       });
       if (generation.current === requestGeneration) {
-        setItems((previous) => [
-          ...previous,
-          ...page.data.filter((item: Data) => item.conversation?.policy?.kind === "sideReadOnlyV1"),
-        ]);
+        const discussions = sideDiscussions(page.data);
+        setItems((previous) => [...previous, ...discussions]);
         setCursor(page.nextCursor ?? undefined);
       }
     } catch (cause) {
@@ -121,13 +120,13 @@ export function RelatedSideChats({
       <div className="utility-actions">
         <strong>相关讨论</strong>
         {showNew && (
-          <Button unstyled data-slot={undefined} type="button" onClick={() => onSelect("")}>
+          <Button variant="outline" size="sm" type="button" onClick={() => onSelect("")}>
             新讨论
           </Button>
         )}
         <Button
-          unstyled
-          data-slot={undefined}
+          variant="outline"
+          size="sm"
           type="button"
           onClick={() => setRevision((value) => value + 1)}
           disabled={busy}
@@ -150,8 +149,8 @@ export function RelatedSideChats({
       {items.map((item) => (
         <div key={item.id} className="utility-actions">
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="outline"
+            size="sm"
             type="button"
             aria-current={selectedId === item.id ? "true" : undefined}
             onClick={() => onSelect(item.id)}
@@ -160,8 +159,8 @@ export function RelatedSideChats({
             {item.desktop?.archived ? " · 已归档" : ""}
           </Button>
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="outline"
+            size="sm"
             type="button"
             disabled={busy || (item.status?.type !== "idle" && !item.desktop?.archived)}
             onClick={() => void changeArchive(item)}
@@ -172,8 +171,8 @@ export function RelatedSideChats({
       ))}
       {cursor && (
         <Button
-          unstyled
-          data-slot={undefined}
+          variant="outline"
+          size="sm"
           type="button"
           disabled={busy}
           onClick={() => void more()}

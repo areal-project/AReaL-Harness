@@ -1,0 +1,16 @@
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--spacing-inline);
+}
+.usage-grid article {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-inline);
+}
+.usage-grid strong {
+  font-size: var(--text-page-title);
+}
+.usage-grid small {
+  color: var(--color-foreground-subtle);
+}

@@ -1,0 +1,54 @@
+.draft-greeting {
+  flex: 1 1 auto;
+  min-height: fit-content;
+  width: 100%;
+  max-width: calc(var(--reading-width) - var(--spacing-control-lg));
+  margin: 0 auto;
+  padding: var(--spacing-section) var(--spacing-field) var(--spacing-section);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.draft-task-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-field);
+  max-width: 100%;
+  text-align: center;
+}
+.draft-task-prompt p {
+  margin: 0;
+  font-size: var(--text-heading-app);
+  font-weight: var(--ui-font-weight);
+  line-height: var(--line-height-title);
+  letter-spacing: var(--tracking-heading-tight);
+  overflow-wrap: anywhere;
+}
+.draft-task-project {
+  text-decoration: underline;
+  text-underline-offset: calc(var(--spacing-inline) * 3 / 4);
+  text-decoration-thickness: var(--border-width-default);
+  text-decoration-color: var(--color-border-hover);
+}
+.draft-composer {
+  flex: 0 0 auto;
+  container: composer-column / inline-size;
+  min-height: fit-content;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.draft-pane > .draft-composer:first-child {
+  margin-top: auto;
+}
+.draft-composer .composer-project-bar {
+  width: calc(100% - 2 * var(--spacing-field) - var(--spacing-inline) * 3);
+  max-width: calc(
+    var(--thread-reading-width, var(--reading-width-expanded)) - 2 * var(--spacing-field) -
+      var(--spacing-inline) * 3
+  );
+  margin-inline: auto;
+}

@@ -87,6 +87,7 @@
 | MarkdownTableRow | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
 | MarkdownTableHead | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
 | MarkdownTableCell | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| TrajectoryWorkspace | [合同](../packages/harness-ui/src/workbench/trajectory-workspace/trajectory-workspace.md) | E-CONVERSATION |
 
 证据见 [Base索引](base-evidence.md)。
 

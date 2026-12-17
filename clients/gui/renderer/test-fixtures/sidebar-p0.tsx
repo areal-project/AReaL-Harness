@@ -14,7 +14,7 @@ import {
   WorkspaceNavigation,
 } from "../src/views/WorkbenchChrome.js";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 declare global {
   interface Window {

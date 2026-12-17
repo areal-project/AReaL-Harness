@@ -1,0 +1,92 @@
+.review-comment-editor,
+.review-comment-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  box-shadow: var(--shadow-result-raised);
+  border-radius: var(--radius-navigation);
+  corner-shape: superellipse(1.5);
+  background: var(--color-review-comment-surface);
+  font-family: var(--font-content, var(--font-sans));
+  font-size: var(--content-font-size, var(--text-ui-base));
+  font-weight: 430;
+  line-height: 1.625;
+}
+.review-comment-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: var(--spacing-control-sm);
+  justify-content: space-between;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 3 / 2) calc(var(--spacing-inline) / 4);
+  color: var(--color-foreground-subtle);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui-sm);
+  line-height: 1.333333;
+}
+.review-comment-body {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-inline);
+  padding: calc(var(--spacing-inline) * 3 / 2);
+}
+.review-comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 3 / 2);
+}
+.review-comment-actions [data-variant="default"] {
+  background-clip: border-box;
+  border-color: var(--color-border);
+}
+.review-comment-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-background);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+.review-comment-attachment {
+  padding: 0 calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) * 3 / 4);
+}
+.review-comment-attachment .review-comment-chip {
+  gap: calc(var(--spacing-inline) / 2);
+  background: transparent;
+  box-shadow: none;
+}
+/* Pending feedback is a Composer attachment; sent feedback keeps its capsule. */
+
+.sent-review-comments {
+  margin-bottom: var(--spacing-inline);
+  padding: var(--border-width-default);
+  background: transparent;
+  box-shadow: none;
+}
+.review-comment-actions [data-variant="ghost"]:not(.review-comment-delete-editing) {
+  color: var(--color-foreground-subtle);
+}
+.dark .review-comment-actions [data-variant="ghost"]:not(.review-comment-delete-editing):hover {
+  background: var(--color-hover);
+}
+.review-comment-author {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.review-comment-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-control-sm);
+  height: var(--spacing-control-sm);
+  flex: 0 0 var(--spacing-6);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-foreground-subtle);
+}

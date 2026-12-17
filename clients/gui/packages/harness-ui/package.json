@@ -38,6 +38,7 @@
       "types": "./dist/lib/code-comment-types.d.ts",
       "default": "./dist/lib/code-comment-types.js"
     },
+    "./surfaces.css": "./dist/surfaces.css",
     "./workbench.css": "./dist/workbench.css",
     "./compositions": {
       "types": "./dist/compositions.d.ts",

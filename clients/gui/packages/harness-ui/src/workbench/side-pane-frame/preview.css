@@ -1,0 +1,164 @@
+/* Keep the panel at its final edge while the reading/input column reflows. */
+.file-preview-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--spacing-section);
+  text-align: center;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-caption);
+}
+.panel-glyph {
+  fill: none;
+  stroke: none;
+  color: var(--color-foreground-subtle);
+}
+.panel-glyph path {
+  fill: currentColor;
+  stroke: none;
+}
+.workspace-file-editor {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font: var(--text-ui-caption)/1.6 var(--font-mono);
+  tab-size: 2;
+}
+/* Panel content controls are distinct from the shell tab strip. */
+.panel-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+  height: calc(var(--spacing-inline) * 5);
+  padding: 0 var(--spacing-inline);
+  gap: calc(var(--spacing-inline) / 2);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+/* Frozen main-journey file density; Diff keeps its independent viewer surface. */
+.file-preview-toolbar {
+  height: calc(var(--spacing-inline) * 5);
+  padding: 0 var(--spacing-inline);
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  border-bottom: 0;
+}
+.file-preview-path {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  direction: rtl;
+  scrollbar-width: none;
+}
+.file-preview-path > div {
+  direction: ltr;
+  font-size: var(--text-ui-sm);
+  line-height: var(--spacing-4);
+}
+.file-preview-open-group {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: var(--spacing-control);
+  gap: 0;
+}
+.file-preview-open-group
+  > .file-preview-control:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
+  background: var(--color-hover);
+}
+:is(.review-toolbar-source, .review-toolbar-actions) {
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: var(--material-overlay-filter);
+}
+.file-preview-open {
+  padding: 0 calc(var(--spacing-inline) / 2) 0 var(--spacing-inline);
+  border-right: 0;
+  border-radius: var(--radius-navigation) 0 0 var(--radius-navigation);
+}
+.workspace-markdown-reading {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+.workspace-file-markdown,
+.workspace-file-markdown .cm-editor {
+  height: 100%;
+  min-height: 0;
+}
+.workspace-file-markdown .cm-editor {
+  color: var(--color-foreground);
+  font-size: var(--text-conversation);
+  font-weight: 430;
+}
+.workspace-file-markdown .cm-editor.cm-focused {
+  outline: none;
+}
+.workspace-file-markdown .cm-scroller {
+  overflow: auto;
+  box-sizing: border-box;
+  font-family: var(--font-sans);
+  line-height: 1.4;
+  padding: 0 var(--spacing-field) calc(var(--spacing-inline) * 8);
+}
+.workspace-file-markdown .cm-content {
+  padding: 0;
+  min-height: 100%;
+}
+.workspace-file-markdown .cm-line {
+  padding: calc(var(--spacing-inline) / 4) 0;
+}
+.workspace-file-markdown .cm-line.workspace-markdown-list-item {
+  padding-inline-start: calc(var(--spacing) * 3);
+}
+.workspace-file-markdown .workspace-markdown-list-marker {
+  color: var(--color-foreground-subtle);
+}
+.dark .workspace-file-markdown .workspace-markdown-list-marker {
+  color: var(--color-markdown-list-marker-dark);
+}
+.workspace-file-markdown .workspace-markdown-heading {
+  color: var(--color-foreground);
+  font-weight: 500;
+}
+.workspace-file-markdown .workspace-markdown-heading-1 {
+  font-size: var(--text-content-h1);
+}
+.workspace-file-markdown .workspace-markdown-heading-2 {
+  font-size: var(--text-content-h2);
+}
+.workspace-file-markdown .workspace-markdown-heading-3 {
+  font-size: var(--text-content-h3);
+}
+.workspace-file-markdown .workspace-markdown-heading-4 {
+  font-size: var(--text-content-h4);
+}
+.workspace-file-markdown strong.workspace-markdown-inline {
+  font-weight: 500;
+}
+.workspace-file-markdown em.workspace-markdown-inline {
+  font-style: italic;
+}
+.workspace-file-markdown code.workspace-markdown-inline {
+  font-family: var(--font-mono);
+}
+.workspace-file-markdown .workspace-markdown-link {
+  color: var(--color-brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.workspace-file-markdown .workspace-markdown-link:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-ring);
+  outline-offset: calc(var(--border-width-default) * 2);
+}
+.panel-toolbar [role="combobox"] {
+  border-radius: var(--radius-navigation);
+  font-size: var(--text-ui-caption);
+  line-height: calc(var(--spacing-1) * 9 / 2);
+  padding-inline: calc(var(--spacing-inline) * 3 / 4);
+}

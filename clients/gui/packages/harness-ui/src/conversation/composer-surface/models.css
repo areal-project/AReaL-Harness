@@ -1,0 +1,129 @@
+.composer-model-empty {
+  display: block;
+  min-width: 0;
+  max-width: min(calc(var(--spacing-inline) * 20), 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-effort-menu,
+.composer-model-menu {
+  width: min(calc(var(--spacing-1) * 63.5), calc(100vw - var(--spacing-control-sm)));
+  /* 外层 PopoverContent 使用 superellipse 超椭圆圆角与 overflow 裁切，内层不重复设圆角以避免四角月牙缝隙。 */
+  border-radius: 0;
+  background: var(--color-composer-catalog);
+  gap: 0;
+  padding: calc(var(--spacing-inline) * 3 / 2);
+}
+.composer-model-menu {
+  width: min(calc(var(--spacing-inline) * 55), calc(100vw - var(--spacing-control-sm)));
+}
+.composer-effort-center {
+  text-align: center;
+  min-width: 0;
+}
+.composer-effort-center strong {
+  display: block;
+  font-size: var(--text-ui-base);
+  font-weight: 450;
+  color: var(--color-brand);
+  line-height: var(--line-height-ui);
+}
+.composer-slider-shell {
+  position: relative;
+  height: var(--spacing-control);
+  margin: calc(var(--spacing-inline) * 3 / 2) 0 calc(var(--spacing-inline) / 2);
+}
+.composer-slider-track {
+  position: absolute;
+  inset: calc(var(--spacing-inline) / 4) 0;
+  border-radius: var(--radius-overlay);
+  background: color-mix(in srgb, var(--color-foreground) 14%, var(--color-composer-catalog));
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  overflow: hidden;
+  pointer-events: none;
+}
+.composer-slider-track > div {
+  height: 100%;
+  background: var(--color-brand);
+}
+.composer-slider-track i {
+  position: absolute;
+  top: var(--spacing-inline);
+  width: calc(var(--spacing-inline) / 2);
+  height: calc(var(--spacing-inline) / 2);
+  border-radius: 50%;
+  background: var(--color-foreground-subtlest);
+  transform: translateX(-50%);
+}
+.composer-slider-track i[data-selected="true"] {
+  background: var(--color-slider-selected-track);
+}
+.composer-slider-shell input {
+  appearance: none;
+  width: 100%;
+  height: var(--spacing-control);
+  margin: 0;
+  background: transparent;
+  position: relative;
+  cursor: pointer;
+}
+.composer-slider-shell input::-webkit-slider-runnable-track {
+  height: var(--spacing-control);
+  background: transparent;
+}
+.composer-slider-shell input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  border-radius: 50%;
+  background: var(--color-control-thumb);
+  box-shadow: var(--shadow-subtle);
+}
+.composer-slider-option {
+  position: absolute;
+  top: 0;
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  transform: translateX(-50%);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.composer-slider-option:hover {
+  background: color-mix(in srgb, var(--color-brand) 15%, transparent);
+}
+.composer-slider-option:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-brand);
+  outline-offset: calc(var(--border-width-default) * 2);
+}
+.composer-slider-shell input:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-brand);
+  outline-offset: calc(var(--spacing-1) * 3 / 4);
+  border-radius: var(--radius-overlay);
+}
+.composer-effort-unavailable {
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+  margin-top: var(--spacing-inline);
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .composer-catalog-description {
+    display: none;
+  }
+  .composer-catalog-row {
+    font-size: var(--text-ui-caption);
+  }
+  .composer-catalog-source {
+    font-size: var(--text-ui-xs);
+  }
+}
+.composer-skill-preview {
+  width: min(calc(var(--spacing-inline) * 60), calc(100vw - var(--spacing-control-sm)));
+  max-height: min(calc(var(--spacing-1) * 105), 60dvh);
+}
+.composer-skill-preview pre {
+  font-size: var(--text-ui-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

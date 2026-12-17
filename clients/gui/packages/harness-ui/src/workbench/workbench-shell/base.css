@@ -1,0 +1,70 @@
+:root {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-size: var(--text-ui-lg);
+  color: var(--color-foreground);
+  /* 让 kubai-icons/line 的 solid-tint / line-duo 混色基准跟随当前亮暗主题背景。 */
+  --kl-bg: var(--color-background);
+}
+* {
+  box-sizing: border-box;
+}
+button {
+  cursor: var(--interactive-cursor, pointer);
+}
+button:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+/* 程序移入焦点的标题（tabindex=-1）只为读屏定位，不画焦点环。
+ * 放进 base 层：组件自己声明的焦点样式（菜单项高亮、输入框描边）优先于这条兜底。 */
+@layer base {
+  :focus-visible:where(:not([tabindex="-1"])) {
+    outline: var(--focus-width) solid var(--color-brand);
+    outline-offset: var(--focus-offset);
+  }
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
+}
+button,
+select,
+input,
+textarea {
+  font-family: inherit;
+}
+button {
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--text-ui-sm)/1.65 var(--font-mono);
+}
+/* 遮罩归入共享层级阶梯（layer-dialog），不再自带一个更大的裸值；否则它长期压在共享
+ * Dialog／Popover／Tooltip 之上，嵌套顺序无法由控件本身推导。 */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--color-dialog-backdrop);
+  z-index: var(--layer-dialog);
+  display: grid;
+  place-items: center;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+/* Conversation chrome: restrained line icons, quiet disclosures and a turn rail. */
+body {
+  font-family: var(--font-sans);
+}
+.lucide {
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

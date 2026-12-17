@@ -1,3 +1,4 @@
+import { UserMessageBubble } from "@areal/harness-ui/compositions";
 import { memo, useCallback, useEffect, useRef } from "react";
 import type { MediaOwner } from "./PlatformReadContext.js";
 import type { Data, Action } from "./services.js";
@@ -225,7 +226,7 @@ export const SentUserMessage = memo(
             </div>
           ) : null}
           {imageFeedback.text.trim() ? (
-            <div className="user-bubble">
+            <UserMessageBubble>
               <CollapsibleText
                 key={`${owner}:${item.id}`}
                 expanded={expanded}
@@ -241,7 +242,7 @@ export const SentUserMessage = memo(
                   {imageFeedback.text}
                 </UserMessageBody>
               </CollapsibleText>
-            </div>
+            </UserMessageBubble>
           ) : null}
           {text.trim() || editable ? (
             <MessageActions text={text}>

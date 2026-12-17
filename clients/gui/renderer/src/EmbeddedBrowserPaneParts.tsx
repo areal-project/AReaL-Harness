@@ -1,3 +1,4 @@
+import { SidePaneFrame } from "@areal/harness-ui/compositions";
 // Copied from ZCode EmbeddedBrowserPaneParts (872ad960), Core state and labels adapted; telemetry and unsupported element picking omitted.
 import { useRef, type FormEvent, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
@@ -78,7 +79,7 @@ export function BrowserToolbar({
   const selectOnPointerUp = useRef(false);
   return (
     <form onSubmit={onSubmit} className="panel-toolbar browser-toolbar">
-      <div className="browser-navigation-controls">
+      <SidePaneFrame.BrowserNavigation>
         <BrowserIconButton
           icon={<ChevronLeft className="h-4 w-4" />}
           title={formatMessage({ id: "browser.back" })}
@@ -102,7 +103,7 @@ export function BrowserToolbar({
           dataTestId={"browser-refresh-button"}
           onClick={onReload}
         />
-      </div>
+      </SidePaneFrame.BrowserNavigation>
       <Button
         ref={annotationControl}
         type="button"

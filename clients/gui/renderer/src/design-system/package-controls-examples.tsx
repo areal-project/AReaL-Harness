@@ -54,6 +54,7 @@ import {
   SidePaneFrame,
   SidePaneLauncher,
   TaskTitleOverflowText,
+  TrajectoryWorkspace,
   WorkSurface,
   WorkbenchShell,
   WorkspaceHeader,
@@ -136,6 +137,7 @@ const UI = {
   SidePaneLauncher,
   Spinner,
   TaskTitleOverflowText,
+  TrajectoryWorkspace,
   WorkSurface,
   WorkbenchShell,
   WorkspaceHeader,
@@ -181,6 +183,7 @@ const readers = new Set([
 const workbench = new Set([
   "workbench-shell",
   "side-pane-frame",
+  "trajectory-workspace",
   "side-pane-launcher",
   "settings-navigation",
   "task-title-overflow",
@@ -762,6 +765,27 @@ function Reading({ id }: { id: string }) {
 function Workbench({ id }: { id: string }) {
   const [selected, setSelected] = useState("one");
   const [count, setCount] = useState(0);
+  if (id === "trajectory-workspace")
+    return (
+      <UI.TrajectoryWorkspace aria-label="执行轨迹">
+        <UI.TrajectoryWorkspace.Split
+          inspector={
+            count > 0 && (
+              <aside className="trajectory-inspector" aria-label="记录详情">
+                <Button variant="ghost" size="sm" onClick={() => setCount(0)}>
+                  关闭详情
+                </Button>
+                <pre className="trajectory-inspector-pre">pnpm test</pre>
+              </aside>
+            )
+          }
+        >
+          <Button variant="row" size="sm" aria-expanded={count > 0} onClick={() => setCount(1)}>
+            查看测试命令
+          </Button>
+        </UI.TrajectoryWorkspace.Split>
+      </UI.TrajectoryWorkspace>
+    );
   if (id === "task-title-overflow")
     return (
       <UI.TaskTitleOverflowText style={{ maxWidth: 180 }}>

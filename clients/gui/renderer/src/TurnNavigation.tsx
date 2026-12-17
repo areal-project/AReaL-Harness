@@ -416,8 +416,7 @@ export function TurnNavigation({
           return (
             <Button
               variant="ghost"
-              unstyled
-              data-slot={undefined}
+              size="none"
               type="button"
               key={turn.id}
               data-nav-turn-id={turn.id}

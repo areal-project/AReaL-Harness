@@ -72,3 +72,7 @@ export function ActivityGroup({
     </div>
   );
 }
+
+export function UserMessageBubble({ children }: { children: ReactNode }) {
+  return <div className="user-bubble">{children}</div>;
+}

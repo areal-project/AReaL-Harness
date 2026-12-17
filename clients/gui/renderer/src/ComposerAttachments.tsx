@@ -168,8 +168,9 @@ export function ComposerAttachment({
               <>
                 <small role="status">{t("chat.composer.attachmentNeedsReattach")}</small>
                 <Button
-                  unstyled
-                  data-slot={undefined}
+                  variant="inline-link"
+                  wrap
+                  size="none"
                   type="button"
                   disabled={disabled}
                   onClick={() => replacementInput.current?.click()}
@@ -188,8 +189,9 @@ export function ComposerAttachment({
               </>
             ) : !actualFile || isText(actualFile) ? (
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="inline-link"
+                wrap
+                size="none"
                 type="button"
                 disabled={disabled || reading}
                 onClick={async () => {

@@ -208,7 +208,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
           import { catalogs } from '/src/i18n/messages.ts';
           import { MobileSettings } from '/src/settings/MobileSettings.tsx';
           import '/src/styles.css';
-          import '/src/workbench.css';
+          import '@areal/harness-ui/surfaces.css';
           let state = { deviceGrants: [], pending: [], directEnabled: true,
             directUrl: 'http://127.0.0.1:43123', directHostId: 'test-host' };
           window.requests = [];
@@ -394,7 +394,7 @@ test("hosted Bot relay drives the default onboarding path, inline sign-in, migra
           import { catalogs } from '/src/i18n/messages.ts';
           import { MobileSettings } from '/src/settings/MobileSettings.tsx';
           import '/src/styles.css';
-          import '/src/workbench.css';
+          import '@areal/harness-ui/surfaces.css';
           let signedIn = false;
           let state = {
             enabled: false,

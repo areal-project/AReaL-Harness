@@ -1,0 +1,52 @@
+/* Shared attachment inspection; page consumers supply media, never viewport math. */
+.image-inspection-dialog {
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--spacing-field);
+  padding: calc(var(--spacing-panel) * 3) var(--spacing-panel) var(--spacing-panel);
+}
+.image-inspection-viewport {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-inset);
+  outline-offset: calc(calc(var(--border-width-default) * 2) * -1);
+}
+.image-inspection-viewport[data-pannable="true"] {
+  cursor: grab;
+}
+.image-inspection-viewport[data-pannable="true"]:active {
+  cursor: grabbing;
+}
+.image-inspection-canvas {
+  min-width: 100%;
+  min-height: 100%;
+  width: max-content;
+  display: grid;
+  place-items: center;
+}
+.image-inspection-canvas img {
+  display: block;
+  max-width: none;
+  flex: none;
+  border-radius: var(--radius-inset);
+  background: var(--color-background);
+  user-select: none;
+}
+.image-inspection-controls {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  gap: var(--spacing-inline);
+  max-width: 100%;
+  padding: var(--spacing-inline);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-navigation);
+  background: var(--color-background);
+}
+.image-inspection-controls output {
+  min-width: 4ch;
+  text-align: center;
+  font-size: var(--text-ui-sm);
+  font-variant-numeric: tabular-nums;
+}

@@ -102,8 +102,8 @@ export function Queue({
       <div className="utility-actions">
         <strong>{queue.paused ? "队列已暂停" : "消息队列"}</strong>
         <Button
-          unstyled
-          data-slot={undefined}
+          variant="outline"
+          size="sm"
           type="submit"
           disabled={disabled || busy}
           onClick={() => run({ operation: queue.paused ? "resume" : "pause" })}
@@ -111,8 +111,8 @@ export function Queue({
           {queue.paused ? "继续队列" : "暂停队列"}
         </Button>
         <Button
-          unstyled
-          data-slot={undefined}
+          variant="outline"
+          size="sm"
           type="submit"
           onClick={() =>
             void action("queue", { projectId, threadId }).catch((cause) =>
@@ -157,8 +157,7 @@ export function Queue({
             )}
             {open ? (
               <Textarea
-                unstyled
-                data-slot={undefined}
+                variant="default"
                 aria-label="编辑排队消息"
                 value={open.text}
                 onChange={(event) => setDraft({ ...open, text: event.target.value })}
@@ -169,8 +168,8 @@ export function Queue({
             {showControls && (
               <div className="utility-actions">
                 <Button
-                  unstyled
-                  data-slot={undefined}
+                  variant="outline"
+                  size="sm"
                   type="submit"
                   disabled={
                     disabled ||
@@ -198,8 +197,8 @@ export function Queue({
                 </Button>
                 {open && queue.revision !== open.revision && item.status === "pending" && (
                   <Button
-                    unstyled
-                    data-slot={undefined}
+                    variant="outline"
+                    size="sm"
                     type="submit"
                     disabled={disabled || busy}
                     onClick={() => setDraft({ ...open, revision: queue.revision })}
@@ -209,8 +208,8 @@ export function Queue({
                 )}
                 {item.status === "pending" && (
                   <Button
-                    unstyled
-                    data-slot={undefined}
+                    variant="outline"
+                    size="sm"
                     type="submit"
                     disabled={disabled || busy}
                     onClick={() => run({ operation: "remove", queueItemId: item.id })}
@@ -221,8 +220,8 @@ export function Queue({
                 {item.status === "pending" &&
                   [-1, 1].map((offset) => (
                     <Button
-                      unstyled
-                      data-slot={undefined}
+                      variant="outline"
+                      size="sm"
                       type="submit"
                       key={offset}
                       disabled={

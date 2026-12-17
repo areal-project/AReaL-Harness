@@ -1,0 +1,172 @@
+.tool-event {
+  margin: 0;
+  min-width: 0;
+}
+.tool-result {
+  font-size: var(--text-ui-caption);
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.tool-chevron {
+  opacity: 0;
+  flex-shrink: 0;
+  transition: transform var(--motion-slow) var(--ease-standard);
+}
+.tool-chevron.open {
+  opacity: 1;
+}
+.tool-chevron.open {
+  transform: rotate(90deg);
+}
+.tool-record-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.tool-call-duration {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.activity-elapsed {
+  margin-left: var(--spacing-inline);
+  color: var(--color-foreground-subtlest);
+  font-size: var(--text-ui-sm);
+  font-variant-numeric: tabular-nums;
+}
+.conversation-web-preview {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+.conversation-web-preview > svg {
+  flex: none;
+  color: var(--color-foreground-subtle);
+}
+.conversation-web-preview-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) / 4);
+}
+.conversation-web-preview-info strong,
+.conversation-web-preview-info small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-web-preview-info strong {
+  font-size: var(--text-ui-base);
+  font-weight: 500;
+}
+.conversation-web-preview-info small {
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.conversation-web-preview > button {
+  flex: none;
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-inset);
+  font-size: var(--text-ui-caption);
+}
+.conversation-web-preview > button:hover {
+  background: var(--color-hover);
+}
+.conversation-inline-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.tool-image-row {
+  justify-content: space-between;
+  padding: 0;
+}
+.tool-image-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  margin-top: var(--spacing-inline);
+}
+.tool-image-preview[hidden] {
+  display: none;
+}
+.assistant-message[data-message-phase="commentary"] .conversation-markdown > :not(:last-child) {
+  margin-bottom: var(--conversation-gap);
+}
+.tool-file-row .tool-file-link {
+  display: block;
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-micro);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-underline-offset: calc(var(--spacing-1) / 2);
+}
+.tool-file-row .tool-file-link:hover {
+  background: transparent;
+  color: var(--color-foreground);
+  text-decoration: underline;
+}
+.tool-file-stats {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tool-file-diff {
+  margin-top: var(--spacing-inline);
+  overflow: auto;
+  max-height: calc(var(--spacing-inline) * 30);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-navigation);
+  background: var(--color-background);
+}
+.tool-file-diff-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  padding: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 3 / 2);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-base);
+}
+.tool-file-diff-header .tool-file-link {
+  display: block;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-file-diff-header > .message-actions {
+  margin: 0 0 0 auto;
+}
+@scope (:root[data-reduced-motion="true"]) {
+  .execution-chevron,
+  .tool-chevron,
+  .turn-progress-summary > svg,
+  .turn-progress-label button > svg {
+    transition: none;
+  }
+}
+
+.turn-progress {
+  margin: var(--conversation-gap) 0 0;
+}

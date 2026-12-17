@@ -266,7 +266,7 @@ export function SpecNavigation({
         <ConversationNavigation
           services={{}}
           setError={() => {}}
-          snapshot={{ library } as never}
+          snapshot={{ library, projects } as never}
           projects={projects}
           summaries={summaries}
           projectId={current.projectId}
@@ -355,8 +355,9 @@ export function SpecNavigation({
                   </div>
                   <div className="header-tools">
                     <Button
-                      unstyled
-                      className={`icon-button ${panel ? "active" : ""}`}
+                      variant="ghost"
+                      size="icon"
+                      active={Boolean(panel)}
                       aria-label={t("common.navigation.expandPanel")}
                       aria-pressed={Boolean(panel)}
                       onClick={() =>

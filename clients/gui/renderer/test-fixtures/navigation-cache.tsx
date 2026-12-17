@@ -6,7 +6,7 @@ import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { TooltipProvider } from "@areal/ui-web";
 import type { PlatformServices, Snapshot } from "../src/services";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const projects = Array.from({ length: 12 }, (_, index) => ({
   id: `project-${index}`,

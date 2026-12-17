@@ -395,7 +395,8 @@ export const MessageResponse = memo(function MessageResponse({
           (!!callbacks.current.onOpenFileLink || !!fileReferenceRoot);
         const link = (
           <Button
-            unstyled
+            variant="inline-link"
+            size="none"
             type="button"
             title={fileReference ? undefined : href}
             onClick={() => {
@@ -513,7 +514,8 @@ export const MessageResponse = memo(function MessageResponse({
                 <small>{url}</small>
               </span>
               <Button
-                unstyled
+                variant="inline-link"
+                size="none"
                 type="button"
                 onClick={() => callbacks.current.onOpenExternalUrl?.(url)}
                 aria-label={t("content.openWebPage", { title })}

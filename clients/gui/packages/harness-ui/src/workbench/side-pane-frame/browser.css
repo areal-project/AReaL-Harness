@@ -1,0 +1,175 @@
+.preview-panel {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.preview-toolbar {
+  padding: var(--spacing-inline);
+  display: flex;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  align-items: center;
+  font-size: var(--text-ui-sm);
+}
+.preview-toolbar input {
+  min-width: 0;
+  flex: 1;
+  border: var(--border-width-default) solid var(--color-border);
+  padding: calc(var(--spacing-inline) * 3 / 4);
+  border-radius: var(--radius-compact);
+  background: var(--color-input);
+}
+.preview-webview {
+  flex: 1;
+  min-height: 0;
+  margin: var(--spacing-inline);
+}
+/* Native browser shares ZCode's compact toolbar and centered page canvas. */
+.preview-toolbar {
+  height: calc(var(--spacing-field) * 3);
+  flex: none;
+  padding: 0 calc(var(--spacing-inline) * 3 / 2);
+  gap: calc(var(--spacing-inline) * 3 / 4);
+}
+.preview-toolbar input {
+  height: var(--spacing-control);
+  padding: 0 var(--spacing-inline);
+  border-radius: var(--radius-inset);
+}
+.preview-toolbar button {
+  flex-shrink: 0;
+}
+.browser-details {
+  max-height: 40%;
+  flex-shrink: 0;
+  overflow: auto;
+}
+.browser-details .preview-viewport-toolbar {
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.preview-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+.preview-stage .preview-webview {
+  height: 100%;
+  margin: 0;
+}
+.preview-viewport-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-field);
+  padding: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 3 / 2);
+  border-block: var(--border-width-default) solid var(--color-border);
+  font-size: var(--text-ui-sm);
+}
+.preview-viewport-toolbar input {
+  width: calc(var(--spacing-inline) * 8);
+  background: var(--color-input);
+  border-radius: var(--radius-compact);
+  padding: calc(var(--spacing-inline) / 2);
+}
+.skill-resource-path {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.skill-resource-path label {
+  flex: 1;
+  min-width: calc(var(--spacing-1) * 45);
+}
+.skill-resource-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resource-editor h2 {
+  margin: calc(var(--spacing-inline) * 5 / 2) 0 calc(var(--spacing-inline) * 3 / 4);
+  font-size: var(--text-ui-xl);
+  font-weight: 600;
+}
+.resource-editor > .settings-form {
+  margin-top: calc(var(--spacing-inline) * 5 / 2);
+  padding: var(--spacing-section);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-card);
+}
+.browser-navigation-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--border-width-default);
+}
+.browser-address {
+  flex: 1;
+  min-width: 0;
+  height: var(--spacing-control);
+  padding: 0 var(--spacing-inline);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: var(--text-ui-caption);
+  font-weight: 430;
+  line-height: calc(var(--spacing-1) * 9 / 2);
+  text-align: center;
+  box-shadow: none;
+}
+.browser-address:hover,
+.browser-address:focus {
+  background: var(--color-hover);
+}
+.browser-address:focus {
+  text-align: left;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+/* 批注与导航同组，地址栏保留可用宽度。 */
+.browser-navigation-controls {
+  border-radius: var(--radius-pill);
+  padding: var(--border-width-default) calc(var(--spacing-inline) / 4);
+  background: var(--color-surface);
+}
+.browser-annotation-trigger {
+  flex-shrink: 0;
+  height: var(--spacing-control);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--spacing-inline);
+  gap: calc(var(--spacing-inline) / 2);
+  background: var(--color-surface);
+  font-size: var(--text-ui-caption);
+}
+.browser-annotation-trigger[aria-pressed="true"] {
+  color: var(--color-annotation-selected-foreground);
+  background: var(--color-annotation-selected-surface);
+}
+
+.browser-transfer-status {
+  position: absolute;
+  bottom: calc(var(--spacing-inline) * 3 / 2);
+  left: calc(var(--spacing-inline) * 3 / 2);
+  right: calc(var(--spacing-inline) * 3 / 2);
+  z-index: 5;
+  background: var(--color-surface);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-inset);
+}
+.preview-device-controls,
+.browser-request-error {
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.preview-device-controls label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}

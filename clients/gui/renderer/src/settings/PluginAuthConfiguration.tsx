@@ -150,8 +150,7 @@ export function PluginAuthConfiguration({
           <label>
             {t("settings.pluginAuthConfiguration.oauthSigningPrivateKeyPEM")}
             <Textarea
-              unstyled
-              data-slot={undefined}
+              variant="default"
               autoComplete="off"
               value={privateKeyPem}
               disabled={blocked}

@@ -1,3 +1,4 @@
+import { ResourceCatalog } from "@areal/harness-ui/compositions";
 import { FeedbackNotice, TitleTooltip, Button, Input, SegmentedControl } from "@areal/ui-web";
 import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { ManagementRequest } from "../services.js";
@@ -168,7 +169,7 @@ export function McpSettings({
             addLabel={t("settings.resourceSettings.addMCP")}
           />
           <FeedbackNotice layout="stacked" {...feedbackProps(t, state.error || error, message)} />
-          <div className="settings-resource-list">
+          <ResourceCatalog>
             {local.map((item: LocalMcp) => {
               const live = localState(item.id);
               return (
@@ -236,7 +237,7 @@ export function McpSettings({
                 </div>
               </article>
             ))}
-          </div>
+          </ResourceCatalog>
           {!state.loading && !local.length && !packageItems.length && (
             <CatalogEmpty kind="mcp" query={query} scope="user" onAdd={() => edit()} />
           )}
@@ -451,7 +452,7 @@ export function TaskSkillsSettings(props: SettingsProps) {
         onRefresh={() => void state.refresh()}
       />
       <FeedbackNotice layout="stacked" {...feedbackProps(t, state.error, undefined)} />
-      <div className="settings-resource-list">
+      <ResourceCatalog>
         {items.map((item: Data) => (
           <article className="skill-resource-row" key={`${item.id}:${item.revision}`}>
             <Button
@@ -491,7 +492,7 @@ export function TaskSkillsSettings(props: SettingsProps) {
             </Button>
           </article>
         ))}
-      </div>
+      </ResourceCatalog>
       {!state.loading && !items.length && (
         <EmptySettings>
           {!thread

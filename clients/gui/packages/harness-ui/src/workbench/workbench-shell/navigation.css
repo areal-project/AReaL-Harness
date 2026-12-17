@@ -1,0 +1,204 @@
+/* One noninteractive outline spans navigation, conversation and workbench.
+   It does not become another layout owner or intercept resize/drag targets. */
+.application-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-inline);
+  width: var(--rail-width);
+  flex-shrink: 0;
+  padding: var(--spacing-inline) var(--spacing-inline) calc(var(--spacing-inline) / 2);
+}
+.application-rail .application-rail-button {
+  width: var(--rail-button-size);
+  height: var(--rail-button-size);
+  border-radius: var(--radius-navigation);
+  color: var(--color-foreground-subtle);
+}
+.application-rail .application-rail-button svg {
+  width: var(--icon-size-rail);
+  height: var(--icon-size-rail);
+}
+.application-rail-button[aria-current="page"] {
+  background: var(--color-selected);
+}
+.application-rail .application-rail-button:is([aria-current="page"], :hover, :focus-visible) {
+  color: var(--color-foreground);
+}
+/* 首页饱满小房子：沿用原版轮廓，并在父按钮悬停或键盘聚焦时轻弹并推开圆拱门。 */
+.rail-home-icon .rail-home-shell {
+  transform-box: fill-box;
+  transform-origin: 50% 75%;
+  transition: transform var(--motion-slow) var(--ease-overshoot);
+}
+.rail-home-icon .rail-home-door-leaf {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+  transition:
+    transform var(--motion-slow) var(--ease-spring),
+    opacity var(--motion-normal) var(--ease-standard);
+}
+.rail-home-icon .rail-home-door-glow {
+  opacity: 0;
+  transition: opacity var(--motion-normal) var(--ease-standard);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-shell {
+  transform: translateY(calc(var(--border-width-default) * -0.6)) scale(1.03);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-door-leaf {
+  transform: scaleX(0.32) skewY(-8deg);
+}
+[data-kubai-trigger]:is(:hover, :focus-visible)
+  .rail-home-icon:not([data-reduced-motion="true"])
+  .rail-home-door-glow {
+  opacity: 0.24;
+}
+.application-rail-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+kbd {
+  font-size: var(--text-ui-xs);
+  margin-left: auto;
+  color: var(--color-foreground-subtlest);
+}
+.project-group {
+  margin: 0 0 var(--spacing-inline);
+}
+.group-heading {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 4);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  min-height: var(--spacing-control-lg);
+  color: var(--color-foreground-subtle);
+}
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--spacing-control-sm);
+  height: var(--spacing-control-sm);
+  padding: 0;
+  margin-top: var(--spacing-inline);
+  margin-bottom: calc(var(--spacing-inline) / 4);
+  font-size: var(--text-ui-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-ui-subtle);
+  color: var(--color-foreground-subtle);
+}
+.project-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--navigation-row-height);
+  min-height: var(--navigation-row-height);
+  padding: 0;
+  border-radius: var(--radius-navigation);
+  color: var(--color-foreground);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+[data-sidebar-pinned] {
+  padding-bottom: calc(var(--spacing-inline) * 3 / 4);
+  margin-bottom: calc(var(--spacing-inline) * 3 / 4);
+}
+.sidebar-pinned-threads {
+  margin-bottom: var(--spacing-inline);
+}
+.project-row:has([data-popup-open]) {
+  background: var(--color-sidebar-item);
+}
+.header-context > svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+  color: var(--color-foreground-subtle);
+}
+.empty-tasks {
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 2 + var(--icon-size-control));
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtlest);
+}
+.header-context {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  line-height: var(--line-height-ui);
+  min-width: 0;
+}
+.header-task {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--font-weight-medium);
+}
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 4);
+  margin-left: auto;
+}
+.new-task-action > span,
+.composer-catalog-name,
+.composer-catalog-description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.new-task-shortcut {
+  padding: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) * 3 / 2);
+  border: var(--border-width-default) solid var(--color-shortcut-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-shortcut-surface);
+  color: var(--color-shortcut-foreground);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-ui-caption);
+  font-weight: 430;
+  line-height: calc(var(--spacing-1) * 9 / 2);
+}
+
+@media (forced-colors: active) {
+  .project-picker-menu [role="menuitem"]:focus-visible {
+    outline: var(--border-width-default) solid Highlight;
+  }
+}
+/* Sidebar drop feedback uses the existing navigation geometry and theme roles. */
+[data-sidebar-dragging="true"] {
+  opacity: 0.45;
+}
+[data-sidebar-drop-position] {
+  position: relative;
+}
+[data-sidebar-drop-position="inside"] {
+  background: var(--color-hover);
+  outline: var(--border-width-default) solid var(--color-brand);
+  outline-offset: calc(var(--border-width-default) * -1);
+  border-radius: var(--radius-control);
+}
+[data-sidebar-drop-position="before"]::before,
+[data-sidebar-drop-position="after"]::after {
+  content: "";
+  position: absolute;
+  left: var(--spacing-inline);
+  right: var(--spacing-inline);
+  height: calc(var(--spacing-inline) / 4);
+  background: var(--color-brand);
+  pointer-events: none;
+  z-index: 2;
+}
+[data-sidebar-drop-position="before"]::before {
+  top: -1px;
+}
+[data-sidebar-drop-position="after"]::after {
+  bottom: -1px;
+}

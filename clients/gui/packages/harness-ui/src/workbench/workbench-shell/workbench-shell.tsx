@@ -159,3 +159,12 @@ export function NavigationSidebar({
     </aside>
   );
 }
+
+export function StartupSurface({ children }: { children: ReactNode }) {
+  return (
+    <div className="startup-screen" data-testid="startup-loading">
+      <div className="startup-drag-region" aria-hidden="true" />
+      {children}
+    </div>
+  );
+}

@@ -72,7 +72,7 @@
     "owner": "renderer/src"
   },
   "workbenchCssLines": {
-    "value": 5603,
+    "value": 0,
     "direction": "down",
     "owner": "renderer/src/workbench.css"
   },
@@ -796,7 +796,7 @@
     "renderer/src/views/WorkspacePanelContent.tsx": 351,
     "renderer/src/views/WorkspacePanels.tsx": 434,
     "renderer/src/vite-env.d.ts": 1,
-    "renderer/src/workbench.css": 4784,
+    "renderer/src/workbench.css": 0,
     "renderer/src/workspace-file-tree/WorkspaceFileIcon.tsx": 25,
     "renderer/src/workspace-file-tree/WorkspaceFileTree.tsx": 329,
     "renderer/src/workspace-file-tree/WorkspaceFileTreeRowName.tsx": 27,

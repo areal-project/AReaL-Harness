@@ -15,7 +15,7 @@ import { setApplicationPreferences } from "../src/settings/applicationPreference
 import { App } from "../src/App";
 import { STRESS_LABELS } from "../../scripts/support/dirty-env-fixtures.mjs";
 import "../src/styles.css";
-import "../src/workbench.css";
+import "@areal/harness-ui/surfaces.css";
 
 const params = new URLSearchParams(location.search);
 const recipe = params.get("case");
