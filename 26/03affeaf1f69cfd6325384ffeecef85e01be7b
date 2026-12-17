@@ -1,7 +1,7 @@
 clients/gui/app/src/core/slice2-resilience.test.cjs
   h_6273be3493c652 543-544,547-552,568-576
 clients/gui/app/src/core/window-controller.ts
-  s_52543ea7f9fcf2::t_cda16a8a0719ee 24,45,195-202,448
+  s_52543ea7f9fcf2::t_d9a74b80ba8320 24,45,195-202,448
 clients/gui/renderer/src/BrowserHostAuthStatus.test.tsx
   h_6273be3493c652 80-118
 clients/gui/renderer/src/state/useStartupPresentation.ts
