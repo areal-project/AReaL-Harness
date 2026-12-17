@@ -266,6 +266,9 @@ enum ModelAdmissionPoint {
 }
 
 struct Active {
+    // Turn 启动时刻冻结可见工具菜单依赖的会话态势，防止多轮求解中途外部变更（如 turn 期托管进程或归档滚动）击穿 KV Cache。
+    had_managed_processes_at_start: bool,
+    had_conversation_refs_at_start: bool,
     tool_exposure: desktop::mcp_tools::ToolExposure,
     native_tool_exposure: desktop::mcp_tools::ToolExposure,
     observation_results: BTreeMap<String, String>,

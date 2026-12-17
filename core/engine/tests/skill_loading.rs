@@ -719,8 +719,11 @@ impl Model for OptionalSkillExposure {
     }
     async fn chat(&self, messages: Vec<Message>, tools: Vec<Value>) -> anyhow::Result<ModelStream> {
         let round = self.round.fetch_add(1, Ordering::SeqCst);
-        let available = !self.compact || round > 0;
-        for name in ["skill_load", "skill_resource_read"] {
+        let available = round > 0;
+        for name in ["skill_list", "skill_load", "skill_resource_read"] {
+            if name == "skill_list" && self.compact {
+                continue;
+            }
             assert_eq!(
                 tools.iter().any(|tool| tool["function"]["name"] == name),
                 available,

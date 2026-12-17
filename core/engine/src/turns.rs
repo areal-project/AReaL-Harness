@@ -328,7 +328,16 @@ impl Engine {
         trace.queue_duration_ms = Some(trace.queued_at_ms.map_or(0, |queued| {
             started_at_ms.saturating_sub(queued).max(0) as u64
         }));
+        let had_managed_processes_at_start = state
+            .thread
+            .desktop
+            .as_ref()
+            .is_some_and(|d| !d.processes.is_empty());
+        let had_conversation_refs_at_start =
+            !state.thread.is_side() && Self::turn_has_conversation_references(turn);
         state.active = Some(Active {
+            had_managed_processes_at_start,
+            had_conversation_refs_at_start,
             tool_exposure: Default::default(),
             native_tool_exposure: Default::default(),
             observation_results: Default::default(),

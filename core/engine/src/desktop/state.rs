@@ -1201,7 +1201,7 @@ impl Engine {
         let definitions = self
             .authorized_tools(cell, config, desktop_enabled, thread)
             .await;
-        self.apply_menu_visibility(cell, config, definitions, compact)
+        self.apply_menu_visibility(cell, config, thread, definitions, compact)
             .await
     }
 
@@ -1209,14 +1209,80 @@ impl Engine {
         &self,
         cell: &Cell,
         config: &EffectiveConfig,
+        thread: &Thread,
         mut definitions: Vec<Value>,
         compact: bool,
     ) -> Vec<Value> {
         if !compact {
             definitions.retain(|d| d["function"]["name"] != "tool_search");
-            return definitions;
         }
+        let headless =
+            config.options.interaction_mode == areal_protocol::tasks::InteractionMode::Headless;
+        let goal_enabled = cell.goal_role.load(Ordering::Acquire) != 0;
+        let allow_thread_processes = self.runtime.is_some()
+            && config
+                .profile
+                .as_ref()
+                .is_some_and(|p| p.allow_thread_processes);
+        let frozen_turn_state = {
+            let state = cell.state.lock().await;
+            state.active.as_ref().map(|active| {
+                (
+                    active.had_managed_processes_at_start,
+                    active.had_conversation_refs_at_start,
+                )
+            })
+        };
+        let has_managed_processes = match frozen_turn_state {
+            Some((had_processes, _)) => had_processes,
+            None => thread
+                .desktop
+                .as_ref()
+                .is_some_and(|d| !d.processes.is_empty()),
+        };
+        let hide_inspect_service = !allow_thread_processes
+            && !has_managed_processes
+            && (headless
+                || config
+                    .profile
+                    .as_ref()
+                    .is_some_and(|p| !p.allow_thread_processes));
+        let has_conversation_refs = match frozen_turn_state {
+            Some((_, had_refs)) => had_refs,
+            None if headless => self.has_selected_conversation_references(thread).await,
+            None => true,
+        };
+        let hide_headless_conversation_ref = headless && !has_conversation_refs;
+
         let bindings = cell.bindings.read().await;
+        definitions.retain(|d| {
+            let name = d["function"]["name"].as_str().unwrap_or("");
+            let is_core_or_builtin = bindings.registry.get(name).is_ok_and(|entry| {
+                matches!(
+                    entry.backend,
+                    crate::tools::Backend::Core | crate::tools::Backend::Builtin
+                )
+            });
+            if !is_core_or_builtin {
+                return true;
+            }
+            if name == "development_service_start" && !allow_thread_processes {
+                return false;
+            }
+            if name == "development_service_inspect" && hide_inspect_service {
+                return false;
+            }
+            if name == "read_conversation_context" && hide_headless_conversation_ref {
+                return false;
+            }
+            if headless
+                && !goal_enabled
+                && (name == "ask_user_question" || name.starts_with("scheduled_task_"))
+            {
+                return false;
+            }
+            true
+        });
         self.project_skill_tools(config, &bindings, definitions)
     }
 
@@ -1418,8 +1484,13 @@ impl Engine {
             .filter_map(|d| d["function"]["name"].as_str().map(str::to_owned))
             .collect();
         let compact = self.configuration_tool_menu(&config).compact;
+        let mut headless_config = config.clone();
+        headless_config.options.interaction_mode = areal_protocol::tasks::InteractionMode::Headless;
         let tools = self
-            .apply_menu_visibility(&cell, &config, definitions, compact)
+            .apply_menu_visibility(&cell, &config, &thread, definitions.clone(), compact)
+            .await;
+        let headless_tools = self
+            .apply_menu_visibility(&cell, &headless_config, &thread, definitions, compact)
             .await;
         let model_metadata = config
             .model
@@ -1434,7 +1505,7 @@ impl Engine {
         Ok(
             json!({"modelName":model_metadata.as_ref().map(|(name, _)| name),"resolvedParameters":model_metadata.map(|(_, parameters)| super::catalog::merge_model_parameters(config.parameters.clone(), parameters)),"threadId":thread_id,"sessionId":thread.session_id,"parentThreadId":thread.parent_thread_id,
             "activeTurnId":active_turn_id,"configuration":config,
-            "instructionSnapshot":thread.turns.last().and_then(|t|t.instruction_snapshot.as_ref()),"instructionSources":["runtime/defaultOrClientSystem","profile","childTask","clientAppend","workspace/AGENTS.md"],"tools":tools,"authorizedToolNames":authorized_names,"loadedSkills":thread.desktop.as_ref().map(|d| &d.loaded_skills),
+            "instructionSnapshot":thread.turns.last().and_then(|t|t.instruction_snapshot.as_ref()),"instructionSources":["runtime/defaultOrClientSystem","profile","childTask","clientAppend","workspace/AGENTS.md"],"tools":tools,"headlessTools":headless_tools,"authorizedToolNames":authorized_names,"loadedSkills":thread.desktop.as_ref().map(|d| &d.loaded_skills),
             "contextCheckpoint":thread.context_checkpoint,"usage":thread.turns.last().and_then(|t| t.usage.as_ref()),
             "usageKnown":thread.turns.last().is_some_and(|t| t.usage.is_some()),
             "limits":{"historyBytes":self.limits.max_history_bytes,"contextBytes":self.limits.context_window_bytes},

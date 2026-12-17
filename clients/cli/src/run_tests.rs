@@ -550,3 +550,48 @@ fn format_utc_iso_ms_and_stamp_event_preserve_exact_millisecond_boundaries() {
     let restamped = stamp_event_at(frame.clone(), 1_800_000_000_000);
     assert_eq!(restamped, frame);
 }
+
+#[test]
+fn stream_json_init_tools_align_with_headless_or_interactive_turn_mode() {
+    let tool = |name: &str| json!({"type":"function","function":{"name":name}});
+    let inspection = json!({
+        "tools": [
+            tool("run_command"),
+            tool("ask_user_question"),
+            tool("scheduled_task_list"),
+            tool("read_conversation_context"),
+        ],
+        "headlessTools": [
+            tool("run_command"),
+        ],
+        "authorizedToolNames": [
+            "run_command",
+            "ask_user_question",
+            "scheduled_task_list",
+            "read_conversation_context",
+        ],
+    });
+
+    assert_eq!(
+        init_visible_tool_names(&inspection, false, Some("run tests")).unwrap(),
+        vec!["run_command"]
+    );
+    assert_eq!(
+        init_visible_tool_names(
+            &inspection,
+            false,
+            Some("check [#Prior](#sess_01234567-89ab-cdef-0123-456789abcdef)"),
+        )
+        .unwrap(),
+        vec!["read_conversation_context", "run_command"]
+    );
+    assert_eq!(
+        init_visible_tool_names(&inspection, true, None).unwrap(),
+        vec![
+            "ask_user_question",
+            "read_conversation_context",
+            "run_command",
+            "scheduled_task_list",
+        ]
+    );
+}

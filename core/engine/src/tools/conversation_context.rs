@@ -64,6 +64,31 @@ fn selected_ids(input: &[Input]) -> BTreeSet<String> {
 }
 
 impl Engine {
+    pub(crate) fn turn_has_conversation_references(turn: &Turn) -> bool {
+        turn.items.iter().any(|item| match item {
+            Item::UserMessage { content, .. } => !selected_ids(content).is_empty(),
+            _ => false,
+        })
+    }
+
+    pub(crate) async fn has_selected_conversation_references(&self, thread: &Thread) -> bool {
+        if thread.is_side() {
+            return false;
+        }
+        match self.store.accepted_turn_inputs(thread).await {
+            Ok(inputs) => !selected_ids(&inputs).is_empty(),
+            Err(error) => {
+                // 存储读取异常时不静默隐藏已授权工具，交由正式请求路径暴露真实存储错误。
+                tracing::warn!(
+                    thread_id = %thread.id,
+                    error = %error,
+                    "failed to inspect accepted turn inputs for menu visibility; keeping read_conversation_context visible"
+                );
+                true
+            }
+        }
+    }
+
     pub(crate) async fn conversation_reference_reminder(
         &self,
         thread: &Thread,

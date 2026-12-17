@@ -209,9 +209,10 @@ async fn default_desktop_model_input_matches_reviewed_static_byte_budget() {
     .await;
     let measured = measure(&first);
     let system_prompt = first["messages"][0]["content"].as_str().unwrap();
-    let skills_pos = system_prompt
-        .find("Available skills: []")
-        .expect("static empty skills header must be present");
+    assert!(
+        !system_prompt.contains("Available skills:"),
+        "empty skill catalog omits skill loading guidance alongside skill_* tool schemas"
+    );
     let delegation_pos = system_prompt
         .find("Delegation is optional;")
         .expect("static delegation guidance must be present");
@@ -219,7 +220,7 @@ async fn default_desktop_model_input_matches_reviewed_static_byte_budget() {
         .find("Execution settings supplied by Core: ")
         .expect("dynamic execution settings must be present");
     assert!(
-        skills_pos < delegation_pos && delegation_pos < env_pos,
+        delegation_pos < env_pos,
         "all static instruction blocks must precede per-sandbox/per-thread dynamic blocks"
     );
     if let Some(roots_pos) = system_prompt.find("Standalone Skill installation roots:") {
@@ -266,4 +267,312 @@ async fn default_desktop_model_input_matches_reviewed_static_byte_budget() {
             .iter()
             .any(|change| change.starts_with("systemInstructionsUtf8Bytes:"))
     );
+}
+
+#[tokio::test]
+async fn headless_and_interactive_turns_project_frozen_dead_tool_gating_and_consistent_inspect_views()
+ {
+    use areal_engine::model::{Message, Model, ModelEvent, ModelStream, ToolCall};
+    use areal_protocol::{desktop::VersionRef, tasks::InteractionMode};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct ScheduleCapableHost;
+    #[async_trait]
+    impl DynamicToolHost for ScheduleCapableHost {
+        fn id(&self) -> &str {
+            "schedule-capable-host"
+        }
+        fn identity(&self) -> &str {
+            "cli-owner"
+        }
+        fn is_closed(&self) -> bool {
+            false
+        }
+        async fn prepare_schedule(&self, _: Value, _: CancellationToken) -> anyhow::Result<Value> {
+            Ok(json!({}))
+        }
+        async fn call(
+            &self,
+            _: Value,
+            _: CancellationToken,
+        ) -> anyhow::Result<DynamicToolResponse> {
+            unreachable!()
+        }
+    }
+
+    #[derive(Default)]
+    struct CaptureTools {
+        seen: Mutex<Vec<Vec<String>>>,
+        multi_round: AtomicBool,
+    }
+    #[async_trait]
+    impl Model for CaptureTools {
+        fn name(&self) -> &str {
+            "capture-tools-fixture"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat(
+            &self,
+            messages: Vec<Message>,
+            tools: Vec<Value>,
+        ) -> anyhow::Result<ModelStream> {
+            let names: Vec<String> = tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+                .collect();
+            self.seen.lock().unwrap().push(names);
+            let event = if self.multi_round.swap(false, Ordering::SeqCst)
+                && !messages.iter().any(|m| m.role == "tool")
+            {
+                ModelEvent::ToolCall(ToolCall {
+                    id: "hist-1".into(),
+                    name: "read_history".into(),
+                    arguments: json!({"limit": 1}).to_string(),
+                })
+            } else {
+                ModelEvent::text("ok")
+            };
+            Ok(Box::pin(futures_util::stream::iter([Ok(event)])))
+        }
+    }
+
+    let data = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let model = Arc::new(CaptureTools::default());
+    let engine = Engine::open(data.path(), model.clone(), Limits::default()).unwrap();
+    let host = Arc::new(ScheduleCapableHost);
+    engine.register_schedule_host(host.clone()).await.unwrap();
+
+    let skill_dir = tempfile::tempdir().unwrap();
+    std::fs::write(skill_dir.path().join("SKILL.md"), "Skill instructions").unwrap();
+    let deployment = workspace.path().join("deployment.json");
+    std::fs::write(
+        &deployment,
+        serde_json::to_vec(&json!({
+            "profiles": [
+                {
+                    "id": "claude-cli",
+                    "revision": "v1",
+                    "displayName": "Claude CLI client",
+                    "instructions": "",
+                    "skills": [],
+                    "readOnly": false,
+                    "allowThreadProcesses": false
+                },
+                {
+                    "id": "with-skill",
+                    "revision": "v1",
+                    "displayName": "Skill-enabled CLI",
+                    "instructions": "",
+                    "skills": [{"id": "demo-skill", "revision": "v1"}],
+                    "readOnly": false,
+                    "allowThreadProcesses": false
+                }
+            ],
+            "skills": [
+                {
+                    "id": "demo-skill",
+                    "revision": "v1",
+                    "root": skill_dir.path(),
+                    "metadata": {"name": "Demo", "description": "Demo skill"}
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    engine.install_deployment(&deployment).unwrap();
+
+    let peer = engine
+        .create(workspace.path().to_string_lossy().into_owned())
+        .await
+        .unwrap();
+
+    let thread = engine
+        .create_configured(
+            "cli-owner".into(),
+            ThreadStart {
+                first_input: None,
+                prepare_task_directory: None,
+                creation_admission: None,
+                request_id: "start-cli".into(),
+                cwd: Some(workspace.path().to_string_lossy().into_owned()),
+                options: None,
+                admission_guard: None,
+                agent_profile: Some(VersionRef {
+                    id: "claude-cli".into(),
+                    revision: "v1".into(),
+                }),
+                model: None,
+                parameters: Default::default(),
+                dynamic_tools: vec![],
+            },
+            host.clone(),
+        )
+        .await
+        .unwrap();
+
+    // 1. inspect 同时提供 authorizedToolNames、interactive tools 与无头预览 headlessTools，不改写持久 interactionMode。
+    let initial_inspect = engine.inspect(&thread.id).await.unwrap();
+    let authorized: Vec<String> =
+        serde_json::from_value(initial_inspect["authorizedToolNames"].clone()).unwrap();
+    for name in [
+        "ask_user_question",
+        "scheduled_task_create",
+        "development_service_start",
+        "development_service_inspect",
+        "read_conversation_context",
+        "skill_list",
+        "skill_load",
+    ] {
+        assert!(
+            authorized.iter().any(|n| n == name),
+            "authorizedToolNames must retain {name}"
+        );
+    }
+    let inspected_headless: Vec<String> = initial_inspect["headlessTools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap().to_owned())
+        .collect();
+
+    let submit_turn = |req_id: &str, mode: InteractionMode, text: String, expected_rev: u64| {
+        let engine = engine.clone();
+        let thread_id = thread.id.clone();
+        let req_id = req_id.to_owned();
+        async move {
+            engine
+                .start_durable(
+                    "cli-owner".into(),
+                    serde_json::from_value(json!({
+                        "requestId": req_id,
+                        "threadId": thread_id,
+                        "expectedConfigRevision": expected_rev,
+                        "interactionMode": mode,
+                        "input": [{"type": "text", "text": text}],
+                    }))
+                    .unwrap(),
+                    false,
+                )
+                .await
+                .unwrap();
+            let done = tokio::time::timeout(Duration::from_secs(10), engine.wait(&thread_id))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(done.turns.last().unwrap().status, TurnStatus::Completed);
+        }
+    };
+
+    // 2. 多轮 Headless Turn：隐藏必败死工具、两轮请求 tools 数组完全恒定，且与 inspect.headlessTools 严格一致。
+    model.multi_round.store(true, Ordering::SeqCst);
+    submit_turn(
+        "t1",
+        InteractionMode::Headless,
+        "Run multi-round one-shot check".into(),
+        1,
+    )
+    .await;
+    let seen_t1 = model.seen.lock().unwrap().clone();
+    assert_eq!(
+        seen_t1.len(),
+        2,
+        "must exercise two model rounds in one Turn"
+    );
+    assert_eq!(
+        seen_t1[0], seen_t1[1],
+        "visible tools must remain 100% invariant across rounds of the same Turn"
+    );
+    assert_eq!(
+        seen_t1[0], inspected_headless,
+        "inspect.headlessTools must match the actual Headless Turn wire tool menu 1:1"
+    );
+    for hidden in [
+        "ask_user_question",
+        "scheduled_task_list",
+        "scheduled_task_create",
+        "scheduled_task_update",
+        "scheduled_task_control",
+        "scheduled_task_receipt",
+        "development_service_start",
+        "development_service_inspect",
+        "read_conversation_context",
+        "skill_list",
+        "skill_load",
+        "skill_resource_read",
+    ] {
+        assert!(
+            !seen_t1[0].iter().any(|n| n == hidden),
+            "Headless one-shot turn must omit dead tool {hidden}; got {:?}",
+            seen_t1[0]
+        );
+    }
+    for kept in ["read_history", "read_tool_result", "agent_spawn"] {
+        assert!(
+            seen_t1[0].iter().any(|n| n == kept),
+            "Headless turn must retain {kept}"
+        );
+    }
+
+    // 3. 同一会话跨端 Interactive Resume：下一 Turn 启动时干净恢复 ask_user_question、scheduled_task_* 与 read_conversation_context。
+    submit_turn(
+        "t2",
+        InteractionMode::Interactive,
+        "Resume in GUI".into(),
+        1,
+    )
+    .await;
+    let t2_tools = model.seen.lock().unwrap().last().unwrap().clone();
+    for restored in [
+        "ask_user_question",
+        "scheduled_task_list",
+        "scheduled_task_create",
+        "read_conversation_context",
+    ] {
+        assert!(
+            t2_tools.iter().any(|n| n == restored),
+            "Interactive resume must re-expose {restored}; got {t2_tools:?}"
+        );
+    }
+
+    // 4. Headless Turn 携带合法 [#Ref](#sess_UUID) 并启用含技能的 Profile 后：下一 Turn 干净暴露 read_conversation_context 与 skill_*。
+    let rev = engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId": thread.id,
+                "expectedRevision": 1,
+                "agentProfile": {"id": "with-skill", "revision": "v1"}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .revision;
+    submit_turn(
+        "t3",
+        InteractionMode::Headless,
+        format!("Inspect [#Peer](#sess_{})", peer.id),
+        rev,
+    )
+    .await;
+    let t3_tools = model.seen.lock().unwrap().last().unwrap().clone();
+    for exposed in [
+        "read_conversation_context",
+        "skill_list",
+        "skill_load",
+        "skill_resource_read",
+    ] {
+        assert!(
+            t3_tools.iter().any(|n| n == exposed),
+            "Headless turn with #sess_UUID and installed skill must expose {exposed}; got {t3_tools:?}"
+        );
+    }
+
+    engine.shutdown().await;
 }

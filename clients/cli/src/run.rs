@@ -80,9 +80,56 @@ fn terminal_subtype(success: bool, error: &Value) -> &'static str {
     }
 }
 
-fn inspection_tool_names(inspection: &Value) -> Result<Vec<String>> {
-    inspection["tools"]
-        .as_array()
+fn canonical_hyphenated_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+            }
+        })
+}
+
+fn prompt_has_session_reference(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while offset + 2 < bytes.len() {
+        if bytes[offset] == b'\\' {
+            offset += 2;
+            continue;
+        }
+        if !bytes[offset..].starts_with(b"[#") || offset > 0 && bytes[offset - 1] == b'!' {
+            offset += 1;
+            continue;
+        }
+        let start = offset;
+        offset += 2;
+        while offset < bytes.len() {
+            match bytes[offset] {
+                b'\\' => offset += 2,
+                b'[' | b'\n' | b'\r' | b']' => break,
+                _ => offset += 1,
+            }
+        }
+        if offset > start + 2 && offset < bytes.len() && bytes[offset..].starts_with(b"](#sess_") {
+            let id_start = offset + 8;
+            let id_end = id_start + 36;
+            if bytes.get(id_end) == Some(&b')')
+                && text
+                    .get(id_start..id_end)
+                    .is_some_and(canonical_hyphenated_uuid)
+            {
+                return true;
+            }
+        }
+        offset = offset.max(start + 1);
+    }
+    false
+}
+
+fn extract_tool_names(list: &Value) -> Result<Vec<String>> {
+    list.as_array()
         .context("missing tools")?
         .iter()
         .map(|tool| {
@@ -92,6 +139,39 @@ fn inspection_tool_names(inspection: &Value) -> Result<Vec<String>> {
                 .context("invalid inspected tool name")
         })
         .collect()
+}
+
+fn inspection_tool_names(inspection: &Value) -> Result<Vec<String>> {
+    extract_tool_names(&inspection["tools"])
+}
+
+fn init_visible_tool_names(
+    inspection: &Value,
+    interactive_stream: bool,
+    prompt: Option<&str>,
+) -> Result<Vec<String>> {
+    let source = if !interactive_stream && inspection.get("headlessTools").is_some() {
+        &inspection["headlessTools"]
+    } else {
+        &inspection["tools"]
+    };
+    let mut visible = extract_tool_names(source)?;
+    if !interactive_stream
+        && prompt.is_some_and(prompt_has_session_reference)
+        && inspection["authorizedToolNames"]
+            .as_array()
+            .is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|n| n.as_str() == Some("read_conversation_context"))
+            })
+        && !visible.iter().any(|n| n == "read_conversation_context")
+    {
+        visible.push("read_conversation_context".into());
+    }
+    visible.sort();
+    visible.dedup();
+    Ok(visible)
 }
 
 fn names(values: &[String]) -> Vec<String> {
@@ -603,14 +683,16 @@ async fn execute_session(
             .context("default API model unavailable")?
             .to_owned()
     };
+    let interactive_stream = args.input_format == "stream-json"
+        && args.output_format == "stream-json"
+        && args.permission_mode != "dontAsk";
     if args.output_format == "stream-json" {
-        // --model / --effort 的修改已生效；启动事件不能继续报告旧模型的可见能力。
+        // --model / --effort 的修改已生效；无头执行直接投影 headlessTools，确保 system/init 与实际模型请求工具集一致且不改写持久会话模式。
         let updated = rpc
             .call("areal/thread/inspect", json!({"threadId":session}))
             .await?;
-        let mut visible = inspection_tool_names(&updated)?;
-        visible.sort();
-        visible.dedup();
+        let visible =
+            init_visible_tool_names(&updated, interactive_stream, args.prompt.as_deref())?;
         emit_event(
             json!({"type":"system","subtype":"init","session_id":session,"uuid":key(),"cwd":thread["thread"]["cwd"],"model":model,"tools":visible,"permissionMode":if args.dangerously_skip_permissions{"bypassPermissions"}else if args.permission_mode=="inherit" {thread["permissionMode"].as_str().unwrap_or("YOLO")} else{args.permission_mode.as_str()}}),
         )?;
@@ -653,7 +735,7 @@ async fn execute_session(
                   if value["type"]=="control_request"&&value["request"]["subtype"]=="interrupt" {ensure!(value["request_id"].as_str().is_some_and(|id|!id.is_empty()),"control request_id required");if let Some(turn)=&active{rpc.call("turn/interrupt",json!({"threadId":session,"turnId":turn})).await?;}
         if args.output_format=="stream-json"{emit_event(json!({"type":"control_response","response":{"subtype":"success","request_id":value["request_id"],"response":{}}}))?;}continue;}
                   ensure!(outstanding<32,"CLI input queue capacity reached");let content=input(&value,&session)?;let request=value.get("uuid").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(key);
-                  let method=if outstanding>0{"areal/turn/enqueue"}else{"areal/turn/start"};let result=rpc.call(method,json!({"requestId":request,"threadId":session,"input":content,"expectedConfigRevision":effective["revision"],"interactionMode":if !eof && args.input_format=="stream-json" && args.output_format=="stream-json" && args.permission_mode!="dontAsk" {"interactive"} else {"headless"}})).await?;
+                  let method=if outstanding>0{"areal/turn/enqueue"}else{"areal/turn/start"};let result=rpc.call(method,json!({"requestId":request,"threadId":session,"input":content,"expectedConfigRevision":effective["revision"],"interactionMode":if !eof && interactive_stream {"interactive"} else {"headless"}})).await?;
                   if let Some(turn)=result["turn"]["id"].as_str(){recovery::remember_start(&mut anchors,&result["turn"]);if accepted.insert(turn.into()){outstanding+=1;started.insert(turn.to_owned(),std::time::Instant::now());}active=Some(turn.into());}else{let id=result["queueItemId"].as_str().context("missing queue receipt")?;if queued.insert(id.into()){outstanding+=1;}}
                  }
                  event=async { if let Some(e)=recovered.pop_front() {Some((e,true))} else {rpc.events.recv().await.map(|e|(e,false))} }=>{

@@ -2,7 +2,7 @@
   "fixedEnvironmentUtf8Bytes": 612,
   "profile": "desktop-default-no-runtime-or-plugins",
   "protocol": "chatCompletions",
-  "systemInstructionsUtf8Bytes": 16983,
+  "systemInstructionsUtf8Bytes": 16647,
   "tools": {
     "agent_artifact": {
       "descriptionUtf8Bytes": 215,
@@ -49,11 +49,6 @@
       "nameUtf8Bytes": 27,
       "parametersJsonUtf8Bytes": 179
     },
-    "development_service_start": {
-      "descriptionUtf8Bytes": 287,
-      "nameUtf8Bytes": 25,
-      "parametersJsonUtf8Bytes": 409
-    },
     "plan_read": {
       "descriptionUtf8Bytes": 57,
       "nameUtf8Bytes": 9,
@@ -78,22 +73,7 @@
       "descriptionUtf8Bytes": 198,
       "nameUtf8Bytes": 16,
       "parametersJsonUtf8Bytes": 252
-    },
-    "skill_list": {
-      "descriptionUtf8Bytes": 110,
-      "nameUtf8Bytes": 10,
-      "parametersJsonUtf8Bytes": 76
-    },
-    "skill_load": {
-      "descriptionUtf8Bytes": 166,
-      "nameUtf8Bytes": 10,
-      "parametersJsonUtf8Bytes": 233
-    },
-    "skill_resource_read": {
-      "descriptionUtf8Bytes": 185,
-      "nameUtf8Bytes": 19,
-      "parametersJsonUtf8Bytes": 467
     }
   },
-  "toolsJsonUtf8Bytes": 10599
+  "toolsJsonUtf8Bytes": 8430
 }
