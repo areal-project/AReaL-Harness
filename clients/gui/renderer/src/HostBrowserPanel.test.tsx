@@ -10,25 +10,38 @@ const hooks = vi.hoisted(() => ({
   slots: [] as unknown[],
   cursor: 0,
   effects: [] as (() => void)[],
+  cleanups: new Map<number, () => void>(),
+  dismiss: () => {},
   devtools: () => {},
   pick: () => {},
   busy: false,
   picking: false,
 }));
 afterEach(() => {
-  hooks.slots.length = 0;
+  unmount();
+  vi.useRealTimers();
   hooks.effects.length = 0;
   vi.unstubAllGlobals();
 });
+function unmount() {
+  for (const cleanup of hooks.cleanups.values()) cleanup();
+  hooks.cleanups.clear();
+  hooks.slots.length = 0;
+}
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useRef: (initial: unknown) => (hooks.slots[hooks.cursor++] ??= { current: initial }),
-  useEffect: (effect: () => void, deps: unknown[]) => {
+  useEffect: (effect: () => void | (() => void), deps: unknown[]) => {
     const key = hooks.cursor++;
     const previous = hooks.slots[key] as unknown[] | undefined;
     if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) {
       hooks.slots[key] = deps;
-      hooks.effects.push(effect);
+      hooks.effects.push(() => {
+        hooks.cleanups.get(key)?.();
+        hooks.cleanups.delete(key);
+        const cleanup = effect();
+        if (cleanup) hooks.cleanups.set(key, cleanup);
+      });
     }
   },
   useState: (initial: unknown) => {
@@ -44,6 +57,10 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: currentTranslate }) }));
 vi.mock("@areal/ui", () => ({
+  Button: ({ onClick, "aria-label": label }: { onClick: () => void; "aria-label": string }) => {
+    hooks.dismiss = onClick;
+    return <span aria-label={label} />;
+  },
   TitleTooltip: ({ title, children }: { title?: string; children: React.ReactNode }) => (
     <div aria-description={title}>{children}</div>
   ),
@@ -303,12 +320,13 @@ test("failed page and profile rejection share one actionable notice", async () =
   } as PlatformServices;
   const render = () => {
     hooks.cursor = 0;
-    return renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       <HostBrowserPanel services={services} projectId="p" threadId="t" pageId="page" />,
     );
+    for (const effect of hooks.effects.splice(0)) effect();
+    return html;
   };
   render();
-  for (const effect of hooks.effects.splice(0)) effect();
   // 工具打开时页面仍可用，命令被拒绝的同时收到页面失效事件。
   await vi.waitFor(() => expect(render()).toContain('role="alert"'));
   failed = false;
@@ -326,4 +344,48 @@ test("failed page and profile rejection share one actionable notice", async () =
   expect(html.match(/role="alert"/g)).toHaveLength(1);
   expect(html).toContain("重新打开");
   expect(html).not.toContain(">Host 操作失败<");
+});
+
+async function rejectedPick() {
+  vi.useFakeTimers();
+  const panel = await openPicker();
+  panel.click();
+  panel.reject(Object.assign(Error(), { code: "CAPTURE_BLOCKED" }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(panel.render()).toContain('role="alert"');
+  return panel;
+}
+
+test("dismiss a capture error and continue picking", async () => {
+  const panel = await rejectedPick();
+  expect(panel.render()).toContain(currentTranslate("recovery.dismiss"));
+  hooks.dismiss();
+  expect(panel.render()).not.toContain('role="alert"');
+  expect(vi.getTimerCount()).toBe(0);
+  hooks.pick();
+  await Promise.resolve();
+  expect(panel.render()).toContain("browser-helper");
+});
+
+test("a repeated capture rejection gets a fresh timeout even with the same error", async () => {
+  const panel = await rejectedPick();
+  await vi.advanceTimersByTimeAsync(2000);
+  hooks.pick();
+  await vi.advanceTimersByTimeAsync(0);
+  panel.render();
+  panel.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(panel.operations.filter((op) => op === "captureRegion")).toHaveLength(2);
+  expect(panel.render()).toContain('role="alert"');
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(panel.render()).toContain('role="alert"');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(panel.render()).not.toContain('role="alert"');
+});
+
+test("unmount cancels the capture alert timeout", async () => {
+  await rejectedPick();
+  expect(vi.getTimerCount()).toBe(1);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });

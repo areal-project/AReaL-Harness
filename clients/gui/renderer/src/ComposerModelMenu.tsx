@@ -1,6 +1,6 @@
 import { TitleTooltip } from "@areal/ui";
 import { Input } from "@areal/ui";
-import { ChevronDown, Zap } from "lucide-react";
+import { ChevronDown, Cpu, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
@@ -336,22 +336,27 @@ export function ComposerModelMenu({
               disabled={disabled}
               aria-disabled={busy || undefined}
               aria-busy={busy || undefined}
-              className={
-                fast
-                  ? "min-w-0 max-w-36 @md/composer:max-w-55 @2xl/composer:max-w-85 gap-1"
-                  : "min-w-0 max-w-36 @md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85 gap-1"
-              }
+              data-composer-model
+              className={`min-w-0 w-(--composer-model-max-width) max-w-36 gap-1 group-data-[composer-model-icon]/toolbar:w-7 ${fast ? "@md/composer:max-w-55 @2xl/composer:max-w-85" : "@md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85"}`}
               data-testid="composer-model-trigger"
             />
           }
         >
-          <span className="composer-model-name flex min-w-0 flex-1 font-medium text-foreground">
+          <Cpu
+            aria-hidden="true"
+            className="hidden group-data-[composer-model-icon]/toolbar:block"
+          />
+          <span className="composer-model-name flex min-w-0 flex-1 font-medium text-foreground group-data-[composer-model-icon]/toolbar:hidden">
             <span className="truncate">
               {showSuffix ? characters.slice(0, -6).join("") : label}
             </span>
             {showSuffix && <span className="shrink-0">{characters.slice(-6).join("")}</span>}
           </span>
-          <ChevronDown size={13} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
+          <ChevronDown
+            size={13}
+            className="shrink-0 text-foreground-subtle group-data-[composer-model-icon]/toolbar:hidden"
+            aria-hidden="true"
+          />
         </PopoverTrigger>
         <PopoverContent
           aria-label={t("chat.composer.chooseModel")}

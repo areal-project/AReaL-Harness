@@ -12,7 +12,6 @@ function fitComposerToolbar(root: HTMLElement) {
     (a, b) =>
       Number(a.dataset.composerCollapsePriority) - Number(b.dataset.composerCollapsePriority),
   );
-  if (!controls.length) return;
   // 每次从完整布局测量，避免各按钮独立 observer 互相抢空间，也覆盖语言与异步入口变化。
   delete root.dataset.composerModelIcon;
   root.style.removeProperty("--composer-model-max-width");
@@ -32,7 +31,7 @@ function fitComposerToolbar(root: HTMLElement) {
     }
   }
   if (!fits()) {
-    const model = root.querySelector<HTMLElement>(".composer-model-trigger");
+    const model = root.querySelector<HTMLElement>("[data-composer-model]");
     if (!model) return;
     const trailing = root.querySelector<HTMLElement>("[data-composer-trailing-actions]");
     const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 12;

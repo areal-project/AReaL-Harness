@@ -379,3 +379,51 @@ export function inspectLayoutPhysics(
   visit(rootNode);
   return { violations };
 }
+
+// 左右两组之间没有共享的按钮父节点，容器本身不相交也可能发生按钮越界。
+export function inspectComposerToolbar(toolbar) {
+  const bounds = toolbar.getBoundingClientRect();
+  const buttons = [...toolbar.querySelectorAll("button")].filter(
+    (el) => el.getClientRects().length,
+  );
+  const violations = [];
+  const name = (el) => el.dataset.testid || el.ariaLabel || el.className;
+  for (const selector of [
+    '[data-composer-leading-actions] [aria-label^="更改权限"]',
+    '[data-testid="context-meter"]',
+    '[data-testid="composer-model-trigger"][aria-label*="Extended Reasoning Model"]',
+    '[aria-label^="选择思考强度"]',
+    '[data-testid="chat-send-button"]',
+  ]) {
+    if (!buttons.some((button) => button.matches(selector)))
+      violations.push({ rule: "composer-missing", selector });
+  }
+  for (const [index, button] of buttons.entries()) {
+    const box = button.getBoundingClientRect();
+    if (
+      box.width < 24 ||
+      box.height < 24 ||
+      box.left < bounds.left ||
+      box.right > bounds.right ||
+      box.top < bounds.top ||
+      box.bottom > bounds.bottom
+    )
+      violations.push({ rule: "composer-bounds", selector: name(button) });
+    if (
+      button.disabled ||
+      !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    )
+      violations.push({ rule: "composer-hit", selector: name(button) });
+    for (const peer of buttons.slice(index + 1)) {
+      const other = peer.getBoundingClientRect();
+      if (
+        box.left < other.right &&
+        other.left < box.right &&
+        box.top < other.bottom &&
+        other.top < box.bottom
+      )
+        violations.push({ rule: "composer-overlap", selector: name(button) + " / " + name(peer) });
+    }
+  }
+  return { buttons: buttons.map(name), violations };
+}

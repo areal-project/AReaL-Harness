@@ -293,6 +293,13 @@ export function WorkspacePanelContent({
       </div>
     );
   }
+  // 标签选中先反馈，画面订阅等目标页确认，期间卸载旧画布并释放其订阅。
+  if (
+    isBrowserTab(panel) &&
+    (browserWorkspace.selecting ||
+      browserWorkspace.workspace?.selectedPageId !== browserPageId(panel))
+  )
+    return null;
   if (isBrowserTab(panel))
     return (
       <Preview

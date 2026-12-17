@@ -235,6 +235,11 @@
   pointer-events: none;
 }
 .browser-alert {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  max-width: calc(100% - var(--spacing-inline) * 2);
+  overflow-wrap: anywhere;
   pointer-events: auto;
   top: var(--spacing-inline);
   bottom: auto;

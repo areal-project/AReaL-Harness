@@ -27,7 +27,7 @@
 | 翻页与流式更新交错时阅读锚点偏移不超过 2px。行内编辑的焦点环不可裁切，Tab 可到达取消按钮 | `journey-manifest.json` 的 `reading-continuity` 选中 `test:conversation-reading:cold` 和 `test:reading-ownership-cache`，`make pre-review` 对匹配路径只跑一次 `reading-stream-p0.test.mjs`。`test:script-units` 锁定首帧、峰值与终帧边界。`inline-edit-focus` 选中 `test:conversation-continue`，CSS 改动仍保留视觉巡检。 |
 | 新增或改写共享 Button 时明示 variant。每个任务区至多一个主动作，紧凑按钮不应被纵向布局拉满 | `design-system-changes.mjs` 按组件和 JSX 与基准逐项比对。`audit:ui` 分别检查审批和提问，拆分授权算一个动作。 |
 | 会话切换、面板动效、阅读位置与输入栏交互稳定，逐帧检查长停顿。插件声明落点正确，窄屏 Tab 焦点环完整 | GUI CI 在 Linux Chromium 必跑 `test:workspace-ux`。预审与 CI 按 `shell-transitions` 和 `plugin-detail-geometry` 分别选中 `test:navigation-cache` 和 `test:plugin-detail-geometry`。 |
-| 工作台在常驻滚动条、长标签和 14px／18px 字号下，切换、关闭标签和调整分屏后，活动标签仍完整可见 | 匹配共享组件、工作台和探针改动时，`layout-physics` 在预审运行 `test:cockpit-layout`，在 Linux `gui-browser` 同时运行该测试和 `test:browser-runtime-ux`。前者检查外壳分区、侧栏、标签栏和浏览器工具栏，记录字体与负对照证据。 |
+| 工作台在常驻滚动条、长标签和 14px／18px 字号下，切换、关闭标签和调整分屏后，活动标签仍完整可见 | 匹配共享组件、工作台和探针改动时，`layout-physics` 在预审运行 `test:cockpit-layout`，在 Linux `gui-browser` 同时运行该测试和 `test:browser-runtime-ux`。前者检查外壳分区、侧栏、标签栏和浏览器工具栏，以及 980×620 三栏布局中输入栏按钮的边界、重叠与命中，记录字体与负对照证据。 |
 | Rust 已启用的测试不得改为忽略，新增无理由忽略失败，有理由的新手动夹具列入审查。禁止删除阅读 P0 文件、放宽总 JS、已有入口或同名 chunk 预算、删除禁载模块 | `make check-gate-delta CI_BASE=<基准提交>`（`pre-review` / `pre-push` / CI `early`）。缺少基准或基准与 HEAD 相同无法通过。发审可用 `make pre-review ARGS="--base origin/main"` 指定目标分支，`--files` 仅检查所选范围。 |
 | 冻结 `renderer/src/workbench.css` 严格只删不增（总行数与 diff 新增行双阻断） | `clients/gui/scripts/gui-health.mjs` + `clients/gui/scripts/gui-health.test.mjs`（`ci-gui-health` / CI） |
 | Host 错误码必须登记用户文案，原始错误仅经 `errorCopy.ts` 进详情（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |

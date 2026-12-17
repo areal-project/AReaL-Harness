@@ -12,7 +12,8 @@ import {
   conversationSelectionScope,
   selectionLimitMessage,
 } from "./conversationSelectionReference.js";
-import { Globe } from "lucide-react";
+import { useTransientFlag } from "./lib/useTransientFlag.js";
+import { Globe, X } from "lucide-react";
 
 import type { Action, Data } from "./services.js";
 import { Button, TitleTooltip } from "@areal/ui";
@@ -68,7 +69,14 @@ export function HostBrowserPanel({
   const human = snapshot?.browser?.control === "human";
   const [selection, setSelection] = useState<Selection>();
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<unknown>();
+  const [failure, recordFailure] = useState<unknown>();
+  const { active: alertVisible, trigger: showAlert, clear: dismiss } = useTransientFlag(3000);
+  // 即使连续收到相同错误也重新计时。关闭提示不改变页面失败状态。
+  function setFailure(cause: unknown) {
+    recordFailure(cause);
+    if (cause) showAlert();
+    else dismiss();
+  }
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
@@ -252,7 +260,10 @@ export function HostBrowserPanel({
           })
         : t("browser.chrome.pageRef", { url: safeUrl }),
     });
-    if (!result.ok) setNotice(selectionLimitMessage(t, result.reason));
+    if (!result.ok) {
+      setNotice(selectionLimitMessage(t, result.reason));
+      showAlert();
+    }
   }
   async function perform(fn: () => Promise<void>) {
     if (busy) return;
@@ -376,6 +387,10 @@ export function HostBrowserPanel({
       : presented && !presented.code && !(failure instanceof UiMessageError)
         ? t("browser.candidate.failed")
         : (presented?.message ?? notice);
+  useEffect(() => {
+    if (exiting) dismiss();
+    else if (snapshot?.phase === "failed") showAlert();
+  }, [exiting, snapshot?.phase, showAlert, dismiss]);
   return (
     <section className="browser-surface">
       <BrowserToolbar
@@ -490,10 +505,19 @@ export function HostBrowserPanel({
               )}
           </div>
         )}
-        {message && (
+        {message && alertVisible && (
           <TitleTooltip title={presented?.detail}>
             <div role="alert" className="browser-alert">
-              {message}
+              <span>{message}</span>
+              <Button
+                type="button"
+                variant="media-overlay"
+                size="icon-sm"
+                aria-label={t("recovery.dismiss")}
+                onClick={dismiss}
+              >
+                <X aria-hidden="true" />
+              </Button>
             </div>
           </TitleTooltip>
         )}

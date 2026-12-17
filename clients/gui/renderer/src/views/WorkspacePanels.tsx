@@ -157,7 +157,7 @@ function usePanelTabLifecycle(props: WorkspacePanelsProps) {
       if (pageId === undefined) return;
       const owner = panelOwner;
       workspacePanels.selectPanel(name);
-      void browserWorkspace.request({ operation: "selectPage", pageId }).catch((cause) => {
+      void browserWorkspace.selectPage(pageId).catch((cause) => {
         if (previewOwner.current === owner) setError(currentErrorText(cause));
       });
       return;

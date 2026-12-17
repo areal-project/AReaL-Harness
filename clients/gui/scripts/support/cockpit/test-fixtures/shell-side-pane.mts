@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { applyDirtyEnvironment, FONT_SIZES, STRESS_LABELS } from "../../dirty-env-fixtures.mjs";
 import { emitLayoutEvidence } from "../../contact-sheet.mjs";
-import { inspectLayoutPhysics, inspectStripPhysics } from "../../layout-physics.mjs";
+import {
+  inspectComposerToolbar,
+  inspectLayoutPhysics,
+  inspectStripPhysics,
+} from "../../layout-physics.mjs";
 import { oracle } from "../plan.mts";
 
 const ascii = STRESS_LABELS["file:a"];
@@ -10,6 +14,7 @@ const cjk = STRESS_LABELS["terminal:b"];
 const ids = ["browser:a", "browser:b", "files", "changes", "file:" + ascii, "file:" + cjk + ".ts"];
 const tab = "[data-side-pane-tab-id]";
 const close = 'button[aria-hidden="true"]';
+export const composerViewport = { width: 980, height: 620 };
 export const shellViewports = [
   { width: 1280, height: 800 },
   { width: 900, height: 700 },
@@ -178,6 +183,54 @@ async function physics(page: Page, count: number, full: boolean) {
   return { bounds, violations };
 }
 
+async function switchPages(page: Page) {
+  const root = page.locator("#root");
+  const choose = (id: string) =>
+    page.locator(`[data-side-pane-tab-id="browser:${id}"] [role=tab]`).click();
+  const ack = async (id: string) => {
+    await page.locator(`#root[data-pending="${id}"]`).waitFor({ state: "attached" });
+    await root.evaluate((el) => el.dispatchEvent(new Event("ack")));
+  };
+  const frame = (width: number) => page.locator(`.browser-view canvas[width="${width}"]`).waitFor();
+  await frame(101);
+  await root.evaluate((el) => {
+    el.dataset.hold = "true";
+    el.dataset.lifecycle = "";
+  });
+  await choose("b");
+  await page.locator('#root[data-pending="b"]').waitFor({ state: "attached" });
+  await page.locator('#root[data-lifecycle*="hide:a"]').waitFor({ state: "attached" });
+  oracle((await root.getAttribute("data-lifecycle")) === " hide:a", "prematureShow");
+  await choose("a");
+  await ack("b");
+  await ack("a");
+  await frame(101);
+  assert.equal(await root.getAttribute("data-lifecycle"), " hide:a ack:b ack:a show:a");
+  await choose("b");
+  await ack("b");
+  await frame(101);
+  await page.getByRole("button", { name: "刷新页面" }).click();
+  await frame(102);
+  const input = page.locator(".browser-location input");
+  assert.equal(await input.inputValue(), "b.invalid");
+  assert.match(await page.locator(tab + "[data-active]").innerText(), /Documentation/);
+  await input.fill("next.invalid");
+  await input.press("Enter");
+  await frame(103);
+  assert.equal(await input.inputValue(), "next.invalid");
+  await page
+    .locator(tab + "[data-active]")
+    .getByText(/Next page/)
+    .waitFor();
+  await choose("a");
+  await ack("a");
+  await frame(103);
+  assert.equal(await input.inputValue(), "a.invalid");
+  await root.evaluate((el) => {
+    delete el.dataset.hold;
+  });
+}
+
 export async function shellSidePaneCase(
   page: Page,
   mutation: boolean,
@@ -250,6 +303,27 @@ export async function shellSidePaneCase(
           return bounds;
         };
         const initial = await check("initial");
+        if (!mutation && viewport.width === 1280) {
+          await page.getByTestId("chat-input").fill("检查布局");
+          await page.setViewportSize(composerViewport);
+          const composer = page.locator(".work-surface .composer-toolbar:visible");
+          await composer.locator('.context-ring-value[stroke-opacity="1"]').waitFor();
+          const { bounds } = await physics(page, 6, false);
+          oracle(bounds.aligned && bounds.sidebar > 0 && bounds.pane > 0, "threePane");
+          const result = await composer.evaluate(inspectComposerToolbar);
+          observe("composer", { theme, fontSize, viewport: composerViewport, ...result });
+          await emitLayoutEvidence(
+            page,
+            composer,
+            `composer-${theme}-${fontSize}-980`,
+            result.violations,
+            out,
+          );
+          oracle(!result.violations.length, "layoutPhysics");
+          await page.getByTestId("chat-input").fill("");
+          await page.setViewportSize(viewport);
+          await physics(page, 6, false);
+        }
         const inactive = bar.locator(tab).nth(4);
         await page.mouse.move(0, 0);
         oracle(
@@ -304,6 +378,12 @@ export async function shellSidePaneCase(
           "browserSelected",
         );
         await check("reveal");
+        if (theme === "light" && fontSize === 14 && viewport.width === 1280) {
+          await switchPages(page);
+          observe("switch-reload-navigate", {
+            selected: await page.locator("#root").getAttribute("data-selected"),
+          });
+        }
         await active.locator(close).click();
         await bar.locator('[data-side-pane-tab-id="browser:a"]').waitFor({ state: "detached" });
         oracle(
