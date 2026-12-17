@@ -10,7 +10,9 @@ import { useBrowserLaunch } from "../src/host-browser/useBrowserLaunch";
 import type { BrowserWorkspaceRequest } from "../src/app-shell/useBrowserWorkspace";
 import { Messages } from "../src/Messages";
 import type { VirtualTranscriptHandle } from "../src/messages/transcriptHandle";
-import type { PlatformServices, PreviewRequest } from "../src/services";
+import type { PlatformServices, PreviewRequest, Snapshot } from "../src/services";
+import { App } from "../src/App";
+import { STRESS_LABELS } from "../../scripts/support/dirty-env-fixtures.mjs";
 import "../src/styles.css";
 import "../src/workbench.css";
 
@@ -238,7 +240,164 @@ function FailedPage() {
   );
 }
 
+function makeShellServices(dark: boolean): PlatformServices {
+  const { projectId, threadId } = owner("0");
+  const thread = {
+    id: threadId,
+    name: "工作区 Workspace",
+    status: "idle",
+    createdAt: 1,
+    updatedAt: 1,
+    turns: Array.from({ length: 4 }, (_, index) => turn("工作区-" + index, 4)),
+  };
+  const snapshot: Snapshot = {
+    revision: 1,
+    connection: { state: "ready" },
+    projects: [
+      {
+        id: projectId,
+        root: "/fixture/project-0",
+        state: { connected: true, threads: { [threadId]: thread }, queues: {}, interactions: {} },
+        summariesLoaded: true,
+        summaries: [thread],
+        pending: [],
+        configurations: {},
+        outcomes: {},
+        models: [],
+        profiles: [],
+      },
+    ],
+    library: {
+      projects: {},
+      threads: {},
+      projectOrder: [projectId],
+      sections: [],
+      sidebarRevision: 1,
+      sidebarThreadOrder: [],
+      settings: {},
+    },
+  };
+  localStorage.setItem("areal-gui:project", projectId);
+  localStorage.setItem("areal-gui:thread:" + projectId, threadId);
+  localStorage.setItem("areal-gui:sidebar-width", "240");
+  localStorage.setItem("areal-gui:side-width", "50");
+
+  const files = [STRESS_LABELS["file:a"], STRESS_LABELS["terminal:b"] + ".ts"];
+  let pages = ["a", "b"].map((pageId) => ({
+    pageId,
+    title: pageId === "a" ? STRESS_LABELS["browser:a"] : "Documentation",
+    url: "https://" + pageId + ".invalid/",
+    resource: "active",
+  }));
+  delete evidence.released;
+  delete evidence.selected;
+  let selectedPageId = "b";
+  let sequence = 1;
+  if (mutation) {
+    const style = document.createElement("style");
+    const strip = '[data-slot="tabs-list"][data-variant="strip"]';
+    style.textContent = `${strip} { scrollbar-width: auto !important; border-radius: var(--radius-overlay) !important; }
+      ${strip}::-webkit-scrollbar { display: block !important; height: 15px !important; }`;
+    document.head.append(style);
+  }
+  return {
+    snapshot: async () => snapshot,
+    onState: () => noop,
+    theme: async () => ({ id: dark ? "dark" : "light", dark }),
+    onTheme: () => noop,
+    chooseProject: async () => null,
+    onPreviewEvent: () => noop,
+    async preview(request) {
+      if (request.operation === "release") {
+        evidence.released = request.pageId;
+        pages = pages.filter((page) => page.pageId !== request.pageId);
+        if (selectedPageId === request.pageId) selectedPageId = pages[0]?.pageId ?? "";
+        sequence++;
+      }
+      if (request.operation === "selectPage") {
+        evidence.selected = request.pageId;
+        selectedPageId = request.pageId;
+        sequence++;
+      }
+      const selected = pages.find((page) => page.pageId === selectedPageId);
+      return {
+        phase: "ready",
+        url: selected?.url,
+        browser: selected && { pageId: selectedPageId, control: "human" },
+        workspace: { pages, workspaceId: "fixture", selectedPageId, sequence },
+      };
+    },
+    async command(name, input) {
+      if (name === "recovery")
+        return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
+      if (name === "workspace" && "operation" in input) {
+        if (input.operation === "list")
+          return {
+            ok: true,
+            value: {
+              path: "",
+              total: files.length,
+              entries: files.map((name) => ({ name, dir: false, size: 23, hidden: false })),
+              truncated: false,
+            },
+          };
+        if (input.operation === "read" && "path" in input)
+          return {
+            ok: true,
+            value: { text: "export const value = 1;", revision: "1", path: input.path },
+          };
+        if (input.operation === "status")
+          return { ok: true, value: { available: false, entries: [] } };
+        if (input.operation === "info")
+          return {
+            ok: true,
+            value: { git: false, directory: "/fixture/project-0", root: "/fixture/project-0" },
+          };
+        if (input.operation === "review" || input.operation === "turnReview")
+          return {
+            ok: true,
+            value: {
+              root: "/fixture/project-0",
+              head: "",
+              base: "",
+              diff: "",
+              scope: "task",
+              token: "fixture",
+              files: [],
+            },
+          };
+      }
+      if (name === "open" || name === "connect" || name === "library")
+        return { ok: true, value: snapshot };
+      if (name === "tasks")
+        return { ok: true, value: { ...input, data: [], owners: [], errors: [], hasMore: false } };
+      if (name === "serviceStatus")
+        return { ok: true, value: { connected: true, projects: [], starting: 0 } };
+      if (name === "trajectory")
+        return { ok: true, value: { enabled: false, state: "disabled", queue: {}, records: [] } };
+      return { ok: true, value: { data: [] } };
+    },
+  };
+}
+
+function ShellSidePane() {
+  // 每组重建投影和面板状态，避免复用已关闭的标签或上一轮拖动后的宽度。
+  const [shellServices, setSample] = useState<PlatformServices | undefined>(() =>
+    makeShellServices(false),
+  );
+  useLayoutEffect(() => {
+    function reset() {
+      setSample(evidence.theme ? makeShellServices(evidence.theme === "dark") : undefined);
+    }
+    root.addEventListener("reset-shell", reset);
+    evidence.shellReady = "true";
+    return () => root.removeEventListener("reset-shell", reset);
+  }, []);
+  return shellServices ? <App services={shellServices} /> : null;
+}
+
 function Recipe() {
+  if (recipe === "shell-side-pane") return <ShellSidePane />;
   if (recipe === "split-panel") return <SplitPanel />;
   if (recipe === "failed-page") return <FailedPage />;
   const count = Number(params.get("count"));

@@ -1,3 +1,4 @@
+import { shellSidePaneCase, shellViewports } from "./shell-side-pane.mts";
 import { launchTestChromium } from "../../test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -7,7 +8,10 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import type { Browser, Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { gui } from "../../journey-fixture.mjs";
-import { createRendererSmokeServer } from "../../vite-smoke-server.mjs";
+import {
+  createRendererSmokeServer,
+  WORKBENCH_BROWSER_OPTIMIZE_DEPS,
+} from "../../vite-smoke-server.mjs";
 import { cleanupStack, contextCloser } from "../cleanup.mts";
 import { environment } from "../live.mts";
 import { hash, oracle, OracleFailure, type Failure } from "../plan.mts";
@@ -19,10 +23,17 @@ const mutations = {
   "long-history": "readingAnchor",
   "split-panel": "panelOwner",
   "failed-page": "failureNotice",
+  "shell-side-pane": "layoutPhysics",
 };
+export const projectionCases = Object.keys(mutations);
 
 export function projectionPlan(name: string | undefined, seed: number, mutation: boolean) {
-  assert(name === "long-history" || name === "split-panel" || name === "failed-page");
+  assert(
+    name === "long-history" ||
+      name === "split-panel" ||
+      name === "failed-page" ||
+      name === "shell-side-pane",
+  );
   assert(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
   const count = 1024 + (seed % 3073);
   const history =
@@ -191,14 +202,15 @@ async function failedPage(page: Page, mutation: boolean, observe: Observe) {
   oracle((await open.isEnabled()) && !(await retry.isVisible()), "retryAvailable");
   await open.click();
   await page.getByText("准备就绪，开始浏览").waitFor();
-  await page.locator('[data-opens="2"][data-reads="3"][data-shows="retry"]').waitFor();
+  await page.locator('[data-opens="2"][data-reads="2"][data-shows="retry"]').waitFor();
   oracle(
     !(await notice.isVisible()) &&
       !(await open.isVisible()) &&
       (await page.locator(".browser-location input").isEnabled()),
     "recovered",
   );
-  observe("retry", { opens: 2, reads: 3, page: "retry" });
+  // 首次打开和重试各由 ready 在写入前核对一次页面清单。
+  observe("retry", { opens: 2, reads: 2, page: "retry" });
 }
 
 async function runRecipe(
@@ -219,6 +231,10 @@ async function runRecipe(
   for (const [key, value] of Object.entries(plan.history ?? {}))
     target.searchParams.set(key, String(value));
   await page.goto(target.href);
+  if (plan.case === "shell-side-pane") {
+    await page.locator('#root[data-shell-ready="true"]').waitFor({ state: "attached" });
+    return shellSidePaneCase(page, mutation, observe);
+  }
   await page.locator("#root main").waitFor();
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -254,7 +270,8 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
   }));
   const observations: object[] = [];
   const reached: string[] = [];
-  const viewport = { width: 900, height: 800 };
+  const viewport =
+    plan.case === "shell-side-pane" ? shellViewports[0] : { width: 900, height: 800 };
   let firstFailure: Failure | null = null;
   let release;
   let stage = "preflight";
@@ -263,9 +280,19 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     release = await checkRelease();
     signal.throwIfAborted();
     // 独立服务模式下 Vite 收到 SIGTERM 会直接退出。由 CLI 持有监听端口，先清理再落盘。
+    const server = createServer();
     const serverOptions = {
-      entry: "test-fixtures/cockpit.html",
-      server: { middlewareMode: true, watch: null, hmr: false },
+      entry: "test-fixtures/cockpit.tsx",
+      // 首次挂载真实工作台时避免依赖重优化在同一页面加载第二份 React。
+      include: [
+        ...WORKBENCH_BROWSER_OPTIMIZE_DEPS,
+        "@dnd-kit/core",
+        "@dnd-kit/sortable",
+        "@dnd-kit/utilities",
+        "kubai-icons-react/line",
+      ],
+      // 关闭热更新后客户端仍会连接开发服务器，复用本轮回环端口以免并发投影争用默认端口。
+      server: { middlewareMode: true, watch: null, hmr: false, ws: { server } },
     };
     const vite = await createRendererSmokeServer(serverOptions);
     stack.defer("vite", async () => {
@@ -278,7 +305,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
       }
     });
     signal.throwIfAborted();
-    const server = createServer(vite.middlewares);
+    server.on("request", vite.middlewares);
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     stack.defer("http", () => server[Symbol.asyncDispose]());
@@ -323,7 +350,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
       const mutation = stage === "mutation";
       let crash = false;
       const observe: Observe = (step, data) => {
-        assert(observations.length < 12);
+        assert(observations.length < (plan.case === "shell-side-pane" ? 96 : 12));
         observations.push({
           sequence: observations.length + 1,
           source: "renderer",
@@ -398,8 +425,8 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     runId,
     mode: "projection",
     boundary: "renderer-only",
-    journeyId: plan.case,
-    viewport,
+    journeyId: plan.case === "shell-side-pane" ? "layout-physics" : plan.case,
+    ...(plan.case === "shell-side-pane" ? { viewports: shellViewports } : { viewport }),
     locale: "zh-CN",
     identity: identity(),
     terminalFacts,

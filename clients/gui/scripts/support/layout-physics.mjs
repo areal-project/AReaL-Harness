@@ -95,7 +95,7 @@ export function inspectStripPhysics(
       fail("uniform", item, ...[label, close].filter(Boolean));
     if (
       gutter > epsilonPx &&
-      box.height > list.clientHeight &&
+      box.height > list.clientHeight + epsilonPx &&
       ["auto", "scroll"].includes(style.overflowX)
     )
       fail("scrollbar-height-crowding", item, list);
@@ -219,13 +219,18 @@ export function inspectLayoutPhysics(
         bottom: top + parent.clientHeight,
       };
       const relevant = el.matches(active) || !!el.closest('[data-active],[aria-selected="true"]');
-      if (scrolls(x) && !scrolls(y)) {
-        const gutter =
+      // 只声明 overflow-x: auto 时，浏览器也会把 overflow-y 计算成 auto。
+      // 原本就比容器高的内容属于正常纵向滚动。
+      if (scrolls(x)) {
+        const available =
           parent.offsetHeight -
           parseFloat(ancestor.style.borderTopWidth) -
-          parseFloat(ancestor.style.borderBottomWidth) -
-          parent.clientHeight;
-        if (gutter > eps && box.height > parent.clientHeight + eps)
+          parseFloat(ancestor.style.borderBottomWidth);
+        if (
+          available - parent.clientHeight > eps &&
+          box.height <= available + eps &&
+          box.height > parent.clientHeight + eps
+        )
           fail("scrollbar-height-crowding", node, ancestor);
       }
       if (layer === 2 && (scrolls(x) || scrolls(y))) {

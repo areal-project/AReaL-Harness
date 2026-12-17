@@ -770,12 +770,16 @@ class ArchitectureAndJourneys(unittest.TestCase):
                 "host-stop-reopen",
                 "connection-recovery",
                 "ui-visual-audit",
+                "layout-physics",
             ],
         )
         visual_plan = scope.build_plan(
             ["clients/gui/renderer/src/workbench.css"], {"baseRevision": "base"}, manifest
         )
-        self.assertEqual(visual_plan["affectedJourneys"], ["reading-continuity", "ui-visual-audit"])
+        self.assertEqual(
+            visual_plan["affectedJourneys"],
+            ["layout-physics", "reading-continuity", "ui-visual-audit"],
+        )
         self.assertEqual(
             visual_plan["journeyEvidence"]["ui-visual-audit"]["check"], "smoke:test:ui-audit"
         )

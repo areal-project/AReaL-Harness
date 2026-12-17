@@ -22,7 +22,7 @@ test("projection recipes have bounded, seed-specific history and no live capabil
     assert(history.anchor > 0 && history.anchor < history.count - 1);
     assert(history.size > 0 && history.size <= 64);
   }
-  for (const name of ["split-panel", "failed-page"]) {
+  for (const name of ["split-panel", "failed-page", "shell-side-pane"]) {
     const recipe = projectionPlan(name, 17, true);
     assert.equal(recipe.mode, "projection");
     assert.equal(recipe.history, undefined);
