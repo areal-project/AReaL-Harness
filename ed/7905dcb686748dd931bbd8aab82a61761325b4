@@ -1,0 +1,212 @@
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,4,36
+clients/gui/packages/ui/src/conversation/attachment-card/attachment-card.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 3-43
+clients/gui/packages/ui/src/settings/settings-search-input/settings-search-input.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 43
+clients/gui/packages/ui/src/components/context-menu/context-menu.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 81
+clients/gui/packages/ui/src/components/dialog/dialog.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 102
+docs/development/guardrails.en.md
+  s_d62b1f7e87510b::t_89abc4c8529fce 23-25
+clients/gui/scripts/conversation-dual-product-t3-functional.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 29,162,221,317
+  s_d62b1f7e87510b::t_1647bd3c22116c 1-4
+clients/gui/scripts/conversation-dual-product-t3.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,25
+clients/gui/scripts/ux-journeys.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 7,46
+clients/gui/scripts/bounded-history-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,24
+clients/gui/oxlint-plugin-areal/layout-roles.ts
+  s_d62b1f7e87510b::t_1647bd3c22116c 17
+  s_d62b1f7e87510b::t_e370dad066deb8 1-16,18-22
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 248
+clients/gui/scripts/gui-health.test.mjs
+  s_d62b1f7e87510b::t_c58567e71be69e 669-670
+  s_d62b1f7e87510b::t_2d7f138f0a2ea3 657-661,665-668,671,673-675,677,679-683
+  s_d62b1f7e87510b::t_1647bd3c22116c 662-664,672,676,678
+clients/gui/scripts/design-system-rules.mjs
+  s_d62b1f7e87510b::t_2d7f138f0a2ea3 1,235-241,248-257,263-268
+  s_d62b1f7e87510b::t_1647bd3c22116c 242-247,258-262
+  s_d62b1f7e87510b::t_1604a9b12aba46 269
+clients/gui/scripts/support/contact-sheet.test.mjs
+  s_d62b1f7e87510b::t_1647bd3c22116c 4,6,9-10,15-24,26-36,38-45,49-54
+  s_d62b1f7e87510b::t_d3a41a21a0e915 1-3,5,7-8,11-14,25,37,46-48,55
+clients/gui/scripts/history-navigation-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,90
+clients/gui/packages/ui/src/components/button/button.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 112
+clients/gui/scripts/execution-artifact-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,106
+clients/gui/scripts/support/contact-sheet.mjs
+  s_d62b1f7e87510b::t_e749e40ede3721 36,64,91,99
+  s_d62b1f7e87510b::t_d3a41a21a0e915 1-4,7-12,17-21,25-34,41-50,55,63,65-68,75-78,84-90,92-93,113-114
+  s_d62b1f7e87510b::t_1647bd3c22116c 5-6,13-16,22-24,35,37-40,51-54,56-62,69-74,79-83,94-98,100-112
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,4,86
+clients/gui/scripts/connection-recovery-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 2,772
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 60
+clients/gui/scripts/gui-health.mjs
+  s_d62b1f7e87510b::t_2d7f138f0a2ea3 9,587
+clients/gui/packages/ui/src/components/dropdown-menu/dropdown-menu.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 215
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_d62b1f7e87510b::t_d3a41a21a0e915 1,718,1042,1046-1048
+  s_d62b1f7e87510b::t_1647bd3c22116c 1043-1045
+clients/gui/oxlint-plugin-areal/rules/no-raw-chromium-launch.ts
+  s_d62b1f7e87510b::t_1647bd3c22116c 35-38
+clients/gui/scripts/backend-toast-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,44
+clients/gui/packages/ui/src/components/hover-actions/hover-actions.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 7-12
+clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 180
+clients/gui/renderer/test-fixtures/cockpit.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 391-393
+  s_d62b1f7e87510b::t_e1160a992e120e 14,390,394-395,397
+REVIEW.md
+  s_d62b1f7e87510b::t_89abc4c8529fce 50-51
+.github/workflows/gui.yml
+  s_d62b1f7e87510b::t_a52f947305682d 449-454
+clients/gui/packages/ui/src/conversation/message-attachments/message-attachments.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 475,506
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,3,56
+clients/gui/scripts/history-upgrade-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,361
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 3,44
+clients/gui/scripts/tool-detail-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,20
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 188
+clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 1175,1378
+clients/gui/renderer/src/AgentIdentity.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 36
+clients/gui/scripts/thread-restoration-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,50
+clients/gui/scripts/message-derivation-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,96
+scripts/tests/test_ci_scope.py
+  s_d62b1f7e87510b::t_a87acd2c709727 7,66-87
+  s_d62b1f7e87510b::t_4da568bad4ba6b 95
+clients/gui/scripts/provider-startup-recovery.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,69
+clients/gui/scripts/support/cockpit/test-fixtures/shell-side-pane.mts
+  s_d62b1f7e87510b::t_1647bd3c22116c 206-208,213-218,225-234
+  s_d62b1f7e87510b::t_e749e40ede3721 144-148,151,223-224
+  s_d62b1f7e87510b::t_d3a41a21a0e915 4,184
+  s_d62b1f7e87510b::t_0c1145a0d5543a 129,165,174
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,92,644
+clients/gui/scripts/bug-report-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,42
+clients/gui/scripts/session-load-performance.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,31,227
+clients/gui/package.json
+  s_d62b1f7e87510b::t_d3a41a21a0e915 20
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,249,520
+clients/gui/scripts/layout-shift-audit.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 180,254,330
+  s_d62b1f7e87510b::t_1647bd3c22116c 10-13
+clients/gui/vite.config.mts
+  s_d62b1f7e87510b::t_1647bd3c22116c 22-27
+  s_d62b1f7e87510b::t_6d2b8cdea60dc1 21,28-29
+clients/gui/scripts/theme-evidence.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,205
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,83
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,39
+clients/gui/scripts/ui-guardrails-lint.mjs
+  s_d62b1f7e87510b::t_2d7f138f0a2ea3 12-13,210-214,226,232-252
+  s_d62b1f7e87510b::t_1647bd3c22116c 215-225,227-231,300-308
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_d62b1f7e87510b::t_e749e40ede3721 41,863
+  s_d62b1f7e87510b::t_1647bd3c22116c 826-862,864-866
+  s_d62b1f7e87510b::t_a5e97b38b86a86 4-12,23
+clients/gui/packages/ui/src/components/select/select.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 184
+clients/gui/scripts/worktree-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,124
+clients/gui/renderer/src/app-shell/SidePane.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 142,146-147,345
+  s_d62b1f7e87510b::t_5b7c724d90cb7b 140-141
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 124
+clients/gui/scripts/trajectory-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,42
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 383,385
+  s_d62b1f7e87510b::t_1647bd3c22116c 386
+  s_d62b1f7e87510b::t_a278707b260797 117,207-209,384
+clients/gui/scripts/cloud-lifecycle-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,19,305
+clients/gui/scripts/web-journeys.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 7,238
+clients/gui/scripts/web-partial-migration-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,144
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_d62b1f7e87510b::t_d3a41a21a0e915 220,237,350,376
+clients/gui/scripts/feedback-ui-smoke.mjs
+  s_d62b1f7e87510b::t_a52f947305682d 1,41
+clients/gui/scripts/ui-audit-probe.mjs
+  s_d62b1f7e87510b::t_d3a41a21a0e915 1,509
+clients/gui/packages/ui/src/components/command/command.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 159
+docs/development/guardrails.md
+  s_d62b1f7e87510b::t_89abc4c8529fce 23-25
+clients/gui/scripts/test-manifest.json
+  s_d62b1f7e87510b::t_b2e7571865449f 395,958-959,1320-1324
+clients/gui/renderer/src/bots/BotRoster.tsx
+  s_d62b1f7e87510b::t_1647bd3c22116c 365-367
+clients/gui/oxlint-plugin-areal/rules/valid-layout-role.ts
+  s_d62b1f7e87510b::t_e749e40ede3721 1,15
+  s_d62b1f7e87510b::t_1647bd3c22116c 10-13,19-56,59
+  s_d62b1f7e87510b::t_70f50bdc2daeba 2-9,14,16-18,57-58,60
+clients/gui/design-system/layout-roles-baseline.json
+  s_d62b1f7e87510b::t_e6680a1d42cb15 1-134
+clients/gui/oxlint-plugin-areal/index.ts
+  s_d62b1f7e87510b::t_6190e5c5a55485 13,37
+clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.tsx
+  s_d62b1f7e87510b::t_9a08dc0f5343e6 28
+clients/gui/scripts/journey-manifest.json
+  s_d62b1f7e87510b::t_00ec7aa42824d7 299-303
+clients/gui/scripts/support/layout-physics.mjs
+  s_d62b1f7e87510b::t_b45e70dadab601 3,81-82,371-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ed7905dcb686748dd931bbd8aab82a61761325b4",
+  "prompts": {},
+  "sessions": {
+    "s_d62b1f7e87510b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c2-f94a-72b3-9133-45e5dcf1627e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1647bd3c22116c": 1,
+    "t_2d7f138f0a2ea3": 1,
+    "t_89abc4c8529fce": 1,
+    "t_a52f947305682d": 1,
+    "t_a5e97b38b86a86": 1,
+    "t_a87acd2c709727": 1,
+    "t_b2e7571865449f": 1,
+    "t_c58567e71be69e": 1,
+    "t_d3a41a21a0e915": 1,
+    "t_e749e40ede3721": 1
+  }
+}
