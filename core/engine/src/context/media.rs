@@ -2,8 +2,10 @@ use super::*;
 
 pub(super) const RECENT_TOOL_IMAGE_ROUNDS: usize = 2;
 pub(super) const MAX_RECENT_SEEN_TOOL_IMAGES: usize = 2;
-pub(super) const STALE_TOOL_IMAGE_TRIGGER_COUNT: usize = 6;
-pub(super) const STALE_TOOL_IMAGE_TRIGGER_BYTES: usize = 4 * 1024 * 1024;
+// 检查点创建会重排保留后缀的缓存前缀；仅在陈旧工具图像累计达到显著数量或接近 16 MiB 线请求上限前才主动脱水，
+// 避免小批量多图读取（如 6–20 张分页/局部截图）每隔数轮触发全量摘要并击穿保留后缀 KV Cache。
+pub(super) const STALE_TOOL_IMAGE_TRIGGER_COUNT: usize = 24;
+pub(super) const STALE_TOOL_IMAGE_TRIGGER_BYTES: usize = 8 * 1024 * 1024;
 
 /// 仅在检查点创建时刻确定保留后缀中的历史工具图像脱水集；普通轮次不重新计算，保证同一检查点周期内请求前缀恒定。
 pub(super) fn plan_dehydrated_tool_media(

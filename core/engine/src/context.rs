@@ -1398,8 +1398,9 @@ impl Engine {
         let media_cooling_down = tool_media_trigger && active_item_count < media_retry_at;
         let tool_media = tool_media_trigger && !media_cooling_down;
         if tool_media {
+            // 单次 tool_program 批量读图即可新增 5–10 条子记录；留足冷却步长避免可选媒体压缩回退后紧邻重试。
             cell.tool_media_compaction_retry_items
-                .store(active_item_count.saturating_add(4), Ordering::Relaxed);
+                .store(active_item_count.saturating_add(16), Ordering::Relaxed);
         } else if media_retry_at > 0 && current_request.is_some() && !tool_media_watermark {
             cell.tool_media_compaction_retry_items
                 .store(0, Ordering::Relaxed);

@@ -4052,7 +4052,9 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
         png
     }
 
-    struct MultiScreenshotHost;
+    struct MultiScreenshotHost {
+        payload_len: usize,
+    }
     #[async_trait::async_trait]
     impl areal_engine::tools::DynamicToolHost for MultiScreenshotHost {
         fn id(&self) -> &str {
@@ -4067,7 +4069,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
             _: tokio_util::sync::CancellationToken,
         ) -> anyhow::Result<DynamicToolResponse> {
             let idx = request["arguments"]["index"].as_u64().unwrap();
-            let png = valid_png_with_tag(b'A' + (idx as u8), 2048);
+            let png = valid_png_with_tag(b'A' + (idx as u8), self.payload_len);
             Ok(DynamicToolResponse {
                 raw_mcp_result: None,
                 success: true,
@@ -4088,182 +4090,216 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
         }
     }
 
-    let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let summary_count = Arc::new(AtomicUsize::new(0));
-    let solve_clone = solve_bodies.clone();
-    let summary_clone = summary_count.clone();
-    let step = Arc::new(AtomicUsize::new(0));
-    let step_clone = step.clone();
+    async fn run_vision_loop(
+        payload_len: usize,
+        shot_rounds: usize,
+    ) -> (areal_protocol::Thread, usize, Vec<String>) {
+        let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let summary_count = Arc::new(AtomicUsize::new(0));
+        let solve_clone = solve_bodies.clone();
+        let summary_clone = summary_count.clone();
+        let step = Arc::new(AtomicUsize::new(0));
+        let step_clone = step.clone();
 
-    let app = Router::new().route(
-        "/v1/responses",
-        post(move |body: axum::body::Bytes| {
-            let solve_clone = solve_clone.clone();
-            let summary_clone = summary_clone.clone();
-            let step_clone = step_clone.clone();
-            async move {
-                let raw = String::from_utf8(body.to_vec()).unwrap();
-                let parsed: Value = serde_json::from_str(&raw).unwrap();
-                let is_naming = parsed["input"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|m| {
-                        m["role"] == "system"
-                            && m["content"]
-                                .to_string()
-                                .contains("Generate a concise semantic session title")
-                    });
-                let is_summary = parsed["tool_choice"] == "none"
-                    && parsed["input"].as_array().into_iter().flatten().any(|m| {
-                        (m["role"] == "developer" || m["role"] == "system")
-                            && m["content"]
-                                .to_string()
-                                .contains("dedicated checkpoint writer")
-                    });
-                if is_naming {
-                    let wire = format!(
-                        "data: {}\n\ndata: {}\n\n",
-                        json!({"type":"response.output_text.delta","delta":"Vision Title"}),
-                        json!({"type":"response.completed","response":{"id":"resp_name","status":"completed","usage":{"input_tokens":20,"output_tokens":4,"total_tokens":24}}}),
-                    );
-                    return (
-                        axum::http::StatusCode::OK,
-                        [("content-type", "text/event-stream")],
-                        wire,
-                    );
-                }
-                let wire = if is_summary {
-                    summary_clone.fetch_add(1, Ordering::SeqCst);
-                    let text = "Earlier layout screenshots verified; continue final checks.";
-                    format!(
-                        "data: {}\n\ndata: {}\n\n",
-                        json!({"type":"response.output_text.delta","delta":text}),
-                        json!({"type":"response.completed","response":{"id":"resp_sum","status":"completed","usage":{"input_tokens":80,"output_tokens":16,"total_tokens":96}}}),
-                    )
-                } else {
-                    solve_clone.lock().unwrap().push(raw);
-                    let round = step_clone.fetch_add(1, Ordering::SeqCst) + 1;
-                    if round <= 9 {
-                        let args = json!({"index":round}).to_string();
-                        let call_id = format!("call_shot_{round}");
-                        let note = format!("Checking screenshot {round}");
-                        let msg = json!({"id":format!("msg_{round}"),"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":note}]});
-                        let fc = json!({"id":format!("fc_{round}"),"type":"function_call","call_id":call_id,"name":"capture_shot","arguments":args});
-                        format!(
-                            "data: {}\n\ndata: {}\n\ndata: {}\n\n",
-                            json!({"type":"response.output_text.delta","delta":note}),
-                            json!({"type":"response.output_item.done","output_index":1,"item":fc}),
-                            json!({"type":"response.completed","response":{"id":format!("resp_{round}"),"status":"completed","output":[msg,fc],"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}}),
-                        )
-                    } else {
-                        let done = "All layout screenshots verified.";
-                        let msg = json!({"id":"msg_done","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":done}]});
-                        format!(
-                            "data: {}\n\ndata: {}\n\n",
-                            json!({"type":"response.output_text.delta","delta":done}),
-                            json!({"type":"response.completed","response":{"id":"resp_done","status":"completed","output":[msg],"usage":{"input_tokens":100,"output_tokens":12,"total_tokens":112}}}),
+        let app = Router::new()
+            .route(
+                "/v1/responses",
+                post(move |body: axum::body::Bytes| {
+                    let solve_clone = solve_clone.clone();
+                    let summary_clone = summary_clone.clone();
+                    let step_clone = step_clone.clone();
+                    async move {
+                        let raw = String::from_utf8(body.to_vec()).unwrap();
+                        let parsed: Value = serde_json::from_str(&raw).unwrap();
+                        let is_naming =
+                            parsed["input"].as_array().into_iter().flatten().any(|m| {
+                                m["role"] == "system"
+                                    && m["content"]
+                                        .to_string()
+                                        .contains("Generate a concise semantic session title")
+                            });
+                        let is_summary = parsed["tool_choice"] == "none"
+                            && parsed["input"].as_array().into_iter().flatten().any(|m| {
+                                (m["role"] == "developer" || m["role"] == "system")
+                                    && m["content"]
+                                        .to_string()
+                                        .contains("dedicated checkpoint writer")
+                            });
+                        if is_naming {
+                            let wire = format!(
+                                "data: {}\n\ndata: {}\n\n",
+                                json!({"type":"response.output_text.delta","delta":"Vision Title"}),
+                                json!({"type":"response.completed","response":{"id":"resp_name","status":"completed","usage":{"input_tokens":20,"output_tokens":4,"total_tokens":24}}}),
+                            );
+                            return (
+                                axum::http::StatusCode::OK,
+                                [("content-type", "text/event-stream")],
+                                wire,
+                            );
+                        }
+                        let wire = if is_summary {
+                            summary_clone.fetch_add(1, Ordering::SeqCst);
+                            let text =
+                                "Earlier layout screenshots verified; continue final checks.";
+                            format!(
+                                "data: {}\n\ndata: {}\n\n",
+                                json!({"type":"response.output_text.delta","delta":text}),
+                                json!({"type":"response.completed","response":{"id":"resp_sum","status":"completed","usage":{"input_tokens":80,"output_tokens":16,"total_tokens":96}}}),
+                            )
+                        } else {
+                            solve_clone.lock().unwrap().push(raw);
+                            let round = step_clone.fetch_add(1, Ordering::SeqCst) + 1;
+                            if round <= shot_rounds {
+                                let args = json!({"index":round}).to_string();
+                                let call_id = format!("call_shot_{round}");
+                                let note = format!("Checking screenshot {round}");
+                                let msg = json!({"id":format!("msg_{round}"),"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":note}]});
+                                let fc = json!({"id":format!("fc_{round}"),"type":"function_call","call_id":call_id,"name":"capture_shot","arguments":args});
+                                format!(
+                                    "data: {}\n\ndata: {}\n\ndata: {}\n\n",
+                                    json!({"type":"response.output_text.delta","delta":note}),
+                                    json!({"type":"response.output_item.done","output_index":1,"item":fc}),
+                                    json!({"type":"response.completed","response":{"id":format!("resp_{round}"),"status":"completed","output":[msg,fc],"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}}),
+                                )
+                            } else {
+                                let done = "All layout screenshots verified.";
+                                let msg = json!({"id":"msg_done","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":done}]});
+                                format!(
+                                    "data: {}\n\ndata: {}\n\n",
+                                    json!({"type":"response.output_text.delta","delta":done}),
+                                    json!({"type":"response.completed","response":{"id":"resp_done","status":"completed","output":[msg],"usage":{"input_tokens":100,"output_tokens":12,"total_tokens":112}}}),
+                                )
+                            }
+                        };
+                        (
+                            axum::http::StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            wire,
                         )
                     }
-                };
-                (
-                    axum::http::StatusCode::OK,
-                    [("content-type", "text/event-stream")],
-                    wire,
-                )
-            }
-        }),
-    );
+                }),
+            )
+            .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024));
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    let dir = tempfile::tempdir().unwrap();
-    let model = HttpModel::with_protocol(
-        endpoint,
-        "vision-fixture".into(),
-        None,
-        ModelProtocol::Responses,
-    )
-    .unwrap()
-    .with_options(areal_engine::model::ModelOptions {
-        context_window_tokens: Some(256_000),
-        ..Default::default()
-    })
-    .unwrap();
-    let engine = Engine::open(
-        dir.path(),
-        Arc::new(model),
-        Limits {
-            watchdog_disable: true,
-            context_auto_compaction: true,
-            ..Limits::default()
-        },
-    )
-    .unwrap();
-    let thread = engine
-        .create_with_tools(
-            dir.path().to_string_lossy().into(),
-            vec![ToolDefinition {
-                name: "capture_shot".into(),
-                description: "Inspect rendered screenshot".into(),
-                input_schema: json!({"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}),
-                output_schema: None,
-            }],
-            Arc::new(MultiScreenshotHost),
+        let dir = tempfile::tempdir().unwrap();
+        let model = HttpModel::with_protocol(
+            endpoint,
+            "vision-fixture".into(),
+            None,
+            ModelProtocol::Responses,
         )
-        .await
+        .unwrap()
+        .with_options(areal_engine::model::ModelOptions {
+            context_window_tokens: Some(256_000),
+            ..Default::default()
+        })
         .unwrap();
-
-    engine
-        .start(
-            &thread.id,
-            vec![Input::text("Iteratively verify 9 layout screenshots.")],
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(model),
+            Limits {
+                watchdog_disable: true,
+                context_auto_compaction: true,
+                ..Limits::default()
+            },
         )
-        .await
         .unwrap();
-    let finished =
-        tokio::time::timeout(std::time::Duration::from_secs(10), engine.wait(&thread.id))
+        let thread = engine
+            .create_with_tools(
+                dir.path().to_string_lossy().into(),
+                vec![ToolDefinition {
+                    name: "capture_shot".into(),
+                    description: "Inspect rendered screenshot".into(),
+                    input_schema: json!({"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}),
+                    output_schema: None,
+                }],
+                Arc::new(MultiScreenshotHost { payload_len }),
+            )
             .await
-            .unwrap()
             .unwrap();
+
+        engine
+            .start(
+                &thread.id,
+                vec![Input::text("Iteratively verify layout screenshots.")],
+            )
+            .await
+            .unwrap();
+        let finished =
+            tokio::time::timeout(std::time::Duration::from_secs(15), engine.wait(&thread.id))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            finished.turns[0].status,
+            TurnStatus::Completed,
+            "{:?}",
+            finished.turns[0].error
+        );
+        engine.shutdown().await;
+        server.abort();
+        let solves = solve_bodies.lock().unwrap().clone();
+        (finished, summary_count.load(Ordering::SeqCst), solves)
+    }
+
+    // 1. 低水位多图回归保护：9 张小图（6 张陈旧图、远低于 24 张与 8 MiB 水位）严禁提前触发压缩风暴，且每轮请求严格追加前缀以保持 KV Cache 命中。
+    let (low_finished, low_summaries, low_solves) = run_vision_loop(2048, 9).await;
     assert_eq!(
-        finished.turns[0].status,
-        TurnStatus::Completed,
-        "{:?}",
-        finished.turns[0].error
+        low_summaries, 0,
+        "small screenshot batches below media watermarks must not thrash compaction"
     );
+    assert!(low_finished.context_checkpoint.is_none());
+    assert_eq!(low_solves.len(), 10);
+    let parsed_low: Vec<Value> = low_solves
+        .iter()
+        .map(|raw| serde_json::from_str(raw).unwrap())
+        .collect();
+    for pair in parsed_low.windows(2) {
+        assert_eq!(pair[0]["instructions"], pair[1]["instructions"]);
+        assert_eq!(pair[0]["tools"], pair[1]["tools"]);
+        let prev_in = pair[0]["input"].as_array().unwrap();
+        let next_in = pair[1]["input"].as_array().unwrap();
+        assert!(next_in.len() > prev_in.len());
+        assert_eq!(
+            &next_in[..prev_in.len()],
+            prev_in.as_slice(),
+            "ordinary multi-image rounds must keep byte-identical append-only KV-cache prefix"
+        );
+    }
+
+    // 2. 高水位主动脱水保护：单张约 1.67 MiB base64，累计 5 张陈旧图（~8.33 MiB >= 8 MiB 水位，且全包 < 14 MiB wire_byte_trigger 与 256k token 窗口）时自动触发 1 次媒体水位压缩。
+    let hi_payload = 1_310_720;
+    let (finished, summaries, solves) = run_vision_loop(hi_payload, 8).await;
     let checkpoint = finished
         .context_checkpoint
         .as_ref()
-        .expect("stale tool media watermark must create a checkpoint automatically");
+        .expect("stale tool media byte watermark must create a checkpoint automatically");
     assert!(
         checkpoint.dehydrated_tool_media.len() >= 5,
         "expected stale tool images in retained suffix to dehydrate, got {:?}",
         checkpoint.dehydrated_tool_media
     );
     assert_eq!(
-        summary_count.load(Ordering::SeqCst),
-        1,
-        "9 screenshots should trigger exactly 1 media-watermark compaction"
+        summaries, 1,
+        "8 large screenshots should trigger exactly 1 media-watermark compaction"
     );
 
-    let solves = solve_bodies.lock().unwrap().clone();
-    assert_eq!(solves.len(), 10);
-    let marker_b64 = |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), 2048));
+    assert_eq!(solves.len(), 9);
+    let marker_b64 =
+        |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), hi_payload));
     let final_wire = solves.last().unwrap();
-    for stale_idx in 1..=6 {
+    for stale_idx in 1..=5 {
         assert!(
             !final_wire.contains(&marker_b64(stale_idx)),
             "stale screenshot {stale_idx} base64 must be dehydrated from final Solve wire body"
         );
     }
     assert!(
-        final_wire.contains(&marker_b64(9)),
-        "unobserved trailing screenshot 9 must remain materialized in final Solve wire body"
+        final_wire.contains(&marker_b64(8)),
+        "unobserved trailing screenshot 8 must remain materialized in final Solve wire body"
     );
-
-    engine.shutdown().await;
-    server.abort();
 }
