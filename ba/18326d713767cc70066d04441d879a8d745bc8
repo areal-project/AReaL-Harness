@@ -1,0 +1,84 @@
+clients/gui/scripts/package.mjs
+  s_d8d15143fd24ab::t_c90a4809ab37a8 303-304
+scripts/release-artifacts.py
+  s_d8d15143fd24ab::t_9700b85f368e9c 117
+core/mcp/tests/optional.rs
+  s_d8d15143fd24ab::t_b12e87b479f70e 127-130,132-138,140,142-148,150-161
+  s_d8d15143fd24ab::t_574eb0a2dbb57b 131,139,141,149
+docs/guides/installation.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 18
+core/host/src/server_tests.rs
+  s_d8d15143fd24ab::t_2fe07ba5f3a9ab 3365,3367-3370,3372-3416,3418-3461
+  s_d8d15143fd24ab::t_9f0b19f4b14d5a 3361-3364,3366,3371,3417
+docs/guides/installation.en.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 18
+docs/guides/cli-tui.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 15
+docs/guides/cli-tui.en.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 15
+docs/guides/mcp.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 19,23
+scripts/tests/test_release.py
+  s_d8d15143fd24ab::t_16c7a36677ca63 8,378,385,392,408-412,416,440,442-443,461-462,470
+  s_d8d15143fd24ab::t_9700b85f368e9c 393-407
+  s_d8d15143fd24ab::t_bfc626485cf7fb 379-384,386,423-426,429,436-439,441,444-450,460
+docs/guides/tools.en.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 115
+docs/design/backend-lifecycle.en.md
+  s_d8d15143fd24ab::t_6f5cbf68c64b42 32-33
+scripts/package.py
+  s_d8d15143fd24ab::t_9700b85f368e9c 260-264,275,281-304,306-311,369-370
+  s_d8d15143fd24ab::t_5ba8f0bfefc284 305
+docs/development/releasing.en.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 11,21,34
+docs/design/backend-lifecycle.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 32-33
+docs/development/releasing.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 11,21,34
+docs/guides/tools.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 118
+.github/workflows/release.yml
+  s_d8d15143fd24ab::t_c90a4809ab37a8 96-108,110-111
+docs/guides/mcp.en.md
+  s_d8d15143fd24ab::t_9700b85f368e9c 19,23
+core/engine/src/tools/registry.rs
+  s_d8d15143fd24ab::t_93448a391e09f9 2-4,535-538,549-551,890-964
+core/host/src/server.rs
+  s_d8d15143fd24ab::t_04803e06abd2c4 742-764,3893-3906,3958,3960
+core/mcp/src/config.rs
+  s_d8d15143fd24ab::t_8de1556180866f 44-52,54,70-71
+core/mcp/src/lib.rs
+  s_d8d15143fd24ab::t_bdfbcb32e7ad48 43-46,614,616,941-965,987-988,1008-1013,1017
+core/mcp/src/plugin.rs
+  s_d8d15143fd24ab::t_181c632120b5b5 491
+core/mcp/tests/optional-server.py
+  s_d8d15143fd24ab::t_a027cd590ec1ee 16-20
+core/protocol/src/lib.rs
+  s_d8d15143fd24ab::t_105a00393f11ad 26-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ba18326d713767cc70066d04441d879a8d745bc8",
+  "prompts": {},
+  "sessions": {
+    "s_d8d15143fd24ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283fe-a89a-73e0-b613-2a188e9f15d7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16c7a36677ca63": 1,
+    "t_2fe07ba5f3a9ab": 1,
+    "t_44a2baf60a6d51": 1,
+    "t_6f5cbf68c64b42": 1,
+    "t_9700b85f368e9c": 1,
+    "t_b12e87b479f70e": 1,
+    "t_c90a4809ab37a8": 1,
+    "t_e90ec94d6e9017": 1
+  }
+}
