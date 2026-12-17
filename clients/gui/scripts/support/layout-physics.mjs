@@ -94,7 +94,7 @@ export function inspectStripPhysics(
     )
       fail("uniform", item, ...[label, close].filter(Boolean));
     if (
-      gutter > 0 &&
+      gutter > epsilonPx &&
       box.height > list.clientHeight &&
       ["auto", "scroll"].includes(style.overflowX)
     )
@@ -107,6 +107,7 @@ export function inspectStripPhysics(
     if (
       label &&
       label.scrollWidth > label.clientWidth + epsilonPx &&
+      getComputedStyle(label).overflowX !== "visible" &&
       getComputedStyle(label).textOverflow !== "ellipsis" &&
       !label.closest('[data-layout-role="fade-mask"]')
     )
@@ -132,8 +133,18 @@ export function inspectLayoutPhysics(
     interactiveSelector = 'button,[role="button"],[role="tab"],[role="menuitem"],a,input,textarea,select',
   } = {},
 ) {
-  const portal =
-    'dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"],[role="tooltip"],[popover]:popover-open,[data-slot$="-content"]';
+  const portal = [
+    'dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"],[role="tooltip"],[popover]:popover-open',
+    '[data-slot="dialog-content"]',
+    '[data-slot="sheet-content"]',
+    '[data-slot="popover-content"]',
+    '[data-slot="select-content"]',
+    '[data-slot="tooltip-content"]',
+    '[data-slot="dropdown-menu-content"]',
+    '[data-slot="dropdown-menu-sub-content"]',
+    '[data-slot="context-menu-content"]',
+    '[data-slot="context-menu-sub-content"]',
+  ].join(",");
   const active = '[data-active],[aria-selected="true"],:focus-within';
   const violations = [];
   const cache = new Map();
@@ -153,10 +164,13 @@ export function inspectLayoutPhysics(
     }
     return cache.get(el);
   }
-  const visible = ({ el, box }) =>
+  const interactive = (el) =>
+    el.matches(interactiveSelector) || !!el.querySelector(interactiveSelector);
+  const visible = ({ el, box, role }) =>
     box.width > 0 &&
     box.height > 0 &&
-    !el.closest('[hidden],[inert],[aria-hidden="true"]') &&
+    !el.closest("[hidden],[inert]") &&
+    (!el.closest('[aria-hidden="true"]') || interactive(el) || role !== null) &&
     el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   function fail(rule, node, other) {
     const { el, layer, role } = node;
@@ -176,9 +190,19 @@ export function inspectLayoutPhysics(
   const outsideX = (a, b) => a.left < b.left - eps || a.right > b.right + eps;
   const outsideY = (a, b) => a.top < b.top - eps || a.bottom > b.bottom + eps;
   const scrolls = (value) => value === "auto" || value === "scroll";
-  const interactive = (el) =>
-    el.matches(interactiveSelector) || !!el.querySelector(interactiveSelector);
   const hasText = (el) => !!el.textContent.trim();
+  function checkLabelClearance(overlay, peer) {
+    if (peer.role === "fade-mask") return;
+    if (!peer.el.childElementCount) {
+      if (hasText(peer.el) && overlaps(overlay.box, peer.box))
+        fail("affordance-label-overlap", overlay, peer);
+      return;
+    }
+    for (const child of peer.el.children) {
+      const node = measure(child);
+      if (visible(node)) checkLabelClearance(overlay, node);
+    }
+  }
   function checkClip(node) {
     const { el, box, layer } = node;
     const control = el.matches(interactiveSelector);
@@ -195,20 +219,20 @@ export function inspectLayoutPhysics(
         bottom: top + parent.clientHeight,
       };
       const relevant = el.matches(active) || !!el.closest('[data-active],[aria-selected="true"]');
-      if (
-        scrolls(x) &&
-        parent.offsetHeight -
+      if (scrolls(x) && !scrolls(y)) {
+        const gutter =
+          parent.offsetHeight -
           parseFloat(ancestor.style.borderTopWidth) -
-          parseFloat(ancestor.style.borderBottomWidth) >
-          parent.clientHeight &&
-        box.height > parent.clientHeight
-      )
-        fail("scrollbar-height-crowding", node, ancestor);
+          parseFloat(ancestor.style.borderBottomWidth) -
+          parent.clientHeight;
+        if (gutter > eps && box.height > parent.clientHeight + eps)
+          fail("scrollbar-height-crowding", node, ancestor);
+      }
       if (layer === 2 && (scrolls(x) || scrolls(y))) {
         if (outsideX(box, port)) fail("sticky-overflow", node, ancestor);
         break;
       }
-      if (control || media || el.matches(active)) {
+      if (node.role !== "edge-resizer" && (control || media || el.matches(active))) {
         const clipX = x === "hidden" || x === "clip" || (scrolls(x) && relevant);
         const clipY = y === "hidden" || y === "clip" || (scrolls(y) && relevant);
         if (
@@ -230,9 +254,7 @@ export function inspectLayoutPhysics(
         if (layer !== 1 || outsideX(box, bounds) || outsideY(box, bounds))
           fail("affordance-outside-host", node, host);
         if (host.el.matches("[data-active],:hover,:focus-within"))
-          for (const peer of flow)
-            if (hasText(peer.el) && peer.role !== "fade-mask" && overlaps(box, peer.box))
-              fail("affordance-label-overlap", node, peer);
+          for (const peer of flow) checkLabelClearance(node, peer);
         break;
       case "badge-anchor":
         if (
@@ -304,11 +326,11 @@ export function inspectLayoutPhysics(
     )
       fail("portal-viewport", node);
     if (
-      !el.childElementCount &&
-      hasText(el) &&
-      el.closest(interactiveSelector) &&
+      style.overflowX !== "visible" &&
       el.clientWidth &&
       el.scrollWidth > el.clientWidth + eps &&
+      Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim()) &&
+      el.closest(interactiveSelector) &&
       style.textOverflow !== "ellipsis" &&
       !el.closest('[data-layout-role="fade-mask"]')
     )
@@ -320,12 +342,16 @@ export function inspectLayoutPhysics(
         for (let j = 0; j < i; j++)
           if (overlaps(flow[i].box, flow[j].box)) fail("flow-sibling-overlap", flow[i], flow[j]);
     if (stripSelectors.some((selector) => el.matches(selector))) {
+      const vertical =
+        el.getAttribute("aria-orientation") === "vertical" ||
+        style.flexDirection.startsWith("column");
       if (el.dataset.variant === "strip" && style.borderRadius !== "0px") fail("unclipped", node);
       for (const child of flow) {
         const b = child.box;
-        if (Math.abs(b.top + b.height / 2 - box.top - box.height / 2) > eps)
+        if (!vertical && Math.abs(b.top + b.height / 2 - box.top - box.height / 2) > eps)
           fail("aligned", child, node);
         if (
+          !vertical &&
           el.matches('[role="tablist"]') &&
           (Math.abs(b.height - flow[0].box.height) > eps || b.height > el.clientHeight + eps)
         )

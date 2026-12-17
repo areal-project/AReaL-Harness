@@ -11,9 +11,24 @@ export const STRESS_LABELS = Object.freeze({
 // 在应用模块首次读取偏好之前写入，也支持没有挂载 useWorkbenchAppearance 的组件夹具。
 export function seedPreferences({ fontSize, ...preferences }) {
   const key = "areal-gui:application-preferences";
-  const current = JSON.parse(localStorage.getItem(key) ?? "{}");
-  localStorage.setItem(key, JSON.stringify({ ...current, ...preferences, contentSize: fontSize }));
-  localStorage.setItem("areal-gui:font-size", String(fontSize));
+  try {
+    const raw = localStorage.getItem(key);
+    let current = {};
+    if (raw) {
+      try {
+        current = JSON.parse(raw);
+      } catch {
+        // 损坏的偏好由夹具重建。
+      }
+    }
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...current, ...preferences, contentSize: fontSize }),
+    );
+    localStorage.setItem("areal-gui:font-size", String(fontSize));
+  } catch {
+    // 初始化脚本也会在禁止访问存储的沙箱子帧中执行。
+  }
 }
 
 export async function applyDirtyEnvironment(page, fontSize) {

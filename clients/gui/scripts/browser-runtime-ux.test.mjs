@@ -1156,6 +1156,20 @@ try {
       }
     }
   }
+  await applyDirtyEnvironment(page, 14);
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return {
+        ui: style.getPropertyValue("--ui-font-size").trim(),
+        content: style.getPropertyValue("--content-font-size").trim(),
+        fontSize: localStorage.getItem("areal-gui:font-size"),
+        contentSize: JSON.parse(localStorage.getItem("areal-gui:application-preferences"))
+          .contentSize,
+      };
+    }),
+    { ui: "14px", content: "14px", fontSize: "14", contentSize: 14 },
+  );
   for (const theme of ["light", "dark"]) {
     await reset();
     await page.evaluate((theme) => {

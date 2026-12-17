@@ -65,6 +65,8 @@ export default defineRule({
       if (
         node.type === "ChainExpression" ||
         node.type === "TSAsExpression" ||
+        node.type === "TSSatisfiesExpression" ||
+        node.type === "TSTypeAssertion" ||
         node.type === "TSNonNullExpression"
       )
         return isChromium(node.expression);
@@ -80,23 +82,37 @@ export default defineRule({
           message: "Use scripts/support/test-browser-launch.mjs to retain native scrollbars.",
         });
     }
+    function bind(pattern: ESTree.Node, fromChromium: boolean) {
+      if (pattern.type === "Identifier" && fromChromium) names.add(pattern.name);
+      if (pattern.type === "AssignmentPattern")
+        bind(pattern.left, fromChromium || isChromium(pattern.right));
+      if (pattern.type !== "ObjectPattern") return;
+      for (const prop of pattern.properties) {
+        if (prop.type !== "Property") continue;
+        const name = key(prop.key, prop.computed);
+        if (fromChromium) check(prop, name);
+        bind(prop.value, name === "chromium");
+      }
+    }
     return {
       ImportSpecifier(node) {
         if (key(node.imported) === "chromium") names.add(node.local.name);
       },
       VariableDeclarator(node) {
-        if (!node.init) return;
-        if (node.id.type === "Identifier" && isChromium(node.init)) names.add(node.id.name);
-        if (node.id.type !== "ObjectPattern") return;
-        for (const prop of node.id.properties) {
-          if (prop.type !== "Property") continue;
-          const name = key(prop.key, prop.computed);
-          if (name === "chromium" && prop.value.type === "Identifier") names.add(prop.value.name);
-          if (isChromium(node.init)) check(prop, name);
-        }
+        if (node.init) bind(node.id, isChromium(node.init));
+      },
+      AssignmentExpression(node) {
+        if (node.operator === "=") bind(node.left, isChromium(node.right));
       },
       MemberExpression(node) {
         if (isChromium(node.object)) check(node, key(node.property, node.computed));
+      },
+      "Program:exit"(node) {
+        if (remaining.length)
+          context.report({
+            node,
+            message: "Unused Chromium launch allowance for " + path + ": " + remaining.join(", "),
+          });
       },
     };
   },

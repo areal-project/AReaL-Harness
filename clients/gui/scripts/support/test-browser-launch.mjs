@@ -25,15 +25,20 @@ export function buildChromiumLaunchOptions({
   args = [],
   ...options
 } = {}) {
-  const ignore = new Set(ignoreDefaultArgs);
-  if (preserveScrollbars) for (const arg of DIRTY_ENV_IGNORE_DEFAULT_ARGS) ignore.add(arg);
+  let ignore = ignoreDefaultArgs;
+  if (ignore === false && preserveScrollbars) ignore = [];
+  if (Array.isArray(ignore)) {
+    const argsToIgnore = new Set(ignore);
+    if (preserveScrollbars) for (const arg of DIRTY_ENV_IGNORE_DEFAULT_ARGS) argsToIgnore.add(arg);
+    ignore = [...argsToIgnore];
+  }
   const flags =
     process.getuid?.() === 0 && !args.includes("--no-sandbox") ? ["--no-sandbox", ...args] : args;
   return {
     headless: true,
     ...options,
     ...(!options.channel && !options.executablePath ? resolveTestBrowserExecutable() : {}),
-    ...(ignore.size && { ignoreDefaultArgs: [...ignore] }),
+    ...((typeof ignore === "boolean" || ignore.length) && { ignoreDefaultArgs: ignore }),
     ...(flags.length && { args: flags }),
   };
 }

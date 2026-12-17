@@ -61,3 +61,15 @@ test("resolves explicit overrides before platform defaults", () => {
     { channel: "chrome" },
   );
 });
+
+test("boolean ignoreDefaultArgs preserves Playwright semantics and scrollbar defaults", () => {
+  for (const preserveScrollbars of [true, false]) {
+    const options = (ignoreDefaultArgs) =>
+      buildChromiumLaunchOptions({ preserveScrollbars, ignoreDefaultArgs });
+    assert.equal(options(true).ignoreDefaultArgs, true);
+    assert.deepEqual(
+      options(false).ignoreDefaultArgs,
+      preserveScrollbars ? ["--hide-scrollbars"] : false,
+    );
+  }
+});
