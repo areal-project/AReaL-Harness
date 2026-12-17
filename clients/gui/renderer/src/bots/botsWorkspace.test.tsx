@@ -952,6 +952,7 @@ describe("Gateway Bot UI surfaces", () => {
     );
     expect(chatHtml).toContain("decision-card");
     expect(chatHtml).toContain('data-slot="hover-actions"');
+    expect(chatHtml).not.toMatch(/<span(?=[^>]*data-slot="hover-actions")[^>]*data-layout-role=/);
     expect(chatHtml).toContain("areal-activity-row");
     expect(chatHtml).toContain('data-testid="bot-streaming-draft"');
     expect(chatHtml).toContain("正在推送流式回复…");

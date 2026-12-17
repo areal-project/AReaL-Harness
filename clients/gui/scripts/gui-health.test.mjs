@@ -1,3 +1,4 @@
+import { layoutRoleCounts } from "./design-system-rules.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile, rename } from "node:fs/promises";
@@ -680,4 +681,29 @@ test("layout roles require exact, reasoned registration against base", async (t)
   assert.equal(approved.status, 0, approved.stderr);
   await f.put(file, view);
   assert.match(check().stderr, /registry must match/);
+});
+
+test("layout role counts cover computed keys, namespaces and dataset writes", () => {
+  const counts = (source) => layoutRoleCounts("packages/ui/src/view.tsx", source);
+  for (const source of [
+    'el.dataset.layoutRole = "skip"',
+    'el.dataset["layoutRole"] = "skip"',
+    'el["dataset"][`layoutRole`] = "fade-mask"',
+    'el["setAttribute"]("data-layout-role", "skip")',
+    'el.setAttribute(`data-layout-role`, "skip")',
+    'el[`setAttributeNS`](null, "data-layout-role", role)',
+    '<div {...{[`data-layout-role`]: "skip"}} />',
+  ])
+    assert.throws(() => counts(source), /invalid data-layout-role/, source);
+  assert.deepEqual(
+    counts(
+      [
+        'el["setAttribute"]("data-layout-role", "fade-mask")',
+        'el.setAttribute(`data-layout-role`, "fade-mask")',
+        'el[`setAttributeNS`](null, "data-layout-role", "fade-mask")',
+        '<div {...{[`data-layout-role`]: "fade-mask"}} />',
+      ].join(";"),
+    ),
+    { "fade-mask": 4 },
+  );
 });

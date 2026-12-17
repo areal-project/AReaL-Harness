@@ -52,4 +52,25 @@ test("layout evidence is opt-in on success and gives the verifier labeled violat
   assert.equal(oracles[0].passed, false);
   assert.deepEqual(oracles[0].violations, ["parent-clip button"]);
   assert.equal(contactSheet.contactSheetPath, join(dirname(report), "contact-sheet.png"));
+
+  const persistent = { ...context, browser: () => null };
+  const collapsed = { boundingBox: () => ({ x: 0, y: 0, width: 0, height: 30 }) };
+  const fallback = await emitLayoutEvidence(
+    {
+      context: () => persistent,
+      screenshot({ path, clip }) {
+        assert.equal(clip, undefined);
+        return writeFile(path, "viewport");
+      },
+    },
+    collapsed,
+    "collapsed",
+    [{ rule: "shell-overflow", selector: "div" }],
+    dir,
+  );
+  assert.equal(closed, 3);
+  assert.deepEqual(
+    (await createJourney({ report: fallback })).scenarios[0].run().oracles[0].violations,
+    ["shell-overflow div"],
+  );
 });

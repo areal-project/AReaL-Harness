@@ -58,13 +58,17 @@ export async function emitLayoutEvidence(page, region, label, violations, direct
     path: join(outDir, "region.png"),
     caption: label + " · " + (rules.join(", ") || "PASS"),
   };
-  await page.screenshot({ path: current.path, clip: (await region.boundingBox()) ?? undefined });
+  const box = await region.boundingBox();
+  const clip = box && box.width > 0 && box.height > 0 ? box : undefined;
+  await page.screenshot({ path: current.path, clip });
   const overview = { path: join(outDir, "viewport.png"), caption: label + " · viewport" };
   const before = previous.get(page);
   if (!before) await page.screenshot({ path: overview.path });
   if (requested) previous.set(page, current);
   const items = [before ?? overview, current];
-  const context = await page.context().browser().newContext();
+  const source = page.context();
+  const browser = source.browser();
+  const context = browser ? await browser.newContext() : source;
   try {
     await buildContactSheet(context, {
       outDir,
@@ -73,7 +77,7 @@ export async function emitLayoutEvidence(page, region, label, violations, direct
       items,
     });
   } finally {
-    await context.close();
+    if (context !== source) await context.close();
   }
   const path = join(outDir, "report.json");
   await writeFile(

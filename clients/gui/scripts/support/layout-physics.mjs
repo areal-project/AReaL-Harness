@@ -101,9 +101,13 @@ export function inspectStripPhysics(
       label.scrollWidth > label.clientWidth + epsilonPx &&
       getComputedStyle(label).overflowX !== "visible" &&
       getComputedStyle(label).textOverflow !== "ellipsis" &&
-      !label.closest('[data-layout-role="fade-mask"]')
-    )
-      fail("unmanaged-text-clip", label);
+      getComputedStyle(label).maskImage === "none"
+    ) {
+      // 标签栏边缘的渐隐不能代替单个标签的截断处理。
+      const mask = label.closest('[data-layout-role="fade-mask"]');
+      const tab = label.closest('[role="tab"]') ?? item;
+      if (!mask || !item.contains(mask) || !tab.contains(mask)) fail("unmanaged-text-clip", label);
+    }
   }
   if (
     rect(bar).width >= compactMinWidthPx &&
@@ -327,11 +331,13 @@ export function inspectLayoutPhysics(
       el.clientWidth &&
       el.scrollWidth > el.clientWidth + eps &&
       Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim()) &&
-      el.closest(interactiveSelector) &&
       style.textOverflow !== "ellipsis" &&
-      !el.closest('[data-layout-role="fade-mask"]')
-    )
-      fail("unmanaged-text-clip", node);
+      style.maskImage === "none"
+    ) {
+      const host = el.closest(interactiveSelector);
+      const mask = el.closest('[data-layout-role="fade-mask"]');
+      if (host && (!mask || !host.contains(mask))) fail("unmanaged-text-clip", node);
+    }
     const children = Array.from(el.children, measure).filter(visible);
     const flow = children.filter((child) => child.layer === 0 && child.role !== "bleed-divider");
     if (["flex", "inline-flex", "grid", "inline-grid", "block"].includes(style.display))

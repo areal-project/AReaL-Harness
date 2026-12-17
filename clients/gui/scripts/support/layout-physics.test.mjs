@@ -59,6 +59,7 @@ function box(selector, left = 0, width = 100, top = 0, height = 30, position = "
         .some(
           (s) =>
             s === selector ||
+            (s === '[role="tab"]' && this.role === "tab") ||
             (s === '[aria-hidden="true"]' && this.ariaHidden) ||
             (s === "[hidden]" && this.hidden) ||
             (s === "[inert]" && this.inert) ||
@@ -67,6 +68,9 @@ function box(selector, left = 0, width = 100, top = 0, height = 30, position = "
             (s === "[data-active]" && this.active) ||
             s === '[data-layout-role="' + this.dataset.layoutRole + '"]',
         );
+    },
+    contains(child) {
+      return this === child || this.children.some((node) => node.contains(child));
     },
     closest(css) {
       return this.matches(css) ? this : this.parentElement?.closest(css);
@@ -225,7 +229,27 @@ test("media crop, preview clamp and mask do not excuse horizontal control clippi
   host.dataset.layoutRole = "fade-mask";
   host.style.maskImage = "linear-gradient(...)";
   label.style.textOverflow = "clip";
+  assert.deepEqual(rules(root), ["parent-clip", "unmanaged-text-clip"]);
+  control.dataset.layoutRole = "fade-mask";
+  control.style.maskImage = "linear-gradient(...)";
   assert.deepEqual(rules(root), ["parent-clip"]);
+});
+
+test("strip masks cannot hide clipped tab labels from either inspector", () => {
+  const { bar, list, second, label } = strip();
+  list.dataset.layoutRole = "fade-mask";
+  list.style.maskImage = "linear-gradient(...)";
+  second.role = "tab";
+  label.textContent = "long tab title";
+  label.scrollWidth += 10;
+  const clipped = () => [
+    inspectStripPhysics(bar).violations.some((v) => v.rule === "unmanaged-text-clip"),
+    rules(bar).includes("unmanaged-text-clip"),
+  ];
+  assert.deepEqual(clipped(), [true, true]);
+  label.dataset.layoutRole = "fade-mask";
+  label.style.maskImage = "linear-gradient(...)";
+  assert.deepEqual(clipped(), [false, false]);
 });
 
 test("only overlay content slots form foreground roots", () => {

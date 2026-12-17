@@ -236,8 +236,15 @@ export function implicitButtonFindings(source) {
 // JSX、按条件展开的字面量属性和滚动监听中直接写入的属性都计入同一份清单。
 export function layoutRoleCounts(file, source) {
   const counts = {};
-  if (!source.includes("data-layout-role")) return counts;
+  if (!source.includes("data-layout-role") && !source.includes("layoutRole")) return counts;
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  function staticString(node) {
+    return node && ts.isStringLiteralLike(node) ? node.text : undefined;
+  }
+  function memberName(node) {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node)) return staticString(node.argumentExpression);
+  }
   function record(value) {
     if (
       !ownsLayoutRole(file) ||
@@ -254,13 +261,18 @@ export function layoutRoleCounts(file, source) {
       record(init && ts.isJsxExpression(init) ? init.expression : init);
     } else if (ts.isPropertyAssignment(node)) {
       const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name;
-      if (name.text === "data-layout-role") record(node.initializer);
+      if (staticString(name) === "data-layout-role") record(node.initializer);
+    } else if (ts.isCallExpression(node)) {
+      const method = memberName(node.expression);
+      const index = method === "setAttribute" ? 0 : method === "setAttributeNS" ? 1 : -1;
+      if (index >= 0 && staticString(node.arguments[index]) === "data-layout-role")
+        record(node.arguments[index + 1]);
     } else if (
-      ts.isCallExpression(node) &&
-      node.expression.name?.text === "setAttribute" &&
-      node.arguments[0]?.text === "data-layout-role"
+      ts.isAssignmentExpression(node) &&
+      memberName(node.left) === "layoutRole" &&
+      memberName(node.left.expression) === "dataset"
     ) {
-      record(node.arguments[1]);
+      throw new Error(file + ": invalid data-layout-role assignment via dataset");
     }
     ts.forEachChild(node, visit);
   }

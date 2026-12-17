@@ -25,6 +25,9 @@ describe("conversation read capability", () => {
   it("allows organizing without offering an unavailable archive action", () => {
     const html = render(false, false);
     expect(html).toContain("task-row-actions");
+    expect(html).toMatch(
+      /<span(?=[^>]*data-slot="hover-actions")[^>]*data-layout-role="overlay-affordance"/,
+    );
     expect(html).toContain("任务操作 Observed conversation");
     expect(html).not.toContain("归档");
   });

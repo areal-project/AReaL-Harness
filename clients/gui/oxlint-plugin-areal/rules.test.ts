@@ -849,12 +849,21 @@ describe("valid-layout-role", () => {
     '<div {...{"data-layout-role": role}} />',
     'root.setAttribute("data-layout-role", role)',
     "root.dataset.layoutRole = role",
+    'root.dataset["layoutRole"] = "skip"',
+    'root["dataset"][`layoutRole`] = "fade-mask"',
+    'root["setAttribute"]("data-layout-role", "skip")',
+    'root.setAttribute(`data-layout-role`, "skip")',
+    'root[`setAttributeNS`](null, "data-layout-role", role)',
+    '<div {...{[`data-layout-role`]: "skip"}} />',
   ])("rejects dynamic %s", (src) => {
     expect(check(src).output).toContain("areal(valid-layout-role)");
   });
   test("limits owners to shared components and exact shell paths", () => {
     const src = '<div data-layout-role="fade-mask" />';
     expect(check(src).status).toBe(0);
+    const computed = 'root["setAttributeNS"](null, `data-layout-role`, "fade-mask")';
+    expect(check(computed).status).toBe(0);
+    expect(check(computed, "renderer/src/view.tsx").status).toBe(1);
     expect(check(src, "renderer/src/app-shell/SidePane.tsx").status).toBe(0);
     for (const path of [
       "renderer/src/SidePane.tsx",

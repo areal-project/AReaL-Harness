@@ -19,7 +19,7 @@ exports: ["HoverActions"]
 
 ## 组成
 
-本合同覆盖同模块导出的整组组件：HoverActions。它渲染一个 `span[data-slot="hover-actions"]`，放在行元素的直接子级，行就是悬停范围。
+本合同覆盖同模块导出的整组组件：HoverActions。它渲染一个 `span[data-slot="hover-actions"]`，放在行元素的直接子级，行就是悬停范围。仅当宿主以 `position: absolute` 定位操作区时传入 `overlay`。该属性只声明布局角色，不改变定位。常规文档流中的操作区省略此属性。
 
 ## 状态
 
