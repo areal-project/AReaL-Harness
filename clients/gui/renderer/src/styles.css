@@ -1,10 +1,12 @@
+@layer theme, base, areal, components, utilities;
 @import "katex/dist/katex.min.css";
 @import "tailwindcss" source(".");
 @import "tw-animate-css";
 @import "streamdown/styles.css";
-@import "@areal/ui/styles.css";
+@import "@areal/ui-web/styles.css" layer(areal);
+@import "@areal/ui-tokens/tailwind-theme.css";
 /* 默认明暗调色板只由 tokens.json + theme.ts 生成；首帧使用它，挂载后 useAppearance 以同一函数应用用户偏好。 */
-@import "@areal/ui/themes.css";
+@import "@areal/harness-ui/workbench.css";
 @import "../../../../design/tokens/focus.css";
 
 @import "@xterm/xterm/css/xterm.css";
@@ -34,14 +36,8 @@
 @custom-variant data-horizontal (&[data-orientation="horizontal"]);
 @custom-variant data-vertical (&[data-orientation="vertical"]);
 
-/*
- * styles.css 是从 @zcode/ui 包里被 web/desktop 间接引入的，Tailwind v4 在这种工作区场景下
- * 仅靠 source(".") 不能稳定把 UI 包里的 TSX 组件都加入扫描，像 Select 这类新组件用到的
- * bg-popover、shadow-md、overflow-x-hidden 等 utility 会直接缺席，页面就只剩下一部分“碰巧命中”的通用类。
- * 这里显式补一条 @source，让 Tailwind 始终扫描 UI 包源码，避免下拉框、菜单这类组件渲染成半残状态。
- */
 @source "./**/*.{ts,tsx}";
-@source "../../packages/ui/dist/**/*.{js,ts}";
+@source "../../packages/harness-ui/dist/**/*.js";
 /* 云端模板常用样式的构建保障，不是运行时 class 白名单。 */
 @source inline("text-center text-ui-base/relaxed text-foreground-subtle font-semibold font-normal text-foreground whitespace-nowrap underline decoration-foreground-subtle decoration-dashed underline-offset-4");
 
@@ -95,11 +91,7 @@ body {
   --color-find-highlight: #fde68a;
   --color-find-highlight-active: #facc15;
   --color-card-selected: var(--color-neutral-200);
-  --color-card-border: var(--color-border);
-  /* 修复：浮层组件已使用 text-popover-foreground，但变量缺失会让暗色主题日志浮层继承黑色文本。 */
-  --color-popover-foreground: var(--color-foreground);
   --color-popover-header: var(--color-neutral-100);
-  --color-popover-border: var(--color-border);
   --color-terminal-bg: var(--color-neutral-50);
   --color-terminal-fg: var(--color-neutral-950);
   --color-terminal-cursor: var(--color-neutral-950);
@@ -215,10 +207,7 @@ body {
   --color-find-highlight: #713f12;
   --color-find-highlight-active: #a16207;
   --color-card-selected: var(--color-neutral-700);
-  --color-card-border: var(--color-border);
-  --color-popover-foreground: var(--color-foreground);
   --color-popover-header: var(--color-neutral-700);
-  --color-popover-border: var(--color-border);
   --color-terminal-bg: var(--color-neutral-950);
   --color-terminal-fg: var(--color-neutral-50);
   --color-terminal-cursor: var(--color-neutral-50);
@@ -324,10 +313,7 @@ body {
   --color-find-highlight: #fff4eb;
   --color-find-highlight-active: #ffb26b;
   --color-card-selected: var(--color-input);
-  --color-card-border: var(--color-border);
-  --color-popover-foreground: var(--color-foreground);
   --color-popover-header: #f8f8f8;
-  --color-popover-border: var(--color-border);
   --color-terminal-bg: var(--color-background);
   --color-terminal-fg: var(--color-foreground);
   --color-terminal-cursor: #0d0d0d;
@@ -430,10 +416,7 @@ body {
   --color-find-highlight: #542500;
   --color-find-highlight-active: #ff8a30;
   --color-card-selected: var(--color-input);
-  --color-card-border: var(--color-border);
-  --color-popover-foreground: var(--color-foreground);
   --color-popover-header: #202020;
-  --color-popover-border: var(--color-border);
   --color-terminal-bg: var(--color-background);
   --color-terminal-fg: var(--color-foreground);
   --color-terminal-cursor: #f8f8f8;
@@ -528,31 +511,33 @@ body {
  * 同一套界面里会出现粗细、圆角和轨道背景都不一致的问题。这里把这套透明轨道 + 圆角 thumb
  * 提升成全局原生滚动条样式，让 desktop/web、明暗主题下的视觉表现保持统一。
  */
-* {
-  scrollbar-width: auto;
-  scrollbar-color: var(--color-border) transparent;
-}
+@layer base {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--color-border) transparent;
+  }
 
-*::-webkit-scrollbar {
-  width: var(--icon-size-control);
-  height: var(--icon-size-control);
-}
+  *::-webkit-scrollbar {
+    width: var(--icon-size-control);
+    height: var(--icon-size-control);
+  }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-*::-webkit-scrollbar-thumb {
-  min-height: var(--spacing-control-lg);
-  min-width: var(--spacing-control-lg);
-  border: 3px solid transparent;
-  border-radius: var(--radius-pill);
-  background: var(--color-border);
-  background-clip: padding-box;
-}
+  *::-webkit-scrollbar-thumb {
+    min-height: var(--spacing-control-lg);
+    min-width: var(--spacing-control-lg);
+    border: 3px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--color-border);
+    background-clip: padding-box;
+  }
 
-*::-webkit-scrollbar-corner {
-  background: transparent;
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
 
 /*

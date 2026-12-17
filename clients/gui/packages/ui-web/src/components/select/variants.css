@@ -1,0 +1,70 @@
+.aui-select {
+  @apply flex w-fit items-center justify-between gap-1.5 border whitespace-nowrap transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 data-placeholder:text-foreground-subtlest *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0;
+}
+.aui-select-input {
+  @apply border-input-border bg-input text-foreground hover:border-input-border-hover focus-visible:border-input-border-focused focus-visible:bg-input-focused focus-visible:ring-0;
+}
+.aui-select-default {
+  @apply border-transparent bg-primary text-primary-foreground hover:bg-primary/80;
+}
+.aui-select-outline {
+  @apply border-border bg-transparent text-foreground hover:bg-input/50 hover:text-foreground aria-expanded:bg-selected aria-expanded:text-foreground;
+}
+.aui-select-secondary {
+  @apply border-border bg-button-surface text-foreground hover:bg-button-hover aria-expanded:bg-button-hover aria-expanded:text-foreground;
+}
+.aui-select-ghost {
+  @apply border-transparent bg-transparent text-foreground hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground;
+}
+.aui-select-destructive {
+  @apply border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-expanded:bg-destructive aria-expanded:text-destructive-foreground;
+}
+.aui-select-xs {
+  @apply min-h-(--spacing-6) min-w-(--spacing-6) h-control-xs rounded-sm pl-2 pr-1 text-ui-base [&_svg:not([class*='size-'])]:size-2.5;
+}
+.aui-select-sm {
+  @apply h-control-sm rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3;
+}
+.aui-select-default-size {
+  @apply h-control rounded-button pl-2 pr-1.5 text-ui-caption/(--line-height-relaxed) [&_svg:not([class*='size-'])]:size-3.5;
+}
+.aui-select-lg {
+  @apply h-control-lg rounded-button pl-3 pr-2 text-ui-base [&_svg:not([class*='size-'])]:size-4;
+}
+.aui-select-group {
+  @apply flex flex-col gap-0.5 scroll-my-1 p-1;
+}
+.aui-select-value {
+  @apply min-w-0 truncate;
+}
+.aui-select-trigger {
+  @apply pointer-events-none size-3 text-foreground-subtle;
+}
+.aui-select-trigger-chevron {
+  @apply z-(--layer-popover) outline-none;
+}
+.aui-select-content {
+  @apply min-w-[max(var(--anchor-width),calc(var(--reading-width)/6))] max-w-(--available-width) overflow-hidden rounded-overlay border-0 bg-menu p-[calc(var(--spacing-inline)/2)] text-foreground shadow-menu outline-none [app-region:no-drag];
+  backdrop-filter: var(--material-overlay-filter);
+}
+.aui-select-content-list {
+  @apply flex max-h-(--available-height) flex-col gap-[calc(var(--spacing-inline)/4)] overflow-y-auto outline-none;
+}
+.aui-select-label {
+  @apply px-inline py-[calc(var(--spacing-inline)/2)] text-ui-base text-foreground-subtlest;
+}
+.aui-select-item {
+  @apply relative flex min-h-control w-full cursor-default items-center gap-inline rounded-inset pl-inline pr-[calc(var(--icon-size-control)+var(--spacing-inline)*2)] py-[calc(var(--spacing-inline)/2)] text-ui-base/(--line-height-ui) text-foreground outline-hidden select-none data-[highlighted]:bg-menu-hover data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:text-foreground-subtlest data-[disabled]:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size-control) *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-inline;
+}
+.aui-select-item-trailing {
+  @apply pointer-events-auto absolute right-inline flex items-center justify-center;
+}
+.aui-select-item-indicator {
+  @apply pointer-events-none absolute right-inline flex items-center justify-center;
+}
+.aui-select-item-check {
+  @apply pointer-events-none size-(--icon-size-control) text-foreground-subtle;
+}
+.aui-select-separator {
+  @apply pointer-events-none -mx-[calc(var(--spacing-inline)/2)] my-[calc(var(--spacing-inline)/2)] h-(--border-width-default) bg-border;
+}

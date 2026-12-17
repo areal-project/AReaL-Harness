@@ -6,15 +6,21 @@ import type { LaunchOptions } from "playwright";
 const renderer = createRequire(new URL("./renderer/package.json", import.meta.url));
 const { default: tailwind } = await import(renderer.resolve("@tailwindcss/vite"));
 
+const browserTests = [
+  "packages/ui-web/src/**/*.browser.test.tsx",
+  "packages/harness-ui/src/**/*.browser.test.tsx",
+];
+
 export function uiBrowserConfig(launchOptions: LaunchOptions) {
   return defineConfig({
     plugins: [tailwind()],
-    optimizeDeps: { entries: ["packages/ui/src/**/*.browser.test.tsx"] },
+    resolve: { dedupe: ["react", "react-dom"] },
+    optimizeDeps: { entries: browserTests },
     define: { __LINUX__: process.platform === "linux" },
     test: {
       setupFiles: ["./renderer/src/design-system/library-example.css"],
       reporters: ["verbose"],
-      include: ["packages/ui/src/**/*.browser.test.tsx"],
+      include: browserTests,
       browser: {
         enabled: true,
         headless: true,

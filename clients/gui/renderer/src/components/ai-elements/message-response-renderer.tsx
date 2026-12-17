@@ -1,8 +1,8 @@
-import { TitleTooltip } from "@areal/ui";
-import { normalizeMessageSingleDollarMath } from "@areal/ui/math-text";
+import { TitleTooltip } from "@areal/ui-web";
+import { normalizeMessageSingleDollarMath } from "@areal/harness-ui/math-text";
+import { MarkdownSurface } from "@areal/harness-ui/compositions";
 import "katex/contrib/mhchem";
 import "katex/contrib/copy-tex";
-import { MarkdownSurface } from "@areal/ui/compositions";
 /*
  * Derived from ZCode 872ad960 components/ai-elements/message.tsx, in turn derived
  * from vercel/ai-elements. Copyright 2023 Vercel, Inc. Apache-2.0.
@@ -38,10 +38,10 @@ import { mermaid } from "@streamdown/mermaid";
 import { cn } from "../lib/utils.js";
 import { ControlHintTooltip } from "../../ControlHintTooltip.js";
 import { decodeFilePathUriEscapes, joinFilePath, markdownFileLocation } from "../../lib/path.js";
-import { Button } from "../ui/button.js";
+import { Button } from "@areal/ui-web";
 import { MessageCodeBlock } from "./message-code-block.js";
 import { DiagramReader, type DiagramSelection } from "./diagram-reader.js";
-import { Dialog } from "../ui/dialog.js";
+import { Dialog } from "@areal/ui-web";
 import { useCodePreferences } from "../../settings/preferences.js";
 import { MarkdownBlockquote } from "./markdown-blockquote.js";
 import { MarkdownListItem, MarkdownOrderedList, MarkdownUnorderedList } from "./markdown-list.js";
@@ -397,11 +397,6 @@ export const MessageResponse = memo(function MessageResponse({
           <Button
             unstyled
             type="button"
-            className={
-              fileReference
-                ? "markdown-file-reference"
-                : "inline text-brand underline underline-offset-2"
-            }
             title={fileReference ? undefined : href}
             onClick={() => {
               if (/^https?:\/\//i.test(href ?? "")) callbacks.current.onOpenExternalUrl?.(href!);
@@ -411,12 +406,20 @@ export const MessageResponse = memo(function MessageResponse({
               }
             }}
           >
-            {fileReference && (
-              <span className="markdown-file-reference-icon">
-                <FileReference aria-hidden="true" />
-              </span>
-            )}
-            <span>{children}</span>
+            <span
+              className={
+                fileReference
+                  ? "markdown-file-reference"
+                  : "inline text-brand underline underline-offset-2"
+              }
+            >
+              {fileReference && (
+                <span className="markdown-file-reference-icon">
+                  <FileReference aria-hidden="true" />
+                </span>
+              )}
+              <span>{children}</span>
+            </span>
           </Button>
         );
         if (!fileReference) return link;

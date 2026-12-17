@@ -1,8 +1,6 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip, Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { QuoteIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import type { ConversationSelectionReference } from "./conversationSelectionReference.js";
 
 type DisplayReference = Pick<ConversationSelectionReference, "text"> &

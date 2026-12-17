@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyLayoutRoles } from "./ui-guardrails-lint.mjs";
-import { collectUiAdoption } from "./design-system-maturity.mjs";
+import { uiSources, collectUiAdoption } from "./design-system-maturity.mjs";
 import { readTestManifest } from "./test-manifest.mjs";
 import { collectDesignRuleMetrics } from "./design-rules.mjs";
 
@@ -48,6 +48,57 @@ const lines = (source) =>
   (source.match(/\n/g)?.length ?? 0) + (source.length > 0 && !source.endsWith("\n") ? 1 : 0);
 const sum = (files) => files.reduce((total, file) => total + file.lines, 0);
 const row = (value, direction, owner, evidence) => ({ value, direction, owner, evidence });
+
+const uiOwner = (owner) =>
+  owner === "packages/ui/experimental-allowlist.json"
+    ? "packages/ui-web/experimental-allowlist.json"
+    : owner;
+
+// 只归一化拆包前归档的路径。合并到同一实现的上限取较小值，不因搬迁增加额度。
+function uiSourceOwner(path) {
+  const prefix = "packages/ui/src/";
+  if (path.startsWith(prefix)) {
+    const file = path.slice(prefix.length);
+    if (file === "theme.ts") return "packages/ui-tokens/src/theme.ts";
+    if (file === "lib/keyboard-shortcuts.ts")
+      return "packages/ui-contracts/src/keyboard-shortcuts.ts";
+    if (file.startsWith("settings/settings-segmented-tabs/"))
+      return (
+        "packages/ui-web/src/components/segmented-control/segmented-control." +
+        file.split(".").at(-1)
+      );
+    if (file.startsWith("components/settings-disclosure/"))
+      return (
+        "packages/ui-web/src/components/disclosure/" +
+        (file.endsWith(".css") ? "text-action.css" : "disclosure.tsx")
+      );
+    const domain =
+      /^(?:activity-icons\.|compositions\.|components\/(?:code|diff)-viewer\/|(?:conversation|settings|workbench|worktree)[/.]|lib\/(?:code-|conversation-|diffs-|math-))/.test(
+        file,
+      );
+    return (domain ? "packages/harness-ui/src/" : "packages/ui-web/src/") + file;
+  }
+  if (path === "renderer/src/settings/SettingsDisclosure.tsx")
+    return "packages/ui-web/src/components/disclosure/disclosure.tsx";
+  if (path === "renderer/src/settings/SettingsSegmentedTabs.tsx")
+    return "packages/ui-web/src/components/segmented-control/segmented-control.tsx";
+  if (!path.startsWith("renderer/src/components/ui/")) return path;
+  const file = path.split("/").at(-1);
+  if (file === "code-viewer.tsx") return "renderer/src/features/code/ConfiguredCodeViewer.tsx";
+  if (file === "diff-viewer.tsx") return "renderer/src/features/code/ConfiguredDiffViewer.tsx";
+  if (file === "toast.tsx") return "renderer/src/state/toastBus.ts";
+  const name = file.split(".")[0].replace(/^feedback$/, "feedback-notice");
+  return "packages/ui-web/src/components/" + name + "/" + name + "." + file.split(".").at(-1);
+}
+
+export function normalizeUiCaps(caps) {
+  const result = {};
+  for (const [path, cap] of Object.entries(caps)) {
+    const owner = uiSourceOwner(path);
+    result[owner] = Math.min(result[owner] ?? cap, cap);
+  }
+  return result;
+}
 
 async function filesAt(root, dir) {
   const entries = await readdir(resolve(root, dir), { recursive: true });
@@ -152,7 +203,7 @@ export async function collectHealth({
   const adoption = await collectUiAdoption({ root });
   const documentMetrics = await collectDesignRuleMetrics({ root: resolve(root, "../..") });
   const experimentalSource = await readFile(
-    resolve(root, "packages/ui/experimental-allowlist.json"),
+    resolve(root, uiSources(root)[0], "../experimental-allowlist.json"),
     "utf8",
   ).catch((error) => {
     if (error.code === "ENOENT") return null;
@@ -230,7 +281,8 @@ export async function collectHealth({
       "Production TSX consumers / production TSX files; follows local re-exports",
     ),
     wipFiles: row(
-      renderer.filter((file) => /["']@areal\/ui\/wip["']/.test(file.source)).length,
+      renderer.filter((file) => /["']@areal\/(?:ui-web|harness-ui|ui)\/wip["']/.test(file.source))
+        .length,
       "down",
       "renderer/src",
       "Production files importing or re-exporting the wip entry",
@@ -238,7 +290,7 @@ export async function collectHealth({
     experimentalImports: row(
       experimental?.length ?? null,
       "down",
-      "packages/ui/experimental-allowlist.json",
+      "packages/ui-web/experimental-allowlist.json",
       "File/symbol allowances; verify:design separately proves exact correspondence to imports",
     ),
     tsIgnores: row(
@@ -376,7 +428,9 @@ export async function collectHealth({
       mainSourceLines,
       uiCssLines: sum(
         files.filter(
-          (file) => file.path.startsWith("packages/ui/src/") && file.path.endsWith(".css"),
+          (file) =>
+            uiSources(root).some((dir) => file.path.startsWith(dir + "/")) &&
+            file.path.endsWith(".css"),
         ),
       ),
       mainSourceFiles: main.length,
@@ -485,7 +539,7 @@ function compare(report, baseline) {
       failures.push({ metric: name, reason: "missing baseline metric" });
       continue;
     }
-    if (metric.direction !== before.direction || metric.owner !== before.owner)
+    if (metric.direction !== before.direction || metric.owner !== uiOwner(before.owner))
       failures.push({ metric: name, reason: "baseline owner or direction changed" });
     if (metric.value === null || before.value === null) {
       failures.push({
@@ -583,7 +637,10 @@ async function main() {
   if ([...allowed].some((name) => scaleMetrics.has(name) || name.startsWith("source:")))
     throw new Error("Scale changes are signals; integrity failures cannot be waived");
   const failures = baseline ? compare(report, baseline) : [];
-  const base = value("--base") ?? process.env.AREAL_DESIGN_BASE;
+  const baseIndex = args.indexOf("--base");
+  if (baseIndex >= 0 && !args[baseIndex + 1]) throw new Error("--base requires a revision");
+  const base =
+    value("--base") ?? (baseIndex >= 0 ? args[baseIndex + 1] : process.env.AREAL_DESIGN_BASE);
   await verifyLayoutRoles(root, base);
   let measuredBase;
   // 架构迁移一次性换基线：只对登记的那一个基点提交免去“相对基点只降不升”，合入后的下一次比较自动恢复。
@@ -602,12 +659,15 @@ async function main() {
       }),
     );
     validateBaseline(before);
+    const split = before.experimentalImports?.owner === "packages/ui/experimental-allowlist.json";
+    if (split) before.$sourceCaps = normalizeUiCaps(before.$sourceCaps);
     // 首次引入也从基点源码实测，不能靠新指标缺席或当前文件改名获得余量。
     measuredBase = await baseHealth(
       base,
       root,
       before.$mainNativeSources ?? report.mainNativeSources,
     );
+    if (split) measuredBase.sourceLines = normalizeUiCaps(measuredBase.sourceLines);
     if (report.metrics.productionCjsFiles.value > measuredBase.metrics.productionCjsFiles.value)
       failures.push({
         metric: "productionCjsFiles",
@@ -682,7 +742,7 @@ async function main() {
       if (
         old &&
         (old.direction !== current.direction ||
-          old.owner !== current.owner ||
+          uiOwner(old.owner) !== current.owner ||
           current.value === null ||
           (old.direction === "down" ? current.value > old.value : current.value < old.value))
       ) {
@@ -692,13 +752,22 @@ async function main() {
           current: current.value,
           direction: old.direction,
           reason:
-            old.direction !== current.direction || old.owner !== current.owner
+            old.direction !== current.direction || uiOwner(old.owner) !== current.owner
               ? "baseline owner or direction changed"
               : current.value === null
                 ? "unknown metric"
                 : "baseline relaxed against base",
         });
       }
+    }
+    if (split) {
+      for (const [path, cap] of Object.entries(before.$sourceCaps))
+        if (path.startsWith("packages/ui-") || path.startsWith("packages/harness-ui/"))
+          if (!(path in baseline.$sourceCaps) || baseline.$sourceCaps[path] > cap)
+            failures.push({
+              metric: "source:" + path,
+              reason: "baseline source cap relaxed in UI migration",
+            });
     }
     for (const [path, storedCap] of Object.entries(before.$sourceCaps)) {
       const cap =

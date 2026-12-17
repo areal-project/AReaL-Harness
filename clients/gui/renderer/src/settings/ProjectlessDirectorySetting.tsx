@@ -1,10 +1,9 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip, Button } from "@areal/ui-web";
+import { SettingsRow } from "@areal/harness-ui/compositions";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { SettingsRow } from "@areal/ui/compositions";
 import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { useRef, useState } from "react";
 import type { PlatformServices } from "../services.js";
-import { Button } from "../components/ui/button.js";
 
 export function ProjectlessDirectorySetting({
   directory,

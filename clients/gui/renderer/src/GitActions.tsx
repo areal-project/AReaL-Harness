@@ -1,25 +1,23 @@
-import { TitleTooltip } from "@areal/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { GitCommitHorizontal, Minus, Plus, RefreshCw } from "lucide-react";
-import { Button } from "./components/ui/button.js";
-import { Input } from "./components/ui/input.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  TitleTooltip,
+  Button,
+  Input,
+  Textarea,
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "./components/ui/dialog.js";
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { GitCommitHorizontal, Minus, Plus, RefreshCw } from "lucide-react";
 import type { Action } from "./services.js";
 
 type GitState = {

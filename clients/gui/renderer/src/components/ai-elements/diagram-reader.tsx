@@ -1,11 +1,11 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { mermaid } from "@streamdown/mermaid";
-import { observeResize } from "@areal/ui/observe-resize";
 import { Download, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { Button } from "../ui/button.js";
+import { Button } from "@areal/ui-web";
 import { ControlHintTooltip } from "../../ControlHintTooltip.js";
-import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog.js";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@areal/ui-web";
 
 type DiagramImage = { url: string; width: number; height: number };
 export type DiagramSelection = {
@@ -74,12 +74,14 @@ export function DiagramReader({
   return (
     <DialogContent
       finalFocus={returnFocus}
-      className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-3 p-4"
+      className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-3"
     >
-      <DialogHeader className="pr-10">
-        <DialogTitle>{t("content.diagramTitle")}</DialogTitle>
-        <DialogDescription>{t("content.diagramNavigation")}</DialogDescription>
-      </DialogHeader>
+      <div className="pr-10">
+        <DialogHeader>
+          <DialogTitle>{t("content.diagramTitle")}</DialogTitle>
+          <DialogDescription>{t("content.diagramNavigation")}</DialogDescription>
+        </DialogHeader>
+      </div>
       {state.status === "loading" && <p role="status">{t("content.diagramLoading")}</p>}
       {state.status === "failed" && (
         <div role="status">

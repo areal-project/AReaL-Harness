@@ -1,15 +1,15 @@
-import { ConfirmDialog } from "@areal/ui";
-import { createContext, memo, useContext, useState, type ReactNode } from "react";
-import { Button } from "../components/ui/button.js";
 import {
+  ConfirmDialog,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/ui/dialog.js";
-import { Input } from "../components/ui/input.js";
+  Input,
+} from "@areal/ui-web";
+import { createContext, memo, useContext, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type {
   SidebarActions,

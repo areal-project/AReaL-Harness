@@ -1,1 +1,1 @@
-export * from "@areal/ui/diffs-highlighter-engine";
+export * from "@areal/harness-ui/diffs-highlighter-engine";

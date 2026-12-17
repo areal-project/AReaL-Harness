@@ -1,6 +1,6 @@
 # 独立复用题：交付物核对
 
-本页为迁移入口，保留一个迁移周期。冻结的独立复用题属于过程证据。完整内容见[归档原文](../archive/gui/reuse-exercise.md)。当前规则从[使用者入口](../../clients/gui/packages/ui/README.md)或[维护者入口](../../clients/gui/design-system/README.md)读取。
+本页为迁移入口，保留一个迁移周期。冻结的独立复用题属于过程证据。完整内容见[归档原文](../archive/gui/reuse-exercise.md)。当前规则从[使用者入口](../../clients/gui/packages/ui-web/README.md)或[维护者入口](../../clients/gui/design-system/README.md)读取。
 
 ## 固定任务
 

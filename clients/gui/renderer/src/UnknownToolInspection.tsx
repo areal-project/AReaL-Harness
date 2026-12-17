@@ -1,19 +1,19 @@
-import { Checkbox } from "@areal/ui";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Checkbox,
+  Button,
+  Textarea,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
   DialogTrigger,
-} from "./components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { hasUnknownToolOutcome, uninspectedToolCalls } from "./toolInspection.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 /** Core owns both the UNKNOWN journal and the operator's inspection. Acknowledging
  * records facts only: it never retries the operation or changes its outcome. */
@@ -130,7 +130,8 @@ export function UnknownToolInspection({
           <DialogDescription>
             {browser ? t("operations.browserInspectionHelp") : t("common.inspection.help")}
           </DialogDescription>
-          <SettingsDisclosure
+          <Disclosure
+            variant="text-action"
             open={browser ? undefined : true}
             title={t("operations.inspectionDetails")}
           >
@@ -160,12 +161,12 @@ export function UnknownToolInspection({
                 {JSON.stringify(item.arguments, null, 2)}
               </pre>
             </div>
-            <SettingsDisclosure title="Core 原始结果与核查事实">
+            <Disclosure variant="text-action" title="Core 原始结果与核查事实">
               <pre className="whitespace-pre-wrap break-all text-ui-sm" aria-label="Core 原始结果">
                 {JSON.stringify({ output: item.contentItems, execution: item.execution }, null, 2)}
               </pre>
-            </SettingsDisclosure>
-          </SettingsDisclosure>
+            </Disclosure>
+          </Disclosure>
           {confirmed ? (
             <div role="status">
               <h3>已保存的核查说明</h3>

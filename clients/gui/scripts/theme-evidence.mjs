@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { loadPaletteVariables } from "../packages/ui/scripts/foundations.mjs";
+import { loadPaletteVariables } from "../packages/ui-tokens/scripts/foundations.mts";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -13,10 +13,10 @@ const baselinePath = resolve(gui, "design-system/theme-baseline.json");
 const revisionPath = resolve(gui, "design-system/theme-accessibility-revision.json");
 
 export async function collectThemeEvidence(browser) {
-  const tokens = JSON.parse(await readFile(resolve(gui, "packages/ui/tokens.json"), "utf8"));
-  const themeSource = await readFile(resolve(gui, "packages/ui/src/theme.ts"), "utf8");
+  const tokens = JSON.parse(await readFile(resolve(gui, "packages/ui-tokens/tokens.json"), "utf8"));
+  const themeSource = await readFile(resolve(gui, "packages/ui-tokens/src/theme.ts"), "utf8");
   const paletteSource = await readFile(
-    resolve(gui, "packages/ui/src/generated/palette.ts"),
+    resolve(gui, "packages/ui-tokens/src/generated/palette.ts"),
     "utf8",
   );
   const paletteVariables = await loadPaletteVariables();
@@ -72,7 +72,7 @@ export async function collectThemeEvidence(browser) {
   const context = await browser.newContext();
   const page = await context.newPage();
   const foundation = await readFile(
-    resolve(gui, "packages/ui/src/generated/foundation.css"),
+    resolve(gui, "packages/ui-tokens/src/generated/foundation.css"),
     "utf8",
   );
   await page.setContent(`<style>${foundation}</style>`);

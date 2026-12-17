@@ -1,8 +1,8 @@
+import { ActivityGroup, ThinkingStatus } from "@areal/harness-ui/compositions";
 import { retryProgress, runningCompaction } from "./conversationEvents.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { memo, useEffect, type ComponentProps, type ReactNode } from "react";
-import { ActivityGroup, ThinkingStatus } from "@areal/ui/compositions";
-import "@areal/ui/conversation.css";
+import "@areal/harness-ui/conversation.css";
 import { spawnedAgent } from "./AgentIdentity.js";
 import { CircleAlert } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";

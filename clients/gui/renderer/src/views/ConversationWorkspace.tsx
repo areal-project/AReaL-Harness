@@ -1,4 +1,17 @@
 import {
+  DelayedVisible,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@areal/ui-web";
+import {
+  ThreadFindBar,
+  ThreadSummaryItem,
+  ThreadSummaryPanel,
+} from "@areal/harness-ui/compositions";
+import {
   useReadOnly,
   useConversationSubmitReadOnly,
   useConversationCreateReadOnly,
@@ -12,20 +25,11 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { DelayedVisible } from "@areal/ui";
-import { ThreadFindBar, ThreadSummaryItem, ThreadSummaryPanel } from "@areal/ui/compositions";
 import { Check, Cloud } from "lucide-react";
 import { matchesWorkspaceShortcut, useWorkspaceShortcuts } from "../settings/workspaceShortcuts.js";
 import { canWakeForChat, projectUserState } from "../state/userStates.js";
 import { useCloudConfigStatus } from "../state/useCloudConfigStatus.js";
 import { flushComposerDrafts } from "../composerDraftStorage.js";
-import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
 import { CloudComposer } from "../CloudComposer.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { Composer } from "../Composer.js";

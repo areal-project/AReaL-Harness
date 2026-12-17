@@ -1,12 +1,12 @@
-import "./ConversationTimeline.layout.css";
-import { useId, useState, type ComponentProps } from "react";
-import { Button } from "@areal/ui";
+import { Button } from "@areal/ui-web";
 import {
   ActivityGroup,
   ActivityRow,
   ActivityRowStatus,
   ActivityRowText,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
+import "./ConversationTimeline.layout.css";
+import { useId, useState, type ComponentProps } from "react";
 import { Check, CircleAlert, CircleMinus, Layers, Minimize2 } from "lucide-react";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";

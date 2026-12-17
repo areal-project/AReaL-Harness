@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { useMemo, useState, type ReactNode } from "react";
 import fixture from "../../../../../design/spec/fixtures/send-run-stop.json";
 import { ApplicationRail } from "../app-shell/ApplicationNavigation.js";
@@ -16,7 +17,6 @@ import { conversationCatalog } from "../state/conversationCatalog.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
 import { ConversationNavigation } from "../views/ConversationNavigation.js";
 import { WorkbenchRailFooter, WorkspaceNavigation } from "../views/WorkbenchChrome.js";
-import { Button } from "../components/ui/button.js";
 import { SpecSettingsPage } from "./SpecSettingsPage.js";
 import { SettingsNavigation } from "../settings/SettingsWorkspace.js";
 import { settingsNavigationGroups } from "../settings/settingsNavigation.js";

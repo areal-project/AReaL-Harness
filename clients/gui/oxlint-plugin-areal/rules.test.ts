@@ -79,7 +79,7 @@ describe("no-raw-resize-observer", () => {
     const result = lint("no-raw-resize-observer", source);
     expect(result.status).toBe(1);
     expect(result.output).toContain("areal(no-raw-resize-observer)");
-    expect(result.output).toContain("@areal/ui/observe-resize");
+    expect(result.output).toContain("@areal/ui-web/observe-resize");
   });
   test.each(["observeResize(element, callback)", "new MutationObserver(() => {})"])(
     "accepts %s",
@@ -177,9 +177,9 @@ describe("no-raw-disclosure", () => {
     expect(result.output).toContain("R-CHECK-019");
   });
   test.each([
-    'const a = <SettingsDisclosure title="Advanced">x</SettingsDisclosure>;',
+    'const a = <Disclosure variant="text-action" title="Advanced">x</Disclosure>;',
     'const a = <Disclosure label="Worked">x</Disclosure>;',
-    'import { Disclosure } from "@areal/ui";',
+    'import { Disclosure } from "@areal/ui-web";',
   ])("accepts %s", (source) => {
     expect(lint("no-raw-disclosure", source).status).toBe(0);
   });
@@ -344,12 +344,12 @@ describe("no-renderer-desktop-bridge", () => {
   });
   test.each([
     "clients/gui/renderer/remote-web/feature.mjs",
-    "clients/gui/packages/ui/src/Feature.tsx",
+    "clients/gui/packages/ui-web/src/Feature.tsx",
     "clients/gui/packages/remote/src/feature.mjs",
     "clients/gui/packages/remote-client/src/feature.mjs",
     "clients/gui/packages/app/src/Feature.tsx",
     "clients/gui/packages/client/src/feature.ts",
-    "clients/gui/packages/ui/src/desktop-services.ts",
+    "clients/gui/packages/ui-web/src/desktop-services.ts",
   ])("guards shared interface code: %s", (filename) => {
     for (const source of [
       "window.arealDesktop;",
@@ -365,7 +365,7 @@ describe("no-renderer-desktop-bridge", () => {
   test.each([
     "clients/gui/renderer/src/Feature.test.tsx",
     "clients/gui/renderer/src/Feature.spec.ts",
-    "clients/gui/packages/ui/src/Feature.test.tsx",
+    "clients/gui/packages/ui-web/src/Feature.test.tsx",
     "clients/gui/packages/remote/src/feature.test.mjs",
   ])("allows bridge mocks in test files: %s", (filename) => {
     expect(
@@ -406,7 +406,7 @@ describe("no-renderer-desktop-bridge", () => {
 
 describe("no-restyle", () => {
   const header =
-    'import { Button, DialogContent } from "@areal/ui";\nimport { ChevronIcon } from "@areal/ui/icons";\n';
+    'import { Button, DialogContent } from "@areal/ui-web";\nimport { ChevronIcon } from "@areal/ui-web/icons";\n';
   test.each([
     '<Button variant="ghost" />',
     '<Button className="w-full sm:max-w-md flex-1" />',
@@ -428,22 +428,22 @@ describe("no-restyle", () => {
     expect(result.status).toBe(1);
     expect(result.output).toContain("R-CHECK-022");
   });
-  test("tracks renderer components/ui re-export wrappers", () => {
-    const wrapperHeader =
-      'import { Button } from "./components/ui/button.js";\nimport { DialogContent } from "../components/ui/dialog.js";\n';
+  test("tracks web and composition imports", () => {
+    const packageHeader =
+      'import { Button } from "@areal/ui-web";\nimport { DialogContent } from "@areal/harness-ui/compositions";\n';
     expect(
-      lint("no-restyle", `${wrapperHeader}export const A = () => <Button className="w-full" />;`)
+      lint("no-restyle", `${packageHeader}export const A = () => <Button className="w-full" />;`)
         .status,
     ).toBe(0);
     const badButton = lint(
       "no-restyle",
-      `${wrapperHeader}export const A = () => <Button className="icon-button" />;`,
+      `${packageHeader}export const A = () => <Button className="icon-button" />;`,
     );
     expect(badButton.status).toBe(1);
     expect(badButton.output).toContain("R-CHECK-022");
     const badDialog = lint(
       "no-restyle",
-      `${wrapperHeader}export const A = () => <DialogContent className="custom-dialog" />;`,
+      `${packageHeader}export const A = () => <DialogContent className="custom-dialog" />;`,
     );
     expect(badDialog.status).toBe(1);
     expect(badDialog.output).toContain("R-CHECK-022");
@@ -837,7 +837,7 @@ describe("no-raw-chromium-launch", () => {
 });
 
 describe("valid-layout-role", () => {
-  const check = (source: string, path = "packages/ui/src/button.tsx") =>
+  const check = (source: string, path = "packages/ui-web/src/button.tsx") =>
     lint("valid-layout-role", source, path);
   test.each(["skip", "ignore", "exempt", "other"])("rejects %s", (value) => {
     expect(check(`<div data-layout-role="${value}" />`).status).toBe(1);
@@ -867,9 +867,9 @@ describe("valid-layout-role", () => {
     expect(check(src, "renderer/src/app-shell/SidePane.tsx").status).toBe(0);
     for (const path of [
       "renderer/src/SidePane.tsx",
-      "renderer/src/nested/packages/ui/src/view.tsx",
+      "renderer/src/nested/packages/ui-web/src/view.tsx",
       "packages/other/src/view.tsx",
-      "docs/packages/ui/src/view.tsx",
+      "docs/packages/ui-web/src/view.tsx",
       "view.tsx",
     ])
       expect(check(src, path).status).toBe(1);

@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { scheduleDelayedTask } from "./lib/scheduleIdle.js";
 import { renderComposerEditor } from "./composer/ComposerEditor.js";
 import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
@@ -25,7 +26,6 @@ import { wasReported } from "./errors/reported.js";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { shouldSteer } from "./settings/applicationSettings.js";
 import { planModeOptions } from "./permissions.js";
-import { Button } from "./components/ui/button.js";
 import { goalControlError } from "./Goal.js";
 import {
   composerInput,

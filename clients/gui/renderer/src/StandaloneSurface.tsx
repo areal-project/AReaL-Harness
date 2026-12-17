@@ -1,8 +1,7 @@
+import { EmptyState, Button } from "@areal/ui-web";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState } from "@areal/ui";
 import { AppProviders } from "./app-shell/WorkbenchProviders.js";
 import { LazyBotsWorkspace } from "./bots/LazyBotsWorkspace.js";
-import { Button } from "./components/ui/button.js";
 import { notifyDesktopPresentReady } from "./desktop-services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { ErrorBoundary } from "./resilience/ErrorBoundary.js";

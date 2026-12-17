@@ -1,18 +1,21 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Laptop, Paperclip, Square, Upload, X } from "lucide-react";
-import { Badge, Callout } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
 import {
+  Badge,
+  Callout,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/ui/dialog.js";
-import { Input } from "../components/ui/input.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
-import { Textarea } from "../components/ui/textarea.js";
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Textarea,
+} from "@areal/ui-web";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowUp, FileText, Laptop, Paperclip, Square, Upload, X } from "lucide-react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useBotLiveTimeline, type BotTimelineStore } from "./botTimelineStore.js";
 import { formatUserError } from "./botErrorCopy.js";

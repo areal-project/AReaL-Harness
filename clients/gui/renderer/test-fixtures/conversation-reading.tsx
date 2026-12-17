@@ -1,3 +1,4 @@
+import { ThreadFindBar } from "@areal/harness-ui/compositions";
 import {
   Profiler,
   useCallback,
@@ -10,12 +11,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { ThreadFindBar } from "@areal/ui/compositions";
 import type { ReadTransport } from "@areal/client";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { setApplicationPreferences } from "../src/settings/applicationPreferences";
-import { TooltipProvider } from "../src/components/ui/tooltip";
+import { TooltipProvider } from "@areal/ui-web";
 import { PlatformReadProvider } from "../src/PlatformReadContext";
 import { createHostReadServices } from "../src/host-services";
 import {

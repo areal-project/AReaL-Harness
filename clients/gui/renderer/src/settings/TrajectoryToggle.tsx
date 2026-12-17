@@ -1,6 +1,6 @@
+import { Switch } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { TrajectoryStatus } from "../services.js";
-import { Switch } from "../components/ui/switch.js";
 import "./trajectory-settings.css";
 
 export function TrajectoryToggle({

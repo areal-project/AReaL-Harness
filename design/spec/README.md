@@ -22,7 +22,7 @@
 
 实现提供入口页，接受 `?state=<流程状态>&theme=light|dark` 并用示例数据渲染（本仓库：设计系统页加 `?spec`）。运行 `conformance/run.mjs --url <入口>` 和 `conformance/references.mjs --url <入口>`。
 
-Token 源：`clients/gui/packages/ui/tokens.json`。
+Token 源：`clients/gui/packages/ui-tokens/tokens.json`。
 
 ## 四条规则
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Messages } from "../src/Messages";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
-import { TooltipProvider } from "../src/components/ui/tooltip";
+import { TooltipProvider } from "@areal/ui-web";
 import type { Action } from "../src/services";
 import "../src/styles.css";
 import "../src/workbench.css";

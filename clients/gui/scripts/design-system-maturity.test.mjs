@@ -14,43 +14,51 @@ test("UI adoption follows actual quoted, aliased and multiline pure reexports on
   try {
     for (const name of ["Button", "Dialog"])
       await put(
-        `packages/ui/src/${name}.md`,
+        `packages/ui-web/src/${name}.md`,
         `---\nid: ${name}\nlayer: core\nstatus: stable\nexports: ["${name}"]\n---\n`,
       );
-    await put("renderer/src/components/ui/button.tsx", 'export { Button } from "@areal/ui";');
+    await put("renderer/src/shared/button.tsx", 'export { Button } from "@areal/ui-web";');
     await put(
-      "renderer/src/components/ui/dialog.tsx",
-      'export {\n Dialog,\n DialogTitle,\n DialogContent,\n} from "@areal/ui/experimental";',
+      "renderer/src/shared/dialog.tsx",
+      'export {\n Dialog,\n DialogTitle,\n DialogContent,\n} from "@areal/ui-web/experimental";',
     );
     await put(
-      "renderer/src/components/ui/business.tsx",
-      'export { Dialog } from "@areal/ui/experimental";\nexport function Localized() { return null; }',
+      "renderer/src/shared/business.tsx",
+      'export { Dialog } from "@areal/ui-web/experimental";\nexport function Localized() { return null; }',
     );
     await put(
       "renderer/src/Direct.tsx",
-      'import { Button } from "@areal/ui";\nexport const view = <Button/>;',
+      'import { Button } from "@areal/ui-web";\nexport const view = <Button/>;',
     );
     await put(
       "renderer/src/Quoted.tsx",
-      "import { Button } from './components/ui/button.js';\nexport const view = <Button/>;",
+      "import { Button } from './shared/button.js';\nexport const view = <Button/>;",
     );
     await put(
       "renderer/src/Alias.tsx",
-      'import { Button } from "@/components/ui/button.js";\nexport const view = <Button/>;',
+      'import { Button } from "@/shared/button.js";\nexport const view = <Button/>;',
     );
     await put(
       "renderer/src/Multiline.tsx",
-      'import { Dialog } from "./components/ui/dialog.js";\nexport const view = <Dialog/>;',
+      'import { Dialog } from "./shared/dialog.js";\nexport const view = <Dialog/>;',
     );
     await put(
       "renderer/src/Business.tsx",
-      'import { Dialog } from "./components/ui/business.js";\nexport const view = <Dialog/>;',
+      'import { Dialog } from "./shared/business.js";\nexport const view = <Dialog/>;',
     );
     await put(
       "renderer/src/Unknown.tsx",
-      'import { Unknown } from "@areal/ui";\nexport const view = <Unknown/>;',
+      'import { Unknown } from "@areal/ui-web";\nexport const view = <Unknown/>;',
     );
-    assert.deepEqual(await collectUiAdoption({ root }), { files: 9, consumers: 4 });
+    await put(
+      "packages/harness-ui/src/Row.md",
+      '---\nid: Row\nlayer: settings\nstatus: stable\nexports: ["Row"]\n---\n',
+    );
+    await put(
+      "renderer/src/Domain.tsx",
+      'import { Row } from "@areal/harness-ui/compositions";\nexport const row=<Row/>;',
+    );
+    assert.deepEqual(await collectUiAdoption({ root }), { files: 10, consumers: 5 });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

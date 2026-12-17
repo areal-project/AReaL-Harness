@@ -6,9 +6,9 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-} from "@areal/ui";
+  Button,
+} from "@areal/ui-web";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import type { RegionDraft } from "./BrowserRegionAnnotation.js";
 import "./BrowserStyleTrial.css";
 

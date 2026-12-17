@@ -12,10 +12,10 @@ export {
   AttachmentInfo,
   type AttachmentRemoveProps,
   AttachmentRemove,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
 export {
   getMediaCategory,
   getAttachmentLabel,
   useAttachmentsContext,
   useAttachmentContext,
-} from "@areal/ui/conversation-utils";
+} from "@areal/harness-ui/conversation-utils";

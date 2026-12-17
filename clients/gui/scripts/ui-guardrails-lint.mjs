@@ -1,7 +1,8 @@
+import { uiSources } from "./design-system-maturity.mjs";
 // 上层 UI 硬护栏棘轮（只减不增）：
 // 1) spacing-literal: 禁止新增非 Token 的 padding/margin/gap 字面量
-// 2) host-ui-class:   禁止宿主 CSS 新增对 @areal/ui 内部 .areal-* 类的样式穿透
-// 3) native-control:  禁止上层业务 TSX 新增绕开 @areal/ui 的裸原生控件
+// 2) host-ui-class:   禁止宿主 CSS 新增对 @areal/ui-web 内部 .areal-* 类的样式穿透
+// 3) native-control:  禁止上层业务 TSX 新增绕开 @areal/ui-web 的裸原生控件
 //
 //   node scripts/ui-guardrails-lint.mjs          检查（新增或未锁定减少均失败）
 //   node scripts/ui-guardrails-lint.mjs --write  锁定减少后的新基线（有新增时拒绝写入）
@@ -19,19 +20,19 @@ export const GUARDRAIL_RULES = [
     id: "spacing-literal",
     title: "间距魔法值禁令（padding / margin / gap）",
     why: "上层 UI 与组件样式的间距必须来自 tokens.json，避免出现 7px/13px 等散落魔法值。",
-    fix: "改用 var(--spacing-*) 等语义间距 Token；缺 Token 时先在 packages/ui/tokens.json 新增并运行 generate。",
+    fix: "改用 var(--spacing-*) 等语义间距 Token；缺 Token 时先在 packages/ui-tokens/tokens.json 新增并运行 generate。",
   },
   {
     id: "host-ui-class",
-    title: "宿主禁穿透 @areal/ui 内部类名（.areal-*）",
-    why: "组件边界由 @areal/ui 拥有，页面 CSS 选中组件内部 .areal-* 类会破坏主题与后续升级。",
-    fix: "把外观差异做成 @areal/ui 的 variant、slot 或 Token，页面 CSS 只负责外层布局。",
+    title: "宿主禁穿透 @areal/ui-web 内部类名（.areal-*）",
+    why: "组件边界由 @areal/ui-web 拥有，页面 CSS 选中组件内部 .areal-* 类会破坏主题与后续升级。",
+    fix: "把外观差异做成 @areal/ui-web 的 variant、slot 或 Token，页面 CSS 只负责外层布局。",
   },
   {
     id: "native-control",
     title: "上层业务禁写裸原生控件（button / input / select / textarea）",
     why: "裸 HTML 控件绕开共享组件，会丢失焦点环、键盘语义、主题 Token 与禁用态一致性。",
-    fix: "复用 @areal/ui 的 Button / Input / Select / Textarea 等共享控件；缺形态先补组件 variant。",
+    fix: "复用 @areal/ui-web 的 Button / Input / Select / Textarea 等共享控件；缺形态先补组件 variant。",
   },
 ];
 
@@ -58,7 +59,7 @@ export function spacingLiteralFindings(css) {
   return findings;
 }
 
-/** 从 @areal/ui 的组件 CSS 中提取由组件库拥有的 .areal-* 类名。 */
+/** 从 @areal/ui-web 的组件 CSS 中提取由组件库拥有的 .areal-* 类名。 */
 export function extractUiOwnedClasses(css) {
   const source = stripCssComments(css);
   const classes = new Set();
@@ -68,7 +69,7 @@ export function extractUiOwnedClasses(css) {
   return classes;
 }
 
-/** 扫描宿主 CSS 中命中 @areal/ui 内部 .areal-* 类名的选择器。 */
+/** 扫描宿主 CSS 中命中 @areal/ui-web 内部 .areal-* 类名的选择器。 */
 export function hostUiClassFindings(css, uiOwnedClasses) {
   const source = stripCssComments(css);
   const findings = [];
@@ -80,7 +81,7 @@ export function hostUiClassFindings(css, uiOwnedClasses) {
       .filter((name) => uiOwnedClasses.has(name));
     if (matched.length > 0) {
       findings.push(
-        `host overrides @areal/ui class (${[...new Set(matched)].join(", ")}): ${selector.replace(/\s+/g, " ")}`,
+        `host overrides @areal/ui-web class (${[...new Set(matched)].join(", ")}): ${selector.replace(/\s+/g, " ")}`,
       );
     }
   }
@@ -96,15 +97,18 @@ async function listFiles(dir, predicate) {
 }
 
 export async function collectUiOwnedClasses(root = gui) {
-  const uiDir = resolve(root, "packages/ui/src");
-  const files = await listFiles(
-    uiDir,
-    (file) => file.endsWith(".css") && !file.startsWith("generated/"),
-  );
   const owned = new Set();
-  for (const file of files) {
-    const source = await readFile(resolve(uiDir, file), "utf8");
-    for (const className of extractUiOwnedClasses(source)) owned.add(className);
+  for (const dir of uiSources(root)) {
+    const uiDir = resolve(root, dir);
+    const files = await listFiles(
+      uiDir,
+      (file) => file.endsWith(".css") && !file.startsWith("generated/"),
+    );
+
+    for (const file of files) {
+      const source = await readFile(resolve(uiDir, file), "utf8");
+      for (const className of extractUiOwnedClasses(source)) owned.add(className);
+    }
   }
   return owned;
 }
@@ -120,7 +124,6 @@ export async function collectGuardrailCounts(root = gui) {
   const uiOwnedClasses = await collectUiOwnedClasses(root);
 
   const rendererDir = resolve(root, "renderer/src");
-  const uiDir = resolve(root, "packages/ui/src");
 
   const rendererCss = await listFiles(
     rendererDir,
@@ -133,22 +136,23 @@ export async function collectGuardrailCounts(root = gui) {
     bump(rel, "host-ui-class", hostUiClassFindings(source, uiOwnedClasses).length);
   }
 
-  const uiCss = await listFiles(
-    uiDir,
-    (file) => file.endsWith(".css") && !file.startsWith("generated/"),
-  );
-  for (const file of uiCss) {
-    const source = await readFile(resolve(uiDir, file), "utf8");
-    const rel = `packages/ui/src/${file}`;
-    bump(rel, "spacing-literal", spacingLiteralFindings(source).length);
+  for (const dir of uiSources(root)) {
+    const uiDir = resolve(root, dir);
+    const uiCss = await listFiles(
+      uiDir,
+      (file) => file.endsWith(".css") && !file.startsWith("generated/"),
+    );
+    for (const file of uiCss) {
+      const source = await readFile(resolve(uiDir, file), "utf8");
+      const rel = `${dir}/${file}`;
+      bump(rel, "spacing-literal", spacingLiteralFindings(source).length);
+    }
   }
-
   const rendererTsx = await listFiles(
     rendererDir,
     (file) =>
       /\.(?:tsx|jsx)$/.test(file) &&
       !file.startsWith("design-system/") &&
-      !file.startsWith("components/ui/") &&
       !file.includes(".test.") &&
       !file.includes(".spec."),
   );
@@ -211,7 +215,7 @@ const roleBaseline = "design-system/layout-roles-baseline.json";
 
 export async function verifyLayoutRoles(root, base) {
   const actual = new Map();
-  for (const dir of ["packages/ui/src", "renderer/src"]) {
+  for (const dir of [...uiSources(root), "renderer/src"]) {
     const files = await listFiles(
       resolve(root, dir),
       (file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec)\./.test(file),
@@ -229,7 +233,28 @@ export async function verifyLayoutRoles(root, base) {
     base && git("ls-tree", base, "--", roleBaseline)
       ? JSON.parse(git("show", base + ":./" + roleBaseline))
       : [];
-  const previous = new Map(before.map(({ file, role, count }) => [file + ":" + role, count]));
+  const moved = before.filter((row) => row.file.startsWith("packages/ui/"));
+  const previous = new Map(
+    before.map(({ file, role, count }) => [
+      file.replace(
+        /^packages\/ui\/src\//,
+        file.includes("/components/") ? "packages/ui-web/src/" : "packages/harness-ui/src/",
+      ) +
+        ":" +
+        role,
+      count,
+    ]),
+  );
+  if (moved.length) {
+    assert.equal(moved.length, 15);
+    assert.equal(
+      moved.reduce((sum, row) => sum + row.count, 0),
+      16,
+    );
+    assert.equal(previous.size, before.length);
+    assert.deepEqual(actual, previous, "layout role migration must preserve each key and count");
+  }
+
   const entries = await readFile(resolve(root, roleBaseline), "utf8").then(JSON.parse, (error) => {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -285,7 +310,7 @@ export async function verifyUiGuardrails({ root = gui, write = false, base } = {
   assert.deepEqual(
     increased,
     [],
-    `新增上层 UI 护栏违规（请改用 Token / @areal/ui 组件）：\n${formatDiff(increased)}`,
+    `新增上层 UI 护栏违规（请改用 Token / @areal/ui-web 组件）：\n${formatDiff(increased)}`,
   );
   assert.deepEqual(
     decreased,

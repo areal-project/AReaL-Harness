@@ -15,7 +15,6 @@ const root = fileURLToPath(new URL("../renderer/src/", import.meta.url));
 const files = [
   "prompt-editor/ComposerSurface.css",
   "SideChat.css",
-  "components/ui/feedback.css",
   "settings/SettingsPageParts.tsx",
   "prompt-editor/ComposerSurface.tsx",
   "prompt-editor/ChatPromptEditor.tsx",
@@ -57,8 +56,8 @@ const owners = await Promise.all(
   ),
 );
 const uiSources = await Promise.all(
-  ["generated/foundation.css", "generated/tailwind.css", "theme.ts"].map((file) =>
-    readFile(new URL(`../packages/ui/src/${file}`, import.meta.url), "utf8"),
+  ["generated/foundation.css", "generated/tailwind-theme.css", "theme.ts"].map((file) =>
+    readFile(new URL(`../packages/ui-tokens/src/${file}`, import.meta.url), "utf8"),
   ),
 );
 const sharedFocus = await readFile(
@@ -88,7 +87,7 @@ for (const token of ["--focus-width", "--focus-offset"]) {
     assert.doesNotMatch(source, new RegExp(`${token}\\s*:`), `${name} must not duplicate ${token}`);
   }
 }
-// Token 单源：@areal/ui 生成的基础角色与默认调色板，不能在 renderer 的全局主题选择器里再定义一次。
+// Token 单源：@areal/ui-tokens 生成的基础角色与默认调色板，不能在 renderer 的全局主题选择器里再定义一次。
 // 组件内的局部重映射（如消息正文把 --text-ui-base 指向内容字号）不受限制。
 const ownedTokens = new Set(
   [
@@ -99,13 +98,13 @@ const ownedTokens = new Set(
   ].map((match) => match[1]),
 );
 const themeSource = await readFile(
-  new URL("../packages/ui/src/generated/themes.css", import.meta.url),
+  new URL("../packages/ui-tokens/src/generated/themes.css", import.meta.url),
   "utf8",
 );
 for (const match of themeSource.matchAll(/(--[\w-]+)\s*:/g)) ownedTokens.add(match[1]);
 assert.match(
   owners[0],
-  /@import\s+["']@areal\/ui\/themes\.css["'];/,
+  /@import\s+["']@areal\/ui-web\/styles\.css["']\s+layer\(areal\);/,
   "GUI imports generated default themes for first paint",
 );
 const globalSelector =
@@ -123,7 +122,7 @@ for (const file of await rendererCss()) {
 assert.deepEqual(
   redefinitions,
   [],
-  `以下变量由 @areal/ui/tokens.json 生成，请修改 tokens.json：\n${redefinitions.join("\n")}`,
+  `以下变量由 @areal/ui-tokens/tokens.json 生成，请修改 tokens.json：\n${redefinitions.join("\n")}`,
 );
 async function rendererCss() {
   const { readdir } = await import("node:fs/promises");
@@ -157,8 +156,10 @@ assert.deepEqual(
 );
 const literals = await verifyLiteralBaseline();
 const maturity = await verifyMaturity();
-// 防止仅搬运 CSS 进 packages/ui/src/workbench/ 却既无组件合同又无视觉巡检覆盖的治理飞地。
-const workbenchDir = fileURLToPath(new URL("../packages/ui/src/workbench/", import.meta.url));
+// 防止仅搬运 CSS 进 packages/harness-ui/src/workbench/ 却既无组件合同又无视觉巡检覆盖的治理飞地。
+const workbenchDir = fileURLToPath(
+  new URL("../packages/harness-ui/src/workbench/", import.meta.url),
+);
 const auditProbeSource = await readFile(new URL("./ui-audit-probe.mjs", import.meta.url), "utf8");
 const { readdir: readWorkbenchDir } = await import("node:fs/promises");
 const workbenchEntries = await readWorkbenchDir(workbenchDir, { withFileTypes: true });
@@ -180,7 +181,7 @@ for (const entry of workbenchEntries) {
 assert.deepEqual(
   uncoveredCssSurfaces,
   [],
-  `以下 packages/ui/src/workbench CSS 表面既缺少组件合同(.md)又未接入 ui-audit-probe.mjs 视觉巡检：\n${uncoveredCssSurfaces.join("\n")}`,
+  `以下 packages/harness-ui/src/workbench CSS 表面既缺少组件合同(.md)又未接入 ui-audit-probe.mjs 视觉巡检：\n${uncoveredCssSurfaces.join("\n")}`,
 );
 console.log(
   JSON.stringify({

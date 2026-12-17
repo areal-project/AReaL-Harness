@@ -1,5 +1,5 @@
+import { Dialog } from "@areal/ui-web";
 import { lazy, Suspense, type RefObject } from "react";
-import { Dialog } from "./components/ui/dialog.js";
 import type { DiagramSelection } from "./components/ai-elements/diagram-reader.js";
 const DiagramReader = lazy(() =>
   import("./components/ai-elements/diagram-reader.js").then(({ DiagramReader }) => ({

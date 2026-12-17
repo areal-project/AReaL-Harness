@@ -1,0 +1,102 @@
+.aui-button {
+  @apply inline-flex shrink-0 items-center rounded-button border border-transparent bg-clip-padding text-ui-caption/(--line-height-relaxed) whitespace-nowrap transition-[color,background-color,border-color,box-shadow,scale] [&:active:not([aria-haspopup])]:scale-[0.97] outline-none focus-visible:ring-2 focus-visible:ring-ring/40 select-none disabled:pointer-events-none disabled:opacity-(--opacity-disabled) aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
+}
+.aui-button-default {
+  @apply bg-primary text-primary-foreground hover:bg-primary/80;
+}
+.aui-button-outline {
+  @apply border-border text-foreground hover:border-border-hover hover:bg-input/50 hover:text-foreground aria-expanded:bg-input/50 aria-expanded:text-foreground;
+}
+.aui-button-surface {
+  @apply border-border bg-surface text-foreground hover:border-border-hover hover:bg-hover aria-expanded:bg-hover;
+}
+.aui-button-destructive-subtle {
+  @apply bg-destructive/5 text-destructive hover:bg-destructive/10 focus-visible:ring-destructive/30;
+}
+.aui-button-secondary {
+  @apply bg-button-surface text-foreground hover:bg-button-hover aria-expanded:bg-button-hover aria-expanded:text-foreground;
+}
+.aui-button-ghost {
+  @apply text-foreground hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover data-[popup-open]:text-foreground;
+}
+.aui-button-ghost-subtle {
+  @apply text-foreground-subtle hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover data-[popup-open]:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground;
+}
+.aui-button-floating {
+  @apply rounded-pill border-border bg-background text-foreground shadow-subtle backdrop-blur-sm hover:bg-hover;
+}
+.aui-button-inline-link {
+  @apply h-auto min-h-0 min-w-0 shrink border-0 bg-transparent p-0 text-inherit hover:bg-transparent hover:text-foreground hover:underline;
+}
+.aui-button-row {
+  @apply w-full justify-start border-0 bg-transparent text-left text-foreground hover:bg-hover aria-current:bg-selected;
+}
+.aui-button-media-trigger {
+  @apply block h-auto min-h-0 cursor-zoom-in overflow-hidden rounded-xl border-border bg-surface p-0 hover:border-border-hover;
+}
+.aui-button-media-overlay {
+  @apply bg-media-overlay/65 text-media-overlay-foreground hover:bg-media-overlay/80;
+}
+.aui-button-destructive {
+  @apply bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-expanded:bg-destructive aria-expanded:text-destructive-foreground;
+}
+.aui-button-warning {
+  @apply bg-warning text-warning-foreground hover:bg-warning/90 focus-visible:border-warning/40 focus-visible:ring-warning/20 aria-expanded:bg-warning aria-expanded:text-warning-foreground;
+}
+.aui-button-link {
+  @apply text-primary underline-offset-4 hover:underline;
+}
+.aui-button-size-default {
+  @apply h-control gap-1 px-2 text-ui-caption has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5;
+}
+.aui-button-xs {
+  @apply min-h-(--spacing-6) min-w-(--spacing-6) h-control-xs gap-1 rounded-sm px-2 text-ui-caption has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-2.5;
+}
+.aui-button-sm {
+  @apply h-control-sm gap-1 px-2 text-ui-caption/(--line-height-relaxed) has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3;
+}
+.aui-button-lg {
+  @apply h-control-lg gap-1 rounded-button px-2.5 text-ui-caption has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4;
+}
+.aui-button-chip {
+  @apply min-h-(--spacing-6) min-w-(--spacing-6) h-control-xs gap-1 rounded-pill px-2 text-ui-caption [&_svg:not([class*='size-'])]:size-3.5;
+}
+.aui-button-auto {
+  @apply h-auto min-h-0 gap-inline px-2 py-1.5 text-ui-caption whitespace-normal text-start;
+}
+.aui-button-rail {
+  @apply size-(--rail-button-size) rounded-navigation [&_svg:not([class*='size-'])]:size-(--icon-size-rail);
+}
+.aui-button-icon {
+  @apply size-control [&_svg:not([class*='size-'])]:size-4;
+}
+.aui-button-icon-xs {
+  @apply min-h-(--spacing-6) min-w-(--spacing-6) size-control-xs rounded-sm [&_svg:not([class*='size-'])]:size-2.5;
+}
+.aui-button-icon-sm {
+  @apply size-control-sm [&_svg:not([class*='size-'])]:size-3;
+}
+.aui-button-icon-lg {
+  @apply size-control-lg rounded-button [&_svg:not([class*='size-'])]:size-4;
+}
+.aui-button-none {
+  @apply h-auto min-h-0 p-0;
+}
+.aui-button-pill {
+  @apply rounded-pill;
+}
+.aui-button-center {
+  @apply justify-center;
+}
+.aui-button-start {
+  @apply justify-start text-start;
+}
+.aui-button-active {
+  @apply bg-selected text-foreground;
+}
+.aui-button-wrap {
+  @apply max-w-full h-auto! whitespace-normal wrap-anywhere text-start;
+}
+.aui-button-reveal {
+  @apply opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100;
+}

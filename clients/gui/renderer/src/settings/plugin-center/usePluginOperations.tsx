@@ -1,8 +1,9 @@
+import { FeedbackNotice, Button } from "@areal/ui-web";
+import { feedbackProps } from "../../i18n/IntlProvider.js";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n, type UiMessage } from "../../i18n/IntlProvider.js";
 import { useRef } from "react";
-import { Button } from "../../components/ui/button.js";
-import { Feedback } from "../common.js";
+
 import { recoveredOutcome } from "../../recoveryPresentation.js";
 import { failure, failureText } from "../usePluginSubmission.js";
 import type { PluginDetail, PluginOperation } from "../pluginTypes.js";
@@ -202,7 +203,14 @@ export function usePluginOperations({
                 <> · {t("settings.pluginCenter.requestId", { value0: entry.params.requestId })}</>
               )}
             </p>
-            <Feedback message={projectCheckMessages[entry.params?.requestId ?? String(index)]} />
+            <FeedbackNotice
+              layout="stacked"
+              {...feedbackProps(
+                t,
+                undefined,
+                projectCheckMessages[entry.params?.requestId ?? String(index)],
+              )}
+            />
             {threadId && project?.state?.threads?.[threadId] && onOpenThread && (
               <Button variant="ghost" onClick={() => onOpenThread(projectId!, threadId)}>
                 {t("settings.pluginCenter.openOperationConversation")}

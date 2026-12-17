@@ -19,7 +19,7 @@ import { settledRun } from "./ScheduledTasks.js";
 import { describeSchedule } from "./scheduleText.js";
 import type { Data } from "./services.js";
 
-vi.mock("./components/ui/diff-viewer.js", () => ({ DiffViewer: () => null }));
+vi.mock("./features/code/ConfiguredDiffViewer.js", () => ({ DiffViewer: () => null }));
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
 const { readObservationResult } = createRequire(import.meta.url)(
   "@areal/workbench/desktop-contract/conversation-history",

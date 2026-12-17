@@ -1,0 +1,45 @@
+.aui-dialog-overlay {
+  @apply fixed inset-0 isolate z-(--layer-dialog) bg-dialog-backdrop duration-(--motion-normal) transition-opacity data-[starting-style]:opacity-0 data-[ending-style]:opacity-0;
+}
+.aui-dialog-content {
+  @apply fixed top-1/2 left-1/2 z-(--layer-dialog) flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden border-0 bg-transparent p-0 text-foreground shadow-none duration-(--motion-normal) outline-none [app-region:no-drag];
+}
+.aui-dialog-panel {
+  @apply fixed z-(--layer-dialog) grid w-full gap-field rounded-dialog border border-border bg-popover p-panel text-ui-base/relaxed text-foreground shadow-dialog duration-(--motion-normal) outline-none [app-region:no-drag];
+}
+.aui-dialog-bottom {
+  @apply inset-x-0 bottom-0;
+}
+.aui-dialog-center {
+  @apply top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2;
+}
+.aui-dialog-default {
+  @apply max-w-[min(32rem,calc(100%-var(--spacing-field)*2))];
+}
+.aui-dialog-sm {
+  @apply max-w-[min(28rem,calc(100%-var(--spacing-field)*2))];
+}
+.aui-dialog-md {
+  @apply w-[min(520px,calc(100vw-32px))] max-w-[calc(100vw-32px)];
+}
+.aui-dialog-lg {
+  @apply w-[min(640px,calc(100vw-32px))] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-48px)] flex flex-col;
+}
+.aui-dialog-close {
+  @apply absolute top-panel right-panel z-20 [app-region:no-drag];
+}
+.aui-dialog-close-label {
+  @apply sr-only;
+}
+.aui-dialog-header {
+  @apply flex flex-col gap-[calc(var(--spacing-inline)/2)];
+}
+.aui-dialog-footer {
+  @apply flex flex-col-reverse gap-inline sm:flex-row sm:justify-end;
+}
+.aui-dialog-title {
+  @apply text-ui-base font-medium text-foreground;
+}
+.aui-dialog-description {
+  @apply text-ui-base/relaxed text-foreground-subtle *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground;
+}

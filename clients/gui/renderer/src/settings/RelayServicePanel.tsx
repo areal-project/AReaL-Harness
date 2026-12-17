@@ -1,8 +1,8 @@
+import { Button, Input, Checkbox } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsSection } from "@areal/harness-ui/compositions";
 import { useEffect, useState } from "react";
-import { Button, Input, Checkbox } from "@areal/ui";
-import { SettingsGroupCard, SettingsSection } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { RelayEnrollForm } from "./MobileAdvancedNetwork.js";
 import type { CommandParams, Data } from "../services.js";
 
@@ -38,7 +38,7 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
   })();
   const switchSuggested = !running && service?.local?.phase === "failed" && Boolean(suggestedHost);
   return (
-    <SettingsDisclosure title={t("settings.relayService.optionsDisclosure")}>
+    <Disclosure variant="text-action" title={t("settings.relayService.optionsDisclosure")}>
       <SettingsSection
         title={t("settings.relayService.title")}
         description={t("settings.relayService.description")}
@@ -75,7 +75,7 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
               {service.local.error}
             </p>
           )}
-          <SettingsDisclosure title={t("settings.relayService.ssh")}>
+          <Disclosure variant="text-action" title={t("settings.relayService.ssh")}>
             <p className="remote-muted">{t("settings.relayService.sshDescription")}</p>
             {deployment ? (
               <div className="remote-relay-form">
@@ -109,7 +109,7 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
                     {t("settings.relayService.upgrade")}
                   </Button>
                 </div>
-                <SettingsDisclosure title={t("settings.relayService.remove")}>
+                <Disclosure variant="text-action" title={t("settings.relayService.remove")}>
                   <label className="remote-relay-remove-data">
                     <Checkbox
                       checked={removeData}
@@ -128,7 +128,7 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
                   >
                     {t("settings.relayService.remove")}
                   </Button>
-                </SettingsDisclosure>
+                </Disclosure>
               </div>
             ) : null}
             {editable && (
@@ -198,13 +198,13 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
                   : job.error || t("settings.relayService.finished")}
               </p>
             )}
-          </SettingsDisclosure>
-          <SettingsDisclosure title={t("settings.relayService.external")}>
+          </Disclosure>
+          <Disclosure variant="text-action" title={t("settings.relayService.external")}>
             <p className="remote-muted">{t("settings.relayService.externalDescription")}</p>
             <RelayEnrollForm state={state} busy={busy} run={run} />
-          </SettingsDisclosure>
+          </Disclosure>
           {service?.profiles?.length > 0 && (
-            <SettingsDisclosure title={t("settings.relayService.saved")}>
+            <Disclosure variant="text-action" title={t("settings.relayService.saved")}>
               <div className="remote-relay-profiles">
                 {service.profiles.map((profile: Data) => (
                   <div key={profile.origin} className="remote-relay-service-heading">
@@ -223,10 +223,10 @@ export function RelayServicePanel({ state, busy, run }: { state: Data; busy: boo
                   </div>
                 ))}
               </div>
-            </SettingsDisclosure>
+            </Disclosure>
           )}
         </SettingsGroupCard>
       </SettingsSection>
-    </SettingsDisclosure>
+    </Disclosure>
   );
 }

@@ -75,7 +75,7 @@ export const baseCandidate = {
     "ActionButton",
     "Switch",
     "Select",
-    "Feedback",
+    "FeedbackNotice",
     "Kbd",
     "Badge",
     "Callout",
@@ -89,8 +89,8 @@ export const baseCandidate = {
     "SettingsGroupCard",
     "SettingsRow",
     "SettingsSelect",
-    "SettingsSegmentedTabs",
-    "SettingsDisclosure",
+    "SegmentedControl",
+    "Disclosure",
     "DecisionCard",
     "ApprovalRequest",
     "CollapsibleText",
@@ -176,7 +176,7 @@ export const baseCandidate = {
   admissions: [
     {
       id: "Button",
-      contract: "packages/ui/src/components/button/button.md",
+      contract: "packages/ui-web/src/components/button/button.md",
       consumers: ["renderer/src/ApprovalRequest.tsx", "renderer/src/settings/PluginCenter.tsx"],
       variants: ["default/default", "secondary/sm", "outline/default", "ghost/sm"],
       states: ["default", "disabled", "keyboard-focus"],
@@ -184,7 +184,7 @@ export const baseCandidate = {
     },
     {
       id: "ActionButton",
-      contract: "renderer/src/components/ui/action-button.md",
+      contract: "packages/ui-web/src/components/action-button/action-button.md",
       consumers: ["renderer/src/settings/DisplaySettings.tsx"],
       variants: ["secondary/sm"],
       states: ["default", "disabled", "pending"],
@@ -192,7 +192,7 @@ export const baseCandidate = {
     },
     {
       id: "Switch",
-      contract: "renderer/src/components/ui/switch.md",
+      contract: "packages/ui-web/src/components/switch/switch.md",
       consumers: [
         "renderer/src/settings/SettingsPageParts.tsx",
         "renderer/src/settings/PluginCenter.tsx",
@@ -203,7 +203,7 @@ export const baseCandidate = {
     },
     {
       id: "Select",
-      contract: "renderer/src/components/ui/select.md",
+      contract: "packages/ui-web/src/components/select/select.md",
       consumers: ["renderer/src/settings/SettingsPageParts.tsx"],
       variants: ["secondary/sm"],
       states: ["closed", "open", "selected", "disabled", "keyboard-focus"],
@@ -211,8 +211,8 @@ export const baseCandidate = {
       exports: ["Select", "SelectTrigger", "SelectValue", "SelectContent", "SelectItem"],
     },
     {
-      id: "Feedback",
-      contract: "renderer/src/components/ui/feedback.md",
+      id: "FeedbackNotice",
+      contract: "packages/ui-web/src/components/feedback-notice/feedback-notice.md",
       consumers: ["renderer/src/DecisionCard.tsx", "renderer/src/settings/PluginCenter.tsx"],
       variants: ["inline"],
       states: ["empty", "status", "error", "unknown-message"],
@@ -266,8 +266,8 @@ export const baseCandidate = {
       ],
     },
     {
-      id: "SettingsSegmentedTabs",
-      contract: "renderer/src/settings/SettingsPageParts.md#settingssegmentedtabs",
+      id: "SegmentedControl",
+      contract: "renderer/src/settings/SettingsPageParts.md#segmentedcontrol",
       consumers: [
         "renderer/src/settings/DisplaySettings.tsx",
         "renderer/src/settings/PluginCenter.tsx",
@@ -277,8 +277,8 @@ export const baseCandidate = {
       evidence: ["E-SETTINGS", "E-PLUGINS"],
     },
     {
-      id: "SettingsDisclosure",
-      contract: "renderer/src/settings/SettingsPageParts.md#settingsdisclosure",
+      id: "Disclosure",
+      contract: "renderer/src/settings/SettingsPageParts.md#disclosure",
       consumers: [
         "renderer/src/settings/DisplaySettings.tsx",
         "renderer/src/settings/PluginCenter.tsx",
@@ -361,7 +361,7 @@ export const baseCandidate = {
     },
     {
       id: "SettingsDialog",
-      contract: "packages/ui/src/settings/settings-dialog/settings-dialog.md",
+      contract: "packages/harness-ui/src/settings/settings-dialog/settings-dialog.md",
       consumers: ["renderer/src/settings/common.tsx"],
       variants: ["default"],
       states: ["open", "closed"],
@@ -370,7 +370,7 @@ export const baseCandidate = {
     },
     {
       id: "EmptySettings",
-      contract: "packages/ui/src/settings/settings-dialog/settings-dialog.md",
+      contract: "packages/harness-ui/src/settings/settings-dialog/settings-dialog.md",
       consumers: ["renderer/src/settings/common.tsx"],
       variants: ["default"],
       states: ["empty"],
@@ -378,7 +378,7 @@ export const baseCandidate = {
     },
     {
       id: "SettingsNavigation",
-      contract: "packages/ui/src/workbench/settings-navigation/settings-navigation.md",
+      contract: "packages/harness-ui/src/workbench/settings-navigation/settings-navigation.md",
       consumers: ["renderer/src/settings/SettingsWorkspace.tsx"],
       variants: ["default"],
       states: ["selected", "keyboard-focus"],
@@ -386,7 +386,7 @@ export const baseCandidate = {
     },
     {
       id: "ComposerSurface",
-      contract: "packages/ui/src/conversation/composer-surface/composer-surface.md",
+      contract: "packages/harness-ui/src/conversation/composer-surface/composer-surface.md",
       consumers: ["renderer/src/prompt-editor/ComposerSurface.tsx"],
       variants: ["default"],
       states: ["ready", "busy"],
@@ -394,7 +394,7 @@ export const baseCandidate = {
     },
     {
       id: "CommandDetails",
-      contract: "packages/ui/src/conversation/command-details/command-details.md",
+      contract: "packages/harness-ui/src/conversation/command-details/command-details.md",
       consumers: ["renderer/src/CommandDetails.tsx"],
       variants: ["default"],
       states: ["running", "completed", "failed"],
@@ -402,7 +402,7 @@ export const baseCandidate = {
     },
     {
       id: "TaskContext",
-      contract: "packages/ui/src/conversation/task-context/task-context.md",
+      contract: "packages/harness-ui/src/conversation/task-context/task-context.md",
       consumers: ["renderer/src/ConversationStatusCard.tsx", "renderer/src/AgentsPane.tsx"],
       variants: ["default"],
       states: ["ready", "busy"],
@@ -410,7 +410,7 @@ export const baseCandidate = {
     },
     {
       id: "ActivityGroup",
-      contract: "packages/ui/src/conversation/activity-group/activity-group.md",
+      contract: "packages/harness-ui/src/conversation/activity-group/activity-group.md",
       consumers: ["renderer/src/TurnExecution.tsx"],
       variants: ["default"],
       states: ["collapsed", "expanded"],
@@ -418,7 +418,7 @@ export const baseCandidate = {
     },
     {
       id: "ActivityRow",
-      contract: "packages/ui/src/conversation/activity-row/activity-row.md",
+      contract: "packages/harness-ui/src/conversation/activity-row/activity-row.md",
       consumers: ["renderer/src/ToolEvent.tsx"],
       variants: ["default", "image", "file"],
       states: ["running", "completed", "failed"],
@@ -434,7 +434,7 @@ export const baseCandidate = {
     },
     {
       id: "ImageDisclosure",
-      contract: "packages/ui/src/conversation/image-disclosure/image-disclosure.md",
+      contract: "packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md",
       consumers: ["renderer/src/ToolEvent.tsx"],
       variants: ["default"],
       states: ["collapsed", "expanded"],
@@ -442,7 +442,7 @@ export const baseCandidate = {
     },
     {
       id: "SubagentPanel",
-      contract: "packages/ui/src/conversation/subagent-panel/subagent-panel.md",
+      contract: "packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md",
       consumers: ["renderer/src/AgentsPane.tsx"],
       variants: ["default"],
       states: ["running", "completed"],
@@ -450,7 +450,7 @@ export const baseCandidate = {
     },
     {
       id: "ThinkingStatus",
-      contract: "packages/ui/src/conversation/thinking-status/thinking-status.md",
+      contract: "packages/harness-ui/src/conversation/thinking-status/thinking-status.md",
       consumers: ["renderer/src/TurnExecution.tsx"],
       variants: ["default"],
       states: ["working"],
@@ -458,7 +458,7 @@ export const baseCandidate = {
     },
     {
       id: "ComposerToolbar",
-      contract: "packages/ui/src/conversation/composer-toolbar/composer-toolbar.md",
+      contract: "packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md",
       consumers: ["renderer/src/prompt-editor/ComposerSurface.tsx", "renderer/src/Composer.tsx"],
       variants: ["default"],
       states: ["ready", "busy"],
@@ -467,7 +467,7 @@ export const baseCandidate = {
     },
     {
       id: "AttachmentCard",
-      contract: "packages/ui/src/conversation/attachment-card/attachment-card.md",
+      contract: "packages/harness-ui/src/conversation/attachment-card/attachment-card.md",
       consumers: [
         "renderer/src/ComposerAttachments.tsx",
         "renderer/src/ComposerQueueAttachment.tsx",
@@ -478,7 +478,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownBlockquote",
-      contract: "packages/ui/src/conversation/markdown-blockquote/markdown-blockquote.md",
+      contract: "packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.md",
       consumers: ["renderer/src/components/ai-elements/markdown-blockquote.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -486,7 +486,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownUnorderedList",
-      contract: "packages/ui/src/conversation/markdown-list/markdown-list.md",
+      contract: "packages/harness-ui/src/conversation/markdown-list/markdown-list.md",
       consumers: ["renderer/src/components/ai-elements/markdown-list.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -495,7 +495,7 @@ export const baseCandidate = {
     },
     {
       id: "MessageCodeBlock",
-      contract: "packages/ui/src/conversation/message-code-block/message-code-block.md",
+      contract: "packages/harness-ui/src/conversation/message-code-block/message-code-block.md",
       consumers: ["renderer/src/components/ai-elements/message-code-block.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -503,7 +503,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownSurface",
-      contract: "packages/ui/src/conversation/markdown-surface/markdown-surface.md",
+      contract: "packages/harness-ui/src/conversation/markdown-surface/markdown-surface.md",
       consumers: ["renderer/src/components/ai-elements/message-response-renderer.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -511,7 +511,7 @@ export const baseCandidate = {
     },
     {
       id: "NativeContent",
-      contract: "packages/ui/src/conversation/native-content/native-content.md",
+      contract: "packages/harness-ui/src/conversation/native-content/native-content.md",
       consumers: ["renderer/src/ConversationContentView.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -519,7 +519,7 @@ export const baseCandidate = {
     },
     {
       id: "QuestionCard",
-      contract: "packages/ui/src/conversation/question-card/question-card.md",
+      contract: "packages/harness-ui/src/conversation/question-card/question-card.md",
       consumers: ["renderer/src/AskUserQuestion.tsx"],
       variants: ["default"],
       states: ["ready", "busy"],
@@ -528,7 +528,7 @@ export const baseCandidate = {
     },
     {
       id: "ThreadSummaryPanel",
-      contract: "packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md",
+      contract: "packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md",
       consumers: ["renderer/src/views/ConversationWorkspace.tsx"],
       variants: ["card", "compact"],
       states: ["open", "closed", "pinned"],
@@ -537,7 +537,7 @@ export const baseCandidate = {
     },
     {
       id: "WorkbenchShell",
-      contract: "packages/ui/src/workbench/workbench-shell/workbench-shell.md",
+      contract: "packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md",
       consumers: ["renderer/src/app-shell/WorkbenchShell.tsx"],
       variants: ["default"],
       states: ["wide", "narrow"],
@@ -546,7 +546,7 @@ export const baseCandidate = {
     },
     {
       id: "SidePaneFrame",
-      contract: "packages/ui/src/workbench/side-pane-frame/side-pane-frame.md",
+      contract: "packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md",
       consumers: ["renderer/src/app-shell/SidePane.tsx"],
       variants: ["default"],
       states: ["open", "closed"],
@@ -554,7 +554,7 @@ export const baseCandidate = {
     },
     {
       id: "SidePaneLauncher",
-      contract: "packages/ui/src/workbench/side-pane-launcher/side-pane-launcher.md",
+      contract: "packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.md",
       consumers: ["renderer/src/app-shell/SidePaneLauncher.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -562,7 +562,7 @@ export const baseCandidate = {
     },
     {
       id: "TaskTitleOverflowText",
-      contract: "packages/ui/src/workbench/task-title-overflow/task-title-overflow.md",
+      contract: "packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.md",
       consumers: ["renderer/src/components/TaskTitleOverflowText.tsx"],
       variants: ["default"],
       states: ["default"],
@@ -570,7 +570,7 @@ export const baseCandidate = {
     },
     {
       id: "MemoTaskItem",
-      contract: "packages/ui/src/workbench/task-list-item/task-list-item.md",
+      contract: "packages/harness-ui/src/workbench/task-list-item/task-list-item.md",
       consumers: ["renderer/src/TaskListItem.tsx"],
       variants: ["default"],
       states: ["default", "selected"],
@@ -578,7 +578,7 @@ export const baseCandidate = {
     },
     {
       id: "ResourceScope",
-      contract: "packages/ui/src/workbench/resource-controls/resource-controls.md",
+      contract: "packages/harness-ui/src/workbench/resource-controls/resource-controls.md",
       consumers: ["renderer/src/settings/ScopedSkillsSettings.tsx"],
       variants: ["default"],
       states: ["ready", "empty"],
@@ -587,7 +587,7 @@ export const baseCandidate = {
     },
     {
       id: "ScheduledWorkspace",
-      contract: "packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.md",
+      contract: "packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md",
       consumers: ["renderer/src/ScheduledTasks.tsx"],
       variants: ["default"],
       states: ["ready", "empty"],
@@ -595,7 +595,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreePicker",
-      contract: "packages/ui/src/worktree/worktree-picker/worktree-picker.md",
+      contract: "packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md",
       consumers: ["renderer/src/WorktreeStarter.tsx"],
       variants: ["default"],
       states: ["closed", "open", "selected"],
@@ -603,7 +603,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeStatus",
-      contract: "packages/ui/src/worktree/worktree-status/worktree-status.md",
+      contract: "packages/harness-ui/src/worktree/worktree-status/worktree-status.md",
       consumers: ["renderer/src/WorktreeStatus.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -611,7 +611,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeDirectory",
-      contract: "packages/ui/src/worktree/worktree-directory/worktree-directory.md",
+      contract: "packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md",
       consumers: ["renderer/src/settings/WorktreesSettings.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -619,7 +619,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeSettings",
-      contract: "packages/ui/src/worktree/worktree-settings/worktree-settings.md",
+      contract: "packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md",
       consumers: ["renderer/src/settings/WorktreesSettings.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -627,7 +627,7 @@ export const baseCandidate = {
     },
     {
       id: "WorktreeWorkspace",
-      contract: "packages/ui/src/worktree/worktree-workspace/worktree-workspace.md",
+      contract: "packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md",
       consumers: ["renderer/src/WorktreeStatus.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -635,8 +635,8 @@ export const baseCandidate = {
     },
     {
       id: "Kbd",
-      contract: "packages/ui/src/components/kbd/kbd.md",
-      consumers: ["packages/ui/src/settings/shortcut-capture/shortcut-capture.tsx"],
+      contract: "packages/ui-web/src/components/kbd/kbd.md",
+      consumers: ["packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.tsx"],
       variants: ["secondary", "primary", "keycap"],
       states: ["default"],
       evidence: ["E-DECISION"],
@@ -644,8 +644,10 @@ export const baseCandidate = {
     },
     {
       id: "Badge",
-      contract: "packages/ui/src/components/badge/badge.md",
-      consumers: ["packages/ui/src/conversation/composer-request-stack/composer-request-stack.tsx"],
+      contract: "packages/ui-web/src/components/badge/badge.md",
+      consumers: [
+        "packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.tsx",
+      ],
       variants: ["neutral", "info", "success", "warning", "danger"],
       states: ["default"],
       evidence: ["E-CONVERSATION"],
@@ -653,9 +655,9 @@ export const baseCandidate = {
     },
     {
       id: "Callout",
-      contract: "packages/ui/src/components/callout/callout.md",
+      contract: "packages/ui-web/src/components/callout/callout.md",
       consumers: [
-        "packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.tsx",
+        "packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.tsx",
       ],
       variants: ["info", "warning", "danger", "neutral"],
       states: ["default"],
@@ -664,7 +666,7 @@ export const baseCandidate = {
     },
     {
       id: "EmptyState",
-      contract: "packages/ui/src/components/empty-state/empty-state.md",
+      contract: "packages/ui-web/src/components/empty-state/empty-state.md",
       consumers: ["renderer/src/ProcessesPane.tsx", "renderer/src/WorkgroupsPane.tsx"],
       variants: ["default", "compact"],
       states: ["default"],
@@ -673,7 +675,7 @@ export const baseCandidate = {
     },
     {
       id: "ConfirmDialog",
-      contract: "packages/ui/src/components/confirm-dialog/confirm-dialog.md",
+      contract: "packages/ui-web/src/components/confirm-dialog/confirm-dialog.md",
       consumers: ["renderer/src/ProcessesPane.tsx"],
       variants: ["default", "destructive", "warning"],
       states: ["default", "pending"],
@@ -682,7 +684,7 @@ export const baseCandidate = {
     },
     {
       id: "Sheet",
-      contract: "packages/ui/src/components/sheet/sheet.md",
+      contract: "packages/ui-web/src/components/sheet/sheet.md",
       consumers: ["renderer/src/TurnHookStats.tsx"],
       variants: ["right", "left", "bottom"],
       states: ["default"],
@@ -701,9 +703,10 @@ export const baseCandidate = {
     },
     {
       id: "ComposerRequestStack",
-      contract: "packages/ui/src/conversation/composer-request-stack/composer-request-stack.md",
+      contract:
+        "packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md",
       consumers: [
-        "packages/ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx",
+        "packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx",
       ],
       variants: ["default"],
       states: ["single", "paginated"],
@@ -712,8 +715,10 @@ export const baseCandidate = {
     },
     {
       id: "WorkedForDivider",
-      contract: "packages/ui/src/conversation/worked-for-divider/worked-for-divider.md",
-      consumers: ["packages/ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx"],
+      contract: "packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md",
+      consumers: [
+        "packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx",
+      ],
       variants: ["default"],
       states: ["static", "interactive"],
       evidence: ["E-CONVERSATION"],
@@ -721,8 +726,8 @@ export const baseCandidate = {
     },
     {
       id: "ThreadFindBar",
-      contract: "packages/ui/src/conversation/thread-find-bar/thread-find-bar.md",
-      consumers: ["packages/ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx"],
+      contract: "packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md",
+      consumers: ["packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx"],
       variants: ["default"],
       states: ["empty", "matched"],
       evidence: ["E-CONVERSATION"],
@@ -730,8 +735,8 @@ export const baseCandidate = {
     },
     {
       id: "PopoverSidebar",
-      contract: "packages/ui/src/workbench/popover-sidebar/popover-sidebar.md",
-      consumers: ["packages/ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx"],
+      contract: "packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md",
+      consumers: ["packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx"],
       variants: ["default"],
       states: ["closed", "open"],
       evidence: ["E-SETTINGS"],
@@ -740,9 +745,9 @@ export const baseCandidate = {
     {
       id: "AutomationTemplateDialog",
       contract:
-        "packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.md",
+        "packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md",
       consumers: [
-        "packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx",
+        "packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx",
       ],
       variants: ["default"],
       states: ["closed", "open"],
@@ -751,8 +756,8 @@ export const baseCandidate = {
     },
     {
       id: "ShortcutCapture",
-      contract: "packages/ui/src/settings/shortcut-capture/shortcut-capture.md",
-      consumers: ["packages/ui/src/settings/shortcut-capture/shortcut-capture.test.tsx"],
+      contract: "packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md",
+      consumers: ["packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.test.tsx"],
       variants: ["default"],
       states: ["idle", "recording", "disabled"],
       evidence: ["E-SETTINGS"],
@@ -760,7 +765,7 @@ export const baseCandidate = {
     },
     {
       id: "Attachments",
-      contract: "packages/ui/src/conversation/message-attachments/message-attachments.md",
+      contract: "packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
       consumers: ["renderer/src/components/ai-elements/attachments.tsx"],
       variants: ["grid", "inline", "list"],
       states: ["ready"],
@@ -768,7 +773,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTable",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready", "scrolling"],
@@ -776,7 +781,7 @@ export const baseCandidate = {
     },
     {
       id: "Attachment",
-      contract: "packages/ui/src/conversation/message-attachments/message-attachments.md",
+      contract: "packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
       consumers: ["renderer/src/components/ai-elements/attachments.tsx"],
       variants: ["grid", "inline", "list"],
       states: ["ready"],
@@ -784,7 +789,7 @@ export const baseCandidate = {
     },
     {
       id: "AttachmentPreview",
-      contract: "packages/ui/src/conversation/message-attachments/message-attachments.md",
+      contract: "packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
       consumers: ["renderer/src/components/ai-elements/attachments.tsx"],
       variants: ["grid", "inline", "list"],
       states: ["ready"],
@@ -792,7 +797,7 @@ export const baseCandidate = {
     },
     {
       id: "AttachmentInfo",
-      contract: "packages/ui/src/conversation/message-attachments/message-attachments.md",
+      contract: "packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
       consumers: ["renderer/src/components/ai-elements/attachments.tsx"],
       variants: ["grid", "inline", "list"],
       states: ["ready"],
@@ -800,7 +805,7 @@ export const baseCandidate = {
     },
     {
       id: "AttachmentRemove",
-      contract: "packages/ui/src/conversation/message-attachments/message-attachments.md",
+      contract: "packages/harness-ui/src/conversation/message-attachments/message-attachments.md",
       consumers: ["renderer/src/components/ai-elements/attachments.tsx"],
       variants: ["grid", "inline", "list"],
       states: ["ready"],
@@ -808,7 +813,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTableHeader",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -816,7 +821,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTableBody",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -824,7 +829,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTableRow",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -832,7 +837,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTableHead",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],
@@ -840,7 +845,7 @@ export const baseCandidate = {
     },
     {
       id: "MarkdownTableCell",
-      contract: "packages/ui/src/conversation/markdown-table/markdown-table.md",
+      contract: "packages/harness-ui/src/conversation/markdown-table/markdown-table.md",
       consumers: ["renderer/src/components/ai-elements/markdown-table.tsx"],
       variants: ["default"],
       states: ["ready"],

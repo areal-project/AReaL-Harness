@@ -2,9 +2,9 @@
 
 ## 选择与代价
 
-建立私有 workspace 包 `@areal/ui`，由现有 GUI workspace 消费。包与 npm 包使用同一种 package.json、exports、依赖和版本格式；workspace:* 将消费方绑定到本地实现，private 阻止误发布。当前没有 registry 发布、外部兼容或公共 semver 承诺。
+`@areal/ui-tokens` 生成基础值、调色板与 NSH 投影，`@areal/ui-contracts` 提供平台无关语义与文案合同，`@areal/ui-web` 提供 React 原语和预编译样式。三者可在仓库外用 tarball 组合验证。`@areal/harness-ui` 依赖工作区补丁，承接领域组合与代码、差异查看器。仓库没有 registry 发布或公共 semver 承诺。
 
-`R-DECISION-011` 相比只在 renderer 内增加样板，本地包提供真实可检查的依赖方向、导出和可单独构建的产物；成本是消费者必须先构建包，迁移需要保留既有导入路径与主题偏好。没有独立使用方时不拆成更多 packages，也不新建另一套文档站。
+`R-DECISION-011` renderer 直接导入对应包，仅在宿主注入翻译、偏好与业务动作。独立宿主直接导入 `styles.css`，组件类可覆盖元素重置。Tailwind 宿主将样式放入 `areal` 层，后续工具类可覆盖组件默认值。
 
 ## 四层对应
 
@@ -17,4 +17,4 @@
 
 ## 使用与重审
 
-从 [包指南](../../clients/gui/packages/ui/README.md)和 [Agent 入口](../../clients/gui/packages/ui/README.md)进入；站点入口为 [UI 包与架构](../../clients/gui/renderer/design-system.html?ui-library)。日常修改先更新所属源，显式 generate 后 build/check，再验证受影响组合。
+从 [包指南](../../clients/gui/packages/ui-web/README.md)和 [Agent 入口](../../clients/gui/packages/ui-web/README.md)进入；站点入口为 [UI 包与架构](../../clients/gui/renderer/design-system.html?ui-library)。日常修改先更新所属源，显式 generate 后 build/check，再验证受影响组合。

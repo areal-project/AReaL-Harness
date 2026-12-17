@@ -1,3 +1,5 @@
+import { Badge, Callout, Button, Input, Textarea } from "@areal/ui-web";
+import { DecisionCard } from "@areal/harness-ui/compositions";
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
@@ -10,12 +12,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { Badge, Callout } from "@areal/ui";
-import { DecisionCard } from "@areal/ui/compositions";
-import "@areal/ui/conversation.css";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Textarea } from "../components/ui/textarea.js";
+import "@areal/harness-ui/conversation.css";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { classifyApprovalCard, formatSubmittedCardFields } from "./botReconcile.js";
 import {

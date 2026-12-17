@@ -11,9 +11,9 @@
     "visualTarget": "既有生产插件中心及Base语义角色，非外部产品像素对齐"
   },
   "slots": {
-    "toolbar": ["SettingsSearchInput", "Button", "SettingsSegmentedTabs"],
+    "toolbar": ["SettingsSearchInput", "Button", "SegmentedControl"],
     "list": ["Button", "Switch"],
-    "detail": ["SettingsDisclosure", "Feedback", "Button"]
+    "detail": ["Disclosure", "FeedbackNotice", "Button"]
   },
   "states": [
     {

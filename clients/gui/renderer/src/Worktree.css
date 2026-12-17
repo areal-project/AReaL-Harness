@@ -1,4 +1,4 @@
-@import "@areal/ui/worktree.css";
+@import "@areal/harness-ui/worktree.css";
 
 .worktree-picker-trigger {
   border-radius: var(--radius-control);

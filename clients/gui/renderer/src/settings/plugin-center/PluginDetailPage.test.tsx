@@ -11,8 +11,8 @@ const disclosure = vi.hoisted(() => ({
   querySelector: vi.fn(),
   scrollIntoView: vi.fn(),
 }));
-vi.mock("@areal/ui", async (importOriginal) => {
-  const ui = await importOriginal<typeof import("@areal/ui")>();
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@areal/ui-web")>();
   return {
     ...ui,
     Button: (props: ComponentProps<typeof ui.Button>) => {
@@ -28,15 +28,15 @@ vi.mock("@areal/ui", async (importOriginal) => {
       }
       return createElement(ui.Button, props);
     },
-  };
-});
-vi.mock("../SettingsDisclosure.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../SettingsDisclosure.js")>();
-  return {
-    SettingsDisclosure: (props: ComponentProps<typeof original.SettingsDisclosure>) => {
-      if (props.title === "逐项声明与兼容性" && props.ref && typeof props.ref === "object")
+    Disclosure: (props: ComponentProps<typeof ui.Disclosure>) => {
+      if (
+        props.variant === "text-action" &&
+        props.title === "逐项声明与兼容性" &&
+        props.ref &&
+        typeof props.ref === "object"
+      )
         Object.assign(props.ref, { current: disclosure });
-      return createElement(original.SettingsDisclosure, props);
+      return createElement(ui.Disclosure, props);
     },
   };
 });

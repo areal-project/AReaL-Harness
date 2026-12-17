@@ -13,7 +13,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { toast } from "../components/ui/toast.js";
+import { toast } from "../state/toastBus.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import type { DiagramSelection } from "../components/ai-elements/diagram-reader.js";
 import { mediaOwner, SentAttachment } from "../MessageAttachment.js";

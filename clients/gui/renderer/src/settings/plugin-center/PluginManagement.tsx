@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import type { PluginSession } from "./usePluginSession.js";
-import { SettingsDisclosure } from "../SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useI18n } from "../../i18n/IntlProvider.js";
 
 import { PluginComponentSupport, supportBlocked } from "../PluginComponentSupport.js";
-import { Button } from "../../components/ui/button.js";
 import { ResourceScope } from "../ScopedSkillsSettings.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
@@ -76,79 +76,87 @@ export function PluginManagement({
         </div>
       )}
       {detail.installed && (
-        <SettingsDisclosure
-          className="plugin-detail-fold"
-          title={t("settings.pluginCenter.scopeOverrides")}
-        >
-          <p>
-            {t("settings.pluginCenter.projectEnabledState", { enabled: String(detail.enabled) })}
-          </p>
-          <div id="plugin-scope-settings" className="plugin-scope-settings">
-            <div className="plugin-scope-field">
-              <span>{t("settings.pluginCenter.changeScope")}</span>
-              <ResourceScope
-                value={scope}
-                onChange={(value) => {
-                  if (value === "user" || value === "project") setScope(value);
-                }}
-                project={project}
-                disabled={disabled}
-              />
+        <div className="plugin-detail-fold">
+          <Disclosure
+            variant="text-action"
+
+            title={t("settings.pluginCenter.scopeOverrides")}
+          >
+            <p>
+              {t("settings.pluginCenter.projectEnabledState", { enabled: String(detail.enabled) })}
+            </p>
+            <div id="plugin-scope-settings" className="plugin-scope-settings">
+              <div className="plugin-scope-field">
+                <span>{t("settings.pluginCenter.changeScope")}</span>
+                <ResourceScope
+                  value={scope}
+                  onChange={(value) => {
+                    if (value === "user" || value === "project") setScope(value);
+                  }}
+                  project={project}
+                  disabled={disabled}
+                />
+              </div>
+              <p>
+                {t("settings.pluginCenter.projectConfigurationCanOverrideUserConfigurationThe")}
+              </p>
+              <div className="plugin-service-actions">
+                <Button
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() =>
+                    void mutate({
+                      operation: "pluginConfigure",
+                      id: detail.id,
+                      scope,
+                      enabled: true,
+                      expectedRevision: catalogRevision(),
+                    })
+                  }
+                >
+                  {t("settings.pluginCenter.enableForScope", { scope })}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={disabled}
+                  onClick={() =>
+                    void mutate({
+                      operation: "pluginConfigure",
+                      id: detail.id,
+                      scope,
+                      enabled: false,
+                      expectedRevision: catalogRevision(),
+                    })
+                  }
+                >
+                  {t("settings.pluginCenter.disableForScope", { scope })}
+                </Button>
+              </div>
             </div>
-            <p>{t("settings.pluginCenter.projectConfigurationCanOverrideUserConfigurationThe")}</p>
-            <div className="plugin-service-actions">
-              <Button
-                variant="outline"
-                disabled={disabled}
-                onClick={() =>
-                  void mutate({
-                    operation: "pluginConfigure",
-                    id: detail.id,
-                    scope,
-                    enabled: true,
-                    expectedRevision: catalogRevision(),
-                  })
-                }
-              >
-                {t("settings.pluginCenter.enableForScope", { scope })}
-              </Button>
-              <Button
-                variant="outline"
-                disabled={disabled}
-                onClick={() =>
-                  void mutate({
-                    operation: "pluginConfigure",
-                    id: detail.id,
-                    scope,
-                    enabled: false,
-                    expectedRevision: catalogRevision(),
-                  })
-                }
-              >
-                {t("settings.pluginCenter.disableForScope", { scope })}
-              </Button>
-            </div>
-          </div>
-        </SettingsDisclosure>
+          </Disclosure>
+        </div>
       )}
-      <SettingsDisclosure
-        className="plugin-detail-fold"
-        ref={declarationRef}
-        title={t("settings.pluginCenter.declarations")}
-      >
-        <PluginComponentSupport
-          report={detailSupport}
-          digest={detailDigest}
-          installed={detail.installed}
-        />
-        {catalogChanged && (
+      <div className="plugin-detail-fold">
+        <Disclosure
+          variant="text-action"
+
+          ref={declarationRef}
+          title={t("settings.pluginCenter.declarations")}
+        >
           <PluginComponentSupport
-            report={detail.componentSupport}
-            digest={candidateDigest}
-            installed={false}
+            report={detailSupport}
+            digest={detailDigest}
+            installed={detail.installed}
           />
-        )}
-      </SettingsDisclosure>
+          {catalogChanged && (
+            <PluginComponentSupport
+              report={detail.componentSupport}
+              digest={candidateDigest}
+              installed={false}
+            />
+          )}
+        </Disclosure>
+      </div>
       {managing && catalogChanged && (
         <div className="plugin-detail-setting-row">
           <div>

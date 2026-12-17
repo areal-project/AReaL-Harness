@@ -1,8 +1,13 @@
-import { FileTrigger } from "@areal/ui";
+import {
+  FileTrigger,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
 import type { Action } from "./services.js";
 
 type Upload = { uri: string; mimeType: string; sizeBytes: number };

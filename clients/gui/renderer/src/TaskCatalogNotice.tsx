@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 

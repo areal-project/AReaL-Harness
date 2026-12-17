@@ -21,7 +21,7 @@ export default defineRule({
           if (attribute.name.name !== "title") continue;
           context.report({
             node: attribute.name,
-            message: `R-CHECK-021: <${tag} title> shows the browser tooltip. Wrap the element in TitleTooltip from @areal/ui, or pass title to Button.`,
+            message: `R-CHECK-021: <${tag} title> shows the browser tooltip. Wrap the element in TitleTooltip from @areal/ui-web, or pass title to Button.`,
           });
         }
       },

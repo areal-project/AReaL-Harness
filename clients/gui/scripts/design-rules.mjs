@@ -126,7 +126,8 @@ export function validateRuleDocuments({
   const mustByContract = new Map();
   for (const rule of rules.values()) {
     const owner = rule.owner.split("#")[0];
-    if (rule.strength !== "must" || !/\/packages\/ui\/src\/.+\.md$/.test(owner)) continue;
+    if (rule.strength !== "must" || !/\/packages\/(?:ui-web|harness-ui)\/src\/.+\.md$/.test(owner))
+      continue;
     mustByContract.set(owner, (mustByContract.get(owner) ?? 0) + 1);
   }
   for (const [owner, count] of mustByContract)
@@ -152,13 +153,13 @@ export function validateRuleDocuments({
         assert.ok(rules.has(block.id), `unknown rule definition: ${block.id}`);
         definitions.set(block.id, [...(definitions.get(block.id) ?? []), { ...block, path }]);
       }
-      // 组件合同（packages/ui/src/**/*.md）用显式规则 ID 与自动化检查表达硬边界，
+      // 组件合同（packages/ui-web/src/**/*.md）用显式规则 ID 与自动化检查表达硬边界，
       // 不再对普通说明段落做关键字正则拦截，避免为日常用语维护无意义的 nonNormative 哈希。
       if (
         normative.test(block.text) &&
         !block.id &&
         !item.translationOf &&
-        !/\/packages\/ui\/src\/.+\.md$/.test(path) &&
+        !/\/packages\/(?:ui-web|harness-ui)\/src\/.+\.md$/.test(path) &&
         !registry.rules.some(
           (rule) =>
             rule.locator === "paragraph" &&
@@ -302,13 +303,21 @@ export async function verifyDesignRules({ root = repository, write = false } = {
         [
           "design",
           "clients/gui/design-system",
-          "clients/gui/packages/ui/src",
+          "clients/gui/packages/ui-tokens/src",
+          "clients/gui/packages/ui-web/src",
+          "clients/gui/packages/harness-ui/src",
           "clients/gui/renderer/src",
         ].map((path) => markdownPaths(resolve(root, path))),
       )
     ).flat(),
     ...["README.md", "README.en.md", "agent-guide.md", "token-reference.md"].map((path) =>
-      resolve(root, "clients/gui/packages/ui", path),
+      resolve(
+        root,
+        path === "token-reference.md"
+          ? "clients/gui/packages/ui-tokens"
+          : "clients/gui/packages/ui-web",
+        path,
+      ),
     ),
   ];
   const documents = new Map(

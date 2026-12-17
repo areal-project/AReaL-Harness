@@ -1,7 +1,7 @@
+import { Button } from "@areal/ui-web";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ComposerPlusIcon } from "../homeChromeIcons.js";
-import { Button } from "../components/ui/button.js";
 import {
   ComposerCatalog,
   filterCatalog,

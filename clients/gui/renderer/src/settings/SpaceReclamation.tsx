@@ -1,8 +1,8 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { ActionButton } from "@areal/ui-web";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n, formatUiMessage, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { useRef, useState } from "react";
-import { ActionButton } from "../components/ui/action-button.js";
 
 import { SettingsDialog } from "./common.js";
 import type { Action } from "../services.js";

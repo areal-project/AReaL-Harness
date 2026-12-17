@@ -39,13 +39,18 @@ vi.mock("./ConversationComposer.js", () => ({
     return createElement("div", null, props.topContent, props.leadingActions);
   },
 }));
-vi.mock("./components/ui/button.js", () => ({
-  Button: (props: { children?: unknown; onClick?: () => void }) => {
-    if (props.children === "recovery.checkOriginal") observed.reconcile = props.onClick;
-    if (props.children === "批准并执行") observed.approve = props.onClick;
-    return null;
-  },
-}));
+vi.mock("@areal/ui-web", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@areal/ui-web")>();
+  return {
+    ...ui,
+    Button: (props: ComponentProps<typeof ui.Button>) => {
+      if (props.children === "recovery.checkOriginal")
+        observed.reconcile = props.onClick as () => void;
+      if (props.children === "批准并执行") observed.approve = props.onClick as () => void;
+      return createElement(ui.Button, props);
+    },
+  };
+});
 vi.mock("./i18n/IntlProvider.js", () => ({
   useI18n: () => ({ t: (id: string) => id }),
   useZCodeIntl: () => ({ intl: { formatMessage: ({ id }: { id: string }) => id } }),

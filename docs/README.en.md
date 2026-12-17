@@ -26,7 +26,7 @@ Remote v2 design and implementation boundaries: [architecture](design/remote-con
 
 Shared Host (implemented): [implementation spec](development/shared-host-spec.en.md) · [Host API](api/host.en.md) · [ADR 0016](adr/0016-shared-host.en.md). One protocol and one UI (implemented): [implementation spec](development/one-protocol-spec.en.md) · [ADR 0017](adr/0017-one-protocol-one-ui.en.md). One Host per OS user, with CLI, TUI, GUI, Web and the phone as clients; supersedes the earlier [independent environment service design](design/environment-service.en.md).
 
-Client UI implementation and design constraints: internal [design rules v1](../clients/gui/design-system/README.md) and [@areal/ui components and tokens](../clients/gui/packages/ui/README.en.md).
+Client UI implementation and design constraints: internal [design rules v1](../clients/gui/design-system/README.md) and [@areal/ui-web components and tokens](../clients/gui/packages/ui-web/README.en.md).
 
 - [Answer feedback](guides/user-feedback.en.md)
 

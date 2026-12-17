@@ -1,7 +1,9 @@
+import { FeedbackNotice } from "@areal/ui-web";
+import { DecisionCard as View } from "@areal/harness-ui/compositions";
+import { feedbackProps, useI18n } from "./i18n/IntlProvider.js";
 import type { ComponentProps } from "react";
-import { DecisionCard as View } from "@areal/ui/compositions";
-import { Feedback } from "./components/ui/feedback.js";
-import "@areal/ui/conversation.css";
+
+import "@areal/harness-ui/conversation.css";
 export function DecisionCard({
   error,
   message,
@@ -10,11 +12,12 @@ export function DecisionCard({
   error?: string;
   message?: string;
 }) {
+  const { t } = useI18n();
   return (
     <View
       {...props}
       regionLabel={props.kind === "approval" ? "工具审批" : "需要你的回答"}
-      feedback={<Feedback error={error} message={message} />}
+      feedback={<FeedbackNotice layout="stacked" {...feedbackProps(t, error, message)} />}
     />
   );
 }

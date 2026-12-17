@@ -1,7 +1,12 @@
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  Spinner,
+} from "@areal/ui-web";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { Button } from "./components/ui/button.js";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
-import { Spinner } from "./components/ui/spinner.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { QuitProgress } from "./services.js";
 

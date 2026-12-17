@@ -1,21 +1,27 @@
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
+import {
+  Button,
+  Textarea,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@areal/ui-web";
 import {
   ReviewCommentGlyph,
   CloseIcon as X,
   MoreOptionsIcon as Ellipsis,
 } from "./interfaceIcons.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "./components/ui/dropdown-menu.js";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./components/ui/dialog.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reviewCommentLabel, reviewCommentText, type ReviewComment } from "./reviewComments.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 const localLineLabel = (c: ReviewComment) =>
   `第 ${c.side === "additions" ? "R" : "L"}${c.start}${c.start === c.end ? "" : `–${c.end}`} 行的本地评论`;
@@ -236,11 +242,11 @@ export function ReviewCommentAttachment({
               <section key={comment.id} className="grid gap-2 border-t border-border py-2">
                 <p className="text-ui-sm text-foreground-subtle">{reviewCommentLabel(comment)}</p>
                 <p className="whitespace-pre-wrap break-words">{comment.body}</p>
-                <SettingsDisclosure title="查看原始代码">
+                <Disclosure variant="text-action" title="查看原始代码">
                   <pre className="overflow-auto whitespace-pre-wrap text-ui-sm">
                     {comment.snippet}
                   </pre>
-                </SettingsDisclosure>
+                </Disclosure>
               </section>
             ))}
           </PopoverContent>
@@ -291,11 +297,11 @@ export function SentReviewComments({ comments }: { comments: ReviewComment[] }) 
             <section key={comment.id} className="grid gap-2 border-t border-border py-2">
               <p className="text-ui-sm text-foreground-subtle">{reviewCommentLabel(comment)}</p>
               <p className="whitespace-pre-wrap break-words">{comment.body}</p>
-              <SettingsDisclosure title="完整反馈与原始代码">
+              <Disclosure variant="text-action" title="完整反馈与原始代码">
                 <pre className="overflow-auto whitespace-pre-wrap text-ui-sm">
                   {reviewCommentText(comment)}
                 </pre>
-              </SettingsDisclosure>
+              </Disclosure>
             </section>
           ))}
         </PopoverContent>

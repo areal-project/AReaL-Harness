@@ -139,7 +139,7 @@
 
 - 插件目录、配置挂载和规则测试的结构参考 T3 的 `oxlint-plugin-t3code`（MIT 许可）。移植的代码保留版权声明，并更新 `clients/gui/THIRD-PARTY-NOTICES.md`。
 - 规则 1：`require-suppression-reason`。任何 `oxlint-disable`、`eslint-disable`、`@ts-expect-error`、`@ts-ignore` 都必须写原因。可从 T3 移植。
-- 规则 2：禁止在 `renderer/src` 和 `packages/ui/src` 中直接 `new ResizeObserver`，改用共享的尺寸观察工具（目前不存在，需要新增在 `packages/ui`）。现有约 28 处直接调用。T3 给出的理由是：React 在原生 ResizeObserver 回调里设置的状态晚一帧提交，导致布局跳动，这与我们历史会话抖动、弹出层漂移是同一类问题。实现前先在我们的 React 19.2 环境中写一个最小测试确认这个现象。如果复现不了，不做这条规则，改从 `clients/gui/design-system` 中挑一条已有的、能静态判断的“必须”规则，并在 PR 中说明替换理由。
+- 规则 2：禁止在 `renderer/src` 和 `packages/ui-web/src` 中直接 `new ResizeObserver`，改用共享的尺寸观察工具（目前不存在，需要新增在 `packages/ui`）。现有约 28 处直接调用。T3 给出的理由是：React 在原生 ResizeObserver 回调里设置的状态晚一帧提交，导致布局跳动，这与我们历史会话抖动、弹出层漂移是同一类问题。实现前先在我们的 React 19.2 环境中写一个最小测试确认这个现象。如果复现不了，不做这条规则，改从 `clients/gui/design-system` 中挑一条已有的、能静态判断的“必须”规则，并在 PR 中说明替换理由。
 - 每条规则的报错信息说明原因和替代写法；对应设计规则 ID 的，在报错里写上 ID。
 - 规则启用后，对应的设计规则正文改为指向这条 lint 规则，避免两处各写一份。
 

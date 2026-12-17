@@ -72,7 +72,7 @@ function renderServiceGlyph(kind: BotServiceIconKind, size: number) {
   }
 }
 
-/** 复用 Remix Icon 通用语义图标，不内置特定外部平台商标，沿用 @areal/ui 语义浅底板。 */
+/** 复用 Remix Icon 通用语义图标，不内置特定外部平台商标，沿用 @areal/ui-web 语义浅底板。 */
 export function BotServiceIcon({ kind, size = 18 }: { kind: BotServiceIconKind; size?: number }) {
   return (
     <span className={`bot-service-icon ${iconToneClass(kind)}`} aria-hidden="true">

@@ -1,5 +1,5 @@
+import { Badge, Button, TitleTooltip } from "@areal/ui-web";
 import { useCallback, type KeyboardEvent, type ReactNode } from "react";
-import { Badge, Button, TitleTooltip } from "@areal/ui";
 import {
   Bot,
   ChevronDown,

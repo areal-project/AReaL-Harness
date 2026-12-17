@@ -1,7 +1,4 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
-import { ChevronsDownIcon, XIcon } from "lucide-react";
-import { cn } from "../components/lib/utils.js";
-import { Button } from "../components/ui/button.js";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import {
   Command,
   CommandEmpty,
@@ -9,8 +6,10 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-} from "../components/ui/command.js";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+} from "@areal/ui-web/command";
+import { useEffect, useMemo, useState, type RefObject } from "react";
+import { ChevronsDownIcon, XIcon } from "lucide-react";
+import { cn } from "../components/lib/utils.js";
 import {
   buildSearchFields,
   filterAndRankSearchItems,

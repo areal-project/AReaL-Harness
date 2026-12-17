@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve, sep } from "node:path";
 
-const require = createRequire(new URL("../../packages/ui/package.json", import.meta.url));
+const require = createRequire(new URL("../../package.json", import.meta.url));
 const ts = require("typescript");
 const temporaryPath = /^\/(?:private\/tmp|var\/folders)(?:\/|$)/;
 

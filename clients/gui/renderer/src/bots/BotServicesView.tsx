@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from "react";
-import { Check, Copy, Laptop, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
-import { Badge, Callout, ConfirmDialog } from "@areal/ui";
-import { SettingsSegmentedTabs } from "@areal/ui/compositions";
-import { Button } from "../components/ui/button.js";
 import {
+  Badge,
+  Callout,
+  ConfirmDialog,
+  SegmentedControl,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
-import { Input } from "../components/ui/input.js";
+  Input,
+} from "@areal/ui-web";
+import React, { useEffect, useState } from "react";
+import { Check, Copy, Laptop, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { useTransientValue } from "../lib/useTransientFlag.js";
 import { BotErrorCallout } from "./BotErrorCallout.js";
@@ -146,7 +148,7 @@ export function BotServicesView({
             <p>{t("bots.services.quietSubtitle")}</p>
           </div>
           <div className="bot-subpage-header-actions">
-            <SettingsSegmentedTabs
+            <SegmentedControl
               value={category}
               onValueChange={setCategory}
               ariaLabel={t("bots.services.title")}

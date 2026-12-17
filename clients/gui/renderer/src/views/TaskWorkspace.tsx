@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useSyncExternalStore } from "react";
-import { Button } from "../components/ui/button.js";
 import { Composer } from "../Composer.js";
 import { SidebarToggleIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";

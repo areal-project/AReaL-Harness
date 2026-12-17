@@ -20,7 +20,7 @@
 | `clients/gui/scripts/journey-manifest.json` | 旅程 ID、触发路径、共享边界、适用面 `surfaces`、权威所有者、必需检查与 `terminalFacts` | 保持“一个业务证据 runner 归属一条旅程”；`python3 scripts/check-journeys.py --coverage` 动态输出 `旅程 × 入口 × 产物` 缺口视图与 `linuxWebCoreEligible` 资格。 |
 | `clients/gui/scripts/test-manifest.json` 与 `scripts/ci-scope.py` | 可执行 `test:*` 命令、平台、真实依赖、diff→计划→分片映射 | `clients/gui/scripts/support/manifest-requirements.mts` 通过 AST 校验 `requires` 中的 `electron` 声明与脚本实际启动行为一致，阻断漏标与虚标；`ci-scope.py` 输出 `web_core_matrix` 供无 Electron 真实 Core 的 Linux 影子运行消费。 |
 | 各 Runner 与 `scripts/verification-evidence.py` | 采集业务事实、权威态、截图与清理回执，导入并校验计划/源码身份与附件 SHA-256 | 证据显式记录实际 `actualSurface`、`ownerMode`（`headless-gui-source` / `electron-desktop`）与未验证边界。 |
-| `clients/gui/packages/ui/skills/areal-ui-critique/SKILL.md` | L4 独立失忆盲审与交互机芯走查合同 | 消费实拍截图或无 Electron 隔离实例，按 Quick / Standard / Release 分级执行。 |
+| `clients/gui/packages/ui-web/skills/areal-ui-critique/SKILL.md` | L4 独立失忆盲审与交互机芯走查合同 | 消费实拍截图或无 Electron 隔离实例，按 Quick / Standard / Release 分级执行。 |
 
 ## 三、五层验证架构
 

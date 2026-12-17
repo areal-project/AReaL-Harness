@@ -8,7 +8,7 @@ const source = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { observeResize } from '/@fs/${gui}packages/ui/src/lib/observe-resize.ts';
+import { observeResize } from '/@fs/${gui}packages/ui-web/src/lib/observe-resize.ts';
 window.runResizeProbe = (mode) => new Promise(resolve => {
   const rootNode = document.createElement('div');
   const target = document.createElement('div');

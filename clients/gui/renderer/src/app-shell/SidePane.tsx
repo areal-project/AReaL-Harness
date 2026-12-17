@@ -1,7 +1,18 @@
+import { SidePaneFrame } from "@areal/harness-ui/compositions";
+import { observeResize } from "@areal/ui-web/observe-resize";
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  Button,
+} from "@areal/ui-web";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { PanelPresence } from "./PanelPresence.js";
-import { SidePaneFrame } from "@areal/ui/compositions";
-import { observeResize } from "@areal/ui/observe-resize";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import { SideChatIcon as MessageCircle, SearchIcon as Search } from "../interfaceIcons.js";
@@ -28,15 +39,6 @@ import {
   sortableKeyboardCoordinates,
   arrayMove,
 } from "@dnd-kit/sortable";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "../components/ui/dropdown-menu.js";
-import { Button } from "../components/ui/button.js";
 import { SidePaneTabOverview } from "./SidePaneTabOverview.js";
 import { SortableSidePaneTabTrigger } from "./SidePaneTabTrigger.js";
 import { isBrowserTab } from "./useBrowserWorkspace.js";

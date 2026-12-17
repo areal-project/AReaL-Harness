@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
 import { CircleAlert } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 
 export type WorkspacePreparationState =

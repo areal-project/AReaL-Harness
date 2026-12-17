@@ -93,15 +93,6 @@
       "exitCondition": "当该界面的真实公共DOM所有者已建立时迁回对应组合；场景删除时移除此项。不得以改名layout或迁入无消费者的包目录替代。"
     },
     {
-      "file": "renderer/src/components/ui/feedback.css",
-      "reason": "本地化与 toast 适配器的持久成功消息样式。FeedbackNotice 有不同 DOM、图标和外观，直接替换会改变用户可见结果。",
-      "consumers": [
-        "renderer/src/components/ui/feedback.tsx",
-        "renderer/src/settings/DesktopEnvironmentSettings.tsx"
-      ],
-      "exitCondition": "当该界面的真实公共DOM所有者已建立时迁回对应组合；场景删除时移除此项。不得以改名layout或迁入无消费者的包目录替代。"
-    },
-    {
       "file": "renderer/src/prompt-editor/ComposerSurface.css",
       "reason": "已共享 ComposerSurface 的业务接线，包括决策模式和模型菜单。按本地化 aria-label 隐藏动作属于 renderer 规则，不能搬入无本地化的 UI 包。",
       "consumers": [

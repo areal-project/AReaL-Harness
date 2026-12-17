@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     include: [
       "renderer/src/**/*.test.{ts,tsx}",
-      "packages/ui/src/**/*.test.{ts,tsx}",
+      "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.test.{ts,tsx}",
       "oxlint-plugin-areal/**/*.test.ts",
     ],
     exclude: ["**/*.browser.test.tsx"],
@@ -66,31 +66,36 @@ export default defineConfig({
       {
         files: [
           "renderer/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
-          "packages/{app,client,remote,remote-client,ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+          "packages/{app,client,remote,remote-client,ui-web,ui-contracts,ui-tokens,harness-ui}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
         ],
         rules: { "areal/no-renderer-desktop-bridge": "error" },
       },
       {
-        files: ["renderer/src/**/*.{js,jsx,ts,tsx}", "packages/ui/src/**/*.{js,jsx,ts,tsx}"],
-        excludeFiles: ["packages/ui/src/lib/observe-resize.ts"],
+        files: [
+          "renderer/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+        ],
+        excludeFiles: ["packages/ui-web/src/lib/observe-resize.ts"],
         rules: { "areal/no-raw-resize-observer": "error" },
       },
       {
         // R-CHECK-023：禁止新增裸 setTimeout/setInterval/requestIdleCallback；受控调度原语放行，存量文件冻结并随改动逐步清零。
-        files: ["renderer/src/**/*.{js,jsx,ts,tsx}", "packages/ui/src/**/*.{js,jsx,ts,tsx}"],
+        files: [
+          "renderer/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+        ],
         excludeFiles: [
           "renderer/src/**/*.test.{js,jsx,ts,tsx}",
-          "packages/ui/src/**/*.test.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.test.{js,jsx,ts,tsx}",
           "renderer/src/design-system/**",
           // 受控调度原语白名单
-          "packages/ui/src/lib/delayed-visibility.ts",
+          "packages/ui-web/src/lib/delayed-visibility.ts",
           "renderer/src/lib/scheduleIdle.ts",
           "renderer/src/lib/trajectory-polling.ts",
           "renderer/src/lib/usePolling.ts",
           "renderer/src/lib/useTransientFlag.ts",
           // 存量冻结清单（只减不增；App.tsx、HostServiceSettings.tsx、BotInspectorPane/BotServicesView/BotOAuthConnectorCard 已清零）
-          "packages/ui/src/components/notification-toast/notification-toast.tsx",
-          "packages/ui/src/workbench/popover-sidebar/popover-sidebar.tsx",
+          "packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.tsx",
           "renderer/src/AgentsPane.tsx",
           "renderer/src/BackendStatusNotice.tsx",
           "renderer/src/BrowserHostAuthStatus.tsx",
@@ -154,15 +159,14 @@ export default defineConfig({
         rules: { "areal/no-raw-timer": "error" },
       },
       {
-        // R-CHECK-019：折叠只由共享组件拥有；对话过程行（ToolEvent、TurnProgress）的右侧箭头仍直接组合 Base UI，迁入 ActivityRow 前单独列出。
-        files: ["renderer/src/**/*.{jsx,tsx}", "packages/ui/src/**/*.{jsx,tsx}"],
+        // R-CHECK-019：折叠只由共享组件拥有。
+        files: [
+          "renderer/src/**/*.{jsx,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{jsx,tsx}",
+        ],
         excludeFiles: [
           "renderer/src/design-system/**",
-          "renderer/src/ToolEvent.tsx",
-          "renderer/src/TurnProgress.tsx",
-          "packages/ui/src/components/disclosure/**",
-          "packages/ui/src/components/settings-disclosure/**",
-          "packages/ui/src/conversation/task-context/**",
+          "packages/ui-web/src/components/disclosure/**",
         ],
         rules: { "areal/no-raw-disclosure": "error" },
       },
@@ -178,19 +182,25 @@ export default defineConfig({
       },
       {
         // 禁止新增无法捕获 React 渲染异常的函数式 *ErrorBoundary 空壳；LexicalChatInput.tsx 的存量空壳随逃生舱分支合并清零。
-        files: ["renderer/src/**/*.{jsx,tsx}", "packages/ui/src/**/*.{jsx,tsx}"],
+        files: [
+          "renderer/src/**/*.{jsx,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{jsx,tsx}",
+        ],
         excludeFiles: ["renderer/src/LexicalChatInput.tsx"],
         rules: { "areal/no-functional-error-boundary": "error" },
       },
       {
-        // R-CHECK-022：restyle 基线已清零，直接前移到每次 vp check（pre-commit 与 CI gui-check）拦截对 @areal/ui 组件的样式改写。
+        // R-CHECK-022：restyle 基线已清零，直接前移到每次 vp check（pre-commit 与 CI gui-check）拦截对 @areal/ui-web 组件的样式改写。
         files: ["renderer/src/**/*.{jsx,tsx}"],
         excludeFiles: ["renderer/src/design-system/**", "renderer/src/**/*.test.{jsx,tsx}"],
         rules: { "areal/no-restyle": "error" },
       },
       {
         // 禁止在条件分支或早返回之后调用 React Hooks（见 6d909f009），同时保留经典 React 正确性检查。
-        files: ["renderer/src/**/*.{js,jsx,ts,tsx}", "packages/ui/src/**/*.{js,jsx,ts,tsx}"],
+        files: [
+          "renderer/src/**/*.{js,jsx,ts,tsx}",
+          "packages/{ui-web,harness-ui,ui-contracts,ui-tokens}/src/**/*.{js,jsx,ts,tsx}",
+        ],
         plugins: ["react"],
         rules: {
           "react/rules-of-hooks": "error",
@@ -235,18 +245,40 @@ export default defineConfig({
     cache: { scripts: false, tasks: true },
     tasks: {
       "ui-build": {
-        command: "pnpm run build",
-        cwd: "packages/ui",
+        command:
+          "pnpm --filter @areal/ui-tokens build && pnpm --filter @areal/ui-contracts build && pnpm --filter @areal/ui-web build && pnpm --filter @areal/harness-ui build && node scripts/ui-documents.mts",
         cache: {
           input: [
-            { pattern: "packages/ui/src/**", base: "workspace" },
-            { pattern: "packages/ui/scripts/**", base: "workspace" },
-            { pattern: "packages/ui/skills/**", base: "workspace" },
-            { pattern: "packages/ui/*.json", base: "workspace" },
-            { pattern: "packages/ui/*.md", base: "workspace" },
+            { pattern: "scripts/ui-documents.mts", base: "workspace" },
+            { pattern: "design-system/registry.json", base: "workspace" },
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/src/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/scripts/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/skills/**",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/*.json",
+              base: "workspace",
+            },
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/*.md",
+              base: "workspace",
+            },
             { pattern: "pnpm-lock.yaml", base: "workspace" },
           ],
-          output: [{ pattern: "packages/ui/dist/**", base: "workspace" }],
+          output: [
+            {
+              pattern: "packages/{ui-web,ui-tokens,ui-contracts,harness-ui}/dist/**",
+              base: "workspace",
+            },
+          ],
         },
       },
       "browser-automation-build": {
@@ -334,7 +366,7 @@ export default defineConfig({
         command: [
           "pnpm health",
           "pnpm contracts:check",
-          "pnpm --filter @areal/ui check",
+          "pnpm run verify:ui",
           "node scripts/verify-public.mjs",
           "node scripts/verify-i18n.mjs",
           "node scripts/test-manifest.mjs",
@@ -363,7 +395,7 @@ export default defineConfig({
       },
       "design-suite": {
         command: [
-          "pnpm --filter @areal/ui check",
+          "pnpm run verify:ui",
           "node --test scripts/design-system-catalog.test.mjs scripts/design-system-changes.test.mjs scripts/design-system-accessibility.test.mjs scripts/a11y-lint.test.mjs scripts/popup-anchor-lint.test.mjs scripts/design-system-baseline.test.mjs scripts/design-verified.test.mjs scripts/activity-runs.test.mjs scripts/motion-lint.test.mjs scripts/layers-lint.test.mjs scripts/terms-lint.test.mjs scripts/ui-guardrails-lint.test.mjs scripts/design-health-report.test.mjs",
           "node scripts/design-system-audit.mjs",
           "node scripts/a11y-lint.mjs",

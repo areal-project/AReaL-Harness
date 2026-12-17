@@ -1,12 +1,10 @@
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, TitleTooltip, Button } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
-import { TitleTooltip } from "@areal/ui";
 import { describeMoment } from "./scheduleText.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useRef, useState } from "react";
 import { ApprovalRequest } from "./ApprovalRequest.js";
 import { AskUserQuestion } from "./AskUserQuestion.js";
-import { Button } from "./components/ui/button.js";
 import type { Action, Data } from "./services.js";
 import type { TaskConversationRenderer } from "./TaskDraft.js";
 import { usePlatformReads } from "./PlatformReadContext.js";

@@ -16,14 +16,14 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
-import { Button } from "@/components/ui/button.js";
+import { Button } from "@areal/ui-web";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu.js";
-import { Input } from "@/components/ui/input.js";
+} from "@areal/ui-web";
+import { Input } from "@areal/ui-web";
 interface BrowserState {
   canGoBack: boolean;
   canGoForward: boolean;

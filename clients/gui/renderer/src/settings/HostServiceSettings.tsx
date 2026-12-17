@@ -1,6 +1,8 @@
-import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
+import { FeedbackNotice } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useCallback, useRef, useState } from "react";
-import { Feedback } from "../components/ui/feedback.js";
+
 import { useI18n } from "../i18n/IntlProvider.js";
 import { usePolling } from "../lib/usePolling.js";
 import type { Action, CommandResponse } from "../services.js";
@@ -76,7 +78,7 @@ export function HostServiceSettings({ action }: { action: Action }) {
           />
         }
       />
-      <Feedback error={error || readError} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, error || readError, undefined)} />
     </SettingsGroupCard>
   );
 }

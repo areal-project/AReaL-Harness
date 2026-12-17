@@ -1,18 +1,17 @@
-import { ScheduledWorkspaceExample } from "./scheduled-workspace-example.js";
-import { PackageControlsExamples } from "./package-controls-examples.js";
-import { WorktreeExamples } from "./package-worktree-examples.js";
-import { ComposerSurfaceExample, SettingsLayoutExample } from "./package-surface-examples.js";
-import { createRoot } from "react-dom/client";
-import { useState } from "react";
-import { Button } from "@areal/ui";
+import { Button, Disclosure } from "@areal/ui-web";
 import {
   ActivityGroup,
   ImageDisclosure,
   SubagentPanel,
   TaskContext,
   ThinkingStatus,
-} from "@areal/ui/compositions";
-import { Disclosure } from "@areal/ui";
+} from "@areal/harness-ui/compositions";
+import { ScheduledWorkspaceExample } from "./scheduled-workspace-example.js";
+import { PackageControlsExamples } from "./package-controls-examples.js";
+import { WorktreeExamples } from "./package-worktree-examples.js";
+import { ComposerSurfaceExample, SettingsLayoutExample } from "./package-surface-examples.js";
+import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import sampleImage from "../../../../../docs/assets/tui.png";
 import "./library-example.css";
 
@@ -54,7 +53,7 @@ function Example() {
       <p>
         {only
           ? "本地固定样例，可操作控件不会提交真实任务。"
-          : "直接消费 @areal/ui 的导出与样式，未加载 renderer 的 styles.css、workbench.css 或应用偏好代码。"}
+          : "直接消费 @areal/ui-web 的导出与样式，未加载 renderer 的 styles.css、workbench.css 或应用偏好代码。"}
       </p>
       {show("button") && (
         <>

@@ -1,0 +1,12 @@
+.aui-tooltip {
+  @apply z-(--layer-tooltip);
+}
+.aui-tooltip-content {
+  @apply inline-flex w-fit max-w-[min(calc(var(--reading-width)/2),var(--available-width))] items-center gap-inline rounded-overlay border border-border bg-tooltip px-[calc(var(--spacing-inline)*1.5)] py-[calc(var(--spacing-inline)/2)] text-ui-sm/(--line-height-ui-sm) font-medium text-tooltip-foreground shadow-overlay has-data-[slot=kbd]:pr-[calc(var(--spacing-inline)/2)] **:data-[slot=kbd]:relative;
+}
+.aui-tooltip-content-title {
+  @apply text-left;
+}
+.aui-tooltip-content-label {
+  @apply whitespace-pre-line break-words;
+}

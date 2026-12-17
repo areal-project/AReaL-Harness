@@ -1,13 +1,13 @@
-import { Dialog } from "@base-ui/react/dialog";
+import { Dialog, DialogPortal, DialogViewport, DialogPopup } from "@areal/ui-web";
+import { SettingsNavigation as View } from "@areal/harness-ui/compositions";
 import type { ComponentProps, ReactNode } from "react";
-import { SettingsNavigation as View } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useNavigationBusy } from "./UnsavedChanges.js";
 import { NavBackIcon, NavForwardIcon } from "../navigationIcons.js";
 import "./SettingsWorkspace.css";
-import "@areal/ui/workbench.css";
-export type { SettingsNavigationGroup } from "@areal/ui/compositions";
-export { SettingsPage } from "@areal/ui/compositions";
+import "@areal/harness-ui/workbench.css";
+export type { SettingsNavigationGroup } from "@areal/harness-ui/compositions";
+export { SettingsPage } from "@areal/harness-ui/compositions";
 export function SettingsNavigation(
   props: Omit<
     ComponentProps<typeof View>,
@@ -40,24 +40,27 @@ export function SettingsNavigation(
 export function SettingsModal({ children, onClose }: { children: ReactNode; onClose(): void }) {
   const { t } = useI18n();
   return (
-    <Dialog.Root
+    <Dialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <Dialog.Portal>
-        <Dialog.Viewport className="settings-modal-overlay" data-settings-modal="true">
-          <Dialog.Popup
-            className="settings-modal-dialog"
+      <DialogPortal>
+        <DialogViewport
+          render={<div className="settings-modal-overlay" />}
+          data-settings-modal="true"
+        >
+          <DialogPopup
+            render={<div className="settings-modal-dialog" />}
             aria-label={t("settings.title")}
             aria-modal="true"
             finalFocus={false}
           >
             {children}
-          </Dialog.Popup>
-        </Dialog.Viewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+          </DialogPopup>
+        </DialogViewport>
+      </DialogPortal>
+    </Dialog>
   );
 }

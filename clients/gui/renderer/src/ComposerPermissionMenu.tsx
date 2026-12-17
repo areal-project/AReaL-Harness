@@ -1,15 +1,15 @@
-import { useRef } from "react";
-import { AskPermissionIcon, AutoPermissionIcon } from "./permissionIcons.js";
-import { shouldRestoreComposerFocus } from "./ComposerModelMenu.js";
-import { Button } from "./components/ui/button.js";
-import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { useRef } from "react";
+import { AskPermissionIcon, AutoPermissionIcon } from "./permissionIcons.js";
+import { shouldRestoreComposerFocus } from "./ComposerModelMenu.js";
+import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { permissionChoices, type PermissionMode, type PermissionPreset } from "./permissions.js";
 import type { Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";

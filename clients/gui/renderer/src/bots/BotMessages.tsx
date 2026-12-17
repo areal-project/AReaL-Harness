@@ -1,3 +1,12 @@
+import { HoverActions, Spinner, Button } from "@areal/ui-web";
+import {
+  ActivityRow,
+  ActivityRowButton,
+  ActivityRowChevron,
+  ActivityRowStatus,
+  ActivityRowText,
+} from "@areal/harness-ui/compositions";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -9,16 +18,6 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { HoverActions, Spinner } from "@areal/ui";
-import {
-  ActivityRow,
-  ActivityRowButton,
-  ActivityRowChevron,
-  ActivityRowStatus,
-  ActivityRowText,
-} from "@areal/ui/compositions";
-import { observeResize } from "@areal/ui/observe-resize";
-import { Button } from "../components/ui/button.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotMascot } from "./BotMascot.js";

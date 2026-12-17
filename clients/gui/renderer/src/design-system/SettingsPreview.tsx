@@ -1,7 +1,8 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { FeedbackNotice, ActionButton } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useState } from "react";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Feedback } from "../components/ui/feedback.js";
+
 import { SettingsDialog } from "../settings/common.js";
 import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { SettingsPage } from "../settings/SettingsWorkspace.js";
@@ -210,19 +211,19 @@ export function SettingsPreview() {
               }
             />
           </SettingsGroupCard>
-          <Feedback
-            error={
-              presentation === "failed" ? feedback || "示例操作明确失败，草稿已保留。" : undefined
-            }
-            message={
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps(
+              (id) => id,
+              presentation === "failed" ? feedback || "示例操作明确失败，草稿已保留。" : undefined,
               presentation === "unknown"
                 ? "结果待确认，保留当前值；不重复提交。"
                 : presentation === "pending"
                   ? "正在处理，等待原操作结果。"
                   : presentation === "disabled"
                     ? "当前操作不可用。"
-                    : feedback
-            }
+                    : feedback,
+            )}
           />
         </SettingsSection>
       </div>

@@ -1,8 +1,8 @@
+import { DelayedVisible, ActionButton, Button } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useTransientValue } from "../lib/useTransientFlag.js";
-import { DelayedVisible } from "@areal/ui";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import {
   BackendServiceStatus,
   blockerReason,
@@ -10,8 +10,6 @@ import {
 } from "../BackendStatusNotice.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Button } from "../components/ui/button.js";
 import { SpaceReclamation } from "./SpaceReclamation.js";
 import { CreationRecoverySettings } from "./CreationRecoverySettings.js";
 import type { Action, CommandResponse, Snapshot } from "../services.js";
@@ -262,7 +260,7 @@ export function ServiceStatusSettings({
           />
         </SettingsGroupCard>
         {(host || backendStatus?.lifecycle?.requestId) && (
-          <SettingsDisclosure title={t("settings.diagnostics.technical")}>
+          <Disclosure variant="text-action" title={t("settings.diagnostics.technical")}>
             {host && (
               <SettingsRow
                 label={t("settings.diagnostics.generation")}
@@ -299,7 +297,7 @@ export function ServiceStatusSettings({
                 control={null}
               />
             )}
-          </SettingsDisclosure>
+          </Disclosure>
         )}
         {exportNotice && <p role="status">{formatUiMessage(t, exportNotice)}</p>}
         {exportError && (

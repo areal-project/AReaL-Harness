@@ -1,11 +1,10 @@
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
+import { WorktreeStatus as StatusView, WorktreeWorkspace } from "@areal/harness-ui/compositions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "./errors/errorCopy.js";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Action, Data } from "./services.js";
-import { WorktreeStatus as StatusView, WorktreeWorkspace } from "@areal/ui/compositions";
 import "./Worktree.css";
 
 const stateMessages = {

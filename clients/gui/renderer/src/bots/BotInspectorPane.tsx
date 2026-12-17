@@ -1,3 +1,24 @@
+import {
+  Badge,
+  ConfirmDialog,
+  EmptyState,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
 import React, { useEffect, useState } from "react";
 import {
   BookOpen,
@@ -15,20 +36,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Badge, ConfirmDialog, EmptyState } from "@areal/ui";
-import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
-import { Button } from "../components/ui/button.js";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.js";
-import { Input } from "../components/ui/input.js";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select.js";
-import { Switch } from "../components/ui/switch.js";
-import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import { useTransientValue } from "../lib/useTransientFlag.js";

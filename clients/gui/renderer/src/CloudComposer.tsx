@@ -1,3 +1,4 @@
+import { Button, Input } from "@areal/ui-web";
 import type { Attachment } from "./services.js";
 import { composerDraftStorage, flushComposerDrafts } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
@@ -16,8 +17,6 @@ import {
 
 import { useEffect, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
-import { Button } from "./components/ui/button.js";
-import { Input } from "./components/ui/input.js";
 import { useI18n, formatUiMessage, type UiMessage } from "./i18n/IntlProvider.js";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";

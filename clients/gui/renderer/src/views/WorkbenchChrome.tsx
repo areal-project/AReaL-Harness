@@ -1,6 +1,13 @@
+import {
+  TitleTooltip,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@areal/ui-web";
 import { useReadOnly } from "../PlatformReadContext.js";
 import React, { useEffect, useMemo, useState } from "react";
-import { TitleTooltip } from "@areal/ui";
 import { BugReportDialog } from "../BugReportDialog.js";
 import type { RuntimeSnapshotHints } from "../resilience/feedbackLinks.js";
 import { Bug, Cloud, Route } from "lucide-react";
@@ -9,13 +16,6 @@ import {
   type ApplicationEntryStatus,
 } from "../app-shell/ApplicationNavigation.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
-import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
 import { stageComposerDraft } from "../composerDraftStorage.js";
 import { ProjectFolderIcon, SidePanelIcon, TaskSummaryIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";

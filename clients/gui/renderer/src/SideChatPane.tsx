@@ -1,6 +1,5 @@
-import { sideSelection, sideAnchor, type SideSelection, type SideAnchor } from "./services.js";
-import { errorText } from "./errors/errorCopy.js";
 import {
+  FeedbackNotice,
   Select,
   SelectContent,
   SelectItem,
@@ -8,8 +7,15 @@ import {
   SelectValue,
   Textarea,
   TitleTooltip,
-} from "@areal/ui";
-import { ComposerActionButton } from "@areal/ui/compositions";
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@areal/ui-web";
+import { ComposerActionButton } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "./i18n/IntlProvider.js";
+import { sideSelection, sideAnchor, type SideSelection, type SideAnchor } from "./services.js";
+import { errorText } from "./errors/errorCopy.js";
 import { useComposerPrediction } from "./useComposerPrediction.js";
 import { ContextMeter } from "./ContextMeter.js";
 import { UiMessageError, useI18n } from "./i18n/IntlProvider.js";
@@ -48,9 +54,7 @@ import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";
 import { SideChatIcon, MoreOptionsIcon, CloseIcon, StopIcon } from "./interfaceIcons.js";
 import { AddPanelIcon } from "./app-shell/panelIcons.js";
-import { Feedback } from "./components/ui/feedback.js";
-import { Button } from "./components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
+
 import { RelatedSideChats } from "./RelatedSideChats.js";
 import { SideDraftWorkspace } from "./side-draft-owner.js";
 import { insertSideAnswer, makeBringBackPreview, sideSourceAdvanced } from "./side-bring-back.js";
@@ -1300,8 +1304,8 @@ function SideChatEditor({
             </div>
           </section>
         )}
-        <Feedback message={bringResult} />
-        <Feedback error={error} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, undefined, bringResult)} />
+        <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
         {restoreState === "error" && (
           <Button
             unstyled

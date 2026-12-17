@@ -1,9 +1,9 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { Switch } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import type { Action } from "../services.js";
 import { refreshFeedbackAvailability, useFeedbackAvailability } from "../user-feedback-status.js";
-import { Switch } from "../components/ui/switch.js";
 
 export function UserFeedbackPreference({
   action,

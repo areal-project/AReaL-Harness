@@ -1,4 +1,15 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Button,
+  SegmentedControl,
+} from "@areal/ui-web";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { ReactNode } from "react";
@@ -14,19 +25,8 @@ import {
   Store,
   Upload,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
 import type { CenterSkill, ResourceDraftSeed } from "./PluginSkillsPage.js";
-import { Button } from "../components/ui/button.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import type { ScopedProps } from "./ScopedSkillsSettings.js";
 import type { Data } from "../services.js";
 import { failure, usePluginSubmission } from "./usePluginSubmission.js";
@@ -355,7 +355,7 @@ export function PluginCenter(options: PluginCenterProps) {
               )}
               {listRoute.kind !== "skills" && workspaceNav}
               {listRoute.kind === "installed" && (
-                <SettingsSegmentedTabs
+                <SegmentedControl
                   ariaLabel={t("settings.pluginCenter.installedResourceType")}
                   activateOnFocus={false}
                   items={[

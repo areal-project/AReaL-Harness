@@ -1,8 +1,15 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  Button,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { isRequest } from "./services.js";
 import { modelRecord } from "./services.js";
-import { Button } from "@areal/ui";
 import { useState } from "react";
 import {
   GripVertical,
@@ -15,13 +22,6 @@ import {
   Pause,
   Play,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "./components/ui/dropdown-menu.js";
 import { queueText, type QueueEditInput } from "./Queue.js";
 import { imageAnnotationTitle } from "./imageAnnotations.js";
 import type { Action, Data } from "./services.js";

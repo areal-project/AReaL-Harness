@@ -1,11 +1,12 @@
+import { FeedbackNotice, Button } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import type { ManagementResponseMap } from "../services.js";
 import type { PluginCommand } from "./pluginTypes.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
-import { Feedback } from "./common.js";
+import { Disclosure } from "@areal/ui-web";
+
 import { pluginStateMessages } from "./PluginOverview.js";
 export function PluginDoctorSummary({
   command,
@@ -36,12 +37,15 @@ export function PluginDoctorSummary({
     }
   };
   return (
-    <SettingsDisclosure title={t("settings.pluginCenter.pluginDoctor")}>
+    <Disclosure variant="text-action" title={t("settings.pluginCenter.pluginDoctor")}>
       <p>{t("settings.pluginCenter.doctorStaticBoundary")}</p>
       <Button variant="outline" disabled={busy} onClick={() => void read()}>
         {t("settings.pluginCenter.readDoctorReport")}
       </Button>
-      <Feedback error={error || report?.errors.join("\n")} />
+      <FeedbackNotice
+        layout="stacked"
+        {...feedbackProps(t, error || report?.errors.join("\n"), undefined)}
+      />
       {report && (
         <>
           <p>
@@ -68,6 +72,6 @@ export function PluginDoctorSummary({
           </ul>
         </>
       )}
-    </SettingsDisclosure>
+    </Disclosure>
   );
 }

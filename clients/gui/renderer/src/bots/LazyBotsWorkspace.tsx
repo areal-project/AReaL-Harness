@@ -1,6 +1,6 @@
+import { DelayedVisible, Spinner } from "@areal/ui-web";
 import React, { lazy, Suspense } from "react";
 import type { ComponentProps } from "react";
-import { DelayedVisible, Spinner } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotsWorkspace as BotsWorkspaceComponent } from "./BotsWorkspace.js";
 import { ErrorBoundary } from "../resilience/ErrorBoundary.js";

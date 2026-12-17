@@ -3,12 +3,13 @@ import { defineRule } from "@oxlint/plugins";
 // 只允许由父级决定的布局类；颜色、字号、间距、圆角、阴影等外观由组件的 variant/size 决定。
 const LAYOUT =
   /^-?(?:m[trblxyse]?-|w-|h-|size-|min-[wh]-|max-[wh]-|flex|grow|shrink|basis-|order-|self-|justify-self-|place-self-|col-|row-|grid-(?:cols|rows)-|gap-|space-[xy]-|overflow|inset|top-|left-|right-|bottom-|start-|end-|z-|aspect-|translate-[xy]-|pointer-events-)|^(?:absolute|relative|fixed|sticky|static|hidden|block|inline|inline-block|inline-flex|contents|isolate|sr-only|truncate)$/;
-const EXEMPT_MODULES = new Set(["@areal/ui/icons", "@areal/ui/observe-resize", "@areal/ui/theme"]);
-const UI_WRAPPER_IMPORT = /(?:^|\/)components\/ui\/[^/]+$/;
-
+const EXEMPT_MODULES = new Set([
+  "@areal/ui-web/icons",
+  "@areal/ui-web/observe-resize",
+  "@areal/ui-web/theme",
+]);
 const isOwnedModule = (source: string) =>
-  (source.startsWith("@areal/ui") && !EXEMPT_MODULES.has(source)) ||
-  (UI_WRAPPER_IMPORT.test(source) && !source.endsWith(".css"));
+  /^@areal\/(?:ui-web|harness-ui)(?:\/|$)/.test(source) && !EXEMPT_MODULES.has(source);
 
 const isLayout = (token: string) => LAYOUT.test(token.replace(/^!/, "").split(":").at(-1) ?? "");
 
@@ -59,11 +60,11 @@ function literals(node: Node | null | undefined): string[] | null {
   }
 }
 
-// R-CHECK-022: @areal/ui 组件自己拥有外观；页面只给布局，外观差异做成组件的 variant 或 slot。
+// R-CHECK-022: @areal/ui-web 组件自己拥有外观；页面只给布局，外观差异做成组件的 variant 或 slot。
 export default defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Disallow restyling @areal/ui components with className or style." },
+    docs: { description: "Disallow restyling @areal/ui-web components with className or style." },
   },
   create(context) {
     const owned = new Set<string>();
@@ -84,7 +85,7 @@ export default defineRule({
           if (attribute.name.name === "style") {
             context.report({
               node: attribute,
-              message: `R-CHECK-022: <${name.name}> style restyles a shared component. Lay out with a wrapper or add a variant to @areal/ui.`,
+              message: `R-CHECK-022: <${name.name}> style restyles a shared component. Lay out with a wrapper or add a variant to @areal/ui-web.`,
             });
             continue;
           }
@@ -95,7 +96,7 @@ export default defineRule({
           if (values === null || bad?.length)
             context.report({
               node: attribute,
-              message: `R-CHECK-022: <${name.name}> className may only carry layout classes${bad?.length ? ` (found ${bad.join(" ")})` : " (dynamic value)"}. Pick a variant/size, or add one to @areal/ui.`,
+              message: `R-CHECK-022: <${name.name}> className may only carry layout classes${bad?.length ? ` (found ${bad.join(" ")})` : " (dynamic value)"}. Pick a variant/size, or add one to @areal/ui-web.`,
             });
         }
       },

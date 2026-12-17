@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import { Tooltip, TooltipContent } from "@/components/ui/tooltip.js";
+import { Tooltip, TooltipContent } from "@areal/ui-web";
 import { joinFilePath } from "@/lib/path.js";
 
 export function PromptMentionTooltipPlugin({ workspacePath }: { workspacePath: string }) {

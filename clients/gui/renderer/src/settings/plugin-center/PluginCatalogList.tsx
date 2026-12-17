@@ -1,10 +1,8 @@
+import { EmptyState, Switch, Button } from "@areal/ui-web";
 import type { CSSProperties } from "react";
 import type { PluginSession } from "./usePluginSession.js";
-import { EmptyState } from "@areal/ui";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { MoreHorizontal, Package, Plus } from "lucide-react";
-import { Switch } from "../../components/ui/switch.js";
-import { Button } from "../../components/ui/button.js";
 import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import type { PluginCatalogView } from "./usePluginCatalog.js";

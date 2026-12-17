@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { CollapsibleText } from "./CollapsibleText.js";
 import type { Action, Data } from "./services.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 type Context = ManagementResponseMap["context"];
 const roles: Record<string, string> = {
@@ -176,9 +176,9 @@ export function ContextPane({
           </section>
         )}
         {context?.instructionSnapshot && (
-          <SettingsDisclosure title="最近一轮的指令快照">
+          <Disclosure variant="text-action" title="最近一轮的指令快照">
             <p className="mt-2 whitespace-pre-wrap break-words">{context.instructionSnapshot}</p>
-          </SettingsDisclosure>
+          </Disclosure>
         )}
         {context?.data.map((message, index) => (
           <article key={`${context.offset}:${index}`} className="border-t border-border pt-2">
@@ -187,9 +187,13 @@ export function ContextPane({
             </h4>
             {message.text && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
             {message.toolCalls?.map((call) => (
-              <SettingsDisclosure key={call.id} title={<>工具调用：{call.function.name}</>}>
+              <Disclosure
+                variant="text-action"
+                key={call.id}
+                title={<>工具调用：{call.function.name}</>}
+              >
                 <pre className="whitespace-pre-wrap break-words">{call.function.arguments}</pre>
-              </SettingsDisclosure>
+              </Disclosure>
             ))}
             {message.toolCallId && (
               <p className="break-all text-foreground-subtle">调用 ID：{message.toolCallId}</p>

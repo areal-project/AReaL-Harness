@@ -1,13 +1,12 @@
+import { FeedbackNotice, Button, Input, Switch } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useEffect, useState } from "react";
 import type { ManagementRequestMap } from "../services.js";
 import type { PluginDetail, PluginMutate } from "./pluginTypes.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
-import { Switch } from "../components/ui/switch.js";
-import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
-import { Feedback } from "./common.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+
+import { Disclosure } from "@areal/ui-web";
 
 type PublicValue = ManagementRequestMap["pluginUserConfigSave"]["values"][string];
 export function PluginConfiguration({
@@ -197,19 +196,22 @@ export function PluginConfiguration({
   );
   return (
     <>
-      <Feedback message={reloadMessage} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, undefined, reloadMessage)} />
       {detail.userConfiguration?.missingRequired.length ? (
         <div>
           <h3>{t("settings.pluginCenter.userConfiguration")}</h3>
           {content}
         </div>
       ) : (
-        <SettingsDisclosure
-          className="plugin-detail-fold"
-          title={t("settings.pluginCenter.userConfiguration")}
-        >
-          {content}
-        </SettingsDisclosure>
+        <div className="plugin-detail-fold">
+          <Disclosure
+            variant="text-action"
+
+            title={t("settings.pluginCenter.userConfiguration")}
+          >
+            {content}
+          </Disclosure>
+        </div>
       )}
     </>
   );
@@ -228,48 +230,51 @@ export function PluginDevelopmentSource({
   if (!detail.installedDigest || !(detail.developmentLink || detail.sourceKind === "local"))
     return null;
   return (
-    <SettingsDisclosure
-      className="plugin-detail-fold"
-      title={t("settings.pluginCenter.developmentSource")}
-    >
-      <p>
-        {t(
-          detail.developmentLink
-            ? "settings.pluginCenter.developmentLinkActive"
-            : "settings.pluginCenter.developmentLinkExplanation",
-        )}
-      </p>
-      {detail.developmentLink && (
-        <p>
-          <code>{detail.developmentLink.source}</code>
-        </p>
-      )}
-      <Button
-        variant="outline"
-        disabled={disabled || !detail.installedDigest}
-        onClick={() =>
-          void mutate(
-            detail.developmentLink
-              ? {
-                  operation: "pluginDevelopmentUnlink",
-                  id: detail.id,
-                  expectedRevision: detail.revision,
-                }
-              : {
-                  operation: "pluginDevelopmentLink",
-                  id: detail.id,
-                  expectedRevision: detail.revision,
-                  expectedDigest: detail.installedDigest!,
-                },
-          )
-        }
+    <div className="plugin-detail-fold">
+      <Disclosure
+        variant="text-action"
+
+        title={t("settings.pluginCenter.developmentSource")}
       >
-        {t(
-          detail.developmentLink
-            ? "settings.pluginCenter.stopDevelopmentLink"
-            : "settings.pluginCenter.linkDevelopmentSource",
+        <p>
+          {t(
+            detail.developmentLink
+              ? "settings.pluginCenter.developmentLinkActive"
+              : "settings.pluginCenter.developmentLinkExplanation",
+          )}
+        </p>
+        {detail.developmentLink && (
+          <p>
+            <code>{detail.developmentLink.source}</code>
+          </p>
         )}
-      </Button>
-    </SettingsDisclosure>
+        <Button
+          variant="outline"
+          disabled={disabled || !detail.installedDigest}
+          onClick={() =>
+            void mutate(
+              detail.developmentLink
+                ? {
+                    operation: "pluginDevelopmentUnlink",
+                    id: detail.id,
+                    expectedRevision: detail.revision,
+                  }
+                : {
+                    operation: "pluginDevelopmentLink",
+                    id: detail.id,
+                    expectedRevision: detail.revision,
+                    expectedDigest: detail.installedDigest!,
+                  },
+            )
+          }
+        >
+          {t(
+            detail.developmentLink
+              ? "settings.pluginCenter.stopDevelopmentLink"
+              : "settings.pluginCenter.linkDevelopmentSource",
+          )}
+        </Button>
+      </Disclosure>
+    </div>
   );
 }

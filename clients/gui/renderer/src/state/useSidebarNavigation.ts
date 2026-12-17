@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { toast } from "../components/ui/toast.js";
+import { toast } from "../state/toastBus.js";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { safeReadPreferenceJson, safeWritePreference } from "../resilience/safeStorage.js";

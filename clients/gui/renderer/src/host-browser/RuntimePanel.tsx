@@ -1,10 +1,10 @@
+import { Button, FeedbackNotice, Input } from "@areal/ui-web";
 import { BrowserToolbar } from "./BrowserToolbar.js";
 import { Download, Globe } from "lucide-react";
 import { browserAddress, displayHost } from "./address.js";
 import { useEffect, useRef, useState } from "react";
 import type { RuntimeAction, RuntimeRequest } from "@areal/client";
 import type { BrowserRuntimeStatus } from "@areal/client/protocol";
-import { Button, FeedbackNotice, Input } from "@areal/ui";
 import type { useBrowserLaunch } from "./useBrowserLaunch.js";
 import { usePrefetchRevision } from "./useBrowserPrefetch.js";
 import { usePolling } from "../lib/usePolling.js";

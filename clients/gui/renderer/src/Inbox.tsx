@@ -1,8 +1,8 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { ArrowLeft } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { ChannelQuestion, pendingChannelQuestions } from "./TaskCenter.js";
 import type { Action, Data } from "./services.js";
 

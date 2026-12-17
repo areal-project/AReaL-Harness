@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import {
   Button,
   Input,
@@ -8,7 +7,8 @@ import {
   SelectTrigger,
   SelectValue,
   TitleTooltip,
-} from "@areal/ui";
+} from "@areal/ui-web";
+import type { RefObject } from "react";
 import {
   Clock,
   Filter,

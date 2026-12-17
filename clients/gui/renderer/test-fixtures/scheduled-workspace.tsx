@@ -1,3 +1,4 @@
+import { WorkbenchShell, WorkSurface } from "@areal/harness-ui/compositions";
 import React, { type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { TaskCenter } from "../src/TaskCenter";
@@ -5,7 +6,6 @@ import { PlatformReadProvider } from "../src/PlatformReadContext";
 import { useTaskWorkspace } from "../src/state/taskWorkspace";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import type { Action, Data } from "../src/services";
-import { WorkbenchShell, WorkSurface } from "@areal/ui/compositions";
 import "../src/styles.css";
 import "../src/workbench.css";
 

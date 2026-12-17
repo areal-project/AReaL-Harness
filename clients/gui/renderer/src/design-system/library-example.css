@@ -1,11 +1,12 @@
+@layer theme, base, areal, components, utilities;
 @import "tailwindcss";
-@import "@areal/ui/styles.css";
-@import "@areal/ui/conversation.css";
-@import "@areal/ui/settings.css";
-@import "@areal/ui/worktree.css";
-@import "@areal/ui/notifications.css";
-@import "@areal/ui/workbench.css";
-@import "@areal/ui/themes.css";
+@import "@areal/ui-web/styles.css" layer(areal);
+@import "@areal/ui-tokens/tailwind-theme.css";
+@import "@areal/harness-ui/conversation.css";
+@import "@areal/harness-ui/settings.css";
+@import "@areal/harness-ui/worktree.css";
+@import "@areal/harness-ui/workbench.css";
+@source "../../../packages/harness-ui/dist/**/*.js";
 @custom-variant dark (&:where(.dark, .dark *));
 body {
   margin: 0;

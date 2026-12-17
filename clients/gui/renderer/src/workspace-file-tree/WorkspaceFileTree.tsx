@@ -1,4 +1,11 @@
-import { Input } from "@areal/ui";
+import {
+  Input,
+  Button,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@areal/ui-web";
 import { errorText } from "../errors/errorCopy.js";
 // ZCode WorkspaceFileTree header and row composition, adapted to Core's workspace service.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -9,13 +16,6 @@ import {
   MoreOptionsIcon as Ellipsis,
   MessageCopy as Copy,
 } from "../interfaceIcons.js";
-import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "../components/ui/dropdown-menu.js";
 import { WorkspaceFileIconDefinitions } from "./WorkspaceFileIcon.js";
 import { WorkspaceFileTreeRowView, type FileRow } from "./WorkspaceFileTreeRowView.js";
 import { workspaceDocumentOwner } from "../WorkspaceFilePane.js";

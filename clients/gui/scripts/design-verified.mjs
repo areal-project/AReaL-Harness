@@ -81,7 +81,9 @@ export async function verifyComponents({ root = repository } = {}) {
       problems.push(`${component.contract}: ${lines} 行，超过 ${manifest.contractMaxLines} 行上限`);
     for (const style of component.styles)
       for (const finding of literalFindings(await readFile(resolve(root, style), "utf8")))
-        problems.push(`${style}:${finding} 是字面量，请改用 Token（packages/ui/tokens.json）`);
+        problems.push(
+          `${style}:${finding} 是字面量，请改用 Token（packages/ui-tokens/tokens.json）`,
+        );
   }
   const ruled = registry.rules.filter(
     (rule) =>

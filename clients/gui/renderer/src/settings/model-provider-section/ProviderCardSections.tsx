@@ -1,21 +1,36 @@
+import { Button, Input } from "@areal/ui-web";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Button } from "../../components/ui/button.js";
-import { Input } from "../../components/ui/input.js";
 import { TECHNICAL_INPUT_ATTRIBUTES } from "../../lib/technicalInputAttributes.js";
 import { useZCodeIntl } from "../../i18n/IntlProvider.js";
 import { ApiKeyInput } from "./ApiKeyInput.js";
-export function ProviderBaseUrlSection({ baseUrlValue, onBaseUrlChange, onBaseUrlBlur }: {
+export function ProviderBaseUrlSection({
+  baseUrlValue,
+  onBaseUrlChange,
+  onBaseUrlBlur,
+}: {
   baseUrlValue: string;
   onBaseUrlChange: (value: string) => void;
   onBaseUrlBlur: () => void;
 }) {
   const { intl } = useZCodeIntl();
-  return <div>
-    <label className="mb-1 block text-ui-base text-foreground-subtle">{intl.formatMessage({ id: "settings.modelProvider.baseUrl" })}</label>
-    <Input {...TECHNICAL_INPUT_ATTRIBUTES} type="text" size="lg" aria-label="Base URL" data-testid="provider-base-url"
-      value={baseUrlValue} placeholder={intl.formatMessage({ id: "settings.modelProvider.baseUrlPlaceholder" })}
-      onChange={event => onBaseUrlChange(event.target.value)} onBlur={onBaseUrlBlur} />
-  </div>;
+  return (
+    <div>
+      <label className="mb-1 block text-ui-base text-foreground-subtle">
+        {intl.formatMessage({ id: "settings.modelProvider.baseUrl" })}
+      </label>
+      <Input
+        {...TECHNICAL_INPUT_ATTRIBUTES}
+        type="text"
+        size="lg"
+        aria-label="Base URL"
+        data-testid="provider-base-url"
+        value={baseUrlValue}
+        placeholder={intl.formatMessage({ id: "settings.modelProvider.baseUrlPlaceholder" })}
+        onChange={(event) => onBaseUrlChange(event.target.value)}
+        onBlur={onBaseUrlBlur}
+      />
+    </div>
+  );
 }
 
 export function ProviderApiKeySection({
@@ -56,7 +71,9 @@ export function ProviderApiKeySection({
           {intl.formatMessage({ id: "settings.modelProvider.apiKey" })}
         </label>
         {presetApiKeyUrl && onOpenPresetApiKey ? (
-          <Button type="button" variant="ghost" onClick={onOpenPresetApiKey}>{t("settings.providerCardSections.getAPIKey")}</Button>
+          <Button type="button" variant="ghost" onClick={onOpenPresetApiKey}>
+            {t("settings.providerCardSections.getAPIKey")}
+          </Button>
         ) : null}
       </div>
       <ApiKeyInput

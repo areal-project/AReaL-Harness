@@ -1,7 +1,7 @@
+import { TooltipProvider } from "@areal/ui-web";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
-import { TooltipProvider } from "../src/components/ui/tooltip.js";
 import { catalogs } from "../src/i18n/messages.js";
 import type { Action, Data, Snapshot } from "../src/services.js";
 import { conversationCatalog } from "../src/state/conversationCatalog.js";

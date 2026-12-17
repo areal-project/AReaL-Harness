@@ -31,7 +31,10 @@ spec.loader.exec_module(verification_evidence)
 PORTABLE_INPUT_ROOTS = (
     "clients/gui/renderer/dist",
     "clients/gui/dist/design-system",
-    "clients/gui/packages/ui/dist",
+    "clients/gui/packages/ui-web/dist",
+    "clients/gui/packages/harness-ui/dist",
+    "clients/gui/packages/ui-contracts/dist",
+    "clients/gui/packages/ui-tokens/dist",
     "clients/gui/packages/client/dist",
     "clients/gui/packages/workbench/dist",
     "clients/gui/packages/browser-automation/dist",
@@ -750,11 +753,12 @@ def artifacts(item, root):
                 raise ValueError("desktop build output is missing: " + relative)
             files.extend(built)
     if item["id"].endswith(":ui"):
-        directory = root / "clients/gui/packages/ui/dist"
-        built = [path for path in sorted(directory.rglob("*")) if path.is_file()]
-        if not built:
-            raise ValueError("ui build output is missing: packages/ui/dist")
-        files.extend(built)
+        for package in ("ui-web", "harness-ui", "ui-contracts", "ui-tokens"):
+            directory = root / "clients/gui/packages" / package / "dist"
+            built = [path for path in sorted(directory.rglob("*")) if path.is_file()]
+            if not built:
+                raise ValueError(f"ui build output is missing: packages/{package}/dist")
+            files.extend(built)
     if item["id"].endswith(":renderer"):
         directory = root / "clients/gui/renderer/dist"
         files = [

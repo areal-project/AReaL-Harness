@@ -1,3 +1,4 @@
+import { normalizeUiCaps } from "./gui-health.mjs";
 import { layoutRoleCounts } from "./design-system-rules.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -35,7 +36,7 @@ async function fixture(t) {
     "design-system/literal-baseline.json",
     JSON.stringify({ total: { color: 2, radius: 3, typography: 1 }, files: {} }),
   );
-  await put("packages/ui/experimental-allowlist.json", "[]\n");
+  await put("packages/ui-web/experimental-allowlist.json", "[]\n");
   await put(
     "design-system/accessibility-baseline.json",
     JSON.stringify({ moderateIssues: 0, contrastExceptions: [] }),
@@ -44,22 +45,22 @@ async function fixture(t) {
     "design-system/rule-registry.json",
     JSON.stringify({
       entryDocuments: [
-        "clients/gui/packages/ui/README.md",
-        "clients/gui/packages/ui/token-reference.md",
+        "clients/gui/packages/ui-web/README.md",
+        "clients/gui/packages/ui-tokens/token-reference.md",
       ],
     }),
   );
-  await put("packages/ui/README.md", "# UI\n");
-  await put("packages/ui/token-reference.md", "# Tokens\n");
+  await put("packages/ui-web/README.md", "# UI\n");
+  await put("packages/ui-tokens/token-reference.md", "# Tokens\n");
   await put("app/src/main.cjs", "module.exports = {};\n");
   await put("renderer/src/App.tsx", 'import { useState } from "react";\nuseState(1);\n');
   await put(
-    "packages/ui/src/button.md",
+    "packages/ui-web/src/button.md",
     '---\nid: button\nlayer: core\nstatus: stable\nexports: ["Button"]\n---\n',
   );
   await put(
     "renderer/src/Consumer.tsx",
-    'import { Button } from "@areal/ui";\nexport const view = <Button />;\n',
+    'import { Button } from "@areal/ui-web";\nexport const view = <Button />;\n',
   );
   const stage = (...paths) => execFileSync("git", ["add", "--", ...paths], { cwd: root });
   execFileSync("git", ["init", "-q"], { cwd: directory });
@@ -479,7 +480,7 @@ test("type suppression and experimental debt are counted by their existing owner
   const f = await fixture(t);
   await f.put("app/src/Boundary.cjs", "// @ts-ignore\n// @ts-expect-error\nmodule.exports = {};\n");
   await f.put(
-    "packages/ui/experimental-allowlist.json",
+    "packages/ui-web/experimental-allowlist.json",
     JSON.stringify([
       {
         file: "renderer/src/Consumer.tsx",
@@ -658,7 +659,7 @@ test("workbenchCssLines enforces a blocking delete-only ratchet on renderer/src/
 
 test("layout roles require exact, reasoned registration against base", async (t) => {
   const f = await fixture(t);
-  const file = "packages/ui/src/view.tsx";
+  const file = "packages/ui-web/src/view.tsx";
   const role = "fade-mask";
   const entry = { file, role, count: 1, reason: "滚动边缘提示" };
   const register = (...entries) =>
@@ -684,7 +685,7 @@ test("layout roles require exact, reasoned registration against base", async (t)
 });
 
 test("layout role counts cover computed keys, namespaces and dataset writes", () => {
-  const counts = (source) => layoutRoleCounts("packages/ui/src/view.tsx", source);
+  const counts = (source) => layoutRoleCounts("packages/ui-web/src/view.tsx", source);
   for (const source of [
     'el.dataset.layoutRole = "skip"',
     'el.dataset["layoutRole"] = "skip"',
@@ -705,5 +706,23 @@ test("layout role counts cover computed keys, namespaces and dataset writes", ()
       ].join(";"),
     ),
     { "fade-mask": 4 },
+  );
+});
+
+test("UI source ownership preserves oversized caps and takes the stricter cap when folding controls", () => {
+  assert.deepEqual(
+    normalizeUiCaps({
+      "packages/ui/src/components/disclosure/disclosure.tsx": 29,
+      "packages/ui/src/components/settings-disclosure/settings-disclosure.tsx": 20,
+      "packages/ui/src/conversation/markdown-table/markdown-table.tsx": 1411,
+      "renderer/src/components/ui/code-viewer.tsx": 16,
+      "app/src/unrelated.ts": 125,
+    }),
+    {
+      "packages/ui-web/src/components/disclosure/disclosure.tsx": 20,
+      "packages/harness-ui/src/conversation/markdown-table/markdown-table.tsx": 1411,
+      "renderer/src/features/code/ConfiguredCodeViewer.tsx": 16,
+      "app/src/unrelated.ts": 125,
+    },
   );
 });

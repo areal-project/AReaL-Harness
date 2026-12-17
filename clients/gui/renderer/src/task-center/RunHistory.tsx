@@ -1,6 +1,6 @@
+import { Button, TitleTooltip } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 import { date, terminal } from "./taskPresentation.js";
 import type { TaskCenterProps } from "./types.js";
 import type { ComponentType } from "react";
@@ -12,10 +12,9 @@ import { triggerExplanation } from "../TaskDraft.js";
 import { describeMoment } from "../scheduleText.js";
 import { runZone } from "../TaskRunConversations.js";
 import { goalBudgetMessage } from "../conversationPresentation.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { GoalUsageSummary } from "../GoalUsage.js";
 import { recordItems } from "../data-shapes.js";
-import { TitleTooltip } from "@areal/ui";
 
 const statusLabels: Record<string, MessageId> = {
   queued: "operations.schedules.statusQueued",
@@ -212,9 +211,9 @@ export function RunHistory({
                     })}{" "}
                     秒{!run.usage.accountingComplete && " · 用量尚未结算完整"}
                   </p>
-                  <SettingsDisclosure title={t("common.schedules.usageDetails")}>
+                  <Disclosure variant="text-action" title={t("common.schedules.usageDetails")}>
                     <GoalUsageSummary usage={run.usage} label="运行用量" />
-                  </SettingsDisclosure>
+                  </Disclosure>
                 </>
               )}
               {messages

@@ -1,7 +1,7 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { errorText } from "../errors/errorCopy.js";
 import { useRef, useState } from "react";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { recoveredOutcome } from "../recoveryPresentation.js";
 import type { Action, CommandResponse } from "../services.js";

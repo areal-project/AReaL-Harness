@@ -1,10 +1,6 @@
-import { useLibraryReadOnly, useConversationCreateReadOnly } from "../PlatformReadContext.js";
-import { CircleAlert } from "lucide-react";
-import { observeVisibleAnimation } from "@areal/ui";
-import { useI18n } from "../i18n/IntlProvider.js";
-import { memo, useCallback, useMemo } from "react";
-import { Button } from "../components/ui/button.js";
 import {
+  observeVisibleAnimation,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -12,8 +8,12 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
-import { HoverActions } from "../components/ui/hover-actions.js";
+  HoverActions,
+} from "@areal/ui-web";
+import { useLibraryReadOnly, useConversationCreateReadOnly } from "../PlatformReadContext.js";
+import { CircleAlert } from "lucide-react";
+import { useI18n } from "../i18n/IntlProvider.js";
+import { memo, useCallback, useMemo } from "react";
 import {
   ProjectFolderIcon,
   ProjectNewChatIcon,

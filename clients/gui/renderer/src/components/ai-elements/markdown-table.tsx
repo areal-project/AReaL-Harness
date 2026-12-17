@@ -1,8 +1,8 @@
+import { MarkdownTable as View, type MarkdownTableProps } from "@areal/harness-ui/compositions";
 import { useMemo } from "react";
 import type { ExtraProps } from "streamdown";
-import { MarkdownTable as View, type MarkdownTableProps } from "@areal/ui/compositions";
 import { useZCodeIntl } from "../../i18n/IntlProvider.js";
-import { toast } from "../ui/toast.js";
+import { toast } from "../../state/toastBus.js";
 import { useTurnTranscriptScope } from "../../messages/turnTranscriptContext.js";
 export {
   buildMarkdownTableText,
@@ -12,14 +12,14 @@ export {
   resolveMarkdownTableFrameDistances,
   resolveMarkdownTableVirtualScrollbarMetrics,
   resolveMarkdownTableVirtualScrollMax,
-} from "@areal/ui/conversation-utils";
+} from "@areal/harness-ui/conversation-utils";
 export {
   MarkdownTableHeader,
   MarkdownTableBody,
   MarkdownTableRow,
   MarkdownTableHead,
   MarkdownTableCell,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
 export type {
   MarkdownTableRows,
   MarkdownTableLabels,
@@ -29,7 +29,7 @@ export type {
   MarkdownTableRowProps,
   MarkdownTableHeadProps,
   MarkdownTableCellProps,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
 export function MarkdownTable({ node, continuityScope, ...props }: MarkdownTableProps) {
   const { intl } = useZCodeIntl();
   const scope = useTurnTranscriptScope();

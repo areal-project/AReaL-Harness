@@ -1,6 +1,5 @@
-import { Button } from "@areal/ui";
+import { Button, Tooltip, TooltipContent, TooltipTrigger } from "@areal/ui-web";
 import { NavNewTaskIcon } from "./navigationIcons.js";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 export function NewTaskButtonGroup({

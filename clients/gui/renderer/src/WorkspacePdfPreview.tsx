@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import { useEffect, useRef, useState } from "react";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
 import { getDocument, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.mjs?worker";
-import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { PlatformServices, WorkspaceImage } from "./services.js";
 

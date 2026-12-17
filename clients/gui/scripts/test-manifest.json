@@ -7,7 +7,7 @@
     "requires": ["browser", "gui-build"],
     "areas": ["design"],
     "ciSmoke": "ui-browser",
-    "notes": "Check primitive interaction, accessibility, theme changes and target geometry in Chromium."
+    "notes": "Check native token projection, primitive interaction, accessibility, theme changes, target geometry and packed consumers in Chromium."
   },
   {
     "script": "test:core-observation",

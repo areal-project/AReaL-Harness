@@ -1,7 +1,8 @@
 import { defineRule, type ESTree, type Variable } from "@oxlint/plugins";
 
 const GUI = "/clients/gui/";
-const UI_SOURCE = /^(?:renderer\/|packages\/(?:app|client|remote|remote-client|ui)\/)/;
+const UI_SOURCE =
+  /^(?:renderer\/|packages\/(?:app|client|remote|remote-client|ui-web|ui-contracts|ui-tokens|harness-ui)\/)/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const CONTRACT_ADAPTERS = new Set([
   "renderer/src/desktop-services.ts",

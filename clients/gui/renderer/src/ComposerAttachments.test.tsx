@@ -1,3 +1,4 @@
+import { type Button } from "@areal/ui-web";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -7,15 +8,14 @@ import {
   forgetComposerUploads,
   setComposerUploadState,
 } from "./ComposerUploadState.js";
-import type { Button } from "@areal/ui";
 
 const observed = vi.hoisted(() => ({ buttons: [] as ComponentProps<typeof Button>[] }));
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
 }));
-vi.mock("@areal/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@areal/ui")>()),
+vi.mock("@areal/ui-web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@areal/ui-web")>()),
   Button: (props: ComponentProps<typeof Button>) => {
     observed.buttons.push(props);
     return createElement(

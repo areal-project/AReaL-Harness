@@ -1,11 +1,10 @@
+import { FeedbackNotice, Textarea, Button, Input } from "@areal/ui-web";
+import { feedbackProps } from "../../i18n/IntlProvider.js";
 import type { PluginSession } from "./usePluginSession.js";
-import { Textarea } from "@areal/ui";
 import { useI18n } from "../../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "../SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsSelect } from "../SettingsPageParts.js";
-import { Button } from "../../components/ui/button.js";
-import { Input } from "../../components/ui/input.js";
-import { Feedback, SettingsDialog } from "../common.js";
+import { SettingsDialog } from "../common.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import type { PluginCatalogView } from "./usePluginCatalog.js";
 import type { PluginCenterProps } from "../PluginCenter.js";
@@ -51,7 +50,10 @@ export function PluginSourceDialogs({
           onClose={() => setArchive(null)}
         >
           <p>{archive.fileName}</p>
-          <Feedback error={operationError} message={operationMessage || pendingMessage} />
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps(t, operationError, operationMessage || pendingMessage)}
+          />
           {recoveryButton}
           <div className="settings-form-actions">
             <Button variant="outline" disabled={busy} onClick={() => setArchive(null)}>
@@ -134,7 +136,7 @@ export function PluginSourceDialogs({
               />
             </div>
             {addKind === "git" && (
-              <SettingsDisclosure title={t("settings.pluginCenter.gitOptions")}>
+              <Disclosure variant="text-action" title={t("settings.pluginCenter.gitOptions")}>
                 <div className="settings-form">
                   <label>
                     {t("settings.pluginCenter.branchTagOrCommitOptional")}
@@ -156,9 +158,12 @@ export function PluginSourceDialogs({
                     />
                   </label>
                 </div>
-              </SettingsDisclosure>
+              </Disclosure>
             )}
-            <Feedback error={operationError} message={operationMessage || pendingMessage} />
+            <FeedbackNotice
+              layout="stacked"
+              {...feedbackProps(t, operationError, operationMessage || pendingMessage)}
+            />
             {recoveryButton}
             <div className="settings-form-actions">
               <Button

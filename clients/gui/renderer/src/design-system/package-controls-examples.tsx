@@ -6,44 +6,24 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@areal/ui";
-import { useState } from "react";
-import { ConversationNavigation } from "../views/ConversationNavigation.js";
-import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
-import { FileTextIcon } from "lucide-react";
-import * as Stable from "@areal/ui";
-import {
-  CollapsibleText,
-  DecisionCard,
-  SettingsDisclosure,
-  SettingsSearchInput,
-  SettingsSegmentedTabs,
-  SettingsSelect,
-} from "@areal/ui/compositions";
-import {
-  type CodeViewerProps,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
-  CodeViewer,
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  DiffViewer,
   FeedbackNotice,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
   Spinner,
-} from "@areal/ui";
+} from "@areal/ui-web";
 import {
+  CollapsibleText,
+  DecisionCard,
+  SettingsSearchInput,
+  SettingsSelect,
   Attachment,
   AttachmentInfo,
   AttachmentPreview,
@@ -55,8 +35,6 @@ import {
   MarkdownTableHead,
   MarkdownTableHeader,
   MarkdownTableRow,
-} from "@areal/ui/compositions";
-import {
   AttachmentCard,
   CatalogEmpty,
   CommandDetails,
@@ -79,15 +57,27 @@ import {
   WorkSurface,
   WorkbenchShell,
   WorkspaceHeader,
-} from "@areal/ui/compositions";
+} from "@areal/harness-ui/compositions";
+import { CodeViewer, type CodeViewerProps, DiffViewer } from "@areal/harness-ui";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@areal/ui-web/command";
+import { useState } from "react";
+import { ConversationNavigation } from "../views/ConversationNavigation.js";
+import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
+import { FileTextIcon } from "lucide-react";
+import * as Stable from "@areal/ui-web";
 
 const UI = {
   ...Stable,
   CollapsibleText,
   DecisionCard,
-  SettingsDisclosure,
   SettingsSearchInput,
-  SettingsSegmentedTabs,
   SettingsSelect,
   Attachment,
   AttachmentCard,
@@ -167,7 +157,7 @@ const fields = new Set([
   "select",
   "tabs",
   "settings-search-input",
-  "settings-segmented-tabs",
+  "segmented-control",
   "settings-select",
 ]);
 const overlays = new Set([
@@ -206,7 +196,7 @@ export function PackageControlsExamples({ only }: { only: string | null }) {
         "card",
         "action-button",
         "input-group",
-        "settings-disclosure",
+        "disclosure",
         "settings-dialog",
         "decision-card",
         "collapsible-text",
@@ -329,7 +319,7 @@ function Fields() {
           </UI.SelectItem>
         </UI.SelectContent>
       </UI.Select>
-      <UI.SettingsSegmentedTabs
+      <Stable.SegmentedControl
         ariaLabel="包内分段"
         items={[
           { value: "first", label: "第一项" },
@@ -546,11 +536,16 @@ function Patterns({ id }: { id: string }) {
         </UI.InputGroupAddon>
       </UI.InputGroup>
     );
-  if (id === "settings-disclosure")
+  if (id === "disclosure")
     return (
-      <UI.SettingsDisclosure title="包内设置详情" expandLabel="展开" collapseLabel="收起">
+      <Stable.Disclosure
+        variant="text-action"
+        title="包内设置详情"
+        expandLabel="展开"
+        collapseLabel="收起"
+      >
         <p>详情内容由宿主提供。</p>
-      </UI.SettingsDisclosure>
+      </Stable.Disclosure>
     );
   if (id === "settings-dialog")
     return (
@@ -711,6 +706,7 @@ function Reading({ id }: { id: string }) {
   if (id === "diff-viewer")
     return (
       <UI.DiffViewer
+        expandLabels={{ all: "展开全部", up: "向上展开", down: "向下展开", both: "双向展开" }}
         oldFile={{ name: "sample.ts", contents: "const value = 1;\n" }}
         newFile={{ name: "sample.ts", contents: "const value = 2;\n" }}
         lightTheme="github-light"

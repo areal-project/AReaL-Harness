@@ -1,9 +1,8 @@
+import { Button, DisclosureRoot, DisclosurePanel } from "@areal/ui-web";
 import { readingDisclosure, rememberDisclosure } from "./conversationReading.js";
 import { messageResponseSettled } from "./conversationReadingDom.js";
-import { Button } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Collapsible } from "@base-ui/react/collapsible";
 import { ActivityIcon } from "./ActivityIcon.js";
 import { TurnElapsed } from "./TurnElapsed.js";
 import type { Data } from "./services.js";
@@ -155,7 +154,7 @@ export function TurnProgress({
       ? `${baseHeadingLabel} · ${t("chat.progress.compactionCount", { count: compactionCount })}`
       : baseHeadingLabel;
   return (
-    <Collapsible.Root ref={root} open={expanded} className="turn-progress">
+    <DisclosureRoot ref={root} open={expanded} render={<div className="turn-progress" />}>
       {summaryAvailable &&
         (turn ? (
           <TurnElapsed
@@ -190,18 +189,22 @@ export function TurnProgress({
             <div className="turn-progress-divider" />
           </div>
         ))}
-      <Collapsible.Panel
+      <DisclosurePanel
         keepMounted
         id={id}
         data-auto-collapse={autoCollapsed ? "true" : undefined}
-        className={
-          autoCollapsed ? "turn-progress-body" : "turn-progress-body conversation-disclosure"
+        render={
+          <div
+            className={
+              autoCollapsed ? "turn-progress-body" : "turn-progress-body conversation-disclosure"
+            }
+          />
         }
       >
         {expanded || hasExpanded ? (
           <TurnProgressPanelBody expanded={expanded}>{children}</TurnProgressPanelBody>
         ) : null}
-      </Collapsible.Panel>
-    </Collapsible.Root>
+      </DisclosurePanel>
+    </DisclosureRoot>
   );
 }

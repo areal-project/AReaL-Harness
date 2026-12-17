@@ -9,7 +9,7 @@ import {
 test("collectDesignHealth aggregates live tokens, components, and deterministic guardrails", async () => {
   const report = await collectDesignHealth();
   assert.ok(report.tokens.total > 0, "tokens should be counted from tokens.json");
-  assert.ok(report.components.total > 0, "@areal/ui components should be discovered");
+  assert.ok(report.components.total > 0, "@areal/ui-web components should be discovered");
   assert.ok(report.components.verified > 0, "verified components should be counted");
   assert.ok(report.components.stable > 0, "stable components should be counted");
   assert.ok(report.components.experimental >= 0, "experimental components should be counted");

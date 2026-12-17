@@ -31,7 +31,10 @@ function renderRow(locale: "zh-CN" | "en", title: string, pinned = false) {
 
 it("ellipsizes session titles without masking the text or shortening the accessible name", () => {
   const shell = readFileSync(
-    new URL("../../packages/ui/src/workbench/workbench-shell/workbench-shell.css", import.meta.url),
+    new URL(
+      "../../packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css",
+      import.meta.url,
+    ),
     "utf8",
   );
   const titleStyle = shell.match(/\.navigation-task-title\s*\{[^}]*\}/)?.[0];

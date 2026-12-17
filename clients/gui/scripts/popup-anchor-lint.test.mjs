@@ -72,8 +72,8 @@ test("rules inside at-rules and comments are parsed", () => {
 
 test("AST coverage finds aliased and namespaced triggers, ignoring comments and unrelated menus", () => {
   const source = `
-    import { HoverActions as Actions, DropdownMenuTrigger as Trigger } from "@areal/ui/experimental";
-    import * as UI from "@areal/ui/experimental";
+    import { HoverActions as Actions, DropdownMenuTrigger as Trigger } from "@areal/ui-web/experimental";
+    import * as UI from "@areal/ui-web/experimental";
     // <Actions><Trigger /></Actions>
     const text = "<Actions><Trigger /></Actions>";
     const standalone = <Trigger />;

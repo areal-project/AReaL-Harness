@@ -1,8 +1,7 @@
-import { NumberInput } from "@areal/ui";
-import { observeResize } from "@areal/ui/observe-resize";
+import { NumberInput, Button } from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MousePointer2, Square, X } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { AnnotationNoteEditor } from "./AnnotationNoteEditor.js";
 import type { BrowserAnnotation } from "./browserAnnotations.js";
 import { useI18n } from "./i18n/IntlProvider.js";

@@ -56,7 +56,7 @@ vi.mock("react", async (original) => ({
   },
 }));
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: currentTranslate }) }));
-vi.mock("@areal/ui", () => ({
+vi.mock("@areal/ui-web", () => ({
   Button: ({ onClick, "aria-label": label }: { onClick: () => void; "aria-label": string }) => {
     hooks.dismiss = onClick;
     return <span aria-label={label} />;

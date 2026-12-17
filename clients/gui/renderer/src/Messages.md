@@ -2,7 +2,7 @@
 
 ## Messages
 
-工作区文件引用的行内展示与悬停路径合同见 [R-COMPOSERSURFACE-007](../../packages/ui/src/conversation/composer-surface/composer-surface.md#工作区文件引用)。
+工作区文件引用的行内展示与悬停路径合同见 [R-COMPOSERSURFACE-007](../../packages/harness-ui/src/conversation/composer-surface/composer-surface.md#工作区文件引用)。
 
 ## 同窗口 Renderer 恢复阅读
 

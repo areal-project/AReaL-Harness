@@ -1,9 +1,9 @@
+import { Button } from "@areal/ui-web";
 import type { ComponentProps, ReactNode } from "react";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import { ComposerModelMenu, composerModelOption } from "./ComposerModelMenu.js";
 import { resolveModelEffort } from "@areal/workbench/model-selection";
 import type { Data } from "./services.js";
-import { Button } from "@areal/ui";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
 import { useI18n } from "./i18n/IntlProvider.js";

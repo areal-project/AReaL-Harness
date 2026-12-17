@@ -1,10 +1,10 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useRef, useState } from "react";
 import type { TrajectoryStatus } from "../services.js";
-import { Button } from "../components/ui/button.js";
 import type { Action } from "../services.js";
 import { useTrajectoryPolling } from "./useTrajectoryPolling.js";
 import { UserFeedbackPreference } from "./UserFeedbackPreference.js";
@@ -480,7 +480,10 @@ export function TrajectorySettings({
           </SettingsSection>
         </>
       )}
-      <SettingsDisclosure title={t("settings.trajectorySettings.uploadConfigurationAndLimits")}>
+      <Disclosure
+        variant="text-action"
+        title={t("settings.trajectorySettings.uploadConfigurationAndLimits")}
+      >
         {status && (
           <SettingsGroupCard>
             {status.configPath && (
@@ -512,7 +515,7 @@ export function TrajectorySettings({
         <p className="settings-section-desc">
           {t("settings.trajectorySettings.configurationInstructions")}
         </p>
-      </SettingsDisclosure>
+      </Disclosure>
     </div>
   );
 }

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "entryDocuments": [
-    "clients/gui/packages/ui/README.md",
-    "clients/gui/packages/ui/token-reference.md"
+    "clients/gui/packages/ui-web/README.md",
+    "clients/gui/packages/ui-tokens/token-reference.md"
   ],
   "entryByteLimit": 12288,
   "baseline": {
@@ -57,17 +57,17 @@
     },
     {
       "id": "R-ARCH-013",
-      "title": "包内Worktree领域组合位于 packages/ui/src/worktree ，与conversation并列，依赖cor",
+      "title": "包内Worktree领域组合位于packages/harness-ui/src/worktree，与conversati",
       "owner": "clients/gui/design-system/architecture.md#分层与所有权",
       "strength": "must",
-      "textSha256": "3af8b0591226344d58f3adc045673ccd48a28225e94145997ace0e48c28dcfcc"
+      "textSha256": "6835e983290028b2937e7e44ed18929d9e8463aae6406a2b87aeefd5a3037395"
     },
     {
       "id": "R-ARCH-014",
-      "title": "工作台层位于 packages/ui/src/workbench ，拥有壳层、面板结构、设置导航、任务行及资源范围/空态",
+      "title": "工作台层位于packages/harness-ui/src/workbench，拥有壳层、面板结构、设置导航、任务行及资",
       "owner": "clients/gui/design-system/architecture.md#分层与所有权",
       "strength": "must",
-      "textSha256": "20c2682aba049190e3bddb1af535e21e4fee1f5b279b5067430556c1bdd08354"
+      "textSha256": "9dfc51d335724bce24ffb8ee75e96fae28686efdf49cf52d5efeee885d93d934"
     },
     {
       "id": "R-ARCH-016",
@@ -226,7 +226,7 @@
     {
       "id": "R-HOVERACTIONS-001",
       "title": "行内只在悬停或键盘聚焦时出现的按钮（“更多”、置顶、新建等）必须放在 HoverActions 里，不在宿主 CSS 里",
-      "owner": "clients/gui/packages/ui/src/components/hover-actions/hover-actions.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.md#何时使用",
       "strength": "must",
       "textSha256": "e2fdadc724abe34a79ea9ebf28580d07da7610ca092ac9aa89d04af240633860",
       "check": "clients/gui/scripts/popup-anchor-lint.mjs"
@@ -234,7 +234,7 @@
     {
       "id": "R-HOVERACTIONS-002",
       "title": "隐藏只用 opacity 和 pointer-events，操作区始终占据同一位置",
-      "owner": "clients/gui/packages/ui/src/components/hover-actions/hover-actions.md#状态",
+      "owner": "clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.md#状态",
       "strength": "must",
       "textSha256": "e503e8b8018eeb388919d24b497358aecf30cbb4b95054f3b47c26b8b1d9d6ed",
       "check": "clients/gui/scripts/popup-anchor-lint.mjs"
@@ -242,7 +242,7 @@
     {
       "id": "R-HOVERACTIONS-003",
       "title": "行被悬停、行内有键盘焦点，或行内有触发器带 data-popup-open（Base UI 的打开态）时显示",
-      "owner": "clients/gui/packages/ui/src/components/hover-actions/hover-actions.md#行为",
+      "owner": "clients/gui/packages/ui-web/src/components/hover-actions/hover-actions.md#行为",
       "strength": "must",
       "textSha256": "63b9cfb06661faeb5f80b6b98462337c3880eadfd11a03c0cc9eedebf25d38a8",
       "check": "clients/gui/scripts/design-system-popup-anchors.mjs"
@@ -837,163 +837,163 @@
     },
     {
       "id": "R-ENTRY-009",
-      "title": "src/components （core）放通用控件",
-      "owner": "clients/gui/packages/ui/README.md#分层与成熟度",
+      "title": "src/components（core）放通用控件",
+      "owner": "clients/gui/packages/ui-web/README.md#分层与成熟度",
       "strength": "must",
-      "textSha256": "b5a874c9e92fdeee444ceb73ff9a2e6a8c96c004c4129989c5ce563e161a4e9d"
+      "textSha256": "78684d369047eb0611c6ba01f7aebe2a3fcf9d784ef0b6932bc425296fecd5a5"
     },
     {
       "id": "R-UI-COMMON-001",
       "title": "名称、值、说明和反馈来自宿主",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "must",
       "textSha256": "866e37cf43eeea7a30051dbf32883f9fc4f2dc42eaa206b7789002926a16b948"
     },
     {
       "id": "R-UI-COMMON-002",
       "title": "保留现有原生/Base UI/cmdk键盘语义和ref",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "332831b6597d711240dddfd9216211e4135625077b881c1535d54bbcab033222"
     },
     {
       "id": "R-UI-COMMON-003",
-      "title": "从@areal/ui导入，基础样式使用styles.css",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "title": "从@areal/ui-web导入，基础样式使用styles.css",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
-      "textSha256": "4a4619bef37a7381bd60d7da48dcc8a419195c80ab4229234af723cb55440229"
+      "textSha256": "bea85856bc1da8c798be77cd95d0c082a929df6f830f44673476183bd23f669f"
     },
     {
       "id": "R-UI-COMMON-004",
-      "title": "从@areal/ui/experimental导入，基础样式使用styles.css",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "title": "从@areal/ui-web/experimental导入，基础样式使用styles.css",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
-      "textSha256": "61b390c785104df37e7a7b7926b61ea4a09ba80cf57db0abc133fc388b9a1224"
+      "textSha256": "b38eaa05595cb91ca5d92737d111971f17c8e8517120901f111977c3d95176b1"
     },
     {
       "id": "R-UI-COMMON-005",
       "title": "默认、内容增长、禁用/忙碌（由宿主提供）、明暗与不同字号",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "6bf18c8631bd2b26f028f810c942a899b9178517e4869a5223a7f26abedd99a4"
     },
     {
       "id": "R-UI-COMMON-006",
       "title": "名称、原因与结果来自宿主事实",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "must",
       "textSha256": "a5a1c371fd2780ad13a314db124092889323a773983d64e25e72436cf624a1f6"
     },
     {
       "id": "R-UI-COMMON-007",
       "title": "真实控件保留label、aria、ref和键盘入口",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "21682b2f2bf58292c9a11b896cbf9ad729313e88d525de8cb3c5f6f16784dbe0"
     },
     {
       "id": "R-UI-COMMON-008",
       "title": "包不依赖renderer、Intl、Store、Core或Electron",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "d00bd412040985496592cb7aed12e751bbc893deb268cfd4c700ca9874529799"
     },
     {
       "id": "R-UI-COMMON-009",
       "title": "默认、内容增长、聚焦、不可用，以及宿主提供的忙碌/失败/未确认",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "must",
       "textSha256": "2ae9b2e266d01f8d7e0df669d18edeb421b8baf5eb347b8d4432ae1afbe7ab3a"
     },
     {
       "id": "R-UI-COMMON-010",
       "title": "保留原实现、原生语义和交互动线",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "30bb50b24953a34098c28ce77dbf714442b31bc6c31557cce8ccb10e3afdec33"
     },
     {
       "id": "R-UI-COMMON-011",
       "title": "名称、标签、说明与结果由宿主投影",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "must",
       "textSha256": "2baa645ef079afc6ad86dc0e14556cef71c3009876b58004c235ac46e40230df"
     },
     {
       "id": "R-UI-COMMON-012",
       "title": "保留ref、aria、键盘、焦点及减少动态效果",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "e79f8104e60d87e3dc75d47eb0d9ec59ada307aec6933a34daf280a3c50bc5f0"
     },
     {
       "id": "R-UI-COMMON-013",
       "title": "原renderer路径保留翻译、偏好和业务适配",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "9dcee6527398727825be56173bd65d55e64006239d4469529dac97c53b2061a0"
     },
     {
       "id": "R-UI-COMMON-014",
       "title": "保留原实现和键盘/焦点/滚动语义",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "eff4e33febfe3aa3157dd5ffdd6f8fa5763f9a37d59b4aefdec1e891bb4b16de"
     },
     {
       "id": "R-UI-COMMON-015",
       "title": "包不依赖renderer、Intl、Store、Core或Electron",
-      "owner": "clients/gui/packages/ui/README.md#共同合同",
+      "owner": "clients/gui/packages/ui-web/README.md#共同合同",
       "strength": "default",
       "textSha256": "e9793d238d8c3794742f4655c4409965bced613437fca844e94016e1cb557d9f"
     },
     {
       "id": "R-ACTIONBUTTON-002",
       "title": "pending时保留文字、显示转动图标并禁止重复点击，不推断操作已完成",
-      "owner": "clients/gui/packages/ui/src/components/action-button/action-button.md#行为",
+      "owner": "clients/gui/packages/ui-web/src/components/action-button/action-button.md#行为",
       "strength": "must",
-      "textSha256": "d49a30ed6a6506b0600d772b8394225e05ba1660122b90457b3e1804487eaba0",
-      "check": "clients/gui/packages/ui/src/components/action-button/action-button.test.tsx"
+      "textSha256": "bc3b8553398c6829c3c832633b2808548c905b6afd0d81918b830393bfaa0020",
+      "check": "clients/gui/packages/ui-web/src/components/action-button/action-button.test.tsx"
     },
     {
       "id": "R-BUTTON-001",
       "title": "持续状态/取值选择 原 Switch / Select，不用按钮模拟",
-      "owner": "clients/gui/packages/ui/src/components/button/button.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/button/button.md#何时使用",
       "strength": "default",
       "textSha256": "7c867bdfca0ad0615bcfb21c09bab88b28d58a87f3b3f0edba2be1f019597086"
     },
     {
       "id": "R-CODEVIEWER-001",
       "title": "代码阅读、行号、选区与注释呈现",
-      "owner": "clients/gui/packages/ui/src/components/code-viewer/code-viewer.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/components/code-viewer/code-viewer.md#何时使用",
       "strength": "default",
       "textSha256": "3c10c3e1413dbc9215a811d945d000145d2d1afd13bbcb7265d70b05a7434e4d"
     },
     {
       "id": "R-DIALOG-001",
       "title": "需要专注填写或确认的内容",
-      "owner": "clients/gui/packages/ui/src/components/dialog/dialog.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/dialog/dialog.md#何时使用",
       "strength": "default",
       "textSha256": "c11a39ffc11b342636f2caff66da839aa7a66f3b505f6b68b4c5135618f87f1a"
     },
     {
       "id": "R-DIFFVIEWER-001",
       "title": "变更对比与行级批注呈现",
-      "owner": "clients/gui/packages/ui/src/components/diff-viewer/diff-viewer.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.md#何时使用",
       "strength": "default",
       "textSha256": "fa4d73b80bf34d7220e361ce78c8cbc290550f38e6d9c7c1089bc3cec62af1fe"
     },
     {
       "id": "R-DISCLOSURE-002",
       "title": "默认收起",
-      "owner": "clients/gui/packages/ui/src/components/disclosure/disclosure.md#状态",
+      "owner": "clients/gui/packages/ui-web/src/components/disclosure/disclosure.md#状态",
       "strength": "default",
       "textSha256": "f05c24a237a33769308d61bbfd44a56139db8f64c61ed627c4874937dbe1fee0"
     },
     {
       "id": "R-DISCLOSURE-005",
       "title": "标题回答展开后能读什么",
-      "owner": "clients/gui/packages/ui/src/components/disclosure/disclosure.md#内容",
+      "owner": "clients/gui/packages/ui-web/src/components/disclosure/disclosure.md#内容",
       "strength": "must",
       "textSha256": "a9b0a7dc07b190cfe373c4bace9007a43c5995a479affe6d4afe7601d8ef157a",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -1001,57 +1001,57 @@
     {
       "id": "R-FEEDBACKNOTICE-001",
       "title": "带恢复动作与详情的持久状态",
-      "owner": "clients/gui/packages/ui/src/components/feedback-notice/feedback-notice.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md#何时使用",
       "strength": "default",
       "textSha256": "893b7284f4b849ac2067141e5859f9e0d163fd82faf3b38478f9906f7aee4e68"
     },
     {
       "id": "R-NOTIFICATIONTOAST-001",
       "title": "用于需要用户决策或采取行动的短时通知，须提供明确且必要的处理入口",
-      "owner": "clients/gui/packages/ui/src/components/notification-toast/notification-toast.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.md#何时使用",
       "strength": "default",
       "textSha256": "3fec6c412fd9306c3d4591298ce129616e6b6d40f03b7d2613ff990a0c64d7b6"
     },
     {
       "id": "R-SETTINGSDISCLOSURE-001",
       "title": "高级功能、诊断与原始数据的原地展开（依据 P6），默认收起",
-      "owner": "clients/gui/packages/ui/src/components/settings-disclosure/settings-disclosure.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/disclosure/disclosure.md#何时使用",
       "strength": "default",
-      "textSha256": "73a99f2208068063da47a09105851310939107da2b9e38d5072f7ca3b1a5d8ff"
+      "textSha256": "d71773557cf7f145df2179f8346895facbc25008b755299102be503b1746dc77"
     },
     {
       "id": "R-SPINNER-001",
       "title": "明确的忙碌视觉，不代替状态说明",
-      "owner": "clients/gui/packages/ui/src/components/spinner/spinner.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/spinner/spinner.md#何时使用",
       "strength": "default",
       "textSha256": "8101261d68ab7c9370899a02329293db2f93a44583f8aca6202d60d8dc9d8603"
     },
     {
       "id": "R-TOOLTIP-001",
       "title": "不作为唯一按钮名称，不在提示中放必须完成的业务动作",
-      "owner": "clients/gui/packages/ui/src/components/tooltip/tooltip.md#行为",
+      "owner": "clients/gui/packages/ui-web/src/components/tooltip/tooltip.md#行为",
       "strength": "must",
-      "textSha256": "db6efd4118b8eb379af177892e41f0cf79afd416d6e34677bd1e53a3ce37cdef",
-      "check": "clients/gui/packages/ui/src/components/tooltip/tooltip.test.ts"
+      "textSha256": "5f252207e389db7074635dde22dcd18d5adea1856f2a17df0770c5525b3719cd",
+      "check": "clients/gui/packages/ui-web/src/components/tooltip/tooltip.test.ts"
     },
     {
       "id": "R-ACTIVITYGROUP-001",
       "title": "同一轮、同一项目内连续工具活动的按需阅读",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#何时使用",
       "strength": "default",
       "textSha256": "14ff935ca32f7be49cc546f4080b211145ba3f15b3bb11b5779c22a8b8b1475e"
     },
     {
       "id": "R-ACTIVITYGROUP-003",
       "title": "默认收起",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#状态",
       "strength": "default",
       "textSha256": "f8833a40ce601b44e78dfb06f59f687f99ab867162bffbbc1e756da0cd977c53"
     },
     {
       "id": "R-ACTIVITYGROUP-006",
       "title": "沿 Disclosure 键盘语义，Enter/Space 切换并暴露 expanded",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#可访问性",
       "strength": "must",
       "textSha256": "6b1ab7de90dd589e4595ccd266f664ae78cfb47b453e087a71e503774e78f8d0",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -1059,7 +1059,7 @@
     {
       "id": "R-ACTIVITYGROUP-007",
       "title": "使用原事件 ID 作 key",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#规则",
       "strength": "default",
       "textSha256": "c469c2167e1887cf5c38007f8d86de7bde24a57b9119cda7322fe790087d56b3",
       "check": "clients/gui/design-system/verified-components.json"
@@ -1067,7 +1067,7 @@
     {
       "id": "R-ACTIVITYGROUP-024",
       "title": "待审批、失败、UNKNOWN 和未结算的状态与合法入口放在 status 插槽，收起时仍可发现",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#状态",
       "strength": "must",
       "textSha256": "e6090a477c673a956e8d573bdd93c0765f9eb2e1853e8eacf78e24da7bf627de",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -1075,7 +1075,7 @@
     {
       "id": "R-ACTIVITYGROUP-028",
       "title": "活动摘要可截断，展开详情必须能读全",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#行为",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#行为",
       "strength": "must",
       "textSha256": "e34cfcad03a5cf211eb8cc773bc06a7f2940b6cd04393b5e639a5be9e7cf5332",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -1083,7 +1083,7 @@
     {
       "id": "R-ACTIVITYGROUP-029",
       "title": "不能仅隐藏横向滚动条而裁掉内容",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#行为",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#行为",
       "strength": "must",
       "textSha256": "524750b685fa6e48a6d6faadc8cfd774960a95f91232fbdb807019353fb80dab",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -1091,618 +1091,618 @@
     {
       "id": "R-ACTIVITYGROUP-032",
       "title": "摘要与活动行同为一行对话文字高（--text-conversation × --conversation-line），相",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#组成",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#组成",
       "strength": "default",
       "textSha256": "cedbace8b0be036ed7af8661a62c31596be61772bc072d1239f7ffd41b1ad8bb"
     },
     {
       "id": "R-ACTIVITYGROUP-033",
       "title": "行首图标使用 ActivityIcon 活动图形集，尺寸为 --activity-icon-size，箭头为 --act",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-group/activity-group.md#组成",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md#组成",
       "strength": "default",
       "textSha256": "8d139c48ee8fd8119bb8e92dd2053ac15a30e47074e6c652bd3a2348e326d931"
     },
     {
       "id": "R-ATTACHMENTCARD-001",
       "title": "仅拥有Root/Open/Remove/Icon/Text/Error/WithNote/Note的外观和语义",
-      "owner": "clients/gui/packages/ui/src/conversation/attachment-card/attachment-card.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.md#规则",
       "strength": "default",
       "textSha256": "2caf94278cfedd3b5238aad666df4d756402d6b1925a93ff3921737164e5e6e1"
     },
     {
       "id": "R-COLLAPSIBLETEXT-001",
       "title": "长正文的渐进阅读",
-      "owner": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md#何时使用",
       "strength": "default",
       "textSha256": "737400b72fc6f213b0684c84f40d45d4686624d56a36da63da1a7de1357eee56"
     },
     {
       "id": "R-COLLAPSIBLETEXT-002",
       "title": "-",
-      "owner": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线",
       "strength": "must",
-      "textSha256": "6ef8e8223fe30df83434a8b21d6c80549f038409cc72fd9c99732191252ef30d",
-      "check": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.test.tsx"
+      "textSha256": "c3cddb3e84d0dfde07bae3c093c815474f8df30ee5a98fa0bee7415dc7acfe89",
+      "check": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.test.tsx"
     },
     {
       "id": "R-COLLAPSIBLETEXT-005",
       "title": "-",
-      "owner": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md#gui-接线",
       "strength": "must",
-      "textSha256": "8f3cfe2f3c621fc57eb70aca2ece9c703832010e89fcebb8980ae67cb038b1a2",
-      "check": "clients/gui/packages/ui/src/conversation/collapsible-text/collapsible-text.test.tsx"
+      "textSha256": "74ada27445f8fa1a288a4dd2e2ccef10fd26ee6978f0951862a033c6789f657f",
+      "check": "clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.test.tsx"
     },
     {
       "id": "R-COMPOSERSURFACE-001",
       "title": "主聊天、Side和草稿等任务输入",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#何时使用",
       "strength": "default",
       "textSha256": "236faf7dc012cf454edc12ba7b88041e967a91e963a55b8f703a781e822b629b"
     },
     {
       "id": "R-COMPOSERSURFACE-002",
       "title": "默认、compact、聚焦、拖放",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#状态",
       "strength": "must",
-      "textSha256": "cbde66a310e21446b31e5bc8852bde8d922bf3afe86fe79b0624455adb3d37e9",
-      "check": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.test.tsx"
+      "textSha256": "c18e7ce9ba75eaf4711a34f649f8b930cff734d4eb8c76fc3c47d8e19909a7bf",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {
       "id": "R-COMPOSERSURFACE-004",
       "title": "占位说明输入目标",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#内容",
       "strength": "must",
-      "textSha256": "d19b7a94540bd3efe9546c2e272a2de0224b09c2d5cd75db711a9d61ec9102eb",
-      "check": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.test.tsx"
+      "textSha256": "12404ca967b31b63595535de455676f95b7c0114a3de704e4a9b2746e009a6e1",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {
       "id": "R-COMPOSERSURFACE-005",
       "title": "宿主标注编辑器与图标按钮",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#可访问性",
       "strength": "must",
-      "textSha256": "e9fe1ace130138bd187493be2652b83b3aa92e78dac0374636af7f82a7a3e470",
-      "check": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.test.tsx"
+      "textSha256": "eb225a4d7246bdcd4bba5219cd4c0a695c2f2ac60827a0489b62044a2910e95a",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {
       "id": "R-COMPOSERSURFACE-006",
       "title": "包负责通用几何，模型菜单/审批布局适配留renderer",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#规则",
       "strength": "must",
-      "textSha256": "44aa9560516702fafe04018d69a153ccf7abe68dc8e4aa055657418fa6822c17",
-      "check": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.test.tsx"
+      "textSha256": "f9371fb2331eb9bc773f777200831e5c08ebfc4c79fea1dc2828e10e7610ceef",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {
       "id": "CONV-COMPOSER-01",
       "title": "默认布局的 Composer 是对话的一部分",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合",
       "strength": "default",
       "textSha256": "92103205656ace08657f0535972f2a1e96e20de2d5a24465b37300e3778630d9"
     },
     {
       "id": "R-LAYOUT-013",
       "title": "ChatPromptEditor.surfaceLayout 透传 ComposerSurface.layout，仅有 ",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合",
       "strength": "must",
-      "textSha256": "66c094944d5358777def46599b47980c43e6e7466d0d5374db88497d2e76d15e",
-      "check": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.test.tsx"
+      "textSha256": "ec3dd5f28161d7a73e0989a77b84453631ecdd414d4fcda232cef4cb19827410",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {
       "id": "R-COMPOSERTOOLBAR-002",
       "title": "默认、窄容器换行、宿主提供的不可用/发送中/运行中控件",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md#状态",
       "strength": "must",
-      "textSha256": "6d4e956bb990f22c6023d37cff9ef417f23326b909593dc2ed14cf421186f39d",
-      "check": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
+      "textSha256": "08a78d6f3d20a8eab0c56e5acf5a605eb147f05b152681506075a0b632440346",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
     },
     {
       "id": "R-COMPOSERTOOLBAR-004",
       "title": "模型和权限显示当前真实选值",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md#内容",
       "strength": "must",
-      "textSha256": "1c74c436a3c36454be36571603abb4cffb091f403337fbc04d04399286fc87a1",
-      "check": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
+      "textSha256": "b9d46c531fa55631b8557551e0276a303b4d8854b5f978ea804cfe09879e3812",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
     },
     {
       "id": "R-COMPOSERTOOLBAR-005",
       "title": "使用原按钮/菜单语义",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md#可访问性",
       "strength": "must",
-      "textSha256": "3e208237cf46fe6ab558c5650da32d8eaa7a5d02d690b6376f46aba197719d09",
-      "check": "clients/gui/packages/ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
+      "textSha256": "3909bbc4fa60c5f323dea839a23dfbb18c423894298c8cbb529f9754892b7e4d",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.test.tsx"
     },
     {
       "id": "R-DECISIONCARD-001",
       "title": "审批和问答的决策表面",
-      "owner": "clients/gui/packages/ui/src/conversation/decision-card/decision-card.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md#何时使用",
       "strength": "default",
       "textSha256": "68ad274b629033dd889af594951ac29b91641f79aaf1536bf69d11043bdba358"
     },
     {
       "id": "R-DECISIONCARD-002",
       "title": "默认只展示关键信息：审批原因最多三行、目标一行、命令最多两行",
-      "owner": "clients/gui/packages/ui/src/conversation/decision-card/decision-card.md#行为",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md#行为",
       "strength": "default",
       "textSha256": "389637cec26f041eb3f62403494e789d5f78208a8478fcaacf022c2f531805e0"
     },
     {
       "id": "R-DECISIONCARD-003",
       "title": "宿主必须把完整原因、补充说明、目的、目标和命令保留在详情中",
-      "owner": "clients/gui/packages/ui/src/conversation/decision-card/decision-card.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md#内容",
       "strength": "must",
-      "textSha256": "a1849a5d36fc9abfba3dae753a0365659c4490eacbf7214d90881d989a470334",
-      "check": "clients/gui/packages/ui/src/conversation/decision-card/decision-card.test.tsx"
+      "textSha256": "48345c7f962d1c394ed1a992276d1ac3b9bf2e3be25dc0ef4b8e332452e139db",
+      "check": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.test.tsx"
     },
     {
       "id": "R-IMAGEDISCLOSURE-001",
       "title": "工具已经查看图片的记录",
-      "owner": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md#何时使用",
       "strength": "default",
       "textSha256": "a28263c884f2e049bd19e4fb69e29b45388ea0e69a8dd9db311085c8aa086e14"
     },
     {
       "id": "R-IMAGEDISCLOSURE-002",
       "title": "具名图片入口、可展开内容、不可用反馈",
-      "owner": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md#组成",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md#组成",
       "strength": "must",
-      "textSha256": "3c246bded6c10079e5b7465ab87a69b9683a5a506cc7e5761c66b9962c95199b",
-      "check": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
+      "textSha256": "b946b3faa2d9e8dd3c962a9cf5abfdf8942459d6864d86ed62e21e0301ed2fc7",
+      "check": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
     },
     {
       "id": "R-IMAGEDISCLOSURE-003",
       "title": "默认收起",
-      "owner": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md#状态",
       "strength": "must",
-      "textSha256": "ccfc9cf181b1cf2244be7ba13101b40fa0b85336c7195c1f56981c6c7dbb14f1",
-      "check": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
+      "textSha256": "333ba551c47f7db5a22c0d6bb84b3a88a3cddee2dc97e23b3b31447afdc77f98",
+      "check": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
     },
     {
       "id": "R-IMAGEDISCLOSURE-005",
       "title": "名称可识别、图片保留比例、不撑宽阅读列",
-      "owner": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md#内容",
       "strength": "must",
-      "textSha256": "5d9f46e96099904efe2af3d6ee2b3c0d8c6dc37d8cf2ff5c5c6d59e85265a402",
-      "check": "clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
+      "textSha256": "f89908b0cf7d5ea9fa4ae363de9007367e7554a277807e255da74feeeff449ff",
+      "check": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.test.tsx"
     },
     {
       "id": "R-MARKDOWNTABLE-001",
       "title": "横向滚动属于表格内部",
-      "owner": "clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.md#行为",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.md#行为",
       "strength": "must",
-      "textSha256": "9f5bd2f635cfa61352472486bb6bb5c42816a0f9cf6755eaa259bdc592c14980",
-      "check": "clients/gui/packages/ui/src/conversation/markdown-table/markdown-table.test.ts"
+      "textSha256": "9861f0c211b03eba076accbce5cec6a9cfcdaf3cda8e1651337c138c3c454804",
+      "check": "clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.test.ts"
     },
     {
       "id": "R-MESSAGECODEBLOCK-002",
       "title": "Mermaid预览由renderer复用既有Streamdown插件，保持strict安全配置",
-      "owner": "clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.md#内容",
       "strength": "must",
-      "textSha256": "c6e5549aa84c79277a7b2ba7be99951b314431fa609dfb3e0400b7c08fdd2d0b",
-      "check": "clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.test.tsx"
+      "textSha256": "6f6f9f415b4dd6ee6ea697cd1966d0ad045f060100117daa9759eac40f044ffa",
+      "check": "clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.test.tsx"
     },
     {
       "id": "R-NATIVECONTENT-001",
       "title": "需要比较多项数据或阅读固定结构时，采用指标、键值、表格、条形图、时间线或提示",
-      "owner": "clients/gui/packages/ui/src/conversation/native-content/native-content.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md#何时使用",
       "strength": "default",
       "textSha256": "27790f8c0d5cccb776e939055e9e18c4b9b16493d63b381344f3407fa33da8a2"
     },
     {
       "id": "R-NATIVECONTENT-003",
       "title": "version固定为1",
-      "owner": "clients/gui/packages/ui/src/conversation/native-content/native-content.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md#内容",
       "strength": "must",
-      "textSha256": "0f919979797db32b1f15e285d60eb56166cb08661c72045dcc23852b60afea4d",
-      "check": "clients/gui/packages/ui/src/conversation/native-content/native-content.test.tsx"
+      "textSha256": "d46e7dde9f41809e81c5de1db52113599b1643fedbba9ec8566f5c77df1ec6e2",
+      "check": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.test.tsx"
     },
     {
       "id": "R-CONTENT-029",
-      "title": "@areal/ui/content提供可重建的内容投影、严格校验与toText",
-      "owner": "clients/gui/packages/ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界",
+      "title": "@areal/harness-ui/content提供可重建的内容投影、严格校验与toText",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界",
       "strength": "must",
-      "textSha256": "ba7b03a324fd1f4fd5cb4d72d6f40de04aad4c419a2929e7ba3b3942d962e36d",
-      "check": "clients/gui/packages/ui/src/conversation/native-content/native-content.test.tsx"
+      "textSha256": "6cd376b9d36abb4b36eeff65a3df1cbe3491cc21bc0dc7d0b89bd823036f524b",
+      "check": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.test.tsx"
     },
     {
       "id": "R-CONTENT-030",
       "title": "每种原生类型登记校验、文字投影、流式策略和最小占位信息",
-      "owner": "clients/gui/packages/ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md#围栏历史与跨渠道边界",
       "strength": "must",
-      "textSha256": "aff0a5ca9243e2ff092c745cae2a5f3e75c09fe07d6d5451b9760a23d62132de",
-      "check": "clients/gui/packages/ui/src/conversation/native-content/native-content.test.tsx"
+      "textSha256": "55f7b6b46b7509f48bfdd296d513dded34ef676d14b04b9a998f7193544cd8e8",
+      "check": "clients/gui/packages/harness-ui/src/conversation/native-content/native-content.test.tsx"
     },
     {
       "id": "R-QUESTIONCARD-001",
       "title": "展示当前需要回答的问题及选项",
-      "owner": "clients/gui/packages/ui/src/conversation/question-card/question-card.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/question-card/question-card.md#何时使用",
       "strength": "default",
       "textSha256": "a01e5cfc51dd1fe7e56a249f8d43ef7a07ad269d586c20ea1334dcf44d4d5760"
     },
     {
       "id": "R-QUESTIONCARD-002",
       "title": "未选、已选、禁用/处理中",
-      "owner": "clients/gui/packages/ui/src/conversation/question-card/question-card.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/question-card/question-card.md#状态",
       "strength": "must",
-      "textSha256": "697f461caf77fecacde13a787a880b54f1dd525fc128c65ee4166c10e5f62b24",
-      "check": "clients/gui/packages/ui/src/conversation/question-card/question-card.test.tsx"
+      "textSha256": "4827a928d4fd73d99f20cca9d56c06e60ba57777f8dd56b4b68fd7aff234c05a",
+      "check": "clients/gui/packages/harness-ui/src/conversation/question-card/question-card.test.tsx"
     },
     {
       "id": "R-TASKCONTEXT-001",
       "title": "需要核对当前工作涉及的对象或输入时，从对话顶部按钮打开",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#何时使用",
       "strength": "default",
       "textSha256": "1d671628ce7bd98b63a9bf7e2e5ea4ddea09f44c21a7c6468072d6e7ef502f95"
     },
     {
       "id": "R-TASKCONTEXT-007",
       "title": "来源默认最多三项，超过提供带总数的全部入口",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#规则",
       "strength": "must",
-      "textSha256": "78e1139bb0b25025df1af24d78f2301c564e56e09b9f3e2bbb4383dfe3d2829b",
-      "check": "clients/gui/packages/ui/src/conversation/task-context/task-context.test.tsx"
+      "textSha256": "48155b1f057a2c54877084c4cfad999a0bbc0bd7fbc1807a52f03bd81d3ed2e0",
+      "check": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx"
     },
     {
       "id": "R-TASKCONTEXT-009",
       "title": "顶部按钮打开的任务上下文卡片回答“当前工作涉及什么”",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#右侧任务上下文",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#右侧任务上下文",
       "strength": "must",
-      "textSha256": "7f60766d8836b246c3d4a49d741c57db649c5cc10246d6843b47d191debc648c",
-      "check": "clients/gui/packages/ui/src/conversation/task-context/task-context.test.tsx"
+      "textSha256": "9e11f0b94ed7a5645e2f20c4bffaa064ae204f6bb7f737eb06f423e27515a909",
+      "check": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx"
     },
     {
       "id": "R-TASKCONTEXT-010",
       "title": "| Changes / 变更 | 当前项目名称、明确的变更范围、文件数及可信增删统计 | 打开原 Diff/变更面板",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#右侧任务上下文",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#右侧任务上下文",
       "strength": "must",
-      "textSha256": "44098eddf63c47518ed72c419d3ee87ee87801b0e8196c61ce318438a824ab50",
-      "check": "clients/gui/packages/ui/src/conversation/task-context/task-context.test.tsx"
+      "textSha256": "f6270913cbd372371485bce6ccbd21b25008c23438aa855d0b5fd061431899ce",
+      "check": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx"
     },
     {
       "id": "R-TASKCONTEXT-012",
       "title": "| Subagents / 子代理 | 用户要求有列表",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#右侧任务上下文",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#右侧任务上下文",
       "strength": "must",
-      "textSha256": "e22e1af23c5ffd787ce31bcba55cb7a6b278d97a2b558d53c5989646ad3df54c",
-      "check": "clients/gui/packages/ui/src/conversation/task-context/task-context.test.tsx"
+      "textSha256": "6e7cc973293585fec20567001d532c738311cded81afc43355683f1fa9b7d8b1",
+      "check": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx"
     },
     {
       "id": "R-TASKCONTEXT-021",
       "title": "| 预览与打开 | 图片可预览，网页交给原浏览器/链接入口，文件交给原文件阅读器",
-      "owner": "clients/gui/packages/ui/src/conversation/task-context/task-context.md#sources-管理输入",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md#sources-管理输入",
       "strength": "must",
-      "textSha256": "78b309f9df911c2e012e0910efa1607cf05fab58749fe6ed8ff679a74f6975eb",
-      "check": "clients/gui/packages/ui/src/conversation/task-context/task-context.test.tsx"
+      "textSha256": "1e4e91d482bbebe24f4bbddf7a1597972011ddf0ab4803cf04935fb731a2be68",
+      "check": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.test.tsx"
     },
     {
       "id": "R-SETTINGSDIALOG-001",
       "title": "设置弹窗、工具栏与空态",
-      "owner": "clients/gui/packages/ui/src/settings/settings-dialog/settings-dialog.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.md#何时使用",
       "strength": "default",
       "textSha256": "7b818270d532a7e264730e92e5c8df109c56de2c9d9029badb87a00613b0d6dc"
     },
     {
       "id": "R-SETTINGSGROUPCARD-001",
       "title": "用于同一主题的设置行组",
-      "owner": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md#何时使用",
       "strength": "default",
       "textSha256": "66be0442237ae798b9848338024f91b4bd4f3e5c0fa9ced57ed92db27cf5ffe6"
     },
     {
       "id": "R-SETTINGSGROUPCARD-005",
       "title": "卡片不新增角色或键盘焦点",
-      "owner": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md#可访问性",
       "strength": "must",
-      "textSha256": "f74fbc8f62a817c86b21b30cb532647f089c4972ed50307da4492a4a5a123b92",
-      "check": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.test.tsx"
+      "textSha256": "cdb986a08ec6d7ec82e7f86b9c5d7ccddeee9a2c5e7a6097d7df3d17312c5408",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.test.tsx"
     },
     {
       "id": "R-SETTINGSGROUPCARD-006",
       "title": "导入settings.css",
-      "owner": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md#规则",
       "strength": "must",
-      "textSha256": "afe56d3de7cf0fcdd8895569ca91c8e6fa482218d36f09768f95ebf20843971b",
-      "check": "clients/gui/packages/ui/src/settings/settings-group-card/settings-group-card.test.tsx"
+      "textSha256": "cbf2daf7c2d386319f77865a6065e0be6a2d6b3bca3beb90a3cbd382c173b1dd",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.test.tsx"
     },
     {
       "id": "R-SETTINGSPAGE-001",
       "title": "用于完整设置工作区",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#何时使用",
       "strength": "default",
       "textSha256": "a729112031d2b0ced8efe34e44e6d7ad197bedef27d614d2f50c7cfa0f434bc6"
     },
     {
       "id": "R-SETTINGSPAGE-008",
       "title": "本节是新增、修改和评审客户端 UI 必须遵循的约束",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#设置控件与反馈",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#设置控件与反馈",
       "strength": "must",
-      "textSha256": "039562731fd7a69fd4472cdcdecb01782ca73b0368d39f4a175d1f3f0892b7eb",
-      "check": "clients/gui/packages/ui/src/settings/settings-page/settings-page.test.tsx"
+      "textSha256": "908b901cb7b5a0d851f1cacb81fa8d6745c38d417d6bca394e919defa34df3df",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.test.tsx"
     },
     {
       "id": "R-SETTINGSPAGE-011",
       "title": "点击执行一次操作、打开管理界面 文字按钮 复用 Button / ActionButton ，如“导入”“更改”“查看”“管理空",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "default",
       "textSha256": "6ab208a95beaba6b4d0f87a67219e36870404ff3521fd7fb53c99e26f0092e89"
     },
     {
       "id": "R-SETTINGSPAGE-012",
       "title": "开启 / 关闭一个状态 左右滑动开关 复用 Switch / SettingsSwitch ",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "default",
       "textSha256": "67344f91e6acc22cb6f2027506a77969a4534195029f3c24209d5f52fdeed3fa"
     },
     {
       "id": "R-SETTINGSPAGE-013",
       "title": "三个及以上候选值中选择一个 下拉按钮与菜单 复用 Select ",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "default",
       "textSha256": "891855eed13c188be3dd428d84157c27da8f1570efaa2209b2866722a284760f"
     },
     {
       "id": "R-SETTINGSPAGE-014",
-      "title": "两个互斥值中选择一个 并排的两个选项 复用 SettingsSegmentedTabs ，如“底部 / 右侧”",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "title": "| 两个互斥值中选择一个 | 并排的两个选项 | 复用 SegmentedControl，如“底部 / 右侧”",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "default",
-      "textSha256": "5d382cf75a6c748e5b0b41e5fc5a5f3771b82b912554a3d2861e4d8b8915777d"
+      "textSha256": "36db42ba920ccfd546dc14b11e94941e39d570d262886f93eb68d2f139f234f6"
     },
     {
       "id": "R-SETTINGSPAGE-015",
       "title": "设置行默认使用 Switch 的 default 尺寸（SettingsSwitch 同样默认）",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "must",
-      "textSha256": "b2f87f4f616c0758aaeac254b27092461ea3324e7139fe5c5ea826e48fd9e1ae",
-      "check": "clients/gui/packages/ui/src/settings/settings-page/settings-page.test.tsx"
+      "textSha256": "b3386a7d20e2688e4729dc2d12ed7941f3e8612633236b66794b87a57e03beae",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.test.tsx"
     },
     {
       "id": "R-SETTINGSPAGE-016",
       "title": "此处“多项选择”指多个候选值的单选，不等于一次选择多个值",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#按交互类型选择控件",
       "strength": "must",
-      "textSha256": "d8b5d9f3dc3ab1314b29f08d680fcc934e238ae67d2855390eb1d7c9a6025853",
-      "check": "clients/gui/packages/ui/src/settings/settings-page/settings-page.test.tsx"
+      "textSha256": "6809e88288784bc11f752266267143a28eb9895309e0d0fe35f5bb9bcd7b4934",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.test.tsx"
     },
     {
       "id": "R-BASE-009",
       "title": "设置组合必须包含生产 SettingsPage 上下文",
-      "owner": "clients/gui/packages/ui/src/settings/settings-page/settings-page.md#生产上下文",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md#生产上下文",
       "strength": "must",
-      "textSha256": "4a4fe4d2626151cccb27b0cba31370679f5cf0c14af0f433d81290cc85a061d4",
-      "check": "clients/gui/packages/ui/src/settings/settings-page/settings-page.test.tsx"
+      "textSha256": "8a282702065525c9a9b767573e443549e1fe643af1ac9d4871907c9952cc5c4b",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.test.tsx"
     },
     {
       "id": "R-SETTINGSROW-004",
       "title": "字段名说明用户可调整的内容，描述说明影响",
-      "owner": "clients/gui/packages/ui/src/settings/settings-row/settings-row.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.md#内容",
       "strength": "must",
-      "textSha256": "39b44977c97bc3a8a91ddba67428544f14fd3d68f2ebbfaee1938859c8d01e10",
-      "check": "clients/gui/packages/ui/src/settings/settings-row/settings-row.test.tsx"
+      "textSha256": "76a2345b9948f020e54ef933e4559fc12db39b76813ac787c59bcbe7241c8e10",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.test.tsx"
     },
     {
       "id": "R-SETTINGSROW-005",
       "title": "label插槽是布局内容，不能自动标记任意控件",
-      "owner": "clients/gui/packages/ui/src/settings/settings-row/settings-row.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.md#可访问性",
       "strength": "must",
-      "textSha256": "596bce67d8b23ad81f35732a90fde25c1ef4b19eee02d839720057a0741aa063",
-      "check": "clients/gui/packages/ui/src/settings/settings-row/settings-row.test.tsx"
+      "textSha256": "d8c1699cc0fd8c9ae202e191df1057ee73a8a325c0b2c3f4d89792d33b2e4db6",
+      "check": "clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.test.tsx"
     },
     {
       "id": "R-SETTINGSSEARCHINPUT-001",
       "title": "带清除动作的设置搜索输入",
-      "owner": "clients/gui/packages/ui/src/settings/settings-search-input/settings-search-input.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-search-input/settings-search-input.md#何时使用",
       "strength": "default",
       "textSha256": "c09252c864314902fe1773646a01f675cc25b70f47c5cbe89f0d5821988f87d9"
     },
     {
       "id": "R-SETTINGSSEGMENTEDTABS-001",
       "title": "设置值的分段切换",
-      "owner": "clients/gui/packages/ui/src/settings/settings-segmented-tabs/settings-segmented-tabs.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.md#何时使用",
       "strength": "default",
       "textSha256": "4b19236853c652dd5a7e1dee1034a1183958a2ac31a960171886973fcbd72169"
     },
     {
       "id": "R-SETTINGSSELECT-001",
       "title": "设置值选择及辅助显示",
-      "owner": "clients/gui/packages/ui/src/settings/settings-select/settings-select.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.md#何时使用",
       "strength": "default",
       "textSha256": "c7d8cf7e1c086e767c4b9a3c2c72783d34c513c31dc05c889ba89a7c73cdbd5e"
     },
     {
       "id": "R-SCHEDULEDWORKSPACE-001",
       "title": "已开启、已暂停、已结束",
-      "owner": "clients/gui/packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md#状态",
       "strength": "must",
-      "textSha256": "7b2a52a218d5222ec34ca1d00cd35fd198712c2925a1b1c14de6122ac520167c",
-      "check": "clients/gui/packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.test.tsx"
+      "textSha256": "4cab4792a137d9c2407f63a7e5e4f9350db2ef17b76c40040ac5b997fdcf4ba8",
+      "check": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.test.tsx"
     },
     {
       "id": "R-SCHEDULEDWORKSPACE-005",
       "title": "包不导入 Core 类型，不请求服务，不持有任务状态",
-      "owner": "clients/gui/packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md#规则",
       "strength": "must",
-      "textSha256": "d9cbb9c36bb00548c1b242272a5c9092d23902c11e3253f1c97ea2c95e64d481",
-      "check": "clients/gui/packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.test.tsx"
+      "textSha256": "5a65f1809fee51c93e1d1c56658e76e7428c677f9c3f81ec45cdeddf42f81c81",
+      "check": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.test.tsx"
     },
     {
       "id": "WT-IDENTITY-01",
       "title": "WT-IDENTITY-01（WT-R04～06）：会话名称仍为侧栏主内容",
-      "owner": "clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md#worktree-身份",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.md#worktree-身份",
       "strength": "must",
-      "textSha256": "cc3ee0974d3fe4aee15e45f2e1d4514ba5c99db257e56da750ab7d6d097dfb2f",
-      "check": "clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx"
+      "textSha256": "fdea69fd4436778b6df4b133370d9612817847076848e7c518847e1a78f2eb7c",
+      "check": "clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.test.tsx"
     },
     {
       "id": "WT-LIST-01",
       "title": "设置组下方留区块间距，呈现一个紧凑列表，而不是每个项目一张大卡片",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-directory/worktree-directory.md#按项目管理目录",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md#按项目管理目录",
       "strength": "default",
       "textSha256": "ca8b976728d376939dcef7fe5fda735b0ae9cc5e6922ea6d7c488ca1336c9733"
     },
     {
       "id": "R-WORKTREEDIRECTORY-007",
       "title": "- 名称优先使用绑定会话标题，其次为分支，再无名称时使用短标识",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-directory/worktree-directory.md#按项目管理目录",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md#按项目管理目录",
       "strength": "must",
-      "textSha256": "af713a4dc4fd90a61249e7794619eaaca904e0bf4c43ea8beff03e9982187620",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-directory/worktree-directory.test.tsx"
+      "textSha256": "bb820c8946e9cdbd4a73bed16ca8be9521715dd8ce27be39b16d3c1e2c795873",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.test.tsx"
     },
     {
       "id": "R-WORKTREEPICKER-004",
       "title": "真实开关命名并禁用",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#可访问性",
       "strength": "must",
-      "textSha256": "916f33f2901bfb67b1838be3467522797c7e5f47afd3f65db9d79c49ebc8895e",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "c5a190b4b26343156ac778ba6ea8859e5a62ae406ba21d6ce52a5e428f05e557",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-PICKER-01",
       "title": "（WT-R09）：入口在 Composer 上方的上下文条最右侧",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "default",
       "textSha256": "02a455ce6666b255d50026254d7f2546f8828b78ab4e7d01f3f1c1551bc82637"
     },
     {
       "id": "R-WORKTREEPICKER-008",
       "title": "| 合法 Git 项目，新 Worktree 关闭 | 每个新会话默认关闭，不继承旧偏好",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "must",
-      "textSha256": "f1543391c5fb19c1940bd53b19ba826e27f5d24bef60f811b412e4353f8fda2e",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "cd2e123e4b5beba0f6988b7b306169a7aa19b22b21e580a8c123c0f5b15ff08b",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "R-WORKTREEPICKER-009",
       "title": "| 非 Git / 项目外模式 | 不提供可用的创建开关",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "must",
-      "textSha256": "1d897eab9dd1f15caaf5c41a831cae1e10cd786a97d4f0c9d7cd884a655bfdc0",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "480d831155efa6ebc5867767ea43abd447f9a6545af916692719218ed6cc7e38",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "R-WORKTREEPICKER-010",
       "title": "| 读取选项中 / 失败 | 原值保留",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#composer上下文条与配置菜单",
       "strength": "must",
-      "textSha256": "7dc58fdb69ea37cd72b7237853100353d4a4af8caf7beb731120c5ad64aa8db4",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "95b7156fd5dc1340288d8c791c4406d1ff9e2e93b08add8d3d55c9ab0703e090",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-PICKER-02",
       "title": "（WT-R08）：进入分支选择时替换同一浮层的内容，齿轮锚点不变，不在第一层旁边再堆一个弹窗",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "default",
       "textSha256": "b5eed973b8d92622e9d4a0d8a8494a9a2a9d6449fb8ffb4656d0e800c108400e"
     },
     {
       "id": "R-WORKTREEPICKER-012",
       "title": "- 当前来源、Local branches、Remote branches 只在有相应数据时出现",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "must",
-      "textSha256": "0034b3d693dfe6d0cc77c9dc9b63f05f7af3a5316859a3a09ef659c70f491ac7",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "40bba1902e0dd8573e3e5f80ad989d265447d36fbf29c45df6dc1405c3a91a42",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-PICKER-03",
       "title": "环境子页沿相同的返回、选择、选中标记与滚动结构",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "default",
       "textSha256": "3ff7848adcb0920221a7438801264de20dd95231904799e357b6cf25434503e1"
     },
     {
       "id": "R-WORKTREEPICKER-015",
       "title": "从配置入口进入设置保留项目、Prompt、附件、来源分支及选择",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md#分支与环境子页",
       "strength": "must",
-      "textSha256": "5602cbc9905f6bb03cb6131e04cd51a744aa653022a5f723e8b85db5edcc3b15",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
+      "textSha256": "9414efd713c5b34c9a33c4bc751f16bcfea57b20fa7cc1d01daa5da0fbc56472",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.test.tsx"
     },
     {
       "id": "WT-SETTINGS-01",
       "title": "（WT-R01、03）：设置导航只有 Worktrees 一个入口",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置页面骨架与-general",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置页面骨架与-general",
       "strength": "default",
       "textSha256": "8ca46c3eda57b2462cd8843d7e14da3068a3b0326d679515018d1885da0d7e91"
     },
     {
       "id": "WT-ENV-01",
       "title": "（WT-R01）：Environments 默认是项目列表",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
       "strength": "default",
       "textSha256": "f51a404cae7b50b19ee8dde0733637469666cf86ccb62890f9852ab9c5ea12c9"
     },
     {
       "id": "WT-ENV-02",
       "title": "（WT-R02、07）：编辑内容自上而下为页面标题 → 名称组 → Setup script → Cleanup script ",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
       "strength": "default",
       "textSha256": "4d4984cc058f3fb5684d56ea88f1825e1d409a7b7f95c2dc2f1d900e3d38e202"
     },
     {
       "id": "R-WORKTREESETTINGS-016",
       "title": "Setup 与 Cleanup",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#设置environments-与环境编辑",
       "strength": "must",
-      "textSha256": "ffd75e4939d826987604600c9ff1073ec8cca169d8b36912cf2604f2e5ee7d73",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.test.tsx"
+      "textSha256": "de132a3ea72b45fb4e3fcd73aec93d512b0c376e68b4d9ad595d061c03d4a75d",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.test.tsx"
     },
     {
       "id": "WT-ACTION-01",
       "title": "已有 Action 行以名称为主、必要的命令摘要为次，尾部“编辑 / 删除”",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.md#action-的有限形态",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md#action-的有限形态",
       "strength": "must",
-      "textSha256": "fd0215574dbf31c2d5dec91e60e7ff6642b6f1cb2a54ea021f7213f2f381137d",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-settings/worktree-settings.test.tsx"
+      "textSha256": "53e41a47ffbb15bccc0c41a1a495338a52e8f78db6bc7cf272da93374a2ba512",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.test.tsx"
     },
     {
       "id": "WT-PROGRESS-01",
       "title": "WT-PROGRESS-01（WT-R04～06）：用户 Prompt → Worktree 准备记录 → 助手内容，顺",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
       "strength": "must",
-      "textSha256": "10ece7e27616cac78829fda3d29666e13851dab61853ebd88e86edd1ad51d194",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.test.tsx"
+      "textSha256": "f05d93d14672be96ac401c3fb308402e46d2a3b2a8ab6ccba125ddc0d7ae9616",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.test.tsx"
     },
     {
       "id": "R-WORKTREESTATUS-007",
       "title": "| 控制行 | 左侧“展开详情 / 收起详情”，右侧“不使用 Worktree”“取消” | 动作保持具名、同一基线",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
       "strength": "must",
-      "textSha256": "668154b97c28fdc6da381796cedc56f6116b73a4d1f21dab65f5055998c35f98",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.test.tsx"
+      "textSha256": "2bea14cdea34352e0c7bced7b54a3ba812161d2abe568ffd58494cf40ab6632f",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.test.tsx"
     },
     {
       "id": "WT-PROGRESS-02",
       "title": "准备期间 Composer 保持原位，以“正在等待 Worktree 准备…”说明不能重复发送",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
       "strength": "must",
-      "textSha256": "1066d7e2f4636fbfe203e9dc8a800973db1489d1429f9298592c2d3667e719dd",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.test.tsx"
+      "textSha256": "610e29b83d0c9e947c7a60850fac53b492f3f9cbc6b3db442b88956614f33078",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.test.tsx"
     },
     {
       "id": "R-WORKTREESTATUS-011",
       "title": "“不使用 Worktree”是显式改用原目录的用户意图：先确认原准备取消，再发起新的明确请求",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md#时间线准备取消与完成",
       "strength": "must",
-      "textSha256": "92501a49c8ce7eb56781b2e7f9d7ca4a6ef6bea8831562fe014805c16cd05a4b",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-status/worktree-status.test.tsx"
+      "textSha256": "09c119667e6e36fe0ba0324c176b0c2d5832e0834eccf286f01e1110793bb4c9",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.test.tsx"
     },
     {
       "id": "R-WORKTREEWORKSPACE-002",
       "title": "名称与路径使用实际绑定记录",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md#内容",
       "strength": "must",
-      "textSha256": "38147af5d35ec1dabd9f0a91272897ec8691026feb1a1d05560aee77e41a0514",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.test.tsx"
+      "textSha256": "f164ac52835372fed189f58c338d633034bce5219cc1aa8c59f87d65bfed0d8f",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.test.tsx"
     },
     {
       "id": "R-WORKTREEWORKSPACE-003",
       "title": "操作必须有清楚名称和真实disabled",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md#可访问性",
       "strength": "must",
-      "textSha256": "7691e4a85b4dce9feb86256d9879b95d3987080c3d39f24b43c693f6a1479f2e",
-      "check": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.test.tsx"
+      "textSha256": "7327313ca0a78f1c07257eee11297333b2d7ca5d489819e2cc53784eabb11cfa",
+      "check": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.test.tsx"
     },
     {
       "id": "R-WORKTREE-018",
       "title": "会话头部的工作区入口展示真实目录、分支和已选环境",
-      "owner": "clients/gui/packages/ui/src/worktree/worktree-workspace/worktree-workspace.md#会话入口与操作位置",
+      "owner": "clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md#会话入口与操作位置",
       "strength": "default",
       "textSha256": "470d79eff5149bfbcc0257fd383757b7a901c8cabe408c3944241bc02e476410"
     },
@@ -1892,86 +1892,92 @@
     {
       "id": "R-ACTIONBUTTON-007",
       "title": "沿用 Button 的 Tab、Enter、空格和可见焦点",
-      "owner": "clients/gui/renderer/src/components/ui/action-button.md#键盘与焦点",
+      "owner": "clients/gui/packages/ui-web/src/components/action-button/action-button.md#键盘与焦点",
       "strength": "must",
-      "textSha256": "67f0c8297f149aab45ba9a79d6b768c70f491fb6be5a881770456e5d81ffbe9d"
+      "textSha256": "4c231da71891c5680f6a7d58069bac4b0f3937fd4b87d70c6f07b9a81bd5423f",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-ACTIONBUTTON-008",
       "title": "disabled 或 pending 任一成立时，按钮均不可触发",
-      "owner": "clients/gui/renderer/src/components/ui/action-button.md#禁用",
+      "owner": "clients/gui/packages/ui-web/src/components/action-button/action-button.md#禁用",
       "strength": "must",
-      "textSha256": "c688ed07023722d8a8bbbe05264c12185c25e12065681d1c20747d7b9c6daada"
+      "textSha256": "4c257d8a779447ef2cef25201f6ead5a0f2d4d62a5736708207195c50fd9c1a8",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-FEEDBACK-005",
       "title": "反馈没有禁用状态",
-      "owner": "clients/gui/renderer/src/components/ui/feedback.md#禁用",
+      "owner": "clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md#禁用",
       "strength": "must",
-      "textSha256": "0b73974c9692108f5c72d82157491df98480b011647a5a3ad78bd9418df39303"
+      "textSha256": "282f5e4685b781e9b49095b880e65adf48238724d3af963101bc2f7a59a62008",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-SELECT-005",
       "title": "不可用的触发按钮或选项不能用于改变值",
-      "owner": "clients/gui/renderer/src/components/ui/select.md#禁用",
+      "owner": "clients/gui/packages/ui-web/src/components/select/select.md#禁用",
       "strength": "must",
-      "textSha256": "271797598aafb13d40674edb97ebacdf200abb6bd287deef3bc8ff41e54c1b2c"
+      "textSha256": "112f2976d83ea2e269a3b5b4ef7758cd704522e873b20aaa6d77a38416fb4337",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-SWITCH-005",
       "title": "单向停止、清理或导入使用 ActionButton",
-      "owner": "clients/gui/renderer/src/components/ui/switch.md#不适用",
+      "owner": "clients/gui/packages/ui-web/src/components/switch/switch.md#不适用",
       "strength": "must",
-      "textSha256": "927569853471facac0957b76f3319182db4e7d70d56e30ae178b6e508d501a75"
+      "textSha256": "595fa1ac3c90b7996608acd42c162f8125ab916022b2a1c6280cc55f3b80916d",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-SWITCH-007",
       "title": "禁用时保留当前值且不能切换",
-      "owner": "clients/gui/renderer/src/components/ui/switch.md#禁用",
+      "owner": "clients/gui/packages/ui-web/src/components/switch/switch.md#禁用",
       "strength": "must",
-      "textSha256": "f2508466550aa72944107bc13097ad3aac1bf5b8d8775dd47ba9e67ae29bca8c"
+      "textSha256": "f7215fd027851143719e187f45d3e20fdd866c6f7196bb7c0e903fb4c0cd4844",
+      "check": "clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-002",
       "title": "包内SettingsPage 拥有生产设置表面、居中列与唯一滚动所有者",
       "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingspage",
       "strength": "default",
-      "textSha256": "9f30ac72d1d088ad49d084e06d744631c893130400270dfc6dabc0e168742afc"
+      "textSha256": "d19097ae626c958d01ef7448242662c1de1ae4bce031f896957e6a8be3702397"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-003",
       "title": "包内SettingsGroupCard按 default 或 compact 密度分组设置行，不增加交互或禁用状态",
       "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingsgroupcard",
       "strength": "default",
-      "textSha256": "3f36bf9f0e12b4c0311a8faac6154c278c9a4d1cf104e38dc3ee66abf4c2629b"
+      "textSha256": "4a603fd86d9f77de8393e21f91237f476386a494d7d597d5ea87bdabf891bf37"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-004",
       "title": "包内SettingsRow对齐标签、说明、控件与可选详情",
       "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingsrow",
       "strength": "must",
-      "textSha256": "e63d9c9990dc91f815a8f95ee461a592602a9063295b55846e39b008ff330d6c"
+      "textSha256": "74570402476e092fd11f02ab5180d6a8553f015eae0c613f4ada10247a94a69d"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-005",
-      "title": "同一源码将恰好两个选项映射为手动激活的 SettingsSegmentedTabs，其余数量使用共享 Select 与 seco",
+      "title": "同一源码将恰好两个选项映射为手动激活的 SegmentedControl，其余数量使用共享 Select 与 secon",
       "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingsselect",
       "strength": "must",
-      "textSha256": "3d27472015e523ba52f5a35c6f488c4a6d0cf243fdab5aa560f90d7b064ee669"
+      "textSha256": "bd92f6c8d3d7bc1354a4597dabf7b764cde1b0f35ecf7811762e56d142ccb011"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-006",
-      "title": "SettingsSegmentedTabs.tsx 保持一个选中值与可移动的键盘焦点",
-      "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingssegmentedtabs",
+      "title": "SegmentedControl.tsx 保持一个选中值与可移动的键盘焦点",
+      "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#segmentedcontrol",
       "strength": "default",
-      "textSha256": "83d5d0d1afb68741feda1d3f8c553505b2dd086f46ddd5de57abd64e11e934b4"
+      "textSha256": "0cef429c0277a0d62bfe5abc3c6a83896160c87d896ee6def10dcacf0ff5fcb8"
     },
     {
       "id": "R-SETTINGSPAGEPARTS-007",
-      "title": "SettingsDisclosure.tsx 保留原生 details/summary 语义、明确的展开收起文字与受控内容关系",
-      "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#settingsdisclosure",
+      "title": "Disclosure.tsx 保留原生 details/summary 语义、明确的展开收起文字与受控内容关系",
+      "owner": "clients/gui/renderer/src/settings/SettingsPageParts.md#disclosure",
       "strength": "default",
-      "textSha256": "7ec2b90941c64bfa6fa4f9fa9d81ebc0911e65834de5b6b9086aa82f54b0fd85"
+      "textSha256": "76356448339ec3e0a3e9d4c15247e9c7e1f1e75635f4449334e1278ee7a9e906"
     },
     {
       "id": "R-SETTINGSSEARCHINPUT-004",
@@ -2003,10 +2009,10 @@
     },
     {
       "id": "R-ENTRY-021",
-      "title": "引用 @areal/ui 的分层与成熟度合同",
+      "title": "引用 @areal/ui-web 的分层与成熟度合同",
       "owner": "design/components/README.md#成熟度",
       "strength": "default",
-      "textSha256": "b3e1557c142c1c4533e024a66d8770a3703fd0b1151c617f0bbb757482cc2052"
+      "textSha256": "2531c0f867869715e0c15a85d40ba26c914f426b4583146749d88896886dbbfe"
     },
     {
       "id": "R-ENTRY-025",
@@ -2096,10 +2102,10 @@
     },
     {
       "id": "R-DECISION-011",
-      "title": "相比只在 renderer 内增加样板，本地包提供真实可检查的依赖方向、导出和可单独构建的产物",
+      "title": "renderer 直接导入对应包，仅在宿主注入翻译、偏好与业务动作",
       "owner": "design/decisions/004-local-ui-package.md#选择与代价",
       "strength": "must",
-      "textSha256": "b913512a9bfd64f334f506e03b9e7530e5c5d3d004262bc1b1e180a43ceed962"
+      "textSha256": "0a77ea960efa84e41ca2716b151ada897ee9da4e9842be7e1200e3487ed45d6f"
     },
     {
       "id": "R-DECISION-015",
@@ -2176,14 +2182,14 @@
       "title": "GUI 的基础值只有一个可编辑来源",
       "owner": "design/foundations/tokens.md#token-来源与使用",
       "strength": "default",
-      "textSha256": "53b318615ac47bb1088f50980b2ba4b6a0f17cc1e11bec12eab62aa5be5d2697"
+      "textSha256": "6cbbedc5f80083f84d97b8efcb507e342a4b2309f4e7ca7fc6b157ce5ac12445"
     },
     {
       "id": "R-TOKEN-018",
-      "title": "组件内部可以局部重映射变量（例如消息正文把 --text-ui-base 指向内容字号），不能在全局主题选择器里重新定义 @ar",
+      "title": "- 组件内部可以局部重映射变量（例如消息正文把 --text-ui-base 指向内容字号），不能在全局主题选择器里重新",
       "owner": "design/foundations/tokens.md#写样式时",
       "strength": "must",
-      "textSha256": "e867a7a50e8bbd12f86baa30719776074d7952202a5d556fece8595fb7ae95b8"
+      "textSha256": "d4be74989000b48999e53a36b6cefb1932a3191ca87606959d723a402479332a"
     },
     {
       "id": "R-TOKEN-019",
@@ -2617,7 +2623,7 @@
     {
       "id": "R-ACTIVITYROW-001",
       "title": "动作完整显示，对象在宽度不够时先省略",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#行为",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#行为",
       "strength": "default",
       "textSha256": "14809695c911e79d7edc6df82820fa1b696dcd0f707d8a4a0dce83cc85d85ab1",
       "check": "review"
@@ -2625,7 +2631,7 @@
     {
       "id": "R-ACTIVITYROW-005",
       "title": "读取和编辑行说明是哪个文件，打开文件、查看本次差异和查看原始记录是各自独立的按钮",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#内容",
       "strength": "default",
       "textSha256": "25cefb414782588787f7bab9a12ede28533fbc9276ffa225f0c61b6d766b7734",
       "check": "review"
@@ -2633,7 +2639,7 @@
     {
       "id": "R-ACTIVITYROW-002",
       "title": "箭头只在悬停、键盘焦点或展开时出现，方向表达开合",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#可访问性",
       "strength": "must",
       "textSha256": "c689624e88b19468738161d450e1f0795e9d3be1fc7bd98613d28bba0261d4c3",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -2641,7 +2647,7 @@
     {
       "id": "R-ACTIVITYROW-003",
       "title": "尺寸、间距、字号和颜色只引用 Token（activity-*、text-conversation、conversati",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#规则",
       "strength": "must",
       "textSha256": "367e7b3dbdd47154956d02c75c9ff9cb6064a306983b3042e3f59581d814b800",
       "check": "clients/gui/design-system/verified-components.json"
@@ -2649,7 +2655,7 @@
     {
       "id": "R-ACTIVITYROW-004",
       "title": "宿主不覆盖 .areal-activity-* 内部样式",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#规则",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#规则",
       "strength": "must",
       "textSha256": "8e0b2594fd9cd70c9f0ba7416aaa95da984f0d619f7319b88219bc3160a9baf3",
       "check": "clients/gui/design-system/verified-components.json"
@@ -2657,7 +2663,7 @@
     {
       "id": "R-ACTIVITYROW-006",
       "title": "文件和目录行只写末段名称，命令行行内展示剥离样板前缀后的核心命令并用等宽字体",
-      "owner": "clients/gui/packages/ui/src/conversation/activity-row/activity-row.md#内容",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/activity-row/activity-row.md#内容",
       "strength": "must",
       "textSha256": "2c6b07ac4697a435dd735a1736a0c28fe966c2277c5dbde1f8770646962496be",
       "check": "clients/gui/scripts/design-system-conversation-system.mjs"
@@ -2680,10 +2686,10 @@
     },
     {
       "id": "R-CHECK-019",
-      "title": "折叠只用共享组件（P6）：高级分组 SettingsDisclosure 默认收起，长正文 CollapsibleTex",
+      "title": "折叠只用共享组件（P6）：高级分组 Disclosure 默认收起，长正文 CollapsibleText，对话过程行 ",
       "owner": "clients/gui/design-system/automation.md#仓库内-lint-规则",
       "strength": "must",
-      "textSha256": "a5e66a565f7b255d7ddfe7f2dac5b904d2e4da5aa050acb0e56ae3cdb10b147f",
+      "textSha256": "ca9cf3cecaba180e943f0e2d05d87e990da7bb064b9471bb205b1e6a997ab07f",
       "check": "clients/gui/oxlint-plugin-areal/rules/no-raw-disclosure.ts"
     },
     {
@@ -2697,7 +2703,7 @@
     {
       "id": "R-COMPOSERSURFACE-007",
       "title": "符号分工：@ 引用文件、插件与 MCP 资源，裸 @ 也列出项目根目录，输入关键词后搜索",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.md#工作区文件引用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#工作区文件引用",
       "strength": "must",
       "textSha256": "aa84a71a911b1cc00867bb54a7f4a1ec55c7d56d9012282598485210bba2bc0f",
       "check": "clients/gui/scripts/composer-files-acceptance.mjs"
@@ -2712,7 +2718,7 @@
     {
       "id": "R-SKELETON-001",
       "title": "列表、卡片等有固定形状的内容在加载时用占位条保持版面",
-      "owner": "clients/gui/packages/ui/src/components/skeleton/skeleton.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/skeleton/skeleton.md#何时使用",
       "strength": "default",
       "textSha256": "0749ec10af30761982bb820f2f2972fb75d51a3b36ec02e14b9c757d75e05c2c"
     },
@@ -2726,10 +2732,10 @@
     },
     {
       "id": "R-CHECK-022",
-      "title": "@areal/ui 组件自己拥有外观：页面只给布局类，不传 style，CSS 不选 data-slot",
+      "title": "@areal/ui-web 组件自己拥有外观：页面只给布局类，不传 style，CSS 不选 data-slot",
       "owner": "clients/gui/design-system/automation.md#仓库内-lint-规则",
       "strength": "must",
-      "textSha256": "9fa7d8389c9734018deda5098ffc9c58ff8a272613c1bf3a59f9b9ab279d4922",
+      "textSha256": "5be63eb8a1d998aae6965fc3e7570bc6b949c15ea8b9d835dc0eadbd030c2ec6",
       "check": "clients/gui/oxlint-plugin-areal/rules/no-restyle.ts"
     },
     {
@@ -2842,7 +2848,7 @@
     {
       "id": "R-DIALOG-002",
       "title": "模态遮罩与内容容器只引用 Token，宿主不覆盖 [data-slot=\"dialog-overlay\"] 与 [dat",
-      "owner": "clients/gui/packages/ui/src/components/dialog/dialog.md#规则",
+      "owner": "clients/gui/packages/ui-web/src/components/dialog/dialog.md#规则",
       "strength": "default",
       "textSha256": "75ea450d5047476d62746bdf4ea9b28a8020c0ec312ab013bab0d3c8a519cb67",
       "check": "clients/gui/design-system/verified-components.json"
@@ -2850,7 +2856,7 @@
     {
       "id": "R-DISCLOSURE-006",
       "title": "尺寸与展开动效只引用 Token，宿主不覆盖 .areal-disclosure、.areal-disclosure-t",
-      "owner": "clients/gui/packages/ui/src/components/disclosure/disclosure.md#规则",
+      "owner": "clients/gui/packages/ui-web/src/components/disclosure/disclosure.md#规则",
       "strength": "default",
       "textSha256": "aefe04fc45731566a5a7e263e4a577ba0b1d3fef58237ef781b1057882ed0cb5",
       "check": "clients/gui/design-system/verified-components.json"
@@ -2858,7 +2864,7 @@
     {
       "id": "R-NOTIFICATIONTOAST-002",
       "title": "尺寸、颜色与出入场动效只引用 Token，宿主不覆盖 .areal-notification-toast、.areal-",
-      "owner": "clients/gui/packages/ui/src/components/notification-toast/notification-toast.md#规则",
+      "owner": "clients/gui/packages/ui-web/src/components/notification-toast/notification-toast.md#规则",
       "strength": "default",
       "textSha256": "fdaf2327dc51208d32d3711fbb8e2723c02a57fad5f9b8981d6c1b8c40888542",
       "check": "clients/gui/design-system/verified-components.json"
@@ -2866,205 +2872,205 @@
     {
       "id": "R-THREADSUMMARY-001",
       "title": "在会话顶部固定呈现当前任务的关键上下文（变更文件、待确认项、活跃子任务或关联计划），供用户随时展开、收起或取消固定",
-      "owner": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md#何时使用",
       "strength": "default",
       "textSha256": "60814ec57a4d2be8549ff1152318aa63364cc4bd90785313cb0e513318579534"
     },
     {
       "id": "R-THREADSUMMARY-002",
       "title": "展开卡片（variant=\"card\"）、紧凑浮条（variant=\"compact\"）与固定/取消固定态",
-      "owner": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md#状态",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md#状态",
       "strength": "default",
-      "textSha256": "7efb5436bff675284de93fda53da31720fc2a03b25d9057a3e28dd04398aa4d4",
-      "check": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx"
+      "textSha256": "ae72ea39c6e05143d5c35531d6b6b1f105671f3cd6db7dbc7f147543287ad5ae",
+      "check": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx"
     },
     {
       "id": "R-THREADSUMMARY-003",
       "title": "触发按钮暴露真实 aria-expanded，固定按钮暴露 aria-pressed 与可读标签，不使用原生 title",
-      "owner": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md#可访问性",
       "strength": "default",
-      "textSha256": "f240f80f0b961ba6bf78e4103a35d876282fd942ce4e4eb731697a3ed1e3c2e9",
-      "check": "clients/gui/packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx"
+      "textSha256": "89811d267f9b3d1c8001c6aefa2eec2e4848c10f1d3702c15b5fe5164fcbdb00",
+      "check": "clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.test.tsx"
     },
     {
       "id": "R-BADGE-001",
       "title": "需要以紧凑胶囊呈现状态、计数或分类标签时使用 Badge，不手写私有标签类",
-      "owner": "clients/gui/packages/ui/src/components/badge/badge.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/badge/badge.md#何时使用",
       "strength": "default",
       "textSha256": "9219b7b7f0fe0e386eb1264e3d4f63ebf250decb2886600eeaa1d77641c774e9"
     },
     {
       "id": "R-BADGE-002",
       "title": "状态色必须伴随可读文字或图标，不单靠颜色传递语义",
-      "owner": "clients/gui/packages/ui/src/components/badge/badge.md#状态",
+      "owner": "clients/gui/packages/ui-web/src/components/badge/badge.md#状态",
       "strength": "default",
-      "textSha256": "174734363bd44e2aaf936b3decdf8543a499cb364ba713e6fb75e4cbc0e0c821",
-      "check": "clients/gui/packages/ui/src/components/badge/badge.test.tsx"
+      "textSha256": "7c9dbb61de7782b874cbe202587b9ffb21bde82c212a674b4e0a6f5542dddd46",
+      "check": "clients/gui/packages/ui-web/src/components/badge/badge.test.tsx"
     },
     {
       "id": "R-CALLOUT-001",
       "title": "在设置分组、审批原因或弹窗内说明操作影响时使用 Callout",
-      "owner": "clients/gui/packages/ui/src/components/callout/callout.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/callout/callout.md#何时使用",
       "strength": "default",
       "textSha256": "337417f3391c4b9afd6260ed0f4bf395aa7a3ff0be66027ce92fadfbadc3d823"
     },
     {
       "id": "R-CALLOUT-002",
       "title": "tone=\"danger\" 暴露 role=\"alert\"，其余语义暴露 role=\"note\"，文字在可用宽度内完整换",
-      "owner": "clients/gui/packages/ui/src/components/callout/callout.md#可访问性",
+      "owner": "clients/gui/packages/ui-web/src/components/callout/callout.md#可访问性",
       "strength": "default",
-      "textSha256": "b5134b19d0186e12d8870774d8fa4744c78bd5a929771ba82f31be928a451875",
-      "check": "clients/gui/packages/ui/src/components/callout/callout.test.tsx"
+      "textSha256": "dd97d2034842b0d03c7a0a4b18cb2b7c34155b552e0f42e4cc9429c7c11ce3ab",
+      "check": "clients/gui/packages/ui-web/src/components/callout/callout.test.tsx"
     },
     {
       "id": "R-KBD-001",
       "title": "在按钮、菜单项、Tooltip 或快捷键说明中呈现按键提示，禁止在页面内手写带硬编码底色的 <kbd> 样式",
-      "owner": "clients/gui/packages/ui/src/components/kbd/kbd.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/kbd/kbd.md#何时使用",
       "strength": "default",
       "textSha256": "34dc023a615a518f35c78df5136a1c1f517d875e17b386cd596b085645bfe97a"
     },
     {
       "id": "R-KBD-002",
       "title": "装饰性快捷键提示默认 aria-hidden=\"true\"，由宿主按钮的可访问名称或说明承担语义",
-      "owner": "clients/gui/packages/ui/src/components/kbd/kbd.md#可访问性",
+      "owner": "clients/gui/packages/ui-web/src/components/kbd/kbd.md#可访问性",
       "strength": "default",
-      "textSha256": "d811f9e6f2fb02f0294a81ba5582987f459e0e53838ca08004b59406fc18373b",
-      "check": "clients/gui/packages/ui/src/components/kbd/kbd.test.tsx"
+      "textSha256": "5097489450e3f28b2efefe07c117a126e7e0905ce59997c4c25c7e21ac601f6c",
+      "check": "clients/gui/packages/ui-web/src/components/kbd/kbd.test.tsx"
     },
     {
       "id": "R-COMPOSERREQUESTSTACK-001",
       "title": "同一会话同时存在多条待确认审批或提问时，使用本组件统一承载并按 1 / N 切换",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-request-stack/composer-request-stack.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md#何时使用",
       "strength": "default",
       "textSha256": "f66f75a601d1a1aaae6f36aadc8a6b500a2262f1bcb89a76e3fec277fe524610"
     },
     {
       "id": "R-COMPOSERREQUESTSTACK-002",
       "title": "上下切换按钮具名并在首尾禁用，页码使用 aria-live=\"polite\" 播报",
-      "owner": "clients/gui/packages/ui/src/conversation/composer-request-stack/composer-request-stack.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md#可访问性",
       "strength": "default",
-      "textSha256": "c9d5ddc02db2fd96c365486ebb11bd6c8517a64397406fef809c5e5bed3c583a",
-      "check": "clients/gui/packages/ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx"
+      "textSha256": "b62d3a3d077ae3c2ffd1daedbb19e45ab8534f085e7fe5e4bdf5b08a8282990a",
+      "check": "clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.test.tsx"
     },
     {
       "id": "R-THREADFINDBAR-001",
       "title": "在当前会话内快速检索消息、命令输出或文件路径时浮起展示，不推动正文布局",
-      "owner": "clients/gui/packages/ui/src/conversation/thread-find-bar/thread-find-bar.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md#何时使用",
       "strength": "default",
       "textSha256": "ca4bff04ab85d4bcfca7fe123e4ca1a9a8e99b0add1fe978ea4c77f4257862ff"
     },
     {
       "id": "R-THREADFINDBAR-002",
       "title": "容器暴露 role=\"search\"，匹配数用 aria-live=\"polite\" 播报，无匹配时禁用上下跳转按钮",
-      "owner": "clients/gui/packages/ui/src/conversation/thread-find-bar/thread-find-bar.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md#可访问性",
       "strength": "default",
-      "textSha256": "25a4c8f32053796bbc813672913437d139e24bafc4923b6e285a5f873dfdc84c",
-      "check": "clients/gui/packages/ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx"
+      "textSha256": "c5ffa3793658f453e22ba10809c750cd32ed3f35a8cfaa595e854db3d494f7a2",
+      "check": "clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.test.tsx"
     },
     {
       "id": "R-WORKEDFOR-001",
       "title": "一轮工具活动完成并进入最终结论前，用本组件呈现阶段耗时与细分割线，不给过程增加卡片边框",
-      "owner": "clients/gui/packages/ui/src/conversation/worked-for-divider/worked-for-divider.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md#何时使用",
       "strength": "default",
       "textSha256": "0afd93f1db2c7ada4efe3b5d95598b227af8992847d8f2639b6f4f47db878250"
     },
     {
       "id": "R-WORKEDFOR-002",
       "title": "容器暴露 role=\"separator\" 与可读耗时名称",
-      "owner": "clients/gui/packages/ui/src/conversation/worked-for-divider/worked-for-divider.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md#可访问性",
       "strength": "default",
-      "textSha256": "a449192b6f262dd6d61efff04749559acf1063fb734a9cae3ece211c78639d32",
-      "check": "clients/gui/packages/ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx"
+      "textSha256": "4e061d4e7b3ea1eae080bdfb03beecf93564787dd7d849c0475c885d52fbf59a",
+      "check": "clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.test.tsx"
     },
     {
       "id": "R-SHORTCUTCAPTURE-001",
       "title": "在设置页自定义全局或会话快捷键时使用本组件，点击进入监听态、按 Escape 取消、按 Backspace/Delete",
-      "owner": "clients/gui/packages/ui/src/settings/shortcut-capture/shortcut-capture.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md#何时使用",
       "strength": "default",
       "textSha256": "6f18cf621ca07904bb8cb077eee0bbfef7c9b3ab2843759f3faebb1b00b07b57"
     },
     {
       "id": "R-SHORTCUTCAPTURE-002",
       "title": "使用原生按钮暴露 aria-label 与 aria-pressed 录制态，恢复默认按钮配有 TitleTooltip",
-      "owner": "clients/gui/packages/ui/src/settings/shortcut-capture/shortcut-capture.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md#可访问性",
       "strength": "default",
-      "textSha256": "3de190db0180d38ec68143778b711ff82633b892ad3fc134eb27eba99d140205",
-      "check": "clients/gui/packages/ui/src/settings/shortcut-capture/shortcut-capture.test.tsx"
+      "textSha256": "f3d90683b11cb1178c0656ec602870b978cf5785b1dcd74b297c19b5aeec4cac",
+      "check": "clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.test.tsx"
     },
     {
       "id": "R-AUTOMATIONTEMPLATE-001",
       "title": "用户选用预设定时任务模板或重置已有自定义配置前，展示完整只读指令与周期摘要，并在覆盖自定义内容时用 Callout 明确",
-      "owner": "clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md#何时使用",
       "strength": "default",
       "textSha256": "b97d0d43e5f12084fd5b948de19ba331de3268093edafcd8309ecc728dc9a44f"
     },
     {
       "id": "R-AUTOMATIONTEMPLATE-002",
       "title": "基于共享 Dialog 承载焦点陷阱与 Escape 关闭，指令预览区可键盘聚焦滚动",
-      "owner": "clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md#可访问性",
       "strength": "default",
-      "textSha256": "fe7f40965b520dae82bf750261bb113c8a9b65a961705f49fb596c9f87b6cf7e",
-      "check": "clients/gui/packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx"
+      "textSha256": "85be400a686b6b2ee747debbf5b1ef4d83fdcbe1bd8a0f16340336b5defc4c25",
+      "check": "clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.test.tsx"
     },
     {
       "id": "R-POPOVERSIDEBAR-001",
       "title": "主侧栏折叠收起后，用本组件提供左缘悬停与键盘聚焦浮出浏览，避免反复展开挤压主阅读区",
-      "owner": "clients/gui/packages/ui/src/workbench/popover-sidebar/popover-sidebar.md#何时使用",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md#何时使用",
       "strength": "default",
       "textSha256": "3a0f09d44c551741f89361eb4782aa4749ed35a410c1c08820cb6473e9c12791"
     },
     {
       "id": "R-POPOVERSIDEBAR-002",
       "title": "未展开时暴露 aria-hidden=\"true\" 且不截获指针",
-      "owner": "clients/gui/packages/ui/src/workbench/popover-sidebar/popover-sidebar.md#可访问性",
+      "owner": "clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md#可访问性",
       "strength": "default",
-      "textSha256": "0dfea39892d865f159d4df8a07cc1535474c83ec5562196a0116c7c4dba3d9c9",
-      "check": "clients/gui/packages/ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx"
+      "textSha256": "358cedd5c7b5604d8d5182cba35ccbc1de4096c3327016d973c40512e26b855f",
+      "check": "clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.test.tsx"
     },
     {
       "id": "R-CONFIRMDIALOG-001",
       "title": "仅在不可逆高危操作（如删除未备份数据、移除工作树、覆盖自定义配置）时使用 ConfirmDialog",
-      "owner": "clients/gui/packages/ui/src/components/confirm-dialog/confirm-dialog.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.md#何时使用",
       "strength": "default",
       "textSha256": "786c7cbebf2cece510f76ca241720cef76ab771b4fcbe0a339c16d4aa83ebd6f"
     },
     {
       "id": "R-CONFIRMDIALOG-002",
       "title": "pending 期间禁用双按钮、隐藏关闭按钮并暴露 aria-busy=\"true\"，防止重复提交",
-      "owner": "clients/gui/packages/ui/src/components/confirm-dialog/confirm-dialog.md#状态与可访问性",
+      "owner": "clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.md#状态与可访问性",
       "strength": "default",
-      "textSha256": "38eb3413d1bc6443eaf768afee8c3756669f0fa3929c21886f7706241a7804ad",
-      "check": "clients/gui/packages/ui/src/components/confirm-dialog/confirm-dialog.test.tsx"
+      "textSha256": "d5d0045f11e51067945ce002f31077262569cae020f49a9229f70435bce873ed",
+      "check": "clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.test.tsx"
     },
     {
       "id": "R-EMPTYSTATE-001",
       "title": "首次使用、列表为空或筛选无结果时统一使用 EmptyState，不再在页面手写居中空盒或只写孤立的“暂无数据”",
-      "owner": "clients/gui/packages/ui/src/components/empty-state/empty-state.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/empty-state/empty-state.md#何时使用",
       "strength": "default",
       "textSha256": "0821f1d8a23e5b3b1ee2f6865585de2eec7e85851fe67990c396fe73b89aa8d5"
     },
     {
       "id": "R-EMPTYSTATE-002",
       "title": "装饰图标自动带 aria-hidden=\"true\"",
-      "owner": "clients/gui/packages/ui/src/components/empty-state/empty-state.md#可访问性",
+      "owner": "clients/gui/packages/ui-web/src/components/empty-state/empty-state.md#可访问性",
       "strength": "default",
-      "textSha256": "ec1dde8072da2482fa25605c771b79b55b5ac7a267d8101147eb4b667bb15640",
-      "check": "clients/gui/packages/ui/src/components/empty-state/empty-state.test.tsx"
+      "textSha256": "fbc0575cab298599ff3cacea0f0e5471bbbd794622399382b9094fac40763348",
+      "check": "clients/gui/packages/ui-web/src/components/empty-state/empty-state.test.tsx"
     },
     {
       "id": "R-SHEET-001",
       "title": "需要编辑详情、筛选配置或临时查阅资料同时保留主画面感知时使用 Sheet",
-      "owner": "clients/gui/packages/ui/src/components/sheet/sheet.md#何时使用",
+      "owner": "clients/gui/packages/ui-web/src/components/sheet/sheet.md#何时使用",
       "strength": "default",
-      "textSha256": "76b437ee886092536230bcd19b4e66e927f862fb0dc8039d537d46d35b33e2d2"
+      "textSha256": "10d2b0ab7e6ea4d8a048878d59902081458f5871850a91c6f81a194ef16f7f32"
     },
     {
       "id": "R-SHEET-002",
       "title": "基于 @base-ui/react/dialog，保留键盘焦点、Esc 关闭、关闭后归还触发器焦点与 Electron ",
-      "owner": "clients/gui/packages/ui/src/components/sheet/sheet.md#可访问性",
+      "owner": "clients/gui/packages/ui-web/src/components/sheet/sheet.md#可访问性",
       "strength": "default",
-      "textSha256": "ae044fd64ef0c6f72a175ebd5fae98732ad6eb9186e8432aa1ff96ea15bd4b61",
-      "check": "clients/gui/packages/ui/src/components/sheet/sheet.test.tsx"
+      "textSha256": "8d6f83735209df46ab788ed50c2c6461bd599ed962306461aec8b52edc7a928b",
+      "check": "clients/gui/packages/ui-web/src/components/sheet/sheet.test.tsx"
     }
   ]
 }

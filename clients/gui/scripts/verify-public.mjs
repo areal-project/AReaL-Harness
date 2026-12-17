@@ -14,8 +14,8 @@ const creatorSkill = `${creatorRoot}/SKILL.md`;
 const publicDocs = new Set([
   "AGENTS.md",
   creatorSkill,
-  "packages/ui/skills/areal-ui-guide/SKILL.md",
-  "packages/ui/skills/areal-ui-critique/SKILL.md",
+  "packages/ui-web/skills/areal-ui-guide/SKILL.md",
+  "packages/ui-web/skills/areal-ui-critique/SKILL.md",
 ]);
 for (const entry of creatorManifest.files) {
   assert.ok(!entry.path.startsWith("/") && !entry.path.split("/").includes(".."));

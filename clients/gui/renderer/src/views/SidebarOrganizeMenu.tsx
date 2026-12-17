@@ -1,7 +1,5 @@
-import { useI18n } from "../i18n/IntlProvider.js";
-import { memo } from "react";
-import { Button } from "../components/ui/button.js";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -12,7 +10,9 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { useI18n } from "../i18n/IntlProvider.js";
+import { memo } from "react";
 import { ListFilter } from "lucide-react";
 import type { Data, Snapshot } from "../services.js";
 import {

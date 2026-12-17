@@ -250,7 +250,7 @@
   font-size: var(--text-ui-sm);
   color: var(--color-status-attention);
 }
-/* 会话里的定时任务卡片由 @areal/ui 的 ScheduledWorkspace.TaskRow 绘制，这里只负责与消息流的间距。 */
+/* 会话里的定时任务卡片由 @areal/ui-web 的 ScheduledWorkspace.TaskRow 绘制，这里只负责与消息流的间距。 */
 .scheduled-task-message-card {
   margin-block: var(--spacing-inline);
 }

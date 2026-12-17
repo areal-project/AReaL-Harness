@@ -1,3 +1,4 @@
+import { Button as MockButton } from "@areal/ui-web";
 import {
   createElement,
   isValidElement,
@@ -125,7 +126,8 @@ vi.mock("./FeedbackNotice.js", () => ({
   FeedbackNotice: () => null,
 }));
 
-vi.mock("./components/ui/button.js", () => ({
+vi.mock("@areal/ui-web", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@areal/ui-web")>()),
   Button: () => null,
 }));
 
@@ -136,7 +138,6 @@ vi.mock("./i18n/IntlProvider.js", () => ({
 
 import { Composer, sending } from "./Composer.js";
 import { FeedbackNotice as MockFeedbackNotice } from "./FeedbackNotice.js";
-import { Button as MockButton } from "./components/ui/button.js";
 import { ConversationComposer as MockConversationComposer } from "./ConversationComposer.js";
 
 function collectTree(node: ReactNode) {

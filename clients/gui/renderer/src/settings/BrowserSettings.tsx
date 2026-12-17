@@ -1,7 +1,7 @@
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { RuntimePanel, type RuntimePanelProps } from "../host-browser/RuntimePanel.js";
 import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
 import { readLibraryRequest } from "../services.js";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { BrowserDataSettings, type ProfileAction } from "./BrowserDataSettings.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsSwitch, SettingsSelect } from "./SettingsPageParts.js";

@@ -1,17 +1,17 @@
-import { useEffect, useState } from "react";
-import { Button } from "../components/ui/button.js";
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { call, type CommandResponse, type PlatformServices } from "../services.js";
 import { describeSchedule } from "../scheduleText.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { UpgradeHistory } from "./UpgradeHistory.js";
 
 type Catalog = Extract<CommandResponse<"recovery", { operation: "inspect" }>, { kind: "space" }>;
@@ -231,7 +231,7 @@ export function UpgradeGuide({
             )}
             <p>{t("upgrade.tasks")}</p>
             {catalog.scheduledTasks.length > 0 && (
-              <SettingsDisclosure title={t("upgrade.taskList")}>
+              <Disclosure variant="text-action" title={t("upgrade.taskList")}>
                 <ul>
                   {catalog.scheduledTasks.map((task) => (
                     <li key={`${task.projectId}:${task.taskId}`}>
@@ -242,7 +242,7 @@ export function UpgradeGuide({
                     </li>
                   ))}
                 </ul>
-              </SettingsDisclosure>
+              </Disclosure>
             )}
             {(catalog.taskCatalogUnavailable.length > 0 || catalog.tasksTruncated) && (
               <p role="status">{t("upgrade.taskUnavailable")}</p>

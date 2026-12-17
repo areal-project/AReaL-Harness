@@ -1,8 +1,7 @@
+import { Textarea, Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Textarea } from "@areal/ui";
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, PauseCircle, PlayCircle, RotateCcw, Target, Trash2 } from "lucide-react";
-import { Button } from "./components/ui/button.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { goalBudgetMessage } from "./conversationPresentation.js";

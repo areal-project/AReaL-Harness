@@ -1,9 +1,7 @@
+import { Button, TitleTooltip, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { Activity, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { ConversationStatusCard } from "../ConversationStatusCard.js";
-import { Button } from "../components/ui/button.js";
-import { TitleTooltip } from "@areal/ui";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
 import { TaskSummaryIcon } from "../homeChromeIcons.js";
 import type { Action, Data, PlatformServices } from "../services.js";
 import { useWorkspaceChanges } from "../useWorkspaceChanges.js";

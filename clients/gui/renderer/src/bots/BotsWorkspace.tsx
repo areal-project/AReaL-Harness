@@ -1,3 +1,15 @@
+import {
+  Badge,
+  DelayedVisible,
+  EmptyState,
+  FeedbackNotice,
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+  Spinner,
+} from "@areal/ui-web";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
@@ -11,10 +23,6 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import { Badge, DelayedVisible, EmptyState, FeedbackNotice } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "../components/ui/popover.js";
-import { Spinner } from "../components/ui/spinner.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { BotServices } from "../host-bots.js";
 import {

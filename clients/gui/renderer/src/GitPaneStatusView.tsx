@@ -1,9 +1,9 @@
-import { Button } from "./components/ui/button.js";
+import { Button } from "@areal/ui-web";
 import type { PresentedError } from "./errors/errorCopy.js";
 import type { ReviewScope } from "./gitReviewState.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { ReviewEmptyGlyph } from "./interfaceIcons.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 export interface ReviewStatusFlags {
   nonGit: boolean;
@@ -32,14 +32,17 @@ export function GitPaneErrorView({
         {presented.message}
       </p>
       {presented.detail && (
-        <SettingsDisclosure
-          className="text-ui-sm text-foreground-subtle"
-          title={<span>{t("review.error.details")}</span>}
-        >
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-xs">
-            {presented.detail}
-          </pre>
-        </SettingsDisclosure>
+        <div className="text-ui-sm text-foreground-subtle">
+          <Disclosure
+            variant="text-action"
+
+            title={<span>{t("review.error.details")}</span>}
+          >
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-xs">
+              {presented.detail}
+            </pre>
+          </Disclosure>
+        </div>
       )}
       {presented.retryable && (
         <div>

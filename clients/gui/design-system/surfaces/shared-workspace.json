@@ -31,17 +31,14 @@
       "CollapsibleText",
       "CommandDetails"
     ],
-    "composer": [
-      "ConversationComposer",
-      "ComposerSurface"
-    ],
+    "composer": ["ConversationComposer", "ComposerSurface"],
     "context": [
       "ToolEvent",
       "AgentConversationPane",
       "SentAttachment",
       "SideChatPane",
       "SidePane",
-      "Feedback"
+      "FeedbackNotice"
     ]
   },
   "states": [
@@ -107,22 +104,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "这些是观察检查点的组合，不是新建的Core状态枚举；执行、内容和阅读状态分别拥有",
@@ -148,10 +133,5 @@
       "不声明真实供应商、物理IME、原生通知送达、安装包或其他OS通过；全部恢复与资源生命周期不由该切片覆盖"
     ]
   },
-  "interactionFamilies": [
-    "I-INPUT",
-    "I-OBSERVE",
-    "I-READ",
-    "I-RETURN"
-  ]
+  "interactionFamilies": ["I-INPUT", "I-OBSERVE", "I-READ", "I-RETURN"]
 }

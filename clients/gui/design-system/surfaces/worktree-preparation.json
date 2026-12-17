@@ -5,23 +5,14 @@
   "pattern": "P-STATUS",
   "target": "renderer/src/WorktreeStatus.tsx",
   "runtime": "desktop",
-  "interactionFamilies": [
-    "I-OBSERVE",
-    "I-RECOVER"
-  ],
+  "interactionFamilies": ["I-OBSERVE", "I-RECOVER"],
   "reference": {
     "kind": "screenshot",
     "visualTarget": "WT-R05 创建详情、WT-R04 已创建、WT-R06 正常聊天；规则正文：design-system/worktrees.md。用户原图留本地，代表状态对照见 design-system/exercises/worktrees.md。"
   },
   "slots": {
-    "status": [
-      "Feedback",
-      "TurnProgress"
-    ],
-    "recovery": [
-      "Button",
-      "SettingsDisclosure"
-    ]
+    "status": ["FeedbackNotice", "TurnProgress"],
+    "recovery": ["Button", "Disclosure"]
   },
   "states": [
     {
@@ -76,22 +67,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "遵循 WT-PROGRESS-01～03、WT-STATE-01 与原对话阅读合同",

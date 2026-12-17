@@ -1,5 +1,14 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
-import { applyThemeWithoutTransitions } from "@areal/ui/theme";
+import {
+  FeedbackNotice as InlineFeedback,
+  ActionButton,
+  Switch,
+  SegmentedControl,
+  Button,
+  TooltipProvider,
+} from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { applyThemeWithoutTransitions } from "@areal/ui-web/theme";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { TaskContextPreview } from "./TaskContextPreview.js";
 import { BotsCardsPreview } from "./BotsCardsPreview.js";
 import { ContentSystemPreview } from "./ContentSystemPreview.js";
@@ -21,15 +30,10 @@ import { ConversationComposer } from "../ConversationComposer.js";
 import { ApprovalRequest } from "../ApprovalRequest.js";
 import { SideChatPane } from "../SideChatPane.js";
 import { RefreshIcon } from "../interfaceIcons.js";
-import { ActionButton } from "../components/ui/action-button.js";
-import { Switch } from "../components/ui/switch.js";
-import { SettingsSegmentedTabs } from "../settings/SettingsSegmentedTabs.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { SettingsPage } from "../settings/SettingsWorkspace.js";
 import { SettingsSelect } from "../settings/SettingsPageParts.js";
-import { Button } from "../components/ui/button.js";
-import { Feedback } from "../components/ui/feedback.js";
-import { TooltipProvider } from "../components/ui/tooltip.js";
+
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { TurnActivity } from "../TurnExecution.js";
 import { Messages } from "../Messages.js";
@@ -441,7 +445,7 @@ function Preview() {
                     label="默认终端位置"
                     description="只有两个互斥选项：直接展示两个选项，选中项保持高亮。"
                     control={
-                      <SettingsSegmentedTabs
+                      <SegmentedControl
                         ariaLabel="默认终端位置"
                         items={[
                           { value: "bottom", label: "底部" },
@@ -477,9 +481,9 @@ function Preview() {
                     }
                   />
                 </SettingsGroupCard>
-                <SettingsDisclosure title="高级设置详情">
+                <Disclosure variant="text-action" title="高级设置详情">
                   <p>原地展开保留明确的展开 / 收起动作和键盘语义。</p>
-                </SettingsDisclosure>
+                </Disclosure>
               </SettingsSection>
               <SettingsSection title="样式与状态">
                 <div className="design-preview-actions" aria-label="按钮样式与状态">
@@ -526,13 +530,15 @@ function Preview() {
                     onDismiss={() => setOperationNotice("")}
                   />
                 )}
-                <Feedback
-                  error={state === "failed" ? "操作未受理，请检查后重试。" : undefined}
-                  message={
+                <InlineFeedback
+                  layout="stacked"
+                  {...feedbackProps(
+                    (id) => id,
+                    state === "failed" ? "操作未受理，请检查后重试。" : undefined,
                     state === "unknown"
                       ? "结果待核对，保留当前内容。"
-                      : "反馈跟随所属组件，错误与等待保持不同含义。"
-                  }
+                      : "反馈跟随所属组件，错误与等待保持不同含义。",
+                  )}
                 />
               </SettingsSection>
             </SettingsPage>
@@ -564,7 +570,7 @@ function Preview() {
                 }}
               />
             </div>
-            <Feedback message={message} />
+            <InlineFeedback layout="stacked" {...feedbackProps((id) => id, undefined, message)} />
           </section>
           <ChatMotionPreview dark={dark} />
           <ConversationTimelinePreview dark={dark} />

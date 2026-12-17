@@ -62,7 +62,7 @@ test("component contracts keep at most ten must rules", () => {
   input.registry.rules = Array.from({ length: 11 }, (_, index) => ({
     ...template,
     id: `R-CONTROL-${String(index + 1).padStart(3, "0")}`,
-    owner: "clients/gui/packages/ui/src/control/control.md#规则",
+    owner: "clients/gui/packages/ui-web/src/control/control.md#规则",
   }));
   assert.throws(() => validateRuleDocuments(input), /too many must rules.*11 > 10/);
 });
@@ -70,18 +70,18 @@ test("component contracts keep at most ten must rules", () => {
 test("component contracts allow ordinary prose without nonNormative hashes while checking rule IDs", () => {
   const input = base();
   input.documents.set(
-    "clients/gui/packages/ui/src/control/control.md",
+    "clients/gui/packages/ui-web/src/control/control.md",
     "# Control\n\n## 何时使用\n\n默认用于触发动作，需要保持清晰反馈，should remain concise。\n",
   );
   input.inventory.push({
-    path: "clients/gui/packages/ui/src/control/control.md",
+    path: "clients/gui/packages/ui-web/src/control/control.md",
     role: "consumer",
     status: "active",
   });
   assert.equal(validateRuleDocuments(input).rules, 1);
 
   input.documents.set(
-    "clients/gui/packages/ui/src/control/control.md",
+    "clients/gui/packages/ui-web/src/control/control.md",
     "# Control\n\n引用未知规则 R-UNKNOWN-999。\n",
   );
   assert.throws(() => validateRuleDocuments(input), /unknown rule reference: R-UNKNOWN-999/);

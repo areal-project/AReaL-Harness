@@ -1,3 +1,5 @@
+import { FeedbackNotice, Button } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
@@ -10,8 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button } from "../components/ui/button.js";
-import { Feedback, SettingsDialog } from "./common.js";
+import { SettingsDialog } from "./common.js";
 
 type DraftBlocker = {
   label: string | UiMessage;
@@ -128,7 +129,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
           onClose={cancel}
           busy={saving}
         >
-          <Feedback error={error} />
+          <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" disabled={saving} onClick={cancel}>
               {t("settings.unsavedChanges.keepEditing")}

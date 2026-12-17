@@ -286,7 +286,7 @@ hello 新增可选字段 `clientKind: "web" | "ios"`，只用于电脑端设备�
 
 `--color-status-attention`（`--color-warning`）和 `--color-status-error`（`--color-destructive`）在白底上作文字对比度不够，只能用在圆点和图标上。深色主题直接使用 `themes.css` 现有的 `.dark` 值，跟随 iOS 系统外观。
 
-移动端需要而 token 里还没有的数值，先加进 `packages/ui/tokens.json` 再使用，例如最小触控尺寸 44px（建议名 `--size-touch-target`）、底部面板把手尺寸。不在 App 的 CSS 里新增字面量。
+移动端需要而 token 里还没有的数值，先加进 `packages/ui-tokens/tokens.json` 再使用，例如最小触控尺寸 44px（建议名 `--size-touch-target`）、底部面板把手尺寸。不在 App 的 CSS 里新增字面量。
 
 ### 遵循的设计系统规则
 

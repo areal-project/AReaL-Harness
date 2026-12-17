@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import React from "react";
 import { browserTabTitle } from "../host-browser/address.js";
 import { presentBrowserError } from "../errors/errorCopy.js";
@@ -9,7 +10,6 @@ import {
   isBrowserTab,
   useBrowserWorkspace,
 } from "../app-shell/useBrowserWorkspace.js";
-import { Button } from "../components/ui/button.js";
 import { ExecutableSideChatPane } from "../ExecutableSideChatPane.js";
 import { SidebarToggleIcon } from "../homeChromeIcons.js";
 import { useI18n } from "../i18n/IntlProvider.js";

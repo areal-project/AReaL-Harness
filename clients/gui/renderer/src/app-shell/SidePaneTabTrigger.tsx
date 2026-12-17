@@ -1,3 +1,11 @@
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  TabsTrigger,
+  Button,
+} from "@areal/ui-web";
 import { TaskSummaryIcon } from "../homeChromeIcons.js";
 import { AgentAvatar } from "../AgentIdentity.js";
 import { CloseIcon as XIcon, SideChatIcon } from "../interfaceIcons.js";
@@ -20,14 +28,6 @@ import {
   TerminalPanelIcon,
 } from "./panelIcons.js";
 import { cn } from "../components/lib/utils.js";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "../components/ui/context-menu.js";
-import { TabsTrigger } from "../components/ui/tabs.js";
-import { Button } from "../components/ui/button.js";
 import { SidePaneTabTitleTooltip } from "./SidePaneTabTitleTooltip.js";
 import type { WorkspaceSidePaneTab } from "./sidePaneModel.js";
 export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
@@ -119,12 +119,13 @@ export function SortableSidePaneTabTrigger({
           <div
             ref={setNodeRef}
             data-side-pane-tab-id={tab.id}
+            data-aui-group="side-tab"
             data-testid={tab.id.startsWith("side:") ? "side-chat-tab" : undefined}
             data-thread-id={tab.id.startsWith("side:") ? tab.id.slice(5) : undefined}
             data-active={isActive ? "" : undefined}
             style={style}
             className={cn(
-              "group group/side-tab relative inline-flex h-(--spacing-control-lg) min-w-[min(100%,8.5em)] max-w-[calc(var(--reading-width)*5/16-var(--spacing-inline)/4)] flex-[1_1_0] items-center rounded-navigation text-ui-caption",
+              "group relative inline-flex h-(--spacing-control-lg) min-w-[min(100%,8.5em)] max-w-[calc(var(--reading-width)*5/16-var(--spacing-inline)/4)] flex-[1_1_0] items-center rounded-navigation text-ui-caption",
               isActive
                 ? "bg-selected text-foreground"
                 : "text-foreground-subtle hover:bg-hover hover:text-foreground",

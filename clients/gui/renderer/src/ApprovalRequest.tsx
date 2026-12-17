@@ -1,19 +1,21 @@
-import { useI18n } from "./i18n/IntlProvider.js";
-import { editFileEntries, toolVerb } from "./conversationPresentation.js";
-import { useEffect, useRef, useState } from "react";
-import { Badge, Callout, TitleTooltip } from "@areal/ui";
-import { Button } from "./components/ui/button.js";
-import { DecisionCard } from "./DecisionCard.js";
-import { AlertCircle, ChevronDown, Clock, Globe, SquareTerminal } from "lucide-react";
 import {
+  Badge,
+  Callout,
+  TitleTooltip,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { editFileEntries, toolVerb } from "./conversationPresentation.js";
+import { useEffect, useRef, useState } from "react";
+import { DecisionCard } from "./DecisionCard.js";
+import { AlertCircle, ChevronDown, Clock, Globe, SquareTerminal } from "lucide-react";
 import type { Action, Data } from "./services.js";
 import { usePlatformReads } from "./PlatformReadContext.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 
 /** Acknowledgement locks this request; only a Core projection removes it or advances execution. */
@@ -391,11 +393,11 @@ export function ApprovalRequest({
               {browserPlan.target?.semantics?.kind === "public_search" && (
                 <div>
                   <p>搜索内容：{browserPlan.target.semantics.query}</p>
-                  <SettingsDisclosure title="本次提交的表单字段">
+                  <Disclosure variant="text-action" title="本次提交的表单字段">
                     <pre>
                       {JSON.stringify(browserPlan.target.semantics.submittedFields, null, 2)}
                     </pre>
-                  </SettingsDisclosure>
+                  </Disclosure>
                 </div>
               )}
               <Callout tone="warning">目标页面或控件变化后，本次批准会失效。</Callout>
@@ -421,15 +423,17 @@ export function ApprovalRequest({
             <pre className="approval-preview">{JSON.stringify(effectiveArguments, null, 2)}</pre>
           )}
           {canRemember && (
-            <SettingsDisclosure className="approval-scope-details" title="授权范围说明">
-              <p>
-                {browserPlan
-                  ? browserPlan.targetOrigin
-                    ? t("common.approval.rememberPage")
-                    : "记住的授权绑定当前页面、控制代次和具体操作；人工接管后重新审批。"
-                  : t("common.approval.rememberArgs")}
-              </p>
-            </SettingsDisclosure>
+            <div className="approval-scope-details">
+              <Disclosure variant="text-action" title="授权范围说明">
+                <p>
+                  {browserPlan
+                    ? browserPlan.targetOrigin
+                      ? t("common.approval.rememberPage")
+                      : "记住的授权绑定当前页面、控制代次和具体操作；人工接管后重新审批。"
+                    : t("common.approval.rememberArgs")}
+                </p>
+              </Disclosure>
+            </div>
           )}
         </>
       }

@@ -1,4 +1,13 @@
 import {
+  FeedbackNotice,
+  Badge,
+  Callout,
+  Disclosure,
+  Kbd,
+  Button,
+  SegmentedControl,
+} from "@areal/ui-web";
+import {
   ActivityGroup,
   ImageDisclosure,
   SubagentPanel,
@@ -7,11 +16,11 @@ import {
   ThreadSummaryItem,
   ThreadSummaryPanel,
   WorkedForDivider,
-} from "@areal/ui/compositions";
-import { Badge, Callout, Disclosure, Kbd } from "@areal/ui";
+} from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { FileTextIcon, GlobeIcon, ImageIcon } from "lucide-react";
-import "@areal/ui/conversation.css";
+import "@areal/harness-ui/conversation.css";
 import { ActivityIcon } from "../ActivityIcon.js";
 import { AgentAvatar } from "../AgentIdentity.js";
 import { ToolEvent } from "../ToolEvent.js";
@@ -26,9 +35,7 @@ import { useI18n } from "../i18n/IntlProvider.js";
 import type { Data } from "../services.js";
 import { WorkbenchShell } from "../app-shell/WorkbenchShell.js";
 import { ReviewPanelIcon } from "../app-shell/panelIcons.js";
-import { Button } from "../components/ui/button.js";
-import { Feedback } from "../components/ui/feedback.js";
-import { SettingsSegmentedTabs } from "../settings/SettingsSegmentedTabs.js";
+
 import {
   editedActivity,
   editReview,
@@ -210,7 +217,7 @@ export function ConversationSystemPreview({ dark }: { dark: boolean }) {
           <h2>对话流 · 活动与上下文</h2>
           <p>本地交互样例 · 所有执行与资源均为示例数据</p>
         </div>
-        <SettingsSegmentedTabs
+        <SegmentedControl
           ariaLabel="任务状态"
           value={phase}
           onValueChange={setPhase}
@@ -349,7 +356,11 @@ export function ConversationSystemPreview({ dark }: { dark: boolean }) {
                 status={
                   phase === "attention" ? (
                     <div className="cs-attention">
-                      <Feedback message="结果待核对 · 连接中断，命令是否退出尚未确认。" />
+                      <FeedbackNotice
+                        layout="stacked"
+                        tone="info"
+                        message="结果待核对 · 连接中断，命令是否退出尚未确认。"
+                      />
                       <Button
                         variant="outline"
                         size="sm"
@@ -584,7 +595,12 @@ export function ConversationSystemPreview({ dark }: { dark: boolean }) {
             {inspection?.kind === "source" && (
               <section>
                 <p className="cs-path">{inspection.source.location}</p>
-                {inspection.source.note && <Feedback message={inspection.source.note} />}
+                {inspection.source.note && (
+                  <FeedbackNotice
+                    layout="stacked"
+                    {...feedbackProps((id) => id, undefined, inspection.source.note)}
+                  />
+                )}
                 {inspection.source.kind === "image" ? (
                   <SentAttachment
                     part={{
@@ -622,7 +638,11 @@ export function ConversationSystemPreview({ dark }: { dark: boolean }) {
             )}
             {inspection?.kind === "unknown" && (
               <section>
-                <Feedback message="退出结果尚未确认；保留原命令记录。" />
+                <FeedbackNotice
+                  layout="stacked"
+                  tone="info"
+                  message="退出结果尚未确认；保留原命令记录。"
+                />
                 <p>processId: preview-process</p>
                 <p>最后一次观察：已收到部分输出，连接随后中断。</p>
                 <p className="cs-detail-note">这里只展示已收集记录，不执行重试或重新运行命令。</p>
@@ -672,7 +692,11 @@ export function ConversationSystemPreview({ dark }: { dark: boolean }) {
                 </>
               ) : selectedAgent.state === "attention" ? (
                 <>
-                  <Feedback message="退出结果尚未确认，保留最后收到的记录。" />
+                  <FeedbackNotice
+                    layout="stacked"
+                    tone="info"
+                    message="退出结果尚未确认，保留最后收到的记录。"
+                  />
                   <p>此处只读历史，不重试或重放任务。</p>
                 </>
               ) : (

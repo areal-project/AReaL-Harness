@@ -1,0 +1,6 @@
+.aui-action-button {
+  @apply gap-1.5;
+}
+.aui-action-button-icon {
+  @apply size-3;
+}

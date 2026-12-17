@@ -8,7 +8,7 @@ case "${1:-all}" in
   all)
     bash verification/verify.sh cold-start
     bash scripts/smoke.sh --require-nsh
-    ../gui/packages/ui/node_modules/.bin/tsc --project tsconfig.json --noEmit
+    ../gui/node_modules/.bin/tsc --project tsconfig.json --noEmit
     for workspace in .nsh/rust-describe .nsh/rust; do
       scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
     done

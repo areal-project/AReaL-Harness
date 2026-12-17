@@ -1,5 +1,5 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useLayoutEffect, useRef } from "react";
-import { observeResize } from "@areal/ui/observe-resize";
 
 /** 仅拥有 DOM 布局投影；权限、Plan 和 CUA 业务状态仍由原有 hooks 管理。 */
 function fitComposerToolbar(root: HTMLElement) {

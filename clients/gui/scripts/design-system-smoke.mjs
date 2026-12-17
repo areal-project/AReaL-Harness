@@ -1461,7 +1461,7 @@ try {
           return {
             cardRadius,
             card: style(".decision-card"),
-            feedback: style(".ui-feedback"),
+            feedback: style("[data-testid=feedback-notice]"),
             sideInfo: style(".side-chat-information"),
             composer: style(".composer-editor [contenteditable]"),
             response: style(".assistant-message"),

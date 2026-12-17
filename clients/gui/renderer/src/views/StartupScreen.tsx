@@ -1,10 +1,9 @@
+import { Button, Spinner } from "@areal/ui-web";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
 import startupIcon from "../../../app/assets/icon-1024.png";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
-import { Spinner } from "../components/ui/spinner.js";
-import { SettingsDisclosure } from "../settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useIsQuitting } from "../QuitProgressDialog.js";
 import {
   buildMinimalRedactedSummary,
@@ -208,7 +207,8 @@ export function StartupScreen({
                 </div>
               )}
               {showDiagnosticsDisclosure && (
-                <SettingsDisclosure
+                <Disclosure
+                  variant="text-action"
                   title={t(actionable && details ? "recovery.details" : "startup.diagnostics")}
                 >
                   <div className="startup-diag-actions">
@@ -220,7 +220,7 @@ export function StartupScreen({
                     </Button>
                   </div>
                   {details ? <pre>{details}</pre> : null}
-                </SettingsDisclosure>
+                </Disclosure>
               )}
             </>
           )}

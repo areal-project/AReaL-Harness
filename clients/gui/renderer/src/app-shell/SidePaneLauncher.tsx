@@ -1,1 +1,1 @@
-export { SidePaneLauncher } from "@areal/ui/compositions";
+export { SidePaneLauncher } from "@areal/harness-ui/compositions";

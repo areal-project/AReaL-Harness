@@ -165,7 +165,7 @@
   flex-wrap: wrap;
   margin-block: var(--spacing-inline) var(--spacing-field);
 }
-.cs-attention .ui-feedback {
+.cs-attention [data-testid="feedback-notice"] {
   margin: 0;
 }
 .cs-agent-activity {

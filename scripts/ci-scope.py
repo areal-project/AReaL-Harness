@@ -410,7 +410,10 @@ GATE_FILES = frozenset(
 # 仅纯前端/设计系统/渲染基线路径可命中 pr-fast-renderer；其余任意改动（含 app/、非 ui 包、脚本、锁文件、Core 等）闭环回落 full-native。
 FAST_RENDERER_PREFIXES = (
     "clients/gui/renderer/",
-    "clients/gui/packages/ui/",
+    "clients/gui/packages/ui-web/",
+    "clients/gui/packages/harness-ui/",
+    "clients/gui/packages/ui-contracts/",
+    "clients/gui/packages/ui-tokens/",
     "clients/gui/design-system/",
 )
 FAST_RENDERER_EXACT_PATHS = frozenset(
@@ -1189,7 +1192,7 @@ def build_plan(
         )
         add(
             ui,
-            ["pnpm", "--dir", "clients/gui", "--filter", "@areal/ui", "build"],
+            ["pnpm", "--dir", "clients/gui", "exec", "vp", "run", "ui-build"],
             group,
             requires=("node-24.22.1",),
             phase=phase,
@@ -1348,7 +1351,7 @@ def build_plan(
                 "-c",
                 "pnpm --dir clients/gui exec vp test run oxlint-plugin-areal/rules.test.ts && "
                 "pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json "
-                "renderer packages/client packages/remote packages/remote-client packages/ui",
+                "renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts packages/ui-tokens",
             ],
             "gui-portable",
             requires=("node-24.22.1",),

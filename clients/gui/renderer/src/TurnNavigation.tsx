@@ -1,5 +1,6 @@
+import { Button } from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useI18n, type Translate } from "./i18n/IntlProvider.js";
-import { Button } from "@areal/ui";
 import { useReducedMotion } from "./settings/applicationPreferences.js";
 import { createPortal } from "react-dom";
 import { goalContinuationLabel, splitInlineThinking } from "./conversationPresentation.js";
@@ -11,7 +12,6 @@ import {
   type SmoothNavigateDetail,
 } from "./conversationReadingDom.js";
 import type { VirtualTranscriptHandle } from "./messages/transcriptHandle.js";
-import { observeResize } from "@areal/ui/observe-resize";
 
 type Preview = { turnId: string; source: "pointer" | "keyboard" };
 type WaveTarget = { turnId: string; offset: number };

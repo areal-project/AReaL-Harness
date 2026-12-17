@@ -1,9 +1,14 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useState } from "react";
-import { Button } from "./components/ui/button.js";
 import type { ContextPart } from "../../packages/runtime-client/core.js";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./components/ui/popover.js";
 import { contextLabels, tokenCount, useContextUsage } from "./contextUsage.js";
 import { CloseIcon } from "./interfaceIcons.js";
 import type { Action, Data } from "./services.js";

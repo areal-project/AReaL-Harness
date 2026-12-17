@@ -1,4 +1,4 @@
-import { observeResize } from "@areal/ui/observe-resize";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { scheduleDelayedTask } from "../lib/scheduleIdle.js";
 import { viewportPoint } from "@areal/client";
 import type { BrowserDesktopInput as Input } from "@areal/client/protocol";

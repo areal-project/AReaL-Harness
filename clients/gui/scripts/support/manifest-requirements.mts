@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, relative, resolve, sep } from "node:path";
 
-const require = createRequire(new URL("../../packages/ui/package.json", import.meta.url));
+const require = createRequire(new URL("../../package.json", import.meta.url));
 const ts = require("typescript");
 
 // 明确表示真正拉起 Electron 进程的调用名；不把仅读目录夹具或版本元数据的文件误判为 Electron 依赖。

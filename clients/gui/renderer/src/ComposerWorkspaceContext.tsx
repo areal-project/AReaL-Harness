@@ -1,4 +1,4 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip } from "@areal/ui-web";
 import { useEffect, useRef, useState } from "react";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";

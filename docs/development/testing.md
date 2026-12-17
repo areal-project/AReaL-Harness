@@ -498,7 +498,7 @@ cargo test --locked -p areal-engine --lib plugin_host_inherits_proxies_without_o
 
 `make host-protocol-check` 检查生成物、生成器回归和桌面 IPC 冻结反例，并运行需要 GUI 依赖的两条用例（生成的 TypeScript 声明、Host 经工作台后台冻结上下文），所以要先装 `clients/gui` 的依赖。CI 还以 PR 基线的完整提交 SHA 运行 `node clients/gui/scripts/check-desktop-ipc-freeze.cjs --base <SHA>`，拒绝新增顶层命令或已有命令下的业务 operation，原生 bridge 通道不在冻结范围内。
 
-Main 总行数和业务行数分别通过 `gui-health.mjs --check --metric=mainSourceLines --base=<SHA>` 与 `--metric=mainBusinessLines` 报告；混合文件整计为业务规模上界，不代表新增职责。总量和逐文件统计沿用 `vite-plus/fmt` 固定格式（宽度 100、缩进 2），基点以同一算法实测，压行不会隐藏增长。规模变化输出 `signals` 和诊断，不单独阻断；指标缺失、未知值、owner/direction 变化及新增原生/保留职责豁免仍阻断。Renderer 平台边界继续通过 `pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json renderer packages/remote packages/remote-client packages/ui` 检查。
+Main 总行数和业务行数分别通过 `gui-health.mjs --check --metric=mainSourceLines --base=<SHA>` 与 `--metric=mainBusinessLines` 报告；混合文件整计为业务规模上界，不代表新增职责。总量和逐文件统计沿用 `vite-plus/fmt` 固定格式（宽度 100、缩进 2），基点以同一算法实测，压行不会隐藏增长。规模变化输出 `signals` 和诊断，不单独阻断；指标缺失、未知值、owner/direction 变化及新增原生/保留职责豁免仍阻断。Renderer 平台边界继续通过 `pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json renderer packages/remote packages/remote-client packages/ui-web` 检查。
 
 `cargo test --locked -p areal-host --test host_protocol_conformance` 编译生成类型并调用真实本机 wire。准备匹配的固定路径 Core/Runtime 后，运行 `AREAL_TEST_HOST_KEYCHAIN=1 AREAL_CORE_BIN=/absolute/verified/areal pnpm --dir clients/gui test:host-protocol-conformance`，通过隔离 Host、Core、Relay 和 Noise 对照实际收发及资源边界。macOS 的钥匙串仅使用夹具合成项；该检查不代表安装包、真实数据或手机真机验收。
 
@@ -698,7 +698,7 @@ GUI 的仓库规则位于 `clients/gui/oxlint-plugin-areal`，由 `vite.config.m
 
 新增规则：在 rules/ 使用 @oxlint/plugins 的 defineRule，提供原因与替代写法，在 index.ts 注册，并在 vite.config.mts 指定严重度和适用路径。每条规则在 rules.test.ts 增加合法与违规源码，通过真实 oxlint 子进程验证规则名和退出码；运行 `pnpm --dir clients/gui test:unit oxlint-plugin-areal/rules.test.ts`。不引入 ESLint 运行时。豁免写同行 `-- 原因` 或紧邻上方的独立说明注释。
 
-存量较多的规则不写豁免注释，改用基线脚本：`areal/no-restyle`（R-CHECK-022，页面不改 @areal/ui 组件外观）由 `node clients/gui/scripts/restyle-lint.mjs` 对照 `design-system/restyle-baseline.json`，基线外的新违规失败；修好后运行 `--write` 删除对应条目，`--write` 不能加入新条目。
+存量较多的规则不写豁免注释，改用基线脚本：`areal/no-restyle`（R-CHECK-022，页面不改 @areal/ui-web 组件外观）由 `node clients/gui/scripts/restyle-lint.mjs` 对照 `design-system/restyle-baseline.json`，基线外的新违规失败；修好后运行 `--write` 删除对应条目，`--write` 不能加入新条目。
 
 尺寸观察使用 `@areal/ui/observe-resize`，并将清理函数用于 effect 卸载。该工具拥有原生构造；增量门禁约束新增和修改的调用点，存量调用尚未批量迁移。运行 `pnpm --dir clients/gui test:resize-observer` 在隔离 Chrome 中对照原生回调与共享工具的提交时序，并验证 disconnect。该测试不证明所有布局抖动已修复。
 

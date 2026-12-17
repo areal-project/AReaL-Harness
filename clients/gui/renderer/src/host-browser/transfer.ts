@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import type { HostBrowser } from "@areal/client";
 import type { BrowserFence } from "@areal/client/protocol";
 import { isHostUuid } from "@areal/client/host-uuid";
@@ -5,7 +6,6 @@ import { transfer as commands } from "../../../packages/client/src/browser/trans
 import type { Data, PreviewRequest, PlatformServices } from "../services.js";
 import { createElement, useEffect, useState } from "react";
 import { useTransientValue } from "../lib/useTransientFlag.js";
-import { Button } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 
 type Props = { services: PlatformServices; projectId: string; threadId: string; pageId: string };

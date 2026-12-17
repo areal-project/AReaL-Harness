@@ -1,6 +1,6 @@
-import { observeResize } from "@areal/ui/observe-resize";
+import { observeResize } from "@areal/ui-web/observe-resize";
+import { Button } from "@areal/ui-web";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { ReviewCommentGlyph } from "./interfaceIcons.js";
 import { AnnotationNoteEditor } from "./AnnotationNoteEditor.js";
 import {

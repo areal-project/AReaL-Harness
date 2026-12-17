@@ -1,5 +1,5 @@
+import { Button } from "@areal/ui-web";
 import { useState } from "react";
-import { Button } from "./components/ui/button.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import type { HostPrerequisite, PlatformServices } from "./services.js";
 

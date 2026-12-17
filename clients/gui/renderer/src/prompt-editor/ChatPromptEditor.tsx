@@ -1,10 +1,10 @@
+import { ComposerActionButton } from "@areal/harness-ui/compositions";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import type {
   ComposerWorkspaceFiles,
   ComposerFileReferenceInput,
 } from "../lib/workspaceFileComposer.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { ComposerActionButton } from "@areal/ui/compositions";
 /* oxlint-disable eslint(max-lines) -- 输入壳同时收口 Lexical 同步、拖拽和工具栏插槽，暂不拆组件。 */
 // 输入展示壳：纯 props 组件、无 store/协议依赖；mention 面板通过 enableMentionPanel 透传。
 import type {
@@ -21,8 +21,8 @@ import { AskPermissionIcon as Hand } from "../permissionIcons.js";
 import { DismissIcon as XIcon } from "../interfaceIcons.js";
 import { SendMessageIcon } from "@/interfaceIcons.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
-import { Button } from "@/components/ui/button.js";
-import { Spinner } from "@/components/ui/spinner.js";
+import { Button } from "@areal/ui-web";
+import { Spinner } from "@areal/ui-web";
 import { cn } from "@/components/lib/utils.js";
 import {
   LexicalChatInput,

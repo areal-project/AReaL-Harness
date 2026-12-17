@@ -1,11 +1,11 @@
+import { MessageCodeBlock as View } from "@areal/harness-ui/compositions";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { mermaid } from "@streamdown/mermaid";
 import { memo, useEffect, useId, useMemo, useState, type ComponentProps } from "react";
 import { Maximize2 } from "lucide-react";
-import { MessageCodeBlock as View } from "@areal/ui/compositions";
-import { CodeViewer } from "../ui/code-viewer.js";
-import { Button } from "../ui/button.js";
+import { CodeViewer } from "../../features/code/ConfiguredCodeViewer.js";
+import { Button } from "@areal/ui-web";
 import { turnUiStateStore, usePersistedTurnState } from "../../messages/turnUiStateStore.js";
 import { useTurnTranscriptScope } from "../../messages/turnTranscriptContext.js";
 
@@ -210,7 +210,6 @@ export const MessageCodeBlock = memo(function MessageCodeBlock({
       previewActions={
         <Button
           variant="ghost"
-          className="conversation-diagram-expand"
           data-diagram-reader={readerScope}
           onClick={(event) => onExpandDiagram(props.code, event.currentTarget)}
         >

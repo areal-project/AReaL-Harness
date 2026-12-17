@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
-} from "@areal/ui";
+} from "@areal/ui-web";
 import { MoreHorizontal, Package } from "lucide-react";
 import { useI18n, type MessageId } from "../../i18n/IntlProvider.js";
 import type { PluginPresentation } from "../pluginPresentation.js";

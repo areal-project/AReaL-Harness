@@ -1,17 +1,18 @@
-import { useTaskReadOnly } from "./PlatformReadContext.js";
-import { currentErrorText } from "./errors/currentErrorText.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
-import { ScheduledWorkspace } from "@areal/ui/compositions";
-import { DelayedVisible, TitleTooltip } from "@areal/ui";
-import { Button } from "./components/ui/button.js";
+import { ScheduledWorkspace } from "@areal/harness-ui/compositions";
 import {
+  DelayedVisible,
+  TitleTooltip,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu.js";
+} from "@areal/ui-web";
+import { useTaskReadOnly } from "./PlatformReadContext.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import { MoreOptionsIcon, ScheduledIcon } from "./interfaceIcons.js";
 import { useI18n, type Translate } from "./i18n/IntlProvider.js";
 import {

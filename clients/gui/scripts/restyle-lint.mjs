@@ -1,4 +1,4 @@
-// R-CHECK-022：页面不改 @areal/ui 组件的外观。存量写进基线，只减不增。
+// R-CHECK-022：页面不改 @areal/ui-web 组件的外观。存量写进基线，只减不增。
 //   node scripts/restyle-lint.mjs           检查：出现基线外的新改写就失败
 //   node scripts/restyle-lint.mjs --write   重写基线（只允许删掉已修好的条目）
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const baselinePath = resolve(root, "design-system/restyle-baseline.json");
-const SLOT_SELECTOR = /\[data-slot=/;
+const SLOT_SELECTOR = /\[data-(?:aui-)?slot=/;
 
 function fingerprint(seen, file, kind, snippet) {
   const identity = `${file}\0${kind}\0${snippet}`;
@@ -80,7 +80,7 @@ export async function runRestyleLint(dirs = ["renderer/src"]) {
         fingerprint: fingerprint(seen, file, "jsx", snippet),
       });
     }
-    // 组件内部结构用 data-slot 标记；页面 CSS 选中它就是绕过 variant 改外观。
+    // 组件内部结构用 data-slot 或 data-aui-slot 标记；页面 CSS 选中它就是绕过 variant 改外观。
     for (const dir of dirs)
       for (const path of await cssFiles(resolve(root, dir))) {
         const file = relative(root, path);
@@ -122,7 +122,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     assert.ok(previous, "missing design-system/restyle-baseline.json");
     const added = compareRestyle(findings, previous);
-    assert.deepEqual(added, [], "new restyles of @areal/ui components (R-CHECK-022)");
+    assert.deepEqual(added, [], "new restyles of @areal/ui-web components (R-CHECK-022)");
     console.log(
       JSON.stringify({ findings: findings.length, resolved: previous.length - findings.length }),
     );

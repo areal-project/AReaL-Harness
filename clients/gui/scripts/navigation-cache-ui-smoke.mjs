@@ -36,7 +36,7 @@ const sources = [
   "scripts/support/workspace-frames.mjs",
   "renderer/src/prompt-editor/useComposerFocus.ts",
   "renderer/src/prompt-editor/useSendClickGuard.ts",
-  "packages/ui/src/conversation/composer-surface/composer-surface.css",
+  "packages/harness-ui/src/conversation/composer-surface/composer-surface.css",
   "scripts/support/ui-geometry.mjs",
 ];
 const sourceHashes = Object.fromEntries(

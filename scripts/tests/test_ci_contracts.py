@@ -2622,7 +2622,7 @@ class CiContracts(unittest.TestCase):
         boundary_cmd = " ".join(boundary["command"])
         self.assertIn("oxlint-plugin-areal/rules.test.ts", boundary_cmd)
         self.assertIn(
-            "oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui",
+            "oxlint.renderer-boundary.json renderer packages/client packages/remote packages/remote-client packages/ui-web packages/harness-ui packages/ui-contracts packages/ui-tokens",
             boundary_cmd,
         )
         self.assertEqual(
@@ -2680,7 +2680,10 @@ class CiContracts(unittest.TestCase):
                 "clients/gui/dist/design-system/design-system.html": "<html>ds</html>\n",
                 "clients/gui/dist/design-system/assets/ds.js": "console.log('ds');\n",
                 "clients/gui/dist/design-system/assets/ds.css": ".ds{}\n",
-                "clients/gui/packages/ui/dist/index.js": "export const ui = 1;\n",
+                "clients/gui/packages/ui-web/dist/index.js": "export const ui = 1;\n",
+                "clients/gui/packages/harness-ui/dist/index.js": "export const ui = 1;\n",
+                "clients/gui/packages/ui-contracts/dist/index.js": "export const ui = 1;\n",
+                "clients/gui/packages/ui-tokens/dist/index.js": "export const ui = 1;\n",
                 "clients/gui/packages/client/dist/node/host-client.cjs": "module.exports = {};\n",
                 "clients/gui/packages/workbench/dist/desktop-contract.js": "export const w = 1;\n",
                 "clients/gui/packages/browser-automation/dist/index.cjs": "module.exports = {};\n",
@@ -3963,7 +3966,7 @@ class CiContracts(unittest.TestCase):
         allowed_cases = [
             ["clients/gui/renderer/src/Messages.tsx"],
             ["clients/gui/renderer/index.html"],
-            ["clients/gui/packages/ui/src/Button.tsx"],
+            ["clients/gui/packages/ui-web/src/Button.tsx"],
             ["clients/gui/design-system/tokens-preview.json"],
             ["clients/gui/bundle-budget.json"],
             ["clients/gui/health-baseline.json"],

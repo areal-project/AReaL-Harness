@@ -1,6 +1,6 @@
 import { PopupAnchorExamples } from "./package-controls-examples.js";
-import manifestText from "@areal/ui/components.json?raw";
-import tokenText from "@areal/ui/tokens.json?raw";
+import manifestText from "@areal/harness-ui/components.json?raw";
+import tokenText from "@areal/ui-tokens/tokens.json?raw";
 import "./ui-library.css";
 
 type ComponentEntry = {
@@ -30,7 +30,7 @@ export function UiLibraryPreview({ dark, fontSize }: { dark: boolean; fontSize: 
         <p>保留现有视觉，先贯通基础值、组件、文档、Agent入口与守卫，再通过真实组合迭代。</p>
       </div>
       <nav className="design-preview-navigation" aria-label="UI包入口">
-        <a href={url("clients/gui/packages/ui/README.md")}>Agent 使用入口</a>
+        <a href={url("clients/gui/packages/ui-web/README.md")}>Agent 使用入口</a>
         <a href="./components.json" target="_blank" rel="noreferrer">
           组件索引 JSON
         </a>
@@ -70,7 +70,13 @@ export function UiLibraryPreview({ dark, fontSize }: { dark: boolean; fontSize: 
                         ? "工作台组合"
                         : "基础控件"}{" "}
                 · {component.status === "stable" ? "稳定 API" : "实验 API"} ·{" "}
-                {component.entry === "index" ? "@areal/ui" : `@areal/ui/${component.entry}`}
+                {component.entry === "index"
+                  ? "@areal/ui-web"
+                  : component.entry === "harness"
+                    ? "@areal/harness-ui"
+                    : component.entry === "compositions"
+                      ? "@areal/harness-ui/compositions"
+                      : `@areal/ui-web/${component.entry}`}
               </span>
             </div>
             <p>{component.summary}</p>

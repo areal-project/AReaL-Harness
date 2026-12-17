@@ -78,7 +78,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-vi.mock("@areal/ui/observe-resize", () => ({
+vi.mock("@areal/ui-web/observe-resize", () => ({
   observeResize: (_targets: unknown, callback: () => void) => {
     hooks.resize = callback;
     return () => {

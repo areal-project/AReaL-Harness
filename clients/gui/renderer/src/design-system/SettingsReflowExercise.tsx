@@ -1,10 +1,9 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { FeedbackNotice, Switch, ActionButton } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useState } from "react";
 import { SettingsPage } from "../settings/SettingsWorkspace.js";
 import { SettingsSelect } from "../settings/SettingsPageParts.js";
-import { Switch } from "../components/ui/switch.js";
-import { Feedback } from "../components/ui/feedback.js";
-import { ActionButton } from "../components/ui/action-button.js";
 
 // 固定题目内容；控件、变体和布局全部来自 Base，未连接真实通知服务。
 const content = {
@@ -112,15 +111,17 @@ export function SettingsReflowExercise({
               }
             />
           </SettingsGroupCard>
-          <Feedback
-            error={state === "failed" ? "模拟操作未受理，当前值已保留。" : undefined}
-            message={
+          <FeedbackNotice
+            layout="stacked"
+            {...feedbackProps(
+              (id) => id,
+              state === "failed" ? "模拟操作未受理，当前值已保留。" : undefined,
               state === "unknown"
                 ? "结果待核对，当前值已保留。"
                 : state === "busy"
                   ? "正在处理，当前值已保留。"
-                  : undefined
-            }
+                  : undefined,
+            )}
           />
           <ActionButton disabled>Unavailable preview action</ActionButton>
         </SettingsSection>

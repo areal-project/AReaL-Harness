@@ -12,18 +12,18 @@
 
 | 成员 | 合同 | 证据ID |
 | --- | --- | --- |
-| Button | [合同](../packages/ui/src/components/button/button.md) | E-CONTROLS, E-PLUGINS |
-| ActionButton | [合同](../renderer/src/components/ui/action-button.md) | E-CONTROLS |
-| Switch | [合同](../renderer/src/components/ui/switch.md) | E-CONTROLS, E-PLUGINS |
-| Select | [合同](../renderer/src/components/ui/select.md) | E-CONTROLS |
-| Feedback | [合同](../renderer/src/components/ui/feedback.md) | E-CONTROLS, E-PLUGINS |
+| Button | [合同](../packages/ui-web/src/components/button/button.md) | E-CONTROLS, E-PLUGINS |
+| ActionButton | [合同](../packages/ui-web/src/components/action-button/action-button.md) | E-CONTROLS |
+| Switch | [合同](../packages/ui-web/src/components/switch/switch.md) | E-CONTROLS, E-PLUGINS |
+| Select | [合同](../packages/ui-web/src/components/select/select.md) | E-CONTROLS |
+| FeedbackNotice | [合同](../packages/ui-web/src/components/feedback-notice/feedback-notice.md) | E-CONTROLS, E-PLUGINS |
 | SettingsPage | [合同](../renderer/src/settings/SettingsPageParts.md#settingspage) | E-SETTINGS |
 | SettingsSection | [合同](../renderer/src/settings/SettingsPageParts.md#settingssection) | E-SETTINGS |
 | SettingsGroupCard | [合同](../renderer/src/settings/SettingsPageParts.md#settingsgroupcard) | E-SETTINGS |
 | SettingsRow | [合同](../renderer/src/settings/SettingsPageParts.md#settingsrow) | E-SETTINGS |
 | SettingsSelect | [合同](../renderer/src/settings/SettingsPageParts.md#settingsselect) | E-SETTINGS |
-| SettingsSegmentedTabs | [合同](../renderer/src/settings/SettingsPageParts.md#settingssegmentedtabs) | E-SETTINGS, E-PLUGINS |
-| SettingsDisclosure | [合同](../renderer/src/settings/SettingsPageParts.md#settingsdisclosure) | E-SETTINGS, E-PLUGINS |
+| SegmentedControl | [合同](../renderer/src/settings/SettingsPageParts.md#segmentedcontrol) | E-SETTINGS, E-PLUGINS |
+| Disclosure | [合同](../renderer/src/settings/SettingsPageParts.md#disclosure) | E-SETTINGS, E-PLUGINS |
 | DecisionCard | [合同](../renderer/src/DecisionCard.md#decisioncard) | E-DECISION |
 | ApprovalRequest | [合同](../renderer/src/DecisionCard.md#approvalrequest) | E-DECISION |
 | CollapsibleText | [合同](../renderer/src/CollapsibleText.md) | E-DECISION |
@@ -32,61 +32,61 @@
 | TurnExecution | [合同](../renderer/src/Messages.md#turnexecution) | E-CONVERSATION |
 | ToolEvent | [合同](../renderer/src/Messages.md#toolevent) | E-CONVERSATION |
 | SettingsSearchInput | [合同](../renderer/src/settings/SettingsSearchInput.md) | E-PLUGINS |
-| SettingsDialog | [合同](../packages/ui/src/settings/settings-dialog/settings-dialog.md) | E-SETTINGS |
-| EmptySettings | [合同](../packages/ui/src/settings/settings-dialog/settings-dialog.md) | E-SETTINGS |
-| SettingsNavigation | [合同](../packages/ui/src/workbench/settings-navigation/settings-navigation.md) | E-SETTINGS |
-| ComposerSurface | [合同](../packages/ui/src/conversation/composer-surface/composer-surface.md) | E-CONVERSATION |
-| CommandDetails | [合同](../packages/ui/src/conversation/command-details/command-details.md) | E-CONVERSATION |
-| TaskContext | [合同](../packages/ui/src/conversation/task-context/task-context.md) | E-CONVERSATION |
-| ActivityGroup | [合同](../packages/ui/src/conversation/activity-group/activity-group.md) | E-CONVERSATION |
-| ActivityRow | [合同](../packages/ui/src/conversation/activity-row/activity-row.md) | E-CONVERSATION |
-| ImageDisclosure | [合同](../packages/ui/src/conversation/image-disclosure/image-disclosure.md) | E-CONVERSATION |
-| SubagentPanel | [合同](../packages/ui/src/conversation/subagent-panel/subagent-panel.md) | E-CONVERSATION |
-| ThinkingStatus | [合同](../packages/ui/src/conversation/thinking-status/thinking-status.md) | E-CONVERSATION |
-| ComposerToolbar | [合同](../packages/ui/src/conversation/composer-toolbar/composer-toolbar.md) | E-CONVERSATION |
-| AttachmentCard | [合同](../packages/ui/src/conversation/attachment-card/attachment-card.md) | E-CONVERSATION |
-| MarkdownBlockquote | [合同](../packages/ui/src/conversation/markdown-blockquote/markdown-blockquote.md) | E-CONVERSATION |
-| MarkdownUnorderedList | [合同](../packages/ui/src/conversation/markdown-list/markdown-list.md) | E-CONVERSATION |
-| MessageCodeBlock | [合同](../packages/ui/src/conversation/message-code-block/message-code-block.md) | E-CONVERSATION |
-| MarkdownSurface | [合同](../packages/ui/src/conversation/markdown-surface/markdown-surface.md) | E-CONVERSATION |
-| NativeContent | [合同](../packages/ui/src/conversation/native-content/native-content.md) | E-CONVERSATION |
-| QuestionCard | [合同](../packages/ui/src/conversation/question-card/question-card.md) | E-DECISION |
-| ThreadSummaryPanel | [合同](../packages/ui/src/conversation/thread-summary-panel/thread-summary-panel.md) | E-CONVERSATION |
-| WorkbenchShell | [合同](../packages/ui/src/workbench/workbench-shell/workbench-shell.md) | E-SETTINGS |
-| SidePaneFrame | [合同](../packages/ui/src/workbench/side-pane-frame/side-pane-frame.md) | E-CONVERSATION |
-| SidePaneLauncher | [合同](../packages/ui/src/workbench/side-pane-launcher/side-pane-launcher.md) | E-CONVERSATION |
-| TaskTitleOverflowText | [合同](../packages/ui/src/workbench/task-title-overflow/task-title-overflow.md) | E-SETTINGS |
-| MemoTaskItem | [合同](../packages/ui/src/workbench/task-list-item/task-list-item.md) | E-SETTINGS |
-| ResourceScope | [合同](../packages/ui/src/workbench/resource-controls/resource-controls.md) | E-RESOURCES |
-| ScheduledWorkspace | [合同](../packages/ui/src/workbench/scheduled-workspace/scheduled-workspace.md) | E-SETTINGS |
-| WorktreePicker | [合同](../packages/ui/src/worktree/worktree-picker/worktree-picker.md) | E-SETTINGS |
-| WorktreeStatus | [合同](../packages/ui/src/worktree/worktree-status/worktree-status.md) | E-SETTINGS |
-| WorktreeDirectory | [合同](../packages/ui/src/worktree/worktree-directory/worktree-directory.md) | E-SETTINGS |
-| WorktreeSettings | [合同](../packages/ui/src/worktree/worktree-settings/worktree-settings.md) | E-SETTINGS |
-| WorktreeWorkspace | [合同](../packages/ui/src/worktree/worktree-workspace/worktree-workspace.md) | E-SETTINGS |
-| Kbd | [合同](../packages/ui/src/components/kbd/kbd.md) | E-DECISION |
-| Badge | [合同](../packages/ui/src/components/badge/badge.md) | E-CONVERSATION |
-| Callout | [合同](../packages/ui/src/components/callout/callout.md) | E-SETTINGS |
-| EmptyState | [合同](../packages/ui/src/components/empty-state/empty-state.md) | E-SETTINGS |
-| ConfirmDialog | [合同](../packages/ui/src/components/confirm-dialog/confirm-dialog.md) | E-DECISION |
-| Sheet | [合同](../packages/ui/src/components/sheet/sheet.md) | E-SETTINGS |
-| ComposerRequestStack | [合同](../packages/ui/src/conversation/composer-request-stack/composer-request-stack.md) | E-DECISION |
-| WorkedForDivider | [合同](../packages/ui/src/conversation/worked-for-divider/worked-for-divider.md) | E-CONVERSATION |
-| ThreadFindBar | [合同](../packages/ui/src/conversation/thread-find-bar/thread-find-bar.md) | E-CONVERSATION |
-| PopoverSidebar | [合同](../packages/ui/src/workbench/popover-sidebar/popover-sidebar.md) | E-SETTINGS |
-| AutomationTemplateDialog | [合同](../packages/ui/src/workbench/automation-template-dialog/automation-template-dialog.md) | E-SETTINGS |
-| ShortcutCapture | [合同](../packages/ui/src/settings/shortcut-capture/shortcut-capture.md) | E-SETTINGS |
-| Attachments | [合同](../packages/ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
-| MarkdownTable | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
-| Attachment | [合同](../packages/ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
-| AttachmentPreview | [合同](../packages/ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
-| AttachmentInfo | [合同](../packages/ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
-| AttachmentRemove | [合同](../packages/ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
-| MarkdownTableHeader | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
-| MarkdownTableBody | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
-| MarkdownTableRow | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
-| MarkdownTableHead | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
-| MarkdownTableCell | [合同](../packages/ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| SettingsDialog | [合同](../packages/harness-ui/src/settings/settings-dialog/settings-dialog.md) | E-SETTINGS |
+| EmptySettings | [合同](../packages/harness-ui/src/settings/settings-dialog/settings-dialog.md) | E-SETTINGS |
+| SettingsNavigation | [合同](../packages/harness-ui/src/workbench/settings-navigation/settings-navigation.md) | E-SETTINGS |
+| ComposerSurface | [合同](../packages/harness-ui/src/conversation/composer-surface/composer-surface.md) | E-CONVERSATION |
+| CommandDetails | [合同](../packages/harness-ui/src/conversation/command-details/command-details.md) | E-CONVERSATION |
+| TaskContext | [合同](../packages/harness-ui/src/conversation/task-context/task-context.md) | E-CONVERSATION |
+| ActivityGroup | [合同](../packages/harness-ui/src/conversation/activity-group/activity-group.md) | E-CONVERSATION |
+| ActivityRow | [合同](../packages/harness-ui/src/conversation/activity-row/activity-row.md) | E-CONVERSATION |
+| ImageDisclosure | [合同](../packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md) | E-CONVERSATION |
+| SubagentPanel | [合同](../packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md) | E-CONVERSATION |
+| ThinkingStatus | [合同](../packages/harness-ui/src/conversation/thinking-status/thinking-status.md) | E-CONVERSATION |
+| ComposerToolbar | [合同](../packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md) | E-CONVERSATION |
+| AttachmentCard | [合同](../packages/harness-ui/src/conversation/attachment-card/attachment-card.md) | E-CONVERSATION |
+| MarkdownBlockquote | [合同](../packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.md) | E-CONVERSATION |
+| MarkdownUnorderedList | [合同](../packages/harness-ui/src/conversation/markdown-list/markdown-list.md) | E-CONVERSATION |
+| MessageCodeBlock | [合同](../packages/harness-ui/src/conversation/message-code-block/message-code-block.md) | E-CONVERSATION |
+| MarkdownSurface | [合同](../packages/harness-ui/src/conversation/markdown-surface/markdown-surface.md) | E-CONVERSATION |
+| NativeContent | [合同](../packages/harness-ui/src/conversation/native-content/native-content.md) | E-CONVERSATION |
+| QuestionCard | [合同](../packages/harness-ui/src/conversation/question-card/question-card.md) | E-DECISION |
+| ThreadSummaryPanel | [合同](../packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md) | E-CONVERSATION |
+| WorkbenchShell | [合同](../packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md) | E-SETTINGS |
+| SidePaneFrame | [合同](../packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md) | E-CONVERSATION |
+| SidePaneLauncher | [合同](../packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.md) | E-CONVERSATION |
+| TaskTitleOverflowText | [合同](../packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.md) | E-SETTINGS |
+| MemoTaskItem | [合同](../packages/harness-ui/src/workbench/task-list-item/task-list-item.md) | E-SETTINGS |
+| ResourceScope | [合同](../packages/harness-ui/src/workbench/resource-controls/resource-controls.md) | E-RESOURCES |
+| ScheduledWorkspace | [合同](../packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md) | E-SETTINGS |
+| WorktreePicker | [合同](../packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md) | E-SETTINGS |
+| WorktreeStatus | [合同](../packages/harness-ui/src/worktree/worktree-status/worktree-status.md) | E-SETTINGS |
+| WorktreeDirectory | [合同](../packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md) | E-SETTINGS |
+| WorktreeSettings | [合同](../packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md) | E-SETTINGS |
+| WorktreeWorkspace | [合同](../packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md) | E-SETTINGS |
+| Kbd | [合同](../packages/ui-web/src/components/kbd/kbd.md) | E-DECISION |
+| Badge | [合同](../packages/ui-web/src/components/badge/badge.md) | E-CONVERSATION |
+| Callout | [合同](../packages/ui-web/src/components/callout/callout.md) | E-SETTINGS |
+| EmptyState | [合同](../packages/ui-web/src/components/empty-state/empty-state.md) | E-SETTINGS |
+| ConfirmDialog | [合同](../packages/ui-web/src/components/confirm-dialog/confirm-dialog.md) | E-DECISION |
+| Sheet | [合同](../packages/ui-web/src/components/sheet/sheet.md) | E-SETTINGS |
+| ComposerRequestStack | [合同](../packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md) | E-DECISION |
+| WorkedForDivider | [合同](../packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md) | E-CONVERSATION |
+| ThreadFindBar | [合同](../packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md) | E-CONVERSATION |
+| PopoverSidebar | [合同](../packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md) | E-SETTINGS |
+| AutomationTemplateDialog | [合同](../packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md) | E-SETTINGS |
+| ShortcutCapture | [合同](../packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md) | E-SETTINGS |
+| Attachments | [合同](../packages/harness-ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
+| MarkdownTable | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| Attachment | [合同](../packages/harness-ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
+| AttachmentPreview | [合同](../packages/harness-ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
+| AttachmentInfo | [合同](../packages/harness-ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
+| AttachmentRemove | [合同](../packages/harness-ui/src/conversation/message-attachments/message-attachments.md) | E-CONVERSATION |
+| MarkdownTableHeader | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| MarkdownTableBody | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| MarkdownTableRow | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| MarkdownTableHead | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
+| MarkdownTableCell | [合同](../packages/harness-ui/src/conversation/markdown-table/markdown-table.md) | E-CONVERSATION |
 
 证据见 [Base索引](base-evidence.md)。
 
@@ -115,7 +115,7 @@ pnpm --dir clients/gui test:design
 pnpm --dir clients/gui test:design --conversation-exercise
 ```
 
-设置组合的挂载前提见 [SettingsPage 生产上下文](../packages/ui/src/settings/settings-page/settings-page.md#生产上下文)。
+设置组合的挂载前提见 [SettingsPage 生产上下文](../packages/harness-ui/src/settings/settings-page/settings-page.md#生产上下文)。
 
 ## 候选快照的探索题
 

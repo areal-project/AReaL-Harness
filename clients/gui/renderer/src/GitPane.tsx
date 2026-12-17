@@ -1,4 +1,31 @@
-import { TitleTooltip } from "@areal/ui";
+import {
+  TitleTooltip,
+  Button,
+  Input,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuGroup,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
+import {
+  Command,
+  CommandInput,
+  CommandList,
+  CommandGroup,
+  CommandItem,
+  CommandEmpty,
+} from "@areal/ui-web/command";
 import { presentError, type PresentedError } from "./errors/errorCopy.js";
 import { JumpToFileIcon } from "./GitPaneChangeCard.js";
 import {
@@ -16,11 +43,9 @@ import {
   type CommitChoice,
   type BranchChoice,
 } from "./gitReviewState.js";
-import { observeResize } from "@areal/ui/observe-resize";
 // Toolbar, empty state and change-card layout adapted from ZCode GitPane.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useOperation } from "./useOperation.js";
-import { Button } from "./components/ui/button.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import {
   ReviewDiffLayoutGlyph,
@@ -32,32 +57,9 @@ import {
   MenuChevronIcon as ChevronDown,
   NavigationForwardIcon as ArrowRight,
 } from "./interfaceIcons.js";
-import { Input } from "./components/ui/input.js";
 import { GitPaneChangeCard, type FileChange } from "./GitPaneChangeCard.js";
 import type { Action, PlatformServices } from "./services.js";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuCheckboxItem,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuGroup,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-} from "./components/ui/dropdown-menu.js";
 import { GitActions } from "./GitActions.js";
-import { Popover, PopoverTrigger, PopoverContent } from "./components/ui/popover.js";
-import {
-  Command,
-  CommandInput,
-  CommandList,
-  CommandGroup,
-  CommandItem,
-  CommandEmpty,
-} from "./components/ui/command.js";
 import type { SelectedLineRange, FileDiffOptions, DiffLineAnnotation } from "@pierre/diffs";
 import type { ReactNode } from "react";
 import { ReviewFileTree } from "./ReviewFileTree.js";
@@ -72,7 +74,7 @@ import {
   type ReviewCommentDraft,
   type ReviewVersion,
 } from "./reviewComments.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 // File lookup glyph from the saved Codex 26.928 readonly CDP geometry.
 
 export function GitPane({
@@ -1195,22 +1197,25 @@ export function GitPane({
         </p>
       )}
       {!busy && !error && unavailableFiles.length > 0 && (
-        <SettingsDisclosure
-          className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle"
-          title={
-            <span role="status">
-              {t("chat.files.excluded", { count: unavailableFiles.length })}
-            </span>
-          }
-        >
-          <ul className="max-h-32 overflow-auto">
-            {unavailableFiles.map((file) => (
-              <li key={file.path} className="break-words">
-                {file.path}：{file.reason}
-              </li>
-            ))}
-          </ul>
-        </SettingsDisclosure>
+        <div className="shrink-0 px-3 py-2 text-ui-sm text-foreground-subtle">
+          <Disclosure
+            variant="text-action"
+
+            title={
+              <span role="status">
+                {t("chat.files.excluded", { count: unavailableFiles.length })}
+              </span>
+            }
+          >
+            <ul className="max-h-32 overflow-auto">
+              {unavailableFiles.map((file) => (
+                <li key={file.path} className="break-words">
+                  {file.path}：{file.reason}
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        </div>
       )}
       {(storageError || commentError) && (
         <p role="alert" className="px-3 py-2 text-ui-sm text-destructive">

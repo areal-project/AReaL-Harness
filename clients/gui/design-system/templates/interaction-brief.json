@@ -2,18 +2,8 @@
   "schemaVersion": 1,
   "purpose": "Design-time brief; not a runtime page DSL. Example for settings stage one.",
   "intent": "调整界面偏好，检查结果后返回原任务",
-  "interactionFamilies": [
-    "I-MANAGE",
-    "I-DECIDE",
-    "I-READ"
-  ],
-  "supportingFamilies": [
-    "I-NAV",
-    "I-INPUT",
-    "I-RETURN",
-    "I-OBSERVE",
-    "I-RECOVER"
-  ],
+  "interactionFamilies": ["I-MANAGE", "I-DECIDE", "I-READ"],
+  "supportingFamilies": ["I-NAV", "I-INPUT", "I-RETURN", "I-OBSERVE", "I-RECOVER"],
   "composition": "P-SETTINGS",
   "components": [
     "SettingsPage",
@@ -22,18 +12,10 @@
     "SettingsRow",
     "SettingsSelect",
     "Switch",
-    "SettingsDisclosure"
+    "Disclosure"
   ],
-  "must": [
-    "MANAGE-OWNER-01",
-    "DECIDE-RESULT-01",
-    "READ-CONTINUITY-01"
-  ],
-  "defaults": [
-    "MANAGE-DEFAULT-01",
-    "DECIDE-DEFAULT-01",
-    "READ-DEFAULT-01"
-  ],
+  "must": ["MANAGE-OWNER-01", "DECIDE-RESULT-01", "READ-CONTINUITY-01"],
+  "defaults": ["MANAGE-DEFAULT-01", "DECIDE-DEFAULT-01", "READ-DEFAULT-01"],
   "decisions": [
     {
       "rule": "READ-DEFAULT-01",
@@ -43,23 +25,11 @@
   ],
   "exceptions": [],
   "conditions": {
-    "themes": [
-      "dark",
-      "light"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
+    "themes": ["dark", "light"],
+    "fontSizes": [14, 18],
     "windowContentSizes": [
-      [
-        1440,
-        960
-      ],
-      [
-        1000,
-        720
-      ]
+      [1440, 960],
+      [1000, 720]
     ]
   },
   "acceptance": [
@@ -69,9 +39,6 @@
     "窄窗大字号控件可达",
     "返回原任务保留草稿"
   ],
-  "unknowns": [
-    "未注入所有保存故障",
-    "未做独立泛化或安装包验证"
-  ],
+  "unknowns": ["未注入所有保存故障", "未做独立泛化或安装包验证"],
   "evidenceOwner": "exercises/settings-stage1.md"
 }

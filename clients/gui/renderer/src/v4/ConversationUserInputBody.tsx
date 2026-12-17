@@ -1,8 +1,8 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { observeResize } from "@areal/ui/observe-resize";
 import { cn } from "@/components/lib/utils.js";
-import { Button } from "@/components/ui/button.js";
+import { Button } from "@areal/ui-web";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 const COLLAPSED_USER_INPUT_CONTENT_MAX_HEIGHT_PX = 120;

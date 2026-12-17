@@ -1,5 +1,5 @@
+import { Button, Input } from "@areal/ui-web";
 import type { BrowserHumanFrame } from "@areal/client/protocol";
-import { Button, Input } from "@areal/ui";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { PlatformServices } from "../services.js";

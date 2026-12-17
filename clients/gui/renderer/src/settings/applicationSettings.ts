@@ -1,5 +1,5 @@
-import { DEFAULT_THEME_INPUTS } from "@areal/ui/theme-defaults";
-export { readableForeground, paletteVariables } from "@areal/ui/theme";
+import { DEFAULT_THEME_INPUTS } from "@areal/ui-tokens/theme-defaults";
+export { readableForeground, paletteVariables } from "@areal/ui-tokens/theme";
 import type { AppLocale } from "../i18n/messages.js";
 import type { PermissionPreset } from "../permissions.js";
 export const UI_FONTS = {

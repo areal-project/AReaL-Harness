@@ -1,8 +1,8 @@
+import { Button } from "@areal/ui-web";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "./errors/errorCopy.js";
 import { CalendarClock, X } from "lucide-react";
 import { NavigationBackIcon } from "./interfaceIcons.js";
-import { Button } from "./components/ui/button.js";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import type { LexicalChatInputHandle } from "./LexicalChatInput.js";
 import { useApplicationPreferences } from "./settings/applicationPreferences.js";

@@ -1,6 +1,5 @@
+import { Callout, Disclosure } from "@areal/ui-web";
 import React from "react";
-import { Callout } from "@areal/ui";
-import { SettingsDisclosure } from "@areal/ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { formatUserError } from "./botErrorCopy.js";
 
@@ -30,13 +29,14 @@ export function BotErrorCallout({
         <strong className="bot-error-summary">{copy.summary}</strong>
         <p className="bot-error-guidance">{copy.guidance}</p>
         {copy.detail && (
-          <SettingsDisclosure
+          <Disclosure
+            variant="text-action"
             title={t("bots.errorExtra.technicalDetails")}
             expandLabel={t("bots.errorExtra.expand")}
             collapseLabel={t("bots.errorExtra.collapse")}
           >
             <pre className="bot-card-pre">{copy.detail}</pre>
-          </SettingsDisclosure>
+          </Disclosure>
         )}
       </div>
     </Callout>

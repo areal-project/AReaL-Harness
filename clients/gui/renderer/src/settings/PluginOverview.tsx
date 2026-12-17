@@ -1,6 +1,6 @@
+import { Button, FeedbackNotice } from "@areal/ui-web";
 import type { PluginPresentation } from "./pluginPresentation.js";
 import { useI18n, type MessageId } from "../i18n/IntlProvider.js";
-import { Button, FeedbackNotice } from "@areal/ui";
 
 export const pluginStateMessages: Record<PluginPresentation["state"], MessageId> = {
   unknown: "settings.pluginCenter.operationResultUnconfirmed",

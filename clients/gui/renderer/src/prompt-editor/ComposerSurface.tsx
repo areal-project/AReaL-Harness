@@ -1,2 +1,2 @@
 import "./ComposerSurface.css";
-export { ComposerSurface, ComposerToolbar } from "@areal/ui/compositions";
+export { ComposerSurface, ComposerToolbar } from "@areal/harness-ui/compositions";

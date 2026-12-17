@@ -1,7 +1,6 @@
+import { Button, Input } from "@areal/ui-web";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 const TID_MODEL_PROVIDER_API_KEY_INPUT = "provider-api-key";
-import { Button } from "../../components/ui/button.js";
-import { Input } from "../../components/ui/input.js";
 import { useZCodeIntl } from "../../i18n/IntlProvider.js";
 import { TECHNICAL_INPUT_ATTRIBUTES } from "../../lib/technicalInputAttributes.js";
 

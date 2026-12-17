@@ -1,10 +1,8 @@
-import { Textarea } from "@areal/ui";
+import { Textarea, Input, SegmentedControl } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useState } from "react";
-import { Input } from "../components/ui/input.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import type { Data } from "../services.js";
 
 /** 表单与 JSON 两种写法，字段与插件 `.mcp.json` 里 mcpServers 的单个服务一致。 */
@@ -30,7 +28,7 @@ export function McpConfigEditor({
   const http = typeof config?.url === "string";
   return (
     <>
-      <SettingsSegmentedTabs
+      <SegmentedControl
         items={[
           { value: "form", label: t("settings.mcpConfigEditor.form") },
           { value: "json", label: "JSON" },
@@ -121,7 +119,10 @@ export function McpConfigEditor({
               </label>
             </>
           )}
-          <SettingsDisclosure title={<> {t("settings.mcpConfigEditor.advancedSettings")}</>}>
+          <Disclosure
+            variant="text-action"
+            title={<> {t("settings.mcpConfigEditor.advancedSettings")}</>}
+          >
             <div className="settings-form mt-3">
               {!http && (
                 <>
@@ -183,7 +184,7 @@ export function McpConfigEditor({
                 />
               </label>
             </div>
-          </SettingsDisclosure>
+          </Disclosure>
         </>
       )}
     </>

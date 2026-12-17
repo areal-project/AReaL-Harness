@@ -14,18 +14,18 @@
 | <!-- rule:R-CONVERSATION-007 --> 连续更新打断阅读或混淆权限 | 摘要不抢焦点、不定时生成、不推断执行结果；原活动记录独立保留 | 更新不提交/重试，来源/草稿/子任务选择不随文字变化重置 |
 | <!-- rule:R-CONVERSATION-008 --> MD存在但像薄说明书、在站点不可见 | 实现旁MD维护完整结构与元数据；站点显示关联、原文与该组件的独立示例 | 每份目录组件可找到同目录MD、用途与状态、类型API和可操作例子，生成检查拒绝缺失结构 |
 
-引用 [R-CONVERSATION-009](../../../clients/gui/packages/ui/src/conversation/task-context/task-context.md)。
+引用 [R-CONVERSATION-009](../../../clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md)。
 
 <!-- rule:R-CONVERSATION-010 -->
 宿主适配位于 [ConversationSystemPreview](../../../clients/gui/renderer/src/design-system/ConversationSystemPreview.tsx)，固定数据位于 [conversationSystemScenario](../../../clients/gui/renderer/src/design-system/conversationSystemScenario.ts)。活动、图片和右侧基本外观已由私有包的实验对话组件提供；本地 CSS 仅保留页面布局与 ToolEvent/SentAttachment 适配。复用原 CommandDetails、ConversationComposer 和 WorkbenchShell。图片来自既有仓库示例，文件/网页/变更/子任务详情是本地说明，不读取真实项目、不执行命令、不连接 Core 或供应商。
 
 | 实验组件 | 就近规范 | 预览实践 |
 | --- | --- | --- |
-| <!-- rule:R-CONVERSATION-011 --> ActivityGroup | [活动分组合同](../../../clients/gui/packages/ui/src/conversation/activity-group/activity-group.md) | 30项原 ToolEvent，纵向滚动、增量/完成保留展开、折叠外状态 |
-| <!-- rule:R-CONVERSATION-012 --> ImageDisclosure | [图片折叠合同](../../../clients/gui/packages/ui/src/conversation/image-disclosure/image-disclosure.md) | 默认收起、原图片查看器、引用不可用仍保留反馈 |
-| <!-- rule:R-CONVERSATION-013 --> TaskContext | [上下文合同](../../../clients/gui/packages/ui/src/conversation/task-context/task-context.md) | Section/Item/Sources 组合变更、项目、子任务、来源；宿主返回与草稿保留 |
-| SubagentPanel | [子代理面板合同](../../../clients/gui/packages/ui/src/conversation/subagent-panel/subagent-panel.md) | 入口→分状态全部列表→子任务历史→原列表；过多完成项展开 |
-| <!-- rule:R-CONVERSATION-014 --> ThinkingStatus | [思考提示合同](../../../clients/gui/packages/ui/src/conversation/thinking-status/thinking-status.md) | 左到右扫光、静态减少动效、不可见/后台停止 |
+| <!-- rule:R-CONVERSATION-011 --> ActivityGroup | [活动分组合同](../../../clients/gui/packages/harness-ui/src/conversation/activity-group/activity-group.md) | 30项原 ToolEvent，纵向滚动、增量/完成保留展开、折叠外状态 |
+| <!-- rule:R-CONVERSATION-012 --> ImageDisclosure | [图片折叠合同](../../../clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md) | 默认收起、原图片查看器、引用不可用仍保留反馈 |
+| <!-- rule:R-CONVERSATION-013 --> TaskContext | [上下文合同](../../../clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md) | Section/Item/Sources 组合变更、项目、子任务、来源；宿主返回与草稿保留 |
+| SubagentPanel | [子代理面板合同](../../../clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md) | 入口→分状态全部列表→子任务历史→原列表；过多完成项展开 |
+| <!-- rule:R-CONVERSATION-014 --> ThinkingStatus | [思考提示合同](../../../clients/gui/packages/harness-ui/src/conversation/thinking-status/thinking-status.md) | 左到右扫光、静态减少动效、不可见/后台停止 |
 
 这些组件均从 `@areal/ui/experimental` 消费，独立样式为 `@areal/ui/conversation.css`。[UI 包预览](../../../clients/gui/renderer/design-system.html?ui-library)用普通活动文本、原生图片和本地动作独立消费同一组件，不加载 renderer 工作台样式。API、组件索引、Agent 索引和 Markdown 来自包构建，尚未提升为稳定入口或 Base 准入。
 

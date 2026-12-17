@@ -1,3 +1,12 @@
+import {
+  Button,
+  Textarea,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@areal/ui-web";
 import type { Data, Action } from "../services.js";
 import { useState, useRef } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -9,15 +18,6 @@ import {
   safeWritePreference,
   writeSubmissionIdentity,
 } from "../resilience/safeStorage.js";
-import { Button } from "../components/ui/button.js";
-import { Textarea } from "../components/ui/textarea.js";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select.js";
 import { channelQuestions, channelQuestionOptions } from "../data-shapes.js";
 import { date } from "./taskPresentation.js";
 import type { ReadChannel } from "./types.js";

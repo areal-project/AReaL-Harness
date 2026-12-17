@@ -15,7 +15,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelTrajectoryPane } from '/src/ModelTrajectoryPane.tsx';
 import { ApplicationIntlProvider } from '/src/i18n/IntlProvider.tsx';
-import { TooltipProvider } from '/src/components/ui/tooltip.tsx';
+import { TooltipProvider } from '/@id/@areal/ui-web';
 import '/src/styles.css'; import '/src/workbench.css';
 const now=Date.now();
 const item=(id,text)=>({id,type:'agentMessage',text});

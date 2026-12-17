@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@areal/ui-web";
 import { markRendererStartup } from "./state/startupTiming.js";
 markRendererStartup("module_eval");
 import { BrowserHostAuthGate } from "./BrowserHostAuthStatus.js";
@@ -13,7 +14,6 @@ import { parseStandaloneSurface } from "./standaloneSurfaceRoute.js";
 // is emitted after workbench.css and wins over the legacy `.settings-*` rules still there.
 import "./styles.css";
 import "./workbench.css";
-import { TooltipProvider } from "./components/ui/tooltip.js";
 import { App } from "./App.js";
 import { initializeDesktopServices, notifyDesktopPresentReady } from "./desktop-services.js";
 import { createDesktopSessionCache } from "./desktop-session-cache.js";

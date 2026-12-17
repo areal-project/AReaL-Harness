@@ -1,12 +1,13 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { FeedbackNotice, Button } from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, type MessageId, type Translate, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { Button } from "../components/ui/button.js";
 
-import { Feedback, useResource } from "./common.js";
+import { useResource } from "./common.js";
 
 import { subscriptionProjection } from "./provider-ui-state.js";
 import type { Action, CommandParams, Data } from "../services.js";
@@ -120,9 +121,13 @@ export function ChatGPTSubscription({
           </Button>
         }
       >
-        <Feedback
-          error={error || resource.error || value?.error || value?.modelError}
-          message={message}
+        <FeedbackNotice
+          layout="stacked"
+          {...feedbackProps(
+            t,
+            error || resource.error || value?.error || value?.modelError,
+            message,
+          )}
         />
         <SettingsGroupCard>
           <SettingsRow
@@ -234,7 +239,10 @@ export function ChatGPTSubscription({
           </Button>
         )}
         {value?.diagnostic && (
-          <SettingsDisclosure title={<> {t("settings.chatGPTSubscription.diagnostics")}</>}>
+          <Disclosure
+            variant="text-action"
+            title={<> {t("settings.chatGPTSubscription.diagnostics")}</>}
+          >
             <p className="settings-muted break-all">
               {value.diagnostic.code} · {value.diagnostic.phase}
               {value.diagnostic.httpStatus
@@ -244,7 +252,7 @@ export function ChatGPTSubscription({
                 ? t("settings.subscription.requestId", { id: value.diagnostic.requestId })
                 : ""}
             </p>
-          </SettingsDisclosure>
+          </Disclosure>
         )}
         {value?.authenticated && (
           <div className="subscription-models-footer flex flex-wrap items-center justify-between gap-3 pt-1">

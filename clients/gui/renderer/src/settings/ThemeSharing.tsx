@@ -1,16 +1,16 @@
-import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { Copy, Download } from "lucide-react";
-import { useState } from "react";
-import { Button } from "../components/ui/button.js";
-import { Textarea } from "../components/ui/textarea.js";
 import {
+  Button,
+  Textarea,
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "../components/ui/dialog.js";
+} from "@areal/ui-web";
+import { useI18n, UiMessageError, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
+import { Copy, Download } from "lucide-react";
+import { useState } from "react";
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
 import {
   CODE_FONTS,

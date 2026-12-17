@@ -133,7 +133,7 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertIsNotNone(expected_base)
         for path in (
             "clients/gui/renderer/src/Composer.tsx",
-            "clients/gui/packages/ui/src/theme.ts",
+            "clients/gui/packages/ui-tokens/src/theme.ts",
         ):
             with self.subTest(path=path):
                 steps = pre_review.build_steps(ROOT, [path], base="HEAD")

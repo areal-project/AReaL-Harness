@@ -7,7 +7,7 @@
     },
     {
       "id": "host-ui-class",
-      "title": "宿主禁穿透 @areal/ui 内部类名（.areal-*）"
+      "title": "宿主禁穿透 @areal/ui-web 内部类名（.areal-*）"
     },
     {
       "id": "native-control",

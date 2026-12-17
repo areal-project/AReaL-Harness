@@ -1,0 +1,36 @@
+.aui-input {
+  @apply w-full min-w-0 border border-input-border bg-input text-foreground transition-colors outline-none file:inline-flex file:border-0 file:bg-transparent file:font-medium file:text-foreground placeholder:text-foreground-subtlest hover:border-input-border-hover focus-visible:border-input-border-focused focus-visible:bg-input-focused focus-visible:ring-0 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-(--opacity-disabled) aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40;
+}
+.aui-input-bare {
+  @apply border-0 bg-transparent px-0 hover:border-transparent focus-visible:border-transparent focus-visible:bg-transparent;
+}
+.aui-input-inline-heading {
+  @apply h-auto border-0 bg-transparent px-0 py-0 text-ui-heading font-semibold hover:border-transparent focus-visible:border-transparent focus-visible:bg-transparent;
+}
+.aui-input-inline-subtle {
+  @apply h-auto border-0 bg-transparent px-0 py-0 text-ui-sm text-foreground-subtle hover:border-transparent focus-visible:border-transparent focus-visible:bg-transparent;
+}
+.aui-input-xs {
+  @apply min-h-(--spacing-6) min-w-(--spacing-6) h-control-xs rounded-sm px-2 py-0.5 text-ui-base file:h-4 file:text-ui-base;
+}
+.aui-input-sm {
+  @apply h-control-sm rounded-control px-2 py-0.5 text-ui-base/relaxed file:h-control-xs file:text-ui-base/relaxed;
+}
+.aui-input-default {
+  @apply h-control rounded-control px-2 py-0.5 text-ui-base md:text-ui-base/relaxed file:h-control-sm file:text-ui-base/relaxed;
+}
+.aui-input-lg {
+  @apply h-control-lg rounded-overlay px-3 py-1.5 text-ui-base file:h-control-sm file:text-ui-base;
+}
+.aui-input-touch {
+  @apply min-h-(--size-touch-target) min-w-(--size-touch-target) rounded-control px-2 py-0.5 text-ui-lg md:text-ui-lg;
+}
+.aui-input-center {
+  @apply text-center;
+}
+.aui-input-strong {
+  @apply font-semibold;
+}
+.aui-input-end-action {
+  @apply pr-10;
+}

@@ -1,10 +1,8 @@
-import { DelayedVisible } from "@areal/ui";
+import { DelayedVisible, Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
-import { Button } from "@areal/ui";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { useEffect, useRef, useState } from "react";
 import { Box } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.js";
 import { CloseIcon } from "./interfaceIcons.js";
 import type { Action, Data } from "./services.js";
 import type { ComposerCatalogData, ComposerCatalogEntry } from "./prompt-editor/ComposerCatalog.js";

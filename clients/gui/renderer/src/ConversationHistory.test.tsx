@@ -27,11 +27,12 @@ vi.mock("react", async (original) => {
   };
 });
 vi.mock("./i18n/IntlProvider.js", () => ({ useI18n: () => ({ t: (id: string) => id }) }));
-vi.mock("@areal/ui", () => ({
+vi.mock("@areal/ui-web", () => ({
+  Button: () => null,
   DelayedVisible: ({ children }: { children: unknown }) => children,
   TitleTooltip: ({ children }: { children: unknown }) => children,
 }));
-vi.mock("./components/ui/button.js", () => ({ Button: () => null }));
+
 vi.mock("./ApprovalRequest.js", () => ({ ApprovalRequest: () => null }));
 vi.mock("./AskUserQuestion.js", () => ({ AskUserQuestion: () => null }));
 

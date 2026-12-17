@@ -1,4 +1,14 @@
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@areal/ui-web";
 import {
   useCallback,
   useEffect,
@@ -14,16 +24,6 @@ import { ApprovalRequest } from "../ApprovalRequest.js";
 import { ConversationComposer } from "../ConversationComposer.js";
 import { Messages } from "../Messages.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
-import { Button } from "../components/ui/button.js";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.js";
 import { SettingsPage } from "../settings/SettingsWorkspace.js";
 import { SettingsSelect, SettingsSwitch } from "../settings/SettingsPageParts.js";
 import {

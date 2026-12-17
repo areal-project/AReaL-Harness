@@ -1,1 +1,1 @@
-export { cn } from "@areal/ui/cn";
+export { cn } from "@areal/ui-web/cn";

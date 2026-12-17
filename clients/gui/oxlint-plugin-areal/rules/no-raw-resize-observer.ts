@@ -26,7 +26,7 @@ export default defineRule({
         context.report({
           node: node.callee,
           message:
-            "R-CHECK-017: Use observeResize from @areal/ui/observe-resize. React may defer size-derived DOM updates to a later frame; the shared helper flushes them during delivery.",
+            "R-CHECK-017: Use observeResize from @areal/ui-web/observe-resize. React may defer size-derived DOM updates to a later frame; the shared helper flushes them during delivery.",
         });
       },
     };

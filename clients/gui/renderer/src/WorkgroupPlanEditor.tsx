@@ -1,17 +1,17 @@
-import { Checkbox } from "@areal/ui";
-import { useI18n } from "./i18n/IntlProvider.js";
-import { useEffect, useRef, useState } from "react";
-import { Button } from "./components/ui/button.js";
-import { Textarea } from "./components/ui/textarea.js";
 import {
+  Checkbox,
+  Button,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "./components/ui/select.js";
+} from "@areal/ui-web";
+import { useI18n } from "./i18n/IntlProvider.js";
+import { useEffect, useRef, useState } from "react";
 import type { Data } from "./services.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 type Task = {
   id: string;
@@ -334,7 +334,7 @@ export function WorkgroupPlanEditor({
               />
             </label>
             <p className="text-foreground-subtle">{t("common.workgroups.dependencyHelp")}</p>
-            <SettingsDisclosure title="阶段配置与检查">
+            <Disclosure variant="text-action" title="阶段配置与检查">
               <div className="mt-2 flex flex-col gap-2">
                 <Select
                   value={config.agentProfile ? versionKey(config.agentProfile) : "inherit"}
@@ -488,7 +488,7 @@ export function WorkgroupPlanEditor({
                   添加阶段检查
                 </Button>
               </div>
-            </SettingsDisclosure>
+            </Disclosure>
             {!old && (
               <Button
                 size="sm"

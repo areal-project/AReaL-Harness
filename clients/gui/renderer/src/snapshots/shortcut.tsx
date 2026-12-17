@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { Camera } from "lucide-react";
 import { errorText } from "../errors/errorCopy.js";
 import type { Translate } from "../i18n/IntlProvider.js";
@@ -9,7 +10,6 @@ import {
   type SnapShotModifier,
   type SnapShotServices,
 } from "../services.js";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { matchesShortcutBinding, setShortcutRecordingActive } from "../shortcuts/bindings.js";
 import { SHORTCUT_COMMANDS } from "../shortcuts/shortcutCommands.js";

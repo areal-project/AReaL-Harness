@@ -1,11 +1,11 @@
-import { SettingsGroupCard, SettingsRow } from "@areal/ui/compositions";
+import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
+import { Button } from "@areal/ui-web";
 import { useRef, useState } from "react";
 import { ConversationComposer } from "../ConversationComposer.js";
 import { SideChatPane } from "../SideChatPane.js";
 import { SidePane } from "../app-shell/SidePane.js";
 import { WorkbenchShell } from "../app-shell/WorkbenchShell.js";
 import { Messages } from "../Messages.js";
-import { Button } from "../components/ui/button.js";
 import { SettingsDialog } from "../settings/common.js";
 import { SettingsSelect } from "../settings/SettingsPageParts.js";
 import type { Action, Data } from "../services.js";

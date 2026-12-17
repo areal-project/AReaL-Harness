@@ -1,7 +1,7 @@
+import { Button } from "@areal/ui-web";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
 import { PluginConnectionPanel } from "../PluginConnectionPanel.js";
-import { Button } from "../../components/ui/button.js";
 import { PluginInstallReview } from "../PluginInstallReview.js";
 
 import { failureText } from "../usePluginSubmission.js";

@@ -1,14 +1,14 @@
+import { Button, Input } from "@areal/ui-web";
+import { SettingsGroupCard } from "@areal/harness-ui/compositions";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { errorCode, presentError } from "../errors/errorCopy.js";
 import { Smartphone } from "lucide-react";
-import { Button, Input } from "@areal/ui";
-import { SettingsGroupCard } from "@areal/ui/compositions";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import { MobileAdvancedNetwork, networkDiagnostics } from "./MobileAdvancedNetwork.js";
 import { MobileAddDevice, type AddDeviceStep } from "./MobileAddDevice.js";
 import { RelayServicePanel } from "./RelayServicePanel.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { MobileDevices } from "./MobileDevices.js";
 import "./MobileSettings.css";
 
@@ -627,9 +627,9 @@ export function MobileSettings({
         <div className="remote-error" role="alert">
           <p>{formatUiMessage(t, error) || state.directError || formatUiMessage(t, statusError)}</p>
           {(errorDetail || (!error && !state.directError && statusErrorDetail)) && (
-            <SettingsDisclosure title={t("recovery.details")}>
+            <Disclosure variant="text-action" title={t("recovery.details")}>
               <code className="remote-muted">{errorDetail || statusErrorDetail}</code>
-            </SettingsDisclosure>
+            </Disclosure>
           )}
         </div>
       )}

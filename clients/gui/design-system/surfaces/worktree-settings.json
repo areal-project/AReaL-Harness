@@ -5,31 +5,15 @@
   "pattern": "P-SETTINGS",
   "target": "renderer/src/settings/WorktreesSettings.tsx",
   "runtime": "desktop",
-  "interactionFamilies": [
-    "I-MANAGE",
-    "I-INPUT",
-    "I-RETURN",
-    "I-RECOVER"
-  ],
+  "interactionFamilies": ["I-MANAGE", "I-INPUT", "I-RETURN", "I-RECOVER"],
   "reference": {
     "kind": "screenshot",
     "visualTarget": "WT-R03 General、WT-R01 项目列表、WT-R02 / WT-R07 环境编辑；规则正文：design-system/worktrees.md。用户原图留本地，代表状态对照见 design-system/exercises/worktrees.md。"
   },
   "slots": {
-    "label": [
-      "SettingsRow",
-      "SettingsSection"
-    ],
-    "control": [
-      "Button",
-      "Switch",
-      "SettingsSelect",
-      "SettingsSegmentedTabs"
-    ],
-    "detail": [
-      "SettingsDisclosure",
-      "Feedback"
-    ]
+    "label": ["SettingsRow", "SettingsSection"],
+    "control": ["Button", "Switch", "SettingsSelect", "SegmentedControl"],
+    "detail": ["Disclosure", "FeedbackNotice"]
   },
   "states": [
     {
@@ -94,22 +78,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "遵循 WT-SETTINGS-01、WT-LIST-01、WT-ENV-01～02、WT-ACTION-01",

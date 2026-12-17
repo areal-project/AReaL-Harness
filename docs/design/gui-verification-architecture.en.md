@@ -20,7 +20,7 @@ This document defines the layered verification boundaries, single-source-of-trut
 | `clients/gui/scripts/journey-manifest.json` | Journey IDs, trigger paths, shared boundaries, declared `surfaces`, authorities, required checks, and `terminalFacts` | Preserves one business evidence runner per journey; `python3 scripts/check-journeys.py --coverage` dynamically computes the `Journey × Surface × Artifact` gap view and `linuxWebCoreEligible` status. |
 | `clients/gui/scripts/test-manifest.json` and `scripts/ci-scope.py` | Executable `test:*` commands, platforms, true requirements, and diff-to-plan shard mapping | `clients/gui/scripts/support/manifest-requirements.mts` audits AST Electron launch signals against `requires` to reject missing or unused `electron` tags; `ci-scope.py` emits `web_core_matrix` for Linux headless real-Core shadow runs. |
 | Runners and `scripts/verification-evidence.py` | Business facts, authoritative observations, screenshots, cleanup receipts, identity checks, and artifact SHA-256 hashes | Records `actualSurface`, `ownerMode` (`headless-gui-source` / `electron-desktop`), and explicit unverified gaps. |
-| `clients/gui/packages/ui/skills/areal-ui-critique/SKILL.md` | L4 independent cognitive walkthrough and interaction-mechanics review contract | Consumes captured screenshots or zero-Electron isolated instances across Quick / Standard / Release tiers. |
+| `clients/gui/packages/ui-web/skills/areal-ui-critique/SKILL.md` | L4 independent cognitive walkthrough and interaction-mechanics review contract | Consumes captured screenshots or zero-Electron isolated instances across Quick / Standard / Release tiers. |
 
 ## 3. Five-Layer Verification Stack
 

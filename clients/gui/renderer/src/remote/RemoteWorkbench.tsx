@@ -1,7 +1,7 @@
+import { ComposerActionButton } from "@areal/harness-ui/compositions";
+import { DelayedVisible, Button, TooltipProvider } from "@areal/ui-web";
 import { projectedTurns } from "./session-projection.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { ComposerActionButton } from "@areal/ui/compositions";
-import { DelayedVisible } from "@areal/ui";
 import { ApplicationIntlProvider, useZCodeIntl } from "../i18n/IntlProvider.js";
 import { createRoot } from "react-dom/client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -10,8 +10,6 @@ import { ConversationComposer } from "../ConversationComposer.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { ComposerQueue } from "../ComposerQueue.js";
 import { GoalCard } from "../Goal.js";
-import { Button } from "../components/ui/button.js";
-import { TooltipProvider } from "../components/ui/tooltip.js";
 import { ControlHintTooltip } from "../ControlHintTooltip.js";
 import {
   ProjectFolderIcon,

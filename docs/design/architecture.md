@@ -175,7 +175,7 @@ Fork 与 Side 复用 Core/Runtime 的会话、历史和执行所有者。`conver
 
 获授权的本机用户可在项目和线程对应的规范工作区内登记相对 HTML 路径。Host 拒绝符号链接和越界访问，核对文件身份并限制入口为 20 MiB。非透明 documentRef 绑定目标和代次。exactHtml 和 workspaceDirectory 强制执行 MIME、私有请求头及 CSP。Agent 另行审批并绑定文件摘要。不开放任意文件网址或目标路径。一次性下载要求前台焦点和用户亲自选址。取消、失焦、切换标签、系统选择器不可用或超过 64 MiB 都会中止并清理临时数据。
 
-客户端设计规则与页面模式归 [`clients/gui/design-system/`](../../clients/gui/design-system/README.md)。首批基础值、纯调色板、基础控件，以及Composer表面/工具栏和设置页面/分区/组/行的纯布局由私有 workspace 包 [`@areal/ui`](../../clients/gui/packages/ui/README.md)承接，原 renderer 保留其余控件、命名主题、偏好与开发预览；规则目录不承载业务执行或第二份可编辑值。迁移边界见 [D-004](../../design/decisions/004-local-ui-package.md)。[设计系统架构](../../clients/gui/design-system/architecture.md)明确架构、Base、独立题目与反馈的阶段准入；包构建和目录生成不代表完整 Base 或视觉验收完成。
+客户端设计规则与页面模式归 [`clients/gui/design-system/`](../../clients/gui/design-system/README.md)。`@areal/ui-tokens` 提供基础值与调色板，`@areal/ui-contracts` 提供平台无关合同。[`@areal/ui-web`](../../clients/gui/packages/ui-web/README.md) 提供 React 控件和预编译样式。`@areal/harness-ui` 在工作区内组合领域界面，依赖共享的差异查看器补丁。renderer 保留偏好、翻译和业务动作。规则目录不承载业务执行或第二份可编辑值。迁移边界见 [D-004](../../design/decisions/004-local-ui-package.md)。[设计系统架构](../../clients/gui/design-system/architecture.md)明确架构、Base、独立题目与反馈的阶段准入；包构建和目录生成不代表完整 Base 或视觉验收完成。
 
 顶层工具和 47 个嵌套命令分别审计。命令套件使用真实 Core 审批，检查拒绝重放、安全定位输入、待决弹窗和受保护截图。43 个方法有安全用例。任意 evaluate（含 Playwright 与定位器求值）、recordingStart、recordingStatus（含 outputPath）和 recordingCancel 固定拒绝。两组退役决定仍须所有者在合并前确认。
 

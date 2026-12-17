@@ -2,8 +2,8 @@
 
 ## 1. 背景与当前问题
 
-- 原始评估时 `@areal/ui` 只有稳定入口（[index.ts](../packages/ui/src/index.ts)，12 条导出语句，都是 core 控件）和 `@areal/ui/wip`（历史 `src/wip.ts`，52 条导出语句）。迁移后入口见 [compositions.ts](../packages/ui/src/compositions.ts) 和 [experimental.ts](../packages/ui/src/experimental.ts)。
-- 按 [包说明](../packages/ui/README.md)，`wip` 同时承担两种语义："实验入口"和"领域组合"（settings、conversation、workbench、worktree），另外还有不满 3 个消费者、尚未毕业的 core 控件。
+- 原始评估时 `@areal/ui` 只有稳定入口（[index.ts](../packages/ui-web/src/index.ts)，12 条导出语句，都是 core 控件）和 `@areal/ui/wip`（历史 `src/wip.ts`，52 条导出语句）。迁移后入口见 [compositions.ts](../packages/harness-ui/src/compositions.ts) 和 [experimental.ts](../packages/ui-web/src/experimental.ts)。
+- 按 [包说明](../packages/ui-web/README.md)，`wip` 同时承担两种语义："实验入口"和"领域组合"（settings、conversation、workbench、worktree），另外还有不满 3 个消费者、尚未毕业的 core 控件。
 - 矛盾：已经在 [Base](../design-system/base.md) 以 `frozen-beta` 状态准入的成员（`SettingsPage`、`SettingsSection`、`SettingsGroupCard`、`SettingsRow` 等）只能从 `@areal/ui/wip` 导入。入口名称暗示"不稳定"，Base 却声明"冻结"。
 - 56 个生产文件引用 `@areal/ui/wip`。使用者和 Agent 没法从导入路径判断某个导出是稳定合同还是实验品，评审也无法判断一次修改是否破坏了冻结成员。
 
@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | D1：三个入口 | 已定 | `@areal/ui`：core 控件（不变）；`@areal/ui/compositions`：领域组合，合同稳定，修改需遵循 Base 的兼容规则；`@areal/ui/experimental`：实验品和尚未毕业的控件 |
 | D2：归属规则 | 已定 | Base 中状态为 `frozen-beta` 或更高的成员，必须从 `@areal/ui` 或 `@areal/ui/compositions` 导出；`experimental` 中不能出现 Base 成员 |
-| D3：生产使用实验入口 | 已定 | 允许，但要在 `packages/ui/experimental-allowlist.json` 登记：导入文件、符号、负责人、毕业或删除的条件。名单只能缩减或在 PR 中说明理由后新增 |
+| D3：生产使用实验入口 | 已定 | 允许，但要在 `packages/ui-web/experimental-allowlist.json` 登记：导入文件、符号、负责人、毕业或删除的条件。名单只能缩减或在 PR 中说明理由后新增 |
 | D4：`wip` 的过渡 | 已定 | 迁移期间 `./wip` 作为别名，同时导出两个新入口的全部内容并标注废弃；全部消费者迁移后删除 |
 | D5：毕业规则 | 已定 | 沿用"core 控件被 3 个及以上生产文件使用后进入稳定入口"；领域组合在 Base 准入时进入 `compositions` |
 
@@ -38,7 +38,7 @@
    - `experimental.ts` ∩ Base 成员 = ∅；
    - 生产代码引用 `experimental` 的每个符号都在名单中。
 4. 用 codemod 把 56 个文件的 `@areal/ui/wip` 导入改到新入口（只改导入路径，不改其他代码）。
-5. 删除 `wip` 别名；更新 [包说明](../packages/ui/README.md)（中英）、[Agent 指南](../packages/ui/README.md)、`dist/components.json` 的生成逻辑和 `llms.txt`。
+5. 删除 `wip` 别名；更新 [包说明](../packages/ui-web/README.md)（中英）、[Agent 指南](../packages/ui-web/README.md)、`dist/components.json` 的生成逻辑和 `llms.txt`。
 
 ## 5. 不确定性路径
 

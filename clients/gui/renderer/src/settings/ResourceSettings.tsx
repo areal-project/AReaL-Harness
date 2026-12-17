@@ -1,24 +1,21 @@
-import { TitleTooltip } from "@areal/ui";
+import { FeedbackNotice, TitleTooltip, Button, Input, SegmentedControl } from "@areal/ui-web";
+import { feedbackProps } from "../i18n/IntlProvider.js";
 import type { ManagementRequest } from "../services.js";
 import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
 import { useSettingsOperation } from "./useSettingsOperation.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Plug, Settings, Monitor, Trash2 } from "lucide-react";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
 import { SettingsBadge } from "./SettingsPageParts.js";
 import {
   EmptySettings,
-  Feedback,
   SettingsDialog,
   SettingsToolbar,
   useResource,
   type SettingsProps,
 } from "./common.js";
 import { McpConfigEditor } from "./McpConfigEditor.js";
-import { SettingsSegmentedTabs } from "./SettingsSegmentedTabs.js";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { CatalogEmpty, type ScopedProps } from "./ScopedSkillsSettings.js";
 import type { Data } from "../services.js";
@@ -170,7 +167,7 @@ export function McpSettings({
             onAdd={() => edit()}
             addLabel={t("settings.resourceSettings.addMCP")}
           />
-          <Feedback error={state.error || error} message={message} />
+          <FeedbackNotice layout="stacked" {...feedbackProps(t, state.error || error, message)} />
           <div className="settings-resource-list">
             {local.map((item: LocalMcp) => {
               const live = localState(item.id);
@@ -277,7 +274,7 @@ export function McpSettings({
               </label>
               <McpConfigEditor value={config} onChange={setConfig} />
             </fieldset>
-            <Feedback error={error} />
+            <FeedbackNotice layout="stacked" {...feedbackProps(t, error, undefined)} />
             <div className="settings-form-actions">
               <Button
                 type="button"
@@ -334,16 +331,18 @@ function SkillContent({
   );
   return (
     <>
-      <Feedback
-        error={
+      <FeedbackNotice
+        layout="stacked"
+        {...feedbackProps(
+          t,
           state.error || error
             ? t("settings.resourceSettings.couldNotReadValueValue", {
                 value0: resource,
                 value1: formatUiMessage(t, state.error || error),
               })
-            : undefined
-        }
-        message={state.loading ? t("settings.resourceSettings.loadingResource") : undefined}
+            : undefined,
+          state.loading ? t("settings.resourceSettings.loadingResource") : undefined,
+        )}
       />
       {state.value && (
         <>
@@ -351,7 +350,7 @@ function SkillContent({
             {resource} · {last?.sizeBytes == null ? "" : intl.formatNumber(last.sizeBytes)}{" "}
             {t("settings.resourceSettings.bytes")}
           </p>
-          <SettingsSegmentedTabs
+          <SegmentedControl
             items={[
               { value: "preview", label: t("settings.resourceSettings.preview") },
               { value: "source", label: t("settings.resourceSettings.source") },
@@ -451,7 +450,7 @@ export function TaskSkillsSettings(props: SettingsProps) {
         loading={state.loading}
         onRefresh={() => void state.refresh()}
       />
-      <Feedback error={state.error} />
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, state.error, undefined)} />
       <div className="settings-resource-list">
         {items.map((item: Data) => (
           <article className="skill-resource-row" key={`${item.id}:${item.revision}`}>

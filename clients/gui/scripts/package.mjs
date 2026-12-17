@@ -220,7 +220,10 @@ try {
   }
   const guiOutputs = [
     "renderer/dist",
-    "packages/ui/dist",
+    "packages/ui-web/dist",
+    "packages/harness-ui/dist",
+    "packages/ui-tokens/dist",
+    "packages/ui-contracts/dist",
     "packages/client/dist/node",
     "packages/workbench/dist",
     "packages/browser-automation/dist",

@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import type { ComponentType } from "react";
 import { GoalIcon, PlanModeIcon } from "./interfaceIcons.js";
-import { Button } from "./components/ui/button.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 

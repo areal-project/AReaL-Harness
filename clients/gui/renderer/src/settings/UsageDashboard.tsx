@@ -1,10 +1,8 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip, Button, Input, ActionButton } from "@areal/ui-web";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { Button, Input } from "@areal/ui";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
-import { ActionButton } from "../components/ui/action-button.js";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { SettingsDisclosure } from "./SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Clock3, Flame, Sparkles, Zap } from "lucide-react";
 import type { Action } from "../services.js";
@@ -399,18 +397,21 @@ export function UsageDashboard({ action }: { action: Action }) {
           </div>
         )}
       </section>
-      <SettingsDisclosure
-        className="usage-method"
-        title={<> {t("settings.usageDashboard.howStatisticsAreCounted")}</>}
-      >
-        <p>
-          {t("settings.usageDashboard.timeMethod", {
-            since: intl.formatDate(data.since, { dateStyle: "medium" }),
-          })}
-        </p>
-        <p>{t("settings.usageDashboard.tokenMethod", { count: data.undatedTokens })}</p>
-        <p>{t("settings.usageDashboard.skillMethod", { count: data.undatedSkills })}</p>
-      </SettingsDisclosure>
+      <div className="usage-method">
+        <Disclosure
+          variant="text-action"
+
+          title={<> {t("settings.usageDashboard.howStatisticsAreCounted")}</>}
+        >
+          <p>
+            {t("settings.usageDashboard.timeMethod", {
+              since: intl.formatDate(data.since, { dateStyle: "medium" }),
+            })}
+          </p>
+          <p>{t("settings.usageDashboard.tokenMethod", { count: data.undatedTokens })}</p>
+          <p>{t("settings.usageDashboard.skillMethod", { count: data.undatedSkills })}</p>
+        </Disclosure>
+      </div>
     </div>
   );
 }

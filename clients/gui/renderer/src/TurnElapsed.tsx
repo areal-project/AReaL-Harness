@@ -1,5 +1,5 @@
-import { Button } from "@areal/ui";
-import { WorkedForDivider } from "@areal/ui/compositions";
+import { Button } from "@areal/ui-web";
+import { WorkedForDivider } from "@areal/harness-ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Data } from "./services.js";

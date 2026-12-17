@@ -1,7 +1,6 @@
+import { EmptyState, Spinner, Button } from "@areal/ui-web";
 import React, { useMemo, useState } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
-import { EmptyState, Spinner } from "@areal/ui";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { BotApprovalCard } from "./BotCards.js";
 import { BotMascot } from "./BotMascot.js";

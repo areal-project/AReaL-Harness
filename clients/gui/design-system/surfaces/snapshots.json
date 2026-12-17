@@ -14,7 +14,7 @@
   "slots": {
     "label": ["SettingsRow", "SettingsSection"],
     "control": ["Button", "Switch"],
-    "detail": ["Feedback"]
+    "detail": ["FeedbackNotice"]
   },
   "states": [
     {

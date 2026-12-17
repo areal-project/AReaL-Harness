@@ -5,8 +5,8 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { AttachmentIcon as PaperclipIcon } from "../interfaceIcons.js";
 import { ComposerPlusIcon } from "../homeChromeIcons.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
-import { Button } from "@/components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
+import { Button } from "@areal/ui-web";
+import { Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import type { LexicalChatInputHandle } from "@/LexicalChatInput.js";
 export type ComposerMenuAction = {
   id: string;

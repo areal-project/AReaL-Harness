@@ -59,7 +59,7 @@ components:
 本文件是 **人唯一需要感知与维护的设计系统宪法**（视觉北极星、语义角色与品味纠偏记录）。人机协作分工如下：
 
 - **人只关注两处入口**：本文件（审美意图与 Taste Log）与 `areal-ui-guide` / `areal-ui-critique` Skills（教 Agent 怎么用、怎么审）。历史 `design/` 与 `clients/gui/design-system/` 散文仅作存量归档参考，**不再新增无机器检查的纸面规则**。
-- **已沉淀的设计系统全部代码化**：唯一数值源只在 [tokens.json](clients/gui/packages/ui/tokens.json)，复用件只在 `@areal/ui`（[组件目录](clients/gui/packages/ui/README.md)），上层 UI 零魔法值与禁穿透由 `pnpm --dir clients/gui verify:design` 确定性 Lint 守门。
+- **已沉淀的设计系统全部代码化**：唯一数值源只在 [tokens.json](clients/gui/packages/ui-tokens/tokens.json)，复用件只在 `@areal/ui-web`（[组件目录](clients/gui/packages/ui-web/README.md)），上层 UI 零魔法值与禁穿透由 `pnpm --dir clients/gui verify:design` 确定性 Lint 守门。
 - **实时现状永不手写**：随时运行 `pnpm --dir clients/gui run design:health` 查看所有生效 Lint 规则、当前存量债与组件毕业进度。
 
 frontmatter 是默认主题的提取快照，供设计工具读取；实现优先使用语义变量和现有组件，不能从本文件复制字面量建立第二套主题。
@@ -76,13 +76,13 @@ frontmatter 是默认主题的提取快照，供设计工具读取；实现优�
 
 ### Neutral
 
-纸白是默认阅读表面。页面、导航、输入、卡片与浮层按自己的语义角色取值；即使当前颜色相同，也保留各自用途。暗色表面与文字见 frontmatter 的暗色快照，完整派生值见[生成主题](clients/gui/packages/ui/src/generated/themes.css)。
+纸白是默认阅读表面。页面、导航、输入、卡片与浮层按自己的语义角色取值；即使当前颜色相同，也保留各自用途。暗色表面与文字见 frontmatter 的暗色快照，完整派生值见[生成主题](clients/gui/packages/ui-tokens/src/generated/themes.css)。
 
 成功、警告、错误、待确认与已结算采用已有状态角色，并同时提供文字或图标。设置说明、禁用状态与已结算元信息不能相互借用颜色。
 
 ## Typography
 
-系统无衬线承担界面与默认正文；代码、路径和标识使用 `--font-mono`，完整字体回退见[Token 速查](clients/gui/packages/ui/src/generated/tokens.md)。不宣称识别或复刻 Codex 的专有字体。
+系统无衬线承担界面与默认正文；代码、路径和标识使用 `--font-mono`，完整字体回退见[Token 速查](clients/gui/packages/ui-tokens/src/generated/tokens.md)。不宣称识别或复刻 Codex 的专有字体。
 
 页面标题使用 `--text-page-title`，区块标题使用 `--text-ui-xl`，正文使用 `--text-ui-base`，按钮与紧凑标签使用 `--text-ui-caption`。对话正文、活动行、子代理与过程状态共用 `--text-conversation`、`--conversation-line`、`--conversation-gap`，层级通过颜色与图标表达。
 
@@ -104,10 +104,10 @@ frontmatter 是默认主题的提取快照，供设计工具读取；实现优�
 
 ## Components
 
-- **按钮**：复用 [Button](clients/gui/packages/ui/src/components/button/button.md) 的 default、secondary、outline、ghost 与语义动作变体；size 控制密度。默认按钮使用中性主动作配色，hover 改变表面，键盘焦点使用独立 ring，禁用与无效状态保留真实语义。
-- **输入框**：复用 [Input](clients/gui/packages/ui/src/components/input/input.md)，默认边界、hover 边界、聚焦背景与错误状态分别表达。宿主提供 label、值与校验结果；不能仅靠 placeholder 命名字段。
-- **卡片**：复用 [Card](clients/gui/packages/ui/src/components/card/card.md) 表达功能分组。内部留白和标题层级采用现有尺寸变体，不将每条过程信息卡片化。
-- **导航**：复用 [SettingsNavigation](clients/gui/packages/ui/src/workbench/settings-navigation/settings-navigation.tsx) 等工作台组合。选中表面、hover 与焦点分别表达，保留当前页语义和宿主导航控制。
+- **按钮**：复用 [Button](clients/gui/packages/ui-web/src/components/button/button.md) 的 default、secondary、outline、ghost 与语义动作变体；size 控制密度。默认按钮使用中性主动作配色，hover 改变表面，键盘焦点使用独立 ring，禁用与无效状态保留真实语义。
+- **输入框**：复用 [Input](clients/gui/packages/ui-web/src/components/input/input.md)，默认边界、hover 边界、聚焦背景与错误状态分别表达。宿主提供 label、值与校验结果；不能仅靠 placeholder 命名字段。
+- **卡片**：复用 [Card](clients/gui/packages/ui-web/src/components/card/card.md) 表达功能分组。内部留白和标题层级采用现有尺寸变体，不将每条过程信息卡片化。
+- **导航**：复用 [SettingsNavigation](clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.tsx) 等工作台组合。选中表面、hover 与焦点分别表达，保留当前页语义和宿主导航控制。
 - **对话与 Composer**：沿用[对话信息流合同](clients/gui/design-system/patterns.md#对话信息流)；过程与正文维持共同阅读节奏，详情进入现有详情面板或明确的文字展开入口。
 
 即时、常规与较长过渡分别使用 `--motion-fast`、`--motion-normal`、`--motion-slow`，配合公共 easing 和 reduced motion 接线。Button 只过渡颜色，避免 `transition-all` 引发尺寸与滚动样式动画。
@@ -146,7 +146,7 @@ frontmatter 是默认主题的提取快照，供设计工具读取；实现优�
 | 移动端 / 窄屏主按钮 | 无脑 `width: 100%` 撑满整行形成重色块 | 保持自然宽度或紧凑对齐，不挤占说明文字 | 维持工具感与呼吸感，避免营销落地页气息 |
 | 悬停与展开动效 | 各处手写 `150ms` / `200ms` / `transition: all` | 高频悬停统一 `--motion-fast`（100ms），弹窗/Toast 对称退场，全局响应 reduced-motion | 手感一致、利落不拖沓 |
 | 用户可见文案 | 暴露 `Core`、`Host`、`回执`、`快照`、`核对` 或原始堆栈 | 全部转为面向用户的自然语言与可操作建议 | 界面诚实度优先，不让用户理解后端实现词汇 |
-| Tooltip 与原生控件 | 在页面里手写 `<button>` 或原生 `title="..."` | 复用 `@areal/ui` 组件与 `TitleTooltip` | 保证键盘、焦点、主题与延时分组行为全站统一 |
+| Tooltip 与原生控件 | 在页面里手写 `<button>` 或原生 `title="..."` | 复用 `@areal/ui-web` 组件与 `TitleTooltip` | 保证键盘、焦点、主题与延时分组行为全站统一 |
 | 显而易见的交互提示（AI slop） | 在对话流表格或滚动容器下追加“横向滚动查看其余列”“滚动查看更多”等教用户怎么滑动的文字提示 | 仅靠边缘阴影与原生/虚拟滚动条本身表达可滚动，不额外渲染冗余提示文字 | 属于典型 AI slop，视觉噪音大且打断阅读（由 `ui-honesty-lint.mjs` 拦截） |
 | 模态弹窗与确认框宽度 | 裸用 `DialogContent` 或 `ConfirmDialog` 无默认最大宽度，在桌面宽窗里拉成横跨全屏的长条 | `DialogContent` 默认内置受控宽度上限与视口留白，`ConfirmDialog` 锁定 `size="sm"`，大内容按 `md`/`lg` 显式升级 | 避免遗漏尺寸属性导致弹窗失衡，保证所有确认与表单弹窗默认紧凑克制 |
 | 侧栏与分组列表右侧计数 | 把顶部汇总行放在滚动容器外（被经典滚动条错开），且局部列表行套用大内边距胶囊推偏数字 | 同列所有带计数的行共用同一滚动容器与右内边距，使用 `tabular-nums` 等宽右对齐数字 | 保证“待办汇总 / 分组头 / 列表行”右侧数字严格落在同一垂直轴线上，无锯齿错位 |

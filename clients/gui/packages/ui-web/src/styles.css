@@ -1,0 +1,127 @@
+@import "@areal/ui-tokens/foundation.css";
+@import "@areal/ui-tokens/themes.css";
+@import "@areal/ui-tokens/tailwind-theme.css";
+@import "./reset.css";
+@import "./materials.css";
+@import "./notifications.css";
+@import "./components/badge/badge.css";
+@import "./components/callout/callout.css";
+@import "./components/disclosure/disclosure.css";
+@import "./components/disclosure/text-action.css";
+@import "./components/empty-state/empty-state.css";
+@import "./components/feedback-notice/feedback-notice.css";
+@import "./components/hover-actions/hover-actions.css";
+@import "./components/kbd/kbd.css";
+@import "./components/popover/popup.css";
+@import "./components/segmented-control/segmented-control.css";
+@import "./components/sheet/sheet.css";
+@import "./components/skeleton/skeleton.css";
+@import "./components/action-button/variants.css";
+@import "./components/button/variants.css";
+@import "./components/card/variants.css";
+@import "./components/checkbox/variants.css";
+@import "./components/command/variants.css";
+@import "./components/context-menu/variants.css";
+@import "./components/control-hint-tooltip/variants.css";
+@import "./components/dialog/variants.css";
+@import "./components/dropdown-menu/variants.css";
+@import "./components/feedback-notice/variants.css";
+@import "./components/input/variants.css";
+@import "./components/input-group/variants.css";
+@import "./components/popover/variants.css";
+@import "./components/progress/variants.css";
+@import "./components/radio-group/variants.css";
+@import "./components/segmented-control/variants.css";
+@import "./components/select/variants.css";
+@import "./components/sheet/variants.css";
+@import "./components/slider/variants.css";
+@import "./components/spinner/variants.css";
+@import "./components/switch/variants.css";
+@import "./components/tabs/variants.css";
+@import "./components/textarea/variants.css";
+@import "./components/tooltip/variants.css";
+@reference "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant data-selected (&[data-selected="true"]);
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+.ui-control {
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-standard);
+}
+/* 与 observeVisibleAnimation 配合：未登记或屏外时暂停；12 步进节拍避免 120Hz 持续 SVG 重绘。 */
+.areal-visible-spin {
+  animation: areal-visible-spin var(--motion-cycle) steps(12) var(--motion-loop);
+  animation-play-state: var(--visible-animation-state, paused);
+}
+@keyframes areal-visible-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+/* 仅 needsYou 状态使用 8 步进克制呼吸，屏外/后台/减弱动效自动停止。 */
+.areal-visible-pulse {
+  animation: areal-visible-pulse var(--motion-cycle-slow) steps(8) var(--motion-loop);
+  animation-play-state: var(--visible-animation-state, paused);
+}
+@keyframes areal-visible-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+:root[data-reduced-motion="true"] .areal-visible-spin,
+:root[data-reduced-motion="true"] .areal-visible-pulse {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="false"]) .areal-visible-spin,
+  :root:not([data-reduced-motion="false"]) .areal-visible-pulse {
+    animation: none;
+  }
+}
+:root[data-theme-switching] [data-aui-slot],
+:root[data-theme-switching] [data-aui-slot]::before,
+:root[data-theme-switching] [data-aui-slot]::after {
+  transition: none !important;
+}
+
+/* 渐进启用超椭圆圆角：仅在支持的 Chromium/Electron 宿主生效，回退为普通圆角。 */
+@supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --corner-shape: superellipse(1.5);
+  }
+  .ui-popup,
+  [data-aui-slot="button"],
+  [data-aui-slot="dropdown-menu-content"],
+  [data-aui-slot="popover-content"],
+  [data-aui-slot="tooltip-content"] {
+    corner-shape: var(--corner-shape);
+  }
+}
+
+/* 静默滚动条：非高对比度模式下默认隐去，悬停或键盘聚焦内部时显现。 */
+@media not all and ((prefers-contrast: more) or (forced-colors: active)) {
+  .scrollbar-on-hover {
+    scrollbar-color: transparent transparent;
+  }
+  .scrollbar-on-hover:hover,
+  .scrollbar-on-hover:focus-within {
+    scrollbar-color: var(--color-border-hover) transparent;
+  }
+  .scrollbar-hide {
+    scrollbar-width: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@theme inline {
+  --animate-spin: aui-spin var(--motion-cycle) steps(12) var(--motion-loop);
+}

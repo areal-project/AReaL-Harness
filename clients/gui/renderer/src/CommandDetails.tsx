@@ -1,11 +1,11 @@
+import { CommandDetails as DetailsView } from "@areal/harness-ui/compositions";
 import { recordItems, stringItems } from "./data-shapes.js";
-import { CommandDetails as DetailsView } from "@areal/ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { CopyTextAction } from "./MessageActions.js";
 import { commandResult, toolPresentation } from "./conversationPresentation.js";
 import type { Data } from "./services.js";
 import { ToolCallDuration } from "./ToolCallDuration.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 /** Input / collected output / Core outcome, with original member records one
  * disclosure deeper. This view never requests more output or executes commands.
@@ -92,9 +92,11 @@ export function CommandDetails({
         </>
       }
       raw={
-        <SettingsDisclosure className="command-raw" title="原始记录">
-          <pre>{JSON.stringify(item.processRecords ?? [item], null, 2)}</pre>
-        </SettingsDisclosure>
+        <div className="command-raw">
+          <Disclosure variant="text-action" title="原始记录">
+            <pre>{JSON.stringify(item.processRecords ?? [item], null, 2)}</pre>
+          </Disclosure>
+        </div>
       }
     />
   );

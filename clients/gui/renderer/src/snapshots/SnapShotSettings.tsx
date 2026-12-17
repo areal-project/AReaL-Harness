@@ -1,5 +1,3 @@
-import { Play } from "lucide-react";
-import { errorText } from "../errors/errorCopy.js";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -7,7 +5,11 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuItem,
-} from "../components/ui/dropdown-menu.js";
+  Button,
+} from "@areal/ui-web";
+import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
+import { Play } from "lucide-react";
+import { errorText } from "../errors/errorCopy.js";
 import { useEffect, useRef, useState } from "react";
 import {
   readSnapShotSettings,
@@ -16,9 +18,7 @@ import {
   type DesktopSnapShotState,
   type SnapShotShortcut,
 } from "../services.js";
-import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/ui/compositions";
 import { SettingsSwitch } from "../settings/SettingsPageParts.js";
-import { Button } from "../components/ui/button.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Action } from "../services.js";
 import { SnapShotSetupDialog } from "./SnapShotSetupDialog.js";

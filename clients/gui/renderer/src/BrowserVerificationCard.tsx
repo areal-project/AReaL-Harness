@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { commandResult } from "./conversationPresentation.js";
 import { verifiedWrittenFiles } from "./TurnFileSummary.js";
 import { SentAttachment } from "./MessageAttachment.js";
-import { Button } from "./components/ui/button.js";
 import type { Action, Data } from "./services.js";
-import { SettingsDisclosure } from "./settings/SettingsDisclosure.js";
+import { Disclosure } from "@areal/ui-web";
 
 function recordedResult(item: Data): Data | null {
   if (item?.type !== "dynamicToolCall" || item.status !== "completed" || item.success !== true)
@@ -98,90 +98,93 @@ export function BrowserVerificationCard({
     </Button>
   );
   return (
-    <SettingsDisclosure
-      className="border-t border-border p-3 text-ui-sm"
-      aria-label="浏览器验证结果"
-      title="浏览器验证结果"
-    >
-      <p className="text-foreground-subtle">{t("common.browserVerification.source")}</p>
-      {trialActive && <p role="status">{t("common.browserVerification.trialActive")}</p>}
-      <dl className="mt-2 grid gap-2">
-        <div>
-          <dt className="font-medium">行为检查</dt>
-          <dd>
-            {receipt && checkAfterChange
-              ? receipt.sourceUnchanged === true && receipt.exitCode === 0
-                ? "命令检查通过；同页业务断言尚未验证"
-                : receipt.exitCode !== 0
-                  ? `命令检查失败（退出码 ${receipt.exitCode}）`
-                  : "检查期间源码变化，结果待核对"
-              : "未验证当前改动；需要明确的行为断言"}
-          </dd>
-          {check && itemLink(check.item, "检查回执")}
-        </div>
-        <div>
-          <dt className="font-medium">页面观察</dt>
-          <dd>
-            {!latest
-              ? "尚未观察当前页"
-              : observedAfterChange
-                ? `${observation?.url ?? "当前页"} · ${observation?.capturedAt ?? "采集时间未知"}`
-                : "最近页面观察早于源码改动，需要等待已知状态或 HMR 后重新观察"}
-          </dd>
-          {latest && itemLink(latest.item, "观察回执")}
-          {latestCapture && latestCapture !== latest && itemLink(latestCapture.item, "截图回执")}
-          {capture && (
-            <SentAttachment
-              part={{ type: "image", uri: capture.media.uri, name: "页面截图" }}
-              projectId={projectId}
-              threadId={thread.id}
-              action={action}
-            />
-          )}
-        </div>
-        {latestDiagnostics && (
+    <div className="border-t border-border p-3 text-ui-sm">
+      <Disclosure
+        variant="text-action"
+
+        aria-label="浏览器验证结果"
+        title="浏览器验证结果"
+      >
+        <p className="text-foreground-subtle">{t("common.browserVerification.source")}</p>
+        {trialActive && <p role="status">{t("common.browserVerification.trialActive")}</p>}
+        <dl className="mt-2 grid gap-2">
           <div>
-            <dt className="font-medium">页面诊断</dt>
+            <dt className="font-medium">行为检查</dt>
             <dd>
-              {(() => {
-                const result = recordedResult(latestDiagnostics.item)!;
-                return `${result.kind === "network" ? "网络" : "Console"} · ${result.events?.length ?? 0} 条 · ${result.loss ? "存在缺口" : "无已知缺口"}`;
-              })()}
+              {receipt && checkAfterChange
+                ? receipt.sourceUnchanged === true && receipt.exitCode === 0
+                  ? "命令检查通过；同页业务断言尚未验证"
+                  : receipt.exitCode !== 0
+                    ? `命令检查失败（退出码 ${receipt.exitCode}）`
+                    : "检查期间源码变化，结果待核对"
+                : "未验证当前改动；需要明确的行为断言"}
             </dd>
-            {itemLink(latestDiagnostics.item, "诊断来源与回执")}
+            {check && itemLink(check.item, "检查回执")}
           </div>
-        )}
-        <div>
-          <dt className="font-medium">视觉判断</dt>
-          <dd>{capture && capturedAfterChange ? "已采集截图，尚待判断" : "未验证当前改动"}</dd>
-        </div>
-        <div>
-          <dt className="font-medium">源码差异</dt>
-          <dd>
-            {change ? (
-              <>
-                <span>{changedFiles.join("、")}</span>{" "}
-                <Button size="sm" variant="ghost" onClick={() => onReview(change.turn.id)}>
-                  查看本轮差异
-                </Button>
-                {itemLink(change.item, "写入回执")}
-              </>
-            ) : (
-              "没有关联的 Core 文件写入回执"
-            )}
-          </dd>
-        </div>
-        {recentService && (
           <div>
-            <dt className="font-medium">开发服务</dt>
-            <dd>{itemLink(recentService.item, "受管进程回执")}</dd>
+            <dt className="font-medium">页面观察</dt>
+            <dd>
+              {!latest
+                ? "尚未观察当前页"
+                : observedAfterChange
+                  ? `${observation?.url ?? "当前页"} · ${observation?.capturedAt ?? "采集时间未知"}`
+                  : "最近页面观察早于源码改动，需要等待已知状态或 HMR 后重新观察"}
+            </dd>
+            {latest && itemLink(latest.item, "观察回执")}
+            {latestCapture && latestCapture !== latest && itemLink(latestCapture.item, "截图回执")}
+            {capture && (
+              <SentAttachment
+                part={{ type: "image", uri: capture.media.uri, name: "页面截图" }}
+                projectId={projectId}
+                threadId={thread.id}
+                action={action}
+              />
+            )}
           </div>
-        )}
-        <div>
-          <dt className="font-medium">未验证项</dt>
-          <dd>页面加载的构建身份、刷新后的行为、人工视觉结论。</dd>
-        </div>
-      </dl>
-    </SettingsDisclosure>
+          {latestDiagnostics && (
+            <div>
+              <dt className="font-medium">页面诊断</dt>
+              <dd>
+                {(() => {
+                  const result = recordedResult(latestDiagnostics.item)!;
+                  return `${result.kind === "network" ? "网络" : "Console"} · ${result.events?.length ?? 0} 条 · ${result.loss ? "存在缺口" : "无已知缺口"}`;
+                })()}
+              </dd>
+              {itemLink(latestDiagnostics.item, "诊断来源与回执")}
+            </div>
+          )}
+          <div>
+            <dt className="font-medium">视觉判断</dt>
+            <dd>{capture && capturedAfterChange ? "已采集截图，尚待判断" : "未验证当前改动"}</dd>
+          </div>
+          <div>
+            <dt className="font-medium">源码差异</dt>
+            <dd>
+              {change ? (
+                <>
+                  <span>{changedFiles.join("、")}</span>{" "}
+                  <Button size="sm" variant="ghost" onClick={() => onReview(change.turn.id)}>
+                    查看本轮差异
+                  </Button>
+                  {itemLink(change.item, "写入回执")}
+                </>
+              ) : (
+                "没有关联的 Core 文件写入回执"
+              )}
+            </dd>
+          </div>
+          {recentService && (
+            <div>
+              <dt className="font-medium">开发服务</dt>
+              <dd>{itemLink(recentService.item, "受管进程回执")}</dd>
+            </div>
+          )}
+          <div>
+            <dt className="font-medium">未验证项</dt>
+            <dd>页面加载的构建身份、刷新后的行为、人工视觉结论。</dd>
+          </div>
+        </dl>
+      </Disclosure>
+    </div>
   );
 }

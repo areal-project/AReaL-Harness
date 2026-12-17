@@ -5,24 +5,14 @@
   "pattern": "P-DETAIL",
   "target": "renderer/src/WorktreeStarter.tsx",
   "runtime": "desktop",
-  "interactionFamilies": [
-    "I-INPUT",
-    "I-RETURN",
-    "I-RECOVER"
-  ],
+  "interactionFamilies": ["I-INPUT", "I-RETURN", "I-RECOVER"],
   "reference": {
     "kind": "screenshot",
     "visualTarget": "WT-R09 主菜单、WT-R08 分支子页；规则正文：design-system/worktrees.md。用户原图留本地，代表状态对照见 design-system/exercises/worktrees.md。"
   },
   "slots": {
-    "body": [
-      "Switch",
-      "SettingsSearchInput",
-      "Feedback"
-    ],
-    "actions": [
-      "Button"
-    ]
+    "body": ["Switch", "SettingsSearchInput", "FeedbackNotice"],
+    "actions": ["Button"]
   },
   "states": [
     {
@@ -67,22 +57,10 @@
     }
   ],
   "conditions": {
-    "themes": [
-      "light",
-      "dark"
-    ],
-    "fontSizes": [
-      14,
-      18
-    ],
-    "widthModes": [
-      "wide",
-      "narrow"
-    ],
-    "reducedMotion": [
-      false,
-      true
-    ]
+    "themes": ["light", "dark"],
+    "fontSizes": [14, 18],
+    "widthModes": ["wide", "narrow"],
+    "reducedMotion": [false, true]
   },
   "invariants": [
     "遵循 WT-PICKER-01～03 与 WT-VISUAL-01，仅列明代表状态已复验",

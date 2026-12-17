@@ -1,9 +1,8 @@
+import { observeResize } from "@areal/ui-web/observe-resize";
+import { Button, Input } from "@areal/ui-web";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Plus } from "lucide-react";
 import { RiEqualizerLine, RiUserSettingsLine } from "@remixicon/react";
-import { observeResize } from "@areal/ui/observe-resize";
-import { Button } from "../components/ui/button.js";
-import { Input } from "../components/ui/input.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { partitionBotRoster } from "./botApprovalStore.js";
 import { BotMascot, type BotMascotMood } from "./BotMascot.js";

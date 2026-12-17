@@ -1,6 +1,6 @@
+import { Button, Input, DelayedVisible } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { Button } from "../components/ui/button.js";
 import { useState, type RefObject } from "react";
 import { ownerRows, type OwnerRead, type projectCatalog } from "./catalogProjection.js";
 import { projectLabel, taskKey, finished, taskStatus } from "./taskPresentation.js";
@@ -8,7 +8,6 @@ import { scheduledTaskState, describeSchedule, describeMoment } from "../schedul
 import { ScheduledWorkspace, scheduledTaskStatus } from "../ScheduledTasks.js";
 import { scheduleZone } from "../TaskRunConversations.js";
 import { TaskCatalogNotice } from "../TaskCatalogNotice.js";
-import { Input, DelayedVisible } from "@areal/ui";
 import { Plus, Search } from "lucide-react";
 import { useTaskReadOnly } from "../PlatformReadContext.js";
 import { ScheduleTemplates, type CreationViewState } from "./ScheduleCreationView.js";

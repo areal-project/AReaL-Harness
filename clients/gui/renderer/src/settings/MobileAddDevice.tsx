@@ -1,6 +1,6 @@
+import { Button, Input, Skeleton } from "@areal/ui-web";
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
-import { Button, Input, Skeleton } from "@areal/ui";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { SettingsDialog } from "./common.js";
 import { GrantReview } from "./RemoteGrantReview.js";

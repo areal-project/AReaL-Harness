@@ -1,5 +1,5 @@
-import { Button } from "@areal/ui";
-import { observeResize } from "@areal/ui/observe-resize";
+import { Button } from "@areal/ui-web";
+import { observeResize } from "@areal/ui-web/observe-resize";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { AppSlashCommand } from "./slashCommandHelpers.js";
 import "./slash-command-menu.css";

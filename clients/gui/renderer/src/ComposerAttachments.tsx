@@ -1,8 +1,7 @@
-import { TitleTooltip, FileTrigger } from "@areal/ui";
+import { TitleTooltip, FileTrigger, Button } from "@areal/ui-web";
+import { AttachmentCard } from "@areal/harness-ui/compositions";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
 import { snapShotFile } from "./snapshots/source.js";
-import { Button } from "@areal/ui";
-import { AttachmentCard } from "@areal/ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ChatComposerPasteEvent, LexicalChatInputHandle } from "./LexicalChatInput.js";

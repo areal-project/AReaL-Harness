@@ -1,10 +1,10 @@
+import { Button } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import definitions from "@areal/provider-config/definitions.json";
 const templates = definitions.filter((item) => item.kind === "api");
 import type { Data } from "../services.js";
 import type { ReactNode } from "react";
 import { ArrowLeft, Boxes, ChevronRight as ChevronRightIcon, Plus } from "lucide-react";
-import { Button } from "../components/ui/button.js";
 export function ProviderTemplatePicker({
   onBack,
   onCreate,

@@ -1,4 +1,4 @@
-import { Button, Textarea } from "@areal/ui";
+import { Button, Textarea } from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";

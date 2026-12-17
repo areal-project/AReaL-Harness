@@ -1,4 +1,4 @@
-import { projectNativeContent, contentToText, type ContentBlock } from "@areal/ui/content";
+import { projectNativeContent, contentToText, type ContentBlock } from "@areal/harness-ui/content";
 
 export type ConversationContentBlock = ContentBlock;
 

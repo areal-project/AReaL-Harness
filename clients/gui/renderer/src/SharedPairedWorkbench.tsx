@@ -1,9 +1,9 @@
+import { TooltipProvider } from "@areal/ui-web";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef } from "react";
 import type { HostReadCache } from "@areal/client";
 import "./styles.css";
 import "./workbench.css";
-import { TooltipProvider } from "./components/ui/tooltip.js";
 import { App } from "./App.js";
 import { HostReadStatus } from "./HostReadStatus.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";

@@ -1,6 +1,6 @@
+import { Button } from "@areal/ui-web";
 import { cn } from "@/components/lib/utils.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Button } from "./components/ui/button.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
 
 export function ConversationDraftEmptyState({

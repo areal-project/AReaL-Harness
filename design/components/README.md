@@ -6,16 +6,16 @@
 
 | 类别 | 拥有的决定 | 现有实现入口 |
 | --- | --- | --- |
-| 通用控件 | 标签、有限变体、键盘、焦点、可访问语义与局部展示状态 | [@areal/ui 组件](../../clients/gui/packages/ui/src/components) |
+| 通用控件 | 标签、有限变体、键盘、焦点、可访问语义与局部展示状态 | [@areal/ui-web 组件](../../clients/gui/packages/ui-web/src/components) |
 | AReaL 组合 | 消息、输入区、决策卡、设置组和资源入口的布局与呈现合同 | [GUI 组合目录](../../clients/gui/design-system/inventory.md) |
 
 ## 分层
 
-GUI 的目录、依赖与实验入口由 [@areal/ui](../../clients/gui/packages/ui/README.md#分层与成熟度)维护。某个区域专用的外观放在该区域的层里，不作为 core 组件的变体：例如输入区发送按钮是 conversation 层的 ComposerActionButton，不是 Button 的一个 variant。
+GUI 的目录、依赖与实验入口由 [@areal/ui-web](../../clients/gui/packages/ui-web/README.md#分层与成熟度)维护。某个区域专用的外观放在该区域的层里，不作为 core 组件的变体：例如输入区发送按钮是 conversation 层的 ComposerActionButton，不是 Button 的一个 variant。
 
 ## 成熟度
 
-`R-ENTRY-021` 引用 [@areal/ui 的分层与成熟度合同](../../clients/gui/packages/ui/README.md#分层与成熟度)。本页不再保留已废弃的 `wip` 导出说明。[design-system-maturity](../../clients/gui/scripts/design-system-maturity.mjs)按真实生产消费者检查准入；Base 与 API 稳定性分别由原所有者记录。
+`R-ENTRY-021` 引用 [@areal/ui-web 的分层与成熟度合同](../../clients/gui/packages/ui-web/README.md#分层与成熟度)。本页不再保留已废弃的 `wip` 导出说明。[design-system-maturity](../../clients/gui/scripts/design-system-maturity.mjs)按真实生产消费者检查准入；Base 与 API 稳定性分别由原所有者记录。
 
 ## 首批 GUI 控件合同
 
