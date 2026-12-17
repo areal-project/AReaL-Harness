@@ -1,29 +1,29 @@
 core/engine/src/turns.rs
-  s_91e3bd1d6b9f2c::t_7236a40e4091c9 1241-1248
+  s_91e3bd1d6b9f2c::t_e92b63ae403579 1241-1248
 core/host/src/loopback_tests.rs
-  s_b8a8b38e36b234::t_0db52c25e8d1dd 751
+  s_b8a8b38e36b234::t_502f21eb55be70 751
 core/host/src/schedule_connection.rs
-  s_b8a8b38e36b234::t_c5c6bda184f35f 1879,2143,2150
+  s_b8a8b38e36b234::t_775414d3a9b90f 1879,2143,2150
 core/host/src/schedule_connection_tests.rs
-  s_b8a8b38e36b234::t_8ad05cb2d29023 1129,1250,1257,1289-1290,1294,1296
+  s_b8a8b38e36b234::t_ae356fb80b77bd 1129,1250,1257,1289-1290,1294,1296
 core/host/src/server.rs
-  s_b8a8b38e36b234::t_a8a752b5eb3f7e 785-791,3144,3406-3422,3425,3427-3438,3443,3573-3580,3582,3656-3691,3694-3697,3699-3704,3735-3764,3838-3842,3948,3961,4064,4072,4105,4111-4115,4119
+  s_b8a8b38e36b234::t_92f14579411c33 785-791,3144,3406-3422,3425,3427-3438,3443,3573-3580,3582,3656-3691,3694-3697,3699-3704,3735-3764,3838-3842,3948,3961,4064,4072,4105,4111-4115,4119
 core/host/src/workbench_route_tests.rs
-  s_52543ea7f9fcf2::t_0ea4bc79ecb24e 3869
+  s_52543ea7f9fcf2::t_5ad87e6498d056 3869
 core/local-service/src/lib.rs
-  s_429162caad4a4b::t_bf050e14b9bf70 12
+  s_429162caad4a4b::t_5e41b1dbf2e248 12
 docs/api/host.en.md
-  s_b8a8b38e36b234::t_52449934878f3e 258,260,262
+  s_b8a8b38e36b234::t_039781a540905a 258,260,262
 docs/api/host.md
-  s_b8a8b38e36b234::t_7c88537acccb1b 258,260,262
+  s_b8a8b38e36b234::t_fed35c02fdd283 258,260,262
 docs/api/local-service.en.md
-  s_52543ea7f9fcf2::t_196a27b9c2a2b6 171,251
+  s_52543ea7f9fcf2::t_aec3251eba1a81 171,251
 docs/api/local-service.md
-  s_52543ea7f9fcf2::t_8cddc0339c353a 171,251
+  s_52543ea7f9fcf2::t_40d697b2c11f28 171,251
 schemas/areal-core-v1.json
-  s_52543ea7f9fcf2::t_d1e238c51a5af8 28035-28039
+  s_52543ea7f9fcf2::t_8dec84a720cd41 28035-28039
 scripts/shared-host-schedule-smoke.mjs
-  s_52543ea7f9fcf2::t_94df68fe4db3a1 286,309-311,316,326-332,349-356
+  s_52543ea7f9fcf2::t_9c2c41effa6e19 286,309-311,316,326-332,349-356
 ---
 {
   "schema_version": "authorship/3.0.0",
