@@ -4304,8 +4304,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
                 .refresh_gui(&refresh_host, &refresh_id)
                 .await
         });
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        host.schedules.connections.wait_for_test_refresh(&project_id).await;
 
         let (healthy_spec, healthy_saved) = crate::launch::prepare(
             &host.home,
@@ -4338,6 +4337,10 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
         );
 
         // 场景 3：再次 refresh_gui 后，gen-3 恢复 executionReady=true 且 same_inputs==true -> 返回 Ok(())。
+        // 后台扫描看到未发布的目录，不能把这个诊断当作本次连接换代失败。
+        host.schedules.result(&project_id, Err(crate::wire::error(
+            "scheduleCatalogRequiresCore", "published catalog requires Core",
+        ))).unwrap();
         let refresh_host2 = host.clone();
         let refresh_id2 = project_id.clone();
         let refresh_task2 = tokio::task::spawn_local(async move {
@@ -4347,8 +4350,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
                 .refresh_gui(&refresh_host2, &refresh_id2)
                 .await
         });
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        host.schedules.connections.wait_for_test_refresh(&project_id).await;
 
         host.slots.borrow_mut().get_mut(&project_id).unwrap().service = Some(gen3.clone());
         let close_gen3 = host
@@ -4359,6 +4361,7 @@ async fn refresh_gui_uses_live_execution_ready_across_generation_takeover_and_fi
             .unwrap();
         host.schedules.connections.changed.notify_waiters();
         refresh_task2.await.unwrap().unwrap();
+        assert_eq!(host.schedules.error(&project_id).as_deref(), Some("scheduleCatalogRequiresCore"));
 
         close_gen3();
         close_gen2();

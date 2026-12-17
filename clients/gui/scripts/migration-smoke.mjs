@@ -15,7 +15,7 @@ import { sendReady } from "./support/journey-fixture.mjs";
 
 import { createRequire } from "node:module";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
-import { watch } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
@@ -30,8 +30,11 @@ const { _electron: electron } = require("playwright-core");
 const { HostClient } = require("@areal/client/node");
 const { executeCore } = require(join(gui, "scripts/support/core-process-fixture.cjs"));
 const root = resolve(gui, "../..");
-const binary = process.env.AREAL_GUI_EXECUTABLE
-  ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources/areal-core/bin/areal")
+const packagedResources = process.env.AREAL_GUI_EXECUTABLE
+  ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources")
+  : undefined;
+const binary = packagedResources
+  ? join(packagedResources, "areal-core/bin/areal")
   : process.env.AREAL_CORE_BIN || join(root, "target/debug/areal");
 assert.ok(binary, "AREAL_CORE_BIN must point to the actual built Core");
 const binarySha256AtStart = createHash("sha256")
@@ -129,6 +132,11 @@ const server = createServer(async (req, res) => {
     res.end(
       '<html><body style="font:20px system-ui;background:#edf5f1;padding:48px"><h1>Project preview</h1><script>fetch("/preview/loaded/"+typeof window.arealDesktop)</script><p>AReaL local workspace</p><a href="/preview?next">Next page</a><button onclick="this.textContent=\'Preview clicked\'">Try preview</button></body></html>',
     );
+    return;
+  }
+  // Chromium 恢复页面时可能单独请求站点图标，不属于模型请求。
+  if (req.method === "GET" && req.url === "/favicon.ico") {
+    res.writeHead(204).end();
     return;
   }
   let raw = "";
@@ -1607,13 +1615,36 @@ try {
       await button("关闭面板").click();
       checks.push("real Runtime PTY with input/output");
       await openPanel("预览");
-      const { openHostPreview, closeHostPreview } = await import("./conversation-native.mjs");
-      await openHostPreview(page, previewUrl);
-      await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
-      assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
+      const { openMigrationPreview, closeHostPreview } = await import("./conversation-native.mjs");
+      let mode = "bundled";
+      if (packagedResources) {
+        const build = JSON.parse(
+          await readFile(join(packagedResources, "desktop-build.json"), "utf8"),
+        );
+        mode = build.browserRuntimeMode;
+        assert.equal(
+          mode,
+          existsSync(join(packagedResources, "areal-browser")) ? "bundled" : "external",
+        );
+        if (mode === "external") {
+          const core = JSON.parse(
+            await readFile(join(packagedResources, "areal-core/manifest.json"), "utf8"),
+          );
+          assert.match(build.browserRuntime?.descriptorSha256, /^[a-f0-9]{64}$/);
+          assert.equal(core.browserRuntimeDescriptorSha256, build.browserRuntime.descriptorSha256);
+        }
+      }
+      await openMigrationPreview(page, previewUrl, mode);
+      if (mode === "bundled") {
+        await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
+        assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
+        checks.push("Host browser renders local page with no desktop bridge");
+      } else {
+        assert.deepEqual(previewLoads, []);
+        checks.push("External browser offers download and signed offline import before first use");
+      }
       await shot("06-preview");
       await closeHostPreview(page);
-      checks.push("Host browser renders local page with no desktop bridge");
       await button("设置").click();
       await button("手机连接").click();
       await shot("06-mobile-settings");

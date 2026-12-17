@@ -124,7 +124,7 @@ export function SortableSidePaneTabTrigger({
             data-active={isActive ? "" : undefined}
             style={style}
             className={cn(
-              "group group/side-tab relative inline-flex h-(--spacing-control-lg) min-w-[min(100%,calc(var(--spacing-control-lg)*4.25))] max-w-[calc(var(--reading-width)*5/16-var(--spacing-inline)/4)] flex-[1_1_0] items-center rounded-navigation text-ui-caption",
+              "group group/side-tab relative inline-flex h-(--spacing-control-lg) min-w-[min(100%,8.5em)] max-w-[calc(var(--reading-width)*5/16-var(--spacing-inline)/4)] flex-[1_1_0] items-center rounded-navigation text-ui-caption",
               isActive
                 ? "bg-selected text-foreground"
                 : "text-foreground-subtle hover:bg-hover hover:text-foreground",

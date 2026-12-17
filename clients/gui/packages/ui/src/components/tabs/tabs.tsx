@@ -24,13 +24,13 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit items-center justify-center rounded-overlay p-[3px] text-muted-foreground group-data-horizontal/tabs:h-control-lg group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  "group/tabs-list inline-flex w-fit items-center justify-center p-[3px] text-muted-foreground group-data-horizontal/tabs:h-control-lg group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
-        default: "bg-muted",
+        default: "rounded-overlay bg-muted",
         line: "gap-1 bg-transparent",
-        strip: "h-full w-full justify-start gap-0 rounded-none bg-transparent p-0",
+        strip: "scrollbar-hide h-full w-full justify-start gap-0 rounded-none bg-transparent p-0",
       },
     },
     defaultVariants: {

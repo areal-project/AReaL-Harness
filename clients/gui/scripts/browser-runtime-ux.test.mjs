@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openMigrationPreview } from "./conversation-native.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
@@ -120,6 +121,7 @@ function Panel(){
   const [surface,setSurface]=useState("browser");
   const [tool,selectTool]=useState("");
   const [multi,setMulti]=useState(false);
+  const [tabCount,setTabCount]=useState(0);
   const [mode,setMode]=useState("page");
   const [layout,setLayout]=useState("split");
   const owner={projectId:"p",threadId:"t",pageId:"page"};
@@ -153,7 +155,14 @@ function Panel(){
     }
   };
   const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
-  window.controls={setMode,setMulti,setSurface,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
+  window.controls={setMode,setMulti,setTabCount,setSurface,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
+  if (tabCount) {
+    const labels = {terminal:"AReaL-Harness", files:"文件", "browser:a":"example.org", changes:"审查", "file:a":"very-long-workspace-configuration-file-name.tsx", "terminal:b":"终端"};
+    const tabs = Object.keys(labels).slice(0,tabCount);
+    return <SidePane active={tabs.at(-1)} names={tabs} workspaceKey="p" ownerTaskId="t" dirtyFiles={{}}
+      onChange={()=>{}} onHide={()=>{}} onSelect={()=>{}} canClose={()=>true} titleFor={name=>labels[name]}
+      workspaceView={{mode:layout,title:"Chat",onChange:setLayout}} render={()=>null}/>;
+  }
   const active=tool || (mode==="prep"?"preview":"browser:page");
   const titles={"browser:a":"google.com","browser:b":"新标签页","browser:c":"新标签页","browser:d":"google.com"};
   const names=multi?[...Object.keys(titles),"browser:page"]:["browser:page"];
@@ -444,6 +453,8 @@ createRoot(document.getElementById("root")).render(
   },
 });
 const browser = await chromium.launch({
+  // 保留系统滚动条占位，覆盖 macOS 始终显示滚动条时的标签栏布局。
+  ignoreDefaultArgs: ["--hide-scrollbars"],
   executablePath: process.env.AREAL_GUI_TEST_BROWSER || undefined,
 });
 try {
@@ -670,8 +681,95 @@ try {
   await reset(true);
   await page.addStyleTag({
     content:
-      "#root{height:100vh;display:flex} #root .workspace-side-panel{flex-basis:100%!important;max-width:none;min-width:0}",
+      "#root{height:100vh;display:flex;background:var(--color-shell)!important} #root .workspace-side-panel{flex-basis:100%!important;max-width:none;min-width:0}",
   });
+  const bar = page.locator(".side-pane-tabbar");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((theme) => (document.documentElement.className = theme), theme);
+    for (const width of [420, 240, 360, 720]) {
+      await page.setViewportSize({ width, height: 400 });
+      for (let count = 1; count <= 6; count++) {
+        await page.evaluate((count) => window.controls.setTabCount(count), count);
+        await page.waitForFunction(
+          (count) => document.querySelectorAll("[data-side-pane-tab-id]").length === count,
+          count,
+        );
+        await page.evaluate(() => document.fonts.ready);
+        await bar.evaluate((el) =>
+          Promise.all(
+            el
+              .getAnimations({ subtree: true })
+              .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+              .map((a) => a.finished.catch(() => {})),
+          ),
+        );
+        const geometry = await bar.evaluate((bar) => {
+          const rect = (el) => el.getBoundingClientRect();
+          const center = (el) => rect(el).top + rect(el).height / 2;
+          const aligned = (el) => Math.abs(center(el) - center(bar)) <= 1;
+          const list = bar.querySelector('[role="tablist"]');
+          const actions = [...bar.querySelectorAll(":scope > button")];
+          const tabs = [...list.querySelectorAll("[data-side-pane-tab-id]")];
+          const separated = (nodes) =>
+            nodes.every((el, i) => !i || rect(nodes[i - 1]).right <= rect(el).left);
+          const selected = rect(list.querySelector("[data-active][data-side-pane-tab-id]"));
+          return {
+            count: tabs.length,
+            actions: actions.length,
+            fixed: actions.every(
+              (el) =>
+                aligned(el) &&
+                getComputedStyle(el).flexShrink === "0" &&
+                rect(el).right <= rect(bar).right &&
+                rect(el).width === rect(el).height,
+            ),
+            separated: separated([list, ...actions]) && separated(tabs),
+            uniform: tabs.every((el) => {
+              const close = el.querySelector('button[aria-hidden="true"]');
+              const label = el.querySelector("span.truncate");
+              return (
+                aligned(el) &&
+                aligned(label) &&
+                aligned(close) &&
+                rect(el).height === rect(tabs[0]).height &&
+                rect(el).height <= list.clientHeight &&
+                rect(close).right <= rect(el).right &&
+                rect(close).left >= rect(el).left &&
+                (!el.hasAttribute("data-active") || rect(label).right <= rect(close).left)
+              );
+            }),
+            visible: selected.left >= rect(list).left - 1 && selected.right <= rect(list).right + 1,
+            compact:
+              rect(bar).width < 320 || tabs.length > 2 || list.scrollWidth === list.clientWidth,
+            unclipped: getComputedStyle(list).borderRadius === "0px",
+          };
+        });
+        const sample = [theme, width, count].join("-");
+        if (process.env.AREAL_BROWSER_UX_SHOTS && [2, 6].includes(count))
+          await page.screenshot({
+            clip: await bar.boundingBox(),
+            path: join(process.env.AREAL_BROWSER_UX_SHOTS, sample + ".png"),
+          });
+        const expected = {
+          count,
+          // 第三个标签激活浏览器，其顶栏只显示新建和展开。
+          actions: count === 3 ? 2 : 3,
+          fixed: true,
+          separated: true,
+          uniform: true,
+          visible: true,
+          compact: true,
+          unclipped: true,
+        };
+        assert.deepEqual(geometry, expected, sample);
+      }
+    }
+  }
+  await page.evaluate(() => {
+    document.documentElement.className = "";
+    window.controls.setTabCount(0);
+  });
+  await page.setViewportSize({ width: 420, height: 560 });
   const button = (name) => page.getByRole("button", { name, exact: true });
   const frame = async () => {
     await page.waitForFunction(() => window.frame);
@@ -1075,6 +1173,10 @@ try {
     );
     await shot(theme + "-loading");
   }
+  await reset();
+  await page.evaluate(() => window.controls.open());
+  await openMigrationPreview(page, "https://fixture.invalid/", "external");
+  assert.deepEqual(await page.evaluate(() => window.calls), ["status"]);
   await reset();
   await page.evaluate(() => {
     window.statusData.canManage = false;
