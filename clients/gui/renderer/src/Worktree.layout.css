@@ -1,0 +1,45 @@
+.worktree-creation-preview .user-message {
+  margin-bottom: var(--spacing-field);
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) {
+  justify-content: flex-end;
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) > .draft-greeting {
+  display: none;
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) > .draft-composer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) .composer-project-bar {
+  order: 1;
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) .composer-dock {
+  display: contents;
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview)
+  :is(.worktree-creation-preview, .draft-message-preview) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: var(--spacing-section);
+}
+.draft-pane:has(.worktree-creation-preview, .draft-message-preview) .composer-input-stack {
+  order: 2;
+  padding-bottom: var(--spacing-field);
+}
+/* 新建会话预览与正式消息共用阅读起点和停靠几何，避免创建回执到达时跳动。 */
+.conversation-pane.draft-pane:has(.draft-message-preview) {
+  padding-top: 0;
+}
+.draft-pane:has(.draft-message-preview) .composer-project-bar {
+  display: none;
+}
+.draft-pane:has(.draft-message-preview) .draft-message-preview {
+  padding-top: var(--message-reading-inset);
+}
+.draft-pane:has(.draft-message-preview) .composer-input-stack {
+  padding-top: var(--spacing-inline);
+}

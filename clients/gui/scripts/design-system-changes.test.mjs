@@ -172,27 +172,28 @@ test("新增CSS只能承载Token化布局，重命名不能隐藏外观规则", 
   );
 });
 
-test("域样式例外必须精确对应当前文件且包含退出条件", async (t) => {
+test("仅允许应用入口和布局文件，不能通过登记例外恢复业务样式", async (t) => {
   const f = await fixture(t);
   const root = join(f.repoRoot, "clients/gui");
   await mkdir(join(root, "design-system"));
   const path = join(root, "design-system/style-exceptions.json");
-  const styles = ["Legacy.css", "styles.css"].map((file) => ({
-    file: `renderer/src/${file}`,
-    reason: "Existing domain surface",
-    exitCondition: "Move when its real shared DOM owner exists",
-    consumers: ["renderer/src/Legacy.tsx"],
-  }));
-  const save = (entries) => writeFile(path, JSON.stringify({ schemaVersion: 1, styles: entries }));
-  await save(styles);
-  assert.equal((await verifyStyleExceptions({ root })).retainedStyles, 2);
-  await f.put("Unregistered.css", ".new{display:block}");
-  await assert.rejects(verifyStyleExceptions({ root }), /exactly match/);
-  await rm(join(root, "renderer/src/Unregistered.css"));
-  await save([...styles, styles[0]]);
-  await assert.rejects(verifyStyleExceptions({ root }), /duplicate/);
-  await save(styles.map((item, index) => (index ? item : { ...item, exitCondition: "" })));
-  await assert.rejects(verifyStyleExceptions({ root }), /exit condition/);
+  const policy = { schemaVersion: 2, rootEntry: "renderer/src/styles.css", styles: [] };
+  await writeFile(path, JSON.stringify(policy));
+  await assert.rejects(verifyStyleExceptions({ root }), /only the app root/);
+  await rm(join(root, "renderer/src/Legacy.css"));
+  await f.put("View.layout.css", ".view { display: flex; }");
+  await f.put("styles.css", "@theme { --color-example: red; }");
+  assert.deepEqual(await verifyStyleExceptions({ root }), {
+    nonLayoutCssFiles: 1,
+    legacyStyleExceptions: 0,
+  });
+  await f.put("styles.css", ".view { color: red; }");
+  await assert.rejects(verifyStyleExceptions({ root }), /theme declarations/);
+  await writeFile(
+    path,
+    JSON.stringify({ ...policy, styles: [{ file: "renderer/src/Legacy.css" }] }),
+  );
+  await assert.rejects(verifyStyleExceptions({ root }), /exceptions are closed/);
 });
 
 test("同一组件的存量 Button 可移行，复制、改写或挪到另一组件须明示 variant", async (t) => {
@@ -227,7 +228,7 @@ test("插件四个隐式主动作均报错，排除局部遮蔽、非生产文�
     export const Detail = () => <>
       <Button>试用</Button><Button>查看逐项声明与前提</Button>
       <Button>运行设置</Button><Button>打开设置对话</Button>
-      <Button unstyled /><Button {...props} /><Button variant="default" />
+      <Button {...props} /><Button variant="default" />
     </>;`;
   for (const file of [
     "Detail.tsx",

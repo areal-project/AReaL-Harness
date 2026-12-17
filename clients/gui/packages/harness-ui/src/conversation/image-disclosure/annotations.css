@@ -1,0 +1,113 @@
+.image-annotation-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-background);
+}
+.image-annotation-pane > header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field);
+  font-size: var(--text-ui-sm);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+.image-annotation-pane > header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-annotation-pane > header span {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.image-annotation-stage {
+  position: relative;
+  min-height: calc(var(--spacing-1) * 55);
+  min-width: 0;
+  flex: 1;
+}
+.image-annotation-original {
+  position: relative;
+  flex: none;
+  line-height: normal;
+}
+.image-annotation-original > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: crosshair;
+  user-select: none;
+}
+.image-annotation-marker {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.image-annotation-help {
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-field);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+.image-annotation-draft-list {
+  max-height: calc(var(--spacing-1) * 37.5);
+  overflow: auto;
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-field);
+  border-top: var(--border-width-default) solid var(--color-border);
+  font-size: var(--text-ui-sm);
+}
+.image-annotation-draft-list li > button:first-child {
+  font: inherit;
+  flex: 1;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: calc(var(--spacing-inline) * 3 / 4) 0;
+}
+.image-annotation-pane > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-inline) var(--spacing-field);
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.image-annotation-list {
+  max-width: calc(var(--spacing-inline) * 65);
+  font-size: var(--text-ui-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.image-annotation-list ol {
+  padding-left: calc(var(--spacing-inline) * 5 / 2);
+  list-style-type: decimal;
+}
+.image-annotation-list li > span {
+  color: var(--color-foreground-subtle);
+}
+.image-preview-original {
+  position: relative;
+  line-height: 0;
+  max-width: 100%;
+}
+.image-preview-original > img {
+  display: block;
+  max-height: 70vh;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  border-radius: var(--radius-panel);
+}
+.image-preview-body > .image-annotation-list {
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  border-radius: var(--radius-panel);
+  background: var(--color-background);
+}
+.image-annotation-marker > button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: inherit;
+}

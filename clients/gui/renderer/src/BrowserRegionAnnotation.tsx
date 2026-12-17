@@ -5,7 +5,8 @@ import { MousePointer2, Square, X } from "lucide-react";
 import { AnnotationNoteEditor } from "./AnnotationNoteEditor.js";
 import type { BrowserAnnotation } from "./browserAnnotations.js";
 import { useI18n } from "./i18n/IntlProvider.js";
-import "./BrowserRegionAnnotation.css";
+import "./BrowserRegionAnnotation.layout.css";
+import "@areal/harness-ui/region-annotation.css";
 
 export interface RegionDraft {
   capture: {

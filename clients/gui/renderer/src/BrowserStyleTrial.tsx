@@ -10,7 +10,8 @@ import {
 } from "@areal/ui-web";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { RegionDraft } from "./BrowserRegionAnnotation.js";
-import "./BrowserStyleTrial.css";
+import "./BrowserStyleTrial.layout.css";
+import "@areal/harness-ui/style-trial.css";
 
 export interface StyleTrialDraft {
   trialId: string;
@@ -125,8 +126,7 @@ export function BrowserStyleTrial({
           <label>
             试改值
             <Input
-              unstyled
-              data-slot={undefined}
+              variant="bare"
               value={value}
               disabled={busy || draft.stale}
               maxLength={500}
@@ -163,8 +163,7 @@ export function BrowserStyleTrial({
       <label>
         希望 Agent 如何修改源码
         <Textarea
-          unstyled
-          data-slot={undefined}
+          variant="bare"
           value={draft.intent}
           disabled={busy}
           onChange={(event) => onIntent(event.target.value)}

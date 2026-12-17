@@ -886,12 +886,14 @@ try {
         [
           "renderer/src/WorktreeStarter.tsx",
           "renderer/src/WorktreeStatus.tsx",
-          "renderer/src/Worktree.css",
+          "packages/harness-ui/src/worktree/worktree-status/starter.css",
+          "renderer/src/Worktree.layout.css",
           "renderer/src/TaskListItem.tsx",
           "renderer/src/DraftComposer.tsx",
           "renderer/src/Messages.tsx",
           "renderer/src/settings/WorktreesSettings.tsx",
-          "renderer/src/settings/WorktreesSettings.css",
+          "packages/harness-ui/src/worktree/worktree-settings/environment.css",
+          "renderer/src/settings/WorktreesSettings.layout.css",
           "scripts/worktree-ui-smoke.mjs",
         ].map(async (path) => [
           path,

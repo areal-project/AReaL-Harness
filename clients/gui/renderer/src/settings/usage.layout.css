@@ -1,0 +1,56 @@
+.usage-heading,
+.usage-section-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(var(--spacing-inline) * 5 / 2);
+  align-items: center;
+  margin-bottom: calc(var(--spacing-inline) * 5 / 2);
+}
+.usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  margin-bottom: var(--spacing-section);
+}
+.usage-calendar-scroll {
+  overflow-x: auto;
+  padding: calc(var(--spacing-inline) / 4);
+}
+.usage-calendar {
+  display: flex;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.usage-weekdays span {
+  grid-row-end: span 2;
+}
+.usage-weekdays span:first-child {
+  grid-row-start: 2;
+}
+.usage-weeks {
+  display: flex;
+  gap: calc(var(--spacing-inline) / 4);
+  flex: 1;
+}
+.usage-week {
+  display: grid;
+  grid-template-rows:
+    calc(var(--spacing-inline) * 5 / 2 + var(--border-width-default))
+    repeat(7, calc(var(--spacing-inline) * 3 / 2));
+  gap: var(--border-width-default);
+  flex: 1;
+  min-width: calc(var(--spacing-inline) * 3 / 4);
+  position: relative;
+}
+.usage-legend .usage-cell {
+  width: calc(var(--spacing-inline) * 3 / 2);
+}
+.usage-day > div {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+}
+.usage-skill-name {
+  flex: 1;
+  min-width: 0;
+}

@@ -1,0 +1,20 @@
+@keyframes zcode-task-interaction-countdown {
+  from {
+    transform: scaleX(var(--zcode-interaction-progress, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.areal-task-interaction-countdown-fill {
+  animation: zcode-task-interaction-countdown
+    var(--zcode-interaction-remaining-ms, var(--motion-countdown)) linear forwards;
+}
+
+@scope (:root[data-reduced-motion="true"]) {
+  .areal-task-interaction-countdown-fill {
+    animation: none;
+    transform: scaleX(var(--zcode-interaction-progress, 1));
+  }
+}

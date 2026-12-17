@@ -1,0 +1,123 @@
+/* 状态卡：一行回答“能不能连”，右侧唯一主按钮。 */
+.remote-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-field);
+}
+.remote-status-text,
+.remote-device-text {
+  display: grid;
+  min-width: 0;
+}
+.remote-relay-form > label:not(.remote-relay-consent) {
+  display: grid;
+  gap: var(--spacing-inline);
+}
+.remote-relay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+}
+.remote-request > div {
+  display: grid;
+  min-width: 0;
+}
+/* 设备列表：每行四列，图标 / 名称与说明 / 权限 / 更多。 */
+.remote-devices {
+  display: grid;
+  gap: var(--spacing-inline);
+}
+.remote-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-field);
+}
+.remote-revoked-body {
+  display: grid;
+  justify-items: end;
+  gap: var(--spacing-inline);
+  padding-top: var(--spacing-inline);
+}
+.remote-steps li {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+}
+.remote-invitation {
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-field);
+}
+.remote-invitation-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-inline);
+  width: 100%;
+}
+.remote-project-scope {
+  display: grid;
+}
+.remote-permission-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-inline);
+}
+.remote-grant-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+}
+.remote-rename {
+  display: grid;
+  gap: var(--spacing-field);
+}
+.remote-network-content {
+  display: grid;
+  gap: calc(var(--spacing-field) * 2);
+  padding: calc(var(--spacing-inline) * 3 / 2) 0 var(--spacing-section);
+}
+.remote-network-content fieldset {
+  min-width: 0;
+}
+.remote-network-content fieldset > label {
+  display: block;
+  margin: calc(var(--spacing-inline) * 3 / 2) 0;
+}
+.remote-access-fields[hidden] {
+  display: none;
+}
+.remote-access-fields > label {
+  display: grid;
+  gap: var(--spacing-inline);
+}
+.remote-access-fields label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: start;
+  gap: var(--spacing-inline);
+}
+.remote-access-fields > button,
+.remote-access-fields > div {
+  margin-top: var(--spacing-field);
+}
+.remote-access-panel .remote-error {
+  order: -1;
+  margin-bottom: var(--spacing-field);
+}
+.remote-network-recovery {
+  order: 3;
+  margin-top: var(--spacing-field);
+}
+.remote-relay-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+}
+.remote-relay-remove-data {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}

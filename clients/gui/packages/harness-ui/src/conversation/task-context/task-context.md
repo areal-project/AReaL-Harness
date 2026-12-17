@@ -18,6 +18,8 @@ related: ["subagent-panel", "image-disclosure", "disclosure"]
 
 ## 组成
 
+目标条、预算、耗时和编辑器沿用同一任务状态。
+
 具名 aside、标题、actions、可选返回、纵向滚动正文；Section 分区及次级标题，Item 统一图标/头像组、命名动作与尾部元信息，Sources 负责三项预览/查看全部/添加入口。id、hidden 和 onKeyDown 由宿主接线。
 
 ## 规则

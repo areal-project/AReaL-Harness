@@ -1,0 +1,89 @@
+/* Only Remote placement; shared GUI components own messages, controls and editor. */
+html,
+body,
+#root {
+  background: var(--color-background) !important;
+}
+body {
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.remote-project-heading h2 {
+  font-size: var(--text-ui-title);
+  font-weight: 600;
+}
+.remote-project-header {
+  display: flex;
+  align-items: center;
+  padding-right: var(--spacing-inline);
+  border-radius: var(--radius-navigation);
+}
+.remote-project-header:hover,
+.remote-project-header:has([aria-expanded="true"]) {
+  background: var(--color-hover);
+}
+.remote-project-row {
+  flex: 1;
+  min-width: 0;
+  background: transparent !important;
+  justify-content: flex-start;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  min-height: calc(var(--spacing-field) * 3);
+  font-size: var(--text-ui-heading);
+}
+.remote-project-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-session-row {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  min-height: calc(var(--spacing-field) * 3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.remote-session-more {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+  text-align: left;
+  color: var(--color-foreground-subtle);
+}
+#session {
+  height: calc(100dvh - calc(var(--spacing-field) * 4));
+}
+.remote-chat-heading span {
+  font-size: var(--text-ui-sm);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.remote-chat-title {
+  font-size: var(--text-ui-xl);
+  margin: var(--spacing-field) var(--spacing-inline) 0;
+  flex-shrink: 0;
+}
+.remote-gui-composer > p {
+  font-size: var(--text-ui-caption);
+  margin: var(--spacing-inline) calc(var(--spacing-inline) / 2);
+}
+main {
+  max-width: calc(var(--spacing-1) * 195);
+  margin: auto;
+  padding: calc(var(--spacing-inline) * 7 / 2) var(--spacing-section);
+}
+@media (max-width: 560px) {
+  main {
+    padding: calc(var(--spacing-inline) * 5 / 2) calc(var(--spacing-inline) * 3 / 2);
+  }
+  #session {
+    height: calc(100dvh - calc(var(--spacing-inline) * 5));
+  }
+}

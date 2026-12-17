@@ -44,7 +44,7 @@ function McpContentLabel({ block }: { block: McpBlock }) {
         <img
           alt={typeof title === "string" ? title : t("mcp.attachments.image")}
           src={`data:${block.mimeType};base64,${block.data}`}
-          style={{ maxWidth: 96, maxHeight: 72 }}
+          className="max-h-18 max-w-24"
         />
         <span>{typeof title === "string" ? title : t("mcp.attachments.image")}</span>
       </>
@@ -55,7 +55,7 @@ function McpContentLabel({ block }: { block: McpBlock }) {
         variant="text-action"
         title={typeof title === "string" ? title : t("mcp.attachments.text")}
       >
-        <p style={{ whiteSpace: "pre-wrap" }}>{block.text ?? ""}</p>
+        <p className="whitespace-pre-wrap">{block.text ?? ""}</p>
       </Disclosure>
     );
   if (block.type === "resource_link") return <span>{block.title ?? block.name}</span>;

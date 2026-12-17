@@ -5,7 +5,9 @@ import { errorText } from "./errors/errorCopy.js";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Action, Data } from "./services.js";
-import "./Worktree.css";
+import "@areal/harness-ui/worktree.css";
+import "./Worktree.layout.css";
+import "@areal/harness-ui/starter.css";
 
 const stateMessages = {
   ready: "worktree.ready",

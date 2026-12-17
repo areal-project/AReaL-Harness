@@ -6,7 +6,8 @@ import { Disclosure } from "@areal/ui-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Clock3, Flame, Sparkles, Zap } from "lucide-react";
 import type { Action } from "../services.js";
-import "./usage.css";
+import "./usage.layout.css";
+import "@areal/harness-ui/dashboard.css";
 
 type Day = { activeMs: number; tokens: number; skillCalls: number };
 type Stats = {
@@ -108,7 +109,7 @@ export function UsageDashboard({ action }: { action: Action }) {
     return (
       <div className="usage-dashboard" role="status">
         {formatUiMessage(t, error) || t("settings.usageDashboard.readingLocalUsageRecords")}
-        <Button unstyled data-slot={undefined} type="submit" onClick={() => void refresh()}>
+        <Button variant="inline-link" size="none" type="submit" onClick={() => void refresh()}>
           {t("settings.usageDashboard.retry")}
         </Button>
       </div>
@@ -268,8 +269,8 @@ export function UsageDashboard({ action }: { action: Action }) {
                         className={`usage-cell usage-level-${level(day.activeMs)} inline-flex`}
                       >
                         <Button
-                          unstyled
-                          data-slot={undefined}
+                          variant="ghost"
+                          size="none"
                           type="button"
                           data-date={date}
                           className="size-full"
@@ -358,8 +359,7 @@ export function UsageDashboard({ action }: { action: Action }) {
             <p>{t("settings.usageDashboard.totalSuccessfulCallsSortedByCount")}</p>
           </div>
           <Input
-            unstyled
-            data-slot={undefined}
+            variant="bare"
             aria-label={t("settings.usageDashboard.searchSkillRankings")}
             placeholder={t("settings.usageDashboard.searchSkills")}
             value={query}

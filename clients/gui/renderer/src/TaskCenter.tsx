@@ -21,7 +21,9 @@ import { useTaskDetails } from "./task-center/useTaskDetails.js";
 import { useNotificationFocus } from "./task-center/useNotificationFocus.js";
 import { TaskCenterWorkspace } from "./task-center/TaskCenterWorkspace.js";
 import { taskFolderName } from "./task-center/taskPresentation.js";
-import "./TaskCenter.css";
+import "@areal/harness-ui/workbench.css";
+import "./TaskCenter.layout.css";
+import "@areal/harness-ui/task-center.css";
 
 export { taskFolderName };
 

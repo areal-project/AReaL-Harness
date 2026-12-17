@@ -21,6 +21,8 @@ ResourceCatalog 为技能和工具提供一致的标题、搜索与资源行，�
 
 ## 组成
 
+插件目录、连接状态和详情面板沿用资源入口及响应式分栏。
+
 本合同覆盖ResourceScope, CatalogEmpty。API由同目录TS声明生成，复合组件共用一份合同。
 
 ## 状态

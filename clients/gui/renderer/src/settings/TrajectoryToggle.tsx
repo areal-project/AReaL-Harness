@@ -1,7 +1,8 @@
 import { Switch } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { TrajectoryStatus } from "../services.js";
-import "./trajectory-settings.css";
+import "./trajectory-settings.layout.css";
+import "@areal/harness-ui/trajectory.css";
 
 export function TrajectoryToggle({
   status,

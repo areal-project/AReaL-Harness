@@ -106,8 +106,8 @@ export function AgentConversationPane({
         <div className="agent-pane-notice" role="alert">
           {error}
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="inline-link"
+            size="none"
             type="button"
             disabled={!readable || loading}
             onClick={() => refresh((n) => n + 1)}

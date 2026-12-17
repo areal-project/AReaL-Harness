@@ -1,0 +1,243 @@
+.plugin-center[hidden] {
+  display: none;
+}
+.plugin-center-workspace {
+  flex-direction: column;
+}
+.plugin-center-nav,
+.plugin-center-management {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+}
+.plugin-center-nav {
+  margin-block: var(--spacing-field) var(--spacing-section);
+}
+.plugin-center-detail .plugin-center-nav {
+  margin-top: 0;
+}
+.plugin-center-management {
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.plugin-center-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+.plugin-center-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-section);
+  margin-bottom: calc(var(--spacing-inline) * 7 / 2);
+}
+.plugin-center-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  flex-shrink: 0;
+}
+.plugin-center .settings-segmented-tabs {
+  margin-bottom: var(--spacing-section);
+}
+.plugin-market-group {
+  margin: var(--spacing-section) 0 calc(var(--spacing-field) * 2);
+}
+.plugin-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-inline) var(--spacing-section);
+}
+.plugin-row-info > span:last-child {
+  min-width: 0;
+}
+.settings-modal-dialog .plugin-center-settings .plugin-center-content {
+  padding: calc(var(--spacing-field) * 3) calc(var(--spacing-field) * 3)
+    calc(var(--spacing-field) * 2.5);
+}
+.plugin-center-settings .plugin-resource-icon svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+}
+.plugin-compact-list {
+  margin-top: calc(var(--spacing-inline) * 5 / 2);
+}
+.plugin-market-info {
+  min-width: 0;
+  flex: 1;
+}
+.plugin-detail-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-bottom: var(--spacing-section);
+}
+.plugin-detail-identity {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+}
+.plugin-metadata .plugin-metadata-link {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.plugin-detail-page .plugin-skills-list {
+  margin-block: var(--spacing-inline);
+}
+.plugin-detail-page .settings-form {
+  max-width: none;
+}
+.plugin-detail-page .settings-form-actions {
+  flex-wrap: wrap;
+}
+.plugin-detail-page section ul {
+  padding-left: calc(var(--spacing-inline) * 5 / 2);
+}
+.plugin-detail-page li {
+  margin: var(--spacing-inline) 0;
+}
+.plugin-usage-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-inline);
+  margin-bottom: var(--spacing-field);
+}
+.plugin-section-heading,
+.plugin-skill-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+.plugin-skills {
+  margin-top: calc(var(--spacing-inline) * 7 / 2);
+}
+.plugin-skills-toolbar {
+  display: flex;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  align-items: center;
+  margin-bottom: var(--spacing-inline);
+}
+.plugin-skills-toolbar h2 {
+  flex: 1;
+  margin: 0;
+}
+.plugin-center-settings .resource-title > svg,
+.plugin-center-settings .resource-card > svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+}
+.plugin-center-workspace .plugin-center-content {
+  padding-top: var(--spacing-inline);
+}
+.plugin-center-workspace .plugin-center-header,
+.plugin-center-workspace .plugin-center-header h1 {
+  margin-bottom: 0;
+}
+.plugin-center-workspace .plugin-center-toolbar .plugin-center-search {
+  width: calc(var(--spacing-field) * 15);
+}
+.plugin-market-groups .plugin-market-group {
+  margin-block: var(--spacing-section) calc(var(--spacing-field) * 2);
+}
+.plugin-market-groups .plugin-catalog-grid {
+  gap: calc(var(--spacing-inline) / 2) var(--spacing-section);
+  margin-inline: calc(-1 * var(--spacing-inline));
+}
+.plugin-market-groups .plugin-row-info {
+  min-height: calc(var(--spacing-control-lg) * 2);
+  padding: var(--spacing-inline);
+  padding-inline-end: calc(var(--spacing-control-lg) + var(--spacing-section));
+}
+.plugin-market-groups .plugin-catalog-row > button:last-child {
+  position: absolute;
+  inset-inline-end: var(--spacing-inline);
+}
+.plugin-skills-workspace {
+  margin-top: 0;
+}
+.plugin-skills-header {
+  margin-bottom: calc(var(--spacing-field) * 2);
+}
+.plugin-skill-section {
+  margin-top: calc(var(--spacing-inline) * 3 / 2);
+}
+.plugin-skills-workspace .plugin-catalog-grid {
+  gap: calc(var(--spacing-inline) * 3 / 4) calc(var(--spacing-inline) * 7 / 2);
+}
+.plugin-skills-workspace .plugin-row-info {
+  gap: calc(var(--spacing-inline) * 3 / 2);
+}
+.plugin-skill-source-tabs::-webkit-scrollbar {
+  display: none;
+}
+.plugin-skill-source-tabs .settings-segmented-tabs {
+  margin-bottom: 0;
+}
+.plugin-center-content.plugin-center-detail {
+  width: min(100%, calc(var(--reading-width) + var(--spacing-section) * 2));
+}
+.plugin-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.plugin-detail-body > .plugin-long-description {
+  margin: 0 0 var(--spacing-section);
+}
+.plugin-service-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+}
+.plugin-status-panel > .plugin-service-actions,
+.plugin-install-review > .plugin-service-actions {
+  margin-top: var(--spacing-field);
+}
+.plugin-detail-setting-row > div {
+  min-width: 0;
+}
+.plugin-detail-setting-row > div:first-child {
+  flex: 1 1 20ch;
+}
+.plugin-scope-field {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  flex-wrap: wrap;
+  margin-top: var(--spacing-field);
+}
+.plugin-scope-field .resource-scope {
+  width: auto;
+}
+.plugin-scope-settings {
+  padding-bottom: var(--spacing-section);
+}
+.plugin-detail-page .plugin-component-list li {
+  margin: 0;
+  padding: calc(var(--spacing-inline) * 3 / 2) 0;
+}
+.plugin-source-details {
+  padding-bottom: var(--spacing-section);
+}
+.plugin-apps-hub > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-field);
+  margin-bottom: var(--spacing-field);
+}
+.plugin-apps-hub > label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-field);
+  margin: var(--spacing-field) 0;
+}

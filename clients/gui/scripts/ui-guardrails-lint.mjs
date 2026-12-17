@@ -11,7 +11,11 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { layoutRoleCounts, nativeControlFindings } from "./design-system-rules.mjs";
+import {
+  assertPrimitiveAppearance,
+  layoutRoleCounts,
+  nativeControlFindings,
+} from "./design-system-rules.mjs";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
 
@@ -216,14 +220,14 @@ const roleBaseline = "design-system/layout-roles-baseline.json";
 export async function verifyLayoutRoles(root, base) {
   const actual = new Map();
   for (const dir of [...uiSources(root), "renderer/src"]) {
-    const files = await listFiles(
-      resolve(root, dir),
-      (file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec)\./.test(file),
-    );
+    const files = await listFiles(resolve(root, dir), (file) => /\.[cm]?[jt]sx?$/.test(file));
     await Promise.all(
       files.map(async (path) => {
         const file = dir + "/" + path;
-        const counts = layoutRoleCounts(file, await readFile(resolve(root, file), "utf8"));
+        const source = await readFile(resolve(root, file), "utf8");
+        assertPrimitiveAppearance(file, source);
+        if (/\.(test|spec)\./.test(file)) return;
+        const counts = layoutRoleCounts(file, source);
         for (const [role, count] of Object.entries(counts)) actual.set(file + ":" + role, count);
       }),
     );

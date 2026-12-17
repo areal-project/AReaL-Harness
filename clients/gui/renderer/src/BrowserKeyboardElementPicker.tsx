@@ -1,7 +1,8 @@
 import { NumberInput, Button } from "@areal/ui-web";
 import { useLayoutEffect, useRef, useId, useState } from "react";
 import type { RegionDraft } from "./BrowserRegionAnnotation.js";
-import "./BrowserRegionAnnotation.css";
+import "./BrowserRegionAnnotation.layout.css";
+import "@areal/harness-ui/region-annotation.css";
 
 export function BrowserKeyboardElementPicker({
   capture,
@@ -59,17 +60,10 @@ export function BrowserKeyboardElementPicker({
         {valid && (
           <span
             aria-hidden="true"
+            className="browser-coordinate-marker"
             style={{
-              position: "absolute",
               left: `${(Number(x) / width) * 100}%`,
               top: `${(Number(y) / height) * 100}%`,
-              width: 12,
-              height: 12,
-              transform: "translate(-50%, -50%)",
-              border: "2px solid var(--color-annotation-picker-inner)",
-              outline: "2px solid var(--color-annotation-picker-outer)",
-              borderRadius: "50%",
-              pointerEvents: "none",
             }}
           />
         )}

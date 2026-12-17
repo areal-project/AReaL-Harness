@@ -197,8 +197,10 @@ const sourceFiles = [
   "renderer/src/settings/WorktreesSettings.tsx",
   "renderer/src/App.tsx",
   "renderer/src/i18n/messages/worktrees.ts",
-  "renderer/src/Worktree.css",
-  "renderer/src/settings/WorktreesSettings.css",
+  "packages/harness-ui/src/worktree/worktree-status/starter.css",
+  "renderer/src/Worktree.layout.css",
+  "packages/harness-ui/src/worktree/worktree-settings/environment.css",
+  "renderer/src/settings/WorktreesSettings.layout.css",
   "renderer/src/Messages.tsx",
 ];
 const hashSources = async () =>

@@ -1,0 +1,12 @@
+.browser-annotation-editor-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 2);
+  height: var(--spacing-control-lg);
+}
+.browser-annotation-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: calc(var(--spacing-inline) * 3 / 4);
+}

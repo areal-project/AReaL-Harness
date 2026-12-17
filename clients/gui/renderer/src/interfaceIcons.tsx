@@ -13,9 +13,7 @@ export {
 } from "@areal/ui-web/icons";
 // Reference glyphs retain the public Codex SVG geometry and role-specific grids.
 // LucideProps is a caller-compatible type only; matched glyphs use no Lucide artwork.
-import forkMask from "./assets/codex-fork-mask.png";
 
-import type { CSSProperties } from "react";
 import type { LucideProps } from "lucide-react";
 import { BrowserPanelIcon, TerminalPanelIcon } from "./app-shell/panelIcons.js";
 import { SettingsPluginIcon } from "./settings/settingsNavIcons.js";
@@ -497,12 +495,6 @@ export function ReviewDiffLayoutGlyph({
         width={size}
         height={size}
         data-icon-p3="rectangle-view-unified-light-16"
-        style={
-          {
-            "--icon-authored-f84e63": "var(--icon-p3-authored-f84e63, #F84E63)",
-            "--icon-authored-36d958": "var(--icon-p3-authored-36d958, #36D958)",
-          } as CSSProperties
-        }
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
@@ -519,12 +511,12 @@ export function ReviewDiffLayoutGlyph({
         />
         <path
           d="M11.7613 4.53882C12.0927 4.53882 12.3613 4.80745 12.3613 5.13882L12.3613 6.95716C12.3613 7.28853 12.0927 7.55716 11.7613 7.55716L4.23965 7.55716C3.90828 7.55716 3.63965 7.28853 3.63965 6.95716L3.63965 5.13882C3.63965 4.80745 3.90828 4.53882 4.23965 4.53882L11.7613 4.53882Z"
-          fill="var(--icon-authored-f84e63, #F84E63)"
+          fill="var(--icon-p3-authored-f84e63, #F84E63)"
           fillOpacity="0.5"
         />
         <path
           d="M11.7613 8.43481C12.0927 8.43481 12.3613 8.70344 12.3613 9.03481L12.3613 10.8605C12.3613 11.1919 12.0927 11.4605 11.7613 11.4605L4.23965 11.4605C3.90828 11.4605 3.63965 11.1919 3.63965 10.8605L3.63965 9.03481C3.63965 8.70344 3.90828 8.43481 4.23965 8.43481L11.7613 8.43481Z"
-          fill="var(--icon-authored-36d958, #36D958)"
+          fill="var(--icon-p3-authored-36d958, #36D958)"
           fillOpacity="0.5"
         />
       </svg>
@@ -534,12 +526,6 @@ export function ReviewDiffLayoutGlyph({
       width={size}
       height={size}
       data-icon-p3="rectangle-view-split-light-16"
-      style={
-        {
-          "--icon-authored-f84e63": "var(--icon-p3-authored-f84e63, #F84E63)",
-          "--icon-authored-36d958": "var(--icon-p3-authored-36d958, #36D958)",
-        } as CSSProperties
-      }
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
@@ -556,12 +542,12 @@ export function ReviewDiffLayoutGlyph({
       />
       <path
         d="M3.63916 5.13882C3.63916 4.80745 3.90779 4.53882 4.23916 4.53882H6.84237C7.17374 4.53882 7.44237 4.80745 7.44237 5.13882V10.8606C7.44237 11.192 7.17374 11.4606 6.84237 11.4606H4.23916C3.90779 11.4606 3.63916 11.192 3.63916 10.8606V5.13882Z"
-        fill="var(--icon-authored-f84e63, #F84E63)"
+        fill="var(--icon-p3-authored-f84e63, #F84E63)"
         fillOpacity="0.5"
       />
       <path
         d="M8.54834 5.13882C8.54834 4.80745 8.81697 4.53882 9.14834 4.53882H11.7608C12.0922 4.53882 12.3608 4.80745 12.3608 5.13882V10.8606C12.3608 11.192 12.0922 11.4606 11.7608 11.4606H9.14834C8.81697 11.4606 8.54834 11.192 8.54834 10.8606V5.13882Z"
-        fill="var(--icon-authored-36d958, #36D958)"
+        fill="var(--icon-p3-authored-36d958, #36D958)"
         fillOpacity="0.5"
       />
     </svg>
@@ -692,19 +678,8 @@ export function ForkIcon({ size = 16, className, style }: LucideProps) {
   return (
     <span
       aria-hidden="true"
-      className={className}
-      style={{
-        display: "inline-block",
-        flexShrink: 0,
-        width: size,
-        height: size,
-        background: "currentColor",
-        maskImage: `url(${forkMask})`,
-        maskPosition: "center",
-        maskSize: "contain",
-        maskRepeat: "no-repeat",
-        ...style,
-      }}
+      className={`inline-block shrink-0 bg-current mask-[url(./assets/codex-fork-mask.png)] mask-contain mask-center mask-no-repeat ${className ?? ""}`}
+      style={{ width: size, height: size, ...style }}
     />
   );
 }

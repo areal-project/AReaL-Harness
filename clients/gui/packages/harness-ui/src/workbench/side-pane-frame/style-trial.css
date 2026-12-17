@@ -1,0 +1,36 @@
+.browser-style-trial {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-inline);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-inset);
+}
+.browser-style-trial label {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) / 2);
+  min-width: calc(var(--spacing-1) * 27.5);
+}
+.browser-style-trial input,
+.browser-style-trial select,
+.browser-style-trial textarea {
+  color: inherit;
+  background: var(--color-background);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-compact);
+  padding: calc(var(--spacing-inline) / 2);
+}
+.browser-style-trial textarea {
+  field-sizing: fixed;
+  resize: vertical;
+}
+.browser-style-trial input,
+.browser-style-trial textarea {
+  font: inherit;
+  height: auto;
+}
+.browser-style-trial :is(input, textarea):focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-offset);
+}

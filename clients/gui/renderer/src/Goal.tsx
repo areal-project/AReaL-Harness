@@ -22,7 +22,8 @@ export const goalControlError = (cause: unknown) => {
     : currentErrorText(cause);
 };
 import type { Action, Data, ManagementRequest } from "./services.js";
-import "./Goal.css";
+import "./Goal.layout.css";
+import "@areal/harness-ui/goal.css";
 
 type GoalState = import("./services.js").ManagementResponseMap["goal"];
 type Goal = NonNullable<GoalState["goal"]>;
@@ -506,8 +507,7 @@ export function GoalEditor({ project, thread, action }: Props) {
   return (
     <section className="goal-editor" aria-label={goal ? "编辑目标" : "设置目标"}>
       <Textarea
-        unstyled
-        data-slot={undefined}
+        variant="bare"
         aria-label="目标"
         value={draft.objective}
         maxLength={4000}

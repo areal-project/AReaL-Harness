@@ -120,24 +120,9 @@ export async function verifyStyleExceptions({
   const policy = JSON.parse(
     await readFile(join(root, "design-system/style-exceptions.json"), "utf8"),
   );
-  assert.equal(policy.schemaVersion, 1, "unsupported style exception schema");
-  assert.ok(Array.isArray(policy.styles), "style exceptions must be an array");
-  assert.ok(
-    policy.styles.every(
-      (style) =>
-        style &&
-        typeof style.file === "string" &&
-        typeof style.reason === "string" &&
-        style.reason.trim() &&
-        typeof style.exitCondition === "string" &&
-        style.exitCondition.trim() &&
-        Array.isArray(style.consumers) &&
-        style.consumers.length > 0,
-    ),
-    "style exception needs an owner reason, consumer and exit condition",
-  );
-  const declared = policy.styles.map((style) => style.file).sort();
-  assert.equal(new Set(declared).size, declared.length, "duplicate style exception");
+  assert.equal(policy.schemaVersion, 2, "unsupported style exception schema");
+  assert.equal(policy.rootEntry, "renderer/src/styles.css");
+  assert.deepEqual(policy.styles, [], "feature style exceptions are closed");
   const actual = (await readdir(join(root, "renderer/src"), { recursive: true }))
     .map((file) => file.replaceAll("\\", "/"))
     .filter(
@@ -148,10 +133,25 @@ export async function verifyStyleExceptions({
     )
     .map((file) => `renderer/src/${file}`)
     .sort();
-  assert.deepEqual(
-    declared,
-    actual,
-    "retained style exceptions must exactly match current non-layout files",
+  assert.deepEqual(actual, [policy.rootEntry], "only the app root may contain non-layout CSS");
+  const entry = await readFile(join(root, policy.rootEntry), "utf8");
+  // 应用入口仅含编译指令与全局主题变量，禁止借入口恢复组件样式。
+  const body = entry
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@(import|source|plugin|layer|custom-variant)\s[^;]*;/g, "")
+    .replace(
+      /@utility cursor-pointer\s*\{\s*cursor:\s*var\(--interactive-cursor, pointer\);\s*\}/g,
+      "",
+    );
+  assert.equal(
+    body
+      .replace(
+        /(?:^|(?<=\}))\s*(?:@theme|:root|\.dark|\.theme-areal-(?:light|dark))\s*\{(?:\s*--[\w-]+\s*:[^{};]+;)*\s*\}/g,
+        "",
+      )
+      .trim(),
+    "",
+    "app root accepts only theme declarations",
   );
-  return { retainedStyles: actual.length };
+  return { nonLayoutCssFiles: actual.length, legacyStyleExceptions: policy.styles.length };
 }

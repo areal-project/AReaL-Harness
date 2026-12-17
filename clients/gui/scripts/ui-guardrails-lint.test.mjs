@@ -1,3 +1,4 @@
+import { assertPrimitiveAppearance } from "./design-system-rules.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -77,4 +78,19 @@ test("compareGuardrailCounts detects increases and decreases per file and rule",
     "host-ui-class": 2,
     "native-control": 1,
   });
+});
+
+test("基础控件拒绝已删除的外观属性及类型声明", () => {
+  const prop = "un" + "styled";
+  for (const source of [
+    `<Button ${prop} />`,
+    `<UI.Input ${prop}={false} />`,
+    `<Area {...{${prop}:true}} />`,
+    `type Props = {${prop}?:boolean}`,
+  ])
+    assert.throws(
+      () => assertPrimitiveAppearance("fixture.tsx", source),
+      /retired appearance prop/,
+    );
+  assertPrimitiveAppearance("fixture.tsx", `<Button variant="row">${prop}</Button>`);
 });

@@ -1,0 +1,46 @@
+/* 决策面几何由 ComposerSurface layout="decision" 负责；这里只隐藏宿主的模式入口。 */
+.interaction-composer-compact
+  :is(
+    [aria-label^="更改权限"],
+    [data-composer-mode],
+    [aria-label="退出计划模式"],
+    [aria-label="退出目标模式"]
+  ) {
+  display: none;
+}
+.composer-model-trigger .composer-model-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.composer-model-trigger > svg,
+.composer-model-option > svg,
+.composer-model-controls .composer-effort-trigger {
+  flex-shrink: 0;
+}
+.composer-model-controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: calc(var(--spacing-inline) / 4);
+}
+.composer-model-menu .composer-model-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.composer-model-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-field);
+}
+.composer-model-unavailable-group + .composer-model-unavailable-group {
+  margin-top: var(--spacing-field);
+}
+.composer-model-unavailable-group p {
+  margin: 0;
+}
+.composer-effort-menu .composer-effort-center[data-fast-toggle="true"] {
+  padding-inline: calc(var(--spacing-inline) * 7 / 2);
+}

@@ -489,7 +489,9 @@ export function TurnNavigation({
           <div
             id={previewId}
             role="tooltip"
-            className="turn-preview"
+            className={
+              placement?.turnId === preview.turnId ? "turn-preview" : "turn-preview invisible"
+            }
             ref={tooltip}
             style={
               placement?.turnId === preview.turnId
@@ -499,7 +501,7 @@ export function TurnNavigation({
                     width: placement.width,
                     maxHeight: placement.maxHeight,
                   }
-                : { visibility: "hidden" }
+                : undefined
             }
           >
             <small>

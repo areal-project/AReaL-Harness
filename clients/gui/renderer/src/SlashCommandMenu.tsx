@@ -2,7 +2,8 @@ import { Button } from "@areal/ui-web";
 import { observeResize } from "@areal/ui-web/observe-resize";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { AppSlashCommand } from "./slashCommandHelpers.js";
-import "./slash-command-menu.css";
+import "./slash-command-menu.layout.css";
+import "@areal/harness-ui/slash-menu.css";
 
 /** Input suggestions only; execution and editor focus belong to the caller. */
 export function SlashCommandMenu({
@@ -80,14 +81,12 @@ export function SlashCommandMenu({
         {rows.length ? (
           rows.map((command, i) => (
             <Button
-              unstyled
-              data-slot={undefined}
               id={`${id}-${i}`}
               key={command.value}
               type="button"
-              variant="ghost"
-              size="sm"
-              className="w-full"
+              variant="row"
+              size="none"
+              align="start"
               role="option"
               aria-selected={i === index}
               tabIndex={-1}

@@ -79,7 +79,7 @@ function ContextSection({
 }
 type ContextItemProps = Omit<
   ComponentProps<typeof Button>,
-  "children" | "className" | "variant" | "size" | "title" | "unstyled"
+  "children" | "className" | "variant" | "size" | "title"
 > & {
   title: string;
   description?: string;

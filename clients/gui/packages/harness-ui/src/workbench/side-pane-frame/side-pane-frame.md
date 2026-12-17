@@ -19,6 +19,8 @@ exports: ["SidePaneFrame"]
 
 ## 组成
 
+侧聊工具栏、浏览器选区、标注编辑与样式试验共享辅助面板。宿主负责坐标换算、草稿与发送。
+
 BrowserNavigation 将历史与刷新控件编为一组，地址输入和批注保持独立。ReviewTree 约束评审树的滚动区域，行选择和键盘导航由调用方提供。
 
 Frame、Header、Layout、Content、Auxiliary与Retained组合真实DOM；不引入多余布局盒。标签与资源生命周期由宿主提供。

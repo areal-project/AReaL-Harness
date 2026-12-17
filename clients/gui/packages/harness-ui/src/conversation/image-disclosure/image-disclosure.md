@@ -18,6 +18,8 @@ related: ["disclosure", "activity-group", "task-context"]
 
 ## 组成
 
+图片标记和批注列表使用原图比例坐标。
+
 `R-IMAGEDISCLOSURE-002` 具名图片入口、可展开内容、不可用反馈。available 由宿主提供真实图片与查看器，unavailable 保留入口和反馈。**检查：**`clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.test.tsx`
 
 ## 状态

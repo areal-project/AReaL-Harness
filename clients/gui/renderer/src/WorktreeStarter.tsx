@@ -13,7 +13,9 @@ import { SettingsSearchInput } from "./settings/SettingsSearchInput.js";
 import { SettingsSwitch } from "./settings/SettingsPageParts.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Action, Data } from "./services.js";
-import "./Worktree.css";
+import "@areal/harness-ui/worktree.css";
+import "./Worktree.layout.css";
+import "@areal/harness-ui/starter.css";
 
 export type WorktreeSelection = {
   sourceRoot: string;

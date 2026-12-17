@@ -1,0 +1,65 @@
+@keyframes zcode-stream-text-in {
+  0% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes zcode-stream-marker-in {
+  0% {
+    color: transparent;
+  }
+
+  100% {
+    color: var(--color-foreground-subtlest);
+  }
+}
+
+[data-zcode-stream-animate="true"] {
+  animation: zcode-stream-text-in var(--motion-reveal) var(--ease-spring)
+    var(--zcode-stream-animation-delay, var(--motion-no-delay)) both;
+  will-change: opacity;
+}
+
+[data-zcode-stream-marker-animate="true"]::marker {
+  animation: zcode-stream-marker-in var(--motion-reveal) var(--ease-spring)
+    var(--zcode-stream-animation-delay, var(--motion-no-delay)) both;
+}
+
+[data-zcode-tool-stream-animate="true"],
+[data-zcode-chat-loading-animate="true"] {
+  animation: zcode-stream-text-in var(--motion-reveal) var(--ease-spring) both;
+  will-change: opacity;
+}
+
+@scope (:root[data-reduced-motion="true"]) {
+  [data-zcode-stream-animate="true"],
+  [data-zcode-stream-marker-animate="true"]::marker,
+  [data-zcode-tool-stream-animate="true"],
+  [data-zcode-chat-loading-animate="true"] {
+    animation: none;
+  }
+}
+
+@keyframes fork-highlight-pulse {
+  0% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+  20% {
+    background-color: color-mix(in oklab, var(--color-brand) 24%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-brand) 32%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+[data-fork-highlight="true"] {
+  animation: fork-highlight-pulse var(--motion-cycle-slow) var(--ease-standard) 1;
+  border-radius: var(--radius-inset);
+}

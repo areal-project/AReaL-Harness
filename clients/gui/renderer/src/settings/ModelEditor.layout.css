@@ -1,0 +1,24 @@
+.model-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-section);
+}
+.model-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-field);
+}
+.model-editor-capabilities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-field);
+}
+.model-effort-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  margin-top: var(--spacing-inline);
+}
+.provider-model-label small:empty {
+  display: none;
+}

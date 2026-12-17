@@ -212,8 +212,8 @@ function DiagramCanvas({ image }: { image: DiagramImage }) {
         tabIndex={0}
         role="region"
         aria-label={t("content.diagramCanvas")}
-        className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-panel border border-border bg-background outline-offset-2"
-        style={{ cursor: dragging ? "grabbing" : "grab" }}
+        className="min-h-0 flex-1 overflow-auto overscroll-contain cursor-grab data-dragging:cursor-grabbing rounded-panel border border-border bg-background outline-offset-2"
+        data-dragging={dragging || undefined}
         onKeyDown={(event) => {
           if (event.ctrlKey || event.metaKey || event.altKey) return;
           if (!["+", "=", "-", "0", "1"].includes(event.key)) return;

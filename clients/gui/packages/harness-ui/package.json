@@ -48,7 +48,30 @@
       "types": "./dist/lib/conversation-utils.d.ts",
       "default": "./dist/lib/conversation-utils.js"
     },
-    "./components.json": "./dist/components.json"
+    "./components.json": "./dist/components.json",
+    "./resources.css": "./dist/conversation/subagent-panel/resources.css",
+    "./annotation-editor.css": "./dist/workbench/side-pane-frame/annotation-editor.css",
+    "./region-annotation.css": "./dist/workbench/side-pane-frame/region-annotation.css",
+    "./style-trial.css": "./dist/workbench/side-pane-frame/style-trial.css",
+    "./goal.css": "./dist/conversation/task-context/goal.css",
+    "./annotations.css": "./dist/conversation/image-disclosure/annotations.css",
+    "./side-chat.css": "./dist/workbench/side-pane-frame/side-chat.css",
+    "./task-center.css": "./dist/workbench/scheduled-workspace/task-center.css",
+    "./prompt-edit.css": "./dist/conversation/composer-surface/prompt-edit.css",
+    "./starter.css": "./dist/worktree/worktree-status/starter.css",
+    "./model-menu.css": "./dist/conversation/composer-surface/model-menu.css",
+    "./remote.css": "./dist/workbench/workbench-shell/remote.css",
+    "./pairing.css": "./dist/settings/settings-page/pairing.css",
+    "./model-editor.css": "./dist/settings/settings-page/model-editor.css",
+    "./model-catalog.css": "./dist/settings/settings-page/model-catalog.css",
+    "./plugins.css": "./dist/workbench/resource-controls/plugins.css",
+    "./appearance.css": "./dist/settings/settings-page/appearance.css",
+    "./environment.css": "./dist/worktree/worktree-settings/environment.css",
+    "./trajectory.css": "./dist/settings/settings-page/trajectory.css",
+    "./dashboard.css": "./dist/settings/settings-page/dashboard.css",
+    "./slash-menu.css": "./dist/conversation/composer-surface/slash-menu.css",
+    "./feedback.css": "./dist/conversation/activity-group/feedback.css",
+    "./application.css": "./dist/application.css"
   },
   "scripts": {
     "build": "tsc && node scripts/build-css.mts"

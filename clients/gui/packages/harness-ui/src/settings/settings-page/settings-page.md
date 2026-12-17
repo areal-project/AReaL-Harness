@@ -18,6 +18,8 @@ related: ["settings-section", "settings-group-card"]
 
 ## 组成
 
+外观预览、设备配对、模型目录与编辑、轨迹开关和用量图各自按需加载，宿主负责数据与表单状态。
+
 外层settings-workspace承载滚动与键盘焦点；内层settings-page承载标题、subtitle和children。className添加在内容列，业务宽列适配由宿主提供。
 
 ## 状态

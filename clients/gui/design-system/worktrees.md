@@ -101,7 +101,7 @@
 | 设置导航层级 | General 一个主设置组与紧凑目录；项目列表、环境列表、独立编辑页分开。高级前缀与安全删除提示保留 AReaL 能力边界 | [WorktreesSettings](../renderer/src/settings/WorktreesSettings.tsx)、[SettingsWorkspace](../renderer/src/settings/SettingsWorkspace.tsx) |
 | 脚本与 Actions | 独立平台标签、只读 Variables、单行 Action 展开编辑；语义表面与边框使用既有角色 | [WorktreesSettings](../renderer/src/settings/WorktreesSettings.tsx)、原 Settings 控件 |
 
-`R-WORKTREE-038` 局部几何与样式落在 [Worktree.css](../renderer/src/Worktree.css) 和 [WorktreesSettings.css](../renderer/src/settings/WorktreesSettings.css)；状态从已有服务读取。Dirty 刷新保留原 revision，版本冲突后需放弃再重新编辑，不能静默推进 revision 覆盖其他配置。
+`R-WORKTREE-038` 局部几何与样式落在 [starter.css](../packages/harness-ui/src/worktree/worktree-status/starter.css) 和 [environment.css](../packages/harness-ui/src/worktree/worktree-settings/environment.css)；状态从已有服务读取。Dirty 刷新保留原 revision，版本冲突后需放弃再重新编辑，不能静默推进 revision 覆盖其他配置。
 
 ## 固定样例与后续验收
 

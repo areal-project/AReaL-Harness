@@ -1,0 +1,242 @@
+.agent-avatar {
+  flex: none;
+  object-fit: contain;
+}
+/* CONV-PARALLEL-01: start and finish are two timeline events in the conversation rhythm; the row itself opens the child. */
+.agent-spawn-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-height: 0;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-conversation);
+  line-height: var(--conversation-line);
+}
+.agent-spawn-link {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: auto;
+  min-height: 0;
+  gap: var(--spacing-inline);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agent-spawn-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground);
+}
+.agent-event-icon {
+  flex: none;
+  color: var(--color-foreground-subtle);
+}
+.agent-spawn-status[data-agent-status="inProgress"] {
+  color: var(--color-status-running);
+}
+.agent-spawn-status[data-agent-status="completed"] {
+  color: var(--color-status-settled);
+}
+.agent-spawn-status[data-agent-status="failed"] {
+  color: var(--color-status-error);
+}
+.agent-spawn-status[data-agent-status="interrupted"] {
+  color: var(--color-status-attention);
+}
+.agent-spawn-link:hover .agent-spawn-title {
+  text-decoration: underline;
+}
+.agent-event-row .agent-spawn-record {
+  opacity: 0;
+}
+.agent-event-row:hover .agent-spawn-record,
+.agent-event-row .agent-spawn-record:focus-visible,
+.agent-event-row .agent-spawn-record[aria-expanded="true"] {
+  opacity: 1;
+}
+.agent-spawn-record {
+  margin-left: auto;
+  height: auto;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  padding: calc(var(--spacing-inline) / 4);
+  color: var(--color-foreground-subtle);
+}
+.agent-conversation-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field);
+  font-size: var(--text-ui-caption);
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+.agent-conversation-heading strong {
+  font-weight: 500;
+}
+.agent-conversation-heading > span {
+  margin-left: auto;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+}
+.agent-pane-notice {
+  padding: var(--spacing-inline) var(--spacing-field);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.agent-pane-notice button {
+  margin-left: var(--spacing-inline);
+  text-decoration: underline;
+}
+.task-resources-popup {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--color-menu) 92%, transparent);
+  backdrop-filter: var(--material-overlay-filter);
+}
+.task-resources {
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 3 / 2);
+  font-size: var(--text-ui-caption);
+}
+.task-resources-section + .task-resources-section {
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.task-resources-heading {
+  display: flex;
+  gap: var(--spacing-inline);
+  align-items: center;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+  font-weight: 400;
+  padding: 0 var(--spacing-inline) calc(var(--spacing-inline) * 3 / 4);
+  min-height: var(--spacing-control-sm);
+  margin: 0;
+}
+.task-resource-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  padding: var(--spacing-inline);
+  text-align: left;
+  border-radius: var(--radius-compact);
+  font: inherit;
+  font-weight: 400;
+}
+.task-resource-row:hover {
+  background: var(--color-hover);
+}
+.task-resource-row[data-selected] {
+  background: var(--color-selected);
+}
+.task-resource-row small,
+.task-resource-note {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+}
+.task-resources-heading > span:last-child {
+  font-size: var(--text-ui-xs);
+}
+.task-resource-agent-body p {
+  margin: calc(var(--spacing-inline) / 4) 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-xs);
+}
+
+.task-resource-description {
+  display: block;
+  margin-top: calc(var(--spacing-inline) / 4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-resource-agent-body > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-resource-thumbnail {
+  width: var(--spacing-control-xs);
+  height: var(--spacing-control-sm);
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--radius-micro);
+}
+
+.agent-spawn-link:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-width);
+  border-radius: var(--radius-control);
+}
+.agent-conversation-title > span {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+}
+.agent-conversation-title strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.scheduled-task-error {
+  flex-basis: 100%;
+  padding-inline: calc(var(--spacing-inline) / 2);
+  font-size: var(--text-ui-sm);
+  color: var(--color-status-attention);
+}
+.scheduled-task-record {
+  margin-block: calc(var(--spacing-inline) / 2);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* Production hosts compose the same package card and history reader as the catalog. */
+.task-resources-popup > * {
+  max-height: min(var(--thread-summary-max-height), 75dvh, var(--available-height));
+}
+
+/* 资源卡片复用上下文分区节奏，次级状态不与标题争夺层级。 */
+.task-resources-popup .task-resources-section {
+  padding-block: var(--spacing-inline);
+  border-top: 0;
+  border-bottom: var(--border-width-default) solid var(--color-border-hairline);
+}
+.task-resources-popup .task-resources-section:last-child {
+  border-bottom: 0;
+}
+.task-resources-popup .task-resources-heading {
+  padding: 0;
+  min-height: var(--spacing-control-xs);
+  font-size: var(--text-ui-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-ui-subtle);
+}
+.task-resources-popup .diff-count {
+  flex: none;
+  gap: calc(var(--spacing-inline) / 2);
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}

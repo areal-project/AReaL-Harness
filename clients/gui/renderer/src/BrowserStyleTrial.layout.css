@@ -1,0 +1,10 @@
+.browser-style-trial-fields,
+.browser-style-trial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-inline);
+}
+.browser-style-trial textarea {
+  min-height: calc(var(--spacing-field) * 3);
+}

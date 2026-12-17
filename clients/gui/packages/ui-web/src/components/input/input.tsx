@@ -44,8 +44,6 @@ type InputVariantProps = VariantProps<typeof inputVariants>;
 
 interface InputProps extends Omit<React.ComponentProps<"input">, "size">, InputVariantProps {
   htmlSize?: number;
-  /** 已有组合负责完整外观时，仅保留原生输入语义与 ref。 */
-  unstyled?: boolean;
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
@@ -58,7 +56,6 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
     emphasis = "default",
     endAction = false,
     type,
-    unstyled = false,
     ...props
   },
   ref,
@@ -70,11 +67,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
       size={htmlSize}
       data-aui-slot="input"
       data-slot="input"
-      className={
-        unstyled
-          ? className
-          : cn(inputVariants({ variant, size, align, emphasis, endAction }), className)
-      }
+      className={cn(inputVariants({ variant, size, align, emphasis, endAction }), className)}
       {...props}
     />
   );

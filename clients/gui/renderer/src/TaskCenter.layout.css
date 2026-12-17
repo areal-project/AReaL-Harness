@@ -1,0 +1,97 @@
+.task-center,
+.task-chat-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.task-center-list {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-width: var(--reading-width);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+  padding: var(--spacing-field) var(--spacing-section) 0;
+}
+.task-center-list[hidden] {
+  display: none;
+}
+.task-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-inline);
+}
+.task-list-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  flex: 1;
+}
+.task-conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.task-conversation > header {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  padding: var(--spacing-inline) calc(var(--spacing-inline) * 5 / 2);
+  flex-shrink: 0;
+}
+.task-conversation-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.task-chat-pane .messages-shell {
+  flex: 1;
+  min-height: 0;
+}
+.task-chat-pane .message-column {
+  width: 100%;
+}
+.task-resource-history > div {
+  padding: var(--spacing-inline) var(--spacing-inline) 0;
+}
+.task-center.is-narrow .task-create-welcome {
+  padding: calc(var(--spacing-field) * 3) var(--spacing-field) var(--spacing-section);
+}
+.task-center.is-narrow .task-plan-summary {
+  padding: calc(var(--spacing-inline) * 3 / 2);
+}
+.task-center.is-narrow .task-examples {
+  grid-template-columns: 1fr;
+}
+.scheduled-task-header {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+.scheduled-task-pinned-summary {
+  flex-shrink: 0;
+}
+.scheduled-task-summary-content {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  width: 100%;
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  padding: var(--spacing-inline) var(--spacing-field);
+}
+.scheduled-edit-group > * {
+  min-height: calc(var(--spacing-control-lg) + var(--spacing-inline));
+  padding-block: var(--spacing-inline);
+}

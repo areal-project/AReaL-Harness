@@ -561,7 +561,8 @@ export function AppearanceSettings({
                       data-selected={selected ? "true" : undefined}
                     >
                       <Button
-                        unstyled
+                        variant="ghost"
+                        size="none"
                         type="button"
                         role="radio"
                         aria-checked={selected}

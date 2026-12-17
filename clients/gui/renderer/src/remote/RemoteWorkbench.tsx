@@ -25,7 +25,8 @@ import type { LexicalChatInputHandle } from "../LexicalChatInput.js";
 import { remoteQueueInput } from "../data-shapes.js";
 import "../styles.css";
 import "@areal/harness-ui/surfaces.css";
-import "./remote.css";
+import "./remote.layout.css";
+import "@areal/harness-ui/remote.css";
 
 type API = {
   attention: (projectId: string, item: Data) => Promise<void>;

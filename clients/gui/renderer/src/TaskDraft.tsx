@@ -455,8 +455,10 @@ export function TaskDraft({
           ["跟踪产品更新", "每周一上午 9 点，汇总我指定产品的新变化并附上来源。"],
         ].map(([title, text]) => (
           <Button
-            unstyled
-            data-slot={undefined}
+            variant="row"
+            size="none"
+            align="start"
+            wrap
             type="submit"
             key={title}
             onClick={() => {

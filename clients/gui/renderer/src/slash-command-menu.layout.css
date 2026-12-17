@@ -1,0 +1,8 @@
+.slash-command-icon svg {
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+}
+.slash-command-label {
+  flex: 0 1 auto;
+  max-width: 60%;
+}

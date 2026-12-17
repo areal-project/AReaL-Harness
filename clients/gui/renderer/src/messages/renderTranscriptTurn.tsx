@@ -36,7 +36,7 @@ import { MessageActions } from "../MessageActions.js";
 import { UserFeedback } from "../UserFeedback.js";
 import { TurnHookStats } from "../TurnHookStats.js";
 import { TurnActivity } from "../TurnExecution.js";
-import { Fragment, memo, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { navigateToReadingTarget } from "../conversationReadingDom.js";
 import { settledTurnClassName, settledTurnStyle } from "../turnVisibility.js";
 import { ScheduledTaskCards } from "../ScheduledTasks.js";
@@ -48,15 +48,6 @@ import type { TurnContext, TurnLocation } from "./turnContext.js";
 import { turnPresentation } from "./turnPresentation.js";
 
 const PROGRESS_CHUNK_SIZE = 8;
-
-// 内部缺页静默观察哨兵：零净视觉占位，滚动接近时自动补读，不展示手动加载按钮。
-const HISTORY_GAP_SENTINEL_STYLE: CSSProperties = {
-  width: 1,
-  height: 1,
-  marginTop: -1,
-  opacity: 0,
-  pointerEvents: "none",
-};
 
 function sameEntryItem(a: Data, b: Data): boolean {
   if (a === b) return true;
@@ -316,7 +307,6 @@ export function renderTranscriptTurn(context: TurnContext, location: TurnLocatio
       <div
         key={gap.id}
         className="history-gap-sentinel"
-        style={HISTORY_GAP_SENTINEL_STYLE}
         aria-hidden="true"
         data-history-page-id={gap.id}
         data-history-newest-page-id={gap.newestPageId || undefined}

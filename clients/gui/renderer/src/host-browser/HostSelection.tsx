@@ -153,10 +153,7 @@ export function HostSelection({ selection, services, action, done }: Props) {
     done();
   }
   return (
-    <div
-      className="preview-viewport-toolbar"
-      style={{ overflowX: "auto", justifyContent: "flex-start" }}
-    >
+    <div className="preview-viewport-toolbar preview-selection-toolbar">
       {trial ? (
         <form
           className="panel-toolbar"

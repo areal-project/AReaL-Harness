@@ -30,7 +30,8 @@ import { SettingsSearchInput } from "./SettingsSearchInput.js";
 import type { ScopedProps } from "./ScopedSkillsSettings.js";
 import type { Data } from "../services.js";
 import { failure, usePluginSubmission } from "./usePluginSubmission.js";
-import "./PluginCenter.css";
+import "./PluginCenter.layout.css";
+import "@areal/harness-ui/plugins.css";
 import { usePluginSession } from "./plugin-center/usePluginSession.js";
 import { usePluginOperations } from "./plugin-center/usePluginOperations.js";
 import { usePluginCatalog } from "./plugin-center/usePluginCatalog.js";
@@ -285,8 +286,8 @@ export function PluginCenter(options: PluginCenterProps) {
           {isDetail ? (
             <nav className="plugin-breadcrumb" aria-label={t("settings.pluginCenter.breadcrumb")}>
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="ghost"
+                size="none"
                 type="submit"
                 aria-label={t("settings.pluginCenter.backToPluginList")}
                 onClick={closeDetail}

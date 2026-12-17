@@ -18,6 +18,8 @@ related: ["task-context", "activity-group", "thinking-status"]
 
 ## 组成
 
+资源行展示代理身份、运行状态与事件细节。
+
 列表/详情共享标题、返回和关闭；Active、Needs attention、Done 分区，行含头像、状态图标/文字及已知时间；历史由宿主 children 提供。
 
 ## 内容

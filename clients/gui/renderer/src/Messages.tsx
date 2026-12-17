@@ -1478,12 +1478,9 @@ export function Messages({
                     ref={setBottomSpacerRef}
                     data-virtual-spacer="bottom"
                     aria-hidden="true"
-                    style={{
-                      height: `${virtualMounted.spacers.layoutBottomSpacerPx}px`,
-                      // 虚拟占位隔开了相邻 section，待发消息也需与受理后的轮次保持同一间距。
-                      marginBottom:
-                        outgoingVisible && turns.length ? "var(--spacing-section)" : undefined,
-                    }}
+                    // 虚拟占位隔开了相邻 section，待发消息也需与受理后的轮次保持同一间距。
+                    className={outgoingVisible && turns.length ? "mb-section" : undefined}
+                    style={{ height: `${virtualMounted.spacers.layoutBottomSpacerPx}px` }}
                   />
                 </>
               ) : (

@@ -176,10 +176,7 @@ export function TerminalPane({
     }
   };
   return (
-    <section
-      className="terminal-pane flex h-full min-h-0 flex-col overflow-hidden bg-background"
-      style={{ padding: 0 }}
-    >
+    <section className="terminal-pane flex h-full min-h-0 flex-col overflow-hidden bg-background">
       {!terminalId && (
         <div className="panel-toolbar flex shrink-0 items-center gap-1">
           <div

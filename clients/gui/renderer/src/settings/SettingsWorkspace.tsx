@@ -4,8 +4,10 @@ import type { ComponentProps, ReactNode } from "react";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useNavigationBusy } from "./UnsavedChanges.js";
 import { NavBackIcon, NavForwardIcon } from "../navigationIcons.js";
-import "./SettingsWorkspace.css";
+import "@areal/harness-ui/settings.css";
 import "@areal/harness-ui/workbench.css";
+import "./SettingsWorkspace.layout.css";
+import "@areal/harness-ui/appearance.css";
 export type { SettingsNavigationGroup } from "@areal/harness-ui/compositions";
 export { SettingsPage } from "@areal/harness-ui/compositions";
 export function SettingsNavigation(

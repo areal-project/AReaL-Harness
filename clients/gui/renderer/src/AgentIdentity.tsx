@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import { createAvatar } from "@dicebear/core";
 import * as bottts from "@dicebear/bottts";
 import type { Data } from "./services.js";
-import "./AgentResources.css";
+import "./AgentResources.layout.css";
+import "@areal/harness-ui/resources.css";
 
 export type ChildAgentRowStatus = "inProgress" | "completed" | "failed" | "interrupted";
 

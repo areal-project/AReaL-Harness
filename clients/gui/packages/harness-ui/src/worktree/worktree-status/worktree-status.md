@@ -18,6 +18,8 @@ related: ["worktree-picker", "worktree-workspace"]
 
 ## 组成
 
+新建工作树预览与状态入口共享目录展示规则。
+
 摘要、可展开阶段、details插槽及controls插槽。组件拥有展开状态，宿主提供state、running、label及阶段显示模型。
 
 ## 示例

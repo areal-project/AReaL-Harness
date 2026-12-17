@@ -1,7 +1,8 @@
 import { Textarea, Button } from "@areal/ui-web";
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Check, SlidersHorizontal } from "lucide-react";
-import "./AnnotationNoteEditor.css";
+import "./AnnotationNoteEditor.layout.css";
+import "@areal/harness-ui/annotation-editor.css";
 
 export function AnnotationNoteEditor({
   number,
@@ -45,8 +46,8 @@ export function AnnotationNoteEditor({
     >
       <div className="browser-annotation-editor-row">
         <Button
-          unstyled
-          data-slot={undefined}
+          variant="ghost"
+          size="none"
           type="button"
           aria-label="展开批注编辑"
           aria-expanded={expanded}
@@ -56,8 +57,7 @@ export function AnnotationNoteEditor({
         </Button>
         {!expanded ? (
           <Textarea
-            unstyled
-            data-slot={undefined}
+            variant="bare"
             ref={input}
             rows={1}
             aria-label="标注意见"
@@ -97,8 +97,7 @@ export function AnnotationNoteEditor({
         <>
           {details && <small>{details}</small>}
           <Textarea
-            unstyled
-            data-slot={undefined}
+            variant="bare"
             ref={input}
             aria-label="标注意见"
             value={comment}

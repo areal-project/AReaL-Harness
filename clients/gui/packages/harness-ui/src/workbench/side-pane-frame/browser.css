@@ -173,3 +173,8 @@
   align-items: center;
   gap: var(--spacing-inline);
 }
+
+.preview-selection-toolbar {
+  overflow-x: auto;
+  justify-content: flex-start;
+}

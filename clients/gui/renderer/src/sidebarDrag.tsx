@@ -256,7 +256,6 @@ export function SidebarDragSurface({
   dragDisabled,
   dropTarget,
   children,
-  style,
   onPointerDown,
   ...props
 }: SidebarSurfaceDragProps &
@@ -318,7 +317,7 @@ export function SidebarDragSurface({
         }}
         data-sidebar-drag-disabled={!dragSource || dragDisabled ? "true" : undefined}
         data-sidebar-dragging={draggable.isDragging ? "true" : undefined}
-        style={{ ...style, ...(dragSource ? { touchAction: "none" } : {}) }}
+        data-sidebar-drag-source={dragSource ? "" : undefined}
       >
         {children}
       </Tag>
