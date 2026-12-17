@@ -1,5 +1,5 @@
-import { Input } from "@areal/ui";
-import { useLayoutEffect, useRef, useState } from "react";
+import { NumberInput } from "@areal/ui";
+import { useLayoutEffect, useRef, useId, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import type { RegionDraft } from "./BrowserRegionAnnotation.js";
 import "./BrowserRegionAnnotation.css";
@@ -16,7 +16,9 @@ export function BrowserKeyboardElementPicker({
   onCancel: () => void;
 }) {
   const { bitmapWidth: width, bitmapHeight: height } = capture.viewport;
+  const xId = useId();
   const [x, setX] = useState(String(Math.floor(width / 2)));
+  const yId = useId();
   const [y, setY] = useState(String(Math.floor(height / 2)));
   const first = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -74,35 +76,31 @@ export function BrowserKeyboardElementPicker({
         )}
       </div>
       <div className="browser-region-coordinates">
-        <label>
+        <label htmlFor={xId}>
           元素横坐标
-          <Input
-            unstyled
-            data-slot={undefined}
+          <NumberInput
+            id={xId}
             ref={first}
-            type="number"
             min={0}
             max={width - 1}
             step={1}
             required
-            value={x}
+            value={x === "" ? null : Number(x)}
             disabled={busy}
-            onChange={(event) => setX(event.target.value)}
+            onValueChange={(next) => setX(next === null ? "" : String(next))}
           />
         </label>
-        <label>
+        <label htmlFor={yId}>
           元素纵坐标
-          <Input
-            unstyled
-            data-slot={undefined}
-            type="number"
+          <NumberInput
+            id={yId}
             min={0}
             max={height - 1}
             step={1}
             required
-            value={y}
+            value={y === "" ? null : Number(y)}
             disabled={busy}
-            onChange={(event) => setY(event.target.value)}
+            onValueChange={(next) => setY(next === null ? "" : String(next))}
           />
         </label>
       </div>

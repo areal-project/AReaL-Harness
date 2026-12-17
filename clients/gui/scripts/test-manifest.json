@@ -1,5 +1,15 @@
 [
   {
+    "script": "test:ui-browser",
+    "layer": "e2e",
+    "platforms": ["linux"],
+    "platformReason": "Uses Linux system google-chrome and fonts-noto-cjk without downloading Chromium",
+    "requires": ["browser", "gui-build"],
+    "areas": ["design"],
+    "ciSmoke": "ui-browser",
+    "notes": "Check primitive interaction, accessibility, theme changes and target geometry in Chromium."
+  },
+  {
     "script": "test:core-observation",
     "layer": "contract",
     "platforms": ["darwin", "linux"],

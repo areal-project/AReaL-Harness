@@ -102,17 +102,21 @@ function TooltipContent({
   side = "top",
   align = "center",
   anchor,
+  portalLabel,
   sideOffset = 0,
   children,
   ...props
 }: Omit<React.ComponentProps<typeof TooltipPrimitive.Popup>, "className"> & {
   className?: string;
+  portalLabel?: string;
 } & Pick<
     React.ComponentProps<typeof TooltipPrimitive.Positioner>,
     "side" | "align" | "sideOffset" | "anchor"
   >) {
+  const landmark =
+    portalLabel ?? props["aria-label"] ?? (typeof children === "string" ? children : undefined);
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal role={landmark ? "region" : undefined} aria-label={landmark}>
       <TooltipPrimitive.Positioner
         side={side}
         anchor={anchor}

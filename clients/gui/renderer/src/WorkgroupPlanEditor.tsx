@@ -1,5 +1,5 @@
+import { Checkbox } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { Input } from "@areal/ui";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import { Textarea } from "./components/ui/textarea.js";
@@ -386,24 +386,20 @@ export function WorkgroupPlanEditor({
                   </SelectContent>
                 </Select>
                 <label>
-                  <Input
-                    unstyled
-                    data-slot={undefined}
-                    type="checkbox"
+                  <Checkbox
                     aria-label={`${label} 只读`}
                     checked={config.readOnly === true}
-                    onChange={(event) => configChange(index, { readOnly: event.target.checked })}
+                    onCheckedChange={(nextChecked) =>
+                      configChange(index, { readOnly: nextChecked })
+                    }
                   />{" "}
                   只读执行（部署限制仍然有效）
                 </label>
                 <label>
-                  <Input
-                    unstyled
-                    data-slot={undefined}
-                    type="checkbox"
+                  <Checkbox
                     checked={Array.isArray(config.skills)}
-                    onChange={(event) =>
-                      configChange(index, { skills: event.target.checked ? [] : null })
+                    onCheckedChange={(nextChecked) =>
+                      configChange(index, { skills: nextChecked ? [] : null })
                     }
                   />{" "}
                   自定义技能范围
@@ -412,16 +408,13 @@ export function WorkgroupPlanEditor({
                   <div>
                     {skillRefs.map((skill) => (
                       <label key={versionKey(skill)} className="block">
-                        <Input
-                          unstyled
-                          data-slot={undefined}
-                          type="checkbox"
+                        <Checkbox
                           checked={config.skills.some(
                             (ref: Data) => versionKey(ref) === versionKey(skill),
                           )}
-                          onChange={(event) =>
+                          onCheckedChange={(nextChecked) =>
                             configChange(index, {
-                              skills: event.target.checked
+                              skills: nextChecked
                                 ? [...config.skills, { id: skill.id, revision: skill.revision }]
                                 : config.skills.filter(
                                     (ref: Data) => versionKey(ref) !== versionKey(skill),
@@ -438,13 +431,10 @@ export function WorkgroupPlanEditor({
                   </div>
                 )}
                 <label>
-                  <Input
-                    unstyled
-                    data-slot={undefined}
-                    type="checkbox"
+                  <Checkbox
                     checked={Array.isArray(config.toolAllowlist)}
-                    onChange={(event) =>
-                      configChange(index, { toolAllowlist: event.target.checked ? [] : null })
+                    onCheckedChange={(nextChecked) =>
+                      configChange(index, { toolAllowlist: nextChecked ? [] : null })
                     }
                   />{" "}
                   自定义工具范围

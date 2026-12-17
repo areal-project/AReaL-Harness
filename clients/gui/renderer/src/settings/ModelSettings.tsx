@@ -1,4 +1,4 @@
-import { DelayedVisible, EmptyState } from "@areal/ui";
+import { DelayedVisible, EmptyState, Checkbox } from "@areal/ui";
 import { withDefaultModelCapabilities } from "@areal/provider-config";
 import { formatUiMessage, useI18n, UiMessageError } from "../i18n/IntlProvider.js";
 import { outcomeUnknown } from "../host-workbench.js";
@@ -1018,18 +1018,15 @@ export function ModelSettings({
                         </p>
                         {discovery.state.models.map((id) => (
                           <label key={id}>
-                            <Input
-                              unstyled
-                              data-slot={undefined}
-                              type="checkbox"
+                            <Checkbox
                               disabled={provider.models.some((model: Data) => model.id === id)}
                               checked={
                                 checked.includes(id) ||
                                 provider.models.some((model: Data) => model.id === id)
                               }
-                              onChange={(event) =>
+                              onCheckedChange={(nextChecked) =>
                                 setChecked(
-                                  event.target.checked
+                                  nextChecked
                                     ? [...checked, id]
                                     : checked.filter((value) => value !== id),
                                 )

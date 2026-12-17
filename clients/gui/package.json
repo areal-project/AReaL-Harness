@@ -19,6 +19,7 @@
     "test:web-journeys": "node scripts/web-journeys.mjs",
     "test:script-units": "node --test scripts/support/test-browser-args.test.mjs scripts/support/test-browser-launch.test.mjs scripts/support/layout-physics.test.mjs scripts/support/contact-sheet.test.mjs scripts/support/acceptance-binary.test.mjs scripts/update.test.cjs scripts/isolated-electron-identity.test.mjs scripts/package-users.test.cjs scripts/development-service-routing.test.mjs scripts/support/performance-fixture.test.mjs scripts/support/desktop-fixture.test.mjs scripts/support/core-observation.test.mjs scripts/support/host-transport-barrier.test.mjs scripts/support/layout-shift-probe.test.mjs scripts/support/vite-smoke-server.test.mjs scripts/support/reading-frame-probe.test.mjs scripts/support/workspace-frames.test.mjs scripts/service-feedback-runner.test.mjs scripts/support/video-qa-bridge.test.mjs && vp test run oxlint-plugin-areal/rules.test.ts",
     "test:manifest": "node --test scripts/test-manifest.test.mjs scripts/test-selection.test.mjs scripts/test-repeat.test.mjs",
+    "test:ui-browser": "vp test run --config vite.ui-browser.config.mts",
     "test:unit": "vp run workbench-build && vp test run",
     "test:content-reading": "node scripts/conversation-content-reading-smoke.mjs",
     "test:conversation-baseline-provider": "node --test scripts/conversation-baseline-provider.test.mjs",
@@ -223,9 +224,12 @@
     "@areal/remote-client": "workspace:*",
     "@areal/workbench": "workspace:*",
     "@axe-core/playwright": "4.14.0",
+    "@vitest/browser-playwright": "5.1.0",
     "ajv": "8.20.0",
+    "axe-core": "4.14.0",
     "fake-indexeddb": "6.2.4",
     "knip": "6.45.1",
+    "playwright": "1.59.1",
     "vite-plus": "1.5.1"
   },
   "engines": {

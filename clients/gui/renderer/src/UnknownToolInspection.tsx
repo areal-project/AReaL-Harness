@@ -1,4 +1,4 @@
-import { Input } from "@areal/ui";
+import { Checkbox } from "@areal/ui";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import { Textarea } from "./components/ui/textarea.js";
@@ -189,12 +189,9 @@ export function UnknownToolInspection({
               </label>
               <p className="text-ui-sm">{bytes} / 1024 UTF-8 字节</p>
               <label className="flex items-center gap-2">
-                <Input
-                  unstyled
-                  data-slot={undefined}
-                  type="checkbox"
+                <Checkbox
                   checked={checked}
-                  onChange={(event) => setChecked(event.target.checked)}
+                  onCheckedChange={(nextChecked) => setChecked(nextChecked)}
                   disabled={disabled}
                 />
                 {browser ? t("operations.browserInspectionChecked") : "已核查实际文件或进程"}

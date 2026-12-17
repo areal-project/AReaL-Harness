@@ -1,8 +1,8 @@
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
 import type { ManagementRequestMap } from "./services.js";
-import { EmptyState, Input } from "@areal/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { EmptyState, NumberInput } from "@areal/ui";
+import { useCallback, useEffect, useRef, useId, useState } from "react";
 import { Button } from "./components/ui/button.js";
 import {
   Select,
@@ -68,6 +68,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
   );
   const [workflow, setWorkflow] = useState<Data | null>(null),
     [detail, setDetail] = useState<Data | null>(null);
+  const workersId = useId();
   const [workers, setWorkers] = useState(""),
     [admission, setAdmission] = useState<"fixed" | "auto" | "adaptive">("fixed");
   const [reading, setReading] = useState(true),
@@ -694,19 +695,17 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                   </ol>
                 </>
               )}
-              <label>
+              <label htmlFor={workersId}>
                 并发执行者
-                <Input
-                  unstyled
-                  data-slot={undefined}
+                <NumberInput
+                  id={workersId}
                   aria-label="工作组并发数"
-                  type="number"
                   min={1}
                   max={policy?.workers}
-                  value={workers}
+                  value={workers === "" ? null : Number(workers)}
                   disabled={disabled}
-                  onChange={(event) => setWorkers(event.target.value)}
-                  className="ml-2 w-20"
+                  onValueChange={(next) => setWorkers(next === null ? "" : String(next))}
+                  className="ml-2 inline-block w-20"
                   placeholder="默认"
                 />
               </label>

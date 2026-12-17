@@ -1,9 +1,9 @@
+import { FileTrigger } from "@areal/ui";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { snapShotCommandEntries } from "../snapshots/shortcut.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
 import { PendingMessageView } from "../UserMessageBody.js";
 import { getPendingMessage } from "../pendingMessage.js";
-import { Input } from "@areal/ui";
 import { ComposerModelMenu } from "../ComposerModelMenu.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { type PermissionPreset } from "../permissions.js";
@@ -165,13 +165,9 @@ export function renderDraftComposerSurface(
           />
         </div>
       )}
-      <Input
-        unstyled
-        data-slot={undefined}
+      <FileTrigger
         ref={upload}
-        type="file"
         multiple
-        hidden
         disabled={editLocked}
         onChange={(e) => {
           const selectedFiles = Array.from(e.currentTarget.files ?? []);

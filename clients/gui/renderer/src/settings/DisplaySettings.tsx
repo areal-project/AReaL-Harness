@@ -1,6 +1,6 @@
 import { ThemeDiffPreview } from "./ThemeDiffPreview.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { Badge, TitleTooltip } from "@areal/ui";
+import { Badge, TitleTooltip, Slider } from "@areal/ui";
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -877,15 +877,13 @@ export function AppearanceSettings({
                 label={t("settings.displaySettings.contrast")}
                 control={
                   <div className="flex items-center gap-3">
-                    <Input
-                      unstyled
-                      data-slot={undefined}
+                    <Slider
+                      className="w-[calc(var(--spacing-inline)*73/4)]"
                       aria-label={t("settings.displaySettings.valueContrast", { value0: label })}
-                      type="range"
-                      min="0"
-                      max="100"
+                      min={0}
+                      max={100}
                       value={palette.contrast}
-                      onChange={(e) => update({ contrast: Number(e.target.value) })}
+                      onValueChange={(contrast) => update({ contrast })}
                     />
                     <output>{palette.contrast}</output>
                   </div>

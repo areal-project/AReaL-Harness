@@ -77,6 +77,49 @@
   ],
   "components": [
     {
+      "id": "Checkbox",
+      "source": "packages/ui/src/components/checkbox/checkbox.tsx",
+      "purpose": "让用户独立勾选一个或多个选项。",
+      "importFrom": "@areal/ui"
+    },
+    {
+      "id": "NumberInput",
+      "source": "packages/ui/src/components/number-input/number-input.tsx",
+      "purpose": "编辑有上下限或步长的数值。",
+      "importFrom": "@areal/ui"
+    },
+    {
+      "id": "FileTrigger",
+      "source": "packages/ui/src/components/file-trigger/file-trigger.tsx",
+      "purpose": "通过有明确名称的按钮打开原生文件选择器。",
+      "importFrom": "@areal/ui"
+    },
+    {
+      "id": "RadioGroup",
+      "source": "packages/ui/src/components/radio-group/radio-group.tsx",
+      "purpose": "在一组可见的互斥选项中选择一项。",
+      "importFrom": "@areal/ui",
+      "exports": ["RadioGroup", "Radio"]
+    },
+    {
+      "id": "Slider",
+      "source": "packages/ui/src/components/slider/slider.tsx",
+      "purpose": "在有界区间内连续预览或按步长选择。",
+      "importFrom": "@areal/ui"
+    },
+    {
+      "id": "Progress",
+      "source": "packages/ui/src/components/progress/progress.tsx",
+      "purpose": "展示可量化任务的完成度。",
+      "importFrom": "@areal/ui"
+    },
+    {
+      "id": "CopyButton",
+      "source": "packages/ui/src/components/copy-button/copy-button.tsx",
+      "purpose": "复制一段已知文本，原位反馈结果。",
+      "importFrom": "@areal/ui"
+    },
+    {
       "id": "Button",
       "source": "packages/ui/src/components/button/button.tsx",
       "purpose": "基础按钮与有限变体",

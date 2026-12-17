@@ -1,5 +1,5 @@
+import { FileTrigger } from "@areal/ui";
 import { composerUploads } from "../ComposerUploadState.js";
-import { Input } from "@areal/ui";
 import { ComposerRequestStack } from "@areal/ui/compositions";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
@@ -61,13 +61,9 @@ export function renderComposerDock({
           onEdit={() => onPanel("edit-goal")}
         />
       )}
-      <Input
-        unstyled
-        data-slot={undefined}
+      <FileTrigger
         ref={draft.upload}
-        type="file"
         multiple
-        hidden
         onChange={(e) => {
           const selectedFiles = Array.from(e.currentTarget.files ?? []);
           draft.addFiles(selectedFiles);

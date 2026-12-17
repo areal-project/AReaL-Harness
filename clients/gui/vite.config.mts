@@ -9,6 +9,7 @@ export default defineConfig({
       "packages/ui/src/**/*.test.{ts,tsx}",
       "oxlint-plugin-areal/**/*.test.ts",
     ],
+    exclude: ["**/*.browser.test.tsx"],
     environment: "node",
   },
   lint: {

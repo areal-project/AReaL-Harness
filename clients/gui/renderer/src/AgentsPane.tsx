@@ -1,7 +1,7 @@
+import { Checkbox } from "@areal/ui";
 import type { ManagementResponseMap } from "./services.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
-import { Input } from "@areal/ui";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { SubagentPanel, TaskContext } from "@areal/ui/compositions";
 import "@areal/ui/conversation.css";
@@ -625,14 +625,11 @@ export function AgentsPane({
                 <div className="flex flex-col gap-2">
                   {skills.map((skill) => (
                     <label key={versionKey(skill)} className="flex items-center gap-2">
-                      <Input
-                        unstyled
-                        data-slot={undefined}
-                        type="checkbox"
+                      <Checkbox
                         checked={options.skills.includes(versionKey(skill))}
-                        onChange={(event) =>
+                        onCheckedChange={(nextChecked) =>
                           changeOptions({
-                            skills: event.target.checked
+                            skills: nextChecked
                               ? [...options.skills, versionKey(skill)]
                               : options.skills.filter((id) => id !== versionKey(skill)),
                           })

@@ -1,7 +1,7 @@
-import { TitleTooltip } from "@areal/ui";
+import { TitleTooltip, FileTrigger } from "@areal/ui";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
 import { snapShotFile } from "./snapshots/source.js";
-import { Button, Input } from "@areal/ui";
+import { Button } from "@areal/ui";
 import { AttachmentCard } from "@areal/ui/compositions";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -177,12 +177,8 @@ export function ComposerAttachment({
                 >
                   {t("chat.composer.reattachFile")}
                 </Button>
-                <Input
-                  unstyled
-                  data-slot={undefined}
+                <FileTrigger
                   ref={replacementInput}
-                  type="file"
-                  hidden
                   aria-label={t("chat.composer.reattachFile")}
                   disabled={disabled}
                   onChange={(event) => {

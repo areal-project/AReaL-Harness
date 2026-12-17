@@ -16,7 +16,7 @@ const inputVariants = cva(
           "h-auto border-0 bg-transparent px-0 py-0 text-ui-sm text-foreground-subtle hover:border-transparent focus-visible:border-transparent focus-visible:bg-transparent",
       },
       size: {
-        xs: "h-control-xs rounded-sm px-2 py-0.5 text-ui-base file:h-4 file:text-ui-base",
+        xs: "min-h-(--spacing-6) min-w-(--spacing-6) h-control-xs rounded-sm px-2 py-0.5 text-ui-base file:h-4 file:text-ui-base",
         sm: "h-control-sm rounded-control px-2 py-0.5 text-ui-base/relaxed file:h-control-xs file:text-ui-base/relaxed",
         default:
           "h-control rounded-control px-2 py-0.5 text-ui-base md:text-ui-base/relaxed file:h-control-sm file:text-ui-base/relaxed",

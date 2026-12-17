@@ -1,6 +1,6 @@
+import { Checkbox } from "@areal/ui";
 import type { PluginCommand, PluginMutationRequest } from "./pluginTypes.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { Input } from "@areal/ui";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { SettingsDisclosure } from "./SettingsDisclosure.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -334,29 +334,23 @@ export function PluginHookSettings({
                 )}
               </ul>
               <label className="flex items-start gap-2 text-ui-sm">
-                <Input
-                  unstyled
-                  data-slot={undefined}
-                  type="checkbox"
+                <Checkbox
                   checked={reviewed}
                   disabled={blocked}
-                  onChange={(event) => {
-                    setReviewedIdentity(event.target.checked ? identity : undefined);
-                    if (!event.target.checked) setReadOnlyReviewedIdentity(undefined);
+                  onCheckedChange={(nextChecked) => {
+                    setReviewedIdentity(nextChecked ? identity : undefined);
+                    if (!nextChecked) setReadOnlyReviewedIdentity(undefined);
                   }}
                 />
                 {t("settings.pluginHookSettings.iHaveReviewedThePackageDigestAll")}
               </label>
               {hasCommands && (
                 <label className="flex items-start gap-2 text-ui-sm">
-                  <Input
-                    unstyled
-                    data-slot={undefined}
-                    type="checkbox"
+                  <Checkbox
                     checked={readOnlyReviewed}
                     disabled={blocked || !reviewed}
-                    onChange={(event) =>
-                      setReadOnlyReviewedIdentity(event.target.checked ? identity : undefined)
+                    onCheckedChange={(nextChecked) =>
+                      setReadOnlyReviewedIdentity(nextChecked ? identity : undefined)
                     }
                   />
                   {t("settings.pluginHookSettings.separatelyAllowTheCommandHooksAboveTo")}

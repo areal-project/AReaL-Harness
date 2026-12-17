@@ -49,3 +49,13 @@ export function useDelayedVisible(active: boolean): boolean {
   }, [wakeAt]);
   return next.shown;
 }
+
+export function useTransientFeedback<T>(duration: number) {
+  const [feedback, setFeedback] = useState<{ value: T } | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(null), duration);
+    return () => clearTimeout(timer);
+  }, [feedback, duration]);
+  return [feedback?.value, (value: T) => setFeedback({ value })] as const;
+}
