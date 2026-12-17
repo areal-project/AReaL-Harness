@@ -1,0 +1,113 @@
+clients/gui/scripts/check-test-module-boundary.mts
+  s_e4e8ae2a920199::t_076d536d1591b6 41-42,44
+  s_e4e8ae2a920199::t_35624e7a921b49 43
+clients/gui/scripts/support/test-browser-launch.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1-4,6-21,23-28,30-35,37,39-47,49-52,54-56,58-60,62-63
+  s_e4e8ae2a920199::t_9eb506a2db3cfa 5,22,29,36,38,48,53,57,61
+clients/gui/scripts/browser-runtime-ux.test.mjs
+  s_e4e8ae2a920199::t_3ee1d1b0099a46 6,166,689-707,709-718,720-721,725,978-979
+  s_e4e8ae2a920199::t_d8221151bf6f56 7,461
+  s_e4e8ae2a920199::t_fef543754c04a1 1-5,980-985,987-990,992-1044,1046-1103,1105-1106,1108-1142,1144-1154
+clients/gui/scripts/support/cockpit/worker.mts
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,85
+clients/gui/oxlint-plugin-areal/index.ts
+  s_e4e8ae2a920199::t_679eeb8042afff 13,36
+clients/gui/scripts/check-test-module-boundary.test.mjs
+  s_e4e8ae2a920199::t_076d536d1591b6 28,30,48,54-55
+  s_e4e8ae2a920199::t_6964adaa859908 29
+docs/development/guardrails.en.md
+  s_e4e8ae2a920199::t_679eeb8042afff 23
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,117
+clients/gui/scripts/test-manifest.json
+  s_e4e8ae2a920199::t_7e07d119ba9179 954-959
+  s_e4e8ae2a920199::t_076d536d1591b6 845,1161,1251-1260
+clients/gui/scripts/support/cockpit/test-fixtures/projection.mts
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,9,296
+clients/gui/vite.config.mts
+  s_e4e8ae2a920199::t_679eeb8042afff 22-25
+  s_e4e8ae2a920199::t_4e920ae9f367c5 21
+clients/gui/scripts/reading-layout.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,15
+clients/gui/scripts/reading-rich-render-p3.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,42
+clients/gui/scripts/design-system-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,583
+clients/gui/scripts/reading-stream-p0.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,17
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,24
+clients/gui/scripts/resize-observer-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,76
+clients/gui/oxlint-plugin-areal/rules/no-raw-chromium-launch.ts
+  s_e4e8ae2a920199::t_679eeb8042afff 1-13,15-39,41-54,57-58,60-79,81-103
+  s_e4e8ae2a920199::t_0def1390ae9edd 14,40,55-56,59,80
+clients/gui/scripts/plugin-detail-ui-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,268
+clients/gui/scripts/send-continuity-ui-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,28
+clients/gui/package.json
+  s_e4e8ae2a920199::t_679eeb8042afff 20
+clients/gui/scripts/support/journey-fixture.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 3,321
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_e4e8ae2a920199::t_679eeb8042afff 787-805,808-817
+  s_e4e8ae2a920199::t_a27824200b6da8 806-807
+clients/gui/packages/ui/src/conversation/message-code-block/message-code-block.tsx
+  s_e4e8ae2a920199::t_7e07d119ba9179 19-20
+clients/gui/scripts/reading-ownership-cache-p1.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,11
+clients/gui/scripts/ui-audit-probe.mjs
+  s_e4e8ae2a920199::t_3ee1d1b0099a46 1,128-145,178
+  s_e4e8ae2a920199::t_d8221151bf6f56 8,107
+clients/gui/scripts/reading-capability.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,11
+clients/gui/scripts/reading-checkpoint-ui-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,99
+clients/gui/scripts/reading-long-active-turn-replay.test.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,476
+clients/gui/scripts/conversation-reading-ui-smoke.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1,53
+clients/gui/scripts/support/dirty-env-fixtures.mjs
+  s_e4e8ae2a920199::t_3ee1d1b0099a46 1-20,22-28
+  s_e4e8ae2a920199::t_3fdf43a6b46e38 21
+clients/gui/scripts/support/test-browser-launch.mjs
+  s_e4e8ae2a920199::t_d8221151bf6f56 1-4,6-12,14-45
+  s_e4e8ae2a920199::t_387e5df29b2411 5,13
+docs/development/guardrails.md
+  s_e4e8ae2a920199::t_679eeb8042afff 23
+clients/gui/packages/ui/src/workbench/workbench-shell/browser.css
+  s_e4e8ae2a920199::t_87b14bbd369a64 250-251
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_e4e8ae2a920199::t_8022d39a42d1c2 468-475
+clients/gui/scripts/support/cockpit/live.mts
+  s_e4e8ae2a920199::t_ae896bb533f6ca 8,23
+clients/gui/scripts/support/layout-physics.mjs
+  s_e4e8ae2a920199::t_f916712adf6972 1-350
+clients/gui/scripts/support/layout-physics.test.mjs
+  s_e4e8ae2a920199::t_34449d3a1ebeb8 1-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7b33210814d761b60fbd4d7fec98080ab6b58df3",
+  "prompts": {},
+  "sessions": {
+    "s_e4e8ae2a920199": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28262-c4c5-7ab1-8d7c-d268cffa1f46",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_076d536d1591b6": 1,
+    "t_3ee1d1b0099a46": 1,
+    "t_679eeb8042afff": 1,
+    "t_7e07d119ba9179": 1,
+    "t_d8221151bf6f56": 1,
+    "t_d86f53525bd2c3": 1
+  }
+}
