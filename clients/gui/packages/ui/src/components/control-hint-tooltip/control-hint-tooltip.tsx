@@ -81,6 +81,7 @@ export function ControlHintTooltip({
     <Tooltip open={open} onOpenChange={onOpenChange}>
       <TooltipTrigger render={trigger} ref={assignTriggerRef} />
       <TooltipContent
+        portalLabel={typeof title === "string" ? title : undefined}
         align={align}
         side={side}
         sideOffset={sideOffset}

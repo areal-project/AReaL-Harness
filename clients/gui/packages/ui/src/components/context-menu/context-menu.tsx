@@ -27,8 +27,9 @@ function ContextMenuContent({
     React.ComponentProps<typeof ContextMenuPrimitive.Positioner>,
     "side" | "align" | "sideOffset"
   >) {
+  const portalLabel = props["aria-label"];
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal role={portalLabel ? "region" : undefined} aria-label={portalLabel}>
       <ContextMenuPrimitive.Positioner
         side={side}
         align={align}

@@ -181,7 +181,7 @@ it("defaults a new model to five thinking levels and enables vision input", () =
   );
   const checked = [
     ...markup.matchAll(
-      /<input[^>]*checked=""[^>]*\/><span>settings\.modelEditor\.effort([A-Za-z]+)<\/span>/g,
+      /<button(?=[^>]*role="checkbox")(?=[^>]*aria-checked="true")[^>]*>settings\.modelEditor\.effort([A-Za-z]+)<\/button><input[^>]*checked=""[^>]*\/>/g,
     ),
   ].map((match) => match[1]);
   expect(checked.sort()).toEqual(["ExtraHigh", "High", "Low", "Medium", "None"]);

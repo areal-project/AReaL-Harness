@@ -34,8 +34,12 @@ function DropdownMenuContent({
     React.ComponentProps<typeof DropdownMenuPrimitive.Positioner>,
     "side" | "align" | "sideOffset"
   >) {
+  const portalLabel = props["aria-label"];
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal
+      role={portalLabel ? "region" : undefined}
+      aria-label={portalLabel}
+    >
       <DropdownMenuPrimitive.Positioner
         side={side}
         align={align}
