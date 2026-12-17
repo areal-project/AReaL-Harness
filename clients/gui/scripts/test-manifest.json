@@ -842,7 +842,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["plugins"],
     "requires": ["electron", "core-binary", "gui-build", "git"],
-    "testFiles": ["scripts/plugin-detail-ui-smoke.mjs"]
+    "testFiles": ["scripts/plugin-detail-ui-smoke.mjs", "scripts/plugin-p2-hooks-smoke.mjs"]
   },
   {
     "script": "test:bug-report",
@@ -951,7 +951,12 @@
     "platforms": ["darwin", "linux"],
     "areas": ["testing"],
     "requires": [],
-    "testFiles": ["scripts/support/acceptance-binary.mjs"],
+    "testFiles": [
+      "scripts/support/acceptance-binary.mjs",
+      "scripts/support/test-browser-launch.mjs",
+      "scripts/support/layout-physics.mjs",
+      "scripts/support/dirty-env-fixtures.mjs"
+    ],
     "notes": "脚本单测覆盖任务目录、隔离 Electron 身份、打包、开发服务路由、性能、Core 观察与 Host 传输屏障；不启动应用或调用供应商。"
   },
   {
@@ -1153,6 +1158,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "settings", "conversation", "provider"],
     "requires": ["browser", "core-binary", "git", "gui-build"],
+    "testFiles": ["scripts/support/journey-fixture.mjs"],
     "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, side chat, archive, settings."
   },
   {
@@ -1242,6 +1248,16 @@
     "platforms": ["darwin", "linux"],
     "areas": ["testing", "conversation", "recovery"],
     "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "testFiles": [
+      "scripts/support/cockpit/cleanup.mts",
+      "scripts/support/cockpit/live.mts",
+      "scripts/support/cockpit/live-faults.mts",
+      "scripts/support/cockpit/minimize.mts",
+      "scripts/support/cockpit/release.mts",
+      "scripts/support/cockpit/report.mts",
+      "scripts/support/cockpit/scenario.mts",
+      "scripts/support/cockpit/worker.mts"
+    ],
     "notes": "Elective headless Web. Use --mode live --case lost-send-stream|host-restart-retirement|error-propagation|empty-stream-retry|loopback-dead-page --seed 17 or --mode projection --case long-history|split-panel|failed-page. Add --mutation for negative controls, --runs 1..10 for repeated measurements. The lost-send-stream case also checks withheld receipts or shrinks duplicate dispatches with --mutation."
   },
   {

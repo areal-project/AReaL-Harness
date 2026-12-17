@@ -20,6 +20,7 @@
 | React Hooks 不可放在早返回或条件分支后 | `clients/gui/vite.config.mts` `react/rules-of-hooks`（`vp check` / `pre-commit` / CI `gui-check`） |
 | 禁止改写 `@areal/ui` 外观、原生 `title`、`transition-all`、裸 `ResizeObserver`、静默吞 IDB 事务中止、函数式 `*ErrorBoundary` 空壳、无原因禁用 lint | `clients/gui/vite.config.mts` `areal/no-restyle`、`areal/no-functional-error-boundary` 等规则（`vp check` / `pre-commit` / CI `gui-check`） |
 | 验收脚本禁止 monkey-patch 传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
+| GUI 脚本新增 Chromium 启动须经共享助手保留原生滚动条，存量直接调用按文件和方法限制数量。 | `areal/no-raw-chromium-launch` · `vp check` · `test:script-units` |
 | GUI 自有 test/spec 禁止对从 `vitest` 或 `node:test` 导入的测试调用 `.skip()` 或 `.only()`，保留平台条件跳过。阅读 P0-A、P0-B 必须各自用默认参数检查实际采样 | `areal/no-disabled-test`（`vp check` / `pre-commit` / CI `gui-check`） |
 | 翻页与流式更新交错时阅读锚点偏移不超过 2px。行内编辑的焦点环不可裁切，Tab 可到达取消按钮 | `journey-manifest.json` 的 `reading-continuity` 选中 `test:conversation-reading:cold` 和 `test:reading-ownership-cache`，`make pre-review` 对匹配路径只跑一次 `reading-stream-p0.test.mjs`。`test:script-units` 锁定首帧、峰值与终帧边界。`inline-edit-focus` 选中 `test:conversation-continue`，CSS 改动仍保留视觉巡检。 |
 | 新增或改写共享 Button 时明示 variant。每个任务区至多一个主动作，紧凑按钮不应被纵向布局拉满 | `design-system-changes.mjs` 按组件和 JSX 与基准逐项比对。`audit:ui` 分别检查审批和提问，拆分授权算一个动作。 |

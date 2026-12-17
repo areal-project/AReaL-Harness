@@ -1,3 +1,4 @@
+import { launchTestChromium } from "../../test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -5,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import type { Browser, Page } from "../../../../app/node_modules/playwright-core/index.js";
-import { gui, playwright } from "../../journey-fixture.mjs";
+import { gui } from "../../journey-fixture.mjs";
 import { createRendererSmokeServer } from "../../vite-smoke-server.mjs";
 import { cleanupStack, contextCloser } from "../cleanup.mts";
 import { environment } from "../live.mts";
@@ -292,7 +293,7 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     await mkdir(env.TMPDIR);
     await mkdir(env.XDG_RUNTIME_DIR, { recursive: true, mode: 0o700 });
     signal.throwIfAborted();
-    const browser: Browser = await playwright.chromium.launch({
+    const browser: Browser = await launchTestChromium({
       env,
       executablePath: env.AREAL_CHROMIUM,
       headless: true,

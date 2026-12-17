@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join, dirname, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { resolveTestBrowserExecutable } from "../test-browser-launch.mjs";
 import { coreBin, gui, playwright } from "../journey-fixture.mjs";
 import { makeFixtureDirectoriesWritable, readFixtureHost } from "../../application-cleanup.mjs";
 import {
@@ -19,8 +20,7 @@ import { validatePlan, type Plan, type Failure, type Observation } from "./plan.
 
 const mac = process.platform === "darwin";
 const browser =
-  process.env.AREAL_CHROMIUM ||
-  process.env.AREAL_GUI_TEST_BROWSER ||
+  resolveTestBrowserExecutable().executablePath ||
   (existsSync(playwright.chromium.executablePath())
     ? playwright.chromium.executablePath()
     : undefined) ||

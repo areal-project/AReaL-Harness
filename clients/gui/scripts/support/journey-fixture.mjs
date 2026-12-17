@@ -1,5 +1,6 @@
 // 旅程脚本共用的现场：本地假模型、示例 Git 项目、隔离目录里的 Electron 与 Host、按临时目录认领的清理。
 // 只有外部模型是假的；Host、后台、Core 都是真实构建产物，状态全在临时目录里，不碰本机真实数据。
+import { launchTestChromium } from "./test-browser-launch.mjs";
 import { testBrowserArgs } from "./test-browser-args.mts";
 import { execFile, execFileSync } from "node:child_process";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -315,13 +316,9 @@ export async function launchWebWorkbenchBrowser({
     desktopConfig,
     defaultProfile,
   });
-  const chromiumPath = process.env.AREAL_CHROMIUM || process.env.AREAL_GUI_TEST_BROWSER;
   let browser;
   try {
-    browser = await playwright.chromium.launch({
-      ...(chromiumPath ? { executablePath: chromiumPath } : { channel: "chrome" }),
-      args: process.getuid?.() === 0 ? ["--no-sandbox"] : [],
-    });
+    browser = await launchTestChromium();
   } catch (error) {
     await host.close();
     throw error;

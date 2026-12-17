@@ -38,8 +38,10 @@ function testTools() {
       if (posix.normalize(path) === path) paths.add(posix.join(gui, path));
     }
     for (const path of entry.testFiles ?? []) {
-      if (!/^scripts\/[\w./-]+\.[mc]js$/.test(path) || posix.normalize(path) !== path)
-        throw new Error(`${entry.script}: testFiles 只能登记 scripts/ 下的具体 .mjs 或 .cjs 路径`);
+      if (!/^scripts\/[\w./-]+\.(?:[mc]js|mts)$/.test(path) || posix.normalize(path) !== path)
+        throw new Error(
+          `${entry.script}: testFiles 只能登记 scripts/ 下的具体 .mjs、.cjs 或 .mts 路径`,
+        );
       if (!existsSync(resolve(directory, path)))
         throw new Error(`${entry.script}: 找不到测试文件 ${path}`);
       paths.add(posix.join(gui, path));

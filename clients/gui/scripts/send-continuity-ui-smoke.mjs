@@ -1,13 +1,11 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 const evidence = await makeTempDir("areal-send-continuity-");
 const vite = await createRendererSmokeServer({
   mode: undefined,
@@ -27,12 +25,7 @@ const report = {
 };
 try {
   await vite.listen();
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
   report.browser = browser.version();
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   report.viewport = { width: 1100, height: 800 };

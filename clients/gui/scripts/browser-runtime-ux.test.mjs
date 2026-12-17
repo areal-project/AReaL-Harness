@@ -1,3 +1,10 @@
+import {
+  assertLayoutPhysics,
+  inspectLayoutPhysics,
+  inspectStripPhysics,
+} from "./support/layout-physics.mjs";
+import { applyDirtyEnvironment, FONT_SIZES, STRESS_LABELS } from "./support/dirty-env-fixtures.mjs";
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { openMigrationPreview } from "./conversation-native.mjs";
 import { createRequire } from "node:module";
@@ -7,7 +14,6 @@ import { join } from "node:path";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
 const { build } = createRequire(join(gui, "packages/client/package.json"))("esbuild");
-const { chromium } = createRequire(join(gui, "app/package.json"))("playwright-core");
 const { outputFiles } = await build({
   stdin: {
     resolveDir: join(gui, "renderer"),
@@ -157,7 +163,7 @@ function Panel(){
   const thread={turns:[{status:"inProgress",items:ai?[{tool:"browser_v1",status:"inProgress"}]:[]}]};
   window.controls={setMode,setMulti,setTabCount,setSurface,setApplicationPreferences,refs:()=>readConversationSelections(conversationSelectionScope("p","t"))};
   if (tabCount) {
-    const labels = {terminal:"AReaL-Harness", files:"文件", "browser:a":"example.org", changes:"审查", "file:a":"very-long-workspace-configuration-file-name.tsx", "terminal:b":"终端"};
+    const labels = ${JSON.stringify(STRESS_LABELS)};
     const tabs = Object.keys(labels).slice(0,tabCount);
     return <SidePane active={tabs.at(-1)} names={tabs} workspaceKey="p" ownerTaskId="t" dirtyFiles={{}}
       onChange={()=>{}} onHide={()=>{}} onSelect={()=>{}} canClose={()=>true} titleFor={name=>labels[name]}
@@ -452,11 +458,7 @@ createRoot(document.getElementById("root")).render(
     "import.meta.env.BASE_URL": "'/'",
   },
 });
-const browser = await chromium.launch({
-  // 保留系统滚动条占位，覆盖 macOS 始终显示滚动条时的标签栏布局。
-  ignoreDefaultArgs: ["--hide-scrollbars"],
-  executablePath: process.env.AREAL_GUI_TEST_BROWSER || undefined,
-});
+const browser = await launchTestChromium();
 try {
   const page = await browser.newPage({ viewport: { width: 420, height: 560 } });
   page.setDefaultTimeout(8000);
@@ -684,87 +686,43 @@ try {
       "#root{height:100vh;display:flex;background:var(--color-shell)!important} #root .workspace-side-panel{flex-basis:100%!important;max-width:none;min-width:0}",
   });
   const bar = page.locator(".side-pane-tabbar");
-  for (const theme of ["dark", "light"]) {
-    await page.evaluate((theme) => (document.documentElement.className = theme), theme);
-    for (const width of [420, 240, 360, 720]) {
-      await page.setViewportSize({ width, height: 400 });
-      for (let count = 1; count <= 6; count++) {
-        await page.evaluate((count) => window.controls.setTabCount(count), count);
-        await page.waitForFunction(
-          (count) => document.querySelectorAll("[data-side-pane-tab-id]").length === count,
-          count,
-        );
-        await page.evaluate(() => document.fonts.ready);
-        await bar.evaluate((el) =>
-          Promise.all(
-            el
-              .getAnimations({ subtree: true })
-              .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
-              .map((a) => a.finished.catch(() => {})),
-          ),
-        );
-        const geometry = await bar.evaluate((bar) => {
-          const rect = (el) => el.getBoundingClientRect();
-          const center = (el) => rect(el).top + rect(el).height / 2;
-          const aligned = (el) => Math.abs(center(el) - center(bar)) <= 1;
-          const list = bar.querySelector('[role="tablist"]');
-          const actions = [...bar.querySelectorAll(":scope > button")];
-          const tabs = [...list.querySelectorAll("[data-side-pane-tab-id]")];
-          const separated = (nodes) =>
-            nodes.every((el, i) => !i || rect(nodes[i - 1]).right <= rect(el).left);
-          const selected = rect(list.querySelector("[data-active][data-side-pane-tab-id]"));
-          return {
-            count: tabs.length,
-            actions: actions.length,
-            fixed: actions.every(
-              (el) =>
-                aligned(el) &&
-                getComputedStyle(el).flexShrink === "0" &&
-                rect(el).right <= rect(bar).right &&
-                rect(el).width === rect(el).height,
+  for (const fontSize of FONT_SIZES) {
+    await applyDirtyEnvironment(page, fontSize);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((theme) => (document.documentElement.className = theme), theme);
+      for (const width of [420, 240, 360, 720]) {
+        await page.setViewportSize({ width, height: 400 });
+        for (let count = 1; count <= 6; count++) {
+          await page.evaluate((count) => window.controls.setTabCount(count), count);
+          await page.waitForFunction(
+            (count) => document.querySelectorAll("[data-side-pane-tab-id]").length === count,
+            count,
+          );
+          await page.evaluate(() => document.fonts.ready);
+          await bar.evaluate((el) =>
+            Promise.all(
+              el
+                .getAnimations({ subtree: true })
+                .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+                .map((a) => a.finished.catch(() => {})),
             ),
-            separated: separated([list, ...actions]) && separated(tabs),
-            uniform: tabs.every((el) => {
-              const close = el.querySelector('button[aria-hidden="true"]');
-              const label = el.querySelector("span.truncate");
-              return (
-                aligned(el) &&
-                aligned(label) &&
-                aligned(close) &&
-                rect(el).height === rect(tabs[0]).height &&
-                rect(el).height <= list.clientHeight &&
-                rect(close).right <= rect(el).right &&
-                rect(close).left >= rect(el).left &&
-                (!el.hasAttribute("data-active") || rect(label).right <= rect(close).left)
-              );
-            }),
-            visible: selected.left >= rect(list).left - 1 && selected.right <= rect(list).right + 1,
-            compact:
-              rect(bar).width < 320 || tabs.length > 2 || list.scrollWidth === list.clientWidth,
-            unclipped: getComputedStyle(list).borderRadius === "0px",
-          };
-        });
-        const sample = [theme, width, count].join("-");
-        if (process.env.AREAL_BROWSER_UX_SHOTS && [2, 6].includes(count))
-          await page.screenshot({
-            clip: await bar.boundingBox(),
-            path: join(process.env.AREAL_BROWSER_UX_SHOTS, sample + ".png"),
-          });
-        const expected = {
-          count,
+          );
+          const geometry = await bar.evaluate(inspectStripPhysics);
+          const sample = [fontSize, theme, width, count].join("-");
+          if (process.env.AREAL_BROWSER_UX_SHOTS && [2, 6].includes(count))
+            await page.screenshot({
+              clip: await bar.boundingBox(),
+              path: join(process.env.AREAL_BROWSER_UX_SHOTS, sample + ".png"),
+            });
+          assertLayoutPhysics(geometry, sample);
+          assert.equal(geometry.count, count, sample);
           // 第三个标签激活浏览器，其顶栏只显示新建和展开。
-          actions: count === 3 ? 2 : 3,
-          fixed: true,
-          separated: true,
-          uniform: true,
-          visible: true,
-          compact: true,
-          unclipped: true,
-        };
-        assert.deepEqual(geometry, expected, sample);
+          assert.equal(geometry.actions, count === 3 ? 2 : 3, sample);
+        }
       }
     }
   }
+  await applyDirtyEnvironment(page, 14);
   await page.evaluate(() => {
     document.documentElement.className = "";
     window.controls.setTabCount(0);
@@ -1017,147 +975,187 @@ try {
   await page.evaluate(() => window.controls.setApplicationPreferences({ locale: "zh-CN" }));
   await mode("prep");
   await label("完成后自动打开 example.org").waitFor();
-  for (const theme of ["dark", "light"]) {
-    for (const width of [520, 360]) {
-      await page.setViewportSize({ width, height: 400 });
-      await page.evaluate((theme) => (document.documentElement.className = theme), theme);
-      await page.evaluate(() => window.controls.setMulti(true));
-      await mode("page");
-      await page.mouse.move(5, 350);
-      const strip = page.getByRole("tablist");
-      await page.waitForFunction(() => document.querySelector('[role="tablist"]').scrollLeft > 0);
-      await launcher.focus();
-      await page.getByRole("tooltip").waitFor({ state: "hidden" });
-      await settle();
-      await shot(theme + "-" + width + "-tabs");
-      assert(
-        await strip.evaluate((el) => {
-          const tab = el.querySelector('[data-side-pane-tab-id="browser:d"]');
-          const text = tab.querySelector("span.truncate");
-          return (
-            tab.offsetWidth >= 108 &&
-            text.scrollWidth <= text.clientWidth &&
-            getComputedStyle(el.closest(".side-pane-tabs-root")).maskImage !== "none"
-          );
-        }),
-      );
-      await strip.evaluate((el) => {
-        el.scrollLeft = 0;
-      });
-      await page.waitForFunction(() =>
-        document.querySelector(".side-pane-tabs-root[data-right]:not([data-left])"),
-      );
-      await strip.evaluate((el) => {
-        el.scrollLeft = el.scrollWidth;
-      });
-      await page.waitForFunction(() =>
-        document.querySelector(".side-pane-tabs-root[data-left]:not([data-right])"),
-      );
-      await launcher.click();
-      await item("新建浏览器标签页").waitFor();
-      await settle();
-      await shot(theme + "-" + width + "-launcher");
-      await launcher.click();
-      await page.evaluate(() => window.controls.setMulti(false));
-      for (const state of ["empty", "prep", "ai", "pick", "menu"]) {
+  for (const fontSize of FONT_SIZES) {
+    await applyDirtyEnvironment(page, fontSize);
+    for (const theme of ["dark", "light"]) {
+      for (const width of [520, 360]) {
+        await page.setViewportSize({ width, height: 400 });
+        await page.evaluate((theme) => (document.documentElement.className = theme), theme);
+        await page.evaluate(() => window.controls.setMulti(true));
+        await mode("page");
         await page.mouse.move(5, 350);
-        await mode(state === "pick" || state === "menu" ? "page" : state);
-        if (state === "pick") {
-          await pick.click();
-          await page.mouse.move(5, 350);
-          await pick.hover();
-          await page
-            .getByRole("tooltip")
-            .filter({ hasText: "选择页面元素给 AI" })
-            .first()
-            .waitFor();
-        }
-        if (state === "menu") {
-          await more.click();
-          await page.getByRole("menu").waitFor();
-        }
+        const strip = page.getByRole("tablist");
+        await page.waitForFunction(() => document.querySelector('[role="tablist"]').scrollLeft > 0);
+        await launcher.focus();
+        await page.getByRole("tooltip").waitFor({ state: "hidden" });
         await settle();
-        const probe = await page.evaluate(() => {
-          const panel = document.querySelector(".workspace-side-panel");
-          const bar = document.querySelector(".side-pane-tabbar");
-          const nav = document.querySelector(".browser-nav");
-          const boxes = (nodes) => Array.from(nodes, (el) => el.getBoundingClientRect());
-          const icons = boxes(panel.querySelectorAll(".browser-icon"));
-          const controls = boxes(
-            panel.querySelectorAll(".browser-nav button,.browser-location input"),
-          );
-          const bounds = panel.getBoundingClientRect();
-          const overlap = controls.filter(
-            (box, i) => box.left < (controls[i - 1]?.right ?? 0),
-          ).length;
-          const clipped = [...icons, ...controls].filter(
-            (r) =>
-              !r.width ||
-              !r.height ||
-              r.left < bounds.left ||
-              r.right > bounds.right ||
-              r.top < bounds.top ||
-              r.bottom > bounds.bottom,
-          ).length;
-          const ctx = document.createElement("canvas").getContext("2d");
-          const luminosity = () => {
-            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data)
-              .map((v) => v / 255)
-              .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          };
-          function contrast(el) {
-            const stack = [];
-            for (let node = el; node; node = node.parentElement)
-              stack.unshift(getComputedStyle(node).backgroundColor);
-            for (const color of ["white", ...stack]) {
-              ctx.fillStyle = color;
-              ctx.fillRect(0, 0, 1, 1);
-            }
-            const bg = luminosity();
-            ctx.fillStyle = getComputedStyle(el).color;
-            ctx.fillRect(0, 0, 1, 1);
-            const fg = luminosity();
-            return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
-          }
-          const texts = document.querySelectorAll(
-            ".browser-location input,.browser-center strong,.browser-center p,.browser-preparing [role=status],.browser-driving span,.browser-driving button,.browser-helper,[role=tab],[role=menuitem],.browser-icon:enabled",
-          );
-          return {
-            width: bounds.width,
-            tab: bar.offsetHeight,
-            nav: nav?.offsetHeight,
-            strip: document.querySelector(".browser-driving")?.offsetHeight,
-            buttons: icons.length,
-            badSize: icons.filter((r) => r.width !== 26 || r.height !== 26).length,
-            input: document.querySelector(".browser-location input")?.clientWidth,
-            overflow: Math.max(
-              ...[panel, bar, nav, document.documentElement]
-                .filter(Boolean)
-                .map((el) => el.scrollWidth - el.clientWidth),
-            ),
-            overlap,
-            clipped,
-            contrast: Math.min(...Array.from(texts, contrast)),
-          };
+        await shot(fontSize + "-" + theme + "-" + width + "-tabs");
+        assert(
+          await strip.evaluate((el) => {
+            const tab = el.querySelector('[data-side-pane-tab-id="browser:d"]');
+            const text = tab.querySelector("span.truncate");
+            return (
+              tab.offsetWidth >= 108 &&
+              text.scrollWidth <= text.clientWidth &&
+              getComputedStyle(el.closest(".side-pane-tabs-root")).maskImage !== "none"
+            );
+          }),
+        );
+        await strip.evaluate((el) => {
+          el.scrollLeft = 0;
         });
-        console.log(JSON.stringify({ theme, state, ...probe }));
-        await shot(theme + "-" + width + "-" + state);
-        assert.equal(probe.width, width);
-        assert.equal(probe.tab, 36);
-        {
-          assert.equal(probe.nav, 40);
-          assert.equal(probe.buttons, 8);
-          assert(probe.input > 60);
+        await page.waitForFunction(() =>
+          document.querySelector(".side-pane-tabs-root[data-right]:not([data-left])"),
+        );
+        await strip.evaluate((el) => {
+          el.scrollLeft = el.scrollWidth;
+        });
+        await page.waitForFunction(() =>
+          document.querySelector(".side-pane-tabs-root[data-left]:not([data-right])"),
+        );
+        await launcher.click();
+        await item("新建浏览器标签页").waitFor();
+        await settle();
+        await shot(fontSize + "-" + theme + "-" + width + "-launcher");
+        await launcher.click();
+        await page.evaluate(() => window.controls.setMulti(false));
+        for (const state of ["empty", "prep", "ai", "pick", "menu"]) {
+          await page.mouse.move(5, 350);
+          await mode(state === "pick" || state === "menu" ? "page" : state);
+          if (state === "pick") {
+            await pick.click();
+            await page.mouse.move(5, 350);
+            await pick.hover();
+            await page
+              .getByRole("tooltip")
+              .filter({ hasText: "选择页面元素给 AI" })
+              .first()
+              .waitFor();
+          }
+          if (state === "menu") {
+            await more.click();
+            await page.getByRole("menu").waitFor();
+          }
+          await settle();
+          assertLayoutPhysics(
+            await page
+              .locator(".browser-nav")
+              .evaluate(inspectLayoutPhysics, { stripSelectors: [".browser-nav"] }),
+            [fontSize, theme, width, state].join("-"),
+          );
+          const probe = await page.evaluate(() => {
+            const panel = document.querySelector(".workspace-side-panel");
+            const bar = document.querySelector(".side-pane-tabbar");
+            const nav = document.querySelector(".browser-nav");
+            const boxes = (nodes) => Array.from(nodes, (el) => el.getBoundingClientRect());
+            // 用独立的测量节点解析 max()/calc()，避免用被测控件自身尺寸作预期值。
+            const ruler = document.createElement("div");
+            ruler.style.cssText = "position:fixed;visibility:hidden";
+            panel.append(ruler);
+            const length = (expression) => {
+              ruler.style.width = expression;
+              return ruler.getBoundingClientRect().width;
+            };
+            const expected = {
+              inputMin: length("calc(var(--spacing-control-xs) * 3)"),
+              tab: length("calc(var(--spacing-control-lg) + var(--spacing-1))"),
+              nav: length("calc(var(--spacing-control-lg) + var(--spacing-inline))"),
+              icon: length("calc(var(--spacing-control-sm) + var(--spacing-1) / 2)"),
+              strip: length("calc(var(--spacing-control) + var(--spacing-1) / 2)"),
+            };
+            ruler.remove();
+            const status = panel.querySelector(".browser-driving span");
+            const text = document.createRange();
+            if (status) text.selectNodeContents(status);
+            const icons = boxes(panel.querySelectorAll(".browser-icon"));
+            const controls = boxes(
+              panel.querySelectorAll(".browser-nav button,.browser-location input"),
+            );
+            const bounds = panel.getBoundingClientRect();
+            const overlap = controls.filter(
+              (box, i) => box.left < (controls[i - 1]?.right ?? 0),
+            ).length;
+            const clipped = [...icons, ...controls].filter(
+              (r) =>
+                !r.width ||
+                !r.height ||
+                r.left < bounds.left ||
+                r.right > bounds.right ||
+                r.top < bounds.top ||
+                r.bottom > bounds.bottom,
+            ).length;
+            const ctx = document.createElement("canvas").getContext("2d");
+            const luminosity = () => {
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+                .map((v) => v / 255)
+                .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            function contrast(el) {
+              const stack = [];
+              for (let node = el; node; node = node.parentElement)
+                stack.unshift(getComputedStyle(node).backgroundColor);
+              for (const color of ["white", ...stack]) {
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+              }
+              const bg = luminosity();
+              ctx.fillStyle = getComputedStyle(el).color;
+              ctx.fillRect(0, 0, 1, 1);
+              const fg = luminosity();
+              return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+            }
+            const texts = document.querySelectorAll(
+              ".browser-location input,.browser-center strong,.browser-center p,.browser-preparing [role=status],.browser-driving span,.browser-driving button,.browser-helper,[role=tab],[role=menuitem],.browser-icon:enabled",
+            );
+            return {
+              width: bounds.width,
+              expected,
+              rootSize: getComputedStyle(document.documentElement).fontSize,
+              lines: status && new Set(Array.from(text.getClientRects(), (r) => r.top)).size,
+              lineHeight: status && parseFloat(getComputedStyle(status).lineHeight),
+              tab: bar.offsetHeight,
+              nav: nav?.offsetHeight,
+              strip: document.querySelector(".browser-driving")?.offsetHeight,
+              buttons: icons.length,
+              badSize: icons.filter((r) => r.width !== expected.icon || r.height !== expected.icon)
+                .length,
+              input: document.querySelector(".browser-location input")?.clientWidth,
+              overflow: Math.max(
+                ...[panel, bar, nav, document.documentElement]
+                  .filter(Boolean)
+                  .map((el) => el.scrollWidth - el.clientWidth),
+              ),
+              overlap,
+              clipped,
+              contrast: Math.min(...Array.from(texts, contrast)),
+            };
+          });
+          console.log(JSON.stringify({ fontSize, theme, state, ...probe }));
+          await shot(fontSize + "-" + theme + "-" + width + "-" + state);
+          assert.equal(probe.width, width);
+          assert.equal(probe.rootSize, fontSize + 2 + "px");
+          assert.equal(probe.tab, probe.expected.tab);
+          {
+            assert.equal(probe.nav, probe.expected.nav);
+            assert.equal(probe.buttons, 8);
+            assert(probe.input > probe.expected.inputMin);
+          }
+          if (state === "ai") {
+            // 大字号窄栏允许完整显示两行接管说明，其他组合保持单行。
+            assert(probe.lines >= 1 && probe.lines <= (fontSize === 18 && width === 360 ? 2 : 1));
+            assert.equal(
+              probe.strip,
+              Math.max(probe.expected.strip, probe.lines * probe.lineHeight),
+            );
+          }
+          assert.equal(probe.overlap + probe.clipped + probe.overflow + probe.badSize, 0);
+          assert(probe.contrast >= 4.5);
+          if (state === "menu" || state === "pick") await page.keyboard.press("Escape");
         }
-        if (state === "ai") assert.equal(probe.strip, 30);
-        assert.equal(probe.overlap + probe.clipped + probe.overflow + probe.badSize, 0);
-        assert(probe.contrast >= 4.5);
-        if (state === "menu" || state === "pick") await page.keyboard.press("Escape");
       }
     }
   }
-
   for (const theme of ["light", "dark"]) {
     await reset();
     await page.evaluate((theme) => {

@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { assertFocusRing, measureFocusRing, measureTaskActions } from "./support/ui-geometry.mjs";
 // Production renderer acceptance. Management is a deterministic external fixture;
 // real install/receipt behavior is covered by plugin-p0-smoke.mjs.
@@ -10,9 +11,7 @@ import { createHash } from "node:crypto";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
   root = resolve(gui, "../..");
-const require = createRequire(join(gui, "app/package.json"));
 const rendererRequire = createRequire(join(gui, "renderer/package.json"));
-const { chromium } = require("playwright-core");
 const evidence = resolve(
   process.env.AREAL_PLUGIN_DETAIL_EVIDENCE ??
     join(root, ".scratch/plugin-detail-implementation/ui-" + Date.now()),
@@ -266,12 +265,7 @@ async function checkProjectRecovery() {
   );
 }
 try {
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
   page = await browser.newPage({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));

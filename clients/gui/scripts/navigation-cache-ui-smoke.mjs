@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { checkColdPanels } from "./support/cold-panels.mjs";
 import { checkColdSwitch } from "./support/reading-frame-probe.mjs";
 import { checkWorkspaceFrames, observePanelLocks } from "./support/workspace-frames.mjs";
@@ -8,7 +9,6 @@ import {
 } from "./support/composer-transitions.mjs";
 import assert from "node:assert/strict";
 import { measureFocusRing, assertFocusRing } from "./support/ui-geometry.mjs";
-import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -18,8 +18,6 @@ import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const workspaceUX = process.argv.includes("--workspace-ux");
 const baseline = process.argv.includes("--baseline");
 const evidence = await makeTempDir("areal-navigation-cache-");
@@ -116,13 +114,7 @@ const report = {
 };
 try {
   await vite.listen();
-  browser = await chromium.launch({
-    executablePath:
-      process.env.AREAL_CHROMIUM_BIN ||
-      process.env.AREAL_GUI_TEST_BROWSER ||
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    headless: true,
-  });
+  browser = await launchTestChromium();
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/__navigation-cache.html`;
   if (!workspaceUX) report.panels = await checkColdPanels(browser, url, evidence);
   if (!workspaceUX) report.cold = await checkColdSwitch(browser, url, evidence);

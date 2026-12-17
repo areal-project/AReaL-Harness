@@ -247,7 +247,8 @@
   padding: var(--spacing-inline);
   box-shadow: var(--shadow-menu);
 }
-@container right-panel (max-width: 330px) {
+/* 大字号下提前收紧地址栏两侧的间距，保留可编辑宽度。 */
+@container right-panel (max-width: max(330px, 20rem)) {
   .browser-nav {
     gap: 0;
     padding-inline: var(--spacing-1);

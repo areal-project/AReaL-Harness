@@ -1,26 +1,14 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { createReadingFixture } from "./conversation-reading-fixture.mjs";
-
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
-
-function launchBrowser() {
-  return chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
-}
 
 let fixture;
 let browser;
 
 before(async () => {
   fixture = await createReadingFixture({ pageCount: 22 });
-  browser = await launchBrowser();
+  browser = await launchTestChromium();
 });
 
 after(async () => {

@@ -19,6 +19,11 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: ["scripts/**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+        excludeFiles: ["scripts/support/test-browser-launch.mjs"],
+        rules: { "areal/no-raw-chromium-launch": "error" },
+      },
+      {
         files: ["**/*.{test,spec}.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
         excludeFiles: ["**/vendor/**"],
         rules: { "areal/no-disabled-test": "error" },

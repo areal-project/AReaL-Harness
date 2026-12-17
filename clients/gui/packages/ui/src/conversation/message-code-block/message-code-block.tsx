@@ -16,6 +16,8 @@ const codeStyle: CSSProperties & Record<`--${string}`, string> = {
   "--diffs-bg": "transparent",
   "--diffs-light-bg": "transparent",
   "--diffs-dark-bg": "transparent",
+  // 流式纯文本与高亮态都只在代码超宽时显示横向滚动条，避免高亮挂载后额外撑高一行滚动槽。
+  "--diffs-overflow-override": "auto",
   "--diffs-gap-block": "0px",
   "--diffs-gap-inline": "0px",
 };

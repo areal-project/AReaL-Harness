@@ -1,5 +1,5 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import {
   assertUpwardWheelContract,
@@ -7,9 +7,6 @@ import {
   stopReadingFrameProbe,
 } from "./support/reading-frame-probe.mjs";
 import { createRendererSmokeServer } from "./support/vite-smoke-server.mjs";
-
-const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { chromium } = require("playwright-core");
 
 const projectId = "reading-project";
 const threadId = "reading-thread";
@@ -476,12 +473,7 @@ let browser;
 
 before(async () => {
   replay = await createLongActiveTurnReplayServer();
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
 });
 
 after(async () => {

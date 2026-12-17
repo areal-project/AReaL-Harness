@@ -1,3 +1,4 @@
+import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { runAccessibilityKeyboard } from "./design-system-keyboard.mjs";
 import { runAccessibility } from "./design-system-accessibility.mjs";
 import { runContentSystem } from "./design-system-content.mjs";
@@ -13,7 +14,6 @@ import { runUiLibrary } from "./design-system-library.mjs";
 import { runDecisionExercise } from "./design-system-decision-exercise.mjs";
 import { runSettingsExercise, runSettingsContrast } from "./design-system-settings-exercise.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,8 +24,6 @@ import { execFileSync } from "node:child_process";
 
 // 检查真实生产组件的渲染与局部交互；Core/原生行为由现有桌面 smoke 负责。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const require = createRequire(join(gui, "app/package.json"));
-const { chromium } = require("playwright-core");
 const dist = join(gui, "dist/design-system");
 const scratch = await mkdtemp(join(tmpdir(), "areal-design-system-"));
 const baseline = process.argv.includes("--baseline");
@@ -582,12 +580,7 @@ async function settingsChecks() {
 }
 
 try {
-  browser = await chromium.launch({
-    headless: true,
-    ...(process.env.AREAL_GUI_TEST_BROWSER
-      ? { executablePath: process.env.AREAL_GUI_TEST_BROWSER }
-      : { channel: "chrome" }),
-  });
+  browser = await launchTestChromium();
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     serviceWorkers: "block",
