@@ -107,7 +107,7 @@ export async function checkComposerTransitions(browser, url, evidence) {
     const model = page.getByTestId("composer-model-trigger").filter({ visible: true });
     assert.equal(await model.textContent(), shortModel);
     await model.click();
-    await page.locator(`[data-model-value="test/${longModel}"] label`).click();
+    await page.locator(`[data-model-value="test/${longModel}"]`).getByRole("radio").click();
     assert.equal(await model.textContent(), longModel);
     await send();
     await wait("open");

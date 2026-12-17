@@ -222,7 +222,7 @@ export async function checkComposerPointer(browser, url, evidence) {
         if (close === "outside") await outside.click();
         else if (close === "escape") await page.keyboard.press("Escape");
         else if (trigger === model)
-          await panel.locator('[data-model-value="test/short-model"] label').click();
+          await panel.locator('[data-model-value="test/short-model"]').getByRole("radio").click();
         else {
           const chooser = page.waitForEvent("filechooser");
           await panel.getByText("上传文件", { exact: true }).click();
