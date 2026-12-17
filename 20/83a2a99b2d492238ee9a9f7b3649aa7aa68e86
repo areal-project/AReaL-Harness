@@ -1,51 +1,51 @@
 clients/gui/README.en.md
-  s_52543ea7f9fcf2::t_099f37ee11d1ef 204,234,236,356,388,391
+  s_52543ea7f9fcf2::t_c0ddac49ced6e8 204,234,236,356,388,391
 clients/gui/README.md
-  s_52543ea7f9fcf2::t_73c43b7f90ea70 202,234,236,328,334,386,389
+  s_52543ea7f9fcf2::t_bec5f3caafef1b 202,234,236,328,334,386,389
 clients/gui/app/src/core/desktop-ipc-handlers.ts
-  s_52543ea7f9fcf2::t_9f1e092ca9431c 404,445
+  s_52543ea7f9fcf2::t_2e570508150160 404,445
 clients/gui/app/src/core/main.cjs
-  s_52543ea7f9fcf2::t_a4c1d970b65ad8 499-502,505,517,535-536,633
+  s_52543ea7f9fcf2::t_36a8cfda1f43e2 499-502,505,517,535-536,633
 clients/gui/app/src/core/native-host-transport.ts
-  s_52543ea7f9fcf2::t_563a923beeb9ac 117,161-164,300,308,325-332
+  s_52543ea7f9fcf2::t_7e4392b51fd18b 117,161-164,300,308,325-332
 clients/gui/app/src/core/quit-coordinator.ts
-  s_52543ea7f9fcf2::t_3e64ef34e0e290 381-386,396,398,402,492
+  s_52543ea7f9fcf2::t_b07990c9c896f8 381-386,396,398,402,492
 clients/gui/app/src/core/service-client.cjs
-  s_52543ea7f9fcf2::t_a01977ec4b2aaf 5,8,69,77,138,258,617,654-655,662,669-670,678-681,684,700-708,710-712,1045,1056,1069,1121-1127,1148,1214,1401,1403,1405-1406,1418
+  s_52543ea7f9fcf2::t_aaef7faa1faf79 5,8,69,77,138,258,617,654-655,662,669-670,678-681,684,700-708,710-712,1045,1056,1069,1121-1127,1148,1214,1401,1403,1405-1406,1418
 clients/gui/app/src/core/slice2-resilience.test.cjs
-  s_52543ea7f9fcf2::t_02832282632011 705
+  s_52543ea7f9fcf2::t_3f3cb490ba0674 705
 clients/gui/package.json
-  s_52543ea7f9fcf2::t_3cd82a3ce9d3fe 78
+  s_52543ea7f9fcf2::t_515b3fc3eace49 78
 clients/gui/packages/remote-client/generated/host-protocol.d.ts
-  s_b8a8b38e36b234::t_aa97a3aae796c1 2,181
+  s_b8a8b38e36b234::t_2e12d1d5143181 2,181
 clients/gui/renderer/src/i18n/messages/remote.ts
-  s_429162caad4a4b::t_4f687213042afc 1236-1238
+  s_429162caad4a4b::t_4561c2a69b3647 1236-1238
 clients/gui/scripts/host-lifecycle.test.cjs
-  s_52543ea7f9fcf2::t_c619e1a9a1b18e 115,394,441,1930,1957,1962,2153,2157,2163
+  s_52543ea7f9fcf2::t_7805be45078739 115,394,441,1930,1957,1962,2153,2157,2163
 clients/gui/scripts/host-quit.test.cjs
-  s_52543ea7f9fcf2::t_d20558eb99ba58 158-159,168,260-262,264,266-281,340,345,367,416,461,489-523,659,697,725,746,958
+  s_52543ea7f9fcf2::t_f9e2ab1181fde1 158-159,168,260-262,264,266-281,340,345,367,416,461,489-523,659,697,725,746,958
 clients/gui/scripts/stage-app.mjs
-  s_52543ea7f9fcf2::t_29fd3e6ad81623 208
+  s_52543ea7f9fcf2::t_ae088282afaf07 208
 clients/gui/scripts/test-manifest.json
-  s_b8a8b38e36b234::t_8c88ce357c0251 1048,1050,1053
+  s_b8a8b38e36b234::t_44d4430c92953a 1048,1050,1053
 core/host/src/server.rs
-  s_b8a8b38e36b234::t_c8d0a3e39c5f36 337,541-574,580,631-633,716,809-812,835,839-846,850-853,922,928-930,1237,4053-4076,4121,4123
+  s_b8a8b38e36b234::t_a3295232a0dbe6 337,541-574,580,631-633,716,809-812,835,839-846,850-853,922,928-930,1237,4053-4076,4121,4123
 core/protocol/generated/host_protocol.rs
-  s_b8a8b38e36b234::t_78b0d16bea3618 2,5496-5503,5508
+  s_b8a8b38e36b234::t_d16b841335904c 2,5496-5503,5508
 docs/api/host.en.md
-  s_b8a8b38e36b234::t_e1b2ce7da2f238 445,453,455
+  s_b8a8b38e36b234::t_3dd3fcde8c963e 445,453,455
 docs/api/host.md
-  s_b8a8b38e36b234::t_4748aa23d99da9 453,455
+  s_b8a8b38e36b234::t_2abf2cd57e2fec 453,455
 docs/api/local-service.en.md
-  s_52543ea7f9fcf2::t_107037e6136182 106,165
+  s_52543ea7f9fcf2::t_cbb56e666fad64 106,165
 docs/api/local-service.md
-  s_52543ea7f9fcf2::t_786fe765028814 106,165
+  s_52543ea7f9fcf2::t_ff10c8e1d23583 106,165
 docs/design/architecture.en.md
-  s_52543ea7f9fcf2::t_c56286009e8858 5,211
+  s_52543ea7f9fcf2::t_05ceec3dc7aef3 5,211
 docs/design/architecture.md
-  s_52543ea7f9fcf2::t_e572297bd8769d 5,206
+  s_52543ea7f9fcf2::t_8d5cdeff57e891 5,206
 schemas/areal-host-protocol-v1.json
-  s_b8a8b38e36b234::t_215f57bfd0ddd7 1627-1632
+  s_b8a8b38e36b234::t_7358c85bd0af9e 1627-1632
 ---
 {
   "schema_version": "authorship/3.0.0",
