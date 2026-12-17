@@ -10,7 +10,8 @@ import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { parseStandaloneSurface } from "./standaloneSurfaceRoute.js";
-// 设置工作区的局部规则在共享表面之后加载，保留原有层叠顺序。
+// Stylesheets load before the app module so SettingsWorkspace.css (imported through App)
+// is emitted after surfaces.css and wins over the legacy `.settings-*` rules still there.
 import "./styles.css";
 import "@areal/harness-ui/surfaces.css";
 import { App } from "./App.js";
