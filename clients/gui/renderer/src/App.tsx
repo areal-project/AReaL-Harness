@@ -224,8 +224,13 @@ function AppContent({ services }: { services: PlatformServices }) {
     terminalState.ids,
   ]);
   useEffect(() => {
-    workspacePanels.reconcileBrowser(panelOwner, browserWorkspace);
-  }, [browserWorkspace.workspace, browserWorkspace.resolved, panelOwner]);
+    if (!browserWorkspace.selecting) workspacePanels.reconcileBrowser(panelOwner, browserWorkspace);
+  }, [
+    browserWorkspace.workspace,
+    browserWorkspace.resolved,
+    browserWorkspace.selecting,
+    panelOwner,
+  ]);
   useEffect(() => {
     workspacePanels.reconcileTerminals(terminalState.ids);
   }, [terminalState.ids]);

@@ -1,4 +1,4 @@
-import { shellSidePaneCase, shellViewports } from "./shell-side-pane.mts";
+import { composerViewport, shellSidePaneCase, shellViewports } from "./shell-side-pane.mts";
 import { launchTestChromium } from "../../test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -427,7 +427,9 @@ export async function project(plan: Recipe, signal: AbortSignal, series: Series)
     mode: "projection",
     boundary: "renderer-only",
     journeyId: plan.case === "shell-side-pane" ? "layout-physics" : plan.case,
-    ...(plan.case === "shell-side-pane" ? { viewports: shellViewports } : { viewport }),
+    ...(plan.case === "shell-side-pane"
+      ? { viewports: [...shellViewports, composerViewport] }
+      : { viewport }),
     locale: "zh-CN",
     identity: identity(),
     terminalFacts,

@@ -1,6 +1,6 @@
 import { TitleTooltip } from "@areal/ui";
 import { Input } from "@areal/ui";
-import { ChevronDown, Zap } from "lucide-react";
+import { ChevronDown, Cpu, Zap } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useOpenSettings } from "./settings/openSettingsContext.js";
@@ -10,6 +10,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs.js";
 import { defaultReasoningEfforts, sortReasoningEfforts } from "./lib/draftModelSelection.js";
+
+const modelIcon = (
+  <Cpu
+    aria-hidden="true"
+    className="hidden size-3.5 group-data-[composer-model-icon]/toolbar:block"
+  />
+);
 
 const effortMessages = {
   none: "chat.composer.effort.none",
@@ -284,12 +291,21 @@ export function ComposerModelMenu({
       <Button
         type="button"
         variant="ghost-subtle"
-        size="sm"
-        className="min-w-0 max-w-40 truncate"
+        size="none"
+        data-composer-model
+        className="h-control-sm min-w-0 w-(--composer-model-max-width) group-data-[composer-model-icon]/toolbar:w-7 max-w-40"
         aria-label={emptyGuidance}
         onClick={() => openSettings("providers")}
       >
-        {t("chat.composer.noModels")}
+        <span className="inline-flex min-w-0 items-center justify-center px-2 group-data-[composer-model-icon]/toolbar:px-0">
+          {modelIcon}
+          <span
+            className="truncate group-data-[composer-model-icon]/toolbar:hidden"
+            aria-label={emptyGuidance}
+          >
+            {t("chat.composer.noModels")}
+          </span>
+        </span>
       </Button>
     ) : (
       <TitleTooltip title={emptyGuidance}>
@@ -336,22 +352,27 @@ export function ComposerModelMenu({
               disabled={disabled}
               aria-disabled={busy || undefined}
               aria-busy={busy || undefined}
-              className={
-                fast
-                  ? "min-w-0 max-w-36 @md/composer:max-w-55 @2xl/composer:max-w-85 gap-1"
-                  : "min-w-0 max-w-36 @md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85 gap-1"
-              }
+              size="none"
+              data-composer-model
+              className={`h-control min-w-0 w-(--composer-model-max-width) group-data-[composer-model-icon]/toolbar:w-7 max-w-36 ${fast ? "@md/composer:max-w-55 @2xl/composer:max-w-85" : "@md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85"}`}
               data-testid="composer-model-trigger"
             />
           }
         >
-          <span className="composer-model-name flex min-w-0 flex-1 font-medium text-foreground">
-            <span className="truncate">
-              {showSuffix ? characters.slice(0, -6).join("") : label}
+          <span className="inline-flex min-w-0 items-center justify-center gap-1 px-2 group-data-[composer-model-icon]/toolbar:px-0">
+            {modelIcon}
+            <span className="composer-model-name flex min-w-0 flex-1 font-medium text-foreground group-data-[composer-model-icon]/toolbar:hidden">
+              <span className="truncate">
+                {showSuffix ? characters.slice(0, -6).join("") : label}
+              </span>
+              {showSuffix && <span className="shrink-0">{characters.slice(-6).join("")}</span>}
             </span>
-            {showSuffix && <span className="shrink-0">{characters.slice(-6).join("")}</span>}
+            <ChevronDown
+              size={13}
+              className="size-3.5 shrink-0 text-foreground-subtle group-data-[composer-model-icon]/toolbar:hidden"
+              aria-hidden="true"
+            />
           </span>
-          <ChevronDown size={13} className="shrink-0 text-foreground-subtle" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent
           aria-label={t("chat.composer.chooseModel")}

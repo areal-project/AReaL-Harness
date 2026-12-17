@@ -262,9 +262,37 @@ function makeShellServices(dark: boolean): PlatformServices {
         summariesLoaded: true,
         summaries: [thread],
         pending: [],
-        configurations: {},
+        core: {
+          binary: "fixture",
+          apiVersion: null,
+          runtimeEpoch: null,
+          runtimeAvailable: true,
+          instanceId: "fixture",
+          connectionGeneration: 1,
+          features: { permissionPresets: true },
+        },
+        configurations: {
+          [threadId]: {
+            revision: 1,
+            model: evidence.noModel ? undefined : { providerId: "fixture", modelId: "long" },
+            options: { permissionPreset: "autoReview" },
+            permissions: { reviewer: "model" },
+            parameters: { reasoningEffort: "high" },
+          },
+        },
         outcomes: {},
-        models: [],
+        models: evidence.noModel
+          ? []
+          : [
+              {
+                providerId: "fixture",
+                modelId: "long",
+                providerRevision: 1,
+                available: true,
+                isDefault: true,
+                displayName: "Extended Reasoning Model for Workspace 2026-12",
+              },
+            ],
         profiles: [],
       },
     ],
@@ -284,7 +312,7 @@ function makeShellServices(dark: boolean): PlatformServices {
   localStorage.setItem("areal-gui:side-width", "50");
 
   const files = [STRESS_LABELS["file:a"], STRESS_LABELS["terminal:b"] + ".ts"];
-  let pages = ["a", "b"].map((pageId) => ({
+  let pages = ["a", "b", "c"].map((pageId) => ({
     pageId,
     title: pageId === "a" ? STRESS_LABELS["browser:a"] : "Documentation",
     url: "https://" + pageId + ".invalid/",
@@ -294,6 +322,16 @@ function makeShellServices(dark: boolean): PlatformServices {
   delete evidence.selected;
   let selectedPageId = "b";
   let sequence = 1;
+  let frame: Parameters<NonNullable<PlatformServices["browserFrames"]>>[0] | undefined;
+  let subscription = "";
+  let generation = 1;
+  evidence.lifecycle = "";
+  async function deliver() {
+    if (!frame || subscription !== selectedPageId) return;
+    const bitmap = await createImageBitmap(new ImageData(100 + generation, 60));
+    frame(bitmap);
+    bitmap.close();
+  }
   if (mutation) {
     const style = document.createElement("style");
     const strip = '[data-slot="tabs-list"][data-variant="strip"]';
@@ -307,8 +345,24 @@ function makeShellServices(dark: boolean): PlatformServices {
     theme: async () => ({ id: dark ? "dark" : "light", dark }),
     onTheme: () => noop,
     chooseProject: async () => null,
+    browserFrames(listener) {
+      frame = listener;
+      return () => {
+        frame = undefined;
+      };
+    },
     onPreviewEvent: () => noop,
     async preview(request) {
+      if (request.operation === "hide") {
+        evidence.lifecycle += " hide:" + request.pageId;
+        subscription = "";
+      }
+      if (request.operation === "show") {
+        evidence.lifecycle += " show:" + request.pageId;
+        if (request.pageId !== selectedPageId) throw Error("Stale browser page");
+        subscription = selectedPageId;
+        await deliver();
+      }
       if (request.operation === "release") {
         evidence.released = request.pageId;
         pages = pages.filter((page) => page.pageId !== request.pageId);
@@ -316,13 +370,32 @@ function makeShellServices(dark: boolean): PlatformServices {
         sequence++;
       }
       if (request.operation === "selectPage") {
+        if (evidence.hold) {
+          evidence.pending = request.pageId;
+          await new Promise<void>((resolve) =>
+            root.addEventListener("ack", () => resolve(), { once: true }),
+          );
+          delete evidence.pending;
+        }
+        evidence.lifecycle += " ack:" + request.pageId;
         evidence.selected = request.pageId;
         selectedPageId = request.pageId;
         sequence++;
       }
       const selected = pages.find((page) => page.pageId === selectedPageId);
+      if (selected && (request.operation === "navigate" || request.operation === "reload")) {
+        generation++;
+        sequence++;
+        if (request.operation === "navigate") {
+          selected.url = request.url;
+          selected.title = "Next page";
+        }
+        if (subscription !== selectedPageId) selected.url = selected.title = "";
+        await deliver();
+      }
       return {
         phase: "ready",
+        documentGeneration: generation,
         url: selected?.url,
         browser: selected && { pageId: selectedPageId, control: "human" },
         workspace: { pages, workspaceId: "fixture", selectedPageId, sequence },
@@ -331,6 +404,57 @@ function makeShellServices(dark: boolean): PlatformServices {
     async command(name, input) {
       if (name === "recovery")
         return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
+      if (name === "manage" && "operation" in input && input.operation === "context")
+        return {
+          ok: true,
+          value: {
+            threadId,
+            budget: null,
+            view: "historyProjectionForNextRequest",
+            systemInstructionsIncluded: true,
+            instructionSnapshot: null,
+            checkpoint: null,
+            offset: 0,
+            nextOffset: null,
+            data: [],
+            contextUsage: {
+              kind: "ready",
+              basis: {
+                provider: "fixture",
+                model: "long",
+                configurationRevision: 1,
+                defaultModelRevision: null,
+                turnId: null,
+              },
+              scope: { kind: "recordedHistory" },
+              budget: {
+                windowTokens: 100000,
+                inputLimitTokens: 90000,
+                outputReserveTokens: 10000,
+                windowSource: "model",
+              },
+              estimate: {
+                tokens: 42000,
+                parts: [{ kind: "conversation", name: "对话", estimatedTokens: 42000 }],
+              },
+            },
+            sessionUsage: {
+              usage: null,
+              generation: {
+                outputTokens: 0,
+                durationMs: 0,
+                measuredRequests: 0,
+                unmeasuredRequests: 0,
+                usageRequests: 0,
+                missingUsageRequests: 0,
+              },
+              knownTurns: 0,
+              unknownTurns: 0,
+              partialTurns: 0,
+              scope: "ownTurns",
+            },
+          },
+        };
       if (name === "workspace" && "operation" in input) {
         if (input.operation === "list")
           return {

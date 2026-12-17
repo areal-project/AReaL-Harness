@@ -18,6 +18,7 @@ export type BrowserWorkspaceRequest = WithoutOwner<OwnedPreviewRequest>;
 export const browserTabId = (pageId: string) => `browser:${pageId}`;
 export const isBrowserTab = (id: string) => id.startsWith("browser:");
 export const browserPageId = (id: string) => (isBrowserTab(id) ? id.slice(8) : undefined);
+type SelectionIntent = { pageId: string | null };
 export interface BrowserPage {
   pageId: string;
   title: string;
@@ -156,7 +157,66 @@ export function useBrowserWorkspace(
     !activePageId || value.browser?.pageId === activePageId
       ? value
       : { workspace: value.workspace };
+  const workspaceId = value.workspace?.workspaceId;
+  const selection = useRef<SelectionIntent | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  useEffect(() => {
+    setSelecting(false);
+    return () => {
+      selection.current = null;
+    };
+  }, [services, owner, workspaceId]);
+  useEffect(() => {
+    if (!activePageId && selection.current) {
+      // 离开浏览器只取消目标，已发出的选页仍占用当前代际，直到回执返回。
+      selection.current.pageId = null;
+      setSelecting(false);
+    }
+  }, [activePageId]);
+
+  // 选择命令使用当前页的代际。等前一次落定后，只派发最后一次点击，避免并发使用旧代际。
+  async function selectPage(pageId: string) {
+    if (selection.current) {
+      selection.current.pageId = pageId;
+      setSelecting(true);
+      return;
+    }
+    if (workspaceId && value.workspace.selectedPageId === pageId) return;
+    const intent: SelectionIntent = { pageId };
+    selection.current = intent;
+    setSelecting(true);
+    try {
+      while (selection.current === intent && intent.pageId !== null) {
+        const target = intent.pageId;
+        try {
+          const result = await services.preview({
+            projectId,
+            threadId,
+            operation: "selectPage",
+            pageId: target,
+          });
+          if (selection.current !== intent || result.workspace?.workspaceId !== workspaceId) return;
+          if (result.workspace?.selectedPageId !== target || result.browser?.pageId !== target)
+            throw Error("Stale browser page");
+          if (intent.pageId === target) {
+            publish(result);
+            return;
+          }
+        } catch (cause) {
+          if (selection.current === intent && intent.pageId === target) throw cause;
+        }
+      }
+    } finally {
+      if (selection.current === intent) {
+        selection.current = null;
+        setSelecting(false);
+        void refreshRef.current();
+      }
+    }
+  }
   return {
+    selecting,
+    selectPage,
     state,
     pages: (value.workspace?.pages ?? []) as BrowserPage[],
     workspace: value.workspace,

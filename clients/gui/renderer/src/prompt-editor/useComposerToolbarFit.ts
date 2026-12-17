@@ -12,7 +12,6 @@ function fitComposerToolbar(root: HTMLElement) {
     (a, b) =>
       Number(a.dataset.composerCollapsePriority) - Number(b.dataset.composerCollapsePriority),
   );
-  if (!controls.length) return;
   // 每次从完整布局测量，避免各按钮独立 observer 互相抢空间，也覆盖语言与异步入口变化。
   delete root.dataset.composerModelIcon;
   root.style.removeProperty("--composer-model-max-width");
@@ -22,30 +21,33 @@ function fitComposerToolbar(root: HTMLElement) {
   if (prefixLine && prefixLine.scrollWidth > prefixLine.clientWidth) {
     root.dataset.composerProviderCompact = "true";
   }
-  const fits = () =>
-    content.getBoundingClientRect().width <= available.getBoundingClientRect().width;
-  for (const control of controls) {
-    if (fits()) return;
-    control.dataset.composerCompact = "true";
-    if (control.dataset.composerCollapsePriority === "0" && !fits()) {
-      root.dataset.composerProviderCompact = "true";
-    }
-  }
-  if (!fits()) {
-    const model = root.querySelector<HTMLElement>(".composer-model-trigger");
-    if (!model) return;
-    const trailing = root.querySelector<HTMLElement>("[data-composer-trailing-actions]");
-    const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 12;
-    const overflow = Math.max(
-      content.getBoundingClientRect().width - available.getBoundingClientRect().width,
+  const trailing = root.querySelector<HTMLElement>("[data-composer-trailing-actions]");
+  const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 0;
+  const overflow = () => {
+    const leadingWidth = content.getBoundingClientRect().width;
+    // 左侧可用宽度最小为零，空组也要检查右侧是否单独溢出。
+    return Math.max(
+      leadingWidth - available.getBoundingClientRect().width,
       trailing
-        ? content.getBoundingClientRect().width +
+        ? leadingWidth +
             trailing.getBoundingClientRect().width +
             gap -
             root.getBoundingClientRect().width
         : 0,
     );
-    const modelWidth = Math.max(28, model.getBoundingClientRect().width - overflow);
+  };
+  for (const control of controls) {
+    if (overflow() <= 0) return;
+    control.dataset.composerCompact = "true";
+    if (control.dataset.composerCollapsePriority === "0" && overflow() > 0) {
+      root.dataset.composerProviderCompact = "true";
+    }
+  }
+  const excess = overflow();
+  if (excess > 0) {
+    const model = root.querySelector<HTMLElement>("[data-composer-model]");
+    if (!model) return;
+    const modelWidth = Math.max(28, model.getBoundingClientRect().width - excess);
     // 收起左侧文案后，剩余空间必须让给同一行的模型与发送按钮，不能靠换行掩盖溢出。
     if (modelWidth < 80) root.dataset.composerModelIcon = "true";
     else root.style.setProperty("--composer-model-max-width", `${modelWidth}px`);
