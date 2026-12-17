@@ -93,11 +93,46 @@ jobs:
           fi
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           python3 -m unittest discover -s scripts/tests -p test_release.py
+      - name: Select macOS CLI signing
+        id: signing
+        if: runner.os == 'macOS' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          CSC_NAME: ${{ secrets.CSC_NAME }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import os
+          keys = ("CSC_NAME", "CSC_LINK", "CSC_KEY_PASSWORD")
+          configured = [bool(os.environ[key].strip()) for key in keys]
+          if any(configured) and not all(configured):
+              raise SystemExit("macOS CLI signing requires CSC_NAME, CSC_LINK and CSC_KEY_PASSWORD together")
+          print("enabled=" + ("true" if all(configured) else "false"))
+          PYTHON
+      - name: Import CLI signing certificate
+        if: steps.signing.outputs.enabled == 'true'
+        uses: apple-actions/import-codesign-certs@fe74d46e82474f87e1ba79832ad28a4013d0e33a
+        with:
+          keychain: ${{ runner.temp }}/areal-cli-signing
+          p12-file-base64: ${{ secrets.CSC_LINK }}
+          p12-password: ${{ secrets.CSC_KEY_PASSWORD }}
       - name: Package the complete release
+        env:
+          CSC_NAME: ${{ steps.signing.outputs.enabled == 'true' && secrets.CSC_NAME || '' }}
         run: |
           mkdir -p target/ci
           exec > >(tee -a target/ci/release.log) 2>&1
           python3 scripts/package.py --profile release --output ${{ runner.temp }}/areal-release-bundle/areal
+      - name: Lock and remove the CLI keychain from the search list
+        if: always() && steps.signing.outputs.enabled == 'true'
+        run: |
+          # 导入动作在 post 阶段按绝对路径删除钥匙串，提前删除会使它二次删除失败。
+          security lock-keychain "$RUNNER_TEMP/areal-cli-signing.keychain"
+          security list-keychains -d user -s login.keychain
+      - name: Archive and smoke test the packaged release
+        run: |
+          mkdir -p target/ci
+          exec > >(tee -a target/ci/release.log) 2>&1
           python3 scripts/release-artifacts.py archive --bundle ${{ runner.temp }}/areal-release-bundle/areal --output ${{ runner.temp }}/areal-release-assets
           mkdir -p '${{ runner.temp }}/areal relocated bundle'
           tar -xzf ${{ runner.temp }}/areal-release-assets/areal-harness-v${RELEASE_VERSION}-${{ matrix.target }}.tar.gz -C '${{ runner.temp }}/areal relocated bundle'

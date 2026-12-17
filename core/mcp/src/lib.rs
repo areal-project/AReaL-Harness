@@ -40,7 +40,10 @@ mod resources;
 pub use resources::{McpServer, ResourceUpdate, ResourceUpdates};
 mod plugin;
 use anyhow::{Context, Result, bail, ensure};
-use areal_protocol::{DynamicToolResponse, ToolContent, ToolDefinition};
+use areal_protocol::{
+    DynamicToolResponse, MAX_REGISTERED_TOOLS, MAX_TOOL_DESCRIPTION_BYTES, ToolContent,
+    ToolDefinition,
+};
 pub use config::{ServerConfig, TransportConfig, validate};
 pub use plugin::{
     ApprovalMode, AuthPolicy, PluginConfigOutcome, PluginDeclaration, PluginDiagnostic,
@@ -608,9 +611,9 @@ impl Connections {
                 Err(anyhow::anyhow!("MCP startup cancelled"))
             } else {
                 result.and_then(|tools| {
-                    if tools.len() + connections.tools.len() > 128 {
+                    if tools.len() + connections.tools.len() > MAX_REGISTERED_TOOLS {
                         class = "toolBudget";
-                        Err(anyhow::anyhow!("MCP tools exceed 128"))
+                        Err(anyhow::anyhow!("MCP tools exceed {MAX_REGISTERED_TOOLS}"))
                     } else {
                         Ok(tools)
                     }
@@ -935,6 +938,31 @@ async fn connect_one(
     })
 }
 
+fn tool_description(server: &str, name: &str, alias: &str, mut description: String) -> String {
+    let original_bytes = description.len();
+    let reason = if description.trim().is_empty() {
+        description = format!("MCP {server}: {name}");
+        "empty"
+    } else if original_bytes > MAX_TOOL_DESCRIPTION_BYTES {
+        const SUFFIX: &str = "…";
+        description
+            .truncate(description.floor_char_boundary(MAX_TOOL_DESCRIPTION_BYTES - SUFFIX.len()));
+        description.push_str(SUFFIX);
+        "truncated"
+    } else {
+        return description;
+    };
+    tracing::warn!(
+        server,
+        tool = alias,
+        reason,
+        original_bytes,
+        normalized_bytes = description.len(),
+        "normalized MCP tool description"
+    );
+    description
+}
+
 async fn discover(
     name: &str,
     config: &ServerConfig,
@@ -950,14 +978,14 @@ async fn discover(
     let mut seen = HashSet::new();
     let mut cursors = HashSet::new();
     let mut cursor = None;
-    for _ in 0..128 {
+    for _ in 0..MAX_REGISTERED_TOOLS {
         let page = service
             .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor)))
             .await
             .map_err(|_| anyhow::anyhow!("MCP {name} tools/list failed"))?;
         ensure!(
-            seen.len() + page.tools.len() <= 128,
-            "MCP {name} advertises more than 128 tools"
+            seen.len() + page.tools.len() <= MAX_REGISTERED_TOOLS,
+            "MCP {name} advertises more than {MAX_REGISTERED_TOOLS} tools"
         );
         for tool in page.tools {
             ensure!(
@@ -977,14 +1005,16 @@ async fn discover(
             }
             let alias = alias(name, &tool.name);
             let metadata = tool.clone();
+            let description = tool_description(
+                name,
+                &tool.name,
+                &alias,
+                tool.description.unwrap_or_default().into_owned(),
+            );
             tools.push(McpTool {
                 definition: ToolDefinition {
                     name: alias,
-                    description: tool
-                        .description
-                        .map(|d| d.into_owned())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| format!("MCP {name}: {}", tool.name)),
+                    description,
                     input_schema: Value::Object((*tool.input_schema).clone()),
                     output_schema: tool.output_schema.map(|s| Value::Object((*s).clone())),
                 },
@@ -1023,7 +1053,7 @@ async fn discover(
             }
         }
     }
-    bail!("MCP {name} discovery exceeded 128 pages")
+    bail!("MCP {name} discovery exceeded {MAX_REGISTERED_TOOLS} pages")
 }
 
 fn alias(server: &str, tool: &str) -> String {

@@ -8,7 +8,7 @@
 
 ## 渠道与来源门禁
 
-CLI 正式与预览均交付完整 bundle；macOS 保留并严格验证输入 ad-hoc 签名，不做 Developer ID 分发签名或 Apple 公证。GUI 正式版继续使用 Developer ID + 公证、DMG 与更新 ZIP；GUI Beta（`X.Y.Z-beta.N`）与正式版同样做 Developer ID 签名与公证，只推进 Beta 更新频道；本机 ad-hoc 包仍只能手动安装，不带更新配置。预览标记 prerelease、非 Latest；仅 CLI 正式版可成为 Latest。
+CLI 正式与预览均交付完整 bundle；macOS CLI 可使用 Developer ID 签名，打包不执行 Apple 公证。GUI 正式版继续使用 Developer ID + 公证、DMG 与更新 ZIP；GUI Beta（`X.Y.Z-beta.N`）与正式版同样做 Developer ID 签名与公证，只推进 Beta 更新频道；本机 ad-hoc 包仍只能手动安装，不带更新配置。预览标记 prerelease、非 Latest；仅 CLI 正式版可成为 Latest。
 
 正式导出前先 `git fetch origin main`，再运行 `python3 scripts/release-source.py --revision "$(git rev-parse HEAD)"`。它要求干净 checkout 的完整 HEAD SHA 已属于获取的 main；离线旧 ref 不能代替发布前重新获取。CLI tag 构建和 GUI 正式附件导出执行此门禁，PR 候选仍允许验证未合并源码。GUI 导出必须与候选 Core 的源码提交一致，清单同时记录已核对的 main 提交。版本、commit、平台和校验和随产物保存；公开版本附件不得覆盖。尚未公开的候选与预览不自动改变正式频道。
 
@@ -18,7 +18,7 @@ CLI/GUI 安装包在干净的选定提交上本地构建、验收和发布。PR 
 
 本地发行验收执行 `make release`、生成完整 bundle 与逐文件 manifest、生成 tar.gz 和 SHA256，然后解压到含空格的新路径，以本地 HTTP 模型 fixture 验证真实命令写入与文件读取。Linux 执行安装器再验证安装入口，并验证原生工具；两平台在隔离 Homebrew prefix 验证稳定与 beta 安装升级，执行 `brew test` 和真实读写；macOS 另外运行 release-profile 的 bundle 生命周期 soak。
 
-macOS 打包保留构建产物的签名与原始字节，并执行 `codesign --verify --strict`；签名缺失或无效时停止打包，需修复构建产物。打包不强制重签二进制，manifest 校验和对应实际复制的文件。
+macOS 独立 CLI 打包先用 `codesign --verify --strict` 验证输入。设置与 GUI 相同的 `CSC_NAME` 后，`scripts/package.py` 仅对包内 `bin/areal` 使用 Developer ID Application、固定标识符 `org.areal.harness.core`、强化运行时与时间戳签名，严格验证后再计算 manifest 校验和。未设置时保留输入签名。手动 Release 工作流在 main 或发行标签上使用同名 secret、`CSC_LINK`（Base64 编码的 P12）和 `CSC_KEY_PASSWORD` 导入临时钥匙串。三个 secret 全为空时保留输入签名，只配置一部分会终止打包。打包后立即锁定临时钥匙串并从搜索列表移除，导入动作在作业收尾时删除它。签名或验证失败会终止打包。
 
 `release-artifacts.py` 拒绝 dirty working tree 或非 release-profile 的 manifest。候选输出包括平台 tar.gz、manifest、SHA256 sidecar；draft 汇总双平台归档后，生成带最终下载 URL 和真实归档 SHA256 的对应渠道 formula。不要手工编写占位 SHA256，也不要将 CI 候选发布为已验收正式版本。
 
@@ -31,7 +31,7 @@ macOS 完整包还包含独立执行的 Bash（版本与全部源文件校验和
 1. 合并发布准备变更；确认选定提交的 PR 检查与本地发行验收通过，并检查当前版本、许可证和迁移说明。
 2. 审阅两平台候选、Homebrew 测试和 Linux 安装日志，确认版本及支持范围。
 3. 在固定提交创建尚未使用的 `v<版本>` tag（预览为 `vX.Y.Z-beta.N`）；tag 必须与 `areal --version` 一致，不覆盖已有 tag。在本机完成两平台构建和验收后，创建 **draft** Release 并上传已验证附件；创建 tag 不触发打包或发布。
-4. 核对本地 SHA256SUMS、manifest 中的 sourceRevision、profile 和平台，并通过远端附件元数据确认名称、大小与可用的 SHA256 摘要；不再重新下载完整附件作为发布前置。补齐简短中英文 release notes，仅写本次用户可见变化、重要修复与必要升级注意。macOS CLI 尚无 Developer ID/公证，不应标为已公证。
+4. 核对本地 SHA256SUMS、manifest 中的 sourceRevision、profile 和平台，并通过远端附件元数据确认名称、大小与可用的 SHA256 摘要；不再重新下载完整附件作为发布前置。补齐简短中英文 release notes，仅写本次用户可见变化、重要修复与必要升级注意。按实际签名记录 macOS CLI 的身份，不应标为已公证。
 5. 按已有授权公开 draft，再按下方公共 tap 流程同步对应渠道：正式版只更新 `Formula/areal.rb`，beta 只更新 `Formula/areal-beta.rb`。先确认公共仓库、对应 formula 和归档可下载，再提供相应安装命令；同步失败不能声称 Homebrew 可用。
 6. 在 macOS arm64 与 Linux x86_64 的隔离环境，从公共地址验证 Homebrew 首装、旧版升级、实际来源路由、渠道隔离和完整 Runtime，并保留独立安装器回归；记录发行 digest 与最终结果。后续版本重复本流程，不替换已公开版本的归档。
 

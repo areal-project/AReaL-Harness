@@ -12,7 +12,7 @@ For a first session, install the bundle, configure a model, and open your worksp
 
 The public stable release used in this guide is `v0.1.8`, and the Homebrew stable formula uses its complete bundle. Supported platforms are macOS arm64 (macOS 15+ and Xcode Command Line Tools) and Linux x86_64 (compatible glibc 2.35+). Linux also requires `/usr/bin/bwrap` (install `bubblewrap` on Ubuntu); macOS needs an executable `/usr/bin/python3` at runtime. There are no Windows, Intel macOS, Linux arm64, or musl bundles.
 
-macOS CLI/TUI bundles are ad-hoc signed, without Developer ID signing or Apple notarization. See [installation](installation.en.md) for installation details and system restrictions.
+The macOS CLI may use Developer ID or retain its build signature. See `signing` in the bundled `manifest.json`. The CLI is not notarized. See [installation](installation.en.md) for installation details and system restrictions.
 
 ### Option 1: Install with Homebrew
 

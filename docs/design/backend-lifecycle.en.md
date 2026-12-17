@@ -29,6 +29,8 @@ Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/g
   - Settled refusal: `state === "blocked"` with empty `projects` requires `hostBlocked === true` or `preparationInterrupted === true` (Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`).
   - Shared contract vectors: [host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json), verified by both Rust `core/host/tests/lifecycle_contract_vectors.rs` and GUI `clients/gui/scripts/desktop-owner.test.cjs`.
 
+After acquiring `host.lock`, a standalone Host releases an earlier generation’s global stop intent only when the pointer matches the original operation for the same Host. A missing or corrupt operation keeps the pointer in place and blocks activation and new stops. After detaching the pointer, the Host reconciles dispatch records and matching service receipts without replaying stops. Unconfirmed targets remain fenced until settlement or proof that a service managed by the same Host has stopped or changed generation. A current-generation stop continues to block activation.
+
 Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
 
 ## Blocked desktop quit

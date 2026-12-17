@@ -15,7 +15,7 @@
 
 macOS GUI 在启动新后台前检查开发工具和系统 Python，缺少依赖时显示安装引导。安装完成后点击重新检测。系统解释器仍是运行前提，完整包的 `manifest.json` 声明该依赖。
 
-macOS 包采用 ad-hoc 签名，尚无 Developer ID 签名和公证。Linux 默认 YOLO/full-access 以当前用户权限运行；受限/只读 Scope 需要 `/usr/bin/bwrap` 及可用 user namespace。Ubuntu 可安装 `bubblewrap`；系统禁用 user namespace 或 AppArmor 拒绝时，受限操作会失败，不自动放宽权限。完整边界见 [Runtime 部署](runtime.md)。
+macOS CLI 可使用 Developer ID 签名或保留构建签名，详见包内 `manifest.json` 的 `signing` 字段。CLI 未做 Apple 公证。Linux 默认 YOLO/full-access 以当前用户权限运行；受限/只读 Scope 需要 `/usr/bin/bwrap` 及可用 user namespace。Ubuntu 可安装 `bubblewrap`；系统禁用 user namespace 或 AppArmor 拒绝时，受限操作会失败，不自动放宽权限。完整边界见 [Runtime 部署](runtime.md)。
 
 ## Homebrew（macOS / Linux）
 

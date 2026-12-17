@@ -16,11 +16,11 @@ stdio transport 使用 `{type:"stdio",command:"python3",args:["server.py"],cwd:"
 
 Streamable HTTP 使用 Core 启动环境中的 HTTP、HTTPS 或 SOCKS 代理；stdio 搜索等工具也继承代理环境，但须由工具自身的 HTTP 库使用。变量、远端 DNS、认证、绕过规则与重启要求见[网络代理](configuration.md#proxies)。兼容性变化：stdio 不再需要将代理变量逐个列入 envVars；代理 URL 中的凭据也会传入可信服务。
 
-最多 16 个服务。enabledTools 省略表示全部，空数组不开放工具，名称不存在时报错。启动期限默认 30 秒，调用默认 120 秒，null 取消 MCP 自身调用期限但仍受 Turn 取消/期限限制。HTTP 禁止跳转；Bearer 仅引用环境变量。`config validate` 不联网、不启动服务、不验证远端工具。
+最多 64 个服务。enabledTools 省略表示全部，空数组不开放工具，名称不存在时报错。启动期限默认 30 秒，调用默认 120 秒，null 取消 MCP 自身调用期限但仍受 Turn 取消/期限限制。HTTP 禁止跳转；Bearer 仅引用环境变量。`config validate` 不联网、不启动服务、不验证远端工具。
 
 ## 结果与恢复
 
-工具经 tools/list 分页发现，通常映射为 `mcp__server__tool`；非法或过长名称使用稳定摘要。Core 总工具预算仍为 128，schema 与 hooks 规则同[普通工具](tools.md)。
+工具经 tools/list 分页发现，通常映射为 `mcp__server__tool`；非法或过长名称使用稳定摘要。每个服务最多声明 512 个工具，Core 注册表共允许 512 个工具，含内置工具。外部工具描述为空或仅有空白时使用服务名和工具名，超过 8192 字节时按 UTF-8 字符边界截断并以省略号结尾。两种调整都会记录警告。模型端的请求大小和工具数量限制仍然适用。schema 与 hooks 规则同[普通工具](tools.md)。
 
 文本与 structuredContent 保留；图片、音频和内嵌二进制资源经 Blob 校验后按原顺序提供实际字节。资源链接不自动抓取，不支持模态明确失败。纯文本/结构化结果在 Core 快照投影前最多接收 8 MiB，模型可见页仍限 16 KiB，并通过 read_tool_result 回取原文。混合媒体引用封套仍限 16 KiB。这些限制不代表 SDK 底层传输的总内存上限，见[结果回取](tools.md)。
 

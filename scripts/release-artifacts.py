@@ -114,7 +114,7 @@ def formula(path, output, url=None, extra_archives=()):
       Configure your model in ~/.areal/config.toml before starting a task.
       Homebrew may remove old kegs: finish tasks and stop shared services before upgrading.
       Use areal service list to inspect services; upgrade never stops them automatically.
-      macOS binaries are ad-hoc signed, without Developer ID signing or Apple notarization.
+      See manifest.json for macOS CLI signing details. The CLI is not notarized.
       Python 3.9+ is required for standalone installation and upgrades.
     EOS
   end

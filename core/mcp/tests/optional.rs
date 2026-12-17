@@ -124,3 +124,75 @@ async fn required_failure_and_cancellation_rollback_every_started_server() {
         assert!(log(root.path(), "last").is_empty());
     }
 }
+
+#[tokio::test]
+async fn large_catalog_connects_many_servers_and_enforces_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let servers = |count| {
+        Value::Object(
+            (0..count)
+                .map(|i| {
+                    let name = format!("server_{i}");
+                    let server = required_server(root.path(), &name, "ok");
+                    (name, server)
+                })
+                .collect(),
+        )
+    };
+    let normalize =
+        |count| normalize_plugin_document(false, &servers(count), root.path(), root.path());
+    let configs = normalize(24).unwrap();
+    let mut connections = Connections::connect_plugins(
+        &configs.servers,
+        &env(),
+        root.path(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(connections.servers().len(), 24);
+    connections.shutdown().await.unwrap();
+    let configs = normalize(64).unwrap();
+    assert_eq!(configs.servers.len(), 64);
+    assert_eq!(
+        normalize(65).unwrap_err().to_string(),
+        "at most 64 MCP servers are supported"
+    );
+}
+
+#[tokio::test]
+async fn discovery_allows_one_tool_per_page_and_bounds_nonterminal_cursors() {
+    for mode in ["pages", "overflow"] {
+        let root = tempfile::tempdir().unwrap();
+        let mut server = required_server(root.path(), "paged", mode);
+        server["required"] = json!(true);
+        let config =
+            normalize_plugin_document(false, &json!({"paged": server}), root.path(), root.path())
+                .unwrap();
+        let result = Connections::connect_plugins(
+            &config.servers,
+            &env(),
+            root.path(),
+            CancellationToken::new(),
+        )
+        .await;
+        if mode == "pages" {
+            let mut connections = result.unwrap();
+            assert_eq!(connections.tools().len(), 512);
+            connections.shutdown().await.unwrap();
+        } else {
+            let error = result.err().expect("cursor past final page must fail");
+            assert!(
+                format!("{error:#}").contains("MCP paged discovery exceeded 512 pages"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(
+            log(root.path(), "paged")
+                .iter()
+                .filter(|v| v["method"] == "tools/list")
+                .count(),
+            512
+        );
+    }
+}

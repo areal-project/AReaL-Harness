@@ -300,7 +300,8 @@ try {
               ...(unsignedLocal ? ["--unsigned-local"] : []),
               ...(reuseCore ? ["--reuse-core"] : []),
             ],
-            { cwd: root, stdio: "inherit" },
+            // GUI 在应用签名阶段统一签名所有 Core 组件。
+            { cwd: root, stdio: "inherit", env: { ...process.env, CSC_NAME: "" } },
           );
         }
       });

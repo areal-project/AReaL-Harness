@@ -11,6 +11,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 UNKNOWN_NOGIT_HASH = "unknown-nogit"
@@ -186,6 +187,16 @@ def check_browser_runtime(binary, directory, public_key):
     return pin.split(":")[1]
 
 
+def codesign(*args: str) -> None:
+    try:
+        subprocess.run(["/usr/bin/codesign", *args], check=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        for output in (error.stdout, error.stderr):
+            if output:
+                print(output.decode(errors="replace").rstrip(), file=sys.stderr)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -257,6 +268,11 @@ def main():
     if args.check_inputs:
         print(json.dumps(identity))
         return
+    signer = (
+        os.environ.get("CSC_NAME", "").strip()
+        if platform.system() == "Darwin" and not args.unsigned_local
+        else ""
+    )
     files = {}
     (destination / "bin").mkdir(parents=True)
     shutil.copy2(root / "LICENSE", destination / "LICENSE")
@@ -267,13 +283,29 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / name, target)
         if platform.system() == "Darwin" and not args.unsigned_local:
-            # 保留构建产物的有效签名和字节，不能隐式改变已验收二进制的代码身份。
-            # 缺失或损坏的签名必须由构建流程修复，打包阶段不能掩盖它们。
-            subprocess.run(
-                ["/usr/bin/codesign", "--verify", "--strict", str(target)],
-                check=True,
-                capture_output=True,
-            )
+            # 先验证输入，不能用发行签名掩盖无效构建。
+            codesign("--verify", "--strict", str(target))
+            if signer and name == "areal":
+                identifier = "org.areal.harness.core"
+                codesign(
+                    "--force",
+                    "--sign",
+                    signer,
+                    "--identifier",
+                    identifier,
+                    "--options",
+                    "runtime",
+                    "--timestamp",
+                    str(target),
+                )
+                codesign(
+                    "--verify",
+                    "--strict",
+                    "-R",
+                    f'=identifier "{identifier}" and anchor apple generic '
+                    "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+                    str(target),
+                )
         files[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
         if (
             args.unsigned_local
@@ -331,6 +363,8 @@ def main():
         "optionalRuntimes": "Node/Python for configured tool hosts; explicitly supplied by deployment",
         "signing": "no new signatures; input signatures preserved; local validation only"
         if args.unsigned_local
+        else "Developer ID Application signed and verified bin/areal; no notarization"
+        if signer
         else "input signatures preserved and verified; distribution signing and notarization handled separately"
         if platform.system() == "Darwin"
         else "unsigned; verify release SHA256SUMS",

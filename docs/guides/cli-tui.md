@@ -12,7 +12,7 @@ CLI 是用于脚本和单次任务的命令行入口，TUI 是全屏交互式终
 
 本指南使用的公开稳定版为 `v0.1.8`，Homebrew stable formula 使用同一 Release 的完整包。支持 macOS arm64（macOS 15+、Xcode Command Line Tools）和 Linux x86_64（兼容 glibc 2.35+）。Linux 还需 `/usr/bin/bwrap`（Ubuntu 可安装 `bubblewrap`）；macOS 运行时需要可用的 `/usr/bin/python3`。不提供 Windows、Intel macOS、Linux arm64 或 musl 包。
 
-macOS CLI/TUI 包使用 ad-hoc 签名，未经过 Developer ID 签名或 Apple 公证。安装与系统限制见[安装指南](installation.md)。
+macOS CLI 可使用 Developer ID 签名或保留构建签名，详见包内 `manifest.json` 的 `signing` 字段。CLI 未做 Apple 公证。安装与系统限制见[安装指南](installation.md)。
 
 ### 方式一：Homebrew 安装
 

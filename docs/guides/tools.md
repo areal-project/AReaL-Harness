@@ -115,7 +115,7 @@ read_process 省略 after 接续本 Turn 最近返回的游标，显式 null 从
 
 在用户 TOML 中设置 `[tools] extensions_file="tools.json"`，JSON 可包含 policy、tools、hooks、mcpServers、plugins、agents。文件限 1 MiB，启动时校验，不自动读取工作区配置。可运行的插件配置见 [tools.json](../../core/sdk-typescript/examples/tools.json)，MCP 见[专页](mcp.md)。
 
-命令工具项为 `{definition:{name,description,inputSchema,outputSchema?},argv,timeoutMs}`；最多 128 个总工具，名称 1–64 ASCII 字母/数字/下划线/连字符，不能重名。schema 使用 Draft 2020-12，禁止外部 `$ref`，输入根为 object，不自动填 schema default。
+命令工具项为 `{definition:{name,description,inputSchema,outputSchema?},argv,timeoutMs}`；最多 512 个总工具，名称 1–64 ASCII 字母/数字/下划线/连字符，不能重名。schema 使用 Draft 2020-12，禁止外部 `$ref`，输入根为 object，不自动填 schema default。
 
 命令在工作区根执行，从 stdin 读取一行参数 JSON，不等待 EOF；stdout 仅输出一个 [DynamicToolResponse](../api/core.md#dynamic-tools)，stderr 写诊断。退出 0 且 success=false 表示确定业务失败；非零、超时、截断或无效结果可能已有副作用，记 UNKNOWN 并停止。命令工具 stdout 最多 8 MiB、stderr 最多 16 KiB；hook stdout 仍最多 16 KiB。较大的文本/结构化结果使用上文快照投影。argv 不隐式经 shell 或展开变量。
 
