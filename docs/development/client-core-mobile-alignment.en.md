@@ -2,6 +2,8 @@
 
 # Moving the mobile NSH client onto client-core
 
+> iOS now uses NSH. This mapping covers the shared Rust client core. The former React/Capacitor mobile UI is deprecated.
+
 The mobile coordinator owns framing and transport. The shared Rust crate translates decoded `areal.remote.v2` responses into state transitions and recovery effects. The mobile call sites listed here were inspected at `d1b92b3ea148`, including working-tree changes to `wire.rs`. See the [Host protocol schema](../../schemas/areal-host-protocol-v1.json).
 
 ## A. State the mobile client can reuse today

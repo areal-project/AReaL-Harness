@@ -2,11 +2,13 @@
 
 # One Protocol and One UI: Implementation Spec
 
+> **Deprecated mobile UI.** iOS now uses NSH. The React/Capacitor mobile shell, its build commands and its acceptance results are historical. Desktop pairing and browser access remain supported.
+
 Status: implemented; the [Host API](../api/host.en.md) is authoritative for methods and fields, and rows marked partial or proposal are not fully landed. Decisions are in [ADR 0017](../adr/0017-one-protocol-one-ui.en.md); ownership follows [ADR 0016](../adr/0016-shared-host.en.md); current Host contracts are in the [Host API](../api/host.en.md) and [Remote API](../api/remote-control.en.md).
 
 ## Conclusion
 
-Every client connects only to the Host and speaks one protocol. GUI, web and phone run the same UI build; desktop-only capabilities come from the Electron shell. The phone has no per-platform feature limits. Business code in Electron Main that is not yet rewritten moves first into a Node workbench service supervised by the Host, so protocol unification and the shared UI do not wait for a Rust rewrite.
+Every client connects only to the Host and speaks one protocol. GUI and web share a UI build. iOS uses NSH; desktop-only capabilities come from the Electron shell. The phone has no per-platform feature limits. Business code in Electron Main that is not yet rewritten moves first into a Node workbench service supervised by the Host, so protocol unification and the shared UI do not wait for a Rust rewrite.
 
 Baselines: AReaL-Harness `codex/shared-host` `7611582f`; T3 Code `8760d063` (`docs/internals/connection-runtime.md`, `docs/internals/remote.md`, `packages/contracts/src/rpc.ts`).
 
@@ -19,7 +21,7 @@ Baselines: AReaL-Harness `codex/shared-host` `7611582f`; T3 Code `8760d063` (`do
 | Protocol base | Extend the Host envelope and Gateway method table instead of a new protocol; generate Rust and TS types from a schema | The Gateway already has lists, session subscriptions and receipts, and released clients use it |
 | Default phone grants | Observe, submit and approve by default; manage is opted into at pairing | No phone-specific limits, while dangerous actions still need explicit consent |
 | Main business code not yet rewritten | Move into a Host-supervised Node workbench service, then rewrite by domain | A 27k-line Rust rewrite must not block the protocol and the UI |
-| Phone shell | Stay on Capacitor with the same UI | It already reuses GUI code; no separate native UI |
+| iOS shell | NSH. The Capacitor shell is deprecated. | Reuse the client core and Host protocol |
 
 ## One-way upgrade and standalone installation boundary
 
@@ -59,7 +61,7 @@ These turn problems from the previous shared Host migration into hard requiremen
 ```text
 Electron shell ─┐                    ┌─ capabilities: windows, notifications, file dialogs, desktop tool registration
 Browser ────────┼─ ws://127.0.0.1 ─┐ │
-Capacitor ──────┘ (remote: Noise)  │ └─ capabilities: keychain, scanning, push
+iOS NSH ────────┘ (remote: Noise)  │ └─ capabilities: keychain, scanning, push
 TUI / CLI ───── Unix socket ───────┤
                                     ▼
              AReaL Host (one method set)
@@ -245,7 +247,7 @@ Only one UI remains, and the Host is the only client entry point.
 
 ### Work
 
-1. Web, remote web and phone all use the same `@areal/app` build, adapting to narrow screens through responsive layout.
+1. Web, remote web and mobile browsers use the same `@areal/app` build, adapting to narrow screens through responsive layout.
 2. Retire `clients/web`, `renderer/remote-web`, `renderer/src/remote/RemoteWorkbench.tsx` and the standalone pages in `renderer/src/mobile/`; Core no longer embeds a web page.
 3. TUI and CLI connect through the Host protocol; direct-to-Core remains only as an explicit development option.
 4. Delete the old IPC projection and the flags; Main contains only shell code.

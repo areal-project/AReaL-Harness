@@ -2,6 +2,8 @@
 
 # 移动 NSH 客户端接入 client-core
 
+> iOS 现使用 NSH。下表记录共享 Rust 客户端核心的接入关系，原 React/Capacitor 移动界面已弃用。
+
 移动协调器负责解帧与传输，共享 Rust crate 将 `areal.remote.v2` 响应转换为状态和恢复动作。下表的移动端调用位置取自 `d1b92b3ea148`，含 `wire.rs` 工作区改动。线协议见 [Host 协议 schema](../../schemas/areal-host-protocol-v1.json)。
 
 ## A. 移动端可直接复用的状态处理

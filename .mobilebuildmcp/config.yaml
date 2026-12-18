@@ -1,3 +1,4 @@
+# 已弃用的 React/Capacitor 工程配置。iOS 现使用 NSH。
 schemaVersion: 1
 enabledWorkflows: [simulator, ui-automation, debugging]
 sentryDisabled: true

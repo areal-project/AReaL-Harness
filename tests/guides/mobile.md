@@ -1,5 +1,7 @@
 # 移动端
 
+> 已弃用。iOS 现使用 NSH，下列 React/Capacitor 路径和命令仅供历史参考。
+
 适用：`clients/gui/renderer/src/mobile/`（手机页面与客户端）、`clients/mobile/`（iOS/Android 原生壳）。
 
 ## 由小到大

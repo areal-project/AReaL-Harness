@@ -67,8 +67,8 @@ if [ "$REQUIRE_NSH" -eq 1 ]; then
   cli="$(nsh --version)"
   compiler="$(cd "$NSH_DIR" && rustc --version)"
   echo "[nsh-smoke] $cli / $compiler"
-  if [[ "${cli% (*}" != "nsh 0.9.0" || "${compiler% (*}" != "rustc 1.100.0" ]]; then
-    echo "[nsh-smoke] expected nsh 0.9.0 and rustc 1.100.0" >&2
+  if [[ "${cli% (*}" != "nsh 0.10.0" || "${compiler% (*}" != "rustc 1.100.0" ]]; then
+    echo "[nsh-smoke] expected nsh 0.10.0 and rustc 1.100.0" >&2
     exit 1
   fi
 fi

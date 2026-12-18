@@ -2,7 +2,7 @@
 
 # AReaL Harness GUI
 
-完整桌面客户端：React renderer、Electron 原生适配器与公开依赖。与 CLI/TUI/Web 同属 Clients 层；Core 持有会话、历史、模型循环和定时任务，Runtime 执行工具。iOS Remote 客户端位于 `clients/mobile`，复用本 workspace 的协议与会话组件，见 [iOS 开发指南](../../docs/development/ios-development.md)。
+完整桌面客户端：React renderer、Electron 原生适配器与公开依赖。与 CLI/TUI/Web 同属 Clients 层；Core 持有会话、历史、模型循环和定时任务，Runtime 执行工具。iOS 已使用 NSH，React/Capacitor 移动壳已弃用。`renderer/package.json` 中的 `@capacitor/*` 依赖来自旧移动壳。手机设置仍用于在桌面管理配对设备。
 
 工程检查沿用现有 Vite+ 入口。`pnpm --dir clients/gui health` 检查生产源码尺寸、采用率及存量债务；`verify:tests` 校验根包测试清单，`test:unit` 运行 Renderer 与 UI 包的纯行为测试。`node clients/gui/scripts/run-portable-tests.mjs` 按清单选择当前平台上不需要 Core 或原生界面的测试。Linux CI 的配置不表示本机已经完成 Linux 验收。
 
@@ -31,7 +31,7 @@ GUI 工程化与设计系统的 P0/P1 整改任务拆分为可交接的 [整改 
 
 ## 实验性 Host 读路径
 
-GUI 后台默认由 Host 监督，启动失败不会另起 Main 写者；已有 GUI 需退出重开，工作区与配置沿用原目录。Renderer 的项目导航、会话详情与写操作都经 Host，没有回退开关；手机与远程网页使用同一份界面。`areal web` 打开 Host 发布的同一 Renderer，浏览器首次使用需在本机批准；查看、提交与管理按已授予范围开放，不自动扩大旧授权。授权与撤销命令见[Host 契约](../../docs/api/host.md#回环-websocket-与共享读路径)。验收必须使用安装包与隔离的真实数据副本，不对原数据启动服务。
+GUI 后台默认由 Host 监督，启动失败不会另起 Main 写者；已有 GUI 需退出重开，工作区与配置沿用原目录。Renderer 的项目导航、会话详情与写操作都经 Host，没有回退开关；手机浏览器与远程网页使用同一份界面。`areal web` 打开 Host 发布的同一 Renderer，浏览器首次使用需在本机批准；查看、提交与管理按已授予范围开放，不自动扩大旧授权。授权与撤销命令见[Host 契约](../../docs/api/host.md#回环-websocket-与共享读路径)。验收必须使用安装包与隔离的真实数据副本，不对原数据启动服务。
 
 ## 开发
 

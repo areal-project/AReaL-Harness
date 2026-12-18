@@ -4,6 +4,7 @@ import {
   CommandDialog,
   ContextMenu,
   DropdownMenuItem,
+  ThemeScope,
   Toaster,
   toast,
   type CommandItem,
@@ -52,12 +53,13 @@ export function Palette(props: {
 }
 export function Notices() {
   return (
-    <Toaster
-      placement="bottomLeft"
-      visibleToasts={1}
-      closeButton
-      toastStyle={{ backgroundColor: surfacePalette(colorScheme()).surfaceElevated }}
-    />
+    // 上游主题枚举中 3 表示左下角，1 表示始终显示关闭按钮。
+    <ThemeScope tokens={{ "toast-placement": 3, "toast-close-button-visible": 1 }}>
+      <Toaster
+        visibleToasts={1}
+        toastStyle={{ backgroundColor: surfacePalette(colorScheme()).surfaceElevated }}
+      />
+    </ThemeScope>
   );
 }
 export function notify(message: string) {

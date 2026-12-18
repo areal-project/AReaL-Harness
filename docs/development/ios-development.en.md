@@ -2,6 +2,8 @@
 
 # Develop and verify the iOS app
 
+> **Deprecated mobile UI.** iOS now uses NSH. The React/Capacitor mobile shell, its build commands and its acceptance results are historical. Desktop pairing and browser access remain supported.
+
 The mobile shell uses Capacitor 8.5.3 and Swift Package Manager. `clients/mobile/ios/` is the tracked Xcode project, with an iOS 17.4 deployment target. iOS 17.5 passes the real WKWebView gate. iOS 17.4 still requires verification on that runtime. The mobile entry provides QR scanning or pasted Relay pairing links, a desktop confirmation waiting page, connection status, and device clearing. A local Swift plugin persists the device identity in iOS Keychain. Project cards, five-row conversation pages, and the shared Messages read-only session view use the Remote API. Creation, sending, queueing during a turn, stopping, and model configuration use the shared command recovery state. Approvals, questions, and App push remain later slices. The real iOS 17.0 WKWebView gate fails during Noise because a production dependency calls the unavailable `Promise.withResolvers`. The minimum version is iOS 17.4, which provides this standard API.
 
 ## Prepare the environment

@@ -16,7 +16,7 @@ description: 为 AReaL Harness 的改动选择并运行合适的测试（Core/Ho
 | `clients/tui/` | `tests/guides/tui.md` |
 | `clients/gui/renderer/`、`clients/gui/packages/`、网页 | `tests/guides/web.md` |
 | `clients/gui/app/`（Electron Main 与 preload） | `tests/guides/gui.md` |
-| `clients/mobile/` | `tests/guides/mobile.md` |
+| 已弃用的 React/Capacitor 移动壳 | `tests/guides/mobile.md` 仅供历史参考，iOS 现使用 NSH |
 
 跨层改动每层各读一份。界面逻辑在网页上测完；只有 `shell-capabilities.ts` 里标为 `shell` 的系统能力才需要启动桌面。
 
