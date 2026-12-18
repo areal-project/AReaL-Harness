@@ -415,6 +415,13 @@ test("stops the offline demo stream through its semantic control", async () => {
   await app.press("id:composer.stop");
   expect(app.count("id:composer.stop")).toBe(0);
   expect(app.enabled("Stream 64 KiB (Live)")).toBe(true);
+  const progress = app.texts().find((line) => /^Stream \d+\/200\b/.test(line));
+  expect(progress).toBeTruthy();
+  const stoppedStep = Number(progress!.match(/^Stream (\d+)\/200\b/)![1]);
+  expect(stoppedStep).toBeGreaterThan(0);
+  expect(stoppedStep).toBeLessThan(200);
+  await app.wait(60);
+  expect(app.texts().find((line) => /^Stream \d+\/200\b/.test(line))).toBe(progress);
 });
 
 test("loads the locked native Button and MarkdownDocument registrations", async () => {

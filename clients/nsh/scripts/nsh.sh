@@ -3,26 +3,42 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname)" == Darwin ]]; then
+  unpack_crate() {
+    local name="$1" version="$2" sha256="$3" dest="$4" patch_file="${5:-}"
+    if [[ -d "$dest" ]]; then
+      return
+    fi
+    local crate="$name-$version"
+    mkdir -p .nsh
+    local work
+    work=$(mktemp -d "$PWD/.nsh/source-XXXXXXXX")
+    trap "rm -rf $(printf '%q' "$work")" RETURN
+    local archive="${CARGO_HOME:-$HOME/.cargo}/registry/cache/index.crates.io-1949cf8c6b5b557f/$crate.crate"
+    if [[ ! -f "$archive" ]]; then
+      archive="$work/archive"
+      curl -fsSL "https://static.crates.io/crates/$name/$crate.crate" -o "$archive"
+    fi
+    echo "$sha256  $archive" | shasum -a 256 -c - >/dev/null
+    tar -xzf "$archive" -C "$work"
+    if [[ -n "$patch_file" ]]; then
+      patch -s -d "$work/$crate" -p1 < "$patch_file"
+    fi
+    mv "$work/$crate" "$dest"
+    rm -rf "$work"
+    trap - RETURN
+  }
+
   crate=nsh-platform-macos-0.10.0
   patch="$PWD/patches/$crate.patch"
   digest=$(shasum -a 256 "$patch" | cut -d' ' -f1)
   export NSH_MACOS_SOURCE="$PWD/.nsh/$crate-$digest"
-  if [[ ! -d "$NSH_MACOS_SOURCE" ]]; then
-    mkdir -p .nsh
-    work=$(mktemp -d "$PWD/.nsh/source-XXXXXXXX")
-    trap 'rm -rf "$work"' EXIT
-    archive="${CARGO_HOME:-$HOME/.cargo}/registry/cache/index.crates.io-1949cf8c6b5b557f/$crate.crate"
-    if [[ ! -f "$archive" ]]; then
-      archive="$work/archive"
-      curl -fsSL "https://static.crates.io/crates/nsh-platform-macos/$crate.crate" -o "$archive"
-    fi
-    echo "c9b1b33e28ab9c890b037bb5c22523b97db14ae32401e34f2917a610847cb1a5  $archive" | shasum -a 256 -c - >/dev/null
-    tar -xzf "$archive" -C "$work"
-    patch -s -d "$work/$crate" -p1 < "$patch"
-    mv "$work/$crate" "$NSH_MACOS_SOURCE"
-    rm -rf "$work"
-    trap - EXIT
-  fi
+  unpack_crate nsh-platform-macos 0.10.0 c9b1b33e28ab9c890b037bb5c22523b97db14ae32401e34f2917a610847cb1a5 "$NSH_MACOS_SOURCE" "$patch"
+
+  # 上游 nsh-dev 0.10.1 新增了 TestStep::PressButton，破坏了 nsh-testing 0.10.0 的穷举匹配。
+  # 在 CLI 仍固定于 0.10.0 期间将生成工作区的 nsh-dev 锁定在 0.10.0；升级 CLI 时一并移除。
+  export NSH_DEV_SOURCE="$PWD/.nsh/nsh-dev-0.10.0"
+  unpack_crate nsh-dev 0.10.0 3928d00248499170333a52ca42b0376e0405dd6b9a3f8fd581dbf730803f058a "$NSH_DEV_SOURCE"
+
   export CARGO="$PWD/scripts/nsh-cargo"
 fi
 if [[ "${1:-}" == build-macos-backend ]]; then
