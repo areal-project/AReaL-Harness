@@ -196,7 +196,7 @@ test.each([14, 18])(
 
 test("cancelling the panel clock releases the width animation and transition marker", async () => {
   const layout = (open: boolean) => (
-    <div className="work-area flex">
+    <div className="flex">
       <WorkSurface panelOpen={open} split>
         正文
       </WorkSurface>
