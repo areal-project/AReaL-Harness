@@ -581,7 +581,7 @@ export function useReadingLayout(
               reading.current.kind !== "holding",
           },
         );
-        if (reconciled && paragraph) {
+        if (reconciled && (paragraph || reflowAnchor?.kind === "text-range")) {
           // 折行后原首段的偏移已过期，后续非宽度变更不得把它写回。
           const anchor = readingDom.readingAnchor(element);
           if (anchor) reading.current = attachHoldingAnchor(state, anchor);

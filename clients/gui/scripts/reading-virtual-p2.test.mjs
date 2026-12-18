@@ -1,3 +1,4 @@
+import { contrastRatio } from "./design-system-accessibility.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -209,6 +210,68 @@ test("G1: 1,000-turn sweeps enforce <=40 mounted budget, 3-sweep after-GC platea
     0,
     `G1 leaked Blob URLs after dispose: ${JSON.stringify(afterDisposeResources)}`,
   );
+});
+
+test("narrow panel reflow keeps the original glyph above the middle paragraph", async (t) => {
+  const { page } = await openFixturePage(t, { width: 980, height: 620 });
+  const prose = Array.from(
+    { length: 32 },
+    (_, i) => `**站点 ${i}** · 先核对采集时间，再检查缺失值。保留第 ${i} 组原始读数，便于复核。`,
+  ).join("\n\n");
+  fixture.replaceObservation(
+    historyObs("panel", [
+      completedTurn("panel-turn", [userItem("question", "Review"), agentItem("answer", prose)]),
+    ]),
+  );
+  await page.getByText("站点 12", { exact: true }).waitFor({ state: "attached" });
+  // 夹具工具栏独立于正文，固定宽度避免工具栏自身折行改变阅读视口的顶部。
+  await page.evaluate(() => {
+    document.querySelector("main > header").style.width = "656px";
+    window.readingFixture.setContainerWidth(656);
+  });
+  await waitFrames(page);
+  const point = await page.evaluate(() => {
+    const el = document.querySelector(".messages");
+    const rect = el.getBoundingClientRect();
+    el.scrollTop = Math.floor(el.scrollHeight / 2);
+    return { x: rect.x + 80, y: rect.y + 60 };
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.wheel(0, -40);
+  await waitFrames(page);
+  const glyph = await page.evaluateHandle(() => {
+    const view = document.querySelector(".messages").getBoundingClientRect();
+    const col = document.querySelector(".message-column").getBoundingClientRect();
+    const range = document.caretRangeFromPoint(
+      col.left + col.width * 0.55,
+      view.top + view.height * 0.14,
+    );
+    range.setEnd(
+      range.startContainer,
+      Math.min(range.startOffset + 1, range.startContainer.length),
+    );
+    return range;
+  });
+  const y = () => glyph.evaluate((range) => range.getBoundingClientRect().top);
+  const before = await y();
+  assert.ok(before > 0);
+  for (const width of [361, 656]) {
+    await page.evaluate((nextWidth) => {
+      document.querySelector("main").dataset.panelTransition = "true";
+      window.readingFixture.setContainerWidth(nextWidth);
+    }, width);
+    await waitFrames(page);
+    await page.evaluate(() => {
+      delete document.querySelector("main").dataset.panelTransition;
+    });
+    // 等本次重排稳定，收合必须沿用展开前的同一字符。
+    await waitFrames(page, 16);
+    const drift = Math.abs((await y()) - before);
+    assert.ok(
+      drift <= WORD_REFLOW_TOLERANCE_PX,
+      `panel width ${width} moved the reading glyph by ${drift}px`,
+    );
+  }
 });
 
 test("G2: continuous 420 <-> 960px width drag preserves same word within <=2px at intermediate frames and endpoints plus <=4px media fallback", async (t) => {
@@ -481,6 +544,30 @@ test("G4: ThreadFindBar searches Markdown, questionAnswer, never-opened TurnProg
   if (findCheck.hasHighlightApi) {
     assert.ok(findCheck.findHighlightSize >= 2, "CSS.highlights paints multiple amber occurrences");
     assert.equal(findCheck.activeHighlightSize, 1, "CSS.highlights paints 1 active match");
+    for (const theme of ["light", "dark"]) {
+      const colors = await page.evaluate((mode) => {
+        const root = document.documentElement;
+        const original = root.className;
+        root.classList.toggle("dark", mode === "dark");
+        root.classList.add(`theme-areal-${mode}`);
+        const rgb = (color) => color.match(/\d+/g).map(Number);
+        const result = ["areal-find", "areal-find-active"].map((name) => {
+          const [match] = CSS.highlights.get(name);
+          const style = getComputedStyle(
+            match.startContainer.parentElement,
+            `::highlight(${name})`,
+          );
+          return [rgb(style.color), rgb(style.backgroundColor)];
+        });
+        root.className = original;
+        return result;
+      }, theme);
+      const ratios = colors.map(([fg, bg]) => contrastRatio(fg, bg));
+      assert.ok(
+        ratios.every((ratio) => ratio >= 4.5),
+        `${theme} Find contrast: ${ratios}`,
+      );
+    }
   }
 
   // 并发多视图隔离：在 view-b 涂抹高亮后清理 view-a，确认 view-b 的高亮完好无损。

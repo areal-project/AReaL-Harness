@@ -44,6 +44,7 @@ const operation = z.object({
 // 这里只校验外壳状态；会话和历史由 Host 读协议校验。
 const snapshotSchema: z.ZodType<Snapshot> = z.object({
   projects: z.array(fields),
+  windowVisible: z.boolean().optional(),
   desktopCapabilities: z.object({ currentCommands: z.boolean() }).optional(),
   verifiedDesktopHost: z.object({ hostId: z.string(), generation: z.string() }).optional(),
   power: z

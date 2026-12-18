@@ -393,6 +393,7 @@
   --color-trajectory-tool-result: #38bdf8;
   --color-find-highlight: #542500;
   --color-find-highlight-active: #ff8a30;
+  --color-find-highlight-active-foreground: var(--color-primary-foreground);
   --color-card-selected: var(--color-input);
   --color-popover-header: #202020;
   --color-terminal-bg: var(--color-background);

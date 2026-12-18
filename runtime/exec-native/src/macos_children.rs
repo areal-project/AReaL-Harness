@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
     time::Duration,
 };
 
@@ -73,7 +74,82 @@ fn children(pid: i32) -> io::Result<Vec<i32>> {
     }
 }
 
+// 先监听 fork 再枚举子进程，避免扫描与休眠之间漏掉新分支。事件只用于唤醒，
+// 进程归属仍以 observe 的父子唯一 ID 核验为准。系统拒绝监听时保留原轮询。
+struct ProcessEvents(tokio::io::unix::AsyncFd<OwnedFd>);
+
+impl ProcessEvents {
+    fn new() -> io::Result<Self> {
+        let fd = unsafe { libc::kqueue() };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // OwnedFd 独占描述符，直到 AsyncFd 注销后才会关闭。
+        Ok(Self(unsafe {
+            tokio::io::unix::AsyncFd::register_with_interest(fd, tokio::io::Interest::READABLE)?
+        }))
+    }
+
+    fn watch(&self, pid: i32) -> io::Result<()> {
+        let change = libc::kevent {
+            ident: pid as _,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: libc::NOTE_FORK | libc::NOTE_EXIT,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        if unsafe {
+            libc::kevent(
+                self.0.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    async fn changed(&self) -> io::Result<()> {
+        loop {
+            let mut ready = self.0.readable().await?;
+            let mut events = [std::mem::MaybeUninit::<libc::kevent>::uninit(); 32];
+            let timeout = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            let n = unsafe {
+                libc::kevent(
+                    self.0.as_raw_fd(),
+                    std::ptr::null(),
+                    0,
+                    events.as_mut_ptr().cast(),
+                    events.len() as _,
+                    &timeout,
+                )
+            };
+            if n < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if n > 0 {
+                return Ok(());
+            }
+            ready.clear_ready();
+        }
+    }
+}
+
 pub struct Descendants {
+    events: Option<ProcessEvents>,
     known: HashMap<i32, u64>,
 }
 
@@ -83,7 +159,20 @@ impl Descendants {
         if let Some(info) = inspect(leader)? {
             known.insert(leader, info.unique_id);
         }
-        Ok(Self { known })
+        let events = ProcessEvents::new()
+            .ok()
+            .filter(|events| events.watch(leader).is_ok());
+        Ok(Self { known, events })
+    }
+
+    pub async fn changed(&mut self, fallback: Duration) {
+        if let Some(events) = &self.events {
+            if events.changed().await.is_ok() {
+                return;
+            }
+            self.events = None;
+        }
+        tokio::time::sleep(fallback).await;
     }
 
     pub fn observe(&mut self) -> io::Result<()> {
@@ -113,7 +202,13 @@ impl Descendants {
                     if self.known.len() >= MAX_TRACKED && !self.known.contains_key(&child) {
                         return Err(io::Error::other("descendant tracking capacity exceeded"));
                     }
-                    self.known.insert(child, info.unique_id);
+                    if self.known.insert(child, info.unique_id) != Some(info.unique_id)
+                        && let Some(events) = &self.events
+                        && let Err(error) = events.watch(child)
+                        && error.raw_os_error() != Some(libc::ESRCH)
+                    {
+                        self.events = None;
+                    }
                     pending.push_back(child);
                 }
             }
@@ -166,6 +261,35 @@ impl Drop for Descendants {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn idle_tree_sleeps_until_a_fork() {
+        use std::io::Write;
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "read line; sleep 5 & wait"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut tree = Descendants::new(child.id() as i32).unwrap();
+        tree.observe().unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(80),
+                tree.changed(Duration::from_millis(10))
+            )
+            .await
+            .is_err()
+        );
+        child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(2), tree.changed(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        tree.observe().unwrap();
+        assert!(tree.known.len() > 1);
+        tree.signal().unwrap();
+        child.wait().unwrap();
+        tree.finish().await.unwrap();
+    }
 
     #[tokio::test]
     async fn changed_identity_is_never_signalled() {

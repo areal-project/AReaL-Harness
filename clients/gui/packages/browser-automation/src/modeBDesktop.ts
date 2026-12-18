@@ -108,22 +108,29 @@ export class DesktopCast {
       latest = { bytes, codec, width: w, height: h };
       revision++;
     };
+    // 首批帧可能连续切换预览和目标尺寸。启动阶段只合并一帧内的变化，持续运动仍等静止再截图。
+    const settleMs = 140;
+    const startupUntil = performance.now() + settleMs;
     const schedule = () => {
       clearTimeout(settle);
       const version = revision;
-      settle = setTimeout(() => {
-        this.pendingCapture = this.pendingCapture
-          .then(async () => {
-            if (version !== revision) return;
-            const { data } = await cdp.send("Page.captureScreenshot", {
-              format: "png",
-              fromSurface: true,
-              captureBeyondViewport: false,
-            });
-            if (version === revision) publish(data, "png");
-          })
-          .catch(() => {});
-      }, 140);
+      settle = setTimeout(
+        () => {
+          this.pendingCapture = this.pendingCapture
+            .then(async () => {
+              if (version !== revision) return;
+              const { data } = await cdp.send("Page.captureScreenshot", {
+                format: "png",
+                optimizeForSpeed: true,
+                fromSurface: true,
+                captureBeyondViewport: false,
+              });
+              if (version === revision) publish(data, "png");
+            })
+            .catch(() => {});
+        },
+        performance.now() < startupUntil ? 16 : settleMs,
+      );
     };
     const frame = ({ data, sessionId }: { data: string; sessionId: number }) => {
       void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});

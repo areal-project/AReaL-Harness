@@ -106,7 +106,18 @@ async function pickerPanel(initialControl = "human") {
     reject = fail;
   });
   const operations: string[] = [];
-  const services: Pick<PlatformServices, "preview" | "browserFrames" | "onPreviewEvent"> = {
+  let visibility = (_visible: boolean) => {};
+  const services: Pick<
+    PlatformServices,
+    "onWindowVisibility" | "preview" | "browserFrames" | "onPreviewEvent"
+  > = {
+    onWindowVisibility(listener) {
+      visibility = listener;
+      listener(true);
+      return () => {
+        visibility = () => {};
+      };
+    },
     async preview(request: PreviewRequest) {
       operations.push(request.operation);
       if (request.operation === "captureRegion") return capture;
@@ -164,11 +175,13 @@ async function pickerPanel(initialControl = "human") {
     return html;
   };
   render();
+  render();
   frame(image);
   await Promise.resolve();
   render();
   return {
     keyboard,
+    visibility: (visible: boolean) => visibility(visible),
     frame,
     image,
     click: () => click(),
@@ -414,3 +427,17 @@ test.each(["dismiss", "timeout"])(
     expect(html).not.toContain(currentTranslate("errors.CAPTURE_BLOCKED"));
   },
 );
+
+test("native hide suspends only the frame subscription and reveal resumes it once", async () => {
+  const panel = await pickerPanel("agent");
+  panel.visibility(false);
+  panel.render();
+  panel.visibility(false);
+  panel.render();
+  expect(panel.operations).toEqual(["show", "hide"]);
+  panel.visibility(true);
+  panel.render();
+  expect(panel.operations).toEqual(["show", "hide", "show"]);
+  unmount();
+  expect(panel.operations).toEqual(["show", "hide", "show", "hide"]);
+});

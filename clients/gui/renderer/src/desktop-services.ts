@@ -201,10 +201,20 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
   nativeDroppedFilePath = bridge.droppedFilePath;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let latest: Snapshot | undefined;
+  const visibilityListeners = new Set<(visible: boolean) => void>();
+  let visible: boolean | undefined;
+  function updateVisibility(state: Snapshot) {
+    const next = state.windowVisible !== false;
+    if (visible === next) return;
+    visible = next;
+    for (const listener of visibilityListeners) listener(next);
+  }
   async function snapshot(): Promise<Snapshot> {
     const before = latest;
     const baseline = await bridge.nativeState();
-    return latest && latest !== before ? latest : readSnapshot(baseline);
+    const state = latest && latest !== before ? latest : readSnapshot(baseline);
+    updateVisibility(state);
+    return state;
   }
   const unsubscribe = bridge.onNativeState((raw) => {
     let value: Snapshot;
@@ -220,6 +230,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
       return;
     }
     latest = value;
+    updateVisibility(value);
     for (const listener of listeners) listener(value);
   });
   const unsubscribeRendererErrors = bridge.reportRendererDiagnostic
@@ -239,6 +250,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
       unsubscribeRendererErrors();
       unregisterExternalOpener();
       listeners.clear();
+      visibilityListeners.clear();
     },
     { once: true },
   );
@@ -295,6 +307,13 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     getHostTicket: bridge.getHostTicket,
     snapShots,
     snapshot,
+    onWindowVisibility(listener) {
+      visibilityListeners.add(listener);
+      if (visible !== undefined) listener(visible);
+      return () => {
+        visibilityListeners.delete(listener);
+      };
+    },
     onState(listener) {
       listeners.add(listener);
       return () => {
