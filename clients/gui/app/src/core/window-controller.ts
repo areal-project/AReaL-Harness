@@ -283,6 +283,14 @@ export function createWindowController(options: WindowControllerOptions) {
     options.onRendererReset?.();
   }
 
+  let visibleOwner: BrowserWindow | undefined;
+  function didShow(owner: BrowserWindow) {
+    if (window !== owner || owner.isDestroyed() || visibleOwner === owner) return;
+    visibleOwner = owner;
+    browserWindowClosed = false;
+    announceWindowOpened();
+  }
+
   function announceWindowOpened() {
     if (window && !window.isDestroyed())
       options.sendDesktopEvent(window.webContents, "areal-core:window-opened");
@@ -338,8 +346,13 @@ export function createWindowController(options: WindowControllerOptions) {
     }
     browserWindowClosed = false;
     if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    // macOS 遮挡下 show() 已恢复窗口却可能没有 show 事件。按同一窗口的可见状态
+    // 补发打开通知，使已结算的侧聊连接恢复；迟到的 show 不能重复开启。
+    const owner = window;
+    owner.show();
+    if (owner.isDestroyed()) return;
+    if (owner.isVisible?.()) didShow(owner);
+    owner.focus();
   }
 
   function trustedSender(event: IpcMainEvent | IpcMainInvokeEvent) {
@@ -562,9 +575,9 @@ export function createWindowController(options: WindowControllerOptions) {
       owner.on("will-prevent-unload", (event) => {
         if (options.shouldPreventUnload(owner)) event.preventDefault();
       });
-      createdWindow.on("show", () => {
-        browserWindowClosed = false;
-        announceWindowOpened();
+      createdWindow.on("show", () => didShow(createdWindow));
+      createdWindow.on("hide", () => {
+        if (visibleOwner === createdWindow) visibleOwner = undefined;
       });
       createdWindow.on("close", (event) => {
         if (options.isExitReady()) return;
@@ -579,6 +592,7 @@ export function createWindowController(options: WindowControllerOptions) {
         const closingOwner = createdWindow;
         windowClosePromise = settleWindow(closingOwner)
           .then(() => {
+            if (visibleOwner === closingOwner) visibleOwner = undefined;
             if (!closingOwner.isDestroyed()) closingOwner.hide();
           })
           .catch((error) => {

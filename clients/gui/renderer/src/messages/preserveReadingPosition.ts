@@ -21,6 +21,7 @@ export type BlockFallbackReadingAnchor = {
   readonly turnId: string;
   readonly itemId?: string;
   readonly childElementIndex: number;
+  readonly paragraph?: true;
   readonly element: HTMLElement;
   readonly viewportTop: number;
 };
@@ -398,6 +399,7 @@ export function resolveReflowAnchorDelta(
       targetElement = anchor.element;
     }
   }
+  if (!targetElement && anchor.paragraph) return { resolved: false, deltaPx: 0 };
   if (!targetElement) {
     const section = findTurnSection(container, anchor.turnId);
     if (section) {
@@ -433,6 +435,46 @@ export function measureExactProseWidthPx(container: HTMLElement): number {
   const paddingRight = parseFloat(style.paddingRight) || 0;
   const width = column.getBoundingClientRect().width - paddingLeft - paddingRight;
   return Number.isFinite(width) && width > 0 ? width : container.clientWidth;
+}
+
+// 面板开合或整窗缩放会同时改变多段的行数。用当前连续正文中完整可见的
+// 中间段落作块锚点。只遍历相邻可见段落，单段长文仍由原有词锚点负责。
+function visibleParagraphAnchor(
+  container: HTMLElement,
+  anchor?: ReflowReadingAnchor,
+): BlockFallbackReadingAnchor | undefined {
+  if (anchor?.kind !== "text-range") return;
+  const current = anchor.textNode.parentElement?.closest("p");
+  if (!current || !current.closest(".conversation-markdown")) return;
+  const viewport = container.getBoundingClientRect();
+  let first = current;
+  while (
+    first.previousElementSibling instanceof HTMLParagraphElement &&
+    first.previousElementSibling.getBoundingClientRect().bottom > viewport.top
+  ) {
+    first = first.previousElementSibling;
+  }
+  const visible: HTMLParagraphElement[] = [];
+  for (
+    let node: Element | null = first;
+    node instanceof HTMLParagraphElement;
+    node = node.nextElementSibling
+  ) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > viewport.bottom) break;
+    if (rect.top >= viewport.top && rect.height > 0) visible.push(node);
+  }
+  if (visible.length < 2) return;
+  const element = visible[Math.floor(visible.length / 2)];
+  return {
+    kind: "block-fallback",
+    turnId: anchor.turnId,
+    itemId: anchor.itemId,
+    childElementIndex: -1,
+    element,
+    paragraph: true,
+    viewportTop: element.getBoundingClientRect().top - viewport.top,
+  };
 }
 
 export type WidthReflowController = {
@@ -482,6 +524,13 @@ export function createWidthReflowController(options?: {
 
   let lastWidthPx: number | undefined;
   let activeAnchor: ReflowReadingAnchor | undefined;
+  let paragraph: BlockFallbackReadingAnchor | undefined;
+  let lastWindowHeight: number | undefined;
+  const capture = (container: HTMLElement) => {
+    activeAnchor = captureReflowReadingAnchor(container);
+    paragraph = visibleParagraphAnchor(container, activeAnchor);
+    lastWindowHeight = container.ownerDocument?.defaultView?.innerHeight;
+  };
   let burstActive = false;
   let lastResizeAt = 0;
   let settleRafId: number | undefined;
@@ -510,7 +559,7 @@ export function createWidthReflowController(options?: {
       if (now() - lastResizeAt >= settleMs) {
         burstActive = false;
         if (activeContainer?.isConnected) {
-          activeAnchor = captureReflowReadingAnchor(activeContainer);
+          capture(activeContainer);
         }
         return;
       }
@@ -525,7 +574,7 @@ export function createWidthReflowController(options?: {
       if (burstActive && activeAnchor) return activeAnchor;
       const width = measureExactProseWidthPx(container);
       if (width > 0) lastWidthPx = width;
-      activeAnchor = captureReflowReadingAnchor(container);
+      capture(container);
       return activeAnchor;
     },
 
@@ -542,6 +591,13 @@ export function createWidthReflowController(options?: {
       lastWidthPx = proseWidthPx;
       if (!burstActive) {
         // 拖拽开始前若尚未主动捕获，立刻兜底捕获；已捕获时坚决保留原锚点以防累计漂移。
+        if (
+          paragraph &&
+          (lastWindowHeight !== container.ownerDocument?.defaultView?.innerHeight ||
+            container.closest("[data-panel-transition]"))
+        ) {
+          activeAnchor = paragraph;
+        }
         if (!activeAnchor) {
           activeAnchor = captureReflowReadingAnchor(container);
         }
@@ -596,6 +652,7 @@ export function createWidthReflowController(options?: {
       if (cancelOptions?.clearAnchor) {
         // 仅清除失效的旧词锚点，保留 lastWidthPx，确保下一次宽度拖拽首帧即可触发词级重排。
         activeAnchor = undefined;
+        paragraph = undefined;
       }
     },
 
@@ -605,6 +662,7 @@ export function createWidthReflowController(options?: {
       burstActive = false;
       activeAnchor = undefined;
       lastWidthPx = undefined;
+      paragraph = undefined;
       activeContainer = undefined;
     },
   };

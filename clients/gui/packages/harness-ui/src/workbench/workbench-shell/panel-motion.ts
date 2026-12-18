@@ -24,7 +24,10 @@ export function usePanelMotion(
 ) {
   const previous = useRef<Layout | null>(null);
   const running = useRef<Animation[]>([]);
+  const frame = useRef<number | undefined>(undefined);
   function clear(element: HTMLElement) {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
     for (const animation of running.current) animation.cancel();
     running.current = [];
     delete element.dataset.panelTransition;
@@ -56,7 +59,9 @@ export function usePanelMotion(
       ":scope > .workspace-side-panel:is([data-open=true], [data-exiting])",
     );
     const root = getComputedStyle(document.documentElement);
-    const duration = Number.parseFloat(root.getPropertyValue("--motion-slow"));
+    // 构建压缩会将毫秒改写为秒，Web Animations 只接受毫秒。
+    const token = root.getPropertyValue("--motion-slow").trim();
+    const duration = Number.parseFloat(token) * (token.endsWith("ms") ? 1 : 1000);
     const width = () => element.getBoundingClientRect().width;
     if (
       !prior?.split ||
@@ -121,7 +126,23 @@ export function usePanelMotion(
         node.animate([{ maxWidth: `${start}px` }, { maxWidth: `${end}px` }], timing),
       ),
     ];
-    current.onfinish = () => {
+    // 宽度在帧回调内与淡入同步推进。这样同一帧的 ResizeObserver 能在绘制前
+    // 完成阅读锚点补偿，下一帧的读取不会看到已换行但尚未校正的段落。
+    const clock = running.current[1];
+    const geometry = running.current.filter((animation) => animation !== clock);
+    for (const animation of geometry) animation.pause();
+    const advance = () => {
+      if (running.current[0] !== current) return;
+      frame.current = undefined;
+      if (clock.playState === "idle" || !element.isConnected || !pane.isConnected) {
+        clear(element);
+        return;
+      }
+      for (const animation of geometry) animation.currentTime = clock.currentTime;
+      if (clock.playState !== "finished") frame.current = requestAnimationFrame(advance);
+    };
+    frame.current = requestAnimationFrame(advance);
+    clock.oncancel = clock.onfinish = () => {
       if (running.current[0] === current) clear(element);
     };
   }, [surface, panelOpen, split, reducedMotion]);

@@ -1011,17 +1011,18 @@ async function multipleTabs() {
     ),
     "window close confirms owned child cleanup",
   );
-  await withSmokeDeadline(
-    "same window reopens",
+  // 完全遮挡时 macOS 不一定再发送 show。核对原窗口的身份和可见性，
+  // 后续仍须在原连接上成功创建 Side，不能只凭 activate 返回判定重开。
+  const reopeningId = await app.evaluate(({ app, BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (window.isVisible()) throw new Error("window must be hidden before reopening");
+    app.emit("activate");
+    return window.id;
+  });
+  await until(
     () =>
-      app.evaluate(({ app, BrowserWindow }) => {
-        const window = BrowserWindow.getAllWindows()[0];
-        if (window.isVisible()) throw new Error("window must be hidden before reopening");
-        return new Promise((resolve) => {
-          window.once("show", () => resolve());
-          app.emit("activate");
-        });
-      }),
+      app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.isVisible(), reopeningId),
+    "same window reopens",
     30000,
   );
   await until(

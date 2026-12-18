@@ -4,6 +4,7 @@ import type { Translate } from "./i18n/IntlProvider.js";
 import { describe, expect, it } from "vite-plus/test";
 import type { Data } from "./services.js";
 import {
+  approvalProgress,
   activityLabel,
   activityRunLabel,
   agentSettledStatusOf,
@@ -1455,3 +1456,16 @@ describe("inline <think> projection", () => {
     expect(frame2.at(-1)?.text).toBe("Hello world");
   });
 });
+
+it.each(["approval", "question"])(
+  "holds the reader for a pending %s without marking unrelated tools",
+  (kind) => {
+    const decision = { kind, status: "pending", callId: "other" };
+    const project = { state: { interactions: { thread: { data: [decision] } } } };
+    const state = approvalProgress(project, "thread");
+    expect(state.mark({ callId: "tool" }).awaitingApproval).toBeUndefined();
+    expect(state.elapsed.awaiting).toBe(true);
+    decision.status = "answered";
+    expect(approvalProgress(project, "thread").elapsed.awaiting).toBe(false);
+  },
+);

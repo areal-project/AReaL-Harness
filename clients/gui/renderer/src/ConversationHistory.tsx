@@ -1,13 +1,19 @@
 import { Button } from "@areal/ui-web";
 import { usePlatformReads } from "./PlatformReadContext.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, Data } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ReadingAnchor } from "./readingViews.js";
+import { deferredFindItems } from "./messages/threadFindIndex.js";
 import type { ReadingBlock } from "./conversationReading.js";
 
 /** 阅读视图只持有显示缓存；关闭或切换不发送停止、继续或任何任务写入。 */
-export function useConversationHistory(projectId: string, thread: Data, action: Action) {
+export function useConversationHistory(
+  projectId: string,
+  thread: Data,
+  action: Action,
+  searching = false,
+) {
   const { t } = useI18n();
   const reads = usePlatformReads();
   const [viewId] = useState(() => crypto.randomUUID());
@@ -78,6 +84,46 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
       active = false;
     };
   }, [generation, supported, refreshing, register, t]);
+  // 搜索重开和手动展开共用本代正在读取的条目，换代后旧请求不能删除新请求。
+  const pendingItems = useMemo(() => new Map<string, Promise<unknown>>(), [generation]);
+  const readItem = useCallback(
+    async (itemId: string) => {
+      const pending = pendingItems.get(itemId);
+      if (pending) return pending;
+      const request = (
+        reads
+          ? reads.loadItem(itemId, { projectId, threadId: thread.id })
+          : action("history", {
+              projectId,
+              threadId: thread.id,
+              viewId,
+              operation: "loadItem",
+              itemId,
+            })
+      ).finally(() => pendingItems.delete(itemId));
+      pendingItems.set(itemId, request);
+      return request;
+    },
+    [pendingItems, reads, projectId, thread.id, action, viewId],
+  );
+  useEffect(() => {
+    if (!searching || refreshing) return;
+    // 每轮搜索只取一次有界快照。命中结果和逐项回填不能重置预算或中断后续条目。
+    const ids = deferredFindItems(thread.turns ?? []);
+    let cancelled = false;
+    const hydrate = async () => {
+      for (const id of ids) {
+        if (cancelled || current.current !== generation) break;
+        if (thread.displayHistory?.loadingItems?.[id]) continue;
+        // 预读失败保留原预览，不影响翻页或用户主动展开时的重试提示。
+        await readItem(id).catch(() => {});
+      }
+    };
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [searching, refreshing, generation]);
   const load = useCallback(
     async (
       itemId?: string,
@@ -86,9 +132,12 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
     ) => {
       setFailure(undefined);
       try {
+        if (itemId) {
+          await readItem(itemId);
+          return true;
+        }
         if (reads) {
-          if (itemId) await reads.loadItem(itemId, { projectId, threadId: thread.id });
-          else if (demand)
+          if (demand)
             await reads.loadOlder(pageId, String(thread.displayHistory?.viewGeneration), {
               viewId,
               ...demand,
@@ -100,16 +149,12 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
           projectId,
           threadId: thread.id,
           viewId,
-          ...(itemId
-            ? { operation: "loadItem", itemId }
-            : {
-                operation: "loadOlder",
-                ...(pageId ? { pageId } : {}),
-                ...(demand?.viewIntentEpoch !== undefined
-                  ? { viewIntentEpoch: demand.viewIntentEpoch }
-                  : {}),
-                ...(demand?.reason ? { reason: demand.reason } : {}),
-              }),
+          operation: "loadOlder",
+          ...(pageId ? { pageId } : {}),
+          ...(demand?.viewIntentEpoch !== undefined
+            ? { viewIntentEpoch: demand.viewIntentEpoch }
+            : {}),
+          ...(demand?.reason ? { reason: demand.reason } : {}),
         });
         return true;
       } catch {
@@ -123,7 +168,7 @@ export function useConversationHistory(projectId: string, thread: Data, action: 
         return false;
       }
     },
-    [action, reads, generation, projectId, thread.id, viewId, t],
+    [action, reads, generation, projectId, thread.id, viewId, t, readItem],
   );
   const retain = useCallback(
     async (revision: number, anchor: ReadingAnchor | null, viewIntentEpoch?: number) => {

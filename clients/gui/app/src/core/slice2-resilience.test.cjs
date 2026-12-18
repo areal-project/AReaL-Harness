@@ -488,6 +488,8 @@ test("window-controller preserves ready-to-show across renderer crash recovery s
   let visible = false;
   let shownCount = 0;
 
+  let emitShow = true;
+  let opened = 0;
   class RecoverableWindow extends EventEmitter {
     constructor() {
       super();
@@ -512,10 +514,11 @@ test("window-controller preserves ready-to-show across renderer crash recovery s
     show() {
       visible = true;
       shownCount++;
-      this.emit("show");
+      if (emitShow) this.emit("show");
     }
     hide() {
       visible = false;
+      this.emit("hide");
     }
     focus() {}
     /** @param {string} url */
@@ -531,7 +534,10 @@ test("window-controller preserves ready-to-show across renderer crash recovery s
   const controller = createWindowController({
     BrowserWindow: /** @type {any} */ (RecoverableWindow),
     diagnostics: /** @type {any} */ ({ record() {} }),
-    sendDesktopEvent() {},
+    /** @param {...unknown} args */
+    sendDesktopEvent(...args) {
+      if (args[1] === "areal-core:window-opened") opened++;
+    },
     rendererUrl: "areal-ui://app/",
     isQuitting: () => false,
     isExitReady: () => false,
@@ -557,6 +563,15 @@ test("window-controller preserves ready-to-show across renderer crash recovery s
   controller.revealWindow({ checkBundle: false });
   assert.equal(visible, true);
   assert.ok(shownCount >= 3);
+  // macOS 窗口被完全遮挡时，show() 可恢复可见性而不派发 show。
+  emitShow = false;
+  const previous = opened;
+  win.hide();
+  controller.revealWindow();
+  assert.equal(visible, true);
+  assert.equal(opened, previous + 1);
+  win.emit("show");
+  assert.equal(opened, previous + 1);
 });
 
 test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle progress", async () => {

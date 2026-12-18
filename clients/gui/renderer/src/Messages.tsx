@@ -19,10 +19,12 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import { WorktreeStatus } from "./WorktreeStatus.js";
 import { useForkHistory } from "./ForkHistory.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
+import { resolveFindMatchRange } from "./messages/threadFindHighlights.js";
 import { useConversationHistory } from "./ConversationHistory.js";
 import { dataItems, recordItems } from "./data-shapes.js";
 import { TurnNavigation } from "./TurnNavigation.js";
 import {
+  approvalProgress,
   hasForkPreTurnCompaction,
   goalContinuationLabel,
   isManualPause,
@@ -222,6 +224,7 @@ export type MessagesProps = {
   readOnly?: boolean;
   /** The host renders this thread's pending decision cards (Composer); the transcript tail then does not repeat the wait. */
   decisionShown?: boolean;
+  searching?: boolean;
   afterTurns?: ReactNode;
   reserveResponseSpace?: boolean;
   beforeTurns?: ReactNode;
@@ -276,6 +279,7 @@ export function Messages({
   showTurnNavigation = true,
   readOnly = false,
   decisionShown = false,
+  searching = false,
   afterTurns,
   reserveResponseSpace = !embedded,
 }: MessagesProps) {
@@ -292,8 +296,9 @@ export function Messages({
   }, [draftKey, readOnly, outgoing, outgoingVisible]);
   hydrateReadingViews();
   const inherited = useForkHistory(project.id, localThread, action);
-  const history = useConversationHistory(project.id, localThread, action);
-
+  const history = useConversationHistory(project.id, localThread, action, searching);
+  const localThreadRef = useRef(localThread);
+  localThreadRef.current = localThread;
   // 将重型拓扑融合与派生集合严格按数据输入 revision 记忆化，确保虚拟滚动跨轮次提交时 O(N) 投影不重算。
   const projectedLocalTurns = useMemo(() => withHistoryTopology(localThread), [localThread]);
   const thread: Data = useMemo(
@@ -742,13 +747,12 @@ export function Messages({
           reconcileTriggerRef,
         }
       : undefined,
+    decisionShown && approvalProgress(project, localThread.id).elapsed.awaiting,
   );
 
   // --- 事件驱动的 VirtualTranscriptHandle 实现（ID 寻址，支持已就绪即时返回与未挂载两阶段定位） ---
   const locateCommandEpochRef = useRef(0);
   const maxExternalIntentEpochRef = useRef(0);
-  const localThreadRef = useRef(localThread);
-  localThreadRef.current = localThread;
   useEffect(() => {
     maxExternalIntentEpochRef.current = 0;
   }, [owner]);
@@ -784,7 +788,11 @@ export function Messages({
 
   const activeLocateCancelRef = useRef<(() => void) | null>(null);
   const scrollToTurn = useCallback(
-    async (turnId: string, options?: TranscriptScrollOptions): Promise<LocateTurnResult> => {
+    async (
+      turnId: string,
+      options?: TranscriptScrollOptions,
+      match?: ThreadFindMatch,
+    ): Promise<LocateTurnResult> => {
       if (!turnId) return "missing";
       if (options?.signal?.aborted) return "cancelled";
       if (options?.intentEpoch !== undefined) {
@@ -844,6 +852,31 @@ export function Messages({
         return section;
       };
 
+      // 折叠项的标题先于正文挂载，定位到标题会让真正的命中停在视口外。
+      const alignMatch = () => {
+        if (!match) return false;
+        const range = resolveFindMatchRange(element, match);
+        if (!range || !range.getBoundingClientRect().height) return false;
+        const pre = range.startContainer.parentElement?.closest("pre");
+        if (pre && pre.scrollHeight > pre.clientHeight) {
+          pre.scrollTop +=
+            range.getBoundingClientRect().top -
+            pre.getBoundingClientRect().top -
+            pre.clientHeight / 2;
+        }
+        const rect = range.getBoundingClientRect();
+        position.clearWheelMomentum();
+        widthReflow.cancel({ clearAnchor: true });
+        position.beginSmoothNavigation({
+          top:
+            element.scrollTop +
+            rect.top -
+            element.getBoundingClientRect().top -
+            (element.clientHeight - rect.height) / 2,
+          behavior: behavior === "smooth" ? "smooth" : "instant",
+        });
+        return true;
+      };
       const alignTarget = (target: HTMLElement) => {
         position.beforeProgrammaticScrollRef.current?.();
         position.clearWheelMomentum();
@@ -903,7 +936,8 @@ export function Messages({
 
       // 优先检查当前是否已挂载且正文已就绪：已就绪时零等待同步对齐并返回。
       const immediateTarget = findTargetNode();
-      if (immediateTarget && !immediateTarget.querySelector("[data-reading-pending]")) {
+      if (immediateTarget && alignMatch()) return "located";
+      if (!match && immediateTarget && !immediateTarget.querySelector("[data-reading-pending]")) {
         alignTarget(immediateTarget);
         return "located";
       }
@@ -966,7 +1000,11 @@ export function Messages({
               return;
             }
             const target = findTargetNode();
-            if (target && !target.querySelector("[data-reading-pending]")) {
+            if (target && alignMatch()) {
+              finish("located");
+              return;
+            }
+            if (!match && target && !target.querySelector("[data-reading-pending]")) {
               if (virtualEnabled) virtualizer.measureTurnNow(turnId);
               alignTarget(target);
               const scrollerRect = element.getBoundingClientRect();
@@ -1043,12 +1081,16 @@ export function Messages({
       options?: TranscriptScrollOptions,
     ): Promise<LocateTurnResult> => {
       revealItemInTurn(match.turnId, match.itemId);
-      return scrollToTurn(match.turnId, {
-        align: "center",
-        behavior: "auto",
-        ...options,
-        itemId: match.itemId ?? options?.itemId,
-      });
+      return scrollToTurn(
+        match.turnId,
+        {
+          align: "center",
+          behavior: "auto",
+          ...options,
+          itemId: match.itemId ?? options?.itemId,
+        },
+        match.collapsedAncestorIds?.length ? match : undefined,
+      );
     },
     [revealItemInTurn, scrollToTurn],
   );

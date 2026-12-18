@@ -49,6 +49,8 @@ export function ComposerActionButton({
       data-action-mode={mode}
       data-action-emphasis={emphasis}
       className={cn(
+        // 透明命中层止于按钮边界，保留背景圆角和相邻控件的间隙。
+        size === "icon" && "relative after:absolute after:inset-0",
         emphasis === "secondary" ? composerSecondaryActionClasses : composerActionClasses,
         className,
       )}

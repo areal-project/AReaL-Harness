@@ -6,12 +6,14 @@ const hooks = vi.hoisted(() => ({
   resize: () => {},
   refs: new Map<number, { current: unknown }>(),
   effects: [] as Array<{ deps?: unknown[]; cleanup?: () => void }>,
+  layouts: [] as Array<() => void>,
   refIdx: 0,
   effectIdx: 0,
   reset() {
     for (const effect of this.effects) effect.cleanup?.();
     this.refs.clear();
     this.effects = [];
+    this.layouts = [];
     this.refIdx = 0;
     this.effectIdx = 0;
   },
@@ -71,8 +73,11 @@ vi.mock("react", async (importOriginal) => {
         deps.some((value, i) => !Object.is(value, prev.deps![i]));
       if (changed) {
         prev?.cleanup?.();
-        const cleanup = fn() || undefined;
-        hooks.effects[idx] = { deps, cleanup };
+        // React 先清理所有旧布局副作用，再执行新布局，避免旧会话清理覆盖新阅读状态。
+        hooks.layouts.push(() => {
+          const cleanup = fn() || undefined;
+          hooks.effects[idx] = { deps, cleanup };
+        });
       }
     },
   };
@@ -125,13 +130,13 @@ vi.mock("../conversationReadingDom.js", async () => {
         writeTop(mock.scrollTop + delta);
       }
     },
-    scrollTurnStart: () => {},
+    positionTurnStart: () => "placed",
   };
 });
 
 import { readingViews } from "../readingViews.js";
 import { useReadingPosition } from "./useReadingPosition.js";
-import { useReadingLayout } from "./useReadingLayout.js";
+import { useReadingLayout, type VirtualReadingOptions } from "./useReadingLayout.js";
 
 type Listener = (event: unknown) => void;
 
@@ -194,13 +199,13 @@ function createMockScroller(initial: {
     },
     set scrollTop(value: number) {
       const before = _scrollTop;
-      const maxTop = Math.max(0, _scrollHeight - _clientHeight);
+      const maxTop = Math.max(0, _scrollHeight - scroller.clientHeight);
       const next = Math.max(0, Math.min(maxTop, value));
       _scrollTop = next;
       writes.push({ before, after: next, delta: next - before });
     },
     setRawScrollTop(value: number) {
-      const maxTop = Math.max(0, _scrollHeight - _clientHeight);
+      const maxTop = Math.max(0, _scrollHeight - scroller.clientHeight);
       _scrollTop = Math.max(0, Math.min(maxTop, value));
     },
     anchorDocTop: initial.anchorDocTop ?? 3000,
@@ -277,13 +282,23 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     globalThis.cancelAnimationFrame = originalCancelRaf;
   });
 
-  function mountReadingPair(scroller: MockScroller, owner: string) {
+  function mountReadingPair(
+    scroller: MockScroller,
+    owner: string,
+    reflow?: VirtualReadingOptions["widthReflow"],
+    initial?: "decision" | "tool" | "turnStart",
+  ) {
     const history = {
       generation: "gen-1",
       retain: vi.fn().mockResolvedValue(undefined),
       ensure: vi.fn().mockResolvedValue("ready"),
     } as unknown as ReturnType<typeof useConversationHistory>;
-    const spacer = { style: { height: "0px" } } as unknown as HTMLDivElement;
+    const spacer = {
+      style: { height: "0px" },
+      get offsetHeight() {
+        return Number.parseFloat(spacer.style.height);
+      },
+    } as unknown as HTMLDivElement;
 
     const makeThread = (streamTick: number): Data => ({
       id: "thread-1",
@@ -311,19 +326,201 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     });
 
     let position!: ReturnType<typeof useReadingPosition>;
-    function RenderReadingHarness(streamTick: number) {
+    function RenderReadingHarness(
+      streamTick: number,
+      tool: boolean | "concurrent" = false,
+      awaitingApproval = false,
+      nextOwner = owner,
+      turnId = "turn-1",
+    ) {
       const thread = makeThread(streamTick);
+      thread.turns[1].id = turnId;
+      if (tool)
+        thread.turns[1].items.splice(tool === "concurrent" ? 1 : 2, 0, {
+          type: "dynamicToolCall",
+          status: "inProgress",
+          id: "new-tool",
+        });
+      if (initial === "turnStart") thread.turns.shift();
       hooks.beginRender();
-      position = useReadingPosition(owner, history, "turn-1");
+      position = useReadingPosition(nextOwner, history, turnId);
       position.container.current = scroller as unknown as HTMLDivElement;
       position.responseSpace.current = spacer;
-      useReadingLayout(owner, false, false, thread, thread, history, position);
+      useReadingLayout(
+        nextOwner,
+        false,
+        !!reflow,
+        thread,
+        thread,
+        history,
+        position,
+        undefined,
+        reflow ? { widthReflow: reflow } : undefined,
+        awaitingApproval,
+      );
+      for (const layout of hooks.layouts.splice(0)) layout();
       return position;
     }
 
-    RenderReadingHarness(0);
-    return { render: RenderReadingHarness, getPosition: () => position };
+    RenderReadingHarness(0, initial === "tool", initial === "decision" || initial === "turnStart");
+    return { render: RenderReadingHarness, getPosition: () => position, history };
   }
+
+  it("holds an in-progress tool followed by concurrent commentary", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
+    const { render } = mountReadingPair(scroller, "concurrent");
+    scroller.scrollHeight += 32;
+    render(0, "concurrent");
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(600);
+  });
+  it.each(["decision", "tool"] as const)(
+    "lands at the tail on cold mount with an existing %s, then holds the reading line",
+    (initial) => {
+      const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340, scrollTop: 0 });
+      const { getPosition } = mountReadingPair(scroller, "cold", undefined, initial);
+      expect(scroller.scrollTop).toBe(740);
+      scroller.clientHeight -= 140;
+      hooks.resize();
+      expect(scroller.scrollTop).toBe(740);
+      expect(getPosition().reading.current.kind).toBe("following");
+    },
+  );
+
+  it("lands at the new owner's tail before holding through decision growth and refresh", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
+    const { render, history, getPosition } = mountReadingPair(scroller, "old");
+    scroller.scrollHeight += 140;
+    render(0, false, true, "new");
+    expect(scroller.scrollTop).toBe(740);
+    scroller.clientHeight -= 140;
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(740);
+    history.generation = "gen-2";
+    render(1, false, true, "new");
+    expect(scroller.scrollTop).toBe(740);
+    expect(getPosition().reading.current.kind).toBe("following");
+  });
+
+  it("keeps a remembered position during history restore even with an existing decision", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340 });
+    readingViews.set("saved", {
+      top: 275,
+      following: false,
+      atTail: false,
+      anchor: { turnId: "older", itemId: "earlier", blockIndex: 0, offset: 20 },
+    });
+    const { getPosition } = mountReadingPair(scroller, "saved", undefined, "decision");
+    expect(getPosition().reading.current.kind).toBe("restoring");
+    expect(scroller.scrollTop).toBe(275);
+  });
+
+  it("leaves the first turn start target in charge on entry", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340 });
+    scroller.querySelectorAll = () => [
+      { dataset: { turnId: "turn-1" }, querySelector: () => ({}) },
+    ];
+    readingViews.set("fresh", {
+      top: 0,
+      following: true,
+      atTail: true,
+      pendingTurnStart: { owner: "fresh" },
+    });
+    const { getPosition } = mountReadingPair(scroller, "fresh", undefined, "turnStart");
+    expect(getPosition().reading.current).toMatchObject({
+      kind: "following",
+      target: { kind: "turnStart", turnId: "turn-1" },
+    });
+    expect(scroller.writes).toEqual([]);
+  });
+
+  it("discards stale response space on a new turn while holding", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1400 });
+    const { render, getPosition } = mountReadingPair(scroller, "response");
+    scroller.setRawScrollTop(400);
+    getPosition().updateReading();
+    const spacer = getPosition().responseSpace.current!;
+    spacer.style.height = "90px";
+    render(1, false, false, "response", "turn-2");
+    hooks.resize();
+    expect(spacer.style.height).toBe("0px");
+  });
+  it("reclaims only the outstanding reflow deficit as content grows", () => {
+    let active = false;
+    const reflow = {
+      cancel: vi.fn(),
+      captureProactive: vi.fn(),
+      observeWidth: () => active,
+      isActive: () => active,
+      getAnchor: () => ({ kind: "block-fallback", paragraph: true }),
+      reconcile: (_el: HTMLElement, write: (v: number) => void) => {
+        write(920);
+        return true;
+      },
+    } as unknown as NonNullable<VirtualReadingOptions["widthReflow"]>;
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1400 });
+    const { getPosition } = mountReadingPair(scroller, "resize", reflow);
+    scroller.setRawScrollTop(400);
+    getPosition().updateReading();
+    const spacer = getPosition().responseSpace.current!;
+    active = true;
+    hooks.resize();
+    expect(spacer.style.height).toBe("120px");
+    active = false;
+    scroller.scrollHeight = 1400 + spacer.offsetHeight + 50;
+    hooks.resize();
+    expect(spacer.style.height).toBe("70px");
+    scroller.scrollHeight = 1400 + spacer.offsetHeight + 150;
+    hooks.resize();
+    expect(spacer.style.height).toBe("0px");
+  });
+
+  it("holds the reading line through tool admission and approval, then follows new content", () => {
+    const scroller = createMockScroller({
+      clientHeight: 630,
+      scrollHeight: 1234,
+      scrollTop: 604,
+      anchorDocTop: 810,
+    });
+    const { render, getPosition } = mountReadingPair(scroller, "owner-approval");
+    const line = () => scroller.anchorDocTop - scroller.scrollTop;
+    scroller.scrollHeight += 41;
+    render(0, true);
+    hooks.resize();
+    expect(line()).toBe(206);
+    scroller.scrollHeight -= 41;
+    scroller.clientHeight -= 173;
+    render(0, true, true);
+    hooks.resize();
+    expect(line()).toBe(206);
+    expect(getPosition().reading.current.kind).toBe("following");
+    scroller.clientHeight += 173;
+    scroller.scrollHeight += 87;
+    render(1);
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(691);
+  });
+
+  it("resumes following an ordinary tool without waiting for another update", () => {
+    vi.useFakeTimers();
+    try {
+      const scroller = createMockScroller({
+        clientHeight: 630,
+        scrollHeight: 1234,
+        scrollTop: 604,
+        anchorDocTop: 810,
+      });
+      const { render } = mountReadingPair(scroller, "owner-running-tool");
+      scroller.scrollHeight += 41;
+      render(0, true);
+      hooks.resize();
+      expect(scroller.scrollTop).toBe(604);
+      vi.advanceTimersByTime(200);
+      expect(scroller.scrollTop).toBe(645);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps upward wheel gesture unconsumed before scrollTop moves and prevents reverse pull-back on streaming commit", () => {
     const scroller = createMockScroller({
