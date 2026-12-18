@@ -209,7 +209,13 @@ export function StartupScreen({
             </p>
           )}
           <div className="flex flex-wrap items-center gap-inline">
-            <Button size="lg" disabled={busy} aria-busy={archiving} onClick={startFresh}>
+            <Button
+              variant="default"
+              size="lg"
+              disabled={busy}
+              aria-busy={archiving}
+              onClick={startFresh}
+            >
               {archiving && <Spinner className="size-4 shrink-0" />}
               {t(archiving ? "startup.archiving" : "startup.archive")}
             </Button>

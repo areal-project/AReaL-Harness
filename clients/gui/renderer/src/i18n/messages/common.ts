@@ -886,7 +886,7 @@ export const commonMessages = {
   },
   "startup.backupLocation": {
     "zh-CN": "移至应用数据目录下的备份文件夹，名称中包含备份时间。",
-    en: "Moved to a dated backup folder in the app’s data directory.",
+    en: "We’ll move them to a dated backup folder in the app’s data directory.",
   },
   "startup.unchanged": {
     "zh-CN": "代码仓库和命令行配置",
