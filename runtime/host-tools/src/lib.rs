@@ -349,16 +349,29 @@ fn discover_macos_compiler(
     Ok(SystemCompiler { executable, sdk })
 }
 
+/// Cargo 1.100 的测试宿主位于 `build/<包>/<哈希>/out/`，同一哈希也出现在文件名中。
+/// 集成测试依赖没有 cfg(test)，仅在完整布局匹配时返回 profile 目录。
+pub fn cargo_test_profile(executable: &Path) -> Option<&Path> {
+    let out = executable.parent()?;
+    let unit = out.parent()?;
+    let hash = unit.file_name()?.to_str()?;
+    let build = unit.parent()?.parent()?;
+    (out.ends_with("out")
+        && build.ends_with("build")
+        && hash.len() == 16
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && executable.file_name()?.to_str()?.rsplit_once('-')?.1 == hash)
+        .then_some(build.parent()?)
+}
+
 /// 完整 Runtime 附带的非交互 shell；不寻找或安装用户的 Homebrew 程序。
 #[cfg(target_os = "macos")]
 pub fn runtime_shell_directory() -> io::Result<PathBuf> {
-    let mut directory = std::env::current_exe()?;
-    directory.pop();
-    // 本 crate 作为其他 crate 的测试依赖时没有 cfg(test)，仍需识别 Cargo 测试布局。
-    if directory.ends_with("deps") {
-        directory.pop();
-    }
-    checked_shell_directory(&directory)
+    let executable = std::env::current_exe()?;
+    let directory = cargo_test_profile(&executable)
+        .or_else(|| executable.parent())
+        .ok_or_else(|| io::Error::other("missing Runtime directory"))?;
+    checked_shell_directory(directory)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -531,6 +544,24 @@ mod tests {
             assert_eq!(result.is_ok(), allowed, "{resolved}: {result:?}");
         }
         assert!(discover_macos_git(|| Ok("git".into()), |_| panic!("relative path")).is_err());
+    }
+
+    #[test]
+    fn cargo_test_profile_requires_the_matching_unit_layout() {
+        let profile = Path::new("/target/ci");
+        let out = profile.join("build/areal-engine/0123456789abcdef/out");
+        assert_eq!(
+            cargo_test_profile(&out.join("integration-0123456789abcdef")),
+            Some(profile)
+        );
+        for path in [
+            out.join("integration-0123456789abcdee"),
+            out.join("areal-runtime"),
+            profile.join("deps/provider_replay"),
+            profile.join("other/areal-engine/0123456789abcdef/out/integration-0123456789abcdef"),
+        ] {
+            assert_eq!(cargo_test_profile(&path), None);
+        }
     }
 
     #[test]

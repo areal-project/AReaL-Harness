@@ -43,21 +43,11 @@ fn pipe() -> io::Result<(File, File)> {
 }
 
 pub fn helper_path() -> io::Result<std::path::PathBuf> {
-    let mut helper = std::env::current_exe()?;
-    helper.set_file_name("areal-runtime-reaper");
-    if cfg!(test)
-        && helper
-            .parent()
-            .is_some_and(|parent| parent.ends_with("deps"))
-    {
-        helper = helper
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("areal-runtime-reaper");
+    let executable = std::env::current_exe()?;
+    if let Some(profile) = areal_runtime_host_tools::cargo_test_profile(&executable) {
+        return Ok(profile.join("areal-runtime-reaper"));
     }
-    Ok(helper)
+    Ok(executable.with_file_name("areal-runtime-reaper"))
 }
 
 pub fn prepare(
