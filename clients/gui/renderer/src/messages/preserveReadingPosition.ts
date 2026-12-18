@@ -399,6 +399,7 @@ export function resolveReflowAnchorDelta(
       targetElement = anchor.element;
     }
   }
+  if (!targetElement && anchor.paragraph) return { resolved: false, deltaPx: 0 };
   if (!targetElement) {
     const section = findTurnSection(container, anchor.turnId);
     if (section) {

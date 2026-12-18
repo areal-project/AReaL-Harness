@@ -1,4 +1,5 @@
 import { observeResize } from "@areal/ui-web/observe-resize";
+import { dataItems } from "../data-shapes.js";
 import { scheduleDelayedTask } from "../lib/scheduleIdle.js";
 import { sessionLoadTiming } from "@areal/client";
 import * as readingDom from "../conversationReadingDom.js";
@@ -212,26 +213,10 @@ export function useReadingLayout(
     firstRunKey: string;
   } | null>(null);
   const latestTurnId = thread.turns?.at(-1)?.id;
-  const tail = thread.turns?.at(-1)?.items?.at(-1);
-  const startingTool =
-    tail?.type === "dynamicToolCall" && tail.status === "inProgress" ? tail.id : undefined;
+  const startingTool = dataItems(thread.turns?.at(-1)?.items).findLast(
+    (item) => item.type === "dynamicToolCall" && item.status === "inProgress",
+  )?.id;
   const holdTail = useRef(false);
-  // 工具行与审批请求分两次到达。合并短暂的执行提示和随后的卡片占位，
-  // 保留 following 意图。未进入审批的工具在短暂等待后仍跟随尾部。
-  useLayoutEffect(() => {
-    holdTail.current = false;
-    if (embedded || activeOwner.current !== owner || reading.current.kind !== "following") return;
-    if (awaitingApproval) {
-      holdTail.current = true;
-      return;
-    }
-    if (!startingTool) return;
-    holdTail.current = true;
-    return scheduleDelayedTask(() => {
-      holdTail.current = false;
-      layoutReading.current();
-    }, 200);
-  }, [owner, history.generation, embedded, startingTool, awaitingApproval]);
   const latestUserId = thread.turns
     ?.at(-1)
     ?.items?.find((item: Data) => item.type === "userMessage")?.id;
@@ -425,9 +410,18 @@ export function useReadingLayout(
     position.afterProgrammaticScrollRef.current = (nextTop) => {
       virtualOptionsRef.current?.virtualizer?.emitLogicalOffset(nextTop, false);
     };
+    // 只在当前轮次、阅读代际内保留重排所需的滚动范围，独立于首轮回应和暂停占位。
+    let reflowTop: number | undefined;
+    const fitReflowSpace = () => {
+      const naturalHeight = element.scrollHeight - spacer.offsetHeight;
+      const deficit = Math.max(0, (reflowTop ?? 0) + element.clientHeight - naturalHeight);
+      const nextHeight = `${deficit}px`;
+      if (spacer.style.height !== nextHeight) spacer.style.height = nextHeight;
+      if (!deficit) reflowTop = undefined;
+    };
     position.onGenuineScrollRef.current = () => {
-      if (reservation.current?.pause || (!reservation.current && spacer.offsetHeight))
-        releaseResponseSpace();
+      if (reservation.current?.pause || reflowTop !== undefined) releaseResponseSpace();
+      reflowTop = undefined;
       virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
     };
     const reconcileGeometryTransaction = (fromCommit = false) => {
@@ -448,6 +442,7 @@ export function useReadingLayout(
       )
         releaseResponseSpace();
       const space = reservation.current;
+      if (space || reading.current.kind !== "holding") reflowTop = undefined;
       let pauseTop: number | undefined;
       const reserved = space && readingDom.responseSection(element, space.turnId, latestTurnId);
       if (space && reserved && (space.pause || reserved.querySelector(".user-message"))) {
@@ -469,7 +464,9 @@ export function useReadingLayout(
         space.contentHeight = contentHeight;
         const nextHeight = `${space.height}px`;
         if (spacer.style.height !== nextHeight) spacer.style.height = nextHeight;
-      } else if (spacer.style.height !== "0px" && (space || reading.current.kind !== "holding")) {
+      } else if (reflowTop !== undefined) {
+        fitReflowSpace();
+      } else if (spacer.style.height !== "0px") {
         spacer.style.height = "0px";
       }
       const state = reading.current;
@@ -568,9 +565,8 @@ export function useReadingLayout(
             // 整窗放大时原段落可能落在新的最大滚动位置之后。只补足差额，
             // 复用回应区，下一次真实滚动或恢复跟随后释放。
             if (paragraph && !space && reserveResponseSpace) {
-              const naturalHeight = element.scrollHeight - spacer.offsetHeight;
-              const deficit = Math.max(0, nextTop + element.clientHeight - naturalHeight);
-              spacer.style.height = `${deficit}px`;
+              reflowTop = nextTop;
+              fitReflowSpace();
             }
             writeScrollTop(element, nextTop);
           },
@@ -1125,7 +1121,30 @@ export function useReadingLayout(
       element.removeEventListener("touchend", onTouchEndCapture, { capture: true });
       element.removeEventListener("touchcancel", onTouchCancelCapture, { capture: true });
     };
-  }, [owner, latestTurnId, latestUserId, turnStartRequest, reserveResponseSpace]);
+  }, [
+    owner,
+    history.generation,
+    latestTurnId,
+    latestUserId,
+    turnStartRequest,
+    reserveResponseSpace,
+  ]);
+  // 工具行与审批请求分两次到达。合并短暂的执行提示和随后的卡片占位，
+  // 保留 following 意图。未进入审批的工具在短暂等待后仍跟随尾部。
+  useLayoutEffect(() => {
+    holdTail.current = false;
+    if (embedded || activeOwner.current !== owner || reading.current.kind !== "following") return;
+    if (awaitingApproval) {
+      holdTail.current = true;
+      return;
+    }
+    if (!startingTool) return;
+    holdTail.current = true;
+    return scheduleDelayedTask(() => {
+      holdTail.current = false;
+      layoutReading.current();
+    }, 200);
+  }, [owner, history.generation, embedded, startingTool, awaitingApproval]);
   useLayoutEffect(() => {
     layoutAfterCommit.current();
   });

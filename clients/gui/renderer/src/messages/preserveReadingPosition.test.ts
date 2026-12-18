@@ -71,6 +71,33 @@ describe("preserveReadingPosition width-reflow anchor", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does not substitute the enclosing message for a detached paragraph", () => {
+    const container = makeFakeElement({ rect: () => makeRect(0, 500) });
+    const item = makeFakeElement({
+      rect: () => makeRect(-300, 900),
+      dataset: { sideItemId: "answer" },
+    });
+    const section = makeFakeElement({
+      rect: () => makeRect(-400, 1200),
+      dataset: { turnId: "turn" },
+    });
+    Object.assign(container, { querySelectorAll: () => [section] });
+    Object.assign(section, { querySelectorAll: () => [item] });
+    const element = makeFakeElement({ rect: () => makeRect(0, 0) });
+    Object.assign(element, { isConnected: false });
+    expect(
+      resolveReflowAnchorDelta(container, {
+        kind: "block-fallback",
+        turnId: "turn",
+        itemId: "answer",
+        childElementIndex: -1,
+        element,
+        paragraph: true,
+        viewportTop: 120,
+      }),
+    ).toEqual({ resolved: false, deltaPx: 0 });
+  });
+
   it.each(["previous line", "next paragraph start"])(
     "anchors the next full line when a paragraph gap snaps to the %s",
     (hit) => {

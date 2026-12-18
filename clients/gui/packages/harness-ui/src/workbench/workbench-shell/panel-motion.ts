@@ -24,7 +24,10 @@ export function usePanelMotion(
 ) {
   const previous = useRef<Layout | null>(null);
   const running = useRef<Animation[]>([]);
+  const frame = useRef<number | undefined>(undefined);
   function clear(element: HTMLElement) {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
     for (const animation of running.current) animation.cancel();
     running.current = [];
     delete element.dataset.panelTransition;
@@ -130,11 +133,16 @@ export function usePanelMotion(
     for (const animation of geometry) animation.pause();
     const advance = () => {
       if (running.current[0] !== current) return;
+      frame.current = undefined;
+      if (clock.playState === "idle" || !element.isConnected || !pane.isConnected) {
+        clear(element);
+        return;
+      }
       for (const animation of geometry) animation.currentTime = clock.currentTime;
-      if (clock.playState !== "finished") requestAnimationFrame(advance);
+      if (clock.playState !== "finished") frame.current = requestAnimationFrame(advance);
     };
-    requestAnimationFrame(advance);
-    clock.onfinish = () => {
+    frame.current = requestAnimationFrame(advance);
+    clock.oncancel = clock.onfinish = () => {
       if (running.current[0] === current) clear(element);
     };
   }, [surface, panelOpen, split, reducedMotion]);

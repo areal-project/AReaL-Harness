@@ -682,7 +682,7 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
             action,
             readOnly: readOnly && !dormantWritable,
             decisionShown: true,
-            searching: findOpen && !!findQuery.trim() && !findMatches.length,
+            searching: findOpen && !!findQuery.trim(),
             onFork: (readOnly && !dormantWritable) || thread.cloud ? undefined : forkFromTurn,
             onAddSelection:
               (!readOnly || dormantWritable) && !thread.cloud && canStageSelection

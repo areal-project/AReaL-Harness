@@ -21,6 +21,7 @@ import {
   Switch,
 } from "@areal/ui-web";
 import {
+  WorkSurface,
   ComposerActionButton,
   ComposerToolbar,
   MarkdownTable,
@@ -192,3 +193,37 @@ test.each([14, 18])(
     }
   },
 );
+
+test("cancelling the panel clock releases the width animation and transition marker", async () => {
+  const layout = (open: boolean) => (
+    <div className="work-area flex">
+      <WorkSurface panelOpen={open} split>
+        正文
+      </WorkSurface>
+      <aside hidden={!open} data-open={open} className="workspace-side-panel">
+        侧栏
+      </aside>
+    </div>
+  );
+  mount(layout(false));
+  await settled();
+  flushSync(() =>
+    root.render(
+      <>
+        <h1>组件测试</h1>
+        {layout(true)}
+      </>,
+    ),
+  );
+  const surface = host.querySelector(".work-surface")!;
+  const clock = host
+    .querySelector("aside")!
+    .getAnimations()
+    .find((a) => a.id === "panel-motion");
+  expect(clock).toBeDefined();
+  expect(surface.hasAttribute("data-panel-transition")).toBe(true);
+  clock!.cancel();
+  await settled();
+  expect(surface.hasAttribute("data-panel-transition")).toBe(false);
+  expect(surface.getAnimations()).toHaveLength(0);
+});

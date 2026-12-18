@@ -61,12 +61,14 @@ export async function selectCreatedConversation(page, projectId, threadId) {
 }
 
 export async function openSideChat(page) {
-  const addTab = page.getByRole("button", { name: "打开侧边面板标签页", exact: true });
+  // 退出动画期间旧启动器仍有可见尺寸，但已经 inert，不能把它当成可点击入口。
+  const panel = page.locator('.workspace-side-panel[data-open="true"]');
+  const addTab = panel.getByRole("button", { name: "打开侧边面板标签页", exact: true });
   if (await addTab.isVisible()) {
     await addTab.click();
     await page.getByRole("menuitem", { name: /侧边聊天/ }).click();
   } else {
-    const launcher = page.locator('[data-side-pane-open-tab-item="side"]');
+    const launcher = panel.locator('[data-side-pane-open-tab-item="side"]');
     if (!(await launcher.isVisible()))
       await page.getByRole("button", { name: "展开侧边面板", exact: true }).click();
     await launcher.click();

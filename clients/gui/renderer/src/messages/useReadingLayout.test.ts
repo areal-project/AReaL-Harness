@@ -131,7 +131,7 @@ vi.mock("../conversationReadingDom.js", async () => {
 
 import { readingViews } from "../readingViews.js";
 import { useReadingPosition } from "./useReadingPosition.js";
-import { useReadingLayout } from "./useReadingLayout.js";
+import { useReadingLayout, type VirtualReadingOptions } from "./useReadingLayout.js";
 
 type Listener = (event: unknown) => void;
 
@@ -277,13 +277,22 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     globalThis.cancelAnimationFrame = originalCancelRaf;
   });
 
-  function mountReadingPair(scroller: MockScroller, owner: string) {
+  function mountReadingPair(
+    scroller: MockScroller,
+    owner: string,
+    reflow?: VirtualReadingOptions["widthReflow"],
+  ) {
     const history = {
       generation: "gen-1",
       retain: vi.fn().mockResolvedValue(undefined),
       ensure: vi.fn().mockResolvedValue("ready"),
     } as unknown as ReturnType<typeof useConversationHistory>;
-    const spacer = { style: { height: "0px" } } as unknown as HTMLDivElement;
+    const spacer = {
+      style: { height: "0px" },
+      get offsetHeight() {
+        return Number.parseFloat(spacer.style.height);
+      },
+    } as unknown as HTMLDivElement;
 
     const makeThread = (streamTick: number): Data => ({
       id: "thread-1",
@@ -311,28 +320,35 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     });
 
     let position!: ReturnType<typeof useReadingPosition>;
-    function RenderReadingHarness(streamTick: number, tool = false, awaitingApproval = false) {
+    function RenderReadingHarness(
+      streamTick: number,
+      tool: boolean | "concurrent" = false,
+      awaitingApproval = false,
+      nextOwner = owner,
+      turnId = "turn-1",
+    ) {
       const thread = makeThread(streamTick);
+      thread.turns[1].id = turnId;
       if (tool)
-        thread.turns[1].items.push({
+        thread.turns[1].items.splice(tool === "concurrent" ? 1 : 2, 0, {
           type: "dynamicToolCall",
           status: "inProgress",
           id: "new-tool",
         });
       hooks.beginRender();
-      position = useReadingPosition(owner, history, "turn-1");
+      position = useReadingPosition(nextOwner, history, turnId);
       position.container.current = scroller as unknown as HTMLDivElement;
       position.responseSpace.current = spacer;
       useReadingLayout(
-        owner,
+        nextOwner,
         false,
-        false,
+        !!reflow,
         thread,
         thread,
         history,
         position,
         undefined,
-        undefined,
+        reflow ? { widthReflow: reflow } : undefined,
         awaitingApproval,
       );
       return position;
@@ -341,6 +357,63 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     RenderReadingHarness(0);
     return { render: RenderReadingHarness, getPosition: () => position };
   }
+
+  it("holds an in-progress tool followed by concurrent commentary", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
+    const { render } = mountReadingPair(scroller, "concurrent");
+    scroller.scrollHeight += 32;
+    render(0, "concurrent");
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(600);
+  });
+  it("holds the new owner on entry with an existing decision", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
+    const { render } = mountReadingPair(scroller, "old");
+    scroller.scrollHeight += 140;
+    render(0, false, true, "new");
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(600);
+  });
+  it("discards stale response space on a new turn while holding", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1400 });
+    const { render, getPosition } = mountReadingPair(scroller, "response");
+    scroller.setRawScrollTop(400);
+    getPosition().updateReading();
+    const spacer = getPosition().responseSpace.current!;
+    spacer.style.height = "90px";
+    render(1, false, false, "response", "turn-2");
+    hooks.resize();
+    expect(spacer.style.height).toBe("0px");
+  });
+  it("reclaims only the outstanding reflow deficit as content grows", () => {
+    let active = false;
+    const reflow = {
+      cancel: vi.fn(),
+      captureProactive: vi.fn(),
+      observeWidth: () => active,
+      isActive: () => active,
+      getAnchor: () => ({ kind: "block-fallback", paragraph: true }),
+      reconcile: (_el: HTMLElement, write: (v: number) => void) => {
+        write(920);
+        return true;
+      },
+    } as unknown as NonNullable<VirtualReadingOptions["widthReflow"]>;
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1400 });
+    const { getPosition } = mountReadingPair(scroller, "resize", reflow);
+    scroller.setRawScrollTop(400);
+    getPosition().updateReading();
+    const spacer = getPosition().responseSpace.current!;
+    active = true;
+    hooks.resize();
+    expect(spacer.style.height).toBe("120px");
+    active = false;
+    scroller.scrollHeight = 1400 + spacer.offsetHeight + 50;
+    hooks.resize();
+    expect(spacer.style.height).toBe("70px");
+    scroller.scrollHeight = 1400 + spacer.offsetHeight + 150;
+    hooks.resize();
+    expect(spacer.style.height).toBe("0px");
+  });
 
   it("holds the reading line through tool admission and approval, then follows new content", () => {
     const scroller = createMockScroller({

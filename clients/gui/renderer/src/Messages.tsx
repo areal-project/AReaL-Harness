@@ -20,7 +20,6 @@ import { WorktreeStatus } from "./WorktreeStatus.js";
 import { useForkHistory } from "./ForkHistory.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { resolveFindMatchRange } from "./messages/threadFindHighlights.js";
-import { deferredFindItems } from "./messages/threadFindIndex.js";
 import { useConversationHistory } from "./ConversationHistory.js";
 import { dataItems, recordItems } from "./data-shapes.js";
 import { TurnNavigation } from "./TurnNavigation.js";
@@ -297,26 +296,9 @@ export function Messages({
   }, [draftKey, readOnly, outgoing, outgoingVisible]);
   hydrateReadingViews();
   const inherited = useForkHistory(project.id, localThread, action);
-  const history = useConversationHistory(project.id, localThread, action);
+  const history = useConversationHistory(project.id, localThread, action, searching);
   const localThreadRef = useRef(localThread);
   localThreadRef.current = localThread;
-  useEffect(() => {
-    if (!searching) return;
-    let cancelled = false;
-    const ids = deferredFindItems(localThreadRef.current.turns ?? []);
-    const read = async () => {
-      for (const id of ids) {
-        if (cancelled) break;
-        if (localThreadRef.current.displayHistory?.loadingItems?.[id]) continue;
-        if (!(await history.load(id))) break;
-      }
-    };
-    void read();
-    return () => {
-      cancelled = true;
-    };
-  }, [searching, history.generation]);
-
   // 将重型拓扑融合与派生集合严格按数据输入 revision 记忆化，确保虚拟滚动跨轮次提交时 O(N) 投影不重算。
   const projectedLocalTurns = useMemo(() => withHistoryTopology(localThread), [localThread]);
   const thread: Data = useMemo(
