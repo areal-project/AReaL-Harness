@@ -1261,7 +1261,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                     }
                 }
             }
-            _=stream_tick.tick(),if browser_enabled=>{
+            // 配对设备仍按原频率检查撤权。本机订阅由同一连接的命令建立，完成时重新进入 select。
+            _=stream_tick.tick(),if browser.as_ref().is_some_and(|client| device_id.is_some() || !client.subscriptions.borrow().is_empty())=>{
                 let client=browser.as_ref().unwrap();
                 ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
                 let events=client.subscriptions.borrow_mut().poll(&host)?;

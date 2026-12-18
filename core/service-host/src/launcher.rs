@@ -1,4 +1,6 @@
 //! 可信本地启动器；只管理独立 Core/Runtime 进程，不拥有其业务状态。
+#[cfg(target_os = "macos")]
+mod events;
 mod lifecycle;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -1210,6 +1212,9 @@ async fn supervise(
     } else {
         None
     };
+    // 在首次检查之前订阅，覆盖从就绪到进入等待之间的退出。注册或读取失败时保留原轮询。
+    #[cfg(target_os = "macos")]
+    let mut events = events::Events::new(args.parent_pid, lifecycle.output.as_ref()).ok();
     loop {
         poll_launcher_signal(terminate, interrupt, &mut launcher_signal).await;
         let tui_status = match tui.as_mut() {
@@ -1232,7 +1237,17 @@ async fn supervise(
         tokio::select! {
             _ = terminate.recv() => launcher_signal = Some(libc::SIGTERM),
             _ = interrupt.recv() => launcher_signal = Some(libc::SIGINT),
-            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+            _ = async {
+                #[cfg(target_os = "macos")]
+                if let Some(watcher) = events.as_mut() {
+                    tokio::select! {
+                        result = watcher.changed() => if result.is_err() { events = None; },
+                        _ = tokio::time::sleep_until(last_log_cleanup + Duration::from_secs(60)) => {},
+                    }
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            } => {}
         }
         bound_log_async(log).await;
         if last_log_cleanup.elapsed() >= Duration::from_secs(60) {

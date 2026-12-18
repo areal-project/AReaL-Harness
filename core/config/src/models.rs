@@ -351,11 +351,29 @@ fn default_model(layer: &file::FileLayer) -> Option<ModelRef> {
     })
 }
 fn revision(path: &Path, layer: &file::FileLayer) -> String {
+    file_revision(path, layer.loaded.then_some(&layer.text))
+}
+fn file_revision(path: &Path, text: Option<&str>) -> String {
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
-    hash.update([u8::from(layer.loaded)]);
-    hash.update(layer.text.as_bytes());
+    hash.update([u8::from(text.is_some())]);
+    hash.update(text.unwrap_or_default().as_bytes());
     format!("{:x}", hash.finalize())
+}
+
+/// 仅在输入环境未变时复用成功解析的文件。链接改向、非默认队列路径或读失败都走完整解析。
+pub fn file_matches(
+    inputs: &ConfigInputs,
+    revision: &str,
+    source_id: &str,
+    spool: &Path,
+) -> Result<bool> {
+    let location = resolve::location(inputs)?;
+    let text = file::read_text(&location.selected, location.explicit)?;
+    let (id, default_spool, _) = crate::trajectory::location(&location.home, &location.selected);
+    Ok(id == source_id
+        && default_spool == spool
+        && file_revision(&location.selected, text.as_deref()) == revision)
 }
 fn snapshot_resolved(
     inputs: &ConfigInputs,

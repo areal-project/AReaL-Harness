@@ -73,6 +73,13 @@ pub(crate) fn source(path: &Path, text: &str, offset: usize) -> ConfigSource {
 }
 
 pub(crate) fn read(path: &Path, explicit: bool) -> Result<FileLayer> {
+    match read_text(path, explicit)? {
+        Some(text) => parse(path, &text),
+        None => Ok(FileLayer::default()),
+    }
+}
+
+pub(crate) fn read_text(path: &Path, explicit: bool) -> Result<Option<String>> {
     let at = source(path, "", 0);
     // Inspect before opening: a FIFO must never block configuration diagnostics.
     let metadata = match fs::metadata(path) {
@@ -82,7 +89,7 @@ pub(crate) fn read(path: &Path, explicit: bool) -> Result<FileLayer> {
                 && !explicit
                 && fs::symlink_metadata(path).is_err() =>
         {
-            return Ok(FileLayer::default());
+            return Ok(None);
         }
         Err(_) => {
             return Err(error(
@@ -128,7 +135,7 @@ pub(crate) fn read(path: &Path, explicit: bool) -> Result<FileLayer> {
             "configuration must be UTF-8",
         )
     })?;
-    parse(path, &text)
+    Ok(Some(text))
 }
 
 pub(crate) fn parse(path: &Path, text: &str) -> Result<FileLayer> {

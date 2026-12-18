@@ -2143,3 +2143,40 @@ X-Tenant-Id = "from-toml"
         .transport_headers(&i.env);
     assert_eq!(fallback.session_id.as_deref(), Some("from-custom-env"));
 }
+
+#[test]
+fn model_poll_checks_bytes_presence_and_canonical_source() {
+    let root = tempfile::tempdir().unwrap();
+    let mut input = inputs(root.path());
+    let (missing, config) = models::read_resolved(&input, &[]).unwrap();
+    let matches = |input: &ConfigInputs,
+                   document: &models::ModelConfiguration,
+                   config: &ResolvedCoreConfig| {
+        models::file_matches(
+            input,
+            &document.revision,
+            &config.trajectory.source_id,
+            &config.trajectory.spool_dir,
+        )
+        .unwrap()
+    };
+    assert!(matches(&input, &missing, &config));
+    fs::create_dir_all(missing.path.parent().unwrap()).unwrap();
+    fs::write(&missing.path, "").unwrap();
+    assert!(!matches(&input, &missing, &config));
+
+    let text = "schema_version=2\n# first\n";
+    write(&mut input, text);
+    let (document, config) = models::read_resolved(&input, &[]).unwrap();
+    assert!(matches(&input, &document, &config));
+    write(&mut input, &text.replace("first", "other"));
+    assert!(!matches(&input, &document, &config));
+    #[cfg(unix)]
+    {
+        let target = root.path().join("other.toml");
+        fs::write(&target, text).unwrap();
+        fs::remove_file(&document.path).unwrap();
+        std::os::unix::fs::symlink(target, &document.path).unwrap();
+        assert!(!matches(&input, &document, &config));
+    }
+}

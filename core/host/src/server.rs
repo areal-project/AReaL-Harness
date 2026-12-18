@@ -1346,6 +1346,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let browser = browser_enabled.then(|| host.browsers().connect(&connection.id, false, methods));
     let mut browser_tick = tokio::time::interval(Duration::from_millis(100));
+    browser_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut subscription: Option<(String, u64)> = None;
     let mut changes = host.changes.subscribe();
     let mut tick = tokio::time::interval(Duration::from_secs(3));
@@ -1363,7 +1364,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         // 仅在宿主变更通知或周期对账触发时刷新订阅，避免每条流式事件与常规请求都全量探测所有项目。
         let mut refresh_subscription = false;
         tokio::select! {
-            _=browser_tick.tick(),if browser.is_some()=>{
+            _=browser_tick.tick(),if browser.as_ref().is_some_and(|client| !client.subscriptions.borrow().is_empty())=>{
                 let events=browser.as_ref().unwrap().subscriptions.borrow_mut().poll(&host)?;
                 for event in events{write_local_frame(&mut writer,&json!({"version":1,"method":event["event"],"params":event}),frame_limit).await?;}
             }
