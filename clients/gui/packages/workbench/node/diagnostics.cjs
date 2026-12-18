@@ -215,8 +215,12 @@ let workbenchVisible = false;
 let collections = 0;
 
 function updateLagSampling() {
-  if (workbenchVisible || collections) eventLoop?.enable();
-  else eventLoop?.disable();
+  if (workbenchVisible || collections) {
+    // 直方图保留停采前的时间戳。仅恢复时重置，避免把隐藏时长计入延迟。
+    if (eventLoop?.enable()) eventLoop.reset();
+  } else {
+    eventLoop?.disable();
+  }
 }
 
 /** @param {boolean} visible */

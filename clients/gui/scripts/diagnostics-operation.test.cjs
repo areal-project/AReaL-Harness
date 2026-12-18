@@ -497,3 +497,33 @@ test("Main samples lag only for visible workbenches or active diagnostics collec
   await assert.rejects(diagnostics.collect(null));
   assert.equal(monitors(), 0);
 });
+
+test("Main lag samples exclude the hidden interval after resuming", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "diagnostics-resume-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  // 录制器只初始化一次。单独加载并仅推进分钟采样器，保留原生直方图的真实时钟。
+  const id = require.resolve("@areal/workbench/node/diagnostics");
+  const cached = require.cache[id];
+  delete require.cache[id];
+  const recorder = require(id);
+  require.cache[id] = cached;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { setTimeout: delay } = require("node:timers/promises");
+  recorder.start({ role: "main", root, version: "1.2.3" });
+  recorder.setWorkbenchVisible(true);
+  await delay(45);
+  recorder.setWorkbenchVisible(false);
+  await delay(200);
+  recorder.setWorkbenchVisible(true);
+  await delay(45);
+  // 已启用时开始采集不应清空已获得的样本。
+  const capture = recorder.collect({ mainRoot: root });
+  t.mock.timers.tick(60000);
+  await capture;
+  recorder.setWorkbenchVisible(false);
+  const report = await recorder.collect({ mainRoot: root });
+  const sample = report.runs[0].events.findLast((event) => event.type === "resource-sample");
+  assert.ok(sample.eventLoopSamples > 0);
+  assert.ok(sample.eventLoopMaxMs < 150, `max delay was ${sample.eventLoopMaxMs} ms`);
+  assert.ok(sample.eventLoopP99Ms < 150, `p99 delay was ${sample.eventLoopP99Ms} ms`);
+});

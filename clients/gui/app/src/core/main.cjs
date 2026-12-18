@@ -15,6 +15,7 @@ const {
   Notification,
   crashReporter,
   session,
+  systemPreferences,
 } = require("electron");
 const { join, resolve } = require("node:path");
 const {
@@ -731,7 +732,17 @@ function startDesktop() {
             .on("minimize", refreshWindow)
             .on("restore", refreshWindow)
             .once("closed", refreshWindow);
-          app.on("will-quit", () => clearInterval(menuTimer));
+          // 应用隐藏时窗口可能收不到事件，监听本进程的 macOS 通知。
+          const observers =
+            process.platform === "darwin"
+              ? ["NSApplicationDidHideNotification", "NSApplicationDidUnhideNotification"].map(
+                  (name) => systemPreferences.subscribeLocalNotification(name, refreshWindow),
+                )
+              : [];
+          app.once("will-quit", () => {
+            clearInterval(menuTimer);
+            for (const id of observers) systemPreferences.unsubscribeLocalNotification(id);
+          });
           refreshWindow();
           await serviceStarted;
           refreshWindow();
