@@ -1775,4 +1775,188 @@ async fn conversation_observe_survives_legacy_oversized_interactions_grants_and_
         )
         .await;
     assert_eq!(too_small["error"]["code"], -32602, "{too_small}");
+    running.close().await;
+}
+
+#[tokio::test]
+async fn own_history_survives_oversized_long_turn_trace_and_paginates_compacted_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = fixture(dir.path(), false).await;
+    let path = dir.path().join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    // 复现 1,500+ 请求长会话：单轮 trace.activities 超过 1 MiB 页预算，且首条 userMessage 已被压缩归档到 history 段。
+    let activities: Vec<Value> = (0..1800)
+        .map(|i| {
+            json!({
+                "id": format!("act-{i}"),
+                "kind": if i % 200 == 0 { "compaction" } else { "model" },
+                "label": format!("round-{i}-{}", "x".repeat(620)),
+                "startedAtMs": 1_797_533_828_000_i64 + i as i64,
+                "completedAtMs": 1_797_533_828_010_i64 + i as i64,
+                "durationMs": 10,
+                "status": "completed",
+            })
+        })
+        .collect();
+    let trace = json!({
+        "queuedAtMs": 1_797_533_828_000_i64,
+        "startedAtMs": 1_797_533_828_001_i64,
+        "completedAtMs": 1_797_561_176_775_i64,
+        "queueDurationMs": 1,
+        "activities": activities,
+    });
+    assert!(
+        serde_json::to_vec(&trace).unwrap().len() > areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES,
+        "raw long-turn trace must exceed MAX_HISTORY_PAGE_BYTES to exercise budget guard"
+    );
+
+    let mut archived_turn = turn(0, "archived-checkpoint".into());
+    archived_turn["id"] = json!("turn-long");
+    archived_turn["startedAt"] = json!(1_797_533_828_i64);
+    archived_turn["completedAt"] = json!(1_797_561_176_i64);
+    archived_turn["durationMs"] = json!(27_348_774_u64);
+    archived_turn["trace"] = trace.clone();
+    let archived_items = archived_turn["items"].as_array_mut().unwrap();
+    archived_items.clear();
+    archived_items.push(json!({
+        "id": "user-anchor-long",
+        "type": "userMessage",
+        "content": [{"type": "text", "text": "Fix VPP validation loss divergence"}],
+    }));
+    for i in 0..320 {
+        archived_items.push(json!({
+            "id": format!("cold-msg-{i}"),
+            "type": "agentMessage",
+            "text": format!("step-{i}-{}", "y".repeat(256)),
+        }));
+    }
+    archived_items.push(json!({
+        "id": "cold-deferred-msg",
+        "type": "agentMessage",
+        "text": format!("oversized-summary-{}", "z".repeat(1_200_000)),
+    }));
+    std::fs::create_dir_all(dir.path().join("history")).unwrap();
+    let segment = json!({"version": 1, "previous": null, "turns": [archived_turn]});
+    let seg_bytes = serde_json::to_vec(&segment).unwrap();
+    let head = format!("{:x}", Sha256::digest(&seg_bytes));
+    std::fs::write(dir.path().join("history").join(&head), &seg_bytes).unwrap();
+
+    let mut hot_turn = turn(0, "final-fix-summary".into());
+    hot_turn["id"] = json!("turn-long");
+    hot_turn["startedAt"] = json!(1_797_533_828_i64);
+    hot_turn["completedAt"] = json!(1_797_561_176_i64);
+    hot_turn["durationMs"] = json!(27_348_774_u64);
+    hot_turn["trace"] = trace;
+    let hot_items = hot_turn["items"].as_array_mut().unwrap();
+    hot_items.clear();
+    for i in 0..80 {
+        hot_items.push(json!({
+            "id": format!("hot-msg-{i}"),
+            "type": "agentMessage",
+            "text": format!("hot-{i}-{}", "w".repeat(180)),
+        }));
+    }
+    hot_items.push(json!({
+        "id": "final-answer-long",
+        "type": "agentMessage",
+        "text": "Fixed evaluation_loop.py training mode restoration.",
+    }));
+
+    record["thread"]["historyArchive"] = json!({
+        "head": head,
+        "throughItemId": "cold-deferred-msg",
+        "completedTurns": 0,
+        "items": 322,
+        "bytes": seg_bytes.len(),
+    });
+    record["thread"]["turns"] = json!([hot_turn]);
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let mut running = Running::open(dir.path()).await;
+    let max = areal_protocol::desktop::MAX_HISTORY_PAGE_BYTES;
+    let started = std::time::Instant::now();
+    let mut cursor: Option<String> = None;
+    let mut seen_anchor = false;
+    let mut seen_final = false;
+    let mut deferred_item: Option<Value> = None;
+    let mut snapshot_id: Option<String> = None;
+    let mut pages = 0usize;
+    loop {
+        let reply = running
+            .call(
+                "areal/conversation/history",
+                json!({"threadId": id, "view": "own", "cursor": cursor, "maxBytes": max}),
+                Some(max),
+            )
+            .await;
+        assert!(reply.get("error").is_none(), "page {pages} failed: {reply}");
+        let res = &reply["result"];
+        if let Some(expected_snap) = &snapshot_id {
+            assert_eq!(res["snapshotId"].as_str(), Some(expected_snap.as_str()));
+        } else {
+            snapshot_id = Some(res["snapshotId"].as_str().unwrap().to_owned());
+        }
+        let rows = res["data"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert_eq!(
+            rows[0]["turn"]["trace"]["startedAtMs"],
+            json!(1_797_533_828_001_i64)
+        );
+        assert_eq!(
+            rows[0]["turn"]["trace"]["completedAtMs"],
+            json!(1_797_561_176_775_i64)
+        );
+        for row in rows {
+            if row["sourceItemId"] == "user-anchor-long" {
+                seen_anchor = true;
+            }
+            if row["sourceItemId"] == "final-answer-long" {
+                seen_final = true;
+            }
+            if row["sourceItemId"] == "cold-deferred-msg" {
+                assert_eq!(row["item"]["type"], "historyDeferred");
+                deferred_item = Some(row["item"].clone());
+            }
+        }
+        pages += 1;
+        if res["complete"] == true {
+            break;
+        }
+        cursor = Some(res["nextCursor"].as_str().unwrap().to_owned());
+        assert!(pages <= 16, "unexpected excessive pagination");
+    }
+    assert!(seen_anchor && seen_final);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "long-turn own_history pagination took {:?}",
+        started.elapsed()
+    );
+
+    // 验证 historyDeferred 分片跨不同 maxBytes（64 KiB）读取时版本摘要仍然严格一致。
+    let deferred = deferred_item.expect("oversized cold message must be deferred");
+    let expected_version = deferred["version"].as_str().unwrap();
+    let expected_total = deferred["totalBytes"].as_u64().unwrap() as usize;
+    let mut frag_cursor = Some(deferred["cursor"].as_str().unwrap().to_owned());
+    let mut assembled = String::new();
+    while let Some(c) = frag_cursor {
+        let frag = running
+            .call(
+                "areal/conversation/history",
+                json!({"threadId": id, "view": "own", "cursor": c, "maxBytes": 65_536}),
+                Some(65_536),
+            )
+            .await;
+        assert!(frag.get("error").is_none(), "fragment failed: {frag}");
+        let f = &frag["result"]["data"][0]["fragment"];
+        assert_eq!(f["version"].as_str(), Some(expected_version));
+        assembled.push_str(f["text"].as_str().unwrap());
+        frag_cursor = frag["result"]["nextCursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(assembled.len(), expected_total);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(assembled.as_bytes())),
+        expected_version
+    );
+    running.close().await;
 }

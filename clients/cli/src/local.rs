@@ -12,6 +12,9 @@ pub struct Local {
     pub endpoint: String,
     pub token: String,
     pub profile: Option<Value>,
+    service_registry: Option<(PathBuf, areal_protocol::service::Identity)>,
+    #[cfg(test)]
+    endpoint_override: Option<std::sync::Arc<std::sync::Mutex<(String, String)>>>,
     mapping: Option<PathBuf>,
     run_dir: Option<PathBuf>,
     _lock: Option<File>,
@@ -60,6 +63,9 @@ impl Local {
                     .map(areal_local_service::parse_agent_profile)
                     .transpose()?
                     .map(|profile| json!(profile)),
+                service_registry: None,
+                #[cfg(test)]
+                endpoint_override: None,
                 mapping: None,
                 run_dir: None,
                 _lock: None,
@@ -339,6 +345,7 @@ impl Local {
             opened => opened?,
         };
         let service = opened.service()?;
+        let service_registry = Some((areal_local_service::home()?, service.identity.clone()));
         let profile = args
             .agent
             .as_deref()
@@ -351,10 +358,64 @@ impl Local {
             endpoint: service.endpoint.clone(),
             token: token(&service.auth_file)?,
             profile,
+            service_registry,
+            #[cfg(test)]
+            endpoint_override: None,
             mapping: Some(root.join("sessions")),
             run_dir: Some(run_dir),
             _lock: Some(lock),
         })
+    }
+    pub fn is_managed(&self) -> bool {
+        #[cfg(test)]
+        if self.endpoint_override.is_some() {
+            return true;
+        }
+        self.service_registry.is_some()
+    }
+    pub async fn current_endpoint_and_token(&self) -> Result<(String, String)> {
+        #[cfg(test)]
+        if let Some(slot) = &self.endpoint_override {
+            return Ok(slot.lock().unwrap().clone());
+        }
+        let Some((service_home, expected_identity)) = &self.service_registry else {
+            return Ok((self.endpoint.clone(), self.token.clone()));
+        };
+        // 托管服务触发空闲 runtimeRotation 时保持同一 generation 与锁，仅刷新 Core endpoint/auth_file。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut backoff = std::time::Duration::from_millis(50);
+        loop {
+            if let Ok(service) =
+                areal_local_service::status(service_home, &expected_identity.service_id).await
+            {
+                ensure!(
+                    service.identity == *expected_identity,
+                    "Core service generation changed; original turn result is UNKNOWN"
+                );
+                if service.state == areal_protocol::service::State::Ready {
+                    return Ok((service.endpoint, token(&service.auth_file)?));
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok((self.endpoint.clone(), self.token.clone()));
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(std::time::Duration::from_millis(250));
+        }
+    }
+    #[cfg(test)]
+    pub fn for_test_rotatable(slot: std::sync::Arc<std::sync::Mutex<(String, String)>>) -> Self {
+        let (endpoint, token) = slot.lock().unwrap().clone();
+        Self {
+            endpoint,
+            token,
+            profile: None,
+            service_registry: None,
+            endpoint_override: Some(slot),
+            mapping: None,
+            run_dir: None,
+            _lock: None,
+        }
     }
     pub fn record(&self, session: &str, workspace: &str) -> Result<()> {
         if let (Some(root), Some(run)) = (&self.mapping, &self.run_dir) {

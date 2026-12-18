@@ -118,6 +118,8 @@ pub(crate) fn is_fatal_session_load_error(error: &anyhow::Error) -> bool {
         || error.downcast_ref::<UnsupportedSessionVersion>().is_some()
 }
 
+const MAX_FORK_READ_PERMITS: usize = 2;
+
 pub struct Store {
     root: PathBuf,
     _lock: File,
@@ -208,7 +210,7 @@ impl Store {
             blob_write: Arc::new(tokio::sync::Mutex::new(())),
             thread_writes: Default::default(),
             // 最多同时解析两份 64 MiB 快照；页请求不占满通用 Store 写入容量。
-            fork_reads: Arc::new(Semaphore::new(2)),
+            fork_reads: Arc::new(Semaphore::new(MAX_FORK_READ_PERMITS)),
             own_history_entry: Arc::new(std::sync::Mutex::new(None)),
             baseline: Arc::new(baseline::BaselineStore::default()),
             model_pages: Default::default(),
@@ -235,6 +237,10 @@ impl Store {
     }
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(crate) fn active_history_reads(&self) -> usize {
+        MAX_FORK_READ_PERMITS.saturating_sub(self.fork_reads.available_permits())
     }
 
     #[cfg(test)]

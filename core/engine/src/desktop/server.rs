@@ -447,13 +447,15 @@ impl Engine {
                         "service idle timeout has not elapsed",
                     ))));
                 }
-                // 轮换盘点后仍可能产生 UNKNOWN，最终准入必须再次核对。
+                // 轮换盘点后仍可能产生 UNKNOWN，最终准入必须再次核对；
+                // 有界历史/快照分页仍在后台读取时同样不抢跑空闲轮换，避免切断已结算轮次的客户端回执读取。
                 let validated = (status["lifecycle"]["ifIdle"]["allowed"] == true
                     && (strategy != "runtimeRotation"
-                        || engine.runtime.is_none()
-                        || status["unresolvedTools"]
-                            .as_array()
-                            .is_some_and(Vec::is_empty)))
+                        || (engine.store.active_history_reads() == 0
+                            && (engine.runtime.is_none()
+                                || status["unresolvedTools"]
+                                    .as_array()
+                                    .is_some_and(Vec::is_empty)))))
                 .then(|| engine.validate_idle_admission(sampled, &status))
                 .flatten();
                 let Some(guard) = validated else {

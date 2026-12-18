@@ -226,11 +226,21 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
     projected
 }
 
+// 执行轨迹视图（conversation=false）默认保留完整原始 trace.activities；
+// 仅当单轮原始 trace 本身逼近/超过 1 MiB 单页上限（> 768 KiB）时回退到有界会话 trace 投影，
+// 既保证分片版本摘要与调用方 maxBytes 无关，又防止极端超长轮次因 Turn 头超预算陷入 HISTORY_BUDGET_TOO_SMALL。
+const MAX_OWN_HISTORY_FULL_TRACE_BYTES: usize = 768 * 1024;
+
 fn turn_presentation(turn: &Turn, conversation: bool) -> Value {
     let trace = if conversation {
         conversation_turn_trace(turn)
     } else {
-        json!(turn.trace)
+        let full = json!(turn.trace);
+        if bytes(&full) > MAX_OWN_HISTORY_FULL_TRACE_BYTES {
+            conversation_turn_trace(turn)
+        } else {
+            full
+        }
     };
     json!({"id":turn.id,"status":turn.status,"error":turn.error,
         "interruption":turn.interruption,"continuedFromTurnId":turn.continued_from_turn_id,
@@ -238,10 +248,18 @@ fn turn_presentation(turn: &Turn, conversation: bool) -> Value {
         "goal":turn.goal,"usage":turn.usage,"generation":turn.generation,"trace":trace,"configuration":turn.configuration})
 }
 
-fn entry(thread: &Thread, turn: &Turn, item: &Item, conversation: bool) -> Value {
-    let presentation = turn_presentation(turn, conversation);
+fn entry_with_presentation(
+    thread: &Thread,
+    turn: &Turn,
+    item: &Item,
+    presentation: Value,
+) -> Value {
     json!({"sourceThreadId":thread.id,"sourceTurnId":turn.id,"sourceItemId":item.id(),
         "sourceTurnStatus":turn.status,"turn":presentation,"item":item})
+}
+
+fn entry(thread: &Thread, turn: &Turn, item: &Item, conversation: bool) -> Value {
+    entry_with_presentation(thread, turn, item, turn_presentation(turn, conversation))
 }
 fn projected(
     template: Option<&Value>,
@@ -1113,7 +1131,8 @@ fn assemble_page(
     let mut checkpoints: Vec<(Option<String>, Option<String>, bool, bool)> = Vec::new();
     let mut fitted = 0;
     let mut check_at = 1;
-    let mut singleton_overhead = None;
+    let mut singleton_overhead: Option<(String, usize)> = None;
+    let mut cached_turn_presentation: Option<(String, Value)> = None;
     let mut found = cursor.before.is_none();
     let mut sealed = false;
     let mut next = None;
@@ -1162,50 +1181,60 @@ fn assemble_page(
         }
         // 此处保持原始 turn 头不变，确保 defer_entry 计算的 historyDeferred.version 与分片回读一致；
         // 隐藏锚点重映射延后到全部折叠/预算裁剪完成后再应用到返回的公开 turn 头。
-        let mut value = entry(thread, turn, item, cursor.conversation);
+        let presentation = match cached_turn_presentation.as_ref() {
+            Some((id, cached)) if id == &turn.id => cached.clone(),
+            _ => {
+                let built = turn_presentation(turn, cursor.conversation);
+                cached_turn_presentation = Some((turn.id.clone(), built.clone()));
+                built
+            }
+        };
+        let mut value = entry_with_presentation(thread, turn, item, presentation);
         let mut after = cursor.clone();
         let before_id = sealed.then(|| item.id().to_owned());
         after.before = before_id.clone();
         let candidate_next = Some(after.encoded());
-        let (single_bytes, single_overhead) = if observing {
-            let cursor_bytes = serde_json::to_vec(&candidate_next).unwrap().len();
-            let overhead = match singleton_overhead.as_ref() {
-                Some((id, overhead)) if id == &turn.id => *overhead,
-                _ => {
-                    let item = value["item"].take();
-                    let single = projected(
-                        template,
-                        empty_active_turn,
-                        &snapshot,
-                        std::slice::from_ref(&value),
-                        candidate_next.clone(),
-                        cursor.conversation,
-                    );
-                    let overhead = bytes(&single) - bytes(&Value::Null) - cursor_bytes;
-                    value["item"] = item;
-                    singleton_overhead = Some((turn.id.clone(), overhead));
-                    overhead
-                }
-            };
-            (
-                overhead + bytes(&value["item"]) + cursor_bytes,
-                Some((overhead, cursor_bytes)),
-            )
-        } else {
-            (
-                bytes(&projected(
+        let cursor_bytes = serde_json::to_vec(&candidate_next).unwrap().len();
+        let overhead = match singleton_overhead.as_ref() {
+            Some((id, overhead)) if id == &turn.id => *overhead,
+            _ => {
+                let item_val = value["item"].take();
+                let source_item_id = if observing {
+                    Value::Null
+                } else {
+                    value["sourceItemId"].take()
+                };
+                let single = projected(
                     template,
                     empty_active_turn,
                     &snapshot,
                     std::slice::from_ref(&value),
                     candidate_next.clone(),
                     cursor.conversation,
-                )),
-                None,
-            )
+                );
+                let null_placeholders = if observing {
+                    bytes(&Value::Null)
+                } else {
+                    2 * bytes(&Value::Null)
+                };
+                let overhead = bytes(&single) - null_placeholders - cursor_bytes;
+                value["item"] = item_val;
+                if !observing {
+                    value["sourceItemId"] = source_item_id;
+                }
+                singleton_overhead = Some((turn.id.clone(), overhead));
+                overhead
+            }
         };
+        let variable_id_bytes = if observing {
+            0
+        } else {
+            bytes(&value["sourceItemId"])
+        };
+        let single_bytes = overhead + variable_id_bytes + bytes(&value["item"]) + cursor_bytes;
         if at_segment_end {
             singleton_overhead = None;
+            cached_turn_presentation = None;
         }
         // 对话正文直接渲染问答、子 Agent 交接及定时任务保存卡片，观察视图不能折叠为 historyDeferred。
         let deferred_detail = cursor.conversation
@@ -1230,19 +1259,8 @@ fn assemble_page(
                 deferred_detail || cursor.conversation,
             );
             if value["item"].get("preview").is_some() {
-                let deferred_single_bytes = match single_overhead {
-                    Some((overhead, cursor_bytes)) => {
-                        overhead + bytes(&value["item"]) + cursor_bytes
-                    }
-                    None => bytes(&projected(
-                        template,
-                        empty_active_turn,
-                        &snapshot,
-                        std::slice::from_ref(&value),
-                        candidate_next.clone(),
-                        cursor.conversation,
-                    )),
-                };
+                let deferred_single_bytes =
+                    overhead + variable_id_bytes + bytes(&value["item"]) + cursor_bytes;
                 if deferred_single_bytes > max_bytes
                     && let Some(object) = value["item"].as_object_mut()
                 {

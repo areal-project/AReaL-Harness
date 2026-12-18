@@ -789,7 +789,7 @@ async fn execute_session(
                    let receipt;
                    // 原始用户项仍在热尾首位，才证明完成通知含整轮；事件可能重复、被撤销或完全没送达。
                    let t=if !from_snapshot && (after_gap || !recovery::complete_hot(&p["turn"],anchors.get(turn))) {
-                       receipt=recovery::completed_turn(rpc,&session,turn,&anchors,args.include_native_events,bounded).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
+                       receipt=recovery::completed_turn_with_reobserve(rpc,local,&session,turn,&anchors,args.include_native_events,bounded,&mut total_reconnects).await.context("Original turn receipt is unavailable; result is UNKNOWN")?; &receipt
                    } else {&p["turn"]};settled.insert(turn.to_owned());anchors.remove(turn);
                    let items=t["items"].as_array().context("Core receipt has no turn items")?;
                    let rounds=items.iter().filter(|i|i["type"]=="agentMessage").count();

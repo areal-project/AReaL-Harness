@@ -210,3 +210,131 @@ fn only_structured_size_error_allows_metadata_fallback_before_submission() {
         assert!(!baseline_budget_error(&anyhow::anyhow!("{e}")));
     }
 }
+
+#[tokio::test]
+async fn completed_turn_recovers_via_rotated_endpoint_when_first_history_socket_drops() {
+    let old_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let old_addr = old_listener.local_addr().unwrap();
+    let new_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let new_addr = new_listener.local_addr().unwrap();
+
+    let endpoint_slot = std::sync::Arc::new(std::sync::Mutex::new((
+        format!("ws://{old_addr}"),
+        "token-old".to_owned(),
+    )));
+    let slot_for_old = endpoint_slot.clone();
+
+    // 模拟旧 Core 在发出 turn/completed 后触发空闲 runtimeRotation：
+    // 收到第一页 areal/conversation/history 时无 Close 帧直接关闭连接，并将服务注册表切到新 Core 端口。
+    let old_server = tokio::spawn(async move {
+        let (socket, _) = old_listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let req: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(req["method"], "areal/conversation/history");
+        *slot_for_old.lock().unwrap() = (format!("ws://{new_addr}"), "token-new".to_owned());
+        drop(ws);
+    });
+
+    let t = turn("turn-vpp", "completed");
+    let entries = vec![
+        row(&t, json!({"type": "userMessage", "id": "user-anchor-vpp"})),
+        row(&t, message("msg-mid", "intermediate check")),
+        row(
+            &t,
+            message(
+                "msg-final",
+                "Fixed evaluation_loop.py training mode restoration.",
+            ),
+        ),
+    ];
+    let new_server = tokio::spawn(async move {
+        let (socket, _) = new_listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        // 1. initialize
+        let init_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let init_req: Value = serde_json::from_str(&init_txt).unwrap();
+        assert_eq!(init_req["method"], "initialize");
+        ws.send(Message::Text(
+            json!({"id": init_req["id"], "result": {}})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        // 2. initialized notification
+        let initialized_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let initialized_msg: Value = serde_json::from_str(&initialized_txt).unwrap();
+        assert_eq!(initialized_msg["method"], "initialized");
+        // 3. areal/thread/observe
+        let obs_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let obs_req: Value = serde_json::from_str(&obs_txt).unwrap();
+        assert_eq!(obs_req["method"], "areal/thread/observe");
+        ws.send(Message::Text(
+            json!({
+                "id": obs_req["id"],
+                "result": {
+                    "thread": {"id": "thread", "turns": []},
+                    "history": {"snapshotId": "snap-rotated", "nextCursor": null, "complete": true}
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        // 4. areal/conversation/history on rotated Core
+        let hist_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let hist_req: Value = serde_json::from_str(&hist_txt).unwrap();
+        assert_eq!(hist_req["method"], "areal/conversation/history");
+        ws.send(Message::Text(
+            json!({
+                "id": hist_req["id"],
+                "result": page(entries, None)
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    });
+
+    let local = local::Local::for_test_rotatable(endpoint_slot);
+    let mut client_rpc = Rpc::connect(&format!("ws://{old_addr}"), "token-old")
+        .await
+        .unwrap();
+    let anchors = BTreeMap::from([("turn-vpp".into(), "user-anchor-vpp".into())]);
+    let mut total_reconnects = 0u8;
+
+    let recovered = completed_turn_with_reobserve(
+        &mut client_rpc,
+        &local,
+        "thread",
+        "turn-vpp",
+        &anchors,
+        true,
+        true,
+        &mut total_reconnects,
+    )
+    .await
+    .expect("completed_turn_with_reobserve must recover across runtime rotation");
+
+    old_server.await.unwrap();
+    new_server.await.unwrap();
+    assert_eq!(total_reconnects, 1);
+    assert_eq!(recovered["id"], "turn-vpp");
+    assert_eq!(recovered["status"], "completed");
+    assert_eq!(
+        recovered["items"].as_array().unwrap().len(),
+        2,
+        "both agent messages must be preserved for accurate num_turns count"
+    );
+    assert_eq!(
+        turn_result_text(&recovered),
+        "intermediate check\nFixed evaluation_loop.py training mode restoration."
+    );
+}

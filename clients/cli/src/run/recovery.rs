@@ -4,7 +4,20 @@ use std::collections::VecDeque;
 mod history;
 
 pub(super) async fn connect(local: &local::Local, include_native_events: bool) -> Result<Rpc> {
-    let rpc = Rpc::connect(&local.endpoint, &local.token).await?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut backoff = Duration::from_millis(50);
+    let rpc = loop {
+        let (endpoint, token) = local.current_endpoint_and_token().await?;
+        match Rpc::connect(&endpoint, &token).await {
+            Ok(rpc) => break rpc,
+            Err(error) if local.is_managed() && std::time::Instant::now() < deadline => {
+                let _ = error;
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error),
+        }
+    };
     let init = if include_native_events {
         json!({"clientInfo":{"name":"areal-claude-cli","version":env!("CARGO_PKG_VERSION")}})
     } else {
@@ -280,6 +293,59 @@ pub(super) async fn completed_turn(
         .next()
         .context("original turn is not settled")?;
     Ok(event["params"]["turn"].clone())
+}
+
+fn retryable_completion_read_error(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    text.starts_with("Core RPC ")
+        || text.starts_with("Core response deadline")
+        || text == "history snapshot changed"
+        || text
+            .strip_prefix("Core: ")
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .is_some_and(|v| v["data"]["reason"] == "HISTORY_CURSOR_STALE")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn completed_turn_with_reobserve(
+    rpc: &mut Rpc,
+    local: &local::Local,
+    session: &str,
+    turn: &str,
+    anchors: &BTreeMap<String, String>,
+    native: bool,
+    bounded: bool,
+    total_reconnects: &mut u8,
+) -> Result<Value> {
+    match completed_turn(rpc, session, turn, anchors, native, bounded).await {
+        Ok(receipt) => Ok(receipt),
+        Err(first_error)
+            if *total_reconnects < 32 && retryable_completion_read_error(&first_error) =>
+        {
+            *total_reconnects += 1;
+            let (new_rpc, snapshot) = tokio::time::timeout(
+                Duration::from_secs(10),
+                observe(local, session, bounded, native),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "Core observation timed out after completion read disconnect ({first_error:#})"
+                )
+            })?
+            .with_context(|| {
+                format!("Core reconnect failed after completion read disconnect ({first_error:#})")
+            })?;
+            ensure!(
+                snapshot["thread"]["id"] == session,
+                "Core observation belongs to another thread"
+            );
+            let receipt = completed_turn(&new_rpc, session, turn, anchors, native, bounded).await?;
+            *rpc = new_rpc;
+            Ok(receipt)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
