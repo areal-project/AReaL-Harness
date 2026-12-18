@@ -328,6 +328,125 @@ class CachePruningTests(unittest.TestCase):
         self.assertEqual(plan["totalBytesAfter"], plan["totalBytesBefore"] - plan["deletedBytes"])
         self.assertEqual(plan["quotaStatus"], "ok")
 
+    def test_quota_reclaims_retired_and_cold_entries_without_touching_hot_main(self):
+        mb = 1_000_000
+
+        def entry(i, key, size):
+            return self._entry(i, key, size * mb, f"2026-04-{i:02}T00:00:00Z")
+
+        caches = [
+            entry(1, "v0-rust-host-debug-macOS-old", 769),
+            entry(2, "sccache-v1-Linux-X64-old", 2000),
+            entry(3, "sccache-v1-Linux-X64-new", 2000),
+            entry(4, "sccache-v1-macOS-ARM64-new", 1600),
+            entry(5, "nsh-sccache-Linux-X64-lock", 1200),
+            entry(6, "node-cache-Linux-x64-pnpm-lock", 500),
+            entry(7, "gui-deps-macOS-ARM64-lock", 500),
+            entry(8, "core-prebuilt-v2-Linux-X64-current", 100),
+            entry(9, "core-prebuilt-v1-macOS-ARM64-current", 100),
+            entry(10, "buildkit-blob-1-sha256:hot", 1500),
+            entry(11, "buildkit-blob-1-sha256:cold", 1000),
+            entry(12, "buildkit-blob-10-other", 50),
+        ]
+        caches[9]["last_accessed_at"] = "2026-04-12T00:00:00Z"
+        plan = tools.plan_cache_pruning(caches)
+        removed = {x["id"] for x in plan["toDelete"]}
+        self.assertEqual(removed, {1, 2, 11})
+        self.assertEqual(plan["quotaStatus"], "ok")
+        remaining = [x for x in caches if x["id"] not in removed]
+        self.assertEqual(tools.plan_cache_pruning(remaining)["toDelete"], [])
+        protected = tools.plan_cache_pruning(remaining, max_bytes=1)
+        self.assertEqual([x["id"] for x in protected["toDelete"]], [10])
+        self.assertEqual(protected["quotaStatus"], "over_budget")
+
+    def test_closed_pr_cleanup_requires_exact_ref_and_owned_key_and_is_bounded(self):
+        def entry(i, key, ref="refs/pull/42/merge"):
+            return self._entry(i, key, 100, "2026-04-01T00:00:00Z", ref)
+
+        caches = [
+            entry(1, "node-cache-Linux-x64-pnpm-old"),
+            entry(2, "v0-rust-host-debug-old"),
+            entry(3, "buildkit-blob-1-sha256:old"),
+            entry(4, "nsh-sccache-Linux-X64-old"),
+            entry(5, "unrelated"),
+            entry(6, "buildkit-blob-1-sha256:open", "refs/pull/43/merge"),
+            entry(7, "v0-rust-host-debug-tag", "refs/tags/v1"),
+            entry(8, "gui-deps-macOS-ARM64-key", "refs/heads/feature"),
+        ]
+        calls = []
+
+        def fake_gh(cmd, **kwargs):
+            calls.append(cmd)
+            if "/pulls?" in cmd[-1]:
+                payload = [{"number": 42, "state": "closed"}, {"number": 43, "state": "open"}]
+            else:
+                payload = {"total_count": len(caches), "actions_caches": caches}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+        self.assertEqual(tools.plan_cache_pruning(caches)["toDelete"], [])
+        result = tools.prune_caches(
+            repo="owner/repo", dry_run=True, include_closed_prs=True, runner=fake_gh
+        )
+        self.assertEqual({x["id"] for x in result["deleted"]}, {1, 2, 3, 4})
+        self.assertEqual(len(calls), 2)
+        with self.assertRaises(ValueError):
+            tools.prune_caches(
+                repo="owner/repo",
+                target_ref="refs/heads/feature",
+                include_closed_prs=True,
+                runner=fake_gh,
+            )
+        caches.extend(entry(i, f"buildkit-blob-1-sha256:{i}") for i in range(20, 130))
+        result = tools.prune_caches(
+            repo="owner/repo", dry_run=True, include_closed_prs=True, runner=fake_gh
+        )
+        self.assertEqual(result["deletedCount"], tools.MAX_CACHE_DELETIONS)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["totalBytesAfter"], 100 * (len(caches) - tools.MAX_CACHE_DELETIONS))
+
+    def test_page_limit_aborts_before_deletion(self):
+        def fake_gh(cmd, **kwargs):
+            self.assertNotIn("DELETE", cmd)
+            page = int(cmd[-1].split("&page=")[1])
+            entries = [
+                self._entry(i, "v0-rust-host-stale", 10, "2026-04-01T00:00:00Z")
+                for i in range(page * 100, page * 100 + 100)
+            ]
+            payload = {"total_count": 200, "actions_caches": entries}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+        with (
+            patch.object(tools, "MAX_CACHE_PAGES", 1),
+            self.assertRaisesRegex(RuntimeError, "page limit"),
+        ):
+            tools.prune_caches(repo="owner/repo", runner=fake_gh)
+
+    def test_release_rotation_is_separate_from_latest_debug_and_core(self):
+        keys = [
+            "release-sccache-v1-Linux-X64-lockA",
+            "release-sccache-v1-Linux-X64-lockB",
+            "sccache-v1-Linux-X64-lockB",
+            "core-prebuilt-v2-Linux-X64-A",
+            "core-prebuilt-v2-Linux-X64-B",
+        ]
+        caches = [
+            self._entry(i, key, 100, f"2026-04-0{i}T00:00:00Z") for i, key in enumerate(keys, 1)
+        ]
+        self.assertEqual(
+            [x["id"] for x in tools.plan_cache_pruning(caches, max_bytes=400)["toDelete"]], [1, 4]
+        )
+
+    def test_concurrent_delete_tolerates_only_missing_ids(self):
+        def missing(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")
+
+        def denied(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, "", "gh: Forbidden (HTTP 403)")
+
+        tools._gh_delete_cache("owner/repo", 42, runner=missing)
+        with self.assertRaises(RuntimeError):
+            tools._gh_delete_cache("owner/repo", 42, runner=denied)
+
     def test_pagination_dry_run_and_delete_invocations(self):
         # 构造跨两页（100 + 2）的缓存列表，验证分页抓取与 dry-run / 实删行为。
         page1 = [

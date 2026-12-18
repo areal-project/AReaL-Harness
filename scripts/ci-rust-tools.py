@@ -24,6 +24,8 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MAX_CACHE_BYTES = 8_000_000_000
+MAX_CACHE_PAGES = 10
+MAX_CACHE_DELETIONS = 64
 DEFAULT_MAIN_REF = "refs/heads/main"
 DOWNLOAD_ATTEMPTS = 4
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -47,7 +49,8 @@ class ToolSpec:
 class CacheRetentionRule:
     bucket: str
     prefixes: tuple[str, ...]
-    keep: int
+    keep: int | None
+    pressure_priority: int = 0
 
 
 # 均来自官方 GitHub Release 实测下载计算的 SHA-256 摘要，禁止猜测或跳过校验。
@@ -111,33 +114,45 @@ PINNED_TOOLS: dict[tuple[str, str, str], ToolSpec] = {
     ),
 }
 
-# 严格限定在 refs/heads/main 归属前缀内回收；v1 与 v2 共用 Linux prebuilt 桶以便升级后自然淘汰旧代。
+# 按创建时间保留各平台最新代。超额时依次回收备用编译缓存、冷层和旧 Core，保护最新代。
 CACHE_RETENTION_RULES: tuple[CacheRetentionRule, ...] = (
     CacheRetentionRule(
         bucket="sccache-Linux-X64",
         prefixes=("sccache-v1-Linux-X64-",),
         keep=2,
+        pressure_priority=1,
     ),
     CacheRetentionRule(
         bucket="sccache-macOS-ARM64",
         prefixes=("sccache-v1-macOS-ARM64-",),
         keep=2,
+        pressure_priority=1,
     ),
     CacheRetentionRule(
         bucket="core-prebuilt-Linux-X64",
         prefixes=("core-prebuilt-v1-Linux-X64-", "core-prebuilt-v2-Linux-X64-"),
         keep=4,
+        pressure_priority=3,
     ),
     CacheRetentionRule(
         bucket="core-prebuilt-macOS-ARM64",
         prefixes=("core-prebuilt-v1-macOS-ARM64-",),
         keep=4,
+        pressure_priority=3,
     ),
     CacheRetentionRule(
         bucket="gui-tasks-Linux",
         prefixes=("gui-tasks-Linux-",),
         keep=3,
     ),
+    CacheRetentionRule("retired-rust-host", ("v0-rust-host-",), keep=0),
+    CacheRetentionRule("buildkit", ("buildkit-blob-1-sha256:",), keep=None, pressure_priority=2),
+    CacheRetentionRule("release-sccache", ("release-sccache-v1-Linux-X64-",), keep=1),
+)
+CLOSED_PR_PREFIXES = tuple(prefix for rule in CACHE_RETENTION_RULES for prefix in rule.prefixes) + (
+    "nsh-sccache-",
+    "node-cache-",
+    "gui-deps-",
 )
 
 
@@ -517,8 +532,7 @@ def _gh_list_caches(
     run_fn = subprocess.run if runner is None else runner
     caches: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
-    page = 1
-    while True:
+    for page in range(1, MAX_CACHE_PAGES + 1):
         endpoint = f"repos/{repo}/actions/caches?per_page={per_page}&page={page}"
         completed = run_fn(
             ["gh", "api", endpoint],
@@ -544,7 +558,8 @@ def _gh_list_caches(
         total_count = int(payload.get("total_count", len(caches)))
         if not page_items or added == 0 or len(caches) >= total_count or len(page_items) < per_page:
             break
-        page += 1
+    else:
+        raise RuntimeError("cache inventory exceeds page limit; refusing to prune a partial list")
     return caches
 
 
@@ -565,6 +580,9 @@ def _gh_delete_cache(
     )
     if completed.returncode != 0:
         detail = completed.stderr.strip() or completed.stdout.strip()
+        # GUI 与 Verify 可能同时回收同一 ID，已不存在即达到预期。
+        if "(HTTP 404)" in detail:
+            return
         raise RuntimeError(
             f"gh api -X DELETE {endpoint} failed (exit {completed.returncode}): {detail}"
         )
@@ -575,42 +593,77 @@ def plan_cache_pruning(
     *,
     target_ref: str = DEFAULT_MAIN_REF,
     max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
+    closed_pr_refs: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """纯函数计算 main 分支受管前缀缓存的保留与淘汰方案及配额状态。"""
+    """只处理受管键。未知引用保留并计入仓库配额。"""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
     grouped: dict[str, list[dict[str, Any]]] = {rule.bucket: [] for rule in CACHE_RETENTION_RULES}
-    total_before = sum(int(item.get("size_in_bytes", 0)) for item in caches)
-
+    closed = CacheRetentionRule("closed-pr", CLOSED_PR_PREFIXES, keep=0)
+    grouped[closed.bucket] = []
+    total_before = sum(int(item["size_in_bytes"]) for item in caches)
     for entry in caches:
-        if entry.get("ref") != target_ref:
-            continue
+        ref = entry.get("ref")
         key = str(entry.get("key", ""))
-        rule = _match_retention_rule(key)
-        if rule is not None:
-            grouped[rule.bucket].append(entry)
+        if ref == target_ref:
+            rule = _match_retention_rule(key)
+            if rule is not None:
+                grouped[rule.bucket].append(entry)
+        elif (
+            target_ref == DEFAULT_MAIN_REF
+            and ref in closed_pr_refs
+            and key.startswith(closed.prefixes)
+        ):
+            grouped[closed.bucket].append(entry)
 
-    to_delete: list[dict[str, Any]] = []
+    mandatory = []
+    pressure = []
+    rules = (*CACHE_RETENTION_RULES, closed)
+    for rule in rules:
+        items = sorted(grouped[rule.bucket], key=lambda x: (x["created_at"], x["id"]), reverse=True)
+        if rule.keep is not None:
+            mandatory.extend(items[rule.keep :])
+        if rule.pressure_priority:
+            # BuildKit 层没有代际，其他桶至少保留最近一次发布。
+            candidates = items if rule.keep is None else items[1 : rule.keep]
+            for item in candidates:
+                pressure.append(
+                    (
+                        rule.pressure_priority,
+                        item.get("last_accessed_at") or item["created_at"],
+                        item["id"],
+                        item,
+                    )
+                )
+
+    # 限制门禁的 API 调用量，优先释放大项；报告只扣除本轮实际选中的 ID。
+    mandatory.sort(key=lambda x: (-x["size_in_bytes"], x["id"]))
+    to_delete = mandatory[:MAX_CACHE_DELETIONS]
+    truncated = len(mandatory) > len(to_delete)
+    remaining = total_before - sum(item["size_in_bytes"] for item in to_delete)
+    for _, _, _, item in sorted(pressure):
+        if remaining < max_bytes:
+            break
+        if len(to_delete) == MAX_CACHE_DELETIONS:
+            truncated = True
+            break
+        to_delete.append(item)
+        remaining -= item["size_in_bytes"]
+
+    ids = {item["id"] for item in to_delete}
     bucket_summaries: dict[str, dict[str, Any]] = {}
-    for rule in CACHE_RETENTION_RULES:
-        items = sorted(
-            grouped[rule.bucket],
-            key=lambda item: (
-                str(item.get("created_at", "")),
-                str(item.get("last_accessed_at", "")),
-                int(item.get("id", 0)),
-            ),
-            reverse=True,
-        )
-        kept = items[: rule.keep]
-        stale = items[rule.keep :]
-        to_delete.extend(stale)
+    for rule in rules:
+        items = grouped[rule.bucket]
+        stale = [x for x in items if x["id"] in ids]
+        kept = [x for x in items if x["id"] not in ids]
         bucket_summaries[rule.bucket] = {
             "prefixes": list(rule.prefixes),
             "keep": rule.keep,
             "matched": len(items),
             "kept": len(kept),
             "pruneCount": len(stale),
-            "keptBytes": sum(int(item.get("size_in_bytes", 0)) for item in kept),
-            "pruneBytes": sum(int(item.get("size_in_bytes", 0)) for item in stale),
+            "keptBytes": sum(item["size_in_bytes"] for item in kept),
+            "pruneBytes": sum(item["size_in_bytes"] for item in stale),
         }
 
     prune_bytes = sum(int(item.get("size_in_bytes", 0)) for item in to_delete)
@@ -620,6 +673,7 @@ def plan_cache_pruning(
         "ref": target_ref,
         "maxBytes": max_bytes,
         "totalCount": len(caches),
+        "truncated": truncated,
         "totalBytesBefore": total_before,
         "deletedBytes": prune_bytes,
         "totalBytesAfter": total_after,
@@ -644,10 +698,37 @@ def prune_caches(
     target_ref: str = DEFAULT_MAIN_REF,
     max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
     dry_run: bool = False,
+    include_closed_prs: bool = False,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> dict[str, Any]:
+    if include_closed_prs and target_ref != DEFAULT_MAIN_REF:
+        raise ValueError("closed PR cleanup requires the main ref")
     caches = _gh_list_caches(repo, runner=runner)
-    plan = plan_cache_pruning(caches, target_ref=target_ref, max_bytes=max_bytes)
+    closed_pr_refs = frozenset()
+    if include_closed_prs and any(str(x.get("ref", "")).startswith("refs/pull/") for x in caches):
+        # 仅查最近更新的一页，未明确关闭的 PR、分支和标签不参与跨引用回收。
+        run = runner or subprocess.run
+        result = run(
+            [
+                "gh",
+                "api",
+                f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100",
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(f"cannot list closed pull requests: {result.stderr.strip()}")
+        closed_pr_refs = frozenset(
+            f"refs/pull/{int(pr['number'])}/merge"
+            for pr in json.loads(result.stdout)
+            if pr.get("state") == "closed"
+        )
+    plan = plan_cache_pruning(
+        caches, target_ref=target_ref, max_bytes=max_bytes, closed_pr_refs=closed_pr_refs
+    )
     deleted: list[dict[str, Any]] = []
     if not dry_run:
         for entry in plan["toDelete"]:
@@ -659,6 +740,7 @@ def prune_caches(
         "ref": plan["ref"],
         "maxBytes": plan["maxBytes"],
         "totalCount": plan["totalCount"],
+        "truncated": plan["truncated"],
         "totalBytesBefore": plan["totalBytesBefore"],
         "deletedBytes": plan["deletedBytes"],
         "totalBytesAfter": plan["totalBytesAfter"],
@@ -1197,6 +1279,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_CACHE_BYTES,
         help="Maximum allowed compressed repo cache size in bytes (default: 8000000000).",
     )
+    prune_parser.add_argument(
+        "--include-closed-prs",
+        action="store_true",
+        help="Also reclaim owned caches on recently closed PR merge refs from main.",
+    )
     prune_parser.add_argument("--dry-run", action="store_true")
     prune_parser.add_argument(
         "--fail-on-over-budget",
@@ -1290,13 +1377,20 @@ def main(argv: list[str] | None = None) -> int:
                 target_ref=args.ref,
                 max_bytes=args.max_bytes,
                 dry_run=args.dry_run,
+                include_closed_prs=args.include_closed_prs,
             )
         except (ValueError, RuntimeError) as error:
             print(str(error), file=sys.stderr)
             return 1
         print(json.dumps(result, indent=2))
-        if args.fail_on_over_budget and result["quotaStatus"] != "ok":
-            return 1
+        if result["quotaStatus"] != "ok":
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(
+                    f"::warning::Actions cache still over budget ({result['totalBytesAfter']} bytes)",
+                    file=sys.stderr,
+                )
+            if args.fail_on_over_budget:
+                return 1
         return 0
 
     if args.command == "verify-nextest-partitions":

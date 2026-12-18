@@ -532,7 +532,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
           } >> "$GITHUB_ENV"
       - name: Restore Linux sccache on Core cache miss (read-only)
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
@@ -1014,7 +1014,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=800M"
+            echo "SCCACHE_CACHE_SIZE=1600M"
           } >> "$GITHUB_ENV"
       - name: Restore macOS sccache on Core cache miss (read-only)
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
@@ -1303,7 +1303,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
@@ -1424,6 +1424,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1463,4 +1464,4 @@ jobs:
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000
+        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs
