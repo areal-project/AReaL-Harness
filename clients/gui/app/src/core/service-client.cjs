@@ -448,7 +448,7 @@ class SharedCoreBackend {
       )
         throw new Error("Unsafe GUI archive location");
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
-      const base = this.home + ".legacy-backup-" + stamp;
+      const base = this.home + ".backup-" + stamp;
       let backup = base;
       for (let index = 1; await pathExists(backup); index++) backup = base + "-" + index;
       if (

@@ -2087,7 +2087,7 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
   await rename(home, join(guiProfile, "replacement"));
   await rename(moved, home);
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
-  const collision = "areal-core.legacy-backup-20260101-000000";
+  const collision = "areal-core.backup-20260101-000000";
   await mkdir(join(guiProfile, collision));
   const first = archive();
   await assert.rejects(archive());
