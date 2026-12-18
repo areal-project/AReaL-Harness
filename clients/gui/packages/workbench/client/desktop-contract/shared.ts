@@ -520,7 +520,8 @@ function desktopConnection(value: unknown): value is DesktopConnection {
     (value.message === undefined || typeof value.message === "string") &&
     (value.recovery === undefined ||
       value.recovery === "check" ||
-      value.recovery === "reconnect") &&
+      value.recovery === "reconnect" ||
+      value.recovery === "archiveGuiData") &&
     (value.prerequisite === undefined ||
       (modelRecord(value.prerequisite) &&
         value.prerequisite.kind === "macos-command-line-tools" &&

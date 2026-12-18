@@ -836,7 +836,14 @@ describe("Host renderer read authority", () => {
         options(factory),
       );
       try {
-        await until(services);
+        if (waitsForDesktop) {
+          // Host 已能读取历史，但桌面握手仍未完成，不能先等整个连接就绪。
+          await vi.waitFor(async () => {
+            const snapshot = await services.snapshot();
+            expect(snapshot.projects).toHaveLength(1);
+            expect(snapshot.connection?.state).toBe("connecting");
+          });
+        } else await until(services);
         await services.reads!.selectSession({
           projectId: "alias",
           threadId: "thread",
@@ -864,6 +871,9 @@ describe("Host renderer read authority", () => {
             },
           };
           for (const listener of desktopListeners) listener(desktopState);
+          expect((await services.snapshot()).connection?.state).toBe(
+            desktopState.connection?.state,
+          );
           if (backgroundRefresh !== "desktop") {
             await expect(submitted).rejects.toMatchObject({
               code:

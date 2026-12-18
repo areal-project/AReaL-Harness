@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
+import type { Snapshot } from "../services.js";
 import { QuitProgressProvider } from "../QuitProgressDialog.js";
 
 vi.mock("../i18n/IntlProvider.js", () => ({
@@ -12,12 +13,7 @@ vi.mock("./LazyWorkbenchSettings.js", () => ({ preloadWorkbenchSettings: () => {
 import { StartupScreen } from "./StartupScreen.js";
 
 function renderStartup(overrides?: {
-  connection?: {
-    state: "connecting" | "ready" | "unavailable";
-    stage?: string;
-    code?: string;
-    message?: string;
-  };
+  connection?: Snapshot["connection"];
   lifecycle?: {
     supported: boolean;
     operations: [];
@@ -143,7 +139,13 @@ it("only offers a fresh start for a confirmed desktop source failure", () => {
     code: "migrationPending",
     message: "source import required",
   };
-  const html = renderStartup({ connection, delayed: true });
+  const unavailable = renderStartup({ connection, delayed: true });
+  expect(unavailable).not.toContain("startup.archive");
+  expect(unavailable).toContain("recovery.checkSettings");
+  const html = renderStartup({
+    connection: { ...connection, recovery: "archiveGuiData" },
+    delayed: true,
+  });
   expect(html).toContain("startup.archive");
   expect(html).not.toContain("startup.delayed");
   expect(html).toContain("startup.reconnect");

@@ -52,7 +52,7 @@ export const mutations = [
     assertionId: "loading-no-false-failure",
     triggerEvidence: "loading-observation.json",
     before: `connection:
-          desktopSnapshot?.connection?.state === "unavailable"
+          desktopSnapshot?.connection && desktopSnapshot.connection.state !== "ready"
             ? desktopSnapshot.connection
             : fresh
               ? { state: "ready" }

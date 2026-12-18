@@ -122,7 +122,7 @@ export interface Snapshot {
     state: "connecting" | "ready" | "unavailable";
     stage?: string;
     message?: string;
-    recovery?: "check" | "reconnect";
+    recovery?: "check" | "reconnect" | "archiveGuiData";
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };

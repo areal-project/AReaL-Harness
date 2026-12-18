@@ -61,7 +61,7 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
       state: z.enum(["connecting", "ready", "unavailable"]),
       code: z.string().optional(),
       message: z.string().optional(),
-      recovery: z.enum(["check", "reconnect"]).optional(),
+      recovery: z.enum(["check", "reconnect", "archiveGuiData"]).optional(),
       prerequisite: z
         .object({
           kind: z.literal("macos-command-line-tools"),

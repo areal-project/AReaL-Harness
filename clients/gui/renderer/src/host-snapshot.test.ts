@@ -236,7 +236,7 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     return { projector };
   }
 
-  it("preserves desktop failure even when the socket has a fresh shell", () => {
+  it("waits for desktop recovery even when the socket has a fresh shell", () => {
     const { projector } = makeFixture();
     const options = {
       watched: new Map(),
@@ -252,12 +252,18 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
       code: "migrationPending",
       message: "source import required",
     };
-    expect(
-      projector(shell, true, undefined, undefined, {
-        ...options,
-        desktopSnapshot: { ...snapshot, connection },
-      }).snapshot.connection,
-    ).toEqual(connection);
+    for (const desktopConnection of [
+      { ...connection, recovery: "archiveGuiData" as const },
+      { state: "connecting" as const, stage: "host" },
+      { state: "ready" as const },
+    ]) {
+      expect(
+        projector(shell, true, undefined, undefined, {
+          ...options,
+          desktopSnapshot: { ...snapshot, connection: desktopConnection },
+        }).snapshot.connection,
+      ).toEqual(desktopConnection);
+    }
   });
 
   const baseNav = {

@@ -50,7 +50,7 @@ export function StartupScreen({
   const [archiveError, setArchiveError] = useState("");
   const archive =
     state.connection?.state === "unavailable" &&
-    state.connection.code === "migrationPending" &&
+    state.connection.recovery === "archiveGuiData" &&
     !state.lifecycleBlocked
       ? services.archiveGuiData
       : undefined;
@@ -162,7 +162,9 @@ export function StartupScreen({
           {t("bugReport.recallAction")}
         </Button>
       </div>
-      {details ? <pre className="whitespace-pre-wrap break-all">{details}</pre> : null}
+      {details ? (
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all">{details}</pre>
+      ) : null}
     </Disclosure>
   );
   if (recovering && !quitting && settingsPage === undefined) {
@@ -195,7 +197,7 @@ export function StartupScreen({
                 aria-hidden
                 className="mt-0.5 size-5 shrink-0 text-foreground-subtle"
               />
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-medium">{t("startup.unchanged")}</h2>
                 <p className="mt-1 text-ui-sm text-foreground-subtle">
                   {t("startup.repositories")}
@@ -232,8 +234,13 @@ export function StartupScreen({
             </Button>
           </div>
           <footer className="mt-section flex items-start justify-between gap-inline border-t border-border-subtle pt-inline">
-            <div className="min-w-0">{diagnostics}</div>
-            <Button variant="ghost-subtle" size="sm" onClick={requestQuit}>
+            <div className="min-w-0 flex-1">{diagnostics}</div>
+            <Button
+              variant="ghost-subtle"
+              size="sm"
+              disabled={archiving || quitting}
+              onClick={requestQuit}
+            >
               {t("startup.quit")}
             </Button>
           </footer>

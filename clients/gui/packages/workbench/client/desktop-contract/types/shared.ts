@@ -199,7 +199,7 @@ export type DesktopConnection = {
   code?: string;
   state: "connecting" | "ready" | "unavailable";
   message?: string;
-  recovery?: "check" | "reconnect";
+  recovery?: "check" | "reconnect" | "archiveGuiData";
   prerequisite?: {
     kind: "macos-command-line-tools";
     reason: "developer-tools-unavailable" | "python-unavailable";

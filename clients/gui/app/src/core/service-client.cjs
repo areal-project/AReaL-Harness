@@ -4,7 +4,7 @@ const { commandSemantics, desktopError } = require("@areal/workbench/desktop-con
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { randomUUID } = require("node:crypto");
 const { join, resolve, sep } = require("node:path");
-const { lstat, mkdir, realpath, rename, stat } = require("node:fs/promises");
+const { lstat, mkdir, readdir, realpath, rename, stat } = require("node:fs/promises");
 const { DesktopHostOwner, HostClient, executeHost } = require("@areal/client/node");
 const {
   inspectBlocker,
@@ -146,7 +146,8 @@ class SharedCoreBackend {
     this.startupStage = undefined;
     this.revision = 0;
     this.initializing = false;
-    this.archiving = false;
+    /** @type {Promise<void>|undefined} */
+    this.archiving = undefined;
     /** @type {import("node:fs").Stats|undefined} */
     this.pendingGuiHome = undefined;
     /** @type {Map<string,GuiTerminal>} */
@@ -416,12 +417,27 @@ class SharedCoreBackend {
     }, delay);
     this.reconnectTimer.unref?.();
   }
-  async archiveGuiData() {
-    const pending = this.pendingGuiHome;
+  /** @param {import("node:fs").Stats} pending */
+  async safeGuiArchiveHome(pending) {
     const { guiProfile, home } = this.options;
+    if (!guiProfile || resolve(home) !== resolve(guiProfile, "areal-core")) return false;
+    // 登记失败与真正备份之间目录可能被替换，两次都核对路径和目录身份。
+    const profile = await realpath(guiProfile);
+    const current = await lstat(home);
+    return (
+      this.home === join(profile, "areal-core") &&
+      current.isDirectory() &&
+      current.dev === pending.dev &&
+      current.ino === pending.ino &&
+      !this.home.split(sep).includes(".areal") &&
+      !(await pathExists(join(home, ".git"))) &&
+      // 备份后新建的空目录即使再次收到同一错误，也没有可供备份的数据。
+      (await readdir(home)).length > 0
+    );
+  }
+  async archiveGuiData() {
     if (
-      !pending ||
-      !guiProfile ||
+      !this.pendingGuiHome ||
       this.archiving ||
       this.connecting ||
       this.disposed ||
@@ -429,40 +445,35 @@ class SharedCoreBackend {
       this.hostStopInFlight ||
       this.hostReferences.size ||
       this.connectionState.state !== "unavailable" ||
-      this.connectionState.code !== "migrationPending"
+      this.connectionState.recovery !== "archiveGuiData"
     )
       throw new Error("GUI archive unavailable");
-    this.archiving = true;
+    this.archiving = this.archiveAndReconnect(this.pendingGuiHome);
+    return this.archiving;
+  }
+  /** @param {import("node:fs").Stats} pending */
+  async archiveAndReconnect(pending) {
     try {
-      // 只允许移动登记失败时的原目录，拒绝路径覆盖、符号链接和目录替换。
-      const profile = await realpath(guiProfile);
-      const current = await lstat(home);
-      if (
-        resolve(home) !== resolve(guiProfile, "areal-core") ||
-        this.home !== join(profile, "areal-core") ||
-        !current.isDirectory() ||
-        current.dev !== pending.dev ||
-        current.ino !== pending.ino ||
-        this.home.split(sep).includes(".areal") ||
-        (await pathExists(join(home, ".git")))
-      )
-        throw new Error("Unsafe GUI archive location");
       const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
       const base = this.home + ".backup-" + stamp;
       let backup = base;
-      for (let index = 1; await pathExists(backup); index++) backup = base + "-" + index;
+      for (let index = 1; await pathExists(backup); index++) {
+        if (index > 1000) throw new Error("No available GUI backup name");
+        backup = base + "-" + index;
+      }
+      if (!(await this.safeGuiArchiveHome(pending))) throw new Error("Unsafe GUI archive location");
       if (
         this.disposed ||
         this.pendingGuiHome !== pending ||
         this.hostStopInFlight ||
-        this.connectionState.code !== "migrationPending" ||
+        this.connectionState.recovery !== "archiveGuiData" ||
         this.connectionState.state !== "unavailable"
       )
         throw new Error("GUI archive canceled");
       await rename(this.home, backup);
       this.pendingGuiHome = undefined;
     } finally {
-      this.archiving = false;
+      this.archiving = undefined;
     }
     await this.init();
   }
@@ -530,6 +541,9 @@ class SharedCoreBackend {
             state: "unavailable",
             message: takeoverMessage,
             ...(typeof failure.code === "string" ? { code: failure.code } : {}),
+            ...(this.pendingGuiHome && !this.hostReferences.size
+              ? { recovery: "archiveGuiData" }
+              : {}),
             ...(record(error) && error.prerequisite ? { prerequisite: error.prerequisite } : {}),
           };
           if (
@@ -611,8 +625,11 @@ class SharedCoreBackend {
       try {
         await source.init({ deferCredentials: true });
       } catch (error) {
-        if (desktopError(error).code === "migrationPending")
-          this.pendingGuiHome = await stat(this.home);
+        if (desktopError(error).code === "migrationPending") {
+          const pending = await lstat(this.home).catch(() => undefined);
+          if (pending && (await this.safeGuiArchiveHome(pending).catch(() => false)))
+            this.pendingGuiHome = pending;
+        }
         throw error;
       }
       this.setStartupStage("workbench");
@@ -1032,7 +1049,7 @@ class SharedCoreBackend {
   }
   /** @param {{strategy:'ifIdle'|'cancel',requestId?:string,expectedTarget?:{home:string,hostId:string,generation:string}}} options @returns {Promise<HostLifecycleResult>} */
   async requestHostStop({ strategy, requestId, expectedTarget }) {
-    if (this.initializing || this.connecting)
+    if (this.initializing || this.connecting || this.archiving)
       throw Object.assign(new Error("后台连接或更新仍在处理中，请完成后停止 Host"), {
         code: "LIFECYCLE_BLOCKED",
       });
@@ -1237,6 +1254,7 @@ class SharedCoreBackend {
     await this.desktopOwner.finish();
   }
   async waitForApplicationReady() {
+    if (this.archiving) await this.archiving.catch(() => {});
     if (this.connecting) await this.connecting.catch(() => {});
   }
   async prepareQuit() {

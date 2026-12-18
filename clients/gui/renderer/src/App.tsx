@@ -649,6 +649,7 @@ function AppContent({ services }: { services: PlatformServices }) {
         />
         {!session.readOnly && !isQuitting && (
           <BackendStatusNotice
+            initialReleased={initialReleased}
             summary={snapshot.serviceSummary}
             connection={snapshot.connection}
             lifecycle={snapshot.lifecycle}

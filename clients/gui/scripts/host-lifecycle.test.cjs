@@ -2027,16 +2027,16 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
   );
 });
 
-test("desktop archive IPC only moves pending GUI data once and reconnects", async (t) => {
-  const { mkdtemp, readdir, rm } = require("node:fs/promises");
+async function archiveFixture(t, scenario = "") {
+  const { rm, symlink, rename } = require("node:fs/promises");
   const {
     registerDesktopIpcHandlers,
   } = require("../app/src/core/generated/desktop-ipc-handlers.cjs");
   stubElectronStorage(t);
-  const root = await realpath(await mkdtemp("/tmp/gui-archive-"));
+  const root = await realpath(await trackedMkdtemp("/tmp/gui-archive-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const guiProfile = join(root, "profile");
-  const home = join(guiProfile, "areal-core");
+  const guiProfile = join(root, scenario === ".areal" ? ".areal" : "", "profile");
+  const home = join(guiProfile, scenario === "custom" ? "custom" : "areal-core");
   const hostHome = join(root, ".areal");
   const backend = new SharedCoreBackend({
     app: { getPath: () => root },
@@ -2051,11 +2051,25 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
     require.resolve("../app/package.json"),
   )("@areal/client/gui-source");
   backend.desktopOwner.connect = async () => {};
-  t.mock.method(GuiSourceSession.prototype, "init", async () => {
-    throw Object.assign(new Error("source import required"), { code: "migrationPending" });
-  });
-  await mkdir(home, { recursive: true });
+  if (scenario === "credentials") t.mock.method(GuiSourceSession.prototype, "init", async () => {});
+  t.mock.method(
+    GuiSourceSession.prototype,
+    scenario === "credentials" ? "prepareNative" : "init",
+    async () => {
+      if (scenario === "missing") await rename(home, join(guiProfile, "moved"));
+      throw Object.assign(new Error("source import required"), { code: "migrationPending" });
+    },
+  );
   await mkdir(hostHome);
+  await mkdir(guiProfile, { recursive: true });
+  if (scenario === "symlink") {
+    const target = join(root, "target");
+    await mkdir(target);
+    await symlink(target, home, "dir");
+  } else {
+    await mkdir(home);
+  }
+  if (scenario === ".git") await mkdir(join(home, ".git"));
   await writeFile(join(home, "projects.json"), "old");
   await writeFile(join(hostHome, "config.toml"), "cli");
   await writeFile(join(guiProfile, "sibling"), "other");
@@ -2067,8 +2081,15 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
     onDesktopIpc() {},
     nativeTheme: { on() {} },
   });
-  const archive = (...args) => handlers.get("areal-core:archive-gui-data")("trusted", ...args);
+  const invoke = handlers.get("areal-core:archive-gui-data");
+  const archive = (...args) => invoke("trusted", ...args);
   await assert.rejects(backend.init(), { code: "migrationPending" });
+  return { backend, archive, invoke, home, hostHome, guiProfile };
+}
+
+test("desktop archive IPC only moves pending GUI data once and reconnects", async (t) => {
+  const { readdir } = require("node:fs/promises");
+  const { backend, archive, invoke, home, hostHome, guiProfile } = await archiveFixture(t);
   let attempts = 0;
   backend.initializeHostBackend = async () => {
     attempts++;
@@ -2077,6 +2098,8 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
     backend.connectionState = { state: "ready" };
   };
   assert.equal(backend.snapshot().connection.code, "migrationPending");
+  assert.equal(backend.snapshot().connection.recovery, "archiveGuiData");
+  await assert.rejects(invoke("untrusted"), { code: "ERR_ASSERTION" });
   await assert.rejects(archive(hostHome));
   const { rename, stat } = require("node:fs/promises");
   const original = await stat(home);
@@ -2090,8 +2113,13 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
   const collision = "areal-core.backup-20260101-000000";
   await mkdir(join(guiProfile, collision));
   const first = archive();
+  const ready = backend.waitForApplicationReady().then(() => backend.snapshot().connection.state);
+  await assert.rejects(backend.requestHostStop({ strategy: "ifIdle" }), {
+    code: "LIFECYCLE_BLOCKED",
+  });
   await assert.rejects(archive());
   await first;
+  assert.equal(await ready, "ready");
   assert.equal(backend.snapshot().connection.state, "ready");
   await assert.rejects(archive());
   assert.equal(attempts, 1);
@@ -2101,4 +2129,41 @@ test("desktop archive IPC only moves pending GUI data once and reconnects", asyn
   assert.equal(await readFile(join(backup, "projects.json"), "utf8"), "old");
   assert.equal(await readFile(join(hostHome, "config.toml"), "utf8"), "cli");
   assert.equal(await readFile(join(guiProfile, "sibling"), "utf8"), "other");
+});
+
+for (const scenario of ["symlink", ".git", ".areal", "custom", "credentials", "missing"]) {
+  test(`desktop archive is unavailable for ${scenario}`, async (t) => {
+    const { backend, archive } = await archiveFixture(t, scenario);
+    const connection = backend.snapshot().connection;
+    assert.equal(connection.code, "migrationPending");
+    assert.equal(connection.message, "source import required");
+    assert.equal(connection.recovery, undefined);
+    await assert.rejects(archive());
+  });
+}
+
+test("desktop archive preserves the backup if reconnect fails", async (t) => {
+  const { readdir } = require("node:fs/promises");
+  const { backend, archive, home, guiProfile } = await archiveFixture(t);
+  await assert.rejects(archive(), { code: "migrationPending" });
+  assert.equal(backend.pendingGuiHome, undefined);
+  assert.equal(backend.snapshot().connection.recovery, undefined);
+  assert.deepEqual(await readdir(home), []);
+  const backups = (await readdir(guiProfile)).filter((name) =>
+    name.startsWith("areal-core.backup-"),
+  );
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(join(guiProfile, backups[0], "projects.json"), "utf8"), "old");
+  await assert.rejects(archive(), /archive unavailable/);
+  await assert.rejects(backend.init(), { code: "migrationPending" });
+  await assert.rejects(archive(), /archive unavailable/);
+});
+
+test("desktop archive stops when backup names are exhausted", async (t) => {
+  const { archive, home, guiProfile } = await archiveFixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+  const base = join(guiProfile, "areal-core.backup-20260101-000000");
+  for (let index = 0; index <= 1000; index++) await mkdir(index ? base + "-" + index : base);
+  await assert.rejects(archive(), /backup name/);
+  assert.equal(await readFile(join(home, "projects.json"), "utf8"), "old");
 });
