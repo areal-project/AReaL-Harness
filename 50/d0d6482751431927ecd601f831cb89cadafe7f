@@ -1,0 +1,33 @@
+docs/development/testing.en.md
+  s_9249e138f53286::t_b402600e1d1501 76
+runtime/exec-native/src/linux_reaper.rs
+  s_9249e138f53286::t_a6a6cbc29c0889 46-48,50
+tests/e2e/docker/Dockerfile
+  s_9249e138f53286::t_a6a6cbc29c0889 63,65
+runtime/host-tools/src/lib.rs
+  s_9249e138f53286::t_b402600e1d1501 352,552,554,558,561
+  s_9249e138f53286::t_a6a6cbc29c0889 353-363,365-366,370-374,549-551,553,555-557,559-560,562-564
+  s_9249e138f53286::t_cae8bed8a5e0e0 364,565-566
+docs/development/testing.md
+  s_9249e138f53286::t_b402600e1d1501 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "50d0d6482751431927ecd601f831cb89cadafe7f",
+  "prompts": {},
+  "sessions": {
+    "s_9249e138f53286": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2885c-d3ec-7e52-8415-daec30f73d02",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a6a6cbc29c0889": 1,
+    "t_b402600e1d1501": 1
+  }
+}
