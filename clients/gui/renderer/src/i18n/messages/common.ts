@@ -872,6 +872,36 @@ export const commonMessages = {
   },
   "startup.diagnostics": { "zh-CN": "诊断信息", en: "Diagnostics" },
   "startup.quitting": { "zh-CN": "正在退出…", en: "Quitting…" },
+  "startup.olderData": {
+    "zh-CN": "先备份旧版数据",
+    en: "Back up your previous data",
+  },
+  "startup.backupDetails": {
+    "zh-CN": "新版无法直接读取旧版数据。备份后会自动打开空白工作台。",
+    en: "This version can’t read your old data. After the backup, a fresh workbench will open automatically.",
+  },
+  "startup.chatsAndSettings": {
+    "zh-CN": "旧会话和设置",
+    en: "Previous chats and settings",
+  },
+  "startup.backupLocation": {
+    "zh-CN": "移至应用数据目录下的备份文件夹，名称中包含备份时间。",
+    en: "Moved to a dated backup folder in the app’s data directory.",
+  },
+  "startup.unchanged": {
+    "zh-CN": "代码仓库和命令行配置",
+    en: "Repositories and CLI settings",
+  },
+  "startup.repositories": {
+    "zh-CN": "项目文件和 ~/.areal 中的配置会原样保留。",
+    en: "Your project files and configuration in ~/.areal won’t change.",
+  },
+  "startup.archive": { "zh-CN": "备份旧数据并全新开始", en: "Back up old data & start fresh" },
+  "startup.archiving": { "zh-CN": "正在备份并启动…", en: "Backing up and starting…" },
+  "startup.archiveFailed": {
+    "zh-CN": "未能完成备份和启动，请查看诊断信息后重试。",
+    en: "Couldn’t finish backing up and starting. Check diagnostics and try again.",
+  },
   "startup.failed": {
     "zh-CN": "暂时无法完成加载，请重试或查看诊断信息。",
     en: "Couldn’t finish loading. Try again or open diagnostics.",

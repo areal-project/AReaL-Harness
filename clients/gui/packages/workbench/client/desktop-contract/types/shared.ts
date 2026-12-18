@@ -196,6 +196,7 @@ export type ProjectCapabilities = {
 };
 
 export type DesktopConnection = {
+  code?: string;
   state: "connecting" | "ready" | "unavailable";
   message?: string;
   recovery?: "check" | "reconnect";

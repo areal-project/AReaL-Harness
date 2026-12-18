@@ -304,6 +304,9 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     async presentReady() {
       await bridge.presentReady();
     },
+    async archiveGuiData() {
+      await bridge.archiveGuiData();
+    },
     installCommandLineTools: async () => readInstallation(await bridge.installCommandLineTools()),
     shell: {
       hostLifecycle: bridge.hostLifecycle,

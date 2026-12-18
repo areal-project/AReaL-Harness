@@ -96,6 +96,7 @@ export const ERROR_CODES = {
   HISTORY_CURSOR_STALE: { action: "refresh", retryable: false },
   RESPONSE_TOO_LARGE: { action: "none", retryable: false },
   MIGRATION_PENDING: { action: "none", retryable: false },
+  migrationPending: { message: "errors.migrationPending", action: "none", retryable: false },
   migrationBlocked: { message: "errors.MIGRATION_PENDING", action: "none", retryable: false },
   UNSUPPORTED_PROFILE: { action: "openSettings", retryable: false },
   PROFILE_NOT_SUPPORTED: { action: "openSettings", retryable: false },

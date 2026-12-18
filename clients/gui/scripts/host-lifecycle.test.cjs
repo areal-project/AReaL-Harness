@@ -1966,8 +1966,7 @@ test("named shell handlers authorize the sender and import only the selected pro
   ]);
 });
 
-test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injected showMessageBox", async (t) => {
-  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-ui-"));
+function stubElectronStorage(t) {
   const electronId = require.resolve("electron", { paths: [join(__dirname, "../app")] });
   const previousElectron = require.cache[electronId];
   require.cache[electronId] = {
@@ -1980,6 +1979,11 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
     if (previousElectron) require.cache[electronId] = previousElectron;
     else delete require.cache[electronId];
   });
+}
+
+test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injected showMessageBox", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-ui-"));
+  stubElectronStorage(t);
   let dialogCalls = 0;
   const backend = new SharedCoreBackend({
     app: { getPath: () => root, isPackaged: false },
@@ -2021,4 +2025,80 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
     backend.connectionState.message &&
       !/Desktop startup canceled/.test(backend.connectionState.message),
   );
+});
+
+test("desktop archive IPC only moves pending GUI data once and reconnects", async (t) => {
+  const { mkdtemp, readdir, rm } = require("node:fs/promises");
+  const {
+    registerDesktopIpcHandlers,
+  } = require("../app/src/core/generated/desktop-ipc-handlers.cjs");
+  stubElectronStorage(t);
+  const root = await realpath(await mkdtemp("/tmp/gui-archive-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const guiProfile = join(root, "profile");
+  const home = join(guiProfile, "areal-core");
+  const hostHome = join(root, ".areal");
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root },
+    home,
+    guiProfile,
+    hostHome,
+    harnessHome: hostHome,
+    binary: "/unused",
+    prerequisiteCheck: async () => {},
+  });
+  const { GuiSourceSession } = require("node:module").createRequire(
+    require.resolve("../app/package.json"),
+  )("@areal/client/gui-source");
+  backend.desktopOwner.connect = async () => {};
+  t.mock.method(GuiSourceSession.prototype, "init", async () => {
+    throw Object.assign(new Error("source import required"), { code: "migrationPending" });
+  });
+  await mkdir(home, { recursive: true });
+  await mkdir(hostHome);
+  await writeFile(join(home, "projects.json"), "old");
+  await writeFile(join(hostHome, "config.toml"), "cli");
+  await writeFile(join(guiProfile, "sibling"), "other");
+  const handlers = new Map();
+  registerDesktopIpcHandlers({
+    serviceBackend: backend,
+    windowController: { trusted: (event) => assert.equal(event, "trusted") },
+    handleDesktopIpc: (name, handler) => handlers.set(name, handler),
+    onDesktopIpc() {},
+    nativeTheme: { on() {} },
+  });
+  const archive = (...args) => handlers.get("areal-core:archive-gui-data")("trusted", ...args);
+  await assert.rejects(backend.init(), { code: "migrationPending" });
+  let attempts = 0;
+  backend.initializeHostBackend = async () => {
+    attempts++;
+    assert.deepEqual(await readdir(home), []);
+    backend.status.connected = true;
+    backend.connectionState = { state: "ready" };
+  };
+  assert.equal(backend.snapshot().connection.code, "migrationPending");
+  await assert.rejects(archive(hostHome));
+  const { rename, stat } = require("node:fs/promises");
+  const original = await stat(home);
+  const moved = join(guiProfile, "moved");
+  await rename(home, moved);
+  await mkdir(home);
+  await assert.rejects(archive(), /Unsafe GUI archive/);
+  await rename(home, join(guiProfile, "replacement"));
+  await rename(moved, home);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+  const collision = "areal-core.legacy-backup-20260101-000000";
+  await mkdir(join(guiProfile, collision));
+  const first = archive();
+  await assert.rejects(archive());
+  await first;
+  assert.equal(backend.snapshot().connection.state, "ready");
+  await assert.rejects(archive());
+  assert.equal(attempts, 1);
+  assert.deepEqual(await readdir(join(guiProfile, collision)), []);
+  const backup = join(guiProfile, collision + "-1");
+  assert.equal((await stat(backup)).ino, original.ino);
+  assert.equal(await readFile(join(backup, "projects.json"), "utf8"), "old");
+  assert.equal(await readFile(join(hostHome, "config.toml"), "utf8"), "cli");
+  assert.equal(await readFile(join(guiProfile, "sibling"), "utf8"), "other");
 });

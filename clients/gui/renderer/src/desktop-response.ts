@@ -59,6 +59,7 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
   connection: z
     .object({
       state: z.enum(["connecting", "ready", "unavailable"]),
+      code: z.string().optional(),
       message: z.string().optional(),
       recovery: z.enum(["check", "reconnect"]).optional(),
       prerequisite: z

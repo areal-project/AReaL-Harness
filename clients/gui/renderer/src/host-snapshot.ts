@@ -1062,14 +1062,15 @@ export function createHostSnapshotProjector(
           sideConnectionId: connection.identity.connectionId,
         }),
         // 握手、目录基线和自动退避都属于加载；仅桌面连接所有者的明确失败提供恢复入口。
-        connection: fresh
-          ? { state: "ready" }
-          : desktopSnapshot?.connection?.state === "unavailable"
+        connection:
+          desktopSnapshot?.connection?.state === "unavailable"
             ? desktopSnapshot.connection
-            : {
-                state: "connecting",
-                ...(connectionStage ? { stage: connectionStage } : {}),
-              },
+            : fresh
+              ? { state: "ready" }
+              : {
+                  state: "connecting",
+                  ...(connectionStage ? { stage: connectionStage } : {}),
+                },
         desktopCapabilities: { currentCommands: desktop !== undefined },
         library: libraryValue,
       },

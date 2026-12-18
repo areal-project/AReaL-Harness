@@ -3,7 +3,8 @@
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { randomUUID } = require("node:crypto");
-const { mkdir, realpath, stat } = require("node:fs/promises");
+const { join, resolve, sep } = require("node:path");
+const { lstat, mkdir, realpath, rename, stat } = require("node:fs/promises");
 const { DesktopHostOwner, HostClient, executeHost } = require("@areal/client/node");
 const {
   inspectBlocker,
@@ -24,6 +25,16 @@ const {
   readGuiProcessResponse,
 } = require("./gui-resource-contract.cjs");
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
+/** @param {string} path */
+async function pathExists(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (record(error) && error.code === "ENOENT") return false;
+    throw error;
+  }
+}
 /** @param {number} ms */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** @param {unknown} error */
@@ -129,12 +140,15 @@ class SharedCoreBackend {
     };
     /** @type {{connected:boolean,busy?:boolean}} */
     this.status = { connected: false };
-    /** @type {{state:string,stage?:string,message?:string,recovery?:string,prerequisite?:unknown}} */
+    /** @type {{state:string,stage?:string,code?:string,message?:string,recovery?:string,prerequisite?:unknown}} */
     this.connectionState = { state: "connecting" };
     /** @type {string|undefined} */
     this.startupStage = undefined;
     this.revision = 0;
     this.initializing = false;
+    this.archiving = false;
+    /** @type {import("node:fs").Stats|undefined} */
+    this.pendingGuiHome = undefined;
     /** @type {Map<string,GuiTerminal>} */
     this.guiTerminals = new Map();
     this.terminalConnections = NativeTerminalOwners.forOwner(this);
@@ -392,10 +406,9 @@ class SharedCoreBackend {
           /** @param {unknown} error */ (error) => {
             if (canRetryConnection(error)) return;
             this.reconnectBlocked = true;
-            this.connectionState = {
-              state: "unavailable",
-              message: desktopError(error).message,
-            };
+            // init 已发布包含错误码和恢复信息的失败快照。
+            if (this.connectionState.state !== "unavailable")
+              this.connectionState = { state: "unavailable", message: desktopError(error).message };
             this.onChange();
           },
         )
@@ -403,8 +416,59 @@ class SharedCoreBackend {
     }, delay);
     this.reconnectTimer.unref?.();
   }
+  async archiveGuiData() {
+    const pending = this.pendingGuiHome;
+    const { guiProfile, home } = this.options;
+    if (
+      !pending ||
+      !guiProfile ||
+      this.archiving ||
+      this.connecting ||
+      this.disposed ||
+      this.status.connected ||
+      this.hostStopInFlight ||
+      this.hostReferences.size ||
+      this.connectionState.state !== "unavailable" ||
+      this.connectionState.code !== "migrationPending"
+    )
+      throw new Error("GUI archive unavailable");
+    this.archiving = true;
+    try {
+      // 只允许移动登记失败时的原目录，拒绝路径覆盖、符号链接和目录替换。
+      const profile = await realpath(guiProfile);
+      const current = await lstat(home);
+      if (
+        resolve(home) !== resolve(guiProfile, "areal-core") ||
+        this.home !== join(profile, "areal-core") ||
+        !current.isDirectory() ||
+        current.dev !== pending.dev ||
+        current.ino !== pending.ino ||
+        this.home.split(sep).includes(".areal") ||
+        (await pathExists(join(home, ".git")))
+      )
+        throw new Error("Unsafe GUI archive location");
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+      const base = this.home + ".legacy-backup-" + stamp;
+      let backup = base;
+      for (let index = 1; await pathExists(backup); index++) backup = base + "-" + index;
+      if (
+        this.disposed ||
+        this.pendingGuiHome !== pending ||
+        this.hostStopInFlight ||
+        this.connectionState.code !== "migrationPending" ||
+        this.connectionState.state !== "unavailable"
+      )
+        throw new Error("GUI archive canceled");
+      await rename(this.home, backup);
+      this.pendingGuiHome = undefined;
+    } finally {
+      this.archiving = false;
+    }
+    await this.init();
+  }
   /** @param {{automatic?:boolean}} [options] @returns {Promise<void>} */
   async init({ automatic = false } = {}) {
+    if (this.archiving) throw new Error("GUI archive in progress");
     if (this.disposed) throw new Error("GUI 连接已关闭");
     if (this.hostStopInFlight)
       throw Object.assign(new Error("Host 停止操作仍在处理中，请完成后重新连接"), {
@@ -417,6 +481,7 @@ class SharedCoreBackend {
         if (this.status.connected && !this.hostReferences.size) return;
         this.clearReconnect();
         this.initializing = true;
+        this.pendingGuiHome = undefined;
         this.verifiedDesktopHost = undefined;
         this.connectionState = { state: "connecting" };
         this.onChange();
@@ -464,6 +529,7 @@ class SharedCoreBackend {
           this.connectionState = {
             state: "unavailable",
             message: takeoverMessage,
+            ...(typeof failure.code === "string" ? { code: failure.code } : {}),
             ...(record(error) && error.prerequisite ? { prerequisite: error.prerequisite } : {}),
           };
           if (
@@ -541,7 +607,14 @@ class SharedCoreBackend {
         });
         return answer.response === 1;
       });
-      await source.init({ deferCredentials: true });
+      // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
+      try {
+        await source.init({ deferCredentials: true });
+      } catch (error) {
+        if (desktopError(error).code === "migrationPending")
+          this.pendingGuiHome = await stat(this.home);
+        throw error;
+      }
       this.setStartupStage("workbench");
       const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");

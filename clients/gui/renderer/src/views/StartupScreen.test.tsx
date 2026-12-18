@@ -12,7 +12,12 @@ vi.mock("./LazyWorkbenchSettings.js", () => ({ preloadWorkbenchSettings: () => {
 import { StartupScreen } from "./StartupScreen.js";
 
 function renderStartup(overrides?: {
-  connection?: { state: "connecting" | "ready" | "unavailable"; stage?: string; message?: string };
+  connection?: {
+    state: "connecting" | "ready" | "unavailable";
+    stage?: string;
+    code?: string;
+    message?: string;
+  };
   lifecycle?: {
     supported: boolean;
     operations: [];
@@ -24,12 +29,18 @@ function renderStartup(overrides?: {
   delayed?: boolean;
   quitting?: boolean;
   backendPending?: boolean;
+  backendError?: string;
   settingsPage?: ReturnType<typeof createElement>;
 }) {
   return renderToStaticMarkup(
     <QuitProgressProvider quitting={overrides?.quitting ?? false}>
       <StartupScreen
-        services={{ capabilities: { mutations: true, native: true, settings: [] } } as never}
+        services={
+          {
+            archiveGuiData: vi.fn(),
+            capabilities: { mutations: true, native: true, settings: [] },
+          } as never
+        }
         state={{
           connection: overrides?.connection ?? { state: "connecting", stage: "host" },
           lifecycle: overrides?.lifecycle,
@@ -40,7 +51,10 @@ function renderStartup(overrides?: {
             refreshing: overrides?.refreshing ?? false,
             error: "",
           },
-          backend: { pending: overrides?.backendPending ?? false, error: "" },
+          backend: {
+            pending: overrides?.backendPending ?? false,
+            error: overrides?.backendError ?? "",
+          },
         }}
         settingsPage={overrides?.settingsPage}
         onCloseSettings={() => {}}
@@ -121,4 +135,23 @@ it("renders settings view with back button when settingsPage is active during st
   });
   expect(html).toContain("startup.back");
   expect(html).toContain("SettingsBody");
+});
+
+it("only offers a fresh start for a confirmed desktop source failure", () => {
+  const connection = {
+    state: "unavailable" as const,
+    code: "migrationPending",
+    message: "source import required",
+  };
+  const html = renderStartup({ connection, delayed: true });
+  expect(html).toContain("startup.archive");
+  expect(html).not.toContain("startup.delayed");
+  expect(html).toContain("startup.reconnect");
+  expect(html).toContain("startup.quit");
+  expect(renderStartup({ connection: { ...connection, code: "DISCONNECTED" } })).not.toContain(
+    "startup.archive",
+  );
+  expect(
+    renderStartup({ connection: { state: "ready" }, delayed: true, backendError: "offline" }),
+  ).toContain("startup.failed");
 });

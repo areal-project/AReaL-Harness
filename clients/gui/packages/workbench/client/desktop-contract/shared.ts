@@ -515,6 +515,7 @@ function resourceRef(
 function desktopConnection(value: unknown): value is DesktopConnection {
   return (
     modelRecord(value) &&
+    (value.code === undefined || typeof value.code === "string") &&
     ["connecting", "ready", "unavailable"].some((state) => value.state === state) &&
     (value.message === undefined || typeof value.message === "string") &&
     (value.recovery === undefined ||
