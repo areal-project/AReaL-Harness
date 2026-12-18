@@ -6,12 +6,14 @@ const hooks = vi.hoisted(() => ({
   resize: () => {},
   refs: new Map<number, { current: unknown }>(),
   effects: [] as Array<{ deps?: unknown[]; cleanup?: () => void }>,
+  layouts: [] as Array<() => void>,
   refIdx: 0,
   effectIdx: 0,
   reset() {
     for (const effect of this.effects) effect.cleanup?.();
     this.refs.clear();
     this.effects = [];
+    this.layouts = [];
     this.refIdx = 0;
     this.effectIdx = 0;
   },
@@ -71,8 +73,11 @@ vi.mock("react", async (importOriginal) => {
         deps.some((value, i) => !Object.is(value, prev.deps![i]));
       if (changed) {
         prev?.cleanup?.();
-        const cleanup = fn() || undefined;
-        hooks.effects[idx] = { deps, cleanup };
+        // React 先清理所有旧布局副作用，再执行新布局，避免旧会话清理覆盖新阅读状态。
+        hooks.layouts.push(() => {
+          const cleanup = fn() || undefined;
+          hooks.effects[idx] = { deps, cleanup };
+        });
       }
     },
   };
@@ -125,7 +130,7 @@ vi.mock("../conversationReadingDom.js", async () => {
         writeTop(mock.scrollTop + delta);
       }
     },
-    scrollTurnStart: () => {},
+    positionTurnStart: () => "placed",
   };
 });
 
@@ -194,13 +199,13 @@ function createMockScroller(initial: {
     },
     set scrollTop(value: number) {
       const before = _scrollTop;
-      const maxTop = Math.max(0, _scrollHeight - _clientHeight);
+      const maxTop = Math.max(0, _scrollHeight - scroller.clientHeight);
       const next = Math.max(0, Math.min(maxTop, value));
       _scrollTop = next;
       writes.push({ before, after: next, delta: next - before });
     },
     setRawScrollTop(value: number) {
-      const maxTop = Math.max(0, _scrollHeight - _clientHeight);
+      const maxTop = Math.max(0, _scrollHeight - scroller.clientHeight);
       _scrollTop = Math.max(0, Math.min(maxTop, value));
     },
     anchorDocTop: initial.anchorDocTop ?? 3000,
@@ -281,6 +286,7 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     scroller: MockScroller,
     owner: string,
     reflow?: VirtualReadingOptions["widthReflow"],
+    initial?: "decision" | "tool" | "turnStart",
   ) {
     const history = {
       generation: "gen-1",
@@ -335,6 +341,7 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
           status: "inProgress",
           id: "new-tool",
         });
+      if (initial === "turnStart") thread.turns.shift();
       hooks.beginRender();
       position = useReadingPosition(nextOwner, history, turnId);
       position.container.current = scroller as unknown as HTMLDivElement;
@@ -351,11 +358,12 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
         reflow ? { widthReflow: reflow } : undefined,
         awaitingApproval,
       );
+      for (const layout of hooks.layouts.splice(0)) layout();
       return position;
     }
 
-    RenderReadingHarness(0);
-    return { render: RenderReadingHarness, getPosition: () => position };
+    RenderReadingHarness(0, initial === "tool", initial === "decision" || initial === "turnStart");
+    return { render: RenderReadingHarness, getPosition: () => position, history };
   }
 
   it("holds an in-progress tool followed by concurrent commentary", () => {
@@ -366,14 +374,66 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     hooks.resize();
     expect(scroller.scrollTop).toBe(600);
   });
-  it("holds the new owner on entry with an existing decision", () => {
+  it.each(["decision", "tool"] as const)(
+    "lands at the tail on cold mount with an existing %s, then holds the reading line",
+    (initial) => {
+      const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340, scrollTop: 0 });
+      const { getPosition } = mountReadingPair(scroller, "cold", undefined, initial);
+      expect(scroller.scrollTop).toBe(740);
+      scroller.clientHeight -= 140;
+      hooks.resize();
+      expect(scroller.scrollTop).toBe(740);
+      expect(getPosition().reading.current.kind).toBe("following");
+    },
+  );
+
+  it("lands at the new owner's tail before holding through decision growth and refresh", () => {
     const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
-    const { render } = mountReadingPair(scroller, "old");
+    const { render, history, getPosition } = mountReadingPair(scroller, "old");
     scroller.scrollHeight += 140;
     render(0, false, true, "new");
+    expect(scroller.scrollTop).toBe(740);
+    scroller.clientHeight -= 140;
     hooks.resize();
-    expect(scroller.scrollTop).toBe(600);
+    expect(scroller.scrollTop).toBe(740);
+    history.generation = "gen-2";
+    render(1, false, true, "new");
+    expect(scroller.scrollTop).toBe(740);
+    expect(getPosition().reading.current.kind).toBe("following");
   });
+
+  it("keeps a remembered position during history restore even with an existing decision", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340 });
+    readingViews.set("saved", {
+      top: 275,
+      following: false,
+      atTail: false,
+      anchor: { turnId: "older", itemId: "earlier", blockIndex: 0, offset: 20 },
+    });
+    const { getPosition } = mountReadingPair(scroller, "saved", undefined, "decision");
+    expect(getPosition().reading.current.kind).toBe("restoring");
+    expect(scroller.scrollTop).toBe(275);
+  });
+
+  it("leaves the first turn start target in charge on entry", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1340 });
+    scroller.querySelectorAll = () => [
+      { dataset: { turnId: "turn-1" }, querySelector: () => ({}) },
+    ];
+    readingViews.set("fresh", {
+      top: 0,
+      following: true,
+      atTail: true,
+      pendingTurnStart: { owner: "fresh" },
+    });
+    const { getPosition } = mountReadingPair(scroller, "fresh", undefined, "turnStart");
+    expect(getPosition().reading.current).toMatchObject({
+      kind: "following",
+      target: { kind: "turnStart", turnId: "turn-1" },
+    });
+    expect(scroller.writes).toEqual([]);
+  });
+
   it("discards stale response space on a new turn while holding", () => {
     const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1400 });
     const { render, getPosition } = mountReadingPair(scroller, "response");

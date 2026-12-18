@@ -285,7 +285,7 @@ export function createWindowController(options: WindowControllerOptions) {
 
   let visibleOwner: BrowserWindow | undefined;
   function didShow(owner: BrowserWindow) {
-    if (window !== owner || visibleOwner === owner) return;
+    if (window !== owner || owner.isDestroyed() || visibleOwner === owner) return;
     visibleOwner = owner;
     browserWindowClosed = false;
     announceWindowOpened();
@@ -350,6 +350,7 @@ export function createWindowController(options: WindowControllerOptions) {
     // 补发打开通知，使已结算的侧聊连接恢复；迟到的 show 不能重复开启。
     const owner = window;
     owner.show();
+    if (owner.isDestroyed()) return;
     if (owner.isVisible?.()) didShow(owner);
     owner.focus();
   }

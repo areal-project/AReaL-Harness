@@ -424,6 +424,7 @@ export function useReadingLayout(
       reflowTop = undefined;
       virtualOptionsRef.current?.widthReflow?.cancel({ clearAnchor: true });
     };
+    let firstOwnerLayout = switched;
     const reconcileGeometryTransaction = (fromCommit = false) => {
       const virt = virtualOptionsRef.current?.virtualizer;
       const widthReflow = virtualOptionsRef.current?.widthReflow;
@@ -525,7 +526,10 @@ export function useReadingLayout(
         const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
         const prevViewport = readingViewport.current;
         const heightGrew = !prevViewport || element.scrollHeight > prevViewport.scrollHeight + 0.5;
-        if (!holdTail.current && (remaining > 2 || (remaining > 0.5 && heightGrew))) {
+        // 首次进入要先按新会话的占位高度落到尾部，审批只冻结此后的尺寸变化。
+        if (firstOwnerLayout) {
+          scrollToTail(element, { force: true });
+        } else if (!holdTail.current && (remaining > 2 || (remaining > 0.5 && heightGrew))) {
           scrollToTail(element, { force: heightGrew });
         }
       } else if (
@@ -730,6 +734,7 @@ export function useReadingLayout(
           widthReflow?.captureProactive(element);
         }
       }
+      firstOwnerLayout = false;
       changedRows?.clear();
       readingViewport.current = {
         width: element.clientWidth,
