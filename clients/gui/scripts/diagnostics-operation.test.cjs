@@ -470,3 +470,30 @@ test("diagnostics offline collector isHostUuid matches shared Rust contract vect
     );
   }
 });
+
+test("Main samples lag only for visible workbenches or active diagnostics collections", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "diagnostics-lag-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const monitors = () =>
+    process.report
+      .getReport()
+      .libuv.filter((handle) => handle.type === "timer" && handle.is_active && handle.repeat === 10)
+      .length;
+  diagnostics.start({ role: "main", root, version: "1.2.3" });
+  assert.equal(monitors(), 0);
+  diagnostics.setWorkbenchVisible(true);
+  diagnostics.setWorkbenchVisible(true);
+  assert.equal(monitors(), 1);
+  diagnostics.setWorkbenchVisible(false);
+  assert.equal(monitors(), 0);
+  const pending = diagnostics.collect({ mainRoot: root });
+  const other = diagnostics.collect({ mainRoot: root });
+  assert.equal(monitors(), 1);
+  diagnostics.setWorkbenchVisible(true);
+  await Promise.all([pending, other]);
+  assert.equal(monitors(), 1);
+  diagnostics.setWorkbenchVisible(false);
+  assert.equal(monitors(), 0);
+  await assert.rejects(diagnostics.collect(null));
+  assert.equal(monitors(), 0);
+});

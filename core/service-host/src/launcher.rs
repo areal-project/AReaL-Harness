@@ -1070,7 +1070,7 @@ async fn launch(
 async fn check_system_python() -> Result<()> {
     const REQUIRED: &str = "macOS Runtime requires a working /usr/bin/python3; install Xcode Command Line Tools (xcode-select --install) and retry";
     let mut child = tokio::process::Command::new("/usr/bin/python3")
-        .args(["-I", "-S", "-c", "import subprocess,sys"])
+        .args(["-I", "-S", "-c", "import select,subprocess,sys"])
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())

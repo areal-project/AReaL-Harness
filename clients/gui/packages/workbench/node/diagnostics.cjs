@@ -209,6 +209,23 @@ const QUIT_STAGES = new Set([
 /** @type {Recorder | undefined} */
 let recorder;
 let initialized = false;
+/** @type {ReturnType<typeof monitorEventLoopDelay> | undefined} */
+let eventLoop;
+let workbenchVisible = false;
+let collections = 0;
+
+function updateLagSampling() {
+  if (workbenchVisible || collections) eventLoop?.enable();
+  else eventLoop?.disable();
+}
+
+/** @param {boolean} visible */
+function setWorkbenchVisible(visible) {
+  if (workbenchVisible === visible) return;
+  workbenchVisible = visible;
+  updateLagSampling();
+}
+
 /** @param {unknown} value @returns {value is Record<string,unknown>} */
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 /** @param {unknown} value */
@@ -894,8 +911,10 @@ function start({ role, root, appRunId, version, packaged }) {
       code: errorCode(reason),
     }),
   );
-  const eventLoop = role === "main" ? monitorEventLoopDelay({ resolution: 10 }) : null;
-  eventLoop?.enable();
+  if (role === "main") {
+    eventLoop = monitorEventLoopDelay({ resolution: 10 });
+    updateLagSampling();
+  }
   process.once("exit", (exitCode) => {
     eventLoop?.disable();
     record({ type: "process-exit", exitCode });
@@ -1097,7 +1116,25 @@ function projectHostBundle(value) {
   };
 }
 /** @param {{mainRoot:string,desktopRoot?:string,hostRoot?:string,hostDiagnostics?:unknown,coreRoot?:string,instance?:Parameters<typeof instanceSelection>[0]}} roots */
-async function collect({ mainRoot, desktopRoot, hostRoot, hostDiagnostics, coreRoot, instance }) {
+async function collect(roots) {
+  collections++;
+  updateLagSampling();
+  try {
+    return await collectReport(roots);
+  } finally {
+    collections--;
+    updateLagSampling();
+  }
+}
+/** @param {Parameters<typeof collect>[0]} roots */
+async function collectReport({
+  mainRoot,
+  desktopRoot,
+  hostRoot,
+  hostDiagnostics,
+  coreRoot,
+  instance,
+}) {
   const omissions = {
     rejectedEntries: 0,
     invalidLines: 0,
@@ -1649,6 +1686,7 @@ function errorCode(error) {
 }
 module.exports = {
   start,
+  setWorkbenchVisible,
   record,
   withOperation,
   startCrashReporter,
