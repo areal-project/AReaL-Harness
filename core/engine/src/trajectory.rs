@@ -45,7 +45,7 @@ impl Budget {
     }
     fn claim(&self, bytes: usize) -> bool {
         self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
                 used.checked_add(bytes).filter(|n| *n <= self.limit)
             })
             .is_ok()

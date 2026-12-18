@@ -82,7 +82,7 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 ### 3.4 NSH Experimental Workspace & Host Integration Guardrails
 
 - `clients/nsh/` connects strictly as an **ordinary Host WebSocket protocol client** and must never call `frontend.subscribe` or spoof the Electron native frontend `source` (preventing `COMMAND_CONFLICT` in `core/host/src/workbench_frontend.rs`); Electron retains the Host lifecycle pipe and native tools.
-- Toolchain isolation: the root `rust-toolchain.toml` pins `rustc 1.94.0`, while `nsh 0.8.1` (`98b97b1`) requires `rustc >= 1.97`; `clients/nsh/rust-toolchain.toml` (`channel = "stable"`) and an isolated `[workspace]` keep the experimental crate decoupled from the main build.
+- The root and `clients/nsh/rust-toolchain.toml` both pin Rust 1.100.0. NSH keeps its own Cargo workspaces and lockfiles.
 - Added `nsh-ui-kit-isolation` and `nsh-feature-isolation` rules in `schemas/architecture-manifest.json` to block reverse imports into shell wiring, transports, Electron, or `core/host`.
 
 ---

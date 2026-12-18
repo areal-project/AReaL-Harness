@@ -82,7 +82,7 @@
 ### 3.4 NSH 实验目录与 Host 接入红线
 
 - `clients/nsh/` 作为普通 Host WebSocket 协议客户端接入，**禁止调用 `frontend.subscribe` 或伪造 Electron 原生前端 `source`**（避免触发 `core/host/src/workbench_frontend.rs` 的 `COMMAND_CONFLICT` 冲突），生命周期管道与原生工具继续由原 Electron 独占。
-- 工具链隔离：主仓 `rust-toolchain.toml` 锁定 `rustc 1.94.0`，而 `nsh 0.8.1`（`98b97b1`）依赖 `rustc >= 1.97`；已通过 `clients/nsh/rust-toolchain.toml`（`channel = "stable"`）与独立 `[workspace]` 隔离，不影响主仓构建。
+- 主仓与 `clients/nsh/rust-toolchain.toml` 均锁定 Rust 1.100.0。NSH 仍使用独立的 Cargo 工作区和锁文件。
 - 已在 `schemas/architecture-manifest.json` 注册 `nsh-ui-kit-isolation` 与 `nsh-feature-isolation` 两条规则，阻断 `ui-kit` / `features/*` 反向依赖壳层、传输层、Electron 或 `core/host`。
 
 ---

@@ -350,7 +350,7 @@ impl Engine {
             .max_threads
             .saturating_sub(self.thread_capacity_used(threads.len()));
         self.pending_thread_creations
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |pending| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |pending| {
                 (pending < available).then(|| pending + 1)
             })
             .map_err(|_| Error::Exhausted("thread capacity reached".into()))?;

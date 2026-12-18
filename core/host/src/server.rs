@@ -3019,18 +3019,14 @@ impl Host {
         let Some(generation) = self.ready_generation(id) else {
             return Ok(false);
         };
-        if self
+        Ok(self
             .schedules
             .connections
             .ready_until(self, id, &generation, deadline)
             .await
             .is_ok()
             && self.ready_generation(id).as_deref() == Some(generation.as_str())
-            && !stopped_or_stopping()
-        {
-            return Ok(true);
-        }
-        Ok(false)
+            && !stopped_or_stopping())
     }
     /// 规范普通唤醒入口：合并同项目在途启动、等待已有代际共享连接、并在安全边界内衔接 `ifIdle` 休眠。
     /// 显式恢复调度与崩溃遗留的 UNKNOWN 回执仍严格按原回执语义处理，绝不重放未知启动。

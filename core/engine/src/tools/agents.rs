@@ -355,7 +355,7 @@ impl Engine {
 }
 fn reserve(counter: &AtomicUsize, limit: usize, label: &str) -> anyhow::Result<()> {
     counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
             (used < limit).then_some(used + 1)
         })
         .map_err(|_| anyhow::anyhow!("{label} budget exhausted"))?;

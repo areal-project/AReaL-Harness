@@ -102,7 +102,7 @@ impl Manager {
                 .is_some_and(|t| t.allow_read_only_commands)
     }
     pub(super) fn publish(&self, hooks: Vec<BoundHook>, enabled: HashSet<String>) {
-        for (_, (plugin, _, token)) in self.invocations.lock().unwrap().iter() {
+        for (plugin, _, token) in self.invocations.lock().unwrap().values() {
             if !enabled.contains(plugin) {
                 token.cancel();
             }
@@ -120,7 +120,7 @@ impl Manager {
             .filter(|h| h.packaged)
             .map(|h| h.plugin_id.clone())
             .collect();
-        for (_, (plugin, is_packaged, token)) in self.invocations.lock().unwrap().iter() {
+        for (plugin, is_packaged, token) in self.invocations.lock().unwrap().values() {
             if *is_packaged && !current.contains_key(plugin) {
                 token.cancel();
             }
@@ -458,7 +458,7 @@ impl Engine {
             .map_err(invalid)?;
         *self.plugin_hooks.trust.write().unwrap() = candidate;
         if !p.enabled || !p.trusted || read_only_revoked {
-            for (_, (plugin, _, token)) in self.plugin_hooks.invocations.lock().unwrap().iter() {
+            for (plugin, _, token) in self.plugin_hooks.invocations.lock().unwrap().values() {
                 if plugin == &p.id {
                     token.cancel();
                 }

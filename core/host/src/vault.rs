@@ -617,7 +617,7 @@ impl Vault {
             worker.without_interaction(|vault| {
                 let mut outcomes: BTreeMap<String, Result<Option<Value>>> = BTreeMap::new();
                 let mut pending: Vec<(String, String, u64, String)> = Vec::new();
-                for (slot, seed) in slots.into_iter().zip(seeds.into_iter()) {
+                for (slot, seed) in slots.into_iter().zip(seeds) {
                     let Slot::ProviderCredential { ref reference, .. } = slot else {
                         continue;
                     };
@@ -729,7 +729,7 @@ impl Vault {
         let intent_slots = slots.clone();
         self.run(json!({"slots": intent_slots}), move |worker| {
             let mut entries = Vec::new();
-            for (slot, seed) in slots.into_iter().zip(seeds.into_iter()) {
+            for (slot, seed) in slots.into_iter().zip(seeds) {
                 let mut state = worker.state_seed(&slot, seed)?;
                 worker.recover(&mut state)?;
                 if let Some(entry_id) = state.entry_id {

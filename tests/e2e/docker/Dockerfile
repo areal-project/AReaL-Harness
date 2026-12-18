@@ -1,5 +1,5 @@
 ARG BASE_IMAGE=alpine:3.22.4
-ARG RUST_IMAGE=rust:1.94-alpine
+ARG RUST_IMAGE=rust:1.100-alpine
 ARG BUILD_PROFILE=release
 
 FROM ${RUST_IMAGE} AS chef

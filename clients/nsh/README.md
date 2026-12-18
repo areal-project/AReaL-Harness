@@ -4,7 +4,7 @@
 
 ## 本机非显性约束
 
-- **独立工具链**：本目录的 `rust-toolchain.toml` 固定到双工作区实测版本 `1.100.0`（不推断上游最低版本），不影响主仓 `1.94.0` 锁定。
+- **工具链**：本目录的 `rust-toolchain.toml` 与主仓均固定到 `1.100.0`。这是两个 NSH 工作区的实测版本，不代表上游最低版本。
 - **依赖源与版本对齐**：`ext/areal-nsh-native/Cargo.toml` 的 `nsh-core` 和 `verification/Cargo.toml` 的 `nsh-base`、`nsh-engine`、`nsh-testing` 必须与 `nsh` CLI 同源同版本，混用 crates.io 与 git rev 会产生双份 `nsh-core` 冲突。
 - **macOS 窗口权限**：`nsh.json` 必须开启 `capabilities.application: true` 与 `capabilities.windows: true`，否则实窗启动直接报权限缺失。
 - **macOS 首次运行**：在一台受管 arm64 Mac 上，冷建的 describe 通过严格验签，签名标志为 `adhoc,linker-signed`。CLI 报 SIGKILL 时，系统日志先记录 Apple 允许执行，再记录终端防护对同一路径的进程创建拒绝。重链复现。手工提前签名后再构建，Cargo 恢复了原来的 SHA-256 和 ad hoc 签名，CLI 仍失败。在 Cargo 最终产物上签名后，同一输入经 CLI 得到合法 JSON。直接执行也有成功样本，单条拒绝日志不能证明具体被杀 PID。结论限于这台受管机器，未证明 Apple 普遍要求信任链，也没有证据指向内存不足或 CLI 超时。

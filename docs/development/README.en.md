@@ -44,7 +44,7 @@ A lost creation response is UNKNOWN: first inspect open, closed and merged PRs f
 
 | Dependency | Requirement |
 |---|---|
-| Rust | 1.94.0 pinned in `rust-toolchain.toml`, including rustfmt / Clippy |
+| Rust | 1.100.0 pinned in `rust-toolchain.toml`, including rustfmt / Clippy |
 | Python / uv | Python 3.11+ for development; uv installs locked tools. The macOS product requires a working `/usr/bin/python3` (Xcode Command Line Tools); Linux product startup needs no Python; standalone installation and upgrade scripts require Python 3.9+ on PATH |
 | Node.js / npm | Node.js 22.19.0+ for both SDKs and formatting tools |
 | Build tools | Git, Bash, GNU Make 3.81+, C/C++ compiler and CMake; Xcode Command Line Tools on macOS |
@@ -154,7 +154,7 @@ These settings belong to the local user configuration, not the project's `.mbx.t
 
 `target.views=false` keeps each worktree's real `target` directory in place, without automatic migration, collection of fixed Core/Runtime paths, or a separate check/clippy lane. The 40 GiB setting is a logical-size collection target for mbx-managed data and 30 GiB is its free-space collection threshold; neither is a hard quota. Ordinary targets, Electron applications and complete release bundles still use the retention rules below. Inspect usage with `mbx cache stats`, preview collection with `mbx gc --dry-run`, and inspect the current worktree's reuse with `mbx explain --last`.
 
-Do not recursively run `mbx adopt` over long-running Core processes, fixed-path acceptance artifacts or release outputs. Managed-target leases do not protect binaries launched directly from target or children that survive the mbx process. Rust 1.94 supports shared compiler outputs, but not cross-checkout private incremental seeding requiring rustc 1.98 or target unit seeding requiring Cargo 1.100. Remove the shim's PATH activation to return to plain Cargo; this does not delete outputs or the shared cache.
+Do not recursively run `mbx adopt` over long-running Core processes, fixed-path acceptance artifacts or release outputs. Managed-target leases do not protect binaries launched directly from target or children that survive the mbx process. Rust 1.100 meets the version requirements for cross-checkout private incremental seeding (rustc 1.98) and target unit seeding (Cargo 1.100). Remove the shim's PATH activation to return to plain Cargo; this does not delete outputs or the shared cache.
 
 ### Temporary worktree cache collection
 

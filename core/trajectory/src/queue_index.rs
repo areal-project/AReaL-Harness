@@ -202,10 +202,12 @@ pub(super) fn with<T>(root: &Path, f: impl FnOnce(&mut Index) -> Result<T>) -> R
             file.seek(SeekFrom::Start(cached.offset))?;
             let mut bytes = Vec::new();
             file.take(LIMIT).read_to_end(&mut bytes)?;
-            let ids = bytes
-                .chunks_exact(16)
-                .map(uuid::Uuid::from_slice)
-                .collect::<Result<BTreeSet<_>, _>>()?;
+            let (records, _) = bytes.as_chunks::<16>();
+            let ids = records
+                .iter()
+                .copied()
+                .map(uuid::Uuid::from_bytes)
+                .collect::<BTreeSet<_>>();
             for id in ids {
                 let id = id.to_string();
                 let name = format!("record-{id}.json");
