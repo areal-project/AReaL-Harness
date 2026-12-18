@@ -17,7 +17,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-const BRIDGE: &str = r#"import os,signal,subprocess,sys,time
+const BRIDGE: &str = r#"import os,select,signal,subprocess,sys,time
 control=int(sys.argv[1]); inherited=tuple(int(v) for v in sys.argv[2].split(',') if v)
 policy=sys.argv[3]; argv=sys.argv[4:]; owner=os.getppid()
 for i in range(1,len(argv)):
@@ -31,16 +31,38 @@ for s in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP): signal.signal(s,forward)
 try: os.write(control,(str(p.pid)+'\n').encode())
 except BrokenPipeError:
     p.kill(); p.wait(); sys.exit(1)
+try:
+    events=select.kqueue()
+    watched=[p.pid] if policy=="persistent" else [p.pid,owner]
+    events.control([select.kevent(pid,filter=select.KQ_FILTER_PROC,
+        flags=select.KQ_EV_ADD|select.KQ_EV_ONESHOT,fflags=select.KQ_NOTE_EXIT)
+        for pid in watched],0)
+except OSError:
+    events=None
 orphaned=None
+owner_exited=False
 while p.poll() is None:
-    if policy != "persistent" and orphaned is None and os.getppid()!=owner:
+    if policy != "persistent" and orphaned is None and (owner_exited or os.getppid()!=owner):
         orphaned=time.monotonic()+45.0; forward(signal.SIGTERM,None)
     if orphaned is not None and time.monotonic()>=orphaned:
         if policy == "leased-runtime":
             forward(signal.SIGCONT,None); forward(signal.SIGTERM,None); orphaned=time.monotonic()+45.0
         else:
             p.kill(); break
-    time.sleep(0.02)
+    if events is None:
+        time.sleep(0.02)
+        continue
+    try:
+        timeout=None if orphaned is None else max(0,orphaned-time.monotonic())
+        for event in events.control([],2,timeout):
+            if event.flags & select.KQ_EV_ERROR:
+                events=None
+            elif event.ident==p.pid:
+                p.wait()
+            else:
+                owner_exited=True
+    except OSError:
+        events=None
 r=p.wait()
 try: os.write(control,('exit:'+str(r)+'\n').encode())
 except BrokenPipeError: pass

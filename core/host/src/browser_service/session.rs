@@ -125,6 +125,10 @@ fn navigation_normalizes_http_and_retains_history_for_undisplayable_urls() {
 }
 
 impl Subscriptions {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn open(&mut self, page: Rc<Page>, params: &Value, frames: bool) -> Result<Value> {
         ensure!(self.0.len() < 32, "LIMIT_EXCEEDED");
         let id = uuid();

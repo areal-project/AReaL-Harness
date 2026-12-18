@@ -533,13 +533,32 @@ mod tests {
                 .borrow_mut()
                 .open(page.clone(), &request, a.frames)
         };
+        assert!(a.subscriptions.borrow().is_empty());
         let first = open().unwrap();
+        assert!(!a.subscriptions.borrow().is_empty());
+        assert!(b.subscriptions.borrow().is_empty());
         assert_eq!(first["stream"]["maxFps"], 5);
-        assert!(open().is_ok());
+        let second = open().unwrap();
         assert!(open().is_err());
         let id = first["subscriptionId"].as_str().unwrap();
         assert!(!b.subscriptions.borrow_mut().close("project", id).unwrap());
         assert!(a.subscriptions.borrow_mut().close("project", id).unwrap());
+        assert!(!a.subscriptions.borrow().is_empty());
+        let replacement = open().unwrap();
+        assert!(
+            a.subscriptions
+                .borrow_mut()
+                .close("project", second["subscriptionId"].as_str().unwrap())
+                .unwrap()
+        );
+        assert!(!a.subscriptions.borrow().is_empty());
+        assert!(
+            a.subscriptions
+                .borrow_mut()
+                .close("project", replacement["subscriptionId"].as_str().unwrap())
+                .unwrap()
+        );
+        assert!(a.subscriptions.borrow().is_empty());
         assert!(open().is_ok());
         drop(a);
         assert!(service.client("loopback").is_none());

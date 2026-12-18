@@ -350,10 +350,20 @@ impl Controller {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut pending = None;
+        let mut checked: Option<(Value, String, String, std::path::PathBuf)> = None;
         loop {
             interval.tick().await;
             let mut reload = self.reload.lock().await;
             let mut current = self.engine.model_configuration_status();
+            // 显式应用（包括仅追加凭据）会推进 sequence。候选仍需连续两次确认，失败也仍逐次重试。
+            if let Some((sequence, revision, source, spool)) = &checked
+                && current["applied"]["sequence"] == *sequence
+                && areal_config::models::file_matches(&reload.inputs, revision, source, spool)
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            checked = None;
             match areal_config::models::read_resolved(&reload.inputs, &[]) {
                 Ok((document, config)) => {
                     let candidate = (
@@ -389,6 +399,14 @@ impl Controller {
                                 current["error"] = json!(error.to_string());
                             }
                         }
+                    }
+                    if current["error"].is_null() {
+                        checked = Some((
+                            current["applied"]["sequence"].clone(),
+                            document.revision,
+                            config.trajectory.source_id,
+                            config.trajectory.spool_dir,
+                        ));
                     }
                 }
                 Err(_) => {

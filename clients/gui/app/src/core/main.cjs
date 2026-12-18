@@ -15,6 +15,7 @@ const {
   Notification,
   crashReporter,
   session,
+  systemPreferences,
 } = require("electron");
 const { join, resolve } = require("node:path");
 const {
@@ -712,17 +713,39 @@ function startDesktop() {
               throw error;
             }
           }
-          const menuTimer = setInterval(refreshHostMenu, 5000);
+          // macOS 遮挡窗口时可能不发 show/hide，复用菜单对账，避免额外轮询。
+          const refreshWindow = () => {
+            diagnostics.setWorkbenchVisible(
+              !createdWindow.isDestroyed() &&
+                createdWindow.isVisible() &&
+                !createdWindow.isMinimized() &&
+                (process.platform !== "darwin" || !app.isHidden()),
+            );
+            refreshHostMenu();
+          };
+          const menuTimer = setInterval(refreshWindow, 5000);
           createdWindow
-            .on("focus", refreshHostMenu)
-            .on("blur", refreshHostMenu)
-            .on("hide", refreshHostMenu)
-            .on("minimize", refreshHostMenu)
-            .on("restore", refreshHostMenu);
-          app.on("will-quit", () => clearInterval(menuTimer));
-          refreshHostMenu();
+            .on("show", refreshWindow)
+            .on("focus", refreshWindow)
+            .on("blur", refreshWindow)
+            .on("hide", refreshWindow)
+            .on("minimize", refreshWindow)
+            .on("restore", refreshWindow)
+            .once("closed", refreshWindow);
+          // 应用隐藏时窗口可能收不到事件，监听本进程的 macOS 通知。
+          const observers =
+            process.platform === "darwin"
+              ? ["NSApplicationDidHideNotification", "NSApplicationDidUnhideNotification"].map(
+                  (name) => systemPreferences.subscribeLocalNotification(name, refreshWindow),
+                )
+              : [];
+          app.once("will-quit", () => {
+            clearInterval(menuTimer);
+            for (const id of observers) systemPreferences.unsubscribeLocalNotification(id);
+          });
+          refreshWindow();
           await serviceStarted;
-          refreshHostMenu();
+          refreshWindow();
           return !createdWindow.isDestroyed() && serviceBackend.status.connected;
         },
         (ready) => (ready ? "ok" : "unknown"),

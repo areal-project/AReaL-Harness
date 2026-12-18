@@ -83,6 +83,37 @@ async fn actual_exit_signals_are_returned_and_reaped() {
 }
 
 #[tokio::test]
+async fn idle_bridge_forwards_termination_and_preserves_child_receipt() {
+    let mut command = TrustedCommand::supervised(python(), &[]).unwrap();
+    command
+        .args(["-I", "-S", "-c", "import signal,sys; signal.signal(signal.SIGTERM, lambda *_: sys.exit(17)); print('R',flush=True); signal.pause()"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().await.unwrap();
+    let actual = child.id().unwrap();
+    let bridge = child.child.id().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(
+            child
+                .child
+                .stdout
+                .as_mut()
+                .unwrap()
+                .read_u8()
+                .await
+                .unwrap(),
+            b'R'
+        );
+        assert_eq!(unsafe { libc::kill(bridge as i32, libc::SIGTERM) }, 0);
+        assert_eq!(child.wait().await.unwrap().code(), Some(17));
+    })
+    .await
+    .unwrap();
+    gone(actual).await;
+}
+
+#[tokio::test]
 async fn bridge_death_is_not_a_clean_exit_and_does_not_leave_core_running() {
     let mut command = TrustedCommand::supervised(python(), &[]).unwrap();
     command
