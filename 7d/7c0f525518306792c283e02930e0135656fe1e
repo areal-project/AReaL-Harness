@@ -1,0 +1,59 @@
+clients/gui/app/src/core/main.cjs
+  s_6f5366ffea5e50::t_7baa072d63e2b9 729
+  s_6f5366ffea5e50::t_748412d1283f70 406-416,422,730,732-736
+clients/gui/scripts/browser-worker.test.mjs
+  s_6f5366ffea5e50::t_d211d9af38acc1 32-43,45-48,50-54
+  s_6f5366ffea5e50::t_81d67678ee872b 44,49
+clients/gui/packages/browser-automation/src/modeBDesktop.ts
+  s_6f5366ffea5e50::t_fdd5e9f98a7bbc 111-113,117-133
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/viewport.css
+  s_6f5366ffea5e50::t_556e2d218374f1 98
+clients/gui/renderer/src/HostBrowserPanel.test.tsx
+  s_6f5366ffea5e50::t_865501140b2672 109-120,178,184,430-443
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_6f5366ffea5e50::t_701ba064ccfdae 85,87-95,152
+clients/gui/renderer/src/desktop-response.ts
+  s_6f5366ffea5e50::t_229f7aaf2626eb 47
+clients/gui/renderer/src/desktop-services.test.ts
+  s_6f5366ffea5e50::t_b185efc298cb82 26-27,29-33,38-43
+clients/gui/renderer/src/desktop-services.ts
+  s_6f5366ffea5e50::t_c75cea7585ff80 204-211,215-217,233,253,310-316
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  s_6f5366ffea5e50::t_f297558cf45b79 249-253,444,532,535-545,610,616
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_6f5366ffea5e50::t_e7c3276aa5efa3 584
+clients/gui/renderer/src/services.ts
+  s_6f5366ffea5e50::t_6852bf14652b02 99,299
+clients/gui/renderer/src/styles.css
+  s_6f5366ffea5e50::t_9b3df147bf5c5c 396
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  s_6f5366ffea5e50::t_b066e170246f25 1,215-276,547-570
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_6f5366ffea5e50::t_e3bb7347736bb0 200-205,211,218-222,224-227,380,393
+runtime/exec-native/src/lib.rs
+  s_6f5366ffea5e50::t_f69251fb1bacb7 854-859,864
+runtime/exec-native/src/macos_children.rs
+  s_6f5366ffea5e50::t_8b7e134a3ea6af 4,77-150,152,162-175,205-211,265-293
+runtime/supervisor/src/browser_policy.rs
+  s_6f5366ffea5e50::t_7130da810226ef 53-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7d7c0f525518306792c283e02930e0135656fe1e",
+  "prompts": {},
+  "sessions": {
+    "s_6f5366ffea5e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a287a7-64b1-7b90-be8e-99137b578c01",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7baa072d63e2b9": 1,
+    "t_d211d9af38acc1": 1
+  }
+}
