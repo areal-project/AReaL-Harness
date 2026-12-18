@@ -1,0 +1,98 @@
+.model-settings .provider-settings {
+  height: auto;
+  min-height: 0;
+  align-items: start;
+  gap: var(--spacing-panel);
+  grid-template-columns: calc(var(--reading-width) * 2 / 7) minmax(0, 1fr);
+}
+.model-settings .provider-navigation-top {
+  margin: 0;
+}
+.model-settings .provider-navigation > .relative {
+  margin-bottom: 0;
+}
+.model-settings .provider-catalog-add {
+  align-self: stretch;
+  margin-top: var(--spacing-inline);
+}
+.model-settings .provider-detail-scroll {
+  min-width: 0;
+  min-height: 0;
+}
+.model-settings .provider-file-status:not(:empty) {
+  margin-bottom: var(--spacing-field);
+}
+.model-settings .provider-picker {
+  display: grid;
+  min-width: 0;
+  gap: var(--spacing-field);
+}
+.model-settings .provider-picker-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.model-settings .provider-method-list {
+  display: grid;
+  gap: var(--spacing-inline);
+}
+.model-settings .provider-detail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-field);
+  margin-bottom: var(--spacing-inline);
+}
+.model-settings .provider-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  flex-shrink: 0;
+}
+.model-settings .provider-connection-form > * + * {
+  margin-top: var(--spacing-field);
+}
+.model-settings .provider-name-control,
+.model-settings .provider-save-actions,
+.model-settings .provider-connection-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+.model-settings .provider-name-field > label {
+  display: block;
+  margin-bottom: var(--spacing-inline);
+}
+.model-settings .provider-connection-summary > button {
+  flex-shrink: 0;
+}
+.model-settings .provider-model-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  min-height: var(--spacing-control-form);
+  padding: var(--spacing-field);
+}
+.model-settings .provider-save-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.model-settings .subscription-settings {
+  gap: var(--spacing-field);
+}
+.model-settings .subscription-settings > :not(:first-child) + * {
+  margin-top: 0;
+}
+.model-settings .provider-discovered-models {
+  display: grid;
+  gap: var(--spacing-inline);
+  margin-block: var(--spacing-field);
+}
+.model-settings .provider-discovered-models > button {
+  justify-self: start;
+}

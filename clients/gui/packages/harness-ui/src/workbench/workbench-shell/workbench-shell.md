@@ -21,6 +21,8 @@ exports: ["WorkbenchShell", "WorkspaceHeader", "WorkSurface", "NavigationSidebar
 
 ## 组成
 
+应用入口提供视口、滚动条、更新进度和查找高亮。远程窗口单独加载连接布局，避免影响桌面背景。
+
 本合同覆盖WorkbenchShell, WorkspaceHeader, WorkSurface, NavigationSidebar。API由同目录TS声明生成，复合组件共用一份合同。
 
 ## 状态

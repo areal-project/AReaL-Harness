@@ -36,19 +36,14 @@ function Content({
 function Auxiliary({ className, ...props }: ComponentProps<"aside">) {
   return <aside {...props} className={cn("panel-resource-tree", className)} />;
 }
-function Retained({ visible, style, ...props }: ComponentProps<"div"> & { visible: boolean }) {
+function Retained({ visible, ...props }: ComponentProps<"div"> & { visible: boolean }) {
   return (
     <div
       {...props}
-      className="side-pane-retained-content"
-      style={{
-        display: visible ? "flex" : "none",
-        flex: 1,
-        minHeight: 0,
-        height: "100%",
-        flexDirection: "column",
-        ...style,
-      }}
+      className={cn(
+        "side-pane-retained-content h-full min-h-0 flex-1 flex-col",
+        visible ? "flex" : "hidden",
+      )}
     />
   );
 }

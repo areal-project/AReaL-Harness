@@ -1,0 +1,68 @@
+.user-feedback-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) / 4);
+}
+/* 助手消息底部动作行保持单行等高（--spacing-control-sm），能力异步到达挂载「分支」按钮时零垂直高度跳变。 */
+.message-actions.message-actions-row {
+  flex-wrap: nowrap;
+  min-height: var(--spacing-control-sm);
+  min-width: 0;
+}
+.message-actions.message-actions-row > :not(.turn-usage-slot) {
+  flex: none;
+}
+.message-actions.message-actions-row > .message-branch-meta button,
+.message-actions.message-actions-row > .turn-usage-slot > button {
+  padding-inline: calc(var(--spacing-inline) / 2);
+}
+.message-actions.message-actions-row > .turn-usage-slot {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.message-actions.message-actions-row > .turn-usage-slot > button {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.message-unresolved-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}
+.user-feedback-panel[hidden] {
+  display: none;
+}
+.user-feedback-panel header,
+.user-feedback-panel footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  padding: calc(var(--spacing-inline) * 3 / 2) var(--spacing-field);
+}
+.user-feedback-panel header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+.user-feedback-body {
+  padding: 0 var(--spacing-field) var(--spacing-field);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  overflow-y: auto;
+  min-height: 0;
+}
+.feedback-refinement-heading {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+}
+.feedback-refinement-heading > button {
+  margin-left: auto;
+}

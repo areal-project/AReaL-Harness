@@ -20,7 +20,8 @@ import {
   type SentBrowserAnnotation,
 } from "./browserAnnotations.js";
 import type { Action, Data } from "./services.js";
-import "./BrowserRegionAnnotation.css";
+import "./BrowserRegionAnnotation.layout.css";
+import "@areal/harness-ui/region-annotation.css";
 import { Disclosure } from "@areal/ui-web";
 
 export function BrowserAnnotationAttachments({
@@ -68,8 +69,7 @@ export function BrowserAnnotationAttachments({
                     {index + 1}. {note.label}
                   </strong>
                   <Textarea
-                    unstyled
-                    data-slot={undefined}
+                    variant="bare"
                     aria-label={`标注 ${index + 1} 内容`}
                     aria-invalid={isEmpty || undefined}
                     value={note.comment}

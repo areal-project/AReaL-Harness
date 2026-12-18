@@ -38,8 +38,7 @@ export function SnapShotAttachment({
         ref={frame}
         data-testid="snapshot-attachment"
         data-snapshot-id={id}
-        className="relative h-28 w-52 max-w-full shrink-0 overflow-hidden rounded-lg border border-border bg-background"
-        style={{ visibility: animating ? "hidden" : undefined }}
+        className="relative h-28 w-52 max-w-full shrink-0 overflow-hidden rounded-lg border border-border bg-background aria-hidden:invisible"
         aria-hidden={animating || undefined}
       >
         <Button

@@ -12,7 +12,8 @@ import {
   type ImageAnnotationDraft,
   type SentImageAnnotation,
 } from "./imageAnnotations.js";
-import "./ImageAnnotationViews.css";
+import "./ImageAnnotationViews.layout.css";
+import "@areal/harness-ui/annotations.css";
 
 export function ImageAnnotationList({ note }: { note: SentImageAnnotation }) {
   return (
@@ -191,8 +192,8 @@ export function ImageAnnotationPane({ file, onDone }: { file: File; onDone: () =
                   style={{ left: `${value.x * 100}%`, top: `${value.y * 100}%` }}
                 >
                   <Button
-                    unstyled
-                    data-slot={undefined}
+                    variant="ghost"
+                    size="none"
                     type="button"
                     className="size-full"
                     aria-label={`已确认标注 ${index + 1}`}
@@ -242,8 +243,10 @@ export function ImageAnnotationPane({ file, onDone }: { file: File; onDone: () =
           {record.points.map((value, index) => (
             <li key={value.id}>
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="row"
+                size="none"
+                align="start"
+                wrap
                 type="button"
                 disabled={!!pending}
                 onClick={() =>

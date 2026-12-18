@@ -1,0 +1,43 @@
+.lexical-chat-input > p {
+  font: inherit;
+  line-height: inherit;
+}
+@keyframes zcode-draft-prompt-waterfall {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(calc(var(--spacing-1) * -3));
+  }
+
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+.areal-draft-prompt-waterfall {
+  animation: zcode-draft-prompt-waterfall var(--motion-slow) var(--ease-enter)
+    var(--zcode-draft-prompt-waterfall-delay, var(--motion-no-delay)) both;
+}
+
+@scope (:root[data-reduced-motion="true"]) {
+  .areal-draft-prompt-waterfall {
+    animation: none;
+  }
+}
+
+/* Mention 图标不进入 TextNode DOM，避免首部 img/svg 截断 Lexical 原生选区映射。 */
+.prompt-mention::before {
+  content: "";
+  width: var(--icon-size-control);
+  height: var(--icon-size-control);
+  flex-shrink: 0;
+  background: var(--mention-icon-color, transparent) var(--mention-image, none) center / contain
+    no-repeat;
+  mask: var(--mention-mask, none) center / contain no-repeat;
+}
+
+.prompt-mention[data-mention-category="plugins"]::before {
+  border-radius: var(--radius-compact);
+}

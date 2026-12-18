@@ -830,10 +830,10 @@
     },
     {
       "id": "R-WORKTREE-038",
-      "title": "局部几何与样式落在 Worktree.css 和 WorktreesSettings.css",
+      "title": "局部几何与样式落在 starter.css 和 environment.css",
       "owner": "clients/gui/design-system/worktrees.md#实现落点与保留差异",
       "strength": "must",
-      "textSha256": "9f74e11dd98842357d2cf10cd5fad53dd0d1be3bdac4db6bf3aec9feebb2daf2"
+      "textSha256": "2ebdd9e48008a829eea927bb0ea663994f56255ea48936472884a8f60af36624"
     },
     {
       "id": "R-ENTRY-009",
@@ -1183,7 +1183,7 @@
       "title": "ChatPromptEditor.surfaceLayout 透传 ComposerSurface.layout，仅有 ",
       "owner": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md#输入区与面板组合",
       "strength": "must",
-      "textSha256": "ec3dd5f28161d7a73e0989a77b84453631ecdd414d4fcda232cef4cb19827410",
+      "textSha256": "ad31492e72037e913b3c7cc24094b7d0e55f1d5934dec15205e05637d91eb178",
       "check": "clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.test.tsx"
     },
     {

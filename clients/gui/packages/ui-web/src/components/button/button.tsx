@@ -83,40 +83,33 @@ function Button({
   active = false,
   wrap = false,
   revealOnGroupHover = false,
-  unstyled = false,
   title,
   ...props
 }: Omit<React.ComponentProps<typeof ButtonPrimitive>, "className"> &
   VariantProps<typeof buttonVariants> & {
     className?: string;
-    /** Retain Base UI behavior when an existing composition owns all appearance. */
-    unstyled?: boolean;
   }) {
   const button = (
     <ButtonPrimitive
-      {...(!unstyled && variant === "media-trigger" && { "data-layout-role": "clipped-media" })}
+      {...(variant === "media-trigger" && { "data-layout-role": "clipped-media" })}
       data-aui-group="button"
       data-aui-slot="button"
       data-slot="button"
-      data-variant={unstyled ? undefined : variant}
-      data-size={unstyled ? undefined : size}
+      data-variant={variant}
+      data-size={size}
       data-active={active || undefined}
-      className={
-        unstyled
-          ? className
-          : cn(
-              buttonVariants({
-                variant,
-                size,
-                shape,
-                align,
-                active,
-                wrap,
-                revealOnGroupHover,
-                className,
-              }),
-            )
-      }
+      className={cn(
+        buttonVariants({
+          variant,
+          size,
+          shape,
+          align,
+          active,
+          wrap,
+          revealOnGroupHover,
+          className,
+        }),
+      )}
       {...props}
     />
   );

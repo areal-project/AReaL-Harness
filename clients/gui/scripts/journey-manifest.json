@@ -169,7 +169,8 @@
         "clients/gui/packages/harness-ui/src/conversation/activity-group/*.css",
         "clients/gui/packages/harness-ui/src/conversation/composer-surface/*.css",
         "clients/gui/packages/harness-ui/src/components/diff-viewer/turn-summary.css",
-        "clients/gui/renderer/src/user-feedback.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/feedback.css",
+        "clients/gui/renderer/src/user-feedback.layout.css",
         "clients/gui/renderer/test-fixtures/conversation-reading.tsx",
         "clients/gui/scripts/conversation-reading-fixture.mjs",
         "clients/gui/scripts/reading-capability.test.mjs",
@@ -191,7 +192,8 @@
       "surfaces": ["web", "desktop"],
       "paths": [
         "clients/gui/renderer/src/UserPromptEdit.tsx",
-        "clients/gui/renderer/src/UserPromptEdit.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/prompt-edit.css",
+        "clients/gui/renderer/src/UserPromptEdit.layout.css",
         "clients/gui/scripts/conversation-continue-smoke.mjs",
         "clients/gui/scripts/support/ui-geometry.mjs"
       ],

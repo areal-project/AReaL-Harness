@@ -13,8 +13,10 @@ const retainedStyles = await verifyStyleExceptions();
 
 const root = fileURLToPath(new URL("../renderer/src/", import.meta.url));
 const files = [
-  "prompt-editor/ComposerSurface.css",
-  "SideChat.css",
+  "../../packages/harness-ui/src/conversation/composer-surface/model-menu.css",
+  "prompt-editor/ComposerSurface.layout.css",
+  "../../packages/harness-ui/src/workbench/side-pane-frame/side-chat.css",
+  "SideChat.layout.css",
   "settings/SettingsPageParts.tsx",
   "prompt-editor/ComposerSurface.tsx",
   "prompt-editor/ChatPromptEditor.tsx",

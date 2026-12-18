@@ -1,0 +1,85 @@
+.settings-sections section:not(.settings-section) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-inline);
+}
+
+.appearance-theme-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+}
+
+.appearance-theme-content .theme-diff {
+  margin-top: 0;
+}
+
+/* Codex 风格三态外观模式缩略图选择器（跟随系统 / 浅色 / 深色）。 */
+
+.appearance-mode-cards {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+}
+
+.appearance-mode-preview {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+.appearance-mode-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(var(--spacing-inline) / 2);
+  padding: var(--spacing-inline);
+}
+
+.appearance-mode-bar-short {
+  width: 48%;
+}
+
+.theme-diff-gutter,
+.theme-diff-code {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-inline) 0;
+}
+
+.appearance-theme-tools {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.theme-color-field input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.provider-navigation-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--spacing-inline);
+}
+
+/* 11. Session Settings Form */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-section);
+}
+
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--spacing-inline);
+}
+
+.settings-choice-field {
+  display: grid;
+  gap: var(--spacing-inline);
+  min-width: 0;
+}

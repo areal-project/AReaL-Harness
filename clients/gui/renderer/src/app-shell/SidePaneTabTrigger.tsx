@@ -104,8 +104,6 @@ export function SortableSidePaneTabTrigger({
   const style: CSSProperties = {
     transform: CSS.Transform.toString(normalizedTransform),
     transition,
-    zIndex: isDragging ? 10 : undefined,
-    opacity: isDragging ? 0.85 : 1,
   };
 
   if (isDragging) {
@@ -129,7 +127,7 @@ export function SortableSidePaneTabTrigger({
               isActive
                 ? "bg-selected text-foreground"
                 : "text-foreground-subtle hover:bg-hover hover:text-foreground",
-              isDragging && "cursor-grabbing shadow-overlay",
+              isDragging && "z-10 cursor-grabbing opacity-85 shadow-overlay",
             )}
           >
             <SidePaneTabTitleTooltip isDragging={isDragging} title={title}>

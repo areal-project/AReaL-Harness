@@ -58,3 +58,9 @@
 .messages-shell > .messages {
   min-width: 0;
 }
+
+.theme-diff-marker {
+  display: inline-block;
+  width: 1ch;
+  margin-right: 1ch;
+}

@@ -577,19 +577,9 @@ export function SidePane({
           }
         >
           {retainedPanels.map((pane) => (
-            <div
-              key={pane.id}
-              className="side-pane-retained-content"
-              style={{
-                display: pane.visible ? "flex" : "none",
-                flex: 1,
-                minHeight: 0,
-                height: "100%",
-                flexDirection: "column",
-              }}
-            >
+            <SidePaneFrame.Retained key={pane.id} visible={pane.visible}>
               {pane.content}
-            </div>
+            </SidePaneFrame.Retained>
           ))}
           {active &&
             !retainedPanels.some((pane) => pane.visible) &&

@@ -1,0 +1,238 @@
+.usage-dashboard {
+  padding-bottom: var(--spacing-section);
+  font-variant-numeric: tabular-nums;
+}
+.usage-heading p,
+.usage-section-heading p {
+  margin: calc(var(--spacing-inline) * 3 / 4) 0 0;
+  font-size: var(--text-ui-caption);
+}
+.usage-local {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.usage-local > span {
+  width: calc(var(--spacing-inline) * 3 / 4);
+  height: calc(var(--spacing-inline) * 3 / 4);
+  background: var(--color-activity);
+  border-radius: 50%;
+}
+.usage-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-inline);
+  padding: var(--spacing-field) calc(var(--spacing-inline) * 5 / 2);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-settings-card);
+  min-width: 0;
+}
+.usage-metric > span {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing-inline) * 3 / 4);
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.usage-metric strong {
+  font-size: calc(var(--text-ui-xl) * 1.15);
+  font-weight: var(--font-weight-strong);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.usage-metric small {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+.usage-section {
+  padding: var(--spacing-section);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-settings-card);
+  margin-bottom: calc(var(--spacing-inline) * 5 / 2);
+}
+.usage-section-heading h2 {
+  font-size: var(--text-ui-lg);
+}
+.usage-section-heading select,
+.usage-section-heading input {
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-compact);
+  padding: calc(var(--spacing-inline) * 3 / 4) var(--spacing-inline);
+  background: transparent;
+  font-size: var(--text-ui-sm);
+  max-width: calc(var(--spacing-1) * 45);
+  min-width: 0;
+}
+.usage-section-heading input:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-offset);
+}
+.usage-weekdays {
+  flex: none;
+  display: grid;
+  grid-template-rows: calc(var(--spacing-inline) * 5 / 2 + var(--border-width-default)) repeat(
+      7,
+      calc(var(--spacing-inline) * 3 / 2)
+    );
+  gap: var(--border-width-default);
+  font-size: var(--text-ui-xs);
+  line-height: calc(var(--spacing-inline) * 3 / 2);
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.usage-month {
+  font-size: var(--text-ui-xs);
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+  width: 0;
+}
+.usage-cell {
+  display: block;
+  padding: 0;
+  height: calc(var(--spacing-inline) * 3 / 2);
+  border-radius: var(--radius-micro);
+  min-width: 0;
+  border: 0;
+}
+button.usage-cell:hover {
+  outline: var(--border-width-default) solid var(--color-foreground-subtle);
+  outline-offset: var(--border-width-default);
+}
+button.usage-cell[aria-pressed="true"],
+button.usage-cell:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-foreground);
+  outline-offset: calc(var(--border-width-default) * 2);
+}
+.usage-level-0 {
+  background: var(--color-hover);
+}
+.usage-level-1 {
+  background: var(--color-activity-1);
+}
+.usage-level-2 {
+  background: var(--color-activity-2);
+}
+.usage-level-3 {
+  background: var(--color-activity-3);
+}
+.usage-level-4 {
+  background: var(--color-activity-4);
+}
+.usage-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(var(--spacing-inline) / 2);
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+  margin: calc(var(--spacing-inline) * 3 / 2) 0 calc(var(--spacing-inline) * 5 / 2);
+}
+.usage-day {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1fr;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  border-top: var(--border-width-default) solid var(--color-border);
+  padding-top: var(--spacing-field);
+}
+.usage-day strong {
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
+}
+.usage-day small {
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+.usage-ranking {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: calc(var(--spacing-field) * 20);
+  overflow: auto;
+}
+.usage-ranking li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-field);
+  padding: calc(var(--spacing-inline) * 3 / 2) 0;
+  border-bottom: var(--border-width-default) solid var(--color-border);
+}
+.usage-ranking li:last-child {
+  border-bottom: 0;
+}
+.usage-rank {
+  color: var(--color-foreground-subtle);
+  width: var(--spacing-control-xs);
+  font-size: var(--text-ui-sm);
+}
+.usage-skill-name strong {
+  font-size: var(--text-ui-caption);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+.usage-rank-track {
+  margin-top: var(--spacing-inline);
+  height: calc(var(--spacing-inline) / 2);
+  width: 100%;
+  max-width: calc(var(--spacing-inline) * 55);
+  border-radius: var(--radius-pill);
+  background: var(--color-hover);
+}
+.usage-rank-track span {
+  display: block;
+  height: 100%;
+  background: var(--color-activity);
+  border-radius: var(--radius-pill);
+}
+.usage-ranking li > span:last-child {
+  font-size: var(--text-ui-base);
+}
+.usage-ranking small {
+  color: var(--color-foreground-subtle);
+}
+.usage-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--spacing-inline) * 7 / 2) calc(var(--spacing-inline) * 3 / 2);
+  gap: var(--spacing-inline);
+  color: var(--color-foreground-subtle);
+  text-align: center;
+}
+.usage-empty strong {
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-medium);
+}
+.usage-empty p {
+  margin: 0;
+  font-size: var(--text-ui-sm);
+}
+.usage-method {
+  color: var(--color-foreground-subtle);
+  font-size: var(--text-ui-sm);
+  line-height: 1.8;
+}
+.usage-method summary {
+  cursor: var(--interactive-cursor, pointer);
+}
+.usage-error {
+  color: var(--color-destructive);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-inset);
+  padding: calc(var(--spacing-inline) * 3 / 2);
+  margin-bottom: var(--spacing-field);
+}
+@media (max-width: 1100px) {
+  .usage-metric {
+    padding: calc(var(--spacing-inline) * 3 / 2);
+  }
+  .usage-metric strong {
+    font-size: var(--text-ui-xl);
+  }
+  .usage-section {
+    padding: var(--spacing-field);
+  }
+}

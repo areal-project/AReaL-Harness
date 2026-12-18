@@ -10,7 +10,8 @@ import { MobileAddDevice, type AddDeviceStep } from "./MobileAddDevice.js";
 import { RelayServicePanel } from "./RelayServicePanel.js";
 import { Disclosure } from "@areal/ui-web";
 import { MobileDevices } from "./MobileDevices.js";
-import "./MobileSettings.css";
+import "./MobileSettings.layout.css";
+import "@areal/harness-ui/pairing.css";
 
 import type { Action, CommandParams, Data, PlatformServices } from "../services.js";
 

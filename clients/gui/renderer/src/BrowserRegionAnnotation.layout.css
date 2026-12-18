@@ -1,0 +1,35 @@
+.browser-region-annotation label {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing-inline) / 2);
+}
+.browser-region-coordinates {
+  display: flex;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+}
+.browser-region-coordinates input {
+  width: 100%;
+}
+.browser-region-actions {
+  display: flex;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+}
+/* 冻结原生截图铺满原视口，交互浮层不改变 Main 持有的页面尺寸。 */
+.browser-region-annotation.shared-browser-annotation {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  overflow: hidden;
+}
+.browser-annotation-attachment-copy {
+  flex: 1;
+  min-width: 0;
+}
+.browser-annotation-attachment-card > .composer-image-card {
+  flex: none;
+}
+.browser-annotation-attachment-card button[aria-label^="移除附件"] {
+  display: none;
+}

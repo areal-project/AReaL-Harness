@@ -202,3 +202,7 @@ kbd {
 [data-sidebar-drop-position="after"]::after {
   bottom: -1px;
 }
+
+[data-sidebar-drag-source] {
+  touch-action: none;
+}

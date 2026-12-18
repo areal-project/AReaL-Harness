@@ -1,0 +1,279 @@
+/* Provider and model editors share one draft and Core save/apply owner. */
+.model-settings {
+  container-type: inline-size;
+  --provider-surface-bg: var(--color-background);
+}
+.settings-modal-dialog .model-settings {
+  --provider-surface-bg: var(--color-settings-modal-surface);
+}
+.model-settings .provider-navigation {
+  position: sticky;
+  top: 0;
+  max-height: calc(100dvh - calc(var(--spacing-1) * 45));
+}
+.model-settings .provider-navigation-top h2,
+.model-settings .provider-model-section h3 {
+  margin: 0;
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-strong);
+}
+.model-settings .provider-catalog {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.model-settings .provider-catalog-row {
+  flex-wrap: wrap;
+  column-gap: var(--spacing-inline);
+  border-radius: var(--radius-control);
+  padding-block: var(--spacing-inline);
+}
+.model-settings .provider-catalog [data-enabled="true"] .provider-catalog-dot {
+  background: var(--color-brand);
+}
+.model-settings .provider-catalog-row > span:not(.provider-catalog-dot) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-catalog > section + section {
+  margin-top: var(--spacing-field);
+  padding-top: var(--spacing-field);
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.model-settings .provider-detail {
+  border-left: var(--border-width-default) solid var(--color-border);
+  padding-left: var(--spacing-panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.model-settings .provider-file-status {
+  min-height: 0;
+  font-size: var(--text-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.model-settings .provider-picker-heading h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-strong);
+  line-height: var(--line-height-ui);
+  overflow-wrap: anywhere;
+}
+/* These navigation cards contain two lines; the single-line Button height cannot contain them. */
+.model-settings .provider-method-card {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  justify-content: flex-start;
+  padding: var(--spacing-field);
+  text-align: left;
+  white-space: normal;
+  border-radius: var(--radius-control);
+}
+.model-settings .provider-method-copy {
+  display: grid;
+  gap: calc(var(--spacing-inline) / 2);
+  padding: var(--spacing-inline);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-method-copy strong {
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-ui);
+}
+.model-settings .provider-method-copy small {
+  font-size: var(--text-ui-sm);
+  font-weight: var(--ui-font-weight);
+  line-height: var(--line-height-ui-sm);
+  color: var(--color-foreground-subtle);
+}
+.model-settings .provider-detail-heading h2 {
+  font-size: var(--text-ui-lg);
+  font-weight: var(--font-weight-strong);
+  margin: 0 0 var(--spacing-inline);
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-detail-heading p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-enable-control {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  flex-shrink: 0;
+  font-size: var(--text-ui-caption);
+}
+.model-settings .provider-inline {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.model-settings .provider-connection-summary {
+  justify-content: space-between;
+  padding: var(--spacing-inline) var(--spacing-field);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  margin-bottom: var(--spacing-field);
+  font-size: var(--text-ui-base);
+}
+.model-settings .provider-connection-summary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-model-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--provider-surface-bg);
+  margin-top: var(--spacing-inline);
+  padding-block: var(--spacing-inline);
+}
+.model-settings .provider-model-scroll {
+  max-height: none;
+  overflow: visible;
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: transparent;
+}
+.model-settings .provider-model-row + .provider-model-row {
+  border-top: var(--border-width-default) solid var(--color-border);
+}
+.model-settings .provider-model-label {
+  flex: 1;
+  min-width: min(100%, calc(var(--spacing-inline) * 15));
+  overflow-wrap: anywhere;
+}
+.model-settings .provider-model-label strong {
+  font-size: var(--text-ui-base);
+  font-weight: var(--font-weight-strong);
+  white-space: normal;
+}
+.model-settings .provider-save-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--provider-surface-bg);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  border-top: var(--border-width-default) solid var(--color-border);
+  padding-block: var(--spacing-3);
+  margin-top: var(--spacing-section);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+.model-settings .provider-save-actions[data-dirty="true"] {
+  border-top-color: var(--color-border-hover);
+}
+.model-settings .provider-save-status {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+}
+.model-settings .provider-save-dirty-label {
+  color: var(--color-foreground);
+  font-weight: var(--font-weight-medium);
+}
+.model-settings .provider-dirty-dot {
+  width: var(--spacing-inline);
+  height: var(--spacing-inline);
+  border-radius: var(--radius-pill);
+  background: var(--color-settings-attention-indicator);
+  flex-shrink: 0;
+}
+
+/* 桌面宽设置弹窗内锁定主从双栏高度，右栏表单独立滚动、底栏固定贴底不遮挡内容。 */
+@media (min-width: 1060px) {
+  .settings-modal-dialog .settings-workspace:has(> .model-settings-page) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: var(--spacing-panel);
+  }
+  .settings-modal-dialog .settings-workspace .model-settings-page {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings .provider-settings {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .settings-modal-dialog .model-settings .provider-navigation {
+    position: static;
+    height: 100%;
+    max-height: none;
+  }
+  .settings-modal-dialog .model-settings .provider-detail {
+    height: 100%;
+    overflow: hidden;
+  }
+  .settings-modal-dialog .model-settings .provider-detail-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding-inline: var(--spacing-1);
+    margin-inline: calc(var(--spacing-1) * -1);
+    padding-bottom: calc(var(--spacing-section) * 2);
+    /* 列表滚入底部固定保存栏前柔和渐隐，避免首行模型卡片被硬切腰斩。 */
+    mask-image: linear-gradient(
+      to bottom,
+      currentColor calc(100% - var(--spacing-section)),
+      transparent 100%
+    );
+  }
+  .settings-modal-dialog .model-settings .provider-save-actions {
+    position: static;
+    flex-shrink: 0;
+    margin-top: 0;
+    padding: var(--spacing-3) 0 0;
+  }
+}
+
+/* 窄窗回退单栏滚动时去除底部留白，使吸底保存栏紧贴弹窗底缘不漏出下方内容。 */
+@media (max-width: 1059px) {
+  .settings-modal-dialog .settings-workspace:has(> .model-settings-page) {
+    padding-bottom: 0;
+  }
+}
+@container (max-width: 700px) {
+  .model-settings .provider-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-settings .provider-navigation {
+    position: static;
+    max-height: calc(var(--spacing-field) * 15);
+  }
+  .model-settings .provider-detail {
+    border-left: 0;
+    padding-left: 0;
+    border-top: var(--border-width-default) solid var(--color-border);
+    padding-top: var(--spacing-field);
+  }
+}
+.model-settings .provider-discovered-models > label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-inline);
+  overflow-wrap: anywhere;
+}

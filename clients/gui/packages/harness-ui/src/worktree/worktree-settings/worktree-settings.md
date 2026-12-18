@@ -18,6 +18,8 @@ related: ["settings-page", "settings-section", "worktree-directory"]
 
 ## 组成
 
+环境变量说明浮层与刷新入口从工作树设置加载。
+
 Root、Breadcrumb、Project、Environment、Script、Action。平台Tabs、输入、变量Popover和保存动作由宿主作为内容传入。
 
 ## 示例

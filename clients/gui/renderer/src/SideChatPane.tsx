@@ -27,7 +27,8 @@ import {
   safeWritePreference,
   writeSubmissionIdentity,
 } from "./resilience/safeStorage.js";
-import "./SideChat.css";
+import "./SideChat.layout.css";
+import "@areal/harness-ui/side-chat.css";
 import {
   useCallback,
   useEffect,
@@ -175,8 +176,8 @@ export function SideChatPane({
           <PopoverContent align="end" variant="flush">
             <div className="side-chat-related flex flex-col gap-field p-2.5">
               <Button
-                unstyled
-                data-slot={undefined}
+                variant="ghost"
+                size="none"
                 type="button"
                 aria-pressed={contextOpen}
                 onClick={() => {
@@ -199,8 +200,10 @@ export function SideChatPane({
                 .filter((draft) => draft.id !== selected.id)
                 .map((draft) => (
                   <Button
-                    unstyled
-                    data-slot={undefined}
+                    variant="row"
+                    size="none"
+                    align="start"
+                    wrap
                     type="button"
                     key={draft.id}
                     disabled={!canDraft}

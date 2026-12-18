@@ -1,0 +1,17 @@
+.worktrees-variables dl {
+  display: grid;
+  gap: var(--spacing-field);
+  margin: 0;
+  font-size: var(--text-ui-sm);
+}
+.worktrees-variables dt {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.worktrees-variables code {
+  font-family: var(--font-mono);
+}
+.worktrees-variables dd {
+  margin: calc(var(--spacing-inline) / 2) 0 0;
+  color: var(--color-foreground-subtle);
+}

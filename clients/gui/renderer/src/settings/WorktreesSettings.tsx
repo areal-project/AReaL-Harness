@@ -28,7 +28,9 @@ import type { Action, Data } from "../services.js";
 import { Disclosure } from "@areal/ui-web";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 import { useDraftBlocker, useGuardedNavigation } from "./UnsavedChanges.js";
-import "./WorktreesSettings.css";
+import "@areal/harness-ui/worktree.css";
+import "./WorktreesSettings.layout.css";
+import "@areal/harness-ui/environment.css";
 
 type Platform = "default" | "macos" | "linux";
 type Script = { default: string; macos?: string; linux?: string };

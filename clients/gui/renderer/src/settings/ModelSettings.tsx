@@ -57,7 +57,8 @@ import {
 import { ProviderApiFormatSelect } from "./model-provider-section/ProviderApiFormatSelect.js";
 import { useApiKeyReveal } from "./useApiKeyReveal.js";
 import { useProviderDiscovery, type DiscoveryConnection } from "./useProviderDiscovery.js";
-import "./ModelSettings.css";
+import "./ModelSettings.layout.css";
+import "@areal/harness-ui/model-catalog.css";
 import type { Action, CommandParams, Data } from "../services.js";
 
 const CHATGPT = "chatgpt";

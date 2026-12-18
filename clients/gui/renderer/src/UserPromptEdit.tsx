@@ -1,7 +1,8 @@
 import { Button, Spinner } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { errorText } from "./errors/errorCopy.js";
-import "./UserPromptEdit.css";
+import "./UserPromptEdit.layout.css";
+import "@areal/harness-ui/prompt-edit.css";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import { EditMessageIcon } from "./interfaceIcons.js";

@@ -1,0 +1,61 @@
+/* Side 的组合几何留在功能内，公共文字与表面消费语义 Token。 */
+.side-chat-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+}
+.side-chat-related .utility-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-inline);
+  margin: calc(var(--spacing-inline) * 3 / 4) 0;
+}
+.side-chat-transcript {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.side-chat-transcript .messages-shell {
+  flex: 1;
+  min-height: 0;
+}
+.side-chat-composer {
+  flex-shrink: 0;
+}
+.side-chat-feedback .utility-actions {
+  display: flex;
+  gap: var(--spacing-inline);
+  flex-wrap: wrap;
+  padding: var(--spacing-inline) 0;
+}
+.side-chat-feedback:empty {
+  display: none;
+}
+.conversation-selection-references {
+  display: flex;
+  min-width: 0;
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+}
+.conversation-selection-pill[data-removable] .conversation-selection-reference-trigger {
+  padding-right: calc(var(--spacing-inline) * 3 / 4);
+}
+.conversation-selection-details {
+  width: 100%;
+  padding: calc(var(--spacing-inline) / 2);
+}
+.conversation-selection-reference-body {
+  flex: 1;
+  min-width: 0;
+}
+.side-chat-resource {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}

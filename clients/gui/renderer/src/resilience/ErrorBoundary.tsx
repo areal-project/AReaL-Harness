@@ -173,22 +173,9 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       <div
         role="alert"
         data-error-boundary={this.props.scope}
-        style={
-          isRoot
-            ? {
-                minHeight: "100vh",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: "24px",
-              }
-            : { padding: "16px" }
-        }
+        className={isRoot ? "flex min-h-screen items-center justify-center p-6" : "p-4"}
       >
-        <div
-          className="max-w-md rounded-lg border border-border bg-background p-4 text-ui-sm text-foreground shadow-sm"
-          style={{ width: "100%" }}
-        >
+        <div className="w-full max-w-md rounded-lg border border-border bg-background p-4 text-ui-sm text-foreground shadow-sm">
           <div className="font-medium">
             {isRoot ? "界面遇到异常，已自动隔离" : "当前面板渲染异常"}
           </div>

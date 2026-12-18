@@ -11,7 +11,8 @@ import {
   SettingsSelect,
   SettingsSwitch,
 } from "../settings/SettingsPageParts.js";
-import "../settings/MobileSettings.css";
+import "../settings/MobileSettings.layout.css";
+import "@areal/harness-ui/pairing.css";
 
 const presentations = {
   ready: "可操作",

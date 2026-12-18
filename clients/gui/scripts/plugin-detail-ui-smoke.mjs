@@ -537,12 +537,13 @@ try {
   await server.close();
   const hashes = {};
   for (const file of [
-    "settings/PluginCenter.tsx",
-    "settings/PluginConnectionPanel.tsx",
-    "settings/PluginCenter.css",
+    "renderer/src/settings/PluginCenter.tsx",
+    "renderer/src/settings/PluginConnectionPanel.tsx",
+    "packages/harness-ui/src/workbench/resource-controls/plugins.css",
+    "renderer/src/settings/PluginCenter.layout.css",
   ])
     hashes[file] = createHash("sha256")
-      .update(await readFile(join(gui, "renderer/src", file)))
+      .update(await readFile(join(gui, file)))
       .digest("hex");
   await writeFile(
     join(evidence, "manifest.json"),

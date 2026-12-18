@@ -15,7 +15,8 @@ import { LinkIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { ProjectFolderIcon } from "./homeChromeIcons.js";
 import { ActivityIcon } from "./ActivityIcon.js";
 import type { Action, Data, PlatformServices } from "./services.js";
-import "./AgentResources.css";
+import "./AgentResources.layout.css";
+import "@areal/harness-ui/resources.css";
 
 export function ConversationStatusCard({
   project,

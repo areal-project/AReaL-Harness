@@ -10,7 +10,7 @@ import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { parseStandaloneSurface } from "./standaloneSurfaceRoute.js";
-// Stylesheets load before the app module so SettingsWorkspace.css (imported through App)
+// Stylesheets load before the app module so @areal/harness-ui/appearance.css (imported through App)
 // is emitted after surfaces.css and wins over the legacy `.settings-*` rules still there.
 import "./styles.css";
 import "@areal/harness-ui/surfaces.css";

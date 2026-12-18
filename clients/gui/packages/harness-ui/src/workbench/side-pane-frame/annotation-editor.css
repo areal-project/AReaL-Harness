@@ -1,0 +1,93 @@
+.browser-annotation-marker {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: var(--spacing-control-sm);
+  height: var(--spacing-control-sm);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--color-annotation-marker-border);
+  border-radius: 50%;
+  color: var(--color-annotation-marker-fg);
+  background: var(--color-annotation-marker-bg);
+  font-size: var(--text-ui-xs);
+  pointer-events: none;
+}
+.browser-annotation-editor {
+  position: absolute;
+  z-index: 4;
+  width: min(calc(var(--spacing-1) * 67), calc(100% - var(--spacing-inline)));
+  padding: calc(var(--spacing-inline) / 2) calc(var(--spacing-inline) / 2);
+  background: var(--color-popover);
+  color: var(--color-foreground);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-annotation-editor);
+  box-shadow: var(--shadow-overlay);
+}
+.browser-annotation-editor-row > button {
+  border: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  border-radius: 50%;
+  color: var(--color-foreground-subtle);
+}
+.browser-annotation-editor-row > textarea {
+  flex: 1;
+  min-width: 0;
+  height: var(--spacing-control);
+  min-height: 0;
+  padding: calc(var(--spacing-inline) / 2) var(--border-width-default);
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-foreground);
+  font-size: var(--text-ui-sm);
+  line-height: calc(var(--spacing-1) * 4.5);
+  white-space: nowrap;
+  outline: none;
+}
+.browser-annotation-editor-row > span {
+  flex: 1;
+  font-size: var(--text-ui-sm);
+}
+.browser-annotation-editor .browser-annotation-confirm {
+  display: grid;
+  place-items: center;
+  width: var(--spacing-control);
+  height: var(--spacing-control);
+  border-radius: 50%;
+  background: var(--color-foreground);
+  color: var(--color-background);
+}
+.browser-annotation-confirm:disabled {
+  opacity: 0.5;
+}
+.browser-annotation-editor.expanded {
+  padding: var(--spacing-inline);
+  border-radius: var(--radius-dialog);
+}
+.browser-annotation-editor.expanded > small {
+  display: block;
+  padding: calc(var(--spacing-inline) * 3 / 4) 0;
+  font-size: var(--text-ui-xs);
+  color: var(--color-foreground-subtle);
+}
+.browser-annotation-editor.expanded > textarea {
+  display: block;
+  width: 100%;
+  height: calc(var(--spacing-1) * 18.75);
+  min-height: 0;
+  padding: var(--spacing-inline);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-compact);
+  background: var(--color-background);
+  font-size: var(--text-ui-sm);
+  resize: none;
+}
+.browser-annotation-editor.expanded > textarea:focus-visible {
+  outline: var(--focus-width) solid var(--color-ring);
+  outline-offset: var(--focus-offset);
+}

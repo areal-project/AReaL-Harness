@@ -1,0 +1,67 @@
+body[data-connection="connected"] #connection-details {
+  display: none;
+}
+#projects,
+#work-overview,
+#session-content,
+.remote-composer,
+#session-title,
+#session-summary,
+#session-range,
+#session-state,
+.legacy-session-details {
+  display: none !important;
+}
+#project-section > h2,
+#session > .session-navigation,
+#session-history {
+  display: none !important;
+}
+body[data-detail="open"] #project-section,
+body[data-connection="connected"][data-detail="open"] .remote-header {
+  display: none !important;
+}
+.remote-project-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(var(--spacing-inline) * 5 / 2) 0 calc(var(--spacing-inline) * 3 / 2);
+}
+.remote-project-group {
+  margin: calc(var(--spacing-inline) * 3 / 2) 0;
+}
+.remote-project-create {
+  flex-shrink: 0;
+}
+.remote-session-list {
+  padding-left: calc(var(--spacing-field) * 2);
+}
+#remote-session-ui {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.remote-chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing-inline) * 3 / 2);
+  flex-shrink: 0;
+}
+.remote-gui-composer {
+  padding: calc(var(--spacing-inline) * 3 / 2) calc(var(--spacing-inline) / 2)
+    calc(var(--spacing-inline) / 2);
+  flex-shrink: 0;
+  overflow: visible;
+}
+#remote-session-ui .message-column {
+  padding: var(--spacing-section) calc(var(--spacing-inline) * 3 / 2);
+}
+#remote-session-ui .composer-toolbar {
+  gap: 0;
+}
+.remote-gui-composer .composer-queue {
+  max-height: 25dvh;
+  overflow-y: auto;
+}

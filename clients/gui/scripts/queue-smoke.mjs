@@ -319,9 +319,11 @@ try {
   const projectedOrder = (texts) =>
     page.waitForFunction((texts) => {
       const rows = [...document.querySelectorAll(".composer-queue-row")];
+      // 顺序投影可能先于操作回执到达，须等手柄内的按钮可用后才能发送方向键。
       return (
         rows.map((row) => row.querySelector(".composer-queue-copy")?.textContent).join() ===
-          texts.join() && rows.every((row) => !row.querySelector(".composer-queue-grip")?.disabled)
+          texts.join() &&
+        rows.every((row) => row.querySelector(".composer-queue-grip button:enabled"))
       );
     }, texts);
   const restoredDraft = async () => {

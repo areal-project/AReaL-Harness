@@ -1,0 +1,21 @@
+.trajectory-toggle-label {
+  border-radius: var(--radius-pill);
+  padding: calc(var(--spacing-inline) / 4) var(--spacing-inline);
+  font-size: var(--text-ui-sm);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+  color: var(--color-warning);
+}
+.trajectory-toggle-control .trajectory-toggle {
+  background: color-mix(in srgb, var(--color-warning) 24%, transparent);
+  border: var(--border-width-default) solid
+    color-mix(in srgb, var(--color-warning) 42%, transparent);
+}
+.trajectory-toggle-control[data-upload-state="enabled"] .trajectory-toggle-label {
+  background: color-mix(in srgb, var(--color-success) 16%, transparent);
+  color: var(--color-success);
+}
+.trajectory-toggle-control[data-upload-state="enabled"] .trajectory-toggle {
+  background: color-mix(in srgb, var(--color-success) 24%, transparent);
+  border-color: color-mix(in srgb, var(--color-success) 42%, transparent);
+}

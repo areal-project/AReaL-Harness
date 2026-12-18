@@ -1,0 +1,90 @@
+.areal-update-trigger {
+  cursor: var(--interactive-cursor, pointer);
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.areal-update-trigger:hover,
+.areal-update-trigger[data-popup-open] {
+  background: var(--color-secondary);
+}
+.areal-update-trigger:focus-visible {
+  outline: calc(var(--border-width-default) * 2) solid var(--color-brand);
+  outline-offset: calc(var(--border-width-default) * 2);
+}
+.areal-update-trigger[data-state="available"] {
+  color: var(--color-brand);
+}
+.areal-update-trigger[data-state="error"] {
+  color: var(--color-destructive);
+}
+.areal-update-ring {
+  position: absolute;
+  inset: 0;
+  width: calc(var(--spacing-inline) * 5);
+  height: calc(var(--spacing-inline) * 5);
+  fill: none;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+}
+.areal-update-ring-track {
+  stroke: var(--color-secondary);
+}
+.areal-update-ring-value {
+  stroke: var(--color-foreground);
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--motion-normal) var(--ease-standard);
+}
+.areal-update-ring[data-indeterminate="true"] {
+  animation: areal-update-rotate var(--motion-cycle) linear var(--motion-loop);
+}
+.areal-update-panel {
+  width: calc(var(--spacing-field) * 19);
+  max-width: min(
+    calc(var(--spacing-field) * 19),
+    calc(100vw - var(--spacing-control-sm)),
+    var(--available-width)
+  );
+  padding: var(--spacing-field);
+  gap: calc(var(--spacing-inline) * 3 / 2);
+}
+.areal-update-progress > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-foreground);
+  transform-origin: left;
+  transition: transform var(--motion-normal) var(--ease-standard);
+}
+.areal-update-progress[data-indeterminate="true"] > span {
+  width: 35%;
+  animation: areal-update-scan var(--motion-cycle-slow) var(--ease-in-out) var(--motion-loop);
+}
+@keyframes areal-update-rotate {
+  to {
+    transform: rotate(270deg);
+  }
+}
+@keyframes areal-update-scan {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(185%);
+  }
+}
+
+.areal-update-floating {
+  display: none;
+  position: fixed;
+  left: calc(var(--spacing-inline) * 3 / 2);
+  bottom: var(--spacing-field);
+  z-index: var(--layer-popover);
+}
+@media (max-width: 640px) {
+  .areal-update-floating {
+    display: block;
+  }
+}

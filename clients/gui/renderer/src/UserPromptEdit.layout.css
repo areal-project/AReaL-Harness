@@ -1,0 +1,8 @@
+.user-message-content:has(.user-prompt-edit) > .user-bubble,
+.message-actions:has(> .user-prompt-edit) > button {
+  display: none;
+}
+.user-prompt-edit {
+  flex: 0 0 100%;
+  min-width: 0;
+}

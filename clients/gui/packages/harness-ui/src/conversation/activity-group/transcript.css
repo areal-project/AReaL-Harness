@@ -62,3 +62,12 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* 历史缺页观察点需要可测量的面积，但不能改变滚动高度。 */
+.history-gap-sentinel {
+  width: var(--border-width-default);
+  height: var(--border-width-default);
+  margin-top: calc(-1 * var(--border-width-default));
+  opacity: 0;
+  pointer-events: none;
+}

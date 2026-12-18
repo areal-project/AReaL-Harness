@@ -6,7 +6,8 @@ import { useId, useRef, useState } from "react";
 import { SettingsDialog } from "./common.js";
 import type { Data } from "../services.js";
 import { defaultReasoningEfforts, sortReasoningEfforts } from "../lib/draftModelSelection.js";
-import "./ModelEditor.css";
+import "./ModelEditor.layout.css";
+import "@areal/harness-ui/model-editor.css";
 
 const reasoningEfforts = [
   ["none", "settings.modelEditor.effortNone"],

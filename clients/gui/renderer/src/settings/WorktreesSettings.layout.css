@@ -1,0 +1,11 @@
+.worktrees-refresh {
+  position: absolute;
+  top: calc(var(--spacing-inline) * 3 / 2);
+  right: 0;
+}
+.worktrees-variables {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-field);
+  min-width: 0;
+}

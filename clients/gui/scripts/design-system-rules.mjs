@@ -207,14 +207,7 @@ export function implicitButtonFindings(source) {
           return !ts.isObjectLiteralExpression(value) || value.properties.some(explicit);
         }
         if (ts.isSpreadAssignment(attr)) return true;
-        const value =
-          ts.isJsxAttribute(attr) && attr.initializer && ts.isJsxExpression(attr.initializer)
-            ? attr.initializer.expression
-            : attr.initializer;
-        return (
-          attr.name?.text === "variant" ||
-          (attr.name?.text === "unstyled" && (!value || value.kind === ts.SyntaxKind.TrueKeyword))
-        );
+        return attr.name?.text === "variant";
       };
       if (!node.attributes.properties.some(explicit)) {
         const element = ts.isJsxOpeningElement(node) ? node.parent : node;
@@ -277,4 +270,25 @@ export function layoutRoleCounts(file, source) {
   }
   visit(tree);
   return counts;
+}
+
+// 即使组件经别名或命名空间引入，显式属性和对象展开也不能关闭基础外观。
+export function assertPrimitiveAppearance(file, source) {
+  const retired = "un" + "styled";
+  if (!source.includes(retired)) return;
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function visit(node) {
+    if (
+      (ts.isJsxAttribute(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isShorthandPropertyAssignment(node) ||
+        ts.isPropertySignature(node)) &&
+      node.name?.text === retired
+    ) {
+      const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+      throw new Error(`${file}:${line} retired appearance prop: use a variant or size`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
 }

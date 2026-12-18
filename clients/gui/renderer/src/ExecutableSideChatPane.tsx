@@ -42,7 +42,8 @@ import { SideChatIcon } from "./interfaceIcons.js";
 import { usePendingMessage } from "./pendingMessage.js";
 import { call, type Action, type Data, type PlatformServices } from "./services.js";
 import type { SideChatTab, SideResourceBinding } from "./useSideChatTabs.js";
-import "./SideChat.css";
+import "./SideChat.layout.css";
+import "@areal/harness-ui/side-chat.css";
 
 export function ExecutableSideChatPane({
   tab,

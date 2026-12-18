@@ -1,0 +1,85 @@
+.goal-dock {
+  margin: 0 calc(var(--spacing-inline) * 3 / 2) calc(calc(var(--spacing-inline) * 3 / 2) * -1);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline) var(--spacing-field);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+  background: var(--color-secondary);
+}
+.goal-summary {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: calc(var(--spacing-inline) / 2);
+  padding: 0;
+  height: var(--spacing-control-sm);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-ui-base);
+  line-height: calc(var(--spacing-1) * 5);
+}
+.goal-objective {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-foreground-subtle);
+}
+.goal-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-foreground-subtle);
+}
+.goal-detail {
+  margin: calc(var(--spacing-inline) / 2) 0;
+  font-size: var(--text-ui-sm);
+  overflow-wrap: anywhere;
+}
+.goal-editor > textarea {
+  max-height: none;
+  flex: 1;
+  min-height: calc(var(--spacing-field) * 5);
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: var(--color-foreground);
+  font: inherit;
+  font-size: var(--text-ui-base);
+  line-height: 1.35;
+}
+.goal-editor > textarea:focus-visible {
+  outline: var(--border-width-default) solid var(--color-ring);
+  outline-offset: var(--spacing-1);
+}
+.goal-editor footer > span {
+  flex: 1;
+  font-size: var(--text-ui-caption);
+  color: var(--color-foreground-subtle);
+}
+.goal-editor-notice,
+.goal-editor > [role="alert"] {
+  font-size: var(--text-ui-sm);
+  margin: 0;
+}
+.goal-editor-report {
+  font-size: var(--text-ui-sm);
+  overflow-wrap: anywhere;
+}
+.goal-editor-report ul {
+  padding-left: var(--spacing-field);
+  list-style: disc;
+}
+@media (max-width: 640px) {
+  .goal-status {
+    max-width: calc(var(--text-ui-sm) * 6);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .goal-elapsed {
+    display: none;
+  }
+}

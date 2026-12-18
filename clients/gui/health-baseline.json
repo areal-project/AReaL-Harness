@@ -77,7 +77,7 @@
     "owner": "renderer/src/workbench.css"
   },
   "nonLayoutCssFiles": {
-    "value": 25,
+    "value": 1,
     "direction": "down",
     "owner": "renderer/src"
   },

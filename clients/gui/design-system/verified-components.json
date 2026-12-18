@@ -62,7 +62,10 @@
         "clients/gui/packages/harness-ui/src/conversation/activity-group/tools.css",
         "clients/gui/packages/harness-ui/src/conversation/activity-group/turn-navigation.css",
         "clients/gui/packages/harness-ui/src/conversation/activity-group/hook-stats.css",
-        "clients/gui/packages/harness-ui/src/conversation/activity-group/actions.css"
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/actions.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/feedback.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/stream.css",
+        "clients/gui/packages/harness-ui/src/conversation/activity-group/reactions.css"
       ],
       "internalSelectors": [
         ".areal-activity-group",
@@ -320,7 +323,10 @@
     {
       "id": "resource-controls",
       "contract": "clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md",
-      "styles": ["clients/gui/packages/harness-ui/src/workbench/resource-controls/catalog.css"],
+      "styles": [
+        "clients/gui/packages/harness-ui/src/workbench/resource-controls/catalog.css",
+        "clients/gui/packages/harness-ui/src/workbench/resource-controls/plugins.css"
+      ],
       "internalSelectors": [],
       "enforces": []
     },
@@ -331,7 +337,11 @@
         "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/terminal.css",
         "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/utility.css",
         "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/browser.css",
-        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/preview.css"
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/preview.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/annotation-editor.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/region-annotation.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/style-trial.css",
+        "clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-chat.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -475,7 +485,8 @@
       "id": "subagent-panel",
       "contract": "clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.css"
+        "clients/gui/packages/harness-ui/src/conversation/subagent-panel/subagent-panel.css",
+        "clients/gui/packages/harness-ui/src/conversation/subagent-panel/resources.css"
       ],
       "internalSelectors": [".areal-subagent-panel"],
       "enforces": []
@@ -485,7 +496,8 @@
       "contract": "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md",
       "styles": [
         "clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.css",
-        "clients/gui/packages/harness-ui/src/conversation/decision-card/approval.css"
+        "clients/gui/packages/harness-ui/src/conversation/decision-card/approval.css",
+        "clients/gui/packages/harness-ui/src/conversation/decision-card/countdown.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -522,7 +534,8 @@
       "contract": "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md",
       "styles": [
         "clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.css",
-        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/inspection.css"
+        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/inspection.css",
+        "clients/gui/packages/harness-ui/src/conversation/image-disclosure/annotations.css"
       ],
       "internalSelectors": [".areal-image-disclosure", ".areal-image-content"],
       "enforces": []
@@ -537,7 +550,11 @@
         "clients/gui/packages/harness-ui/src/conversation/composer-surface/attachments.css",
         "clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css",
         "clients/gui/packages/harness-ui/src/conversation/composer-surface/catalog.css",
-        "clients/gui/packages/harness-ui/src/conversation/composer-surface/models.css"
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/models.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/prompt-edit.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/model-menu.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/slash-menu.css",
+        "clients/gui/packages/harness-ui/src/conversation/composer-surface/editor.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -547,7 +564,8 @@
       "contract": "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md",
       "styles": [
         "clients/gui/packages/harness-ui/src/conversation/task-context/task-context.css",
-        "clients/gui/packages/harness-ui/src/conversation/task-context/usage.css"
+        "clients/gui/packages/harness-ui/src/conversation/task-context/usage.css",
+        "clients/gui/packages/harness-ui/src/conversation/task-context/goal.css"
       ],
       "internalSelectors": [".areal-task-context"],
       "enforces": []
@@ -574,7 +592,8 @@
       "id": "worktree-settings",
       "contract": "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.css"
+        "clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.css",
+        "clients/gui/packages/harness-ui/src/worktree/worktree-settings/environment.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -583,7 +602,8 @@
       "id": "worktree-status",
       "contract": "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.css"
+        "clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.css",
+        "clients/gui/packages/harness-ui/src/worktree/worktree-status/starter.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -604,7 +624,13 @@
         "clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.css",
         "clients/gui/packages/harness-ui/src/settings/settings-page/fields.css",
         "clients/gui/packages/harness-ui/src/settings/settings-page/usage.css",
-        "clients/gui/packages/harness-ui/src/settings/settings-page/providers.css"
+        "clients/gui/packages/harness-ui/src/settings/settings-page/providers.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/pairing.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/model-editor.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/model-catalog.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/appearance.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/trajectory.css",
+        "clients/gui/packages/harness-ui/src/settings/settings-page/dashboard.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -620,7 +646,8 @@
       "id": "scheduled-workspace",
       "contract": "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md",
       "styles": [
-        "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.css"
+        "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.css",
+        "clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css"
       ],
       "internalSelectors": [],
       "enforces": []
@@ -643,7 +670,10 @@
         "clients/gui/packages/harness-ui/src/workbench/workbench-shell/startup.css",
         "clients/gui/packages/harness-ui/src/workbench/workbench-shell/navigation.css",
         "clients/gui/packages/harness-ui/src/workbench/workbench-shell/frame.css",
-        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/search.css"
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/search.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/remote.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/viewport.css",
+        "clients/gui/packages/harness-ui/src/workbench/workbench-shell/updates.css"
       ],
       "internalSelectors": [".areal-workbench"],
       "enforces": []

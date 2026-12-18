@@ -1,0 +1,99 @@
+/* 磨砂玻璃效果：html/body 需要透明背景，让 Electron vibrancy 透出来 */
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: transparent !important;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-weight: var(--ui-font-weight);
+}
+
+/* 原生插入点跟随当前主题；输入框的空行不借用外层容器的高度。 */
+:where(input, textarea, [contenteditable="true"]) {
+  caret-color: var(--color-foreground);
+}
+#root {
+  /*  Windows 桌面窗口拉伸后，根节点如果只靠内容撑开，Chromium 偶发会把新尺寸区域留给宿主底层。
+   * 这里把 React 挂载点固定成完整动态视口，让桌面/Web/手机端都从根节点开始明确铺满可视区。 */
+  height: 100dvh;
+  overflow: hidden;
+}
+/*
+ * 之前只有 task 列表单独定制了滚动条，其他面板、下拉列表、代码区仍然保留系统默认样式，
+ * 同一套界面里会出现粗细、圆角和轨道背景都不一致的问题。这里把这套透明轨道 + 圆角 thumb
+ * 提升成全局原生滚动条样式，让 desktop/web、明暗主题下的视觉表现保持统一。
+ */
+@layer base {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--color-border) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: var(--icon-size-control);
+    height: var(--icon-size-control);
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    min-height: var(--spacing-control-lg);
+    min-width: var(--spacing-control-lg);
+    border: calc(var(--spacing-1) * 0.75) solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--color-border);
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+/*
+ * xterm 自己的 viewport 会吃到全局滚动条样式，在终端右侧露出一条独立滚动条。
+ * 终端滚动仍交给 xterm 内部处理，这里只隐藏原生滚动条，避免终端面板出现额外视觉噪音。
+ */
+.terminal-xterm-shell .xterm-viewport {
+  scrollbar-width: none;
+}
+
+.terminal-xterm-shell .xterm-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
+ * pptx 幻灯片按固有尺寸渲染后用 transform 缩放展示，文本框等内部元素的轻微溢出
+ * 会命中上面的全局滚动条样式，在幻灯片内部露出滚动条。幻灯片内容不存在用户滚动交互，
+ * 这里整体隐藏渲染表面内部的原生滚动条。
+ */
+[data-zcode-pptx-render-surface] * {
+  scrollbar-width: none;
+}
+
+[data-zcode-pptx-render-surface] *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::highlight(areal-find) {
+  background-color: var(--color-find-highlight);
+  color: var(--color-foreground);
+}
+
+::highlight(areal-find-active) {
+  background-color: var(--color-find-highlight-active);
+  color: var(--color-foreground);
+}

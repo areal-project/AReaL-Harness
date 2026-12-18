@@ -200,7 +200,7 @@ export function BrowserDetails({
           <span
             role="status"
             aria-hidden={!annotationBusy || !!annotating}
-            style={{ visibility: annotationBusy && !annotating ? "visible" : "hidden" }}
+            className="aria-hidden:invisible"
           >
             {t("browser.details.selectHint")}
           </span>

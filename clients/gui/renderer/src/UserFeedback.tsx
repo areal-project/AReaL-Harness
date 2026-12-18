@@ -9,7 +9,8 @@ import { MessageResponse } from "./components/ai-elements/message.js";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
 import { useFeedbackAvailability } from "./user-feedback-status.js";
 import type { Action, Data } from "./services.js";
-import "./user-feedback.css";
+import "./user-feedback.layout.css";
+import "@areal/harness-ui/feedback.css";
 import { Disclosure } from "@areal/ui-web";
 import {
   isStaleTurnResourceError,
@@ -530,8 +531,7 @@ export function UserFeedback({
               <label>
                 你的理由
                 <Textarea
-                  unstyled
-                  data-slot={undefined}
+                  variant="bare"
                   ref={reasonInput}
                   rows={3}
                   value={reason}
@@ -637,8 +637,7 @@ export function UserFeedback({
                   <label>
                     补充意见
                     <Textarea
-                      unstyled
-                      data-slot={undefined}
+                      variant="bare"
                       rows={2}
                       value={followup}
                       maxLength={4096}
@@ -666,8 +665,7 @@ export function UserFeedback({
                 <label>
                   提交的分析
                   <Textarea
-                    unstyled
-                    data-slot={undefined}
+                    variant="bare"
                     rows={5}
                     value={analysis}
                     disabled={active || busy || !!draft?.submissionUnknown}
