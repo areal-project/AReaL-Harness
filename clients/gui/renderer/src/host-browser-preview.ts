@@ -218,7 +218,8 @@ export function candidatePreview(
     if (operation === "unsubscribe" || operation === "hide") {
       if (operation === "unsubscribe" || (request.pageId && request.pageId === focusIntent?.pageId))
         focusIntent = undefined;
-      await browser.hide();
+      if (operation === "unsubscribe") await browser.hide();
+      else await browser.suspendFrames();
       return {};
     }
     if (!fence || !current) throw Error("Browser page unavailable");

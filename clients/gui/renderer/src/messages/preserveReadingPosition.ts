@@ -350,6 +350,7 @@ function relocateTextNode(
 export function resolveReflowAnchorDelta(
   container: HTMLElement,
   anchor: ReflowReadingAnchor,
+  allowRelocation = true,
 ): ReflowAnchorDelta {
   const viewport = container.getBoundingClientRect();
   if (viewport.height <= 0) return { resolved: false, deltaPx: 0 };
@@ -375,7 +376,7 @@ export function resolveReflowAnchorDelta(
       }
     }
 
-    if (!targetNode) {
+    if (!targetNode && allowRelocation) {
       const relocated = relocateTextNode(container, anchor, viewport);
       if (relocated) {
         targetNode = relocated.node;
@@ -530,22 +531,29 @@ export function createWidthReflowController(options?: {
   let activeAnchor: ReflowReadingAnchor | undefined;
   let paragraph: BlockFallbackReadingAnchor | undefined;
   let panelReflow = false;
+  let lastWindowWidth: number | undefined;
   let lastWindowHeight: number | undefined;
   const capture = (container: HTMLElement) => {
     // 面板反向收合时，同一横坐标已落到别的字。原字仍在原阅读行时沿用它，
     // 用户滚动、内容变化或视口移动后再按新位置捕获。
-    if (panelReflow && activeAnchor?.kind === "text-range" && activeAnchor.textNode.isConnected) {
-      const delta = resolveReflowAnchorDelta(container, activeAnchor);
+    const view = container.ownerDocument?.defaultView;
+    if (
+      panelReflow &&
+      activeAnchor?.kind === "text-range" &&
+      lastWindowHeight === view?.innerHeight &&
+      lastWindowWidth === view?.innerWidth
+    ) {
+      const delta = resolveReflowAnchorDelta(container, activeAnchor, false);
       if (delta.resolved && Math.abs(delta.deltaPx) <= 0.5) {
         paragraph = visibleParagraphAnchor(container, activeAnchor);
-        lastWindowHeight = container.ownerDocument?.defaultView?.innerHeight;
         return;
       }
     }
     panelReflow = false;
     activeAnchor = captureReflowReadingAnchor(container);
     paragraph = visibleParagraphAnchor(container, activeAnchor);
-    lastWindowHeight = container.ownerDocument?.defaultView?.innerHeight;
+    lastWindowHeight = view?.innerHeight;
+    lastWindowWidth = view?.innerWidth;
   };
   let burstActive = false;
   let lastResizeAt = 0;
@@ -613,7 +621,10 @@ export function createWidthReflowController(options?: {
         if (!activeAnchor) {
           activeAnchor = captureReflowReadingAnchor(container);
         }
-        panelReflow = Boolean(container.closest("[data-panel-transition]"));
+        // 减少动效和左侧栏不会标记动画。以外窗是否同步改变尺寸区分面板重排和拖窗。
+        const view = container.ownerDocument?.defaultView;
+        panelReflow =
+          !!view && lastWindowWidth === view.innerWidth && lastWindowHeight === view.innerHeight;
         burstActive = true;
       }
       lastResizeAt = now();
@@ -661,6 +672,7 @@ export function createWidthReflowController(options?: {
     cancel(cancelOptions) {
       stopSettleWatch();
       stopFineAlign();
+      panelReflow = false;
       burstActive = false;
       if (cancelOptions?.clearAnchor) {
         // 仅清除失效的旧词锚点，保留 lastWidthPx，确保下一次宽度拖拽首帧即可触发词级重排。
@@ -672,6 +684,7 @@ export function createWidthReflowController(options?: {
     dispose() {
       stopSettleWatch();
       stopFineAlign();
+      panelReflow = false;
       burstActive = false;
       activeAnchor = undefined;
       lastWidthPx = undefined;

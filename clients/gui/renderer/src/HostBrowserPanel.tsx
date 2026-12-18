@@ -82,7 +82,9 @@ export function HostBrowserPanel({
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
-  const [visible, setVisible] = useState(!services.onWindowVisibility);
+  const [visible, setVisible] = useState(
+    () => !services.onWindowVisibility && (typeof document === "undefined" || !document.hidden),
+  );
   useEffect(() => {
     if (services.onWindowVisibility) return services.onWindowVisibility(setVisible);
     if (typeof document === "undefined") return;

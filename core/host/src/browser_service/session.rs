@@ -124,6 +124,36 @@ fn navigation_normalizes_http_and_retains_history_for_undisplayable_urls() {
     }
 }
 
+impl Client<'_> {
+    pub async fn wait_for_poll(&self, tick: &mut tokio::time::Interval, paired: bool) {
+        // 配对设备保持撤权检查频率。活跃帧和因清理锁暂缓投递的队列仍按原节拍重试。
+        // 本机只观察状态时用临时接收端唤醒，取消等待不会消耗原队列里的事件。
+        let listeners = {
+            let subscriptions = self.subscriptions.borrow();
+            (!paired
+                && !subscriptions.is_empty()
+                && subscriptions
+                    .0
+                    .values()
+                    .all(|s| s.stream.is_none() && s.receiver.is_empty()))
+            .then(|| {
+                subscriptions
+                    .0
+                    .values()
+                    .map(|s| s.receiver.resubscribe())
+                    .collect::<Vec<_>>()
+            })
+        };
+        if let Some(mut listeners) = listeners {
+            let _ =
+                futures_util::future::select_all(listeners.iter_mut().map(|s| Box::pin(s.recv())))
+                    .await;
+        } else {
+            tick.tick().await;
+        }
+    }
+}
+
 impl Subscriptions {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -134,7 +164,8 @@ impl Subscriptions {
         let id = uuid();
         let state = page.snapshot();
         ensure!(state["phase"] != "closed", "STALE_GENERATION");
-        let mut result = json!({"subscriptionId":id,"sequence":0,"state":state});
+        let mut result =
+            json!({"subscriptionId":id,"sequence":0,"state":state,"pages":*page.tabs.borrow()});
         let mut stream = None;
         if params["frames"] == true {
             ensure!(frames, "FORBIDDEN");
@@ -195,6 +226,9 @@ impl Subscriptions {
                     }
                 };
                 let mut event = json!({"event":"browser.updated","subscriptionId":id,"state":update["state"],"cause":update["cause"]});
+                if let Some(pages) = update.get("pages") {
+                    event["pages"] = pages.clone();
+                }
                 // 网址和标题只发给请求该帧的本机交互订阅，不能进入共享状态或持久回执。
                 if update.get("navigation").is_some() {
                     let Some(nav) = navigation_for(s.stream.as_ref(), &update) else {

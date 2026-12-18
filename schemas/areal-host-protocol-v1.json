@@ -53603,6 +53603,13 @@
         "subscriptionId": {
           "$ref": "#/$defs/BrowserUuid"
         },
+        "pages": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/BrowserPage"
+          }
+        },
         "state": {
           "$ref": "#/$defs/BrowserState"
         },
@@ -55923,6 +55930,13 @@
         },
         "sequence": {
           "$ref": "#/$defs/BrowserCounter"
+        },
+        "pages": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/BrowserPage"
+          }
         },
         "state": {
           "$ref": "#/$defs/BrowserState"

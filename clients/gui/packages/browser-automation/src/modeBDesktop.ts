@@ -110,7 +110,7 @@ export class DesktopCast {
     };
     // 首批帧可能连续切换预览和目标尺寸。启动阶段只合并一帧内的变化，持续运动仍等静止再截图。
     const settleMs = 140;
-    const startupUntil = performance.now() + settleMs;
+    let startupUntil = 0;
     const schedule = () => {
       clearTimeout(settle);
       const version = revision;
@@ -168,6 +168,7 @@ export class DesktopCast {
         maxHeight,
         everyNthFrame: 1,
       });
+      startupUntil = performance.now() + settleMs;
       schedule();
       return this.active.pull(streamId);
     } catch (e) {

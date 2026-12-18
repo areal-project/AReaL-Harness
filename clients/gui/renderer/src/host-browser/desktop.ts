@@ -66,7 +66,7 @@ export function desktopBrowser(
     }
     const binding = bind(target, request.projectId);
     if (request.operation === "show") {
-      if (visible && visible !== binding) await visible.browser.hide();
+      if (visible && visible !== binding) await visible.browser.suspendFrames();
       display?.();
       visible = binding;
     } else if (request.operation === "hide" && visible === binding) {

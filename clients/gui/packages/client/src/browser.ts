@@ -183,15 +183,21 @@ type PendingOpen = {
   adopted?: BrowserAck;
 };
 
+type SubscriptionSlot = {
+  current?: BrowserSessionSubscribeResult;
+  pending?: Promise<void>;
+  revision: number;
+};
+
 export class HostBrowser {
   private connection?: ReadTransport;
   private negotiated?: ReadonlySet<string>;
-  private subscription?: BrowserSessionSubscribeResult;
+  // 工作区独立持有状态订阅。切换画面只推进帧订阅的代际，不留下丢失标签变更的间隙。
+  private readonly observation: SubscriptionSlot = { revision: 0 };
+  private readonly frames: SubscriptionSlot = { revision: 0 };
   private seq = 0;
-  private revision = 0;
   private decoding = false;
   private queued?: ArrayBuffer;
-  private showing?: Promise<void>;
   private pendingOpen?: PendingOpen;
   interactive = false;
   private state?: BrowserState;
@@ -215,9 +221,8 @@ export class HostBrowser {
     this.invalidate();
   }
   private invalidate() {
-    this.revision++;
-    this.subscription = undefined;
-    this.showing = undefined;
+    this.detach(this.frames);
+    this.detach(this.observation);
     this.pendingOpen = undefined;
     this.queued = undefined;
     this.pages = [];
@@ -407,7 +412,11 @@ export class HostBrowser {
       if (tracked.inFlight === run) tracked.inFlight = undefined;
     });
   }
-  private publish(state: BrowserState, navigation?: BrowserUpdated["navigation"]) {
+  private publish(
+    state: BrowserState,
+    navigation?: BrowserUpdated["navigation"],
+    pages?: BrowserUpdated["pages"],
+  ) {
     if (
       this.state &&
       sameSession(state.fence.page, this.state.fence.page) &&
@@ -415,8 +424,15 @@ export class HostBrowser {
     )
       return;
     if (state.cleanupConfirmed) {
-      this.subscription = undefined;
-      this.revision++;
+      this.detach(this.frames);
+      this.detach(this.observation);
+      this.pages = [];
+    } else if (
+      pages &&
+      pages.every((p) => sameSession(state.fence.page, p)) &&
+      pages.some((p) => equal(p, state.fence.page))
+    ) {
+      this.pages = pages;
     }
     // 同代排空可能直接被拒绝，静止画面不会重发。换代、失效和断连仍立即清空。
     if (
@@ -425,41 +441,54 @@ export class HostBrowser {
     )
       this.onFrame?.();
     this.state = state;
-    if (this.subscription) this.subscription.state = state;
+    if (this.frames.current) this.frames.current.state = state;
+    if (this.observation.current) this.observation.current.state = state;
     this.onState?.(state, navigation);
   }
   event(event: BrowserUpdated | BrowserInvalidated) {
-    const sub = this.subscription;
+    const slot =
+      this.frames.current?.subscriptionId === event.subscriptionId ? this.frames : this.observation;
+    const sub = slot.current;
     if (!sub || sub.subscriptionId !== event.subscriptionId) return;
     if (
       event.event === "browser.invalidated" ||
-      event.sequence !== sub.sequence + 1 ||
       !sameSession(event.state.fence.page, sub.state.fence.page)
     ) {
-      const fence = sub.state.fence;
-      if (
-        event.event === "browser.invalidated" ||
-        !sameSession(event.state.fence.page, fence.page)
-      ) {
-        this.invalidate();
-        return;
-      }
-      const expected = this.revision + 1;
-      void this.hide()
-        .then(() => {
-          if (this.revision === expected) return this.show(fence, Boolean(sub.stream));
-        })
-        .catch(() => {
-          if (this.revision === expected) this.invalidate();
-        });
+      void this.hide().catch(() => {});
+      this.invalidate();
       return;
     }
-    for (const f of features) if (this.supports((f.prefix + "command") as Method)) f.event(event);
+    if (event.sequence !== sub.sequence + 1) {
+      const revision = slot.revision + 1;
+      void this.show(event.state.fence, slot === this.frames, true).catch(() => {
+        if (slot.revision === revision) {
+          void this.hide().catch(() => {});
+          this.invalidate();
+        }
+      });
+      return;
+    }
     sub.sequence = event.sequence;
-    this.publish(event.state, sub.stream?.codec === "hybrid" ? event.navigation : undefined);
+    // 两个订阅都能收到同一状态；帧流独有的导航元数据仍需投递。
+    if (
+      !event.navigation &&
+      this.state &&
+      (event.state.revision < this.state.revision ||
+        (event.state.revision === this.state.revision &&
+          (!event.pages ||
+            (event.pages.length === this.pages.length &&
+              event.pages.every((page, i) => equal(page, this.pages[i]))))))
+    )
+      return;
+    for (const f of features) if (this.supports((f.prefix + "command") as Method)) f.event(event);
+    this.publish(
+      event.state,
+      sub.stream?.codec === "hybrid" ? event.navigation : undefined,
+      event.pages,
+    );
   }
   async frame(bytes: ArrayBuffer) {
-    const sub = this.subscription;
+    const sub = this.frames.current;
     if (!sub) return;
     if (this.decoding) {
       this.queued = bytes;
@@ -473,7 +502,7 @@ export class HostBrowser {
       const image = await createImageBitmap(result.image);
       try {
         if (
-          sub === this.subscription &&
+          sub === this.frames.current &&
           sub.state.phase === "ready" &&
           equal(result.header.fence, sub.state.fence) &&
           image.width === result.header.width &&
@@ -690,8 +719,12 @@ export class HostBrowser {
           state.revision > this.state.revision
         )
           this.publish(state);
-        else if (state === undefined && method.endsWith(".command") && this.subscription)
-          await this.show(params.fence, Boolean(this.subscription.stream), true);
+        else if (
+          state === undefined &&
+          method.endsWith(".command") &&
+          (this.frames.current || this.observation.current)
+        )
+          await this.show(params.fence, !!this.frames.current, true);
       }
       throw Object.assign(Error("Browser command failed"), decision, { error: result.error });
     }
@@ -779,20 +812,20 @@ export class HostBrowser {
     );
   }
   async show(fence: BrowserFence, frames = true, refresh = false) {
-    if (this.showing && !refresh) return this.showing;
-    if (!frames) return this.subscribe(fence, false, refresh);
-    const pending = this.subscribe(fence, true, refresh);
-    this.showing = pending;
+    const slot = frames ? this.frames : this.observation;
+    if (!refresh && slot.pending) return slot.pending;
+    if (!refresh && slot.current) return;
+    const pending = this.subscribe(fence, slot);
+    slot.pending = pending;
     try {
       await pending;
     } finally {
-      if (this.showing === pending) this.showing = undefined;
+      if (slot.pending === pending) slot.pending = undefined;
     }
   }
-  private async subscribe(fence: BrowserFence, frames: boolean, refresh: boolean) {
-    if (!refresh && this.subscription && (!frames || this.subscription.stream)) return;
-    const previous = this.subscription;
-    const revision = ++this.revision;
+  private async subscribe(fence: BrowserFence, slot: SubscriptionSlot) {
+    const frames = slot === this.frames;
+    const revision = ++slot.revision;
     const connection = this.connection;
     const sub = await this.call("browser.session.subscribe", {
       page: fence.page,
@@ -800,40 +833,54 @@ export class HostBrowser {
       ...(frames && this.interactive ? { codec: "hybrid" as const, maxFps: 60 } : {}),
     });
     if (
-      (frames && !sub.stream) ||
-      revision !== this.revision ||
+      frames !== !!sub.stream ||
+      revision !== slot.revision ||
       !equal(sub.state.fence.page, fence.page)
     ) {
+      await this.closeSubscription(sub, connection);
+      if (revision === slot.revision) throw Error("Browser subscription mismatch");
+      return;
+    }
+    const previous = slot.current;
+    if (frames) this.seq = 0;
+    slot.current = sub;
+    const snapshot = sub.state;
+    if (
+      this.state &&
+      sameSession(this.state.fence.page, snapshot.fence.page) &&
+      this.state.revision > snapshot.revision
+    ) {
+      sub.state = this.state;
+    } else this.publish(snapshot, undefined, sub.pages);
+    if (previous) await this.closeSubscription(previous, connection);
+  }
+  private detach(slot: SubscriptionSlot) {
+    slot.pending = undefined;
+    slot.revision++;
+    const sub = slot.current;
+    slot.current = undefined;
+    return sub;
+  }
+  private async closeSubscription(
+    sub?: BrowserSessionSubscribeResult,
+    connection = this.connection,
+  ) {
+    if (sub)
       await connection?.request(
         "subscription.close",
         { subscriptionId: sub.subscriptionId },
-        this.config.target,
-      );
-      if (revision === this.revision) throw Error("Browser subscription mismatch");
-      return;
-    }
-    this.seq = 0;
-    this.subscription = sub;
-    this.publish(sub.state);
-    if (previous)
-      await connection?.request(
-        "subscription.close",
-        { subscriptionId: previous.subscriptionId },
         this.config.target,
       );
   }
-  async hide() {
-    this.showing = undefined;
-    this.revision++;
-    const sub = this.subscription;
-    this.subscription = undefined;
+  async suspendFrames() {
+    const sub = this.detach(this.frames);
+    this.queued = undefined;
     this.onFrame?.();
-    if (sub)
-      await this.connection?.request(
-        "subscription.close",
-        { subscriptionId: sub.subscriptionId },
-        this.config.target,
-      );
+    await this.closeSubscription(sub);
+  }
+  async hide() {
+    const observer = this.detach(this.observation);
+    await Promise.all([this.suspendFrames(), this.closeSubscription(observer)]);
   }
   takeover(fence: BrowserFence) {
     return this.call("browser.control.take", { fence, userIntent: true }, crypto.randomUUID());

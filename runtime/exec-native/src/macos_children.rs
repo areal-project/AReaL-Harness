@@ -74,6 +74,19 @@ fn children(pid: i32) -> io::Result<Vec<i32>> {
     }
 }
 
+fn retry_kevent(mut call: impl FnMut() -> libc::c_int) -> io::Result<libc::c_int> {
+    loop {
+        let count = call();
+        if count >= 0 {
+            return Ok(count);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 // 先监听 fork 再枚举子进程，避免扫描与休眠之间漏掉新分支。事件只用于唤醒，
 // 进程归属仍以 observe 的父子唯一 ID 核验为准。系统拒绝监听时保留原轮询。
 struct ProcessEvents(tokio::io::unix::AsyncFd<OwnedFd>);
@@ -103,7 +116,7 @@ impl ProcessEvents {
             data: 0,
             udata: std::ptr::null_mut(),
         };
-        if unsafe {
+        retry_kevent(|| unsafe {
             libc::kevent(
                 self.0.as_raw_fd(),
                 &change,
@@ -112,10 +125,7 @@ impl ProcessEvents {
                 0,
                 std::ptr::null(),
             )
-        } < 0
-        {
-            return Err(io::Error::last_os_error());
-        }
+        })?;
         Ok(())
     }
 
@@ -127,7 +137,7 @@ impl ProcessEvents {
                 tv_sec: 0,
                 tv_nsec: 0,
             };
-            let n = unsafe {
+            let n = retry_kevent(|| unsafe {
                 libc::kevent(
                     self.0.as_raw_fd(),
                     std::ptr::null(),
@@ -136,10 +146,7 @@ impl ProcessEvents {
                     events.len() as _,
                     &timeout,
                 )
-            };
-            if n < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            })?;
             if n > 0 {
                 return Ok(());
             }
@@ -150,6 +157,7 @@ impl ProcessEvents {
 
 pub struct Descendants {
     events: Option<ProcessEvents>,
+    fallback_deadline: Option<tokio::time::Instant>,
     known: HashMap<i32, u64>,
 }
 
@@ -162,7 +170,11 @@ impl Descendants {
         let events = ProcessEvents::new()
             .ok()
             .filter(|events| events.watch(leader).is_ok());
-        Ok(Self { known, events })
+        Ok(Self {
+            known,
+            events,
+            fallback_deadline: None,
+        })
     }
 
     pub async fn changed(&mut self, fallback: Duration) {
@@ -172,10 +184,15 @@ impl Descendants {
             }
             self.events = None;
         }
-        tokio::time::sleep(fallback).await;
+        // 输出分支可反复取消本次等待。只在实际扫描后才开始计算下一轮期限。
+        let deadline = *self
+            .fallback_deadline
+            .get_or_insert_with(|| tokio::time::Instant::now() + fallback);
+        tokio::time::sleep_until(deadline).await;
     }
 
     pub fn observe(&mut self) -> io::Result<()> {
+        self.fallback_deadline = None;
         let mut pending: VecDeque<_> = self.known.keys().copied().collect();
         let mut visited = HashSet::new();
         while let Some(pid) = pending.pop_front() {
@@ -261,6 +278,39 @@ impl Drop for Descendants {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fallback_observes_fork_despite_continuous_output() {
+        use std::io::Write;
+        let mut leader = std::process::Command::new("/bin/sh")
+            .args(["-c", "read line; sleep 2 & read line"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut tree = Descendants::new(leader.id() as i32).unwrap();
+        tree.events = None;
+        tree.observe().unwrap();
+        let mut input = leader.stdin.take().unwrap();
+        input.write_all(b"go\n").unwrap();
+        let mut output = tokio::time::interval(Duration::from_millis(5));
+        let scan = tokio::time::timeout(Duration::from_millis(250), async {
+            loop {
+                tokio::select! {
+                    _ = output.tick() => {},
+                    _ = tree.changed(Duration::from_millis(50)) => {
+                        tree.observe().unwrap();
+                        if tree.known.len() > 1 { break; }
+                    }
+                }
+            }
+        })
+        .await;
+        drop(input);
+        leader.wait().unwrap();
+        let cleaned = tree.finish().await.unwrap();
+        assert!(scan.is_ok(), "continuous output starved descendant scan");
+        assert!(cleaned, "fork escaped after its parent exited");
+    }
 
     #[tokio::test]
     async fn idle_tree_sleeps_until_a_fork() {
