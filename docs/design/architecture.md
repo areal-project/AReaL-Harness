@@ -38,7 +38,7 @@ GUI Renderer 只在 `desktop-services.ts` 读取 preload 对象，由 `initializ
 |---|---|
 | `clients/cli`, `clients/tui` | CLI 与终端；初始化连接、显示投影与提交请求 |
 | `clients/gui` | React/Electron 桌面客户端；窄 IPC、原生资源、公开服务发现与可重建投影 |
-| `clients/mobile` | Capacitor iOS/Android Remote 客户端；复用 GUI mobile 入口、共享 Remote 协议与会话组件，原生适配负责钥匙串、Android Keystore、扫码与生命周期；能力与验收边界见 [iOS 开发指南](../development/ios-development.md) |
+| iOS | NSH 客户端，复用 [Rust 客户端核心](../development/client-core-mobile-alignment.md)。原 React/Capacitor 移动壳已弃用。 |
 | `core/config` | 解析用户配置、来源、凭据引用和 Skill 目录，定义工具宿主的代理环境白名单；不依赖 Engine 或 Runtime |
 | `core/protocol` | 客户端协议投影和共享类型 |
 | `core/engine` | 模型、工具、历史、持久化、父子任务和 Workgroup |
@@ -205,7 +205,7 @@ GUI 的 `history-observation` 委托 `catalog-observation` 按项目、连接和
 
 ## 仓库目录
 
-桌面客户端归属见[迁移决策](../adr/0001-desktop-client-module.md)。`clients/gui` 的 Electron 外壳通过共享 Host 连接项目 Core，提供系统原生能力。关闭窗口保留应用和后台。退出应用、覆盖安装后重启和安装更新等待当前 Host 的停止回执、进程退出与租约释放。Core 连续空闲十五分钟后可休眠。未来定时任务由 Host 按 published 的下一次触发时间唤醒 Core，即将到期或未结算的任务保活。GUI 构建、数据隔离与本地包见 [GUI 指南](../../clients/gui/README.md)。iOS/Android Remote 客户端位于 `clients/mobile`，Web、iOS 与 Android 通过 `@areal/remote-client` 共享协议、命令核对与会话状态；平台分别提供 IndexedDB、Keychain 与 Android Keystore 持久化适配。执行和历史权威仍在电脑端 Core/Runtime。Android 使用共享移动入口和原生 Keystore 适配，构建、Origin、兼容性和验收边界见 [Android 开发指南](../development/android-development.md)。
+桌面客户端归属见[迁移决策](../adr/0001-desktop-client-module.md)。`clients/gui` 的 Electron 外壳通过共享 Host 连接项目 Core，提供系统原生能力。关闭窗口保留应用和后台。退出应用、覆盖安装后重启和安装更新等待当前 Host 的停止回执、进程退出与租约释放。Core 连续空闲十五分钟后可休眠。未来定时任务由 Host 按 published 的下一次触发时间唤醒 Core，即将到期或未结算的任务保活。GUI 构建、数据隔离与本地包见 [GUI 指南](../../clients/gui/README.md)。iOS 使用 NSH，执行和历史权威仍在电脑端 Core/Runtime。
 
 GUI的混合消息采用可重建展示投影：Markdown沿Streamdown，严格版本化`areal-ui`数据由共享UI目录校验并以只读React组件展示，Gen UI/MCP仍由原隔离宿主处理。Core保留原始消息和制品权威，复制可使用同一文字投影；这不是持久历史迁移或可执行组件协议。审批和Ask User共享展示外壳，合法动作、草稿、提交锁与UNKNOWN核对仍归原请求控制器。
 

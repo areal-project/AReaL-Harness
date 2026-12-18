@@ -1,0 +1,34 @@
+--- a/src/access.rs
++++ b/src/access.rs
+@@ -849,4 +849,5 @@
+ /// ([`editor_field`]).
+ pub(crate) struct EditorField {
++    pub(crate) identifier: Option<Arc<str>>,
+     /// The input's label.
+     pub(crate) label: Option<Arc<str>>,
+@@ -929,4 +930,5 @@
+     }
+     Some(EditorField {
++        identifier: s.props().test_id.clone(),
+         label: a.label.clone(),
+         help: a.help_text(None),
+--- a/src/text_input.rs
++++ b/src/text_input.rs
+@@ -2429,4 +2429,16 @@
+         }
+-
++
++        // 编辑器可能重建，始终在主线程读取当前 Input 的标识。
++        #[unsafe(method_id(accessibilityIdentifier))]
++        fn accessibility_identifier(&self) -> Option<Retained<NSString>> {
++            crate::access::on_main(|| {
++                match self.editor_field() {
++                    Some(field) => field.identifier.map(|id| NSString::from_str(&id)),
++                    // SAFETY: 交给 NSTextView 的原始实现。
++                    None => unsafe { msg_send![super(self), accessibilityIdentifier] },
++                }
++            })
++        }
++
+         // The input's name and state are its text view's
+         // ([`crate::access::editor_field`]).

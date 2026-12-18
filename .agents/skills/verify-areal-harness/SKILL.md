@@ -13,7 +13,7 @@ Drive the real AReaL-Harness stack (shared Host + Core + Runtime + built React W
 - **Secondary surfaces:**
   - **Desktop (Electron):** `clients/gui/app` wrapping the same Renderer + native desktop shell capabilities (native dialogs, embedded browser pane, SnapShots, desktop quit/host handoff). Use for shell-specific behavior; prefer the shared Web Workbench for shared business journeys.
   - **CLI / TUI:** `target/debug/areal` (`exec`, `host`, `service`, `tasks`, `worktree`, `plugin`, `config`, interactive TUI via PTY).
-  - **Mobile Remote (iOS / Android):** `clients/mobile` Capacitor apps paired to Host (verified separately via device simulators/emulators).
+  - **Mobile Remote:** iOS uses NSH. The React/Capacitor mobile shell is deprecated. Verify native behavior separately on a simulator or device.
 - **Concurrent isolation:** Multiple verification instances can run side by side safely. Each run allocates its own `/tmp/areal-v-<runId>/` scratch directory (keeping macOS Unix socket paths well under `SUN_LEN` 104 bytes), an ephemeral loopback port, a disposable Git workspace (`demo/`), a local deterministic SSE model server, and explicit isolation variables (`AREAL_GUI_USER_DATA`, `AREAL_CORE_HOME`, `AREAL_CORE_USER_HOME`, `AREAL_HARNESS_HOME`, `AREAL_HARNESS_SERVICE_HOME`, `AREAL_CORE_CONFIG`).
 - **Hard boundary:** Never run against, symlink into, or write back to `~/.areal` or `~/Library/Application Support/AReaL Harness GUI`. Never drive a Host instance that was not started by the current verification run.
 

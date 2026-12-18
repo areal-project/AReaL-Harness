@@ -105,6 +105,7 @@ export const settingsNavigationGroups = [
         icon: <NavSettingsTrajectoryIcon />,
       },
       {
+        // iOS 已使用 NSH。此入口负责桌面配对，旧 React 移动壳弃用后仍需保留。
         id: "mobile",
         keywords: "settings.search.mobile",
         label: "settings.mobile.title",

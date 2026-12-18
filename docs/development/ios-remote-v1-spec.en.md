@@ -2,6 +2,8 @@
 
 # iOS remote client v1 implementation spec (TestFlight)
 
+> **Deprecated mobile UI.** iOS now uses NSH. The React/Capacitor mobile shell, its build commands and its acceptance results are historical. Desktop pairing and browser access remain supported.
+
 ## Summary
 
 v1 delivers an iOS app distributed only through TestFlight. The phone is a control surface only. It connects to the Remote Gateway on the computer through an organization's self-hosted Relay, lists authorized projects, creates and opens sessions, sends messages, changes the model, stops the current turn, handles approvals and questions, and receives a push notification when the computer needs the user. All execution, files and credentials stay with Core and Runtime on the computer.

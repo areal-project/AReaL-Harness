@@ -17,7 +17,7 @@ case "${1:-all}" in
     ;;
   cold-start) python3 verification/cold-start.py ;;
   release) bash verification/release.sh "$2" "$3" "$4" ;;
-  rust)
+  rust|rust-tests)
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
     for dir in "$native" verification; do
@@ -39,11 +39,12 @@ if any(p["name"]=="nsh-host-verification" for p in packages):
         [("0.1.0",source+"#"+dep["rev"])]):
         sys.exit("inconsistent Longbridge graph")
 print(cores)
-if cores != [("0.9.0","registry+https://github.com/rust-lang/crates.io-index")]:
+if cores != [("0.10.0","registry+https://github.com/rust-lang/crates.io-index")]:
     sys.exit("unexpected nsh-core graph")'
       cargo build --locked --manifest-path "$manifest"
       cargo test --locked --manifest-path "$manifest"
     done
+    if [[ "$1" == rust-tests ]]; then exit 0; fi
     manifest="$native/Cargo.toml"
     cargo build --release --locked --manifest-path "$manifest"
     cargo tree --locked --manifest-path "$manifest" -e normal,build,features >"$work/tree"
@@ -111,5 +112,5 @@ PY
     pnpm --dir ../gui audit:video -- --media-manifest "$out/media-manifest.json" \
       --question-id R-FLOW-015 --task 'Check chat continuity during sidebar resize' --out "$out/qa" --dry-run
     ;;
-  *) echo "expected all, cold-start, release, rust, host, browser, target, attach or media" >&2; exit 2 ;;
+  *) echo "expected all, cold-start, release, rust, rust-tests, host, browser, target, attach or media" >&2; exit 2 ;;
 esac

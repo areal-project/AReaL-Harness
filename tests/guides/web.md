@@ -1,6 +1,6 @@
 # Web 界面
 
-适用：`clients/gui/renderer/`（React 界面，桌面窗口、本机浏览器、手机与远程网页共用一份）、`clients/gui/packages/`（client、remote-client 等共享包）。
+适用：`clients/gui/renderer/`（React 界面，桌面窗口、本机浏览器、手机浏览器与远程网页共用一份）、`clients/gui/packages/`（client、remote-client 等共享包）。
 
 界面逻辑大多在这一层测完，不用启动 Electron。
 

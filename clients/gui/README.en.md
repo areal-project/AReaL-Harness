@@ -2,7 +2,7 @@
 
 # AReaL Harness GUI
 
-The complete desktop client contains a React renderer, Electron native adapter, and public dependencies. It is a peer of CLI/TUI/Web in the Clients layer. Core owns sessions, history, model loops, and scheduled tasks; Runtime executes tools. The iOS Remote client lives in `clients/mobile` and reuses this workspace’s protocol and conversation components. See the [iOS development guide](../../docs/development/ios-development.en.md).
+The complete desktop client contains a React renderer, Electron native adapter, and public dependencies. It is a peer of CLI/TUI/Web in the Clients layer. Core owns sessions, history, model loops, and scheduled tasks; Runtime executes tools. iOS uses NSH. The React/Capacitor mobile shell is deprecated. The `@capacitor/*` dependencies in `renderer/package.json` belong to the former shell. Mobile settings still manage paired devices on the desktop.
 
 Engineering checks use the existing Vite+ entry points. `pnpm --dir clients/gui health` checks production source sizes, UI adoption, and recorded debt. `verify:tests` validates the root package test manifest, and `test:unit` runs pure Renderer and UI package behavior tests. `node clients/gui/scripts/run-portable-tests.mjs` selects registered tests for the current platform without Core or native UI prerequisites. A configured Linux CI job does not establish a completed Linux acceptance run.
 
@@ -33,7 +33,7 @@ The production UI package adoption scenario is `node clients/gui/scripts/migrati
 
 ## Experimental Host reads
 
-GUI uses a Host-supervised backend by default and never starts a Main writer after Host startup failure. Exit and reopen an existing GUI to switch; workspaces and configuration stay in their original directories. The Renderer reads project navigation and session details and performs writes through Host, with no fallback switch; mobile and remote web use the same interface. `areal web` opens the same Renderer served by Host. First browser access requires local approval. Observe, submit, and manage capabilities follow granted scopes without expanding existing grants. See the [Host contract](../../docs/api/host.en.md#loopback-websocket-and-shared-reads) for approval and revocation. Acceptance requires a packaged app and an isolated copy of real data; never start services against the original data.
+GUI uses a Host-supervised backend by default and never starts a Main writer after Host startup failure. Exit and reopen an existing GUI to switch; workspaces and configuration stay in their original directories. The Renderer reads project navigation and session details and performs writes through Host, with no fallback switch; mobile browsers and remote web use the same interface. `areal web` opens the same Renderer served by Host. First browser access requires local approval. Observe, submit, and manage capabilities follow granted scopes without expanding existing grants. See the [Host contract](../../docs/api/host.en.md#loopback-websocket-and-shared-reads) for approval and revocation. Acceptance requires a packaged app and an isolated copy of real data; never start services against the original data.
 
 ## Development
 

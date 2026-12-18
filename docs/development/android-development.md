@@ -2,6 +2,8 @@
 
 # 开发和验证 Android App
 
+> **移动界面已弃用。** iOS 现使用 NSH。React/Capacitor 移动壳、构建命令及验收记录仅供历史参考。桌面配对和浏览器访问继续保留。
+
 Android 与 iOS 共用 `clients/gui/renderer/mobile/index.html`、`MobileClient`、`MobileWorkspace`、`MobileCommands`、Messages 和 Composer。`clients/mobile/android/` 是 Capacitor 8.5.3 官方生成的受控原生工程，业务适配与 instrumentation 使用 Kotlin 2.2.20/Gradle，使用同一 `clients/gui/dist/mobile/`。扫码插件要求最低 Android 8.0（API 26），编译和目标 SDK 为 36。系统版本不代表 WebView 能力已验收。入口在加载业务模块前检查安全上下文、WebCrypto、`AbortSignal.timeout` 和 `Promise.withResolvers`，缺失时显示更新提示；最低可用 WebView 版本仍需对应版本的真实门禁验证。
 
 当前范围与 [iOS 开发指南](ios-development.md)一致。支持扫码和粘贴配对、电脑批准、身份恢复、前后台重连、项目和会话浏览、历史和实时消息、普通会话创建、模型与权限选择、发送、排队和停止，以及 UNKNOWN 命令核对。Task 详情只读；审批、提问回复、文件/Diff 打开和 App 推送尚未接入。配对入口为扫码和粘贴，没有 App Links 或自定义深链入口。

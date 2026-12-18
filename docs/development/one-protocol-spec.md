@@ -2,11 +2,13 @@
 
 # 一套协议与一份界面实施规格
 
+> **移动界面已弃用。** iOS 现使用 NSH。React/Capacitor 移动壳、构建命令及验收记录仅供历史参考。桌面配对和浏览器访问继续保留。
+
 状态：已实现，方法与字段以 [Host API](../api/host.md) 为准；表中标为 partial 或 proposal 的行仍未全部落地。决策见 [ADR 0017](../adr/0017-one-protocol-one-ui.md)，所有权沿用 [ADR 0016](../adr/0016-shared-host.md)，现有 Host 契约见 [Host API](../api/host.md) 与 [Remote API](../api/remote-control.md)。
 
 ## 结论
 
-所有客户端只连 Host，只讲一套协议。GUI、网页和手机运行同一份界面构建，桌面专属能力由 Electron 外壳单独提供。手机不再有按端写死的功能限制。Electron Main 中尚未改写的业务先迁入 Host 监督的 Node 工作台服务，协议统一和界面合一不等待 Rust 改写。
+所有客户端只连 Host，只讲一套协议。GUI 和网页运行同一份界面构建，iOS 使用 NSH，桌面专属能力由 Electron 外壳单独提供。手机不再有按端写死的功能限制。Electron Main 中尚未改写的业务先迁入 Host 监督的 Node 工作台服务，协议统一和界面合一不等待 Rust 改写。
 
 对照基线：AReaL-Harness `codex/shared-host` `7611582f`；T3 Code `8760d063`（`docs/internals/connection-runtime.md`、`docs/internals/remote.md`、`packages/contracts/src/rpc.ts`）。
 
@@ -19,7 +21,7 @@
 | 协议基础 | 沿用 Host 封装和 Gateway 方法表扩展，不另起协议；schema 生成 Rust 与 TS 类型 | Gateway 已有清单、会话订阅与回执，已发布客户端在用 |
 | 手机默认授权 | 查看、提交、审批默认给；管理在配对时单独勾选 | 手机不做特殊限制，危险操作仍需明确同意 |
 | 未改写的 Main 业务 | 迁入 Host 监督的 Node 工作台服务，之后按领域改写 | 不让 2.7 万行 Rust 改写阻塞协议与界面 |
-| 手机外壳 | 继续 Capacitor，套同一份界面 | 已复用 GUI 代码，不另写原生界面 |
+| iOS 外壳 | NSH，原 Capacitor 方案已弃用 | 复用客户端核心与 Host 协议 |
 
 ## 单向升级与独立安装边界
 
@@ -59,7 +61,7 @@
 ```text
 Electron 外壳 ─┐                    ┌─ 能力：窗口、通知、文件对话框、桌面工具登记
 浏览器 ───────┼─ ws://127.0.0.1 ─┐  │
-Capacitor ────┘(远程走 Noise)    │  └─ 能力：钥匙串、扫码、推送
+iOS NSH ──────┘(远程走 Noise)    │  └─ 能力：钥匙串、扫码、推送
 TUI / CLI ───── Unix socket ─────┤
                                   ▼
              AReaL Host（同一组方法）
@@ -245,7 +247,7 @@ Main 中其余业务迁入 Host 监督的 Node 工作台服务或 Core，经协�
 
 ### 要做的
 
-1. 网页、远程网页、手机都使用 `@areal/app` 同一份构建，靠响应式布局适配窄屏。
+1. 网页、远程网页和手机浏览器使用 `@areal/app` 同一份构建，靠响应式布局适配窄屏。
 2. 退役 `clients/web`、`renderer/remote-web`、`renderer/src/remote/RemoteWorkbench.tsx` 与 `renderer/src/mobile/` 中的独立页面；Core 不再内嵌网页。
 3. TUI 与 CLI 改连 Host 协议；直连 Core 只保留为显式的开发选项。
 4. 删除旧 IPC 投影与开关；Main 只剩外壳代码。
