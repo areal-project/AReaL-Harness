@@ -1,0 +1,58 @@
+clients/gui/scripts/smoke-navigation.mjs
+  s_f03259dc1501c3::t_70e1f5722e9357 64-66,71
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_f03259dc1501c3::t_70e1f5722e9357 2,216-218,413-421,423-424,445,467-469,568-569,1124-1129,1131-1147
+  s_f03259dc1501c3::t_41772f58844d3e 1130
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/panel-motion.ts
+  s_f03259dc1501c3::t_70e1f5722e9357 27,29-30,136-140,142,144-145
+clients/gui/renderer/src/conversationPresentation.ts
+  s_f03259dc1501c3::t_70e1f5722e9357 1808-1810,1812,1817-1818,1820
+  s_f03259dc1501c3::t_fa88af52dc6b23 1819
+clients/gui/app/src/core/slice2-resilience.test.cjs
+  s_f03259dc1501c3::t_b7b4fbe3905209 491-492,517,540,566-574
+  s_f03259dc1501c3::t_cbbb897a9ce479 521,537-539
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_f03259dc1501c3::t_b7b4fbe3905209 372
+  s_f03259dc1501c3::t_5592b28bf0d139 134,280-284,290-295,323-329,331,333,339,343,345,351,361-371,373-417
+clients/gui/renderer/src/messages/preserveReadingPosition.ts
+  s_f03259dc1501c3::t_70e1f5722e9357 402
+clients/gui/renderer/src/ConversationHistory.test.tsx
+  s_f03259dc1501c3::t_b7b4fbe3905209 4,146-157,159-164,175,181,186-191,193-195,197-200,204-207,209,212-215,217-223,225-228,230-238,240-241
+  s_f03259dc1501c3::t_6e6b575e8f89db 158,165-174,176-180,182-185,192,196,201-203,208,210-211,216,224,229,239,242
+clients/gui/app/src/core/window-controller.ts
+  s_f03259dc1501c3::t_20e342b0bf823f 286-293,349-354,577-579,594
+clients/gui/packages/harness-ui/src/testing/coexistence.browser.test.tsx
+  s_f03259dc1501c3::t_2d017b5cc54249 24,196-229
+clients/gui/renderer/src/ConversationHistory.tsx
+  s_f03259dc1501c3::t_57943306023de5 3,7,11-16,87-126,135-138,140,152-157,171
+clients/gui/renderer/src/Messages.tsx
+  s_f03259dc1501c3::t_54d25ac70621de 299
+clients/gui/renderer/src/conversationPresentation.test.ts
+  s_f03259dc1501c3::t_d619aca1984867 7,1459-1471
+clients/gui/renderer/src/messages/preserveReadingPosition.test.ts
+  s_f03259dc1501c3::t_76a02903ec4aa4 74-100
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_f03259dc1501c3::t_a6a0049a1c6575 685
+clients/gui/scripts/side-chat-parity-smoke.mjs
+  s_f03259dc1501c3::t_e4361add02fed1 1014-1022,1024-1025
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8ac81abef3e3ae0cff34395d0da8c9e91b5ba07f",
+  "prompts": {},
+  "sessions": {
+    "s_f03259dc1501c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2869f-132d-7a52-97dc-06967c340810",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_70e1f5722e9357": 2,
+    "t_b7b4fbe3905209": 2
+  }
+}
