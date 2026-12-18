@@ -1,0 +1,45 @@
+scripts/tests/test_ci_contracts.py
+  s_43e45f14e4e5a8::t_f4e0be6d327c87 1613-1620,1748-1788
+  s_43e45f14e4e5a8::t_6c95d3b2b84b1f 1789-1818,3175,3178-3183,3200,3269
+.github/workflows/gui-daily-soak.yml
+  s_43e45f14e4e5a8::t_80ffceda1acd30 67-74,76-114,117,123,138-139,142-147,210-214,223,226,244-245
+.github/workflows/gui.yml
+  s_43e45f14e4e5a8::t_80ffceda1acd30 535,1017,1306,1427,1467
+scripts/tests/test_ci_rust_tools.py
+  s_43e45f14e4e5a8::t_4cf67f2b005e4f 333,377,387-389,393-398,400-402,406-410,415-417,422,424,438,442,445
+  s_43e45f14e4e5a8::t_afb8add6fe8df7 331-332,334-376,378-386,390-392,399,403-405,423,439-441,443-444,446-449
+  s_43e45f14e4e5a8::t_793bd26b6c7c44 411-414,418-421,425-437
+.github/workflows/ci.yml
+  s_43e45f14e4e5a8::t_4cf67f2b005e4f 1228
+  s_43e45f14e4e5a8::t_80ffceda1acd30 207,310,431,588,925,1085,1158,1177,1191,1231
+scripts/ci-rust-tools.py
+  s_43e45f14e4e5a8::t_4cf67f2b005e4f 27,153-155,535,561-562,612-616,625,628,630-637,708,712-720,724-731,1282-1286,1386-1387,1392-1393
+  s_43e45f14e4e5a8::t_34bad5ae165171 28,52-53,117,123,129,135,141,148-152,583-585,596,598-600,602-604,606,608-611,617-624,626-627,629,639-653,655-658,665-666,676,701,704-705,707,709-711,721-723,743,1380
+  s_43e45f14e4e5a8::t_793bd26b6c7c44 1388-1391
+.github/workflows/release.yml
+  s_43e45f14e4e5a8::t_80ffceda1acd30 69,75-93,95-98,116-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2713e3b68bd2a6237da2f7e898d3ed965d304707",
+  "prompts": {},
+  "sessions": {
+    "s_43e45f14e4e5a8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2885c-3bb2-7570-9d39-e28444a23d71",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_34bad5ae165171": 1,
+    "t_4cf67f2b005e4f": 1,
+    "t_793bd26b6c7c44": 1,
+    "t_80ffceda1acd30": 1,
+    "t_afb8add6fe8df7": 1,
+    "t_f4e0be6d327c87": 1
+  }
+}
