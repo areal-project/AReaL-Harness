@@ -344,8 +344,8 @@ class CachePruningTests(unittest.TestCase):
             entry(7, "gui-deps-macOS-ARM64-lock", 500),
             entry(8, "core-prebuilt-v2-Linux-X64-current", 100),
             entry(9, "core-prebuilt-v1-macOS-ARM64-current", 100),
-            entry(10, "buildkit-blob-1-sha256:hot", 1500),
-            entry(11, "buildkit-blob-1-sha256:cold", 1000),
+            entry(10, "buildkit-blob-1-sha256:hot", 300),
+            entry(11, "buildkit-blob-1-sha256:cold", 2500),
             entry(12, "buildkit-blob-10-other", 50),
         ]
         caches[9]["last_accessed_at"] = "2026-04-12T00:00:00Z"
@@ -403,6 +403,40 @@ class CachePruningTests(unittest.TestCase):
         self.assertEqual(result["deletedCount"], tools.MAX_CACHE_DELETIONS)
         self.assertTrue(result["truncated"])
         self.assertEqual(result["totalBytesAfter"], 100 * (len(caches) - tools.MAX_CACHE_DELETIONS))
+
+    def test_next_pair_of_full_sccache_saves_fits_before_post_save_pruning(self):
+        mib = 1024**2
+        entries = [
+            self._entry(1, "gui-deps-macOS-ARM64-current", 400 * mib, "2026-04-01T00:00:00Z"),
+            self._entry(2, "node-cache-Linux-current", 250 * mib, "2026-04-01T00:00:00Z"),
+        ]
+        entries.extend(
+            self._entry(i, f"buildkit-blob-1-sha256:{i}", 300 * mib, "2026-04-01T00:00:00Z")
+            for i in range(3, 12)
+        )
+        for day in range(1, 6):
+            for offset, (prefix, size) in enumerate(
+                [
+                    ("sccache-v1-Linux-X64-", 2000),
+                    ("sccache-v1-macOS-ARM64-", 1600),
+                    ("core-prebuilt-v2-Linux-X64-", 80),
+                    ("core-prebuilt-v1-macOS-ARM64-", 90),
+                ]
+            ):
+                entries.append(
+                    self._entry(
+                        100 * day + offset,
+                        f"{prefix}{day}",
+                        size * mib,
+                        f"2026-04-0{day}T12:00:00Z",
+                    )
+                )
+            plan = tools.plan_cache_pruning(entries)
+            self.assertLess(plan["totalBytesBefore"], 10 * 1024**3, day)
+            self.assertLess(plan["totalBytesAfter"], tools.DEFAULT_MAX_CACHE_BYTES)
+            deleted = {x["id"] for x in plan["toDelete"]}
+            self.assertTrue(deleted.isdisjoint({1, 2, *range(day * 100, day * 100 + 4)}))
+            entries = [x for x in entries if x["id"] not in deleted]
 
     def test_page_limit_aborts_before_deletion(self):
         def fake_gh(cmd, **kwargs):

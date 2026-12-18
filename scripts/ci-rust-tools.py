@@ -24,6 +24,9 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MAX_CACHE_BYTES = 8_000_000_000
+# 两个平台可能在任一门禁回收前同时保存 2000 + 1600 MiB 和两份 Core。
+# 10 GiB 仓库预留 4 GiB 写入空间，受保护的最新代仍优先于该目标。
+MAIN_CACHE_TARGET_BYTES = 6 * 1024**3
 MAX_CACHE_PAGES = 10
 MAX_CACHE_DELETIONS = 64
 DEFAULT_MAIN_REF = "refs/heads/main"
@@ -636,20 +639,22 @@ def plan_cache_pruning(
                     )
                 )
 
-    # 限制门禁的 API 调用量，优先释放大项；报告只扣除本轮实际选中的 ID。
-    mandatory.sort(key=lambda x: (-x["size_in_bytes"], x["id"]))
-    to_delete = mandatory[:MAX_CACHE_DELETIONS]
-    truncated = len(mandatory) > len(to_delete)
-    remaining = total_before - sum(item["size_in_bytes"] for item in to_delete)
+    target = (
+        min(max_bytes, MAIN_CACHE_TARGET_BYTES) if target_ref == DEFAULT_MAIN_REF else max_bytes
+    )
+    remaining = total_before - sum(item["size_in_bytes"] for item in mandatory)
+    selected = list(mandatory)
     for _, _, _, item in sorted(pressure):
-        if remaining < max_bytes:
+        if remaining < target:
             break
-        if len(to_delete) == MAX_CACHE_DELETIONS:
-            truncated = True
-            break
-        to_delete.append(item)
+        selected.append(item)
         remaining -= item["size_in_bytes"]
 
+    # 限制门禁的 API 调用量，避免大量小层占满本轮名额，报告只扣除实际选中的 ID。
+    if len(selected) > MAX_CACHE_DELETIONS:
+        selected.sort(key=lambda x: (-x["size_in_bytes"], x["id"]))
+    to_delete = selected[:MAX_CACHE_DELETIONS]
+    truncated = len(selected) > len(to_delete)
     ids = {item["id"] for item in to_delete}
     bucket_summaries: dict[str, dict[str, Any]] = {}
     for rule in rules:
@@ -672,6 +677,7 @@ def plan_cache_pruning(
     return {
         "ref": target_ref,
         "maxBytes": max_bytes,
+        "targetBytes": target,
         "totalCount": len(caches),
         "truncated": truncated,
         "totalBytesBefore": total_before,
@@ -739,6 +745,7 @@ def prune_caches(
         "dryRun": dry_run,
         "ref": plan["ref"],
         "maxBytes": plan["maxBytes"],
+        "targetBytes": plan["targetBytes"],
         "totalCount": plan["totalCount"],
         "truncated": plan["truncated"],
         "totalBytesBefore": plan["totalBytesBefore"],
