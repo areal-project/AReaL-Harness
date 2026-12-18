@@ -23,12 +23,24 @@ it("uses the newer native state when the initial snapshot arrives late", async (
     const services = createDesktopServices(bridge as unknown as DesktopBridge);
     const observe = vi.fn();
     services.onState(observe);
+    const visibility = vi.fn();
+    const stop = services.onWindowVisibility?.(visibility);
     const reading = services.snapshot();
-    const fresh = { projects: [], serviceSummary: { state: "running", busy: false } };
+    const fresh = {
+      projects: [],
+      windowVisible: false,
+      serviceSummary: { state: "running", busy: false },
+    };
     deliver(fresh);
     resolveBaseline({ projects: [], serviceSummary: { state: "stopped", busy: false } });
     await expect(reading).resolves.toEqual(fresh);
     expect(observe).toHaveBeenCalledExactlyOnceWith(fresh);
+    expect(visibility).toHaveBeenCalledExactlyOnceWith(false);
+    deliver({ ...fresh, windowVisible: true });
+    expect(visibility).toHaveBeenLastCalledWith(true);
+    stop?.();
+    deliver(fresh);
+    expect(visibility).toHaveBeenCalledTimes(2);
     page.dispatchEvent(new Event("pagehide"));
     expect(unsubscribe).toHaveBeenCalledOnce();
   } finally {

@@ -46,7 +46,8 @@ vi.mock("react", async (original) => ({
   },
   useState: (initial: unknown) => {
     const key = hooks.cursor++;
-    if (!(key in hooks.slots)) hooks.slots[key] = initial;
+    if (!(key in hooks.slots))
+      hooks.slots[key] = typeof initial === "function" ? initial() : initial;
     return [
       hooks.slots[key],
       (value: unknown) => {
@@ -83,7 +84,7 @@ vi.mock("./host-browser/BrowserToolbar.js", () => ({
   },
 }));
 
-async function pickerPanel(initialControl = "human") {
+async function pickerPanel(initialControl = "human", web = false) {
   const keyboard = new EventTarget();
   vi.stubGlobal("window", keyboard);
   const image = { width: 800, height: 600 } as ImageBitmap;
@@ -106,7 +107,18 @@ async function pickerPanel(initialControl = "human") {
     reject = fail;
   });
   const operations: string[] = [];
-  const services: Pick<PlatformServices, "preview" | "browserFrames" | "onPreviewEvent"> = {
+  let visibility = (_visible: boolean) => {};
+  const services: Pick<
+    PlatformServices,
+    "onWindowVisibility" | "preview" | "browserFrames" | "onPreviewEvent"
+  > = {
+    onWindowVisibility(listener) {
+      visibility = listener;
+      listener(true);
+      return () => {
+        visibility = () => {};
+      };
+    },
     async preview(request: PreviewRequest) {
       operations.push(request.operation);
       if (request.operation === "captureRegion") return capture;
@@ -136,6 +148,7 @@ async function pickerPanel(initialControl = "human") {
       return () => {};
     },
   };
+  if (web) delete services.onWindowVisibility;
   let click = () => {};
   // 静态渲染不会挂载 DOM，给实际画布回调提供可映射的帧和尺寸。
   function Panel() {
@@ -164,11 +177,13 @@ async function pickerPanel(initialControl = "human") {
     return html;
   };
   render();
+  render();
   frame(image);
   await Promise.resolve();
   render();
   return {
     keyboard,
+    visibility: (visible: boolean) => visibility(visible),
     frame,
     image,
     click: () => click(),
@@ -414,3 +429,28 @@ test.each(["dismiss", "timeout"])(
     expect(html).not.toContain(currentTranslate("errors.CAPTURE_BLOCKED"));
   },
 );
+
+test("native hide suspends only the frame subscription and reveal resumes it once", async () => {
+  const panel = await pickerPanel("agent");
+  panel.visibility(false);
+  panel.render();
+  panel.visibility(false);
+  panel.render();
+  expect(panel.operations).toEqual(["show", "hide"]);
+  panel.visibility(true);
+  panel.render();
+  expect(panel.operations).toEqual(["show", "hide", "show"]);
+  unmount();
+  expect(panel.operations).toEqual(["show", "hide", "show", "hide"]);
+});
+
+test("a background web tab does not request frames until visible", async () => {
+  const doc = Object.assign(new EventTarget(), { hidden: true, documentElement: { lang: "en" } });
+  vi.stubGlobal("document", doc);
+  const panel = await pickerPanel("agent", true);
+  expect(panel.operations).toEqual([]);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  panel.render();
+  expect(panel.operations).toEqual(["show"]);
+});

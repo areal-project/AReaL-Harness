@@ -3545,6 +3545,23 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
     let page = service
         .lookup(&initial["page"], "local-desktop", "project")
         .unwrap();
+    if history == BrowserHistory::DevtoolsClear {
+        let observer = service.connect("state-only", false, vec![]);
+        let sub = observer
+            .subscriptions
+            .borrow_mut()
+            .open(page.clone(), &json!({"frames":false}), false)
+            .unwrap();
+        let mut tick = tokio::time::interval(Duration::from_millis(8));
+        let mut wake = Box::pin(observer.wait_for_poll(&mut tick, false));
+        assert!(futures_util::poll!(&mut wake).is_pending());
+        page.emit(json!({"state":page.snapshot(),"cause":"control","pages":[initial["page"]]}));
+        assert!(futures_util::poll!(&mut wake).is_ready());
+        let events = observer.subscriptions.borrow_mut().poll(host).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["subscriptionId"], sub["subscriptionId"]);
+        assert_eq!(events[0]["pages"], sub["pages"]);
+    }
     let lease = service.leases.borrow()["project"].clone();
     let action = || async {
         service
@@ -3604,6 +3621,8 @@ async fn failed_browser_close(history: BrowserHistory, unknown: usize, lock_firs
         write(&mut socket, show).await;
         let sub = read(&mut socket).await;
         assert!(sub["result"]["subscriptionId"].is_string(), "{sub}");
+        assert_eq!(sub["result"]["pages"], json!([fence["page"]]));
+        assert!(sub["result"].get("stream").is_none());
         let profile = service.profile("project");
         write(&mut socket,request("browser.profile.command", json!({"op":"clearCache","projectId":"project","serviceGeneration":"service","profileId":profile.id,"expectedProfileGeneration":1}))).await;
         let response = |mut socket: ClientSocket| async move {

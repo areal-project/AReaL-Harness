@@ -770,3 +770,102 @@ test.each(["failed", "closing", "closed", "draining"] as const)(
     expect((await read()).browser.inspecting).toBeFalsy();
   },
 );
+
+test("hidden workspace follows agent tab creation, selection, removal and session close without frames", async () => {
+  const browser = new HostBrowser({ target });
+  const { preview } = candidatePreview(browser);
+  let state = structuredClone(sub.state);
+  let pages = [page];
+  const streams = new Map<string, boolean>();
+  const sequences = new Map<string, number>();
+  let id = 0;
+  const pending = gate();
+  let delay = false;
+  let fail = false;
+  browser.connect({
+    close() {},
+    async request(method, params) {
+      if (method === "subscription.close") {
+        streams.delete(String(params.subscriptionId));
+        return { closed: true };
+      }
+      if (state.cleanupConfirmed) throw Error("FORBIDDEN");
+      expect(params.page, "STALE_GENERATION").toEqual(state.fence.page);
+      const frames = Boolean(params.frames);
+      if (fail && frames) throw Error("unavailable");
+      const subscriptionId = String(++id);
+      streams.set(subscriptionId, frames);
+      const snapshot = {
+        ...sub,
+        subscriptionId,
+        state,
+        pages,
+        stream: frames ? sub.stream : undefined,
+      };
+      if (delay && frames) await pending.promise;
+      return snapshot;
+    },
+  });
+  browser.pages = pages;
+  browser.onState?.(state);
+  const read = () => preview({ ...target, operation: "state" });
+  const show = () => preview({ ...target, operation: "show" });
+  const hide = () => preview({ ...target, operation: "hide" });
+  function update(next: typeof page, tabs: typeof pages) {
+    pages = tabs;
+    state = {
+      ...state,
+      revision: state.revision + 1,
+      fence: { ...state.fence, page: next },
+      ...(tabs.length
+        ? {}
+        : { phase: "closed" as const, owner: "closed" as const, cleanupConfirmed: true }),
+    };
+    for (const subscriptionId of streams.keys()) {
+      const sequence = (sequences.get(subscriptionId) ?? 0) + 1;
+      sequences.set(subscriptionId, sequence);
+      const event = {
+        event: "browser.updated" as const,
+        subscriptionId,
+        cause: "navigation" as const,
+        sequence,
+        state,
+        pages,
+      };
+      browser.event(event);
+      if (!tabs.length) streams.delete(subscriptionId);
+    }
+  }
+  await preview({ ...target, operation: "subscribe" });
+  await show();
+  await hide();
+  expect([...streams.values()]).toEqual([false]);
+  const b = { ...page, pageId: "B" };
+  update(b, [page, b]);
+  expect((await read()).workspace.pages.map((p: typeof page) => p.pageId)).toEqual(["page", "B"]);
+  expect((await show()).browser.pageId).toBe("B");
+  await hide();
+  delay = true;
+  const late = show();
+  await hide();
+  update(page, [page]);
+  delay = false;
+  await show();
+  pending.resolve();
+  await late;
+  expect((await read()).browser.pageId).toBe("page");
+  expect([...streams.values()].sort()).toEqual([false, true]);
+  await hide();
+  fail = true;
+  await expect(show()).rejects.toThrow("unavailable");
+  expect([...streams.values()]).toEqual([false]);
+  update(b, [page, b]);
+  fail = false;
+  expect((await show()).browser.pageId).toBe("B");
+  await hide();
+  update(b, []);
+  expect((await read()).browser).toBeNull();
+  expect(browser.pages).toEqual([]);
+  await preview({ ...target, operation: "unsubscribe" });
+  expect(streams.size).toBe(0);
+});

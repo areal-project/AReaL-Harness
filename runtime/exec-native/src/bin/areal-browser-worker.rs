@@ -197,28 +197,34 @@ impl Backend for Worker {
                 .and_then(|c| c.id())
                 .and_then(|pid| macos_children::Descendants::new(pid as i32).ok());
             let mut ready = false;
-            let mut observed = tokio::time::interval(Duration::from_millis(50));
+            #[cfg(target_os = "macos")]
+            if let Some(d) = &mut descendants
+                && d.observe().is_err()
+            {
+                descendants = None;
+            }
             let mut output = tokio::io::stdout();
             let mut exited = false;
             // 启动阶段限定 READY 握手等待上限，若 Chrome 启动失败或提前退出则立即终止而非挂死。
             let startup_deadline = sleep(Duration::from_secs(if headed { 18 } else { 12 }));
             tokio::pin!(startup_deadline);
-            if child.is_some() {
+            if let Some(chrome) = child.as_mut() {
                 loop {
                     tokio::select! {
                         _ = &mut startup_deadline, if !ready => {
                             exited = false;
                             break;
                         }
-                        _=observed.tick()=>{
-                            if !ready
-                                && let Some(c) = child.as_mut()
-                                && c.try_wait().ok().flatten().is_some()
-                            {
-                                exited = false;
-                                break;
+                        _ = chrome.wait(), if !ready => break,
+                        _ = async {
+                            #[cfg(target_os = "macos")]
+                            if let Some(d) = &mut descendants {
+                                return d.changed(Duration::from_millis(50)).await;
                             }
-                            #[cfg(target_os="macos")] if let Some(d)=&mut descendants && d.observe().is_err(){descendants=None;}
+                            std::future::pending::<()>().await
+                        } => {
+                            #[cfg(target_os = "macos")]
+                            if let Some(d) = &mut descendants && d.observe().is_err() { descendants = None; }
                         }
                         event=events.recv()=>match event {
                             Some(Event::Output(OutputStream::Stdout,b))=>{
@@ -371,7 +377,7 @@ async fn main() -> Result<()> {
         network: NetworkRequest::Inherit,
         display_session,
     };
-    let session = deployment.launch(backend.clone(), owner, headed).await?;
+    let mut session = deployment.launch(backend.clone(), owner, headed).await?;
     if let Some(profile) = &backend.profile {
         println!("PROFILE {}", profile.generation());
     }
@@ -384,7 +390,7 @@ async fn main() -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
         tokio::select! {
-            _=sleep(Duration::from_millis(100))=>{if session.finished(){break}},
+            _ = session.wait_finished() => break,
             line=lines.next_line()=>{
                 let Ok(Some(mut line))=line else{break};
                 if line.len()>1024*1024{break}

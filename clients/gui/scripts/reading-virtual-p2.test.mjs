@@ -1,3 +1,4 @@
+import { contrastRatio } from "./design-system-accessibility.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -210,6 +211,168 @@ test("G1: 1,000-turn sweeps enforce <=40 mounted budget, 3-sweep after-GC platea
     `G1 leaked Blob URLs after dispose: ${JSON.stringify(afterDisposeResources)}`,
   );
 });
+
+test("settled reduced-motion and sidebar roundtrips retain the same character", async (t) => {
+  const { page } = await openFixturePage(t, { width: 980, height: 620 });
+  const result = await page.evaluate(async () => {
+    const { createWidthReflowController } =
+      await import("/src/messages/preserveReadingPosition.ts");
+    const el = document.createElement("div");
+    el.style.cssText =
+      "position:fixed;inset:0;z-index:1;overflow:auto;overflow-anchor:none;height:480px;width:656px;";
+    document.body.append(el);
+    el.innerHTML =
+      '<section data-turn-id="test">' +
+      Array.from(
+        { length: 32 },
+        (_, i) =>
+          '<p style="font:16px/24px Arial;margin:12px 0">站点 ' +
+          i +
+          " · 先核对采集时间，再检查缺失值。保留第 " +
+          i +
+          " 组原始读数，便于复核。</p>",
+      ).join("") +
+      "</section>";
+    return [361, 388].map((width) => {
+      document.documentElement.dataset.reducedMotion = String(width === 361);
+      el.scrollTop = Math.floor(el.scrollHeight / 2) - 40;
+      let now = 0;
+      const frames = new Set();
+      const c = createWidthReflowController({
+        now: () => now,
+        requestFrame: (f) => {
+          frames.add(f);
+          return f;
+        },
+        cancelFrame: (f) => frames.delete(f),
+      });
+      const a = c.captureProactive(el);
+      const r = new Range();
+      r.setStart(a.textNode, a.textOffset);
+      r.setEnd(a.textNode, a.textOffset + 1);
+      const y = () => r.getBoundingClientRect().y,
+        before = y();
+      const drift = [width, 656].map((n) => {
+        el.style.width = n + "px";
+        c.observeWidth(el, el.clientWidth);
+        c.reconcile(el, (x) => (el.scrollTop = x));
+        now += 220;
+        const fs = [...frames];
+        frames.clear();
+        fs.forEach((f) => f());
+        return y() - before;
+      });
+      c.dispose();
+      return { width, drift };
+    });
+  });
+  t.diagnostic(JSON.stringify(result));
+  assert.ok(
+    result.every((entry) => entry.drift.every((d) => Math.abs(d) <= WORD_REFLOW_TOLERANCE_PX)),
+    JSON.stringify(result),
+  );
+});
+
+for (const scenario of ["tagged", "jump", "scroll", "following", "growth", "reset"]) {
+  test(`narrow panel reflow keeps the original glyph: ${scenario}`, async (t) => {
+    const tail = scenario !== "tagged";
+    const { page } = await openFixturePage(t, { width: 980, height: 620 });
+    const prose = Array.from(
+      { length: 32 },
+      (_, i) => `**站点 ${i}** · 先核对采集时间，再检查缺失值。保留第 ${i} 组原始读数，便于复核。`,
+    ).join("\n\n");
+    fixture.replaceObservation(
+      historyObs("panel", [
+        completedTurn("panel-turn", [userItem("question", "Review"), agentItem("answer", prose)]),
+      ]),
+    );
+    await page.getByText("站点 12", { exact: true }).waitFor({ state: "attached" });
+    // 夹具工具栏独立于正文，固定宽度避免工具栏自身折行改变阅读视口的顶部。
+    await page.evaluate((tail) => {
+      document.querySelector("main > header").style.width = "656px";
+      window.readingFixture.setContainerWidth(tail ? 361 : 656);
+    }, tail);
+    await waitFrames(page);
+    const point = await page.evaluate((tail) => {
+      const el = document.querySelector(".messages");
+      const rect = el.getBoundingClientRect();
+      el.scrollTop = tail ? el.scrollHeight : Math.floor(el.scrollHeight / 2);
+      return { x: rect.x + 80, y: rect.y + 60 };
+    }, tail);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.wheel(0, -40);
+    await waitFrames(page);
+    const glyph = await page.evaluateHandle(() => {
+      const view = document.querySelector(".messages").getBoundingClientRect();
+      const col = document.querySelector(".message-column").getBoundingClientRect();
+      const range = document.caretRangeFromPoint(
+        col.left + col.width * 0.55,
+        view.top + view.height * 0.14,
+      );
+      range.setEnd(
+        range.startContainer,
+        Math.min(range.startOffset + 1, range.startContainer.length),
+      );
+      return range;
+    });
+    const y = () => glyph.evaluate((range) => range.getBoundingClientRect().top);
+    const before = await y();
+    assert.ok(before > 0);
+    for (const width of tail ? [656] : [361, 656]) {
+      await page.evaluate((nextWidth) => {
+        document.querySelector("main").dataset.panelTransition = "true";
+        window.readingFixture.setContainerWidth(nextWidth);
+      }, width);
+      await waitFrames(page);
+      await page.evaluate(() => {
+        delete document.querySelector("main").dataset.panelTransition;
+      });
+      // 等本次重排稳定，收合必须沿用展开前的同一字符。
+      await waitFrames(page, 16);
+      const drift = (await y()) - before;
+      t.diagnostic(
+        JSON.stringify({
+          scenario,
+          width,
+          drift,
+          spacer: await page.locator(".message-response-space").evaluate((e) => e.offsetHeight),
+        }),
+      );
+      assert.ok(
+        Math.abs(drift) <= WORD_REFLOW_TOLERANCE_PX,
+        `panel width ${width} moved the reading glyph by ${drift}px`,
+      );
+    }
+    if (tail) {
+      const height = () => page.locator(".message-response-space").evaluate((e) => e.offsetHeight);
+      assert.ok((await height()) > 0);
+      if (scenario === "jump") {
+        await page.evaluate(() =>
+          window.readingFixture
+            .getTranscriptHandle()
+            .scrollToTurn("panel-turn", { align: "start", behavior: "auto" }),
+        );
+        await page.evaluate(() => window.rerenderReadingFixture());
+      } else if (scenario === "scroll") await page.mouse.wheel(0, -80);
+      else if (scenario === "following") await page.locator(".messages").press("End");
+      else if (scenario === "growth")
+        fixture.replaceObservation(
+          historyObs("panel", [
+            completedTurn("panel-turn", [
+              userItem("question", "Review"),
+              agentItem("answer", prose + "\n\n" + prose),
+            ]),
+          ]),
+        );
+      else {
+        await page.getByRole("button", { name: "Leave conversation" }).click();
+        await page.getByRole("button", { name: "Return to conversation" }).click();
+      }
+      await waitFrames(page, 18);
+      assert.equal(await height(), 0);
+    }
+  });
+}
 
 test("G2: continuous 420 <-> 960px width drag preserves same word within <=2px at intermediate frames and endpoints plus <=4px media fallback", async (t) => {
   const { page, errors } = await openFixturePage(t);
@@ -481,6 +644,31 @@ test("G4: ThreadFindBar searches Markdown, questionAnswer, never-opened TurnProg
   if (findCheck.hasHighlightApi) {
     assert.ok(findCheck.findHighlightSize >= 2, "CSS.highlights paints multiple amber occurrences");
     assert.equal(findCheck.activeHighlightSize, 1, "CSS.highlights paints 1 active match");
+    for (const theme of ["light", "dark"]) {
+      const colors = await page.evaluate((mode) => {
+        const root = document.documentElement;
+        const original = root.className;
+        root.classList.toggle("dark", mode === "dark");
+        root.classList.remove(mode === "dark" ? "theme-areal-light" : "theme-areal-dark");
+        root.classList.add(`theme-areal-${mode}`);
+        const rgb = (color) => color.match(/\d+/g).map(Number);
+        const result = ["areal-find", "areal-find-active"].map((name) => {
+          const [match] = CSS.highlights.get(name);
+          const style = getComputedStyle(
+            match.startContainer.parentElement,
+            `::highlight(${name})`,
+          );
+          return [rgb(style.color), rgb(style.backgroundColor)];
+        });
+        root.className = original;
+        return result;
+      }, theme);
+      const ratios = colors.map(([fg, bg]) => contrastRatio(fg, bg));
+      assert.ok(
+        ratios.every((ratio) => ratio >= 4.5),
+        `${theme} Find contrast: ${ratios}`,
+      );
+    }
   }
 
   // 并发多视图隔离：在 view-b 涂抹高亮后清理 view-a，确认 view-b 的高亮完好无损。

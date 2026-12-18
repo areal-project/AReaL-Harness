@@ -96,6 +96,7 @@ export type HostPrerequisite = {
 };
 export type WatchedTarget = { projectId: string; threadId: string; parentThreadId?: string };
 export interface Snapshot {
+  windowVisible?: boolean;
   projects: Data[];
   providerRevision?: string;
   subscription?: ChatGPTStatus;
@@ -297,6 +298,7 @@ export interface PlatformServices {
   installCommandLineTools?(): Promise<{ started: boolean; message?: string }>;
   onQuitRequested?(listener: () => Promise<boolean>): () => void;
   onWindowClosing?(listener: () => Promise<boolean>): () => void;
+  onWindowVisibility?(listener: (visible: boolean) => void): () => void;
   onWindowOpened?(listener: () => void): () => void;
   onQuitProgress?(listener: (progress: QuitProgress) => void): () => void;
   onNotificationOpen?(listener: (target: NotificationTarget) => void): () => void;

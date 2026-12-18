@@ -29,6 +29,36 @@ import {
 const require = createRequire(import.meta.url);
 const { serveModeB } = require("../packages/browser-automation/dist/modeBBroker.cjs");
 
+test("desktop stream startup requests a sharp frame without waiting for motion to settle", async (t) => {
+  const { DesktopCast } = await import("../packages/browser-automation/src/modeBDesktop.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cdp = new EventEmitter();
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const stops = [];
+  const captures = [];
+  cdp.send = async (method, params) => {
+    if (method === "Page.startScreencast") now += 200;
+    if (method === "Page.stopScreencast") stops.push(now);
+    if (method === "Page.captureScreenshot") captures.push(params.format);
+    return { data: "" };
+  };
+  const cast = new DesktopCast();
+  const viewport = { width: 800, height: 600, scale: 2 };
+  await cast.pull(cdp, viewport, 1, "first");
+  t.mock.timers.tick(16);
+  await new Promise(setImmediate);
+  assert.deepEqual(captures, ["png"]);
+  t.mock.timers.tick(1500);
+  assert.equal(stops.length, 1);
+  assert.equal(cdp.listenerCount("Page.screencastFrame"), 0);
+  await cast.pull(cdp, viewport, 1, "resumed");
+  t.mock.timers.tick(16);
+  await new Promise(setImmediate);
+  assert.deepEqual(captures, ["png", "png"]);
+  await cast.stop();
+});
+
 test("desktop resize waits for the previous screenshot to restore its viewport", async (t) => {
   const { DesktopCast } = await import("../packages/browser-automation/src/modeBDesktop.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });

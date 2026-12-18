@@ -412,6 +412,7 @@ export function useReadingLayout(
     };
     // 只在当前轮次、阅读代际内保留重排所需的滚动范围，独立于首轮回应和暂停占位。
     let reflowTop: number | undefined;
+    let reflowIntent = reading.current.viewIntentEpoch;
     const fitReflowSpace = () => {
       const naturalHeight = element.scrollHeight - spacer.offsetHeight;
       const deficit = Math.max(0, (reflowTop ?? 0) + element.clientHeight - naturalHeight);
@@ -443,7 +444,12 @@ export function useReadingLayout(
       )
         releaseResponseSpace();
       const space = reservation.current;
-      if (space || reading.current.kind !== "holding") reflowTop = undefined;
+      if (
+        space ||
+        reading.current.kind !== "holding" ||
+        reading.current.viewIntentEpoch !== reflowIntent
+      )
+        reflowTop = undefined;
       let pauseTop: number | undefined;
       const reserved = space && readingDom.responseSection(element, space.turnId, latestTurnId);
       if (space && reserved && (space.pause || reserved.querySelector(".user-message"))) {
@@ -562,13 +568,16 @@ export function useReadingLayout(
         // 优先级 5：宽度重排 Range 锚定（严格与段落恢复互斥，同帧只运行其一）。
         flushActiveHold(element, { forceFlush: true });
         const reflowAnchor = widthReflow.getAnchor();
-        const paragraph = reflowAnchor?.kind === "block-fallback" && reflowAnchor.paragraph;
+        const holdText =
+          reflowAnchor?.kind === "text-range" ||
+          (reflowAnchor?.kind === "block-fallback" && reflowAnchor.paragraph);
         const reconciled = widthReflow.reconcile(
           element,
           (nextTop) => {
-            // 整窗放大时原段落可能落在新的最大滚动位置之后。只补足差额，
+            // 宽度重排后原阅读行可能落在新的最大滚动位置之后。只补足差额，
             // 复用回应区，下一次真实滚动或恢复跟随后释放。
-            if (paragraph && !space && reserveResponseSpace) {
+            if (holdText && !space && reserveResponseSpace) {
+              reflowIntent = reading.current.viewIntentEpoch;
               reflowTop = nextTop;
               fitReflowSpace();
             }
@@ -581,7 +590,7 @@ export function useReadingLayout(
               reading.current.kind !== "holding",
           },
         );
-        if (reconciled && paragraph) {
+        if (reconciled && holdText) {
           // 折行后原首段的偏移已过期，后续非宽度变更不得把它写回。
           const anchor = readingDom.readingAnchor(element);
           if (anchor) reading.current = attachHoldingAnchor(state, anchor);

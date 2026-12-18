@@ -403,11 +403,23 @@ function startDesktop() {
     };
   }
 
+  function workbenchVisible() {
+    const window = windowController.getWindow();
+    return Boolean(
+      window &&
+      !window.isDestroyed() &&
+      window.isVisible() &&
+      !window.isMinimized() &&
+      (process.platform !== "darwin" || !app.isHidden()),
+    );
+  }
+
   function nativeState() {
     const snapshot = desktopSnapshot();
     const settings = snapshot.library.settings;
     return {
       projects: [],
+      windowVisible: workbenchVisible(),
       verifiedDesktopHost: snapshot.verifiedDesktopHost,
       unavailableWorkspaceIds: snapshot.unavailableWorkspaceIds,
       connection: snapshot.connection,
@@ -714,14 +726,14 @@ function startDesktop() {
             }
           }
           // macOS 遮挡窗口时可能不发 show/hide，复用菜单对账，避免额外轮询。
+          /** @type {boolean | undefined} */
+          let lastVisible;
           const refreshWindow = () => {
-            diagnostics.setWorkbenchVisible(
-              !createdWindow.isDestroyed() &&
-                createdWindow.isVisible() &&
-                !createdWindow.isMinimized() &&
-                (process.platform !== "darwin" || !app.isHidden()),
-            );
-            refreshHostMenu();
+            const visible = workbenchVisible();
+            if (visible === lastVisible) return refreshHostMenu();
+            lastVisible = visible;
+            diagnostics.setWorkbenchVisible(visible);
+            publish();
           };
           const menuTimer = setInterval(refreshWindow, 5000);
           createdWindow

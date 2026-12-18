@@ -851,11 +851,17 @@ async fn monitor(
                     .observe()
                     .map_err(|error| cleanup_error(&error.to_string()))?;
             }
+            let tree_changed = async {
+                #[cfg(target_os = "macos")]
+                descendants.changed(Duration::from_millis(10)).await;
+                #[cfg(not(target_os = "macos"))]
+                std::future::pending::<()>().await;
+            };
             tokio::select! {
                 status = child.wait() => break Some(status),
                 _ = process.stop.cancelled() => break None,
                 _ = tx.closed() => break None,
-                _ = tokio::time::sleep(Duration::from_millis(10)), if cfg!(target_os = "macos") && !detach => {},
+                _ = tree_changed, if !detach => {},
             }
         };
         if status.is_none() {

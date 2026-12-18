@@ -95,5 +95,5 @@ body {
 
 ::highlight(areal-find-active) {
   background-color: var(--color-find-highlight-active);
-  color: var(--color-foreground);
+  color: var(--color-find-highlight-active-foreground, var(--color-foreground));
 }

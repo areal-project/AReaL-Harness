@@ -82,8 +82,19 @@ export function HostBrowserPanel({
   const [ready, setReady] = useState(false);
   const { t } = useI18n();
   const exiting = useContext(PanelExiting);
+  const [visible, setVisible] = useState(
+    () => !services.onWindowVisibility && (typeof document === "undefined" || !document.hidden),
+  );
   useEffect(() => {
-    if (exiting) return;
+    if (services.onWindowVisibility) return services.onWindowVisibility(setVisible);
+    if (typeof document === "undefined") return;
+    const update = () => setVisible(!document.hidden);
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, [services]);
+  useEffect(() => {
+    if (exiting || !visible) return;
     const owner = { projectId, threadId, pageId };
     let alive = true;
     setShowFailed(false);
@@ -140,7 +151,7 @@ export function HostBrowserPanel({
       off?.();
       void services.preview({ ...owner, operation: "hide" }).catch(() => {});
     };
-  }, [services, projectId, threadId, pageId, exiting]);
+  }, [services, projectId, threadId, pageId, exiting, visible]);
   const owner = { projectId, threadId, pageId: selected };
   const interactive = snapshot?.interactive === true;
   const empty = snapshot?.url === "about:blank";

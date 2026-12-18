@@ -139,7 +139,9 @@ impl Page {
         s["owner"] = json!(owner);
         s["phase"] = json!(phase);
         s["cleanupConfirmed"] = json!(phase == "closed");
-        let _ = self.updates.send(json!({"state":*s,"cause":cause}));
+        let _ = self
+            .updates
+            .send(json!({"state":*s,"cause":cause,"pages":*self.tabs.borrow()}));
     }
     pub fn begin(&self, method: &str) {
         if method == "browser.session.open" {
@@ -241,6 +243,7 @@ impl Page {
         self.capture.take();
         if tabs.is_empty() {
             ensure!(result["cleanupConfirmed"] == true, "PROVIDER_LOST");
+            self.tabs.replace(tabs);
             self.change("closed", "closed", "closed");
         } else {
             let next = &result["next"];
@@ -264,9 +267,9 @@ impl Page {
             );
             self.viewport.replace(result["viewport"].clone());
             self.state.borrow_mut()["fence"] = next.clone();
+            self.tabs.replace(tabs);
             self.change("navigation", owner, "ready");
         }
-        self.tabs.replace(tabs);
         Ok(extra)
     }
     // 页面脚本也可触发提交。只有原帧仍有效，才能撤销旧文档并同步新代次。

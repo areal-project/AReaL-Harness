@@ -50,8 +50,8 @@ pub struct Cleanup {
 }
 
 impl BrowserSession {
-    pub fn finished(&self) -> bool {
-        self.stop.is_closed()
+    pub async fn wait_finished(&mut self) {
+        self.stop.closed().await;
     }
 
     // 丢弃句柄同样关闭 stop 通道，后台任务继续回收，不依赖请求 future 存活。
