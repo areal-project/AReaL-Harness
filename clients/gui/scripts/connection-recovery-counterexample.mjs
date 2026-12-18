@@ -51,14 +51,15 @@ export const mutations = [
     fact: "loadingWithoutFalseFailure",
     assertionId: "loading-no-false-failure",
     triggerEvidence: "loading-observation.json",
-    before: `connection: fresh
-          ? { state: "ready" }
-          : desktopSnapshot?.connection?.state === "unavailable"
+    before: `connection:
+          desktopSnapshot?.connection && desktopSnapshot.connection.state !== "ready"
             ? desktopSnapshot.connection
-            : {
-                state: "connecting",
-                ...(connectionStage ? { stage: connectionStage } : {}),
-              },`,
+            : fresh
+              ? { state: "ready" }
+              : {
+                  state: "connecting",
+                  ...(connectionStage ? { stage: connectionStage } : {}),
+                },`,
     after: `connection: {
           state: fresh
             ? "ready"

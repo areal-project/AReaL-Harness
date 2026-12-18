@@ -1,4 +1,5 @@
 import { StartupSurface } from "@areal/harness-ui/compositions";
+import { ArchiveIcon, ShieldCheckIcon } from "lucide-react";
 import { Button, Spinner } from "@areal/ui-web";
 import { HostPrerequisiteGuide } from "../HostPrerequisiteGuide.js";
 import { useEffect, useState, type ReactNode } from "react";
@@ -45,14 +46,38 @@ export function StartupScreen({
 }) {
   const { t } = useI18n();
   const appQuitting = useIsQuitting();
+  const [archiving, setArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const archive =
+    state.connection?.state === "unavailable" &&
+    state.connection.recovery === "archiveGuiData" &&
+    !state.lifecycleBlocked
+      ? services.archiveGuiData
+      : undefined;
+  const recovering = !!archive || archiving;
+  const startFresh = async () => {
+    if (!archive || archiving) return;
+    setArchiving(true);
+    setArchiveError("");
+    try {
+      await archive();
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : t("startup.archiveFailed")); // raw-error-ok: 仅供折叠诊断
+    } finally {
+      setArchiving(false);
+    }
+  };
   // 只有已确认的失败或待核对恢复态才展示恢复操作；普通连接等待仍属于 loading。
   const failed =
+    recovering ||
+    !!state.backend.error ||
     state.restoration.failed ||
     state.connection?.state === "unavailable" ||
     !!state.lifecycle?.error;
   const actionable = failed || state.lifecycleBlocked;
   const delayed = state.delayed && !actionable;
   const busy =
+    archiving ||
     state.backend.pending ||
     state.restoration.refreshing ||
     state.connection?.state === "connecting";
@@ -62,6 +87,7 @@ export function StartupScreen({
       !state.lifecycleBlocked) ||
     delayed;
   const details =
+    (archive && archiveError) ||
     state.backend.error ||
     state.restoration.failure?.message || // raw-error-ok: 只进详情
     state.restoration.error ||
@@ -123,6 +149,105 @@ export function StartupScreen({
     setQuitRequested(true);
     onQuit();
   };
+  const diagnostics = showDiagnosticsDisclosure && (
+    <Disclosure
+      variant="text-action"
+      title={t(!recovering && actionable && details ? "recovery.details" : "startup.diagnostics")}
+    >
+      <div className="startup-diag-actions">
+        <Button variant="secondary" size="sm" onClick={copyStartupSummary}>
+          {t(copiedDiagnostic ? "bugReport.copiedSummary" : "bugReport.copySummary")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={openStartupFeedback}>
+          {t("bugReport.recallAction")}
+        </Button>
+      </div>
+      {details ? (
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all">{details}</pre>
+      ) : null}
+    </Disclosure>
+  );
+  if (recovering && !quitting && settingsPage === undefined) {
+    return (
+      <StartupSurface>
+        <section
+          className="max-h-screen min-w-0 w-full max-w-xl overflow-y-auto p-section text-ui-base text-foreground"
+          aria-labelledby="startup-recovery-title"
+        >
+          <header className="flex items-center gap-inline text-ui-sm font-medium text-foreground-subtle">
+            <img src={startupIcon} alt="" className="size-8" />
+            AReaL Harness
+          </header>
+          <h1 id="startup-recovery-title" className="mt-field text-page-title font-semibold">
+            {t("startup.olderData")}
+          </h1>
+          <p className="mt-inline text-foreground-subtle">{t("startup.backupDetails")}</p>
+          <div className="my-section grid gap-field rounded-panel bg-surface p-panel">
+            <div className="flex items-start gap-3">
+              <ArchiveIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-foreground-subtle" />
+              <div className="min-w-0">
+                <h2 className="font-medium">{t("startup.chatsAndSettings")}</h2>
+                <p className="mt-1 text-ui-sm text-foreground-subtle">
+                  {t("startup.backupLocation")}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <ShieldCheckIcon
+                aria-hidden
+                className="mt-0.5 size-5 shrink-0 text-foreground-subtle"
+              />
+              <div className="min-w-0">
+                <h2 className="font-medium">{t("startup.unchanged")}</h2>
+                <p className="mt-1 text-ui-sm text-foreground-subtle">
+                  {t("startup.repositories")}
+                </p>
+              </div>
+            </div>
+          </div>
+          {archiveError && (
+            <p className="mb-field text-ui-sm text-status-error" role="alert">
+              {t("startup.archiveFailed")}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-inline">
+            <Button
+              variant="default"
+              size="lg"
+              disabled={busy}
+              aria-busy={archiving}
+              onClick={startFresh}
+            >
+              {archiving && <Spinner className="size-4 shrink-0" />}
+              {t(archiving ? "startup.archiving" : "startup.archive")}
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={busy}
+              onClick={() => {
+                setArchiveError("");
+                onBackendAction("reconnect");
+              }}
+            >
+              {t("startup.reconnect")}
+            </Button>
+          </div>
+          <footer className="mt-section flex items-start justify-between gap-inline border-t border-border-subtle pt-inline">
+            <div className="min-w-0 flex-1">{diagnostics}</div>
+            <Button
+              variant="ghost-subtle"
+              size="sm"
+              disabled={archiving || quitting}
+              onClick={requestQuit}
+            >
+              {t("startup.quit")}
+            </Button>
+          </footer>
+        </section>
+      </StartupSurface>
+    );
+  }
   return (
     <StartupSurface>
       {settingsPage !== undefined ? (
@@ -206,22 +331,7 @@ export function StartupScreen({
                   </div>
                 </div>
               )}
-              {showDiagnosticsDisclosure && (
-                <Disclosure
-                  variant="text-action"
-                  title={t(actionable && details ? "recovery.details" : "startup.diagnostics")}
-                >
-                  <div className="startup-diag-actions">
-                    <Button variant="secondary" size="sm" onClick={copyStartupSummary}>
-                      {t(copiedDiagnostic ? "bugReport.copiedSummary" : "bugReport.copySummary")}
-                    </Button>
-                    <Button variant="ghost" size="sm" onClick={openStartupFeedback}>
-                      {t("bugReport.recallAction")}
-                    </Button>
-                  </div>
-                  {details ? <pre>{details}</pre> : null}
-                </Disclosure>
-              )}
+              {diagnostics}
             </>
           )}
         </div>

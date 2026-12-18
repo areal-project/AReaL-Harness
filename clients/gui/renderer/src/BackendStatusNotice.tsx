@@ -105,9 +105,9 @@ function backendPresentation({
   return { message, diagnostic, tone, action, notify };
 }
 
-export function BackendStatusNotice(props: BackendStatusProps) {
+export function BackendStatusNotice(props: BackendStatusProps & { initialReleased: boolean }) {
   const { t } = useI18n();
-  const presentation = backendPresentation(props);
+  const presentation = props.initialReleased ? backendPresentation(props) : null;
   const blocker = props.lifecycle?.blocker;
   const message = presentation && t(presentation.message, { project: blocker?.projectName });
   const action = !blocker ? presentation?.action : undefined;

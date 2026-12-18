@@ -100,6 +100,12 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     consumeNotificationTarget(id);
   });
 
+  handleDesktopIpc("areal-core:archive-gui-data", async (event, ...args) => {
+    trusted(event);
+    if (args.length) throw new Error("Unexpected archive arguments");
+    await serviceBackend.archiveGuiData();
+  });
+
   handleDesktopIpc("areal-core:install-command-line-tools", async (event) => {
     trusted(event);
     if (

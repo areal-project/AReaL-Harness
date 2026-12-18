@@ -286,6 +286,10 @@ export const errorMessages = {
     "zh-CN": "历史记录暂时打不开，请稍后重试。历史本身没有丢失。",
     en: "History can't be opened right now. Nothing is lost; try again in a moment.",
   },
+  "errors.migrationPending": {
+    "zh-CN": "旧版数据尚未导入，请在桌面应用中查看恢复选项。",
+    en: "Earlier data hasn’t been imported. Open the desktop app for recovery options.",
+  },
   "errors.MIGRATION_PENDING": {
     "zh-CN": "上次运行还没确认停止，暂时打不开。历史和草稿已保留，请先确认已停止。",
     en: "The project's last run hasn't confirmed it stopped, so it can't open yet. History and drafts are kept. Make sure the original task has stopped.",

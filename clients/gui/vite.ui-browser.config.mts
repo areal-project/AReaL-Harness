@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { defineConfig } from "vite-plus";
 import { playwright } from "@vitest/browser-playwright";
@@ -7,6 +8,7 @@ const renderer = createRequire(new URL("./renderer/package.json", import.meta.ur
 const { default: tailwind } = await import(renderer.resolve("@tailwindcss/vite"));
 
 const browserTests = [
+  "renderer/src/views/StartupScreen.browser.test.tsx",
   "packages/ui-web/src/**/*.browser.test.tsx",
   "packages/harness-ui/src/**/*.browser.test.tsx",
 ];
@@ -14,7 +16,10 @@ const browserTests = [
 export function uiBrowserConfig(launchOptions: LaunchOptions) {
   return defineConfig({
     plugins: [tailwind()],
-    resolve: { dedupe: ["react", "react-dom"] },
+    resolve: {
+      alias: { "@": fileURLToPath(new URL("./renderer/src", import.meta.url)) },
+      dedupe: ["react", "react-dom"],
+    },
     optimizeDeps: { entries: browserTests },
     define: { __LINUX__: process.platform === "linux" },
     test: {

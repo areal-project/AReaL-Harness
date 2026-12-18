@@ -109,6 +109,7 @@ const bridge: DesktopBridge = {
   chooseProjectlessDirectory: async () => null,
   chooseTaskDirectory: async () => null,
   fileOpen: async () => null,
+  archiveGuiData: async () => {},
   installCommandLineTools: async () => ({}),
   presentReady: async () => {},
   getHostTicket: async () => ({

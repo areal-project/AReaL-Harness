@@ -118,10 +118,11 @@ export interface Snapshot {
   revision?: number;
   sideConnectionId?: string;
   connection?: {
+    code?: string;
     state: "connecting" | "ready" | "unavailable";
     stage?: string;
     message?: string;
-    recovery?: "check" | "reconnect";
+    recovery?: "check" | "reconnect" | "archiveGuiData";
     prerequisite?: HostPrerequisite;
   };
   serviceSummary?: { state: "running" | "stopped" | "unknown"; busy: boolean };
@@ -292,6 +293,7 @@ export interface PlatformServices {
   snapShots?: SnapShotServices;
   /** The themed initial window has painted; desktop may reveal before backend or history restoration. */
   presentReady?(): Promise<void>;
+  archiveGuiData?(): Promise<void>;
   installCommandLineTools?(): Promise<{ started: boolean; message?: string }>;
   onQuitRequested?(listener: () => Promise<boolean>): () => void;
   onWindowClosing?(listener: () => Promise<boolean>): () => void;

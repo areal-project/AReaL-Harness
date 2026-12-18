@@ -236,6 +236,36 @@ describe("createHostSnapshotProjector sidebar zero-fanout invariants", () => {
     return { projector };
   }
 
+  it("waits for desktop recovery even when the socket has a fresh shell", () => {
+    const { projector } = makeFixture();
+    const options = {
+      watched: new Map(),
+      tasks: new Map(),
+      historyVersion: 1,
+      commandOutcomes: new Map(),
+    };
+    const shell = { snapshot: { projects: [], navigation: [] } } as unknown as ShellRead;
+    const { snapshot } = projector(shell, true, undefined, undefined, options);
+    expect(snapshot.connection?.state).toBe("ready");
+    const connection = {
+      state: "unavailable" as const,
+      code: "migrationPending",
+      message: "source import required",
+    };
+    for (const desktopConnection of [
+      { ...connection, recovery: "archiveGuiData" as const },
+      { state: "connecting" as const, stage: "host" },
+      { state: "ready" as const },
+    ]) {
+      expect(
+        projector(shell, true, undefined, undefined, {
+          ...options,
+          desktopSnapshot: { ...snapshot, connection: desktopConnection },
+        }).snapshot.connection,
+      ).toEqual(desktopConnection);
+    }
+  });
+
   const baseNav = {
     sourceId: "src-1",
     state: "available" as const,
