@@ -351,6 +351,7 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
   const reducedMotion = useReducedMotion();
   const transcriptHandleRef = useRef<VirtualTranscriptHandle | null>(null);
   const findIntentEpochRef = useRef(0);
+  const findNavigation = useRef<AbortController | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [summaryPinned, setSummaryPinned] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
@@ -478,6 +479,7 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
 
   const locateFindMatch = useCallback(
     (match: ThreadFindMatch | null) => {
+      findNavigation.current?.abort();
       const epoch = ++findIntentEpochRef.current;
       if (!match) {
         setFindNotice(null);
@@ -486,14 +488,17 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
       if (match.collapsedAncestorIds?.length) {
         transcriptHandleProxy.revealItemInTurn(match.turnId, match.itemId);
       }
+      const controller = new AbortController();
+      findNavigation.current = controller;
       void transcriptHandleProxy
         .scrollToFindMatch(match, {
           align: "center",
           behavior: reducedMotion ? "auto" : "smooth",
           intentEpoch: epoch,
+          signal: controller.signal,
         })
         .then((result) => {
-          if (findIntentEpochRef.current !== epoch) return;
+          if (controller.signal.aborted || findIntentEpochRef.current !== epoch) return;
           if (result === "evicted" || result === "missing") {
             setFindNotice(t("chat.find.matchUnavailable"));
             return;
@@ -515,7 +520,8 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
       return;
     }
     locateFindMatch(findMatches[0] ?? null);
-  }, [findOpen, findQuery, activeThreadId]);
+    return () => findNavigation.current?.abort();
+  }, [findOpen, findQuery, activeThreadId, findMatches.length > 0]);
 
   useEffect(() => {
     if (!findOpen || findMatches.length === 0) {
@@ -676,6 +682,7 @@ function ActiveConversation({ historyFallback }: { historyFallback: React.ReactN
             action,
             readOnly: readOnly && !dormantWritable,
             decisionShown: true,
+            searching: findOpen && !!findQuery.trim() && !findMatches.length,
             onFork: (readOnly && !dormantWritable) || thread.cloud ? undefined : forkFromTurn,
             onAddSelection:
               (!readOnly || dormantWritable) && !thread.cloud && canStageSelection

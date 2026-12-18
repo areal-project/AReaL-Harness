@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  deferredFindItems,
   findTurnIdForItemId,
   indexThreadFindMatches,
   MAX_FIND_MATCHES,
@@ -112,6 +113,48 @@ describe("threadFindIndex", () => {
     const finalMatches = result.matches.filter((m) => m.itemId === "ans-1");
     expect(finalMatches).toHaveLength(1);
     expect(finalMatches[0]!.collapsedAncestorIds).toBeUndefined();
+  });
+
+  it("indexes literal patch bodies in collapsed file tools without rendering Markdown", () => {
+    const item = {
+      id: "edit",
+      type: "dynamicToolCall",
+      tool: "edit_files",
+      status: "completed",
+      arguments: {
+        files: [
+          { path: "notes.md", patches: [{ oldText: "old", newText: "**visible** visible" }] },
+        ],
+      },
+    };
+    const turns = [{ id: "turn", status: "completed", items: [item] }];
+    expect(
+      indexThreadFindMatches(turns, "visible").matches.map((m) => [m.itemId, m.occurrenceIndex]),
+    ).toEqual([
+      ["edit", 0],
+      ["edit", 1],
+    ]);
+    expect(indexThreadFindMatches(turns, "**visible**").matches[0]?.collapsedAncestorIds).toContain(
+      "edit",
+    );
+  });
+
+  it("only admits small resident tool previews within the find budget, newest first", () => {
+    const preview = {
+      id: "tool",
+      type: "historyDeferred",
+      originalType: "dynamicToolCall",
+      totalBytes: 70000,
+    };
+    const items = [
+      { ...preview, id: "old" },
+      { ...preview, id: "huge", totalBytes: 200000 },
+      preview,
+      { ...preview, id: "omitted", historyOmitted: true },
+      { ...preview, id: "message", originalType: "agentMessage" },
+    ];
+    expect(deferredFindItems([{ items }])).toEqual(["tool"]);
+    expect(items[0].id).toBe("old");
   });
 
   it("caps matches at MAX_FIND_MATCHES (2000) and marks capped=true with resident scope", () => {

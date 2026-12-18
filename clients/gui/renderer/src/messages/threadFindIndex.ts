@@ -156,7 +156,7 @@ function collectToolDetailText(entry: Data): { summary: string; detail: string }
 
   const args = entry.arguments && typeof entry.arguments === "object" ? entry.arguments : undefined;
   if (args) {
-    for (const key of ["path", "command", "query", "pattern", "url", "text"]) {
+    for (const key of ["path", "command", "query", "pattern", "url", "text", "patch"]) {
       const value = args[key];
       if (typeof value === "string" && value.trim()) {
         detailParts.push(value);
@@ -165,6 +165,10 @@ function collectToolDetailText(entry: Data): { summary: string; detail: string }
     for (const file of recordItems(args.files)) {
       if (typeof file.path === "string" && file.path.trim()) detailParts.push(file.path);
       if (typeof file.text === "string" && file.text.trim()) detailParts.push(file.text);
+      for (const patch of recordItems(file.patches)) {
+        if (typeof patch.oldText === "string") detailParts.push(patch.oldText);
+        if (typeof patch.newText === "string") detailParts.push(patch.newText);
+      }
     }
   }
 
@@ -193,6 +197,30 @@ function collectToolDetailText(entry: Data): { summary: string; detail: string }
     summary: dedupeJoin(summaryParts),
     detail: dedupeJoin(detailParts),
   };
+}
+
+// 仅查找时按从近到远的顺序补齐常驻工具预览。总量限制为一个历史分片，
+// 超大条目继续由用户显式展开，禁止为了查找翻页或挂载折叠正文。
+export function deferredFindItems(turns: readonly Data[]) {
+  const ids: string[] = [];
+  let remaining = 128 * 1024;
+  for (const turn of turns.toReversed()) {
+    for (const item of dataItems(turn.items).toReversed()) {
+      if (
+        item.type !== "historyDeferred" ||
+        item.originalType !== "dynamicToolCall" ||
+        item.historyOmitted ||
+        !item.id ||
+        !Number.isSafeInteger(item.totalBytes) ||
+        item.totalBytes <= 0 ||
+        item.totalBytes > remaining
+      )
+        continue;
+      ids.push(item.id);
+      remaining -= item.totalBytes;
+    }
+  }
+  return ids;
 }
 
 function collectTurnTargets(turn: Data): IndexedTarget[] {

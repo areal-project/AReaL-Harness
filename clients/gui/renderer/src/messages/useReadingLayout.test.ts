@@ -311,19 +311,83 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     });
 
     let position!: ReturnType<typeof useReadingPosition>;
-    function RenderReadingHarness(streamTick: number) {
+    function RenderReadingHarness(streamTick: number, tool = false, awaitingApproval = false) {
       const thread = makeThread(streamTick);
+      if (tool)
+        thread.turns[1].items.push({
+          type: "dynamicToolCall",
+          status: "inProgress",
+          id: "new-tool",
+        });
       hooks.beginRender();
       position = useReadingPosition(owner, history, "turn-1");
       position.container.current = scroller as unknown as HTMLDivElement;
       position.responseSpace.current = spacer;
-      useReadingLayout(owner, false, false, thread, thread, history, position);
+      useReadingLayout(
+        owner,
+        false,
+        false,
+        thread,
+        thread,
+        history,
+        position,
+        undefined,
+        undefined,
+        awaitingApproval,
+      );
       return position;
     }
 
     RenderReadingHarness(0);
     return { render: RenderReadingHarness, getPosition: () => position };
   }
+
+  it("holds the reading line through tool admission and approval, then follows new content", () => {
+    const scroller = createMockScroller({
+      clientHeight: 630,
+      scrollHeight: 1234,
+      scrollTop: 604,
+      anchorDocTop: 810,
+    });
+    const { render, getPosition } = mountReadingPair(scroller, "owner-approval");
+    const line = () => scroller.anchorDocTop - scroller.scrollTop;
+    scroller.scrollHeight += 41;
+    render(0, true);
+    hooks.resize();
+    expect(line()).toBe(206);
+    scroller.scrollHeight -= 41;
+    scroller.clientHeight -= 173;
+    render(0, true, true);
+    hooks.resize();
+    expect(line()).toBe(206);
+    expect(getPosition().reading.current.kind).toBe("following");
+    scroller.clientHeight += 173;
+    scroller.scrollHeight += 87;
+    render(1);
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(691);
+  });
+
+  it("resumes following an ordinary tool without waiting for another update", () => {
+    vi.useFakeTimers();
+    try {
+      const scroller = createMockScroller({
+        clientHeight: 630,
+        scrollHeight: 1234,
+        scrollTop: 604,
+        anchorDocTop: 810,
+      });
+      const { render } = mountReadingPair(scroller, "owner-running-tool");
+      scroller.scrollHeight += 41;
+      render(0, true);
+      hooks.resize();
+      expect(scroller.scrollTop).toBe(604);
+      vi.advanceTimersByTime(200);
+      expect(scroller.scrollTop).toBe(645);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps upward wheel gesture unconsumed before scrollTop moves and prevents reverse pull-back on streaming commit", () => {
     const scroller = createMockScroller({

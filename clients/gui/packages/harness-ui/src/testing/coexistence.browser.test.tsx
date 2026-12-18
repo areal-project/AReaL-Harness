@@ -20,7 +20,12 @@ import {
   Slider,
   Switch,
 } from "@areal/ui-web";
-import { MarkdownTable, SettingsRow } from "@areal/harness-ui/compositions";
+import {
+  ComposerActionButton,
+  ComposerToolbar,
+  MarkdownTable,
+  SettingsRow,
+} from "@areal/harness-ui/compositions";
 
 document.documentElement.lang = "zh-CN";
 document.title = "组件测试";
@@ -148,3 +153,42 @@ test("slider keeps usable travel in a fit-content settings column", async () => 
   }
   await audit();
 });
+
+test.each([14, 18])(
+  "composer action hit boxes include all nine inset points at %ipx",
+  async (font) => {
+    await page.viewport(980, 620);
+    const style = document.documentElement.style;
+    const previous = style.getPropertyValue("--ui-font-size");
+    try {
+      style.setProperty("--ui-font-size", font + "px");
+      mount(
+        <ComposerToolbar
+          leading={null}
+          trailing={
+            <>
+              <ComposerActionButton mode="stop" emphasis="secondary" aria-label="暂停执行" />
+              <ComposerActionButton mode="send" aria-label="发送" />
+            </>
+          }
+        />,
+      );
+      await settled();
+      const buttons = [...host.querySelectorAll("button")];
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0].getBoundingClientRect().right).toBeLessThanOrEqual(
+        buttons[1].getBoundingClientRect().left,
+      );
+      for (const button of buttons) {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        for (const dx of [4, width / 2, width - 4]) {
+          for (const dy of [4, height / 2, height - 4]) {
+            expect(button.contains(document.elementFromPoint(x + dx, y + dy))).toBe(true);
+          }
+        }
+      }
+    } finally {
+      style.setProperty("--ui-font-size", previous);
+    }
+  },
+);
