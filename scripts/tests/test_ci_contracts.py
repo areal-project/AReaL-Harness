@@ -336,7 +336,7 @@ class CiContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / bundle
-            (binary / "deps").mkdir(parents=True)
+            binary.mkdir(parents=True)
             for name in ("areal-runtime", "areal-runtime-fs", reaper):
                 path = binary / name
                 path.write_text(f"matching build: {name}\n")

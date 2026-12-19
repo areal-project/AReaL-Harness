@@ -356,12 +356,16 @@ pub fn cargo_test_profile(executable: &Path) -> Option<&Path> {
     let unit = out.parent()?;
     let hash = unit.file_name()?.to_str()?;
     let build = unit.parent()?.parent()?;
+    let profile = build.parent()?;
+    let (name, suffix) = executable.file_name()?.to_str()?.rsplit_once('-')?;
     (out.ends_with("out")
         && build.ends_with("build")
+        && !profile.as_os_str().is_empty()
+        && !name.is_empty()
         && hash.len() == 16
-        && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        && executable.file_name()?.to_str()?.rsplit_once('-')?.1 == hash)
-        .then_some(build.parent()?)
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && suffix == hash)
+        .then_some(profile)
 }
 
 /// 完整 Runtime 附带的非交互 shell；不寻找或安装用户的 Homebrew 程序。
@@ -554,13 +558,20 @@ mod tests {
             cargo_test_profile(&out.join("integration-0123456789abcdef")),
             Some(profile)
         );
+        assert_eq!(
+            cargo_test_profile(&out.join("side-workspace-read-0123456789abcdef")),
+            Some(profile)
+        );
         for path in [
             out.join("integration-0123456789abcdee"),
+            out.join("-0123456789abcdef"),
             out.join("areal-runtime"),
+            profile.join("build/areal-engine/0123456789ABCDEF/out/integration-0123456789ABCDEF"),
+            PathBuf::from("build/areal-engine/0123456789abcdef/out/integration-0123456789abcdef"),
             profile.join("deps/provider_replay"),
             profile.join("other/areal-engine/0123456789abcdef/out/integration-0123456789abcdef"),
         ] {
-            assert_eq!(cargo_test_profile(&path), None);
+            assert_eq!(cargo_test_profile(&path), None, "{path:?}");
         }
     }
 
