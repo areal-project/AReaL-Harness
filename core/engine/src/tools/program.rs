@@ -30,7 +30,7 @@ impl CallBudget {
         use std::sync::atomic::Ordering::Relaxed;
         debug_assert!(charge <= needed);
         // 整批只有一个准入点；首次超限后不再受理同一程序的后续请求。
-        let previous = self.0.fetch_update(Relaxed, Relaxed, |used| {
+        let previous = self.0.try_update(Relaxed, Relaxed, |used| {
             (used <= MAX_CALLS).then(|| {
                 if needed <= MAX_CALLS - used {
                     used + charge

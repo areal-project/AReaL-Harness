@@ -137,7 +137,7 @@ fn rustup_user_default_precedes_homebrew_fallback_and_explicit_version_wins() {
     let (_temp, home, mut env) = fixture();
     let user = home.join(".rustup/settings.toml");
     let fallback = home.join("brew/etc/rustup/settings.toml");
-    let pinned = installation(&home, ".rustup/toolchains/1.94.0-test-target");
+    let pinned = installation(&home, ".rustup/toolchains/1.100.0-test-target");
     let stable = installation(&home, ".rustup/toolchains/stable-test-target");
     write(&fallback, "default_toolchain = 'stable-test-target'\n");
     write(&user, "version = '12'\n[overrides]\n");
@@ -145,10 +145,10 @@ fn rustup_user_default_precedes_homebrew_fallback_and_explicit_version_wins() {
         rustup_default(&user, Some(&fallback)).as_deref(),
         Some("stable-test-target")
     );
-    write(&user, "default_toolchain = '1.94.0-test-target'\n");
+    write(&user, "default_toolchain = '1.100.0-test-target'\n");
     assert_eq!(
         rustup_default(&user, Some(&fallback)).as_deref(),
-        Some("1.94.0-test-target")
+        Some("1.100.0-test-target")
     );
     assert_eq!(discover(&[], &env).bins, [pinned.join("bin")]);
     env.insert("RUSTUP_TOOLCHAIN".into(), "stable-test-target".into());
@@ -158,7 +158,7 @@ fn rustup_user_default_precedes_homebrew_fallback_and_explicit_version_wins() {
     assert!(rustup_default(&user, Some(&fallback)).is_none());
     env.remove("RUSTUP_TOOLCHAIN");
     fs::remove_dir_all(stable).unwrap();
-    installation(&home, ".rustup/toolchains/1.99.1-test-target");
+    installation(&home, ".rustup/toolchains/1.101.1-test-target");
     assert!(discover(&[], &env).bins.is_empty());
 }
 
@@ -168,8 +168,8 @@ fn rustup_bare_stable_default_resolves_only_an_unambiguous_installed_channel() {
     let user = home.join(".rustup/settings.toml");
     let fallback = home.join("brew/etc/rustup/settings.toml");
     let stable = installation(&home, ".rustup/toolchains/stable-aarch64-apple-darwin");
-    let pinned = installation(&home, ".rustup/toolchains/1.94.0-aarch64-apple-darwin");
-    installation(&home, ".rustup/toolchains/1.99.1-aarch64-apple-darwin");
+    let pinned = installation(&home, ".rustup/toolchains/1.100.0-aarch64-apple-darwin");
+    installation(&home, ".rustup/toolchains/1.101.1-aarch64-apple-darwin");
     write(&fallback, "default_toolchain = 'stable'\n");
     let default = rustup_default(&user, Some(&fallback)).unwrap();
     write(&user, &format!("default_toolchain = '{default}'\n"));
@@ -182,7 +182,7 @@ fn rustup_bare_stable_default_resolves_only_an_unambiguous_installed_channel() {
 
     write(&user, "default_toolchain = 'stable-aarch64-apple-darwin'\n");
     assert_eq!(discover(&[], &env).bins, [stable.join("bin")]);
-    env.insert("RUSTUP_TOOLCHAIN".into(), "1.94.0".into());
+    env.insert("RUSTUP_TOOLCHAIN".into(), "1.100.0".into());
     assert_eq!(discover(&[], &env).bins, [pinned.join("bin")]);
 }
 

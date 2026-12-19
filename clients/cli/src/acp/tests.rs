@@ -360,7 +360,7 @@ impl WorkspaceConnector for LoopbackCoreConnector {
                                         .and_then(|c| c.strip_prefix("page-"))
                                         .and_then(|n| n.parse().ok())
                                         .unwrap_or(0);
-                                    let page_num = if page_size > 0 { offset / page_size + 1 } else { 1 };
+                                    let page_num = offset.checked_div(page_size).unwrap_or(0) + 1;
                                     let fail_on = server_state.fail_history_on_page.load(Ordering::SeqCst) as usize;
                                     if fail_on > 0 && page_num == fail_on {
                                         if let Some(id) = id {

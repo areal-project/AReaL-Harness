@@ -448,10 +448,8 @@ fn validate_client_options(value: &Value) -> Result<()> {
             "maxModelRounds",
         ],
     )?;
-    for key in ["readOnly"] {
-        if let Some(v) = obj.get(key) {
-            ensure!(v.is_boolean(), "INVALID_PARAMS");
-        }
+    if let Some(read_only) = obj.get("readOnly") {
+        ensure!(read_only.is_boolean(), "INVALID_PARAMS");
     }
     if let Some(preset) = obj.get("permissionPreset")
         && !preset.is_null()

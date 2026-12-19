@@ -111,7 +111,7 @@ impl Output {
         let mut bytes = Vec::new();
         let mut tag = None;
         let mut position = offset;
-        for pair in encoded.chunks_exact(2) {
+        for pair in encoded.as_chunks::<2>().0 {
             if tag.is_some_and(|old| old != pair[0]) {
                 chunks.push(retained_chunk(process_id, position, tag.unwrap(), &bytes)?);
                 bytes.clear();

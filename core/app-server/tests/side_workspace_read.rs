@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -165,6 +166,23 @@ async fn call(socket: &mut Socket, id: u64, method: &str, params: Value) -> Valu
     }
 }
 
+fn resolve_runtime_fs_helper(bin_dir: Option<&OsStr>, executable: &Path) -> Option<PathBuf> {
+    if let Some(dir) = bin_dir.filter(|dir| !dir.is_empty()) {
+        return Some(PathBuf::from(dir).join("areal-runtime-fs"));
+    }
+    if let Some(profile) = areal_runtime_host_tools::cargo_test_profile(executable) {
+        return Some(profile.join("areal-runtime-fs"));
+    }
+    let parent = executable.parent()?;
+    if parent.file_name() == Some(OsStr::new("deps")) {
+        let profile = parent.parent()?;
+        if !profile.as_os_str().is_empty() {
+            return Some(profile.join("areal-runtime-fs"));
+        }
+    }
+    None
+}
+
 // 先构建 areal-runtime-fs，再显式运行此测试；它使用真实 Seatbelt/Bubblewrap 沙箱。
 #[tokio::test]
 #[ignore = "requires built areal-runtime-fs and native sandbox availability"]
@@ -179,13 +197,16 @@ async fn side_read_only_is_native_scoped_and_reports_current_file_changes() {
     std::fs::write(workspace.join("note.txt"), "first-data").unwrap();
     std::fs::write(dir.path().join("secret.txt"), "secret").unwrap();
     std::os::unix::fs::symlink(dir.path().join("secret.txt"), workspace.join("link.txt")).unwrap();
-    let helper = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("areal-runtime-fs");
+    let current_exe = std::env::current_exe().unwrap();
+    let helper = resolve_runtime_fs_helper(
+        std::env::var_os("AREAL_TEST_BIN_DIR").as_deref(),
+        &current_exe,
+    )
+    .unwrap_or_else(|| {
+        panic!(
+            "cannot locate areal-runtime-fs from AREAL_TEST_BIN_DIR or test executable {current_exe:?}"
+        )
+    });
     assert!(helper.is_file(), "build {helper:?} with make build first");
     let mut config = Config::read_only(workspace.clone());
     config.writable = true;
@@ -836,4 +857,43 @@ for line in sys.stdin:
     server.await.unwrap().unwrap();
     engine.shutdown().await;
     plugin.shutdown().await.unwrap();
+}
+
+#[test]
+fn resolve_runtime_fs_helper_supports_env_cargo_1100_and_flat_deps_layouts() {
+    let cargo_1100_exe = Path::new(
+        "/src/target/ci/build/areal-app-server/0a6a96effdcf5799/out/side_workspace_read-0a6a96effdcf5799",
+    );
+    let flat_deps_exe = Path::new("/src/target/ci/deps/side_workspace_read-0a6a96effdcf5799");
+    let expected = PathBuf::from("/src/target/ci/areal-runtime-fs");
+
+    assert_eq!(
+        resolve_runtime_fs_helper(Some(OsStr::new("/opt/areal-bundle")), cargo_1100_exe),
+        Some(PathBuf::from("/opt/areal-bundle/areal-runtime-fs"))
+    );
+    assert_eq!(
+        resolve_runtime_fs_helper(Some(OsStr::new("")), cargo_1100_exe),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        resolve_runtime_fs_helper(None, cargo_1100_exe),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        resolve_runtime_fs_helper(None, flat_deps_exe),
+        Some(expected)
+    );
+    for invalid in [
+        Path::new("/src/target/ci/other/side_workspace_read-0a6a96effdcf5799"),
+        Path::new(
+            "/src/target/ci/build/areal-app-server/0a6a96effdcf5799/out/side_workspace_read-0000000000000000",
+        ),
+        Path::new("deps/side_workspace_read-0a6a96effdcf5799"),
+    ] {
+        assert_eq!(
+            resolve_runtime_fs_helper(None, invalid),
+            None,
+            "{invalid:?}"
+        );
+    }
 }

@@ -54,7 +54,7 @@ impl Drop for RecordReservation {
 impl Budget {
     fn reserve(&self, bytes: usize) -> bool {
         self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
                 used.checked_add(bytes).filter(|used| *used <= self.limit)
             })
             .is_ok()

@@ -1095,7 +1095,7 @@ impl ConversationReader {
                 let history_refs = self.history_media.borrow().clone();
                 if let Some(found) = snapshot_refs
                     .into_iter()
-                    .chain(history_refs.into_iter())
+                    .chain(history_refs)
                     .find(|reference| reference.matches(&params))
                 {
                     found

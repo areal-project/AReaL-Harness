@@ -1,5 +1,5 @@
 ARG BASE_IMAGE=alpine:3.22.4
-ARG RUST_IMAGE=rust:1.94-alpine
+ARG RUST_IMAGE=rust:1.100-alpine
 ARG BUILD_PROFILE=release
 
 FROM ${RUST_IMAGE} AS chef
@@ -60,8 +60,9 @@ RUN cargo build --locked --profile ci -p areal-runtime -p areal-runtime-fs \
     && cargo test --locked --profile ci -p areal-engine --features native-tests --test provider_replay --no-run \
     && cargo test --locked --profile ci -p areal-app-server --test side_workspace_read --no-run
 COPY tests/fixtures/mcp-server.py ./tests/fixtures/mcp-server.py
-# 集成测试把 Runtime 嵌入 Cargo 宿主，Linux reaper 必须与该宿主同目录。
+# Cargo 测试使用 profile 根目录的 reaper，另为平铺的预编译测试宿主准备同目录副本。
 RUN cargo build --offline --locked --profile ci -p areal-runtime-exec-native --bin areal-runtime-reaper \
+    && mkdir -p target/ci/deps \
     && install -m 755 target/ci/areal-runtime-reaper target/ci/deps/areal-runtime-reaper \
     && test -x target/ci/areal-runtime \
     && test -x target/ci/areal-runtime-fs \

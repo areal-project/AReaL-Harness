@@ -568,7 +568,7 @@ fn restore_sessions(
             }
             OwnershipResolution::Quarantined(reason) => {
                 // 父会话损坏被隔离时只隔离受影响子树并保留原文件，不阻塞独立健康根会话启动。
-                for broken in std::iter::once(id.clone()).chain(path.into_iter()) {
+                for broken in std::iter::once(id.clone()).chain(path) {
                     if !quarantined.contains_key(&broken) {
                         quarantined.insert(broken.clone(), reason.clone());
                         tracing::warn!(

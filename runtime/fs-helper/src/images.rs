@@ -79,12 +79,12 @@ fn composite(canvas: &mut image::RgbaImage, frame: &gif::Frame<'_>) {
     let row_bytes = usize::from(frame.width) * 4;
     for (y, row) in frame.buffer.chunks_exact(row_bytes).enumerate() {
         let start = ((usize::from(frame.top) + y) * width + usize::from(frame.left)) * 4;
-        for (target, source) in canvas.as_flat_samples_mut().samples[start..start + row_bytes]
-            .chunks_exact_mut(4)
-            .zip(row.chunks_exact(4))
-        {
+        let pixels = &mut canvas.as_flat_samples_mut().samples[start..start + row_bytes];
+        let (targets, _) = pixels.as_chunks_mut::<4>();
+        let (sources, _) = row.as_chunks::<4>();
+        for (target, source) in targets.iter_mut().zip(sources) {
             if source[3] != 0 {
-                target.copy_from_slice(source);
+                *target = *source;
             }
         }
     }

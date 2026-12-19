@@ -619,7 +619,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
             files = {
                 "Cargo.toml": "[workspace]\n",
                 "Cargo.lock": "lock-v1\n",
-                "rust-toolchain.toml": '[toolchain]\nchannel = "1.94.0"\n',
+                "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
                 "Makefile": "build:\n\t@true\n",
                 ".cargo/config.toml": "[net]\noffline = true\n",
                 "schemas/areal-core-v1.json": '{"apiVersion":"v1"}\n',
@@ -638,7 +638,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "clients/cli/src/main.rs": "fn main() {}\n",
                 "clients/cli/assets/help.txt": "help\n",
                 "clients/tui/src/lib.rs": "pub fn t() {}\n",
-                "clients/client-core/clippy.toml": 'msrv = "1.94.0"\n',
+                "clients/client-core/clippy.toml": 'msrv = "1.100.0"\n',
                 "clients/gui/packages/workbench/assets/desktop-profile.json": "{}\n",
                 "clients/gui/packages/workbench/assets/builtin-skills/x/agents/openai.yaml": "name: x\n",
                 "scripts/install.py": "# install\n",
@@ -762,7 +762,7 @@ class CoreCacheFixtureBase(unittest.TestCase):
         files = {
             "Cargo.toml": "[workspace]\n",
             "Cargo.lock": "lock = 1\n",
-            "rust-toolchain.toml": '[toolchain]\nchannel = "1.94.0"\n',
+            "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
             "Makefile": "build:\n\t@true\n",
             "schemas/areal-core-v1.json": '{"apiVersion":"areal.core.v1"}\n',
             "runtime/host-tools/bash.lock.json": json.dumps(
@@ -881,7 +881,7 @@ class CoreCacheFixtureBase(unittest.TestCase):
             env.pop(key, None)
         return env
 
-    def _mock_rustc(self, target_triple: str, channel: str = "1.94.0"):
+    def _mock_rustc(self, target_triple: str, channel: str = "1.100.0"):
         return {
             "rustcVersion": f"rustc {channel} (fixture 2026-03-02)",
             "rustcChannel": channel,

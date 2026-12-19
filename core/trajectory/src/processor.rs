@@ -292,7 +292,7 @@ impl LogProcessor for Processor {
         if self
             .shared
             .used
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |used| {
                 used.checked_add(reserved).filter(|n| *n <= self.max_memory)
             })
             .is_err()

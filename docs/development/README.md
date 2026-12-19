@@ -44,7 +44,7 @@ python3 scripts/pr-create.py --repo upstream-owner/repository \
 
 | 依赖 | 要求 |
 |---|---|
-| Rust | `rust-toolchain.toml` 固定 1.94.0，含 rustfmt / Clippy |
+| Rust | `rust-toolchain.toml` 固定 1.100.0，含 rustfmt / Clippy |
 | Python / uv | 开发使用 Python 3.11+；uv 安装锁定工具。macOS 产品运行需要可用的 `/usr/bin/python3`（Xcode Command Line Tools）；Linux 产品启动无需 Python；独立安装与升级脚本需要 PATH 中的 Python 3.9+ |
 | Node.js / npm | Node.js 22.19.0+；两套 SDK 与格式工具 |
 | 编译工具 | Git、Bash、GNU Make 3.81+、C/C++ 编译器、CMake；macOS 需 Xcode Command Line Tools |
@@ -152,7 +152,7 @@ mbx setup
 
 `target.views=false` 保留各工作树的真实 `target` 目录，因此不会自动迁移、回收固定 Core/Runtime 路径，也没有独立的 check/clippy lane。40 GiB 是 mbx 所管理数据的逻辑容量回收目标，30 GiB 是空闲空间回收线，均非硬配额；普通 target、Electron 应用及完整发布包仍按下述规则清理。用 `mbx cache stats` 查看用量，`mbx gc --dry-run` 预览回收，`mbx explain --last` 查看当前工作树的复用情况。
 
-不要对常驻 Core、固定路径验收或发布产物执行递归 `mbx adopt`。托管目录的租约不保护直接从 target 启动的二进制和 mbx 退出后仍存活的子进程。Rust 1.94 可使用共享编译结果，但不支持要求 rustc 1.98 的跨工作树私有增量 seed 或要求 Cargo 1.100 的 target unit seed。移除 shim 的 PATH 激活即可恢复普通 Cargo；不会删除现有产物或共享缓存。
+不要对常驻 Core、固定路径验收或发布产物执行递归 `mbx adopt`。托管目录的租约不保护直接从 target 启动的二进制和 mbx 退出后仍存活的子进程。Rust 1.100 满足跨工作树私有增量 seed（rustc 1.98）和 target unit seed（Cargo 1.100）的版本要求。移除 shim 的 PATH 激活即可恢复普通 Cargo；不会删除现有产物或共享缓存。
 
 ### 临时工作树缓存回收
 

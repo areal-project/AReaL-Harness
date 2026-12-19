@@ -85,10 +85,9 @@ fn append_segment(root: &Path, bytes: &[u8]) -> Result<String> {
 
 pub(super) fn merge_turns(result: &mut Vec<Turn>, turns: Vec<Turn>) {
     for mut turn in turns {
-        if result.last().is_some_and(|old| old.id == turn.id) {
-            let mut previous = result.pop().unwrap().items;
-            previous.append(&mut turn.items);
-            turn.items = previous;
+        if let Some(mut previous) = result.pop_if(|old| old.id == turn.id) {
+            previous.items.append(&mut turn.items);
+            turn.items = previous.items;
         }
         result.push(turn);
     }

@@ -44,6 +44,7 @@ areal-mcp.workspace = true
 areal-local-service.workspace = true
 areal-runtime = { path = "../../runtime/daemon" }
 areal-runtime-client.workspace = true
+areal-runtime-host-tools.workspace = true
 areal-runtime-supervisor.workspace = true
 tempfile.workspace = true
 reqwest.workspace = true
