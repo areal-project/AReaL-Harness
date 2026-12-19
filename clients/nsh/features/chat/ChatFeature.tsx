@@ -5,7 +5,7 @@ import { RichComposer } from "./RichComposer";
 import type { Anchor } from "./rows";
 import type { Attachment, Upload } from "./types";
 import { Send } from "nsh-icon-lucide";
-import { effect, type InputRef, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { computed, effect, type InputRef, Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Input } from "nsh/base";
 import { ActionButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
 import { surfacePalette, tokens } from "../../ui-kit/tokens";
@@ -71,6 +71,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     turnCount: 0,
     streaming: false,
   });
+  // 仅在流式开关切换时触发按钮挂载/卸载，避免每 16ms 进度更新重建 composer.stop 导致按压事件落到已销毁节点。
+  const streaming = computed(() => benchmark().streaming);
   let streamTimer: ReturnType<typeof setInterval> | undefined;
   let demoReplySeq = 0;
 
@@ -226,6 +228,7 @@ export function ChatFeature(props: ChatFeatureProps) {
       streaming: true,
     });
     streamTimer = setInterval(() => {
+      if (disposed || streamTimer === undefined) return;
       if (stepIndex >= chunks.length) {
         stopStream();
         syncSnapshot(workflow.readSnapshot());
@@ -248,28 +251,34 @@ export function ChatFeature(props: ChatFeatureProps) {
       wireBytes += applied.wireBytes;
       chars += chunk.length;
       stepIndex += 1;
-      // 实时流式帧 O(1) 增量更新末尾项，避免每 16ms 跨 FFI 重序列化全部 1,500 轮；结束时与 Rust 权威快照全量对账。
-      const current = snapshot();
-      const updatedTurns = current.turns.slice();
-      const lastTurn = updatedTurns[updatedTurns.length - 1];
-      if (lastTurn && lastTurn.id === turnId) {
-        updatedTurns[updatedTurns.length - 1] = {
-          ...lastTurn,
-          items: lastTurn.items.map((entry) =>
-            entry.id === itemId ? { ...entry, text: entry.text + chunk } : entry,
-          ),
-        };
-        snapshot.set({ ...current, turns: updatedTurns });
+      const done = stepIndex >= chunks.length;
+      if (done) {
+        stopStream();
+        syncSnapshot(workflow.readSnapshot());
+      } else {
+        // 实时流式帧 O(1) 增量更新末尾项，避免每 16ms 跨 FFI 重序列化全部 1,500 轮；结束时与 Rust 权威快照全量对账。
+        const current = snapshot();
+        const updatedTurns = current.turns.slice();
+        const lastTurn = updatedTurns[updatedTurns.length - 1];
+        if (lastTurn && lastTurn.id === turnId) {
+          updatedTurns[updatedTurns.length - 1] = {
+            ...lastTurn,
+            items: lastTurn.items.map((entry) =>
+              entry.id === itemId ? { ...entry, text: entry.text + chunk } : entry,
+            ),
+          };
+          snapshot.set({ ...current, turns: updatedTurns });
+        }
       }
       publishBenchmark({
         ...benchmark(),
-        turnCount: updatedTurns.length,
+        turnCount: snapshot().turns.length,
         streamSteps: stepIndex,
         streamTotalSteps: chunks.length,
         streamMs: Math.max(0, Date.now() - started),
         streamWireBytes: wireBytes,
         streamChars: chars,
-        streaming: stepIndex < chunks.length,
+        streaming: !done,
       });
     }, 16);
   };
@@ -482,13 +491,13 @@ export function ChatFeature(props: ChatFeatureProps) {
           >
             <ActionButton label="Load 1,500 Turns" onPress={handleLoad1500} />
             <ActionButton
-              label={benchmark().streaming ? "Streaming 64 KiB…" : "Stream 64 KiB (Live)"}
-              disabled={benchmark().streaming}
+              label={streaming() ? "Streaming 64 KiB…" : "Stream 64 KiB (Live)"}
+              disabled={streaming()}
               onPress={() => runStream64KiB("live")}
             />
             <ActionButton
               label="Burst 64 KiB"
-              disabled={benchmark().streaming}
+              disabled={streaming()}
               onPress={() => runStream64KiB("burst")}
             />
             <ActionButton label="Reset Demo" variant="ghost" onPress={handleResetDemo} />
@@ -639,7 +648,7 @@ export function ChatFeature(props: ChatFeatureProps) {
             onPress={handleSend}
           />
           {() =>
-            props.demo && benchmark().streaming ? (
+            props.demo && streaming() ? (
               <ActionButton
                 testID="composer.stop"
                 label="Stop Demo"
