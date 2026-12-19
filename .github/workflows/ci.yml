@@ -204,7 +204,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
@@ -307,7 +307,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
@@ -428,7 +428,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
@@ -585,7 +585,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=1200M"
+            echo "SCCACHE_CACHE_SIZE=2000M"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang"
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold"
           } >> "$GITHUB_ENV"
@@ -922,7 +922,7 @@ jobs:
           {
             echo "RUSTC_WRAPPER=sccache"
             echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
-            echo "SCCACHE_CACHE_SIZE=800M"
+            echo "SCCACHE_CACHE_SIZE=1600M"
           } >> "$GITHUB_ENV"
       - name: Restore macOS sccache
         id: sccache-restore
@@ -1082,7 +1082,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             io.areal.verification-input=${{ needs.plan.outputs.input_hash }}
           cache-from: type=gha,scope=areal-runtime-fast
-          cache-to: type=gha,scope=areal-runtime-fast,mode=min
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=areal-runtime-fast,mode=min' || '' }}
       - name: Assemble fast PR native backend tests image
         if: ${{ !cancelled() }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -1155,7 +1155,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             io.areal.verification-input=${{ needs.plan.outputs.input_hash }}
           cache-from: type=gha,scope=areal-runtime-tests
-          cache-to: type=gha,scope=areal-runtime-tests,mode=min
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=areal-runtime-tests,mode=min' || '' }}
       - name: Build the supported container profile
         if: ${{ !cancelled() }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -1174,7 +1174,7 @@ jobs:
           cache-from: |
             type=gha,scope=areal-runtime-tests
             type=gha,scope=areal-runtime
-          cache-to: type=gha,scope=areal-runtime,mode=min
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=areal-runtime,mode=min' || '' }}
       - *container-plan
       - *container-checks
       - *container-logs
@@ -1188,6 +1188,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1224,10 +1225,10 @@ jobs:
           fi
           python3 scripts/ci-gate.py --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000
+        run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs
 
   dependencies:
     name: Dependency advisories

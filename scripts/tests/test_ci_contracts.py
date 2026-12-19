@@ -1610,8 +1610,14 @@ class CiContracts(unittest.TestCase):
         self.assertIn("!target/ci-container-tests", fast_ignore)
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("cron: '30 18 * * *'", ci_text)
-        self.assertIn("cache-to: type=gha,scope=areal-runtime-tests,mode=min", ci_text)
-        self.assertNotIn("cache-to: type=gha,scope=areal-runtime-tests,mode=max", ci_text)
+        for suffix in ("-fast", "-tests", ""):
+            self.assertIn(
+                "cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=areal-runtime"
+                + suffix
+                + ",mode=min' || '' }}",
+                ci_text,
+            )
+        self.assertNotIn("type=gha,scope=areal-runtime-tests,mode=max", ci_text)
 
     def test_runner_subtest_omission_is_rejected_even_with_a_successful_job(self):
         plan, reports = self.gate_fixture()
@@ -1738,6 +1744,77 @@ class CiContracts(unittest.TestCase):
         )
         gate_job = gui_text.split("  gate:\n", 1)[1]
         self.assertIn("gui-linux-core-build, gui-web-core, linux-core-contracts", gate_job)
+
+    def test_soak_verifies_exact_core_and_only_builds_after_miss_or_rejection(self):
+        soak = (ROOT / ".github/workflows/gui-daily-soak.yml").read_text()
+        mac, linux = soak.split("  linux-web-soak:", 1)
+        self.assertNotIn("Swatinem/rust-cache@", soak)
+        self.assertNotIn("actions/cache/save@", soak)
+        self.assertNotIn("make build", soak)
+        for prefix, job in (("&", mac), ("*", linux)):
+            names = [
+                "core-key",
+                "core-restore",
+                "core-verify",
+                "rust-env",
+                "sccache-restore",
+                "core-build",
+            ]
+            offsets = [job.index("      - " + prefix + name) for name in names]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertLess(offsets[-1], job.index("patrol-runner.mjs"))
+        restore = mac.split("- &core-restore", 1)[1].split("- &core-verify", 1)[0]
+        self.assertIn("actions/cache/restore@", restore)
+        self.assertIn("key: ${{ steps.core-key.outputs.cache_key }}", restore)
+        self.assertNotIn("restore-keys:", restore)
+        for cmd in ("key", "verify", "restore-or-build"):
+            self.assertIn(
+                f'core-cache.py {cmd} --target-os "$RUNNER_OS" --target-arch "$RUNNER_ARCH"', mac
+            )
+        self.assertIn('if [ "$RUNNER_OS" = Linux ]; then\n            tools+=(mold)', mac)
+        self.assertIn("RUSTC_WRAPPER=sccache", mac)
+        for step in ("rust-env", "sccache-restore", "core-build"):
+            block = mac.split("- &" + step, 1)[1].split("      - ", 1)[0]
+            self.assertIn("if: steps.core-verify.outputs.verified != 'true'", block)
+        verify = mac.split("- &core-verify", 1)[1].split("- &rust-env", 1)[0]
+        script = textwrap.dedent(verify.split("run: |", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            for code in (1, 0):
+                result = subprocess.run(
+                    ["bash", "-e", "-c", f"python3() {{ return {code}; }}\n" + script],
+                    env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(
+                    output.read_text().strip() if output.exists() else "",
+                    "verified=true" if code == 0 else "",
+                )
+
+    def test_release_uses_linux_only_mold_and_separate_main_compiler_cache(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        tools = release.split("      - name: Configure pinned Linux release compiler tools", 1)[
+            1
+        ].split("      - name: Record tool", 1)[0]
+        for step in tools.split("      - name: "):
+            self.assertIn("if: runner.os == 'Linux'", step)
+        for setting in (
+            "install --tools sccache mold",
+            "verify-linux-mold",
+            "RUSTC_WRAPPER=sccache",
+            "SCCACHE_CACHE_SIZE=2000M",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold",
+            "key: release-sccache-v1-",
+        ):
+            self.assertIn(setting, tools)
+        self.assertIn(
+            "if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.release-cache.outputs.cache-hit != 'true'",
+            release,
+        )
+        self.assertNotIn("CARGO_PROFILE_RELEASE_", release)
+        self.assertIn("make release\n", release)
+        self.assertIn("scripts/package.py --profile release", release)
 
     def test_gui_daily_soak_linux_job_uses_system_chrome_without_root_playwright_exec(self):
         soak_text = (ROOT / ".github/workflows/gui-daily-soak.yml").read_text()
@@ -3095,10 +3172,15 @@ class CiContracts(unittest.TestCase):
         gui_text = (ROOT / ".github/workflows/gui.yml").read_text()
         release_text = (ROOT / ".github/workflows/release.yml").read_text()
 
-        # 1. Swatinem/rust-cache 已从 ci.yml 与 gui.yml 退役，仅保留于 release.yml
+        # 1. 工作流统一使用固定版本工具，只有 main 保存受管缓存。
         self.assertNotIn("Swatinem/rust-cache@", ci_text)
         self.assertNotIn("Swatinem/rust-cache@", gui_text)
-        self.assertIn("Swatinem/rust-cache@", release_text)
+        self.assertNotIn("Swatinem/rust-cache@", release_text)
+        for workflow, linux_count in ((ci_text, 4), (gui_text, 2)):
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=2000M"), linux_count)
+            self.assertEqual(workflow.count("SCCACHE_CACHE_SIZE=1600M"), 1)
+            self.assertIn("prune-caches --max-bytes 8000000000 --include-closed-prs", workflow)
+            self.assertIn("pull-requests: read", workflow)
 
         # 2. 不得在仓库 .cargo/config.toml 写死 mold；mold 仅限 CI Linux 作业配置
         self.assertFalse((ROOT / ".cargo/config.toml").exists())
@@ -3115,7 +3197,7 @@ class CiContracts(unittest.TestCase):
         producer = job_blocks["linux-rust-build"]
         self.assertIn("python3 scripts/ci-rust-tools.py verify-linux-mold", producer)
         self.assertIn("SCCACHE_DIR=$RUNNER_TEMP/sccache", producer)
-        self.assertIn("SCCACHE_CACHE_SIZE=1200M", producer)
+        self.assertIn("SCCACHE_CACHE_SIZE=2000M", producer)
         self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang", producer)
         self.assertIn(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", producer
@@ -3184,7 +3266,7 @@ class CiContracts(unittest.TestCase):
 
         # macOS native 保持原生 Apple 链接器与严格 codesign 校验
         native_macos = job_blocks["native-macos"]
-        self.assertIn("SCCACHE_CACHE_SIZE=800M", native_macos)
+        self.assertIn("SCCACHE_CACHE_SIZE=1600M", native_macos)
         self.assertNotIn("fuse-ld=mold", native_macos)
         self.assertIn("/usr/bin/codesign --verify --strict", native_macos)
         self.assertIn("sccache --show-stats", native_macos)
