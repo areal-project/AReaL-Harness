@@ -1337,13 +1337,15 @@ impl Engine {
             goal.waiting_for_agents = agents;
         }
         self.settle_goal(&mut state.thread);
-        state.thread.updated_at = now();
+        let previous_update = state.thread.updated_at;
+        state.thread.updated_at = previous_update.max(now());
         state.thread.status = if state.poisoned {
             ThreadStatus::SystemError
         } else {
             ThreadStatus::Idle
         };
         if self.persist(&state.thread).await.is_err() {
+            state.thread.updated_at = previous_update;
             state.poisoned = true;
             state.thread.status = ThreadStatus::SystemError;
             if let Some(goal) = &mut state.thread.goals.goal {

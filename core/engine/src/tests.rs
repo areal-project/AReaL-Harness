@@ -973,6 +973,168 @@ impl Model for GatedUsageModel {
     }
 }
 
+async fn tool_progress_fixture(
+    root: &Path,
+    updated_at: i64,
+) -> anyhow::Result<(Arc<Engine>, Arc<GatedUsageModel>, Arc<Cell>)> {
+    let model = Arc::new(GatedUsageModel::default());
+    let engine = Engine::open(root, model.clone(), Limits::default())?;
+    let thread = engine.create("/fixture".into()).await?;
+    engine.start(&thread.id, vec![Input::text("plan")]).await?;
+    tokio::time::timeout(Duration::from_secs(5), model.entered.notified()).await?;
+    let cell = engine.cell(&thread.id).await?;
+    {
+        let mut state = cell.state.lock().await;
+        state.thread.updated_at = updated_at;
+        engine.persist(&state.thread).await?;
+    }
+    let saved = engine.store.read_thread_record(&cell.id).await?;
+    assert_eq!(saved.updated_at, updated_at);
+    Ok((engine, model, cell))
+}
+
+fn plan_read_call() -> model::ToolCall {
+    model::ToolCall {
+        id: "read-plan".into(),
+        name: "plan_read".into(),
+        arguments: "{}".into(),
+    }
+}
+
+#[tokio::test]
+async fn tool_progress_refreshes_live_and_saved_thread_mid_turn() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let before = now();
+    let stale = before - 60;
+    let (engine, model, cell) = tool_progress_fixture(dir.path(), stale).await?;
+    let turn_id = cell.state.lock().await.active.as_ref().unwrap().id.clone();
+    let timeout = Duration::from_secs(5);
+    let mut pause = engine.store.pause_writes().await;
+    let settled = engine
+        .start_tool(
+            &cell,
+            &CancellationToken::new(),
+            plan_read_call(),
+            usize::MAX,
+            None,
+            tools::ToolOrigin::Direct,
+        )
+        .await?;
+    // 逐次核对准入、执行回执和最终结算，额外写入也会被拦住。
+    for (success, finished) in [(None, false), (Some(true), false), (Some(true), true)] {
+        tokio::time::timeout(timeout, engine.store.wait_for_paused_write()).await?;
+        // 先排队获取会话锁，再放行写入，防止下一次提交覆盖本次证据。
+        let (mut state, ()) = tokio::join!(biased; cell.state.lock(), async { drop(pause) });
+        let saved = engine.store.read_thread_record(&cell.id).await?;
+        let active = &saved.turns[0];
+        assert_eq!(active.id, turn_id);
+        assert_eq!(active.status, TurnStatus::InProgress);
+        let Some(Item::DynamicToolCall {
+            call_id,
+            success: actual,
+            execution,
+            ..
+        }) = active.items.last()
+        else {
+            panic!("expected tool progress");
+        };
+        assert_eq!(call_id, "read-plan");
+        assert_eq!(*actual, success);
+        assert_eq!(execution.duration_ms.is_some(), finished);
+        assert!(
+            saved.updated_at >= before,
+            "tool progress stalled at success={success:?}, finished={finished}"
+        );
+        assert_eq!(state.thread.updated_at, saved.updated_at);
+        if !finished {
+            // 模拟上次活动已过去一分钟，让下个阶段独立证明时间推进。
+            state.thread.updated_at = stale;
+            engine.persist(&state.thread).await?;
+        }
+        pause = engine.store.pause_writes().await;
+    }
+    let result = tokio::time::timeout(timeout, settled).await??;
+    drop(pause);
+    result?;
+    let live = engine.read(&cell.id, true).await?;
+    assert_eq!(live.turns[0].status, TurnStatus::InProgress);
+    let (listed, _) = engine.list(None, 1, None).await?;
+    assert_eq!(listed[0].updated_at, live.updated_at);
+
+    model.release.notify_one();
+    let done = tokio::time::timeout(timeout, engine.wait(&cell.id)).await??;
+    let saved = engine.store.read_thread_record(&cell.id).await?;
+    assert_eq!(saved.turns[0].status, TurnStatus::Completed);
+    assert!(done.updated_at >= live.updated_at);
+    assert_eq!(done.updated_at, saved.updated_at);
+    engine.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_progress_and_turn_completion_survive_clock_rollback() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let future = now() + 3600;
+    let (engine, model, cell) = tool_progress_fixture(dir.path(), future).await?;
+    engine
+        .tool(
+            &cell,
+            &CancellationToken::new(),
+            plan_read_call(),
+            usize::MAX,
+        )
+        .await?;
+    let saved = engine.store.read_thread_record(&cell.id).await?;
+    assert_eq!(saved.updated_at, future);
+    assert_eq!(engine.read(&cell.id, false).await?.updated_at, future);
+    model.release.notify_one();
+    let done = tokio::time::timeout(Duration::from_secs(5), engine.wait(&cell.id)).await??;
+    assert_eq!(done.turns[0].status, TurnStatus::Completed);
+    assert_eq!(done.updated_at, future);
+    engine.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_progress_and_turn_failure_keep_the_last_saved_time() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stale = now() - 60;
+    let (engine, model, cell) = tool_progress_fixture(dir.path(), stale).await?;
+    // 只阻断本次会话的原子替换，保留最后一次成功写入的快照。
+    let path = dir.path().join(format!("{}.json", cell.id));
+    std::fs::rename(&path, dir.path().join("saved"))?;
+    std::fs::create_dir(&path)?;
+    let failure = engine
+        .tool(
+            &cell,
+            &CancellationToken::new(),
+            plan_read_call(),
+            usize::MAX,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        failure.downcast_ref::<Error>(),
+        Some(Error::Storage(_))
+    ));
+    let live = engine.read(&cell.id, true).await?;
+    assert_eq!(live.updated_at, stale);
+    assert!(
+        !live.turns[0]
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::DynamicToolCall { .. }))
+    );
+
+    model.release.notify_one();
+    let done = tokio::time::timeout(Duration::from_secs(5), engine.wait(&cell.id)).await??;
+    assert!(matches!(done.status, ThreadStatus::SystemError));
+    assert_eq!(done.turns[0].status, TurnStatus::Failed);
+    assert_eq!(done.updated_at, stale);
+    engine.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn persisted_goal_pause_during_shutdown_is_admitted_but_does_not_claim_first_cause() {
     let dir = tempfile::tempdir().unwrap();
