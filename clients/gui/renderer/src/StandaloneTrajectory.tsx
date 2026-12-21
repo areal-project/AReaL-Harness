@@ -81,7 +81,11 @@ function StandaloneTrajectorySurface({
       <div className="flex min-h-screen items-center justify-center p-6">
         <EmptyState
           title={t("common.tasks.select")}
-          action={<Button onClick={onExit}>{t("common.close")}</Button>}
+          action={
+            <Button variant="default" onClick={onExit}>
+              {t("common.close")}
+            </Button>
+          }
         />
       </div>
     );
@@ -96,7 +100,7 @@ function StandaloneTrajectorySurface({
         </p>
         <div className="flex items-center gap-2">
           {openFailed && (
-            <Button onClick={() => setOpenAttempt((value) => value + 1)}>
+            <Button variant="default" onClick={() => setOpenAttempt((value) => value + 1)}>
               {t("recovery.retryView")}
             </Button>
           )}
