@@ -456,17 +456,43 @@ pub(crate) fn execute_with_options(
     };
 
     drop(channel);
+    // EOF 可能略早于退出。限于原预算等一次轮询周期，区分自主退出与父进程强制回收。
+    let exit_deadline = if response.is_err() {
+        deadline.min(Instant::now() + POLL_STEP)
+    } else {
+        deadline
+    };
+    let exit = reap_helper_with_deadline(&mut child, exit_deadline, cancel);
+    finish_helper(response, exit, stage, is_write, cancel)
+}
+
+fn finish_helper(
+    response: Result<Option<Reply>>,
+    exit: Result<(std::process::ExitStatus, bool)>,
+    stage: &'static str,
+    is_write: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Value>> {
+    // 即使收到回包，缺少正常退出证明时也不能断言写入未生效。只核对原收据，不能重放。
+    let (exit_code, guidance) = if is_write {
+        ("outcomeUnknown", "; inspect original operation receipt")
+    } else {
+        ("storageLocked", "")
+    };
+    let (status, forced) = exit.map_err(|_| {
+        let context = match &response {
+            Ok(Some(_)) => "after reply",
+            Ok(None) => "after timeout",
+            Err(_) => "after channel error",
+        };
+        error(
+            exit_code,
+            format!("credential helper exit could not be verified {context}{guidance}"),
+        )
+    })?;
     match response {
         Ok(Some(reply)) => {
-            // 回复到达后仍按同一 deadline/cancel 等待退出证明；若子进程在回包后挂死则强杀并 wait() 回收。
-            let (exited, killed) = reap_helper_with_deadline(&mut child, deadline, cancel)
-                .map_err(|_| {
-                    error(
-                        "storageLocked",
-                        "credential helper exit could not be verified",
-                    )
-                })?;
-            if killed {
+            if forced {
                 crate::fault_events::record_and_log(
                     if is_write {
                         "credentialWriteExitTimeout"
@@ -491,26 +517,18 @@ pub(crate) fn execute_with_options(
                 };
             }
             ensure!(
-                exited.success(),
+                status.success(),
                 error(
-                    "storageLocked",
+                    exit_code,
                     format!(
-                        "credential helper exited without a result (stage=exit category=unsuccessful {})",
-                        exit_detail(exited, false)
+                        "credential helper exited unsuccessfully (stage=exit category=unsuccessful {}){guidance}",
+                        exit_detail(status, false)
                     )
                 )
             );
             reply_value(reply)
         }
         Ok(None) => {
-            // 超时或关机取消：先强杀自己拉起的 helper 并校验 wait() 退出证明，再返回并释放准入/锁。
-            let (status, forced) = reap_helper_with_deadline(&mut child, deadline, cancel)
-                .map_err(|_| {
-                    error(
-                        "storageLocked",
-                        "credential helper exit could not be verified after timeout",
-                    )
-                })?;
             crate::fault_events::record_and_log(
                 if is_write {
                     "credentialWriteTimeout"
@@ -547,18 +565,6 @@ pub(crate) fn execute_with_options(
             }
         }
         Err(cause) => {
-            // EOF 可能略早于退出。限于原预算等一次轮询周期，区分自主退出与父进程强制回收。
-            let (status, forced) = reap_helper_with_deadline(
-                &mut child,
-                deadline.min(Instant::now() + POLL_STEP),
-                cancel,
-            )
-            .map_err(|_| {
-                error(
-                    "storageLocked",
-                    "credential helper exit could not be verified after channel error",
-                )
-            })?;
             let detail = channel_failure(stage, &cause, status, forced);
             if is_write {
                 Err(error(
@@ -1443,6 +1449,45 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn unsuccessful_exit_after_reply_keeps_write_outcome_unknown() {
+        for (is_write, code) in [(false, "storageLocked"), (true, "outcomeUnknown")] {
+            let status = std::process::ExitStatus::from_raw(2 << 8);
+            let err = finish_helper(
+                Ok(Some(credential_reply(Ok(None)))),
+                Ok((status, false)),
+                "decode",
+                is_write,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(err.downcast_ref::<crate::wire::Error>().unwrap().code, code);
+            assert!(err.to_string().contains("exit=Some(2)"));
+        }
+    }
+
+    #[test]
+    fn unverifiable_exit_keeps_write_outcome_unknown_for_every_channel_result() {
+        for (is_write, code) in [(false, "storageLocked"), (true, "outcomeUnknown")] {
+            for response in [
+                Ok(Some(credential_reply(Ok(None)))),
+                Ok(None),
+                Err(anyhow::anyhow!("channel detail")),
+            ] {
+                let err = finish_helper(
+                    response,
+                    Err(anyhow::anyhow!("private detail")),
+                    "read-header",
+                    is_write,
+                    None,
+                )
+                .unwrap_err();
+                assert_eq!(err.downcast_ref::<crate::wire::Error>().unwrap().code, code);
+                assert!(!err.to_string().contains("detail"));
+            }
+        }
     }
 
     #[test]

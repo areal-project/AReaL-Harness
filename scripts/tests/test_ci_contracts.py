@@ -809,6 +809,22 @@ class CiContracts(unittest.TestCase):
         self.assertIn("always() && matrix.items != ''", smoke)
         self.assertIn("core-contracts, smoke", workflow.split("  gate:\n", 1)[1].splitlines()[1])
 
+    def test_macos_smoke_excludes_local_synthetic_keychain_journeys(self):
+        local = {"smoke:test:schedule-desktop", "smoke:test:cloud-lifecycle"}
+        plan, _ = self.gate_fixture(
+            (
+                "clients/gui/scripts/schedule-desktop-smoke.mjs",
+                "clients/gui/scripts/cloud-lifecycle-smoke.mjs",
+                "clients/gui/scripts/desktop-settings-smoke.mjs",
+            )
+        )
+        smoke = {item["id"] for item in plan["items"] if item["group"] == "smoke"}
+        self.assertIn("smoke:test:desktop-settings", smoke)
+        self.assertFalse(local & smoke, local & smoke)
+        registry = scope.journey_registry.load_manifest()
+        for journey in registry["journeys"]:
+            self.assertFalse(local.intersection(journey["checks"]), journey["id"])
+
     def test_scheduling_experiment_cannot_raise_pr_or_main_parallelism(self):
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
         step = workflow.split("- name: Select measured smoke scheduling limit", 1)[1].split(

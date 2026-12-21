@@ -465,29 +465,32 @@ export function ScheduledTaskEditDialog({
       onClose={onClose}
       onSubmit={async (values) => {
         const modelChanged =
-          JSON.stringify(values.model) !==
-            JSON.stringify(
-              base.model
-                ? { providerId: base.model.providerId, modelId: base.model.modelId }
-                : null,
-            ) || (values.reasoningEffort ?? null) !== (base.parameters?.reasoningEffort ?? null);
+          values.model?.providerId !== base.model?.providerId ||
+          values.model?.modelId !== base.model?.modelId ||
+          values.reasoningEffort !== (base.parameters?.reasoningEffort ?? null);
+        const changes = {
+          ...(values.objective !== (base.objective ?? "").trim()
+            ? { objective: values.objective }
+            : {}),
+          ...(values.scheduleV2 ? { scheduleV2: values.scheduleV2 } : {}),
+          ...(values.delivery !== (base.delivery ?? "newThread")
+            ? { delivery: values.delivery }
+            : {}),
+          ...(modelChanged && values.model
+            ? {
+                model: values.model,
+                parameters: modelParameters(values.reasoningEffort),
+              }
+            : {}),
+        };
+        if (!Object.keys(changes).length) return;
         try {
           const result = await action("manage", {
             projectId: project.id,
             operation: "taskUpdate",
             taskId: base.id,
             expectedRevision: base.revision,
-            ...(values.objective !== base.objective ? { objective: values.objective } : {}),
-            ...(values.scheduleV2 ? { scheduleV2: values.scheduleV2 } : {}),
-            ...(values.delivery !== (base.delivery ?? "newThread")
-              ? { delivery: values.delivery }
-              : {}),
-            ...(modelChanged && values.model
-              ? {
-                  model: values.model,
-                  parameters: modelParameters(values.reasoningEffort),
-                }
-              : {}),
+            ...changes,
           });
           if (result && "id" in result && result.id === base.id) onChanged?.(result as Data);
           window.dispatchEvent(

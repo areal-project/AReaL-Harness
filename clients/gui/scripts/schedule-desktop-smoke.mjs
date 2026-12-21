@@ -335,13 +335,26 @@ try {
   await page.getByRole("button", { name: "任务资源", exact: true }).click();
   await page.getByLabel("任务资源面板").waitFor();
   await page.getByLabel("定时任务安排").waitFor();
-  await page.locator(`[data-scheduled-task-menu="${scheduleId}"]:visible`).first().click();
-  await page.getByRole("menuitem", { name: "编辑…", exact: true }).click();
-  const edit = page.getByRole("dialog", { name: "编辑任务", exact: true });
+  const saveEdit = async (objective) => {
+    await page.locator(`[data-scheduled-task-menu="${scheduleId}"]:visible`).first().click();
+    await page.getByRole("menuitem", { name: "编辑…", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "编辑任务", exact: true });
+    if (objective !== undefined)
+      await edit.getByRole("textbox", { name: "指令", exact: true }).fill(objective);
+    await edit.getByRole("button", { name: "保存", exact: true }).click();
+    await edit.waitFor({ state: "hidden" });
+  };
+  for (const objective of [undefined, `  ${beforeEdit.objective}  `]) {
+    await saveEdit(objective);
+    const unchanged = await task(scheduleId);
+    assert.equal(unchanged.revision, beforeEdit.revision);
+    assert.equal(unchanged.objective, beforeEdit.objective);
+    assert.deepEqual(unchanged.scheduleV2, beforeEdit.scheduleV2);
+    assert.equal(unchanged.nextRunAt, anchorAt);
+  }
+  checks.push("Unchanged and whitespace-only UI saves close without changing the task revision");
   const editedObjective = "SCHEDULE_FIXTURE_COMPLETE edited";
-  await edit.getByRole("textbox", { name: "指令", exact: true }).fill(editedObjective);
-  await edit.getByRole("button", { name: "保存", exact: true }).click();
-  await edit.waitFor({ state: "hidden" });
+  await saveEdit(editedObjective);
   schedule = await task(scheduleId);
   assert.equal(schedule.objective, editedObjective);
   assert.equal(schedule.id, beforeEdit.id);

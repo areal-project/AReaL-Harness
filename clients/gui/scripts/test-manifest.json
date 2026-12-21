@@ -161,7 +161,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["tasks", "schedules", "desktop"],
     "requires": ["electron", "core-binary", "git", "gui-build"],
-    "notes": "Real Electron and Host. UI edits must preserve Unix-second schedule fields. Requires synthetic vault authorization on macOS."
+    "notes": "Local acceptance. UI saves preserve unchanged revisions and Unix-second schedule fields. Requires AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
   },
   {
     "script": "test:scheduled-workspace-ui",
@@ -1018,7 +1018,7 @@
   },
   {
     "script": "test:cloud-lifecycle",
-    "notes": "Defaults to a verified fixed slot. Explicit checkout target/debug/areal runs source-target-debug with the slot lock and matching pre/post doctor receipts.",
+    "notes": "Local acceptance. Requires AREAL_TEST_HOST_KEYCHAIN=1 on macOS. Defaults to a verified fixed slot. Explicit checkout target/debug/areal runs source-target-debug with the slot lock and matching pre/post doctor receipts.",
     "layer": "e2e",
     "platforms": ["darwin", "linux", "win32"],
     "areas": ["conversation", "desktop"],

@@ -170,6 +170,30 @@ describe("edit dialog schedule", () => {
     expect(scheduleChanged(weekly, { ...weekly, weekdays: [1, 3] })).toBe(false);
     expect(scheduleChanged(weekly, { ...weekly, weekdays: [1, 4] })).toBe(true);
   });
+  it("ignores edits left behind after returning from another repeat mode", () => {
+    const initial = scheduleForm(
+      { scheduleV2: { rule: { kind: "interval", anchorAt: 1797869897, intervalSeconds: 127 } } },
+      now,
+    );
+    const daily = { ...initial, repeat: "daily" as const, time: "13:37" };
+    expect(scheduleChanged(initial, daily)).toBe(true);
+    expect(scheduleChanged(initial, { ...daily, repeat: initial.repeat })).toBe(false);
+    expect(scheduleChanged(daily, { ...daily, every: 7, weekdays: [2] })).toBe(false);
+    expect(scheduleChanged(daily, { ...daily, time: "08:15" })).toBe(true);
+    const once = { ...initial, repeat: "once" as const };
+    expect(scheduleChanged(once, { ...once, time: daily.time, every: 9 })).toBe(false);
+    expect(scheduleChanged(once, { ...once, at: "2031-01-01T10:00" })).toBe(true);
+  });
+
+  it("treats weekdays as a set when a day is unchecked and rechecked", () => {
+    const weekly = { ...scheduleForm({}, now), repeat: "weekly" as const, weekdays: [1, 3] };
+    const rechecked = { ...weekly, weekdays: [3, 1] };
+    expect(scheduleChanged(weekly, rechecked)).toBe(false);
+    expect(scheduleChanged(weekly, { ...weekly, weekdays: [3, 1, 1] })).toBe(false);
+    expect(rechecked.weekdays).toEqual([3, 1]);
+    expect(scheduleChanged(weekly, { ...weekly, weekdays: [3] })).toBe(true);
+  });
+
   it("turns an interval into seconds and rejects invalid input", () => {
     const task = { scheduleV2: { rule: { kind: "interval", anchorAt: 0, intervalSeconds: 600 } } };
     const form = scheduleForm(task, now);
