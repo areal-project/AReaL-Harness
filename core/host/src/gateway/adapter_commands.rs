@@ -210,15 +210,9 @@ impl Session {
                 if write
                     && existing.is_none()
                     && error.to_string() == "RESYNC_REQUIRED"
-                    && command.is_some() =>
+                    && let Some(command) = command =>
             {
-                let command = command.unwrap();
-                if !matches!(self.command_record(project, command), Ok(None)) {
-                    return Err(fail("SUBMISSION_UNKNOWN"));
-                }
-                Ok(
-                    json!({"commandId":command,"admissionState":"rejected","submissionUnknown":false,"error":{"code":"RESYNC_REQUIRED","message":"项目状态已变化，请刷新后重试"}}),
-                )
+                self.resync_rejection(project, command)
             }
             Err(error) => Err(error),
             _ => Err(fail("INVALID_RESPONSE")),

@@ -1946,6 +1946,17 @@ impl Session {
         Ok(None)
     }
 
+    fn resync_rejection(&self, project: &str, command: &str) -> Result<Value> {
+        // 只有确认原命令没有持久记录，才能把代际变化判定为未受理。
+        if !matches!(self.command_record(project, command), Ok(None)) {
+            return Err(fail("SUBMISSION_UNKNOWN"));
+        }
+        let mut result = Self::command_ack(command, "rejected");
+        result["error"] =
+            json!({"code":"RESYNC_REQUIRED","message":"项目状态已变化，请刷新后重试"});
+        Ok(result)
+    }
+
     fn command_ack(command: &str, status: &str) -> Value {
         json!({
             "commandId":command,
