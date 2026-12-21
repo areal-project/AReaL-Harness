@@ -139,6 +139,13 @@ impl Schedules {
         }
         Ok(())
     }
+    pub(super) fn has_request(&self, project: &str) -> bool {
+        self.state
+            .borrow()
+            .projects
+            .get(project)
+            .is_some_and(|p| p.request_id.is_some())
+    }
     pub(super) fn pending_request(&self, project: &str, id: &str) -> bool {
         self.state
             .borrow()
@@ -250,7 +257,12 @@ async fn scan(host: &Host) {
             {
                 continue;
             }
-            let result = activate(host, &id).await;
+            let result = match host.schedule_recovery_due(&id, std::time::Instant::now()) {
+                // 冷却不是成功结算，保留原调度错误与关联请求。
+                Ok(false) => continue,
+                Ok(true) => activate(host, &id).await,
+                Err(cause) => Err(cause),
+            };
             if host.schedules.result(&id, result).is_err() {
                 host.schedules
                     .state
@@ -322,7 +334,13 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
             "scheduled activation requires saved launch inputs",
         ));
     }
-    let request = host.schedules.request(id)?;
+    let request = {
+        let _gate = host.gate(id)?.write_owned().await;
+        host.admission()?;
+        host.reconcile_pending_blockers_locked(id, "").await?;
+        host.check_pending(id, "", PendingIntent::Activate).await?;
+        host.schedules.request(id)?
+    };
     let result = host
         .ensure_cause(
             Ensure {
@@ -507,6 +525,7 @@ pub(super) mod tests {
                 Slot::imported(registration),
             )])),
             stop: RefCell::new(None),
+            recovery: Default::default(),
             host_stop_gate: Mutex::new(()),
             stop_admission: Default::default(),
             clients: Default::default(),
@@ -647,6 +666,71 @@ pub(super) mod tests {
             })
             .await;
     }
+    #[tokio::test(flavor = "current_thread")]
+    async fn schedule_reconciles_late_cleanup_of_interactive_dispatch_before_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fixture(root.path());
+        let reg = host.slots.borrow()["project"].registration.clone();
+        let service = crate::server::tests::activation_recovery::cleaned_service(&host);
+        let dir = storage::registry(&host.home, &service.identity.service_id).unwrap();
+        let proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
+        std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+        std::fs::remove_file(dir.join("service.json")).unwrap();
+        let original = uuid::Uuid::new_v4().to_string();
+        let owner = json!(service.owner);
+        host.write_operation(&original,&Operation{
+            digest:"fixture".into(),
+            receipt:json!({"version":VERSION,"requestId":original,"hostId":host.identity.host_id,
+                "generation":owner["generation"],"projectId":"project","method":"project.ensure","state":"admissionUnknown"}),
+            evidence:json!({"stage":"dispatchStarted","origin":"local","registration":reg,"owner":owner,
+                "serviceId":service.identity.service_id,"fingerprint":service.identity.config_fingerprint,"previousService":null})
+        }).unwrap();
+        storage::private_dir(&host.bin).unwrap();
+        let due = catalog(
+            &host,
+            json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
+            "data":[{"mode":"scheduled","enabled":true,"nextRunAt":0}]}),
+        );
+        std::fs::write(
+            host.bin.join("areal"),
+            format!("#!/bin/sh\necho '{}'\n", due),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            host.bin.join("areal"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        let launch = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(b"project"));
+        storage::private_dir(&launch).unwrap();
+        // 刻意不给出可执行的启动配置，以调度准入记录为观察点，不拉起子树。
+        storage::write(&launch.join("inputs.json"), &json!({"invalid":true})).unwrap();
+        assert!(activate(&host, "project").await.is_err());
+        assert!(!host.schedules.has_request("project"));
+        assert_eq!(
+            host.receipt(&original).unwrap().unwrap().receipt["state"],
+            "admissionUnknown"
+        );
+        storage::write(&dir.join("service.json"), &service).unwrap();
+        storage::write(&dir.join("cleanup.json"), &proof).unwrap();
+        let result = activate(&host, "project").await;
+        assert_eq!(
+            host.receipt(&original).unwrap().unwrap().receipt["state"],
+            "blocked",
+            "{result:?}"
+        );
+        let rows = storage::json_records(&host.home.join("host/operations"), false).unwrap();
+        assert!(
+            rows.iter().any(
+                |path| storage::read::<Operation>(path).unwrap().evidence["origin"] == "schedule"
+            ),
+            "{result:?}"
+        );
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn unknown_scheduled_admission_keeps_original_request_across_restart() {
         let directory = tempfile::tempdir().unwrap();

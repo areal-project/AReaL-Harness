@@ -5,7 +5,6 @@ use areal_local_service::{
     storage,
 };
 use base64::Engine;
-#[cfg(test)]
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +36,7 @@ pub(crate) struct LocalRelay {
 struct Inner {
     bundle: Option<Bundle>,
     running: Option<Running>,
+    releasing: Option<(File, PathBuf)>,
     phase: String,
     address: String,
     version: String,
@@ -45,7 +45,8 @@ struct Inner {
 }
 struct Running {
     child: TrustedChild,
-    _lease: File,
+    lease: File,
+    lease_path: PathBuf,
     tls: Option<ReadyTls>,
 }
 #[derive(Clone)]
@@ -557,11 +558,8 @@ impl LocalRelay {
         let address = origin.origin().ascii_serialization();
         if let Some(running) = &mut inner.running {
             if let Some(status) = running.child.try_wait()? {
-                inner.running = None;
-                inner.unresolved = !status.success();
-                inner.phase = "failed".into();
-                let _ = close(&mut inner).await;
-                self.publish(&inner);
+                self.unexpected_exit(&mut inner, status)?;
+                probe_release(&mut inner)?;
                 return Err(crate::wire::error(
                     "localRelayStartFailed",
                     "local Relay exited unexpectedly",
@@ -641,17 +639,22 @@ impl LocalRelay {
         inner.diagnostic = "旧本机 Relay 来源隔离已失效；需核查原迁移记录".into();
         self.publish(&inner);
     }
+    fn unexpected_exit(&self, inner: &mut Inner, status: std::process::ExitStatus) -> Result<()> {
+        let result = record_exit(inner, status);
+        inner.phase = "failed".into();
+        inner.diagnostic = "本机 Relay 已退出；原 writer 清理结果需核查".into();
+        self.publish(inner);
+        result
+    }
     pub(crate) async fn poll(&self) -> Result<()> {
         let mut inner = self.inner.lock().await;
         if let Some(running) = inner.running.as_mut()
             && let Some(status) = running.child.try_wait()?
         {
-            inner.running = None;
-            inner.unresolved = !status.success();
-            inner.phase = "failed".into();
-            inner.diagnostic = "本机 Relay 已退出；原 writer 清理结果需核查".into();
-            let _ = close(&mut inner).await;
+            self.unexpected_exit(&mut inner, status)?;
         }
+        // 定期探测只尝试一次，不能持有互斥锁等待其他描述符关闭。
+        probe_release(&mut inner)?;
         self.publish(&inner);
         Ok(())
     }
@@ -719,7 +722,8 @@ async fn start_runners(
     }
     inner.running = Some(Running {
         child: command.spawn().await?,
-        _lease: lease,
+        lease,
+        lease_path: directory.join("writer.lock"),
         tls: None,
     });
     let running = inner.running.as_mut().unwrap();
@@ -771,14 +775,53 @@ async fn start_runners(
     Ok::<_, anyhow::Error>(bundle.version)
 }
 
+// 子进程退出与最后一个写锁描述符关闭可能不同步。另开同一 inode 核验，禁止主动解锁其他持有者。
+fn record_exit(inner: &mut Inner, status: std::process::ExitStatus) -> Result<()> {
+    inner.unresolved = true;
+    let running = inner.running.take().context("missing Relay owner")?;
+    if status.success() {
+        let path = running.lease_path;
+        let witness = storage::open_private(&path, false)?;
+        storage::check_lock_identity(&running.lease, &path)?;
+        storage::check_lock_identity(&witness, &path)?;
+        inner.releasing = Some((witness, path));
+    }
+    Ok(())
+}
+
+fn probe_release(inner: &mut Inner) -> Result<bool> {
+    let Some((file, path)) = &inner.releasing else {
+        return Ok(true);
+    };
+    match file.try_lock_exclusive() {
+        Ok(()) => {
+            let result = storage::check_lock_identity(file, path);
+            // 无论身份是否匹配，都要立刻关闭刚取得排他锁的见证描述符。
+            inner.releasing = None;
+            inner.unresolved = result.is_err();
+            result?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 async fn close(inner: &mut Inner) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     if let Some(running) = inner.running.as_mut() {
         running.child.stdin.take();
-        let status = tokio::time::timeout(Duration::from_secs(20), running.child.wait())
+        let status = tokio::time::timeout_at(deadline, running.child.wait())
             .await
             .context("local Relay cleanup timed out")??;
-        inner.running = None;
-        inner.unresolved = !status.success();
+        record_exit(inner, status)?;
+    }
+    while !probe_release(inner)? {
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "local Relay writer still owned"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     ensure!(!inner.unresolved, "local Relay cleanup unconfirmed");
     Ok(())
@@ -914,7 +957,8 @@ mod tests {
         let relay = LocalRelay::default();
         relay.inner.lock().await.running = Some(Running {
             child,
-            _lease: lease,
+            lease,
+            lease_path: directory.path().join("lease"),
             tls: None,
         });
         (relay, directory)
@@ -928,6 +972,92 @@ mod tests {
         relay.stop().await.unwrap();
         assert_eq!(relay.state()["phase"], "stopped");
         other.try_lock_exclusive().unwrap();
+    }
+
+    #[tokio::test]
+    async fn replaced_writer_drops_locked_witness_without_confirming_cleanup() {
+        let (relay, dir) = running("exit 0").await;
+        let mut inner = relay.inner.lock().await;
+        let status = inner.running.as_mut().unwrap().child.wait().await.unwrap();
+        record_exit(&mut inner, status).unwrap();
+        let path = dir.path().join("lease");
+        let original = storage::open_private(&path, false).unwrap();
+        std::fs::rename(&path, dir.path().join("old")).unwrap();
+        storage::open_private(&path, true).unwrap();
+        assert!(close(&mut inner).await.is_err());
+        assert!(inner.unresolved && inner.releasing.is_none());
+        original.try_lock_exclusive().unwrap();
+        assert!(close(&mut inner).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn exit_identity_failure_publishes_failed_even_when_recording_fails() {
+        for start in [true, false] {
+            let (relay, dir) = running("exit 0").await;
+            {
+                let mut inner = relay.inner.lock().await;
+                inner.phase = "running".into();
+                relay.publish(&inner);
+                inner.running.as_mut().unwrap().child.wait().await.unwrap();
+                std::fs::remove_file(dir.path().join("lease")).unwrap();
+            }
+            let result = if start {
+                relay
+                    .start(
+                        dir.path(),
+                        dir.path(),
+                        &json!({"relayLocal":{"origin":"http://192.0.2.10:47820","port":47820}}),
+                        None,
+                    )
+                    .await
+            } else {
+                relay.poll().await
+            };
+            assert!(result.is_err());
+            assert_eq!(relay.state()["phase"], "failed");
+            assert!(!relay.state()["error"].as_str().unwrap().is_empty());
+            assert!(relay.stop().await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn poll_does_not_wait_for_inherited_writer() {
+        let (relay, _dir) = running("exit 0").await;
+        let inherited = {
+            let mut inner = relay.inner.lock().await;
+            let owner = inner.running.as_mut().unwrap();
+            owner.child.wait().await.unwrap();
+            owner.lease.try_clone().unwrap()
+        };
+        let mut poll = Box::pin(relay.poll());
+        assert!(matches!(
+            futures_util::poll!(poll.as_mut()),
+            std::task::Poll::Ready(Ok(()))
+        ));
+        assert_eq!(relay.state()["phase"], "failed");
+        assert!(relay.inner.try_lock().unwrap().unresolved);
+        drop(inherited);
+        relay.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn successful_exit_still_waits_for_last_writer_descriptor() {
+        let (relay, directory) = running("exit 0").await;
+        let mut inner = relay.inner.lock().await;
+        let owner = inner.running.as_mut().unwrap();
+        let inherited = owner.lease.try_clone().unwrap();
+        let status = owner.child.wait().await.unwrap();
+        assert!(status.success());
+        record_exit(&mut inner, status).unwrap();
+        let closing = close(&mut inner);
+        tokio::pin!(closing);
+        assert!(futures_util::poll!(closing.as_mut()).is_pending());
+        drop(inherited);
+        closing.await.unwrap();
+        storage::open_private(&directory.path().join("lease"), false)
+            .unwrap()
+            .try_lock_exclusive()
+            .unwrap();
     }
 
     #[tokio::test]

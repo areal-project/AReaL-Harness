@@ -109,7 +109,19 @@ async fn run_host(
     let identity = Identity {
         protocol_version: VERSION,
         service_id: spec.service_id.clone(),
-        generation: uuid::Uuid::new_v4().to_string(),
+        // Host 在独占启动门内持久授权后才通过 stdin 交付本次启动身份。
+        generation: match &spec.launch_grant {
+            Some((request, generation)) => {
+                ensure!(
+                    matches!(owner, Some(areal_protocol::service::Owner::Host { .. }))
+                        && spec.recovery_origin.is_none(),
+                    "invalid launch grant"
+                );
+                uuid::Uuid::parse_str(request)?;
+                uuid::Uuid::parse_str(generation)?.to_string()
+            }
+            None => uuid::Uuid::new_v4().to_string(),
+        },
         workspace: workspace.clone(),
         data_dir: data.clone(),
         config_fingerprint: spec.fingerprint.clone(),

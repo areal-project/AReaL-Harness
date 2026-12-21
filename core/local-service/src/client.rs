@@ -162,7 +162,11 @@ async fn ensure_inner(
         );
     }
     let data = spec.args.data_dir.as_ref().unwrap();
-    std::fs::create_dir_all(data)?;
+    if spec.launch_grant.is_some() && !data.try_exists()? {
+        storage::private_dir(data)?;
+    } else {
+        std::fs::create_dir_all(data)?;
+    }
     ensure!(
         data.canonicalize()? == *data,
         "service data directory changed during startup"

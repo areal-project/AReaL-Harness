@@ -97,7 +97,8 @@ impl Session {
         self.authorize(Some(project), "submit")?;
         if let Some(record) = self.command_record(project, &command)? {
             ensure!(
-                record["remote"]["semanticDigest"] == digest,
+                record["remote"]["method"] == "session.send"
+                    && record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
             return self.command_result(project, Some(&record), &command).await;
@@ -280,6 +281,14 @@ impl Session {
             .connections
             .workbench_core_admit(&self.host, &id, None, method, &record["params"])
             .await?;
+        if let Some(prior) = self.command_record(project, command)? {
+            ensure!(
+                prior["remote"]["semanticDigest"] == digest,
+                "COMMAND_CONFLICT"
+            );
+            return self.command_result(project, Some(&prior), command).await;
+        }
+        self.host.check_send_recovery(&id).await?;
         let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
         self.authorize(Some(project), "submit")?;
         self.host

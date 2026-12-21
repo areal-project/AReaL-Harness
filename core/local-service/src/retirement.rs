@@ -1,0 +1,154 @@
+//! 仅观察已有的生命周期锁。不能调用会创建锁或重新取得启动门的状态接口。
+use crate::storage;
+use anyhow::{Result, ensure};
+use fs2::FileExt;
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+fn pin(path: &Path, dir: bool) -> Result<Value> {
+    pin_for_owner(path, dir, unsafe { libc::geteuid() })
+}
+
+fn pin_for_owner(path: &Path, dir: bool, uid: u32) -> Result<Value> {
+    let mut prefix = PathBuf::new();
+    for component in path.components() {
+        prefix.push(component);
+        ensure!(
+            !fs::symlink_metadata(&prefix)?.is_symlink(),
+            "linked launch path"
+        );
+    }
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(
+        meta.uid() == uid
+            && if dir {
+                meta.is_dir()
+            } else {
+                meta.is_file() && meta.nlink() == 1
+            },
+        "untrusted launch path"
+    );
+    ensure!(
+        path.is_absolute() && path.canonicalize()? == path,
+        "noncanonical launch path"
+    );
+    Ok(json!([meta.dev(), meta.ino()]))
+}
+
+fn paths(registry: &Path, data: &Path) -> [PathBuf; 3] {
+    [
+        registry.join("start.lock"),
+        data.join("service.lock"),
+        data.join("owner.lock"),
+    ]
+}
+
+pub fn snapshot(registry: &Path, data: &Path, workspace: &Path) -> Result<Value> {
+    let locks = paths(registry, data);
+    Ok(
+        json!({"registry":pin(registry,true)?,"data":pin(data,true)?,"workspace":pin(workspace,true)?,
+        "start":pin(&locks[0],false)?,"service":pin(&locks[1],false)?,"owner":pin(&locks[2],false)?}),
+    )
+}
+
+pub struct RetirementLocks {
+    files: Vec<(File, PathBuf)>,
+    registry: PathBuf,
+    data: PathBuf,
+    workspace: PathBuf,
+    pub pins: Value,
+}
+
+fn absent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => anyhow::bail!("launch evidence still present"),
+    }
+}
+
+impl RetirementLocks {
+    pub fn acquire(registry: &Path, data: &Path, workspace: &Path) -> Result<Self> {
+        let pins = snapshot(registry, data, workspace)?;
+        storage::check_private_dir(registry)?;
+        storage::check_private_dir(data)?;
+        let mut files = Vec::new();
+        for path in paths(registry, data) {
+            let file = storage::open_private(&path, false)?;
+            file.try_lock_exclusive()?;
+            storage::check_lock_identity(&file, &path)?;
+            files.push((file, path));
+        }
+        let held = Self {
+            files,
+            registry: registry.into(),
+            data: data.into(),
+            workspace: workspace.into(),
+            pins,
+        };
+        held.verify()?;
+        Ok(held)
+    }
+    pub fn verify(&self) -> Result<()> {
+        let dir = &self.registry;
+        storage::check_private_dir(dir)?;
+        storage::check_private_dir(&self.data)?;
+        for (file, path) in &self.files {
+            storage::check_lock_identity(file, path)?;
+        }
+        ensure!(
+            self.pins == snapshot(dir, &self.data, &self.workspace)?,
+            "launch identity changed"
+        );
+        if let Some(bound) =
+            storage::read_optional::<PathBuf>(&self.data.join("service-workspace"))?
+        {
+            ensure!(bound == self.workspace, "workspace changed");
+        }
+        for name in [
+            "service.json",
+            "replacement.json",
+            "recovery.json",
+            "control.sock",
+        ] {
+            absent(&dir.join(name))?;
+        }
+        let socket = storage::control_socket(dir)?;
+        if !socket.starts_with(dir) {
+            let parent = socket.parent().unwrap();
+            match fs::symlink_metadata(parent) {
+                Ok(_) => storage::check_private_dir(parent)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            absent(&socket)?;
+        }
+        for item in fs::read_dir(dir)? {
+            let entry = item?;
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid registry entry"))?;
+            ensure!(
+                !entry.file_type()?.is_symlink()
+                    && !name.starts_with(".tmp")
+                    && uuid::Uuid::parse_str(name).is_err(),
+                "unresolved launch remnant"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn inode_pin_rejects_foreign_uid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    let owner = fs::symlink_metadata(&path).unwrap().uid();
+    pin_for_owner(&path, true, owner).unwrap();
+    assert!(pin_for_owner(&path, true, owner.wrapping_add(1)).is_err());
+}

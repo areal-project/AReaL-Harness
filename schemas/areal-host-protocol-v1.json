@@ -13593,6 +13593,50 @@
         "hostBlocked": {
           "type": "boolean"
         },
+        "stopDiagnostic": {
+          "type": "object",
+          "properties": {
+            "blockerRequestId": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "projectLabel": {
+              "type": "string"
+            },
+            "missingProofCategory": {
+              "type": "string"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "activeWork",
+                "unresolvedStartup",
+                "missingCleanupProof",
+                "globalStopPending",
+                "legacyUnknown"
+              ]
+            }
+          },
+          "required": [
+            "blockerRequestId",
+            "generation",
+            "method",
+            "phase",
+            "category"
+          ],
+          "additionalProperties": false
+        },
         "blocker": {
           "type": "object",
           "properties": {

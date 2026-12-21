@@ -5,6 +5,7 @@ pub use catalog::{CatalogTarget, catalog_target};
 pub mod gui_owner;
 pub mod native_process;
 pub use gui_owner::{LifetimeWriter, OwnerLifetime};
+pub mod retirement;
 mod spec;
 pub mod storage;
 

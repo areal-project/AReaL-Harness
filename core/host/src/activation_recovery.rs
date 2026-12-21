@@ -1,4 +1,5 @@
 //! 受理只绑定原请求。只有写入派发证据后，服务端才可能收到有副作用的操作。
+use super::retirement::{Guards, Retirement};
 use super::*;
 
 pub(super) fn stop_projection(
@@ -68,7 +69,7 @@ impl Host {
                     .clone(),
             );
         op.evidence["stage"] = json!("dispatchStarted");
-        storage::write(&wire::operation_path(&self.home, &input.request_id), &op)
+        self.write_operation(&input.request_id, &op)
     }
 
     // 自动重启的 ifIdle 排空也可能得到明确拒绝。只有原停机子请求的权威回执能证明未进入新代启动。
@@ -388,7 +389,13 @@ impl Host {
     }
 
     // 跳过的是本次退出目标，不给历史请求补造成功或拒绝。无目标证据的未知启动不能走这条路径。
-    pub(super) async fn inactive_ensure(&self, project: &str, op: &Operation) -> bool {
+    pub(super) async fn inactive_ensure(
+        &self,
+        project: &str,
+        op: &Operation,
+        stop: &str,
+        guards: Option<&Guards>,
+    ) -> Result<Retirement> {
         let r = &op.receipt;
         if r["method"] != "project.ensure"
             || r["hostId"] != self.identity.host_id
@@ -408,14 +415,14 @@ impl Host {
             || op.evidence["schedulingIntentPending"] == true
             || !op.evidence["serviceId"].is_string()
         {
-            return false;
+            return Ok(Retirement::Blocked);
         }
         let Some(registration) = self.inactive_registration(project) else {
-            return false;
+            return Ok(Retirement::Blocked);
         };
         let instance = Self::service_id(&registration);
         let Some(generation) = r["generation"].as_str() else {
-            return false;
+            return Ok(Retirement::Blocked);
         };
         let expected = Owner::Host {
             host_id: self.identity.host_id.clone(),
@@ -426,68 +433,35 @@ impl Host {
             || op.evidence["serviceId"] != instance
             || op.evidence["registration"] != json!(registration)
         {
-            return false;
+            return Ok(Retirement::Blocked);
         }
         let Ok(directory) = storage::registry(&self.home, &instance) else {
-            return false;
+            return Ok(Retirement::Blocked);
         };
-        let absent = |path: &std::path::Path| matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        let descriptor = directory.join("service.json");
-        if !absent(&descriptor) {
-            return self
-                .retired_service(project)
-                .await
-                .is_some_and(|s| s.owner == Some(expected));
+        match std::fs::symlink_metadata(directory.join("service.json")) {
+            Ok(meta) if meta.is_file() => {
+                if self
+                    .retired_service(project)
+                    .await
+                    .is_some_and(|s| s.owner == Some(expected))
+                {
+                    Ok(Retirement::Verified)
+                } else {
+                    Ok(Retirement::Blocked)
+                }
+            }
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+                self.verify_missing(op, &registration, stop, guards)
+            }
+            _ => Ok(Retirement::Blocked),
         }
-        // 未发布的首次派发只观察已有锁。目录可能从未创建，长路径套接字还可能在目录外。
-        // 复查缺失证据，观察期间若有新启动则拒绝排除。原请求仍为 UNKNOWN。
-        let unpublished = || -> Result<bool> {
-            let missing = absent(&directory);
-            if !missing {
-                storage::check_private_dir(&directory)?;
-            }
-            let start = directory.join("start.lock");
-            let guard = if absent(&start) {
-                None
-            } else {
-                let file = storage::open_private(&start, false)?;
-                fs2::FileExt::try_lock_shared(&file)?;
-                storage::check_lock_identity(&file, &start)?;
-                Some(file)
-            };
-            if storage::project_locks(&registration.data_dir)? != storage::ProjectLocks::Free
-                || !absent(&descriptor)
-                || !absent(&storage::control_socket(&directory)?)
-            {
-                return Ok(false);
-            }
-            if missing {
-                return Ok(absent(&directory));
-            }
-            storage::check_private_dir(&directory)?;
-            if let Some(file) = guard {
-                storage::check_lock_identity(&file, &start)?;
-                Ok(true)
-            } else {
-                Ok(absent(&start))
-            }
-        };
-        op.evidence["stage"] == "dispatchStarted"
-            && op.evidence["previousService"].is_null()
-            && op.evidence.get("restartRequestId").is_none()
-            && op.evidence["components"]["runtime"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty())
-            && r["requestId"]
-                .as_str()
-                .is_some_and(|id| !self.schedules.pending_request(project, id))
-            && unpublished().unwrap_or(false)
     }
 
     pub(super) async fn reject_unsafe_stop_locked(
         &self,
         project: &str,
         input: &Stop,
+        guards: Option<&Guards>,
     ) -> Result<Option<Value>> {
         self.reconcile_pending_blockers_locked(project, &input.request_id)
             .await?;
@@ -495,12 +469,21 @@ impl Host {
             .find_pending_blocker(
                 project,
                 &input.request_id,
-                PendingIntent::HostStopLocked(input.strategy),
+                PendingIntent::HostStopLocked(input.strategy, guards),
             )
             .await?
         else {
             return Ok(None);
         };
+        self.refuse_blocker(project, input, &reason).map(Some)
+    }
+
+    pub(super) fn refuse_blocker(
+        &self,
+        project: &str,
+        input: &Stop,
+        reason: &Value,
+    ) -> Result<Value> {
         let original = reason["requestId"]
             .as_str()
             .context("missing blocking request")?;
@@ -529,7 +512,12 @@ impl Host {
             "projects":[],"localRelay":{"state":"blocked"},
             "message":format!("unresolved operation prevents Host stop (project {project}, requestId {original})"),
             "blocker":{"projectId":project,"method":method,"blockerRequestId":original,"generation":generation,"stage":stage}});
-        self.save_host_stop(&input.request_id, &digest, &result)?;
-        Ok(Some(result))
+        let evidence = if reason["missingProofCategory"] == "cleanupUnconfirmed" {
+            json!({"missingProofCategory":"cleanupUnconfirmed"})
+        } else {
+            Value::Null
+        };
+        self.save_host_refusal(&input.request_id, &digest, &result, evidence)?;
+        Ok(result)
     }
 }

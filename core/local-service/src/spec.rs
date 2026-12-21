@@ -194,6 +194,8 @@ pub struct LaunchSpec {
     #[serde(skip)]
     pub context: Option<LaunchContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_grant: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_origin: Option<areal_protocol::service::Identity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<areal_protocol::service::Owner>,
@@ -479,6 +481,7 @@ impl LaunchSpec {
         }
         Ok(Self {
             context: Some(launch_context),
+            launch_grant: None,
             recovery_origin: None,
             owner: None,
             args: resolved,
@@ -534,6 +537,7 @@ mod tests {
     fn restart_command_uses_current_binary_and_preserves_deployment_args() {
         let spec = LaunchSpec {
             context: None,
+            launch_grant: None,
             recovery_origin: None,
             owner: None,
             args: LocalArgs {
