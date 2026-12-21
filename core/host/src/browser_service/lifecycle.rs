@@ -81,6 +81,8 @@ struct RuntimeOperation {
 }
 pub(super) struct Lifecycle {
     pub status: Status,
+    #[cfg(test)]
+    pub executable: RefCell<Option<std::path::PathBuf>>,
     operation: RefCell<Option<RuntimeOperation>>,
     flight: RefCell<Option<(Completion, CancellationToken)>>,
     #[cfg(test)]
@@ -91,6 +93,8 @@ pub(super) struct Lifecycle {
 impl Default for Lifecycle {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            executable: Default::default(),
             status: watch::channel(Snapshot::default()).0,
             flight: Default::default(),
             operation: Default::default(),
@@ -101,7 +105,39 @@ impl Default for Lifecycle {
         }
     }
 }
+fn bundled_sibling_for_recovery(
+    executable: Result<std::path::PathBuf, std::io::Error>,
+) -> Option<bool> {
+    executable
+        .ok()
+        .map(|path| !matches!(bundled::sibling(&path), Ok(None)))
+}
+
+fn recovery_action(
+    state: &Snapshot,
+    overridden: bool,
+    sibling: Option<bool>,
+    can_manage: bool,
+) -> Option<&'static str> {
+    match state.phase {
+        Phase::Draining if state.restart_required => Some("restartHost"),
+        Phase::Missing if overridden || sibling.is_none() => Some("unavailable"),
+        Phase::Missing if sibling == Some(true) => Some("repairBundle"),
+        Phase::Missing if can_manage => Some("provisionStore"),
+        Phase::Missing => Some("unavailable"),
+        _ => None,
+    }
+}
+
 impl BrowserService {
+    pub(super) fn executable(&self) -> std::io::Result<std::path::PathBuf> {
+        #[cfg(test)]
+        if let Some(path) = self.lifecycle.executable.borrow().as_ref() {
+            return path.canonicalize();
+        }
+        std::env::current_exe()?.canonicalize()
+    }
+
     fn store(&self, host: &Host) -> Result<Option<Store>> {
         #[cfg(test)]
         if let Some(trust) = self.lifecycle.trust.borrow().clone() {
@@ -128,6 +164,8 @@ impl BrowserService {
         });
     }
     pub fn init(&self, host: &Rc<Host>) {
+        self.router
+            .configure(&host.home.join("host/browser-provider.json"));
         if let Err(error) = self.activate(host) {
             self.failed(Reason::from_error(&error));
         }
@@ -217,6 +255,19 @@ impl BrowserService {
         if value.get("dependency").is_some() {
             value["dependency"]["command"] = json!("areal browser runtime install");
         }
+        // 和 provision 的安装条件一致。损坏或不合法的随包目录同样不能回退到外部安装。
+        let missing = state.phase == Phase::Missing;
+        let overridden = missing && Deployment::overridden(host).unwrap_or(true);
+        let sibling = if missing && !overridden {
+            bundled_sibling_for_recovery(self.executable())
+        } else {
+            None
+        };
+        if let Some(action) =
+            recovery_action(&state, overridden, sibling, value["canManage"] == true)
+        {
+            value["recoveryAction"] = json!(action);
+        }
         Ok(value)
     }
     pub fn cancel_runtime(&self, id: &str) -> Result<()> {
@@ -228,7 +279,11 @@ impl BrowserService {
         op.cancel.cancel();
         Ok(())
     }
+    pub(super) fn runtime_busy(&self) -> bool {
+        self.lifecycle.operation.borrow().is_some()
+    }
     pub fn prune_runtime(&self, host: &Host) -> Result<()> {
+        let _activity = self.begin_command();
         self.store(host)?.context("blocked")?.clear_old()
     }
     pub fn can_prefetch(&self, host: &Host) -> Result<bool> {
@@ -347,8 +402,7 @@ impl BrowserService {
         let generation = host.identity.generation.clone();
         host.admission()?;
         ensure!(
-            !Deployment::overridden(host)?
-                && bundled::sibling(&std::env::current_exe()?.canonicalize()?)?.is_none(),
+            !Deployment::overridden(host)? && bundled::sibling(&self.executable()?)?.is_none(),
             "blocked"
         );
         let store = self.store(host)?.context("blocked")?;
@@ -413,4 +467,38 @@ impl BrowserService {
         }
         Ok(())
     }
+}
+
+#[test]
+fn recovery_current_exe_failure_is_fail_closed() {
+    let sibling = bundled_sibling_for_recovery(Err(std::io::Error::other("moved executable")));
+    assert_eq!(
+        recovery_action(&Snapshot::default(), false, sibling, true),
+        Some("unavailable")
+    );
+}
+
+#[test]
+fn recovery_follows_deployment_precedence_and_worker_loss() {
+    let mut state = Snapshot::default();
+    for (overridden, sibling, manage, action) in [
+        (false, true, true, "repairBundle"),
+        (false, true, false, "repairBundle"),
+        (false, false, true, "provisionStore"),
+        (false, false, false, "unavailable"),
+        (true, true, true, "unavailable"),
+    ] {
+        assert_eq!(
+            recovery_action(&state, overridden, Some(sibling), manage),
+            Some(action)
+        );
+    }
+    state.phase = Phase::Ready;
+    assert_eq!(recovery_action(&state, false, Some(true), true), None);
+    state.phase = Phase::Draining;
+    state.restart_required = true;
+    assert_eq!(
+        recovery_action(&state, false, Some(true), true),
+        Some("restartHost")
+    );
 }

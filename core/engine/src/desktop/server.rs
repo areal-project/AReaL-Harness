@@ -447,9 +447,15 @@ impl Engine {
                         "service idle timeout has not elapsed",
                     ))));
                 }
-                let validated = (status["lifecycle"]["ifIdle"]["allowed"] == true)
-                    .then(|| engine.validate_idle_admission(sampled, &status))
-                    .flatten();
+                // 轮换盘点后仍可能产生 UNKNOWN，最终准入必须再次核对。
+                let validated = (status["lifecycle"]["ifIdle"]["allowed"] == true
+                    && (strategy != "runtimeRotation"
+                        || engine.runtime.is_none()
+                        || status["unresolvedTools"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty)))
+                .then(|| engine.validate_idle_admission(sampled, &status))
+                .flatten();
                 let Some(guard) = validated else {
                     if strategy == "runtimeRotation" {
                         // 这次轮换没有关闭准入。若盘点期间来了新工作，用新状态说明推迟原因。

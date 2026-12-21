@@ -312,6 +312,7 @@ async fn serve(
         rotation::CHECK_INTERVAL,
     );
     rotation_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (drains, mut pending_drains) = tokio::sync::mpsc::channel(16);
     let mut rotation = rotation::Rotation::default();
     let mut rotation_probe: Option<tokio::task::JoinHandle<Option<(Service, Value)>>> = None;
     let mut last_accept_error: Option<std::time::Instant> = None;
@@ -320,9 +321,14 @@ async fn serve(
             _ = log_tick.tick() => {
                 retention::bound_log_async(log_file.clone()).await;
             },
+            Some(request) = pending_drains.recv() => {
+                if let Err(error)=rotation.execute(spec,launch,&service,&stopping,child,&shutdown,rotation::Trigger::Explicit(request)).await {
+                    break Err(error);
+                }
+            },
             _ = rotation_tick.tick() => {
                 // 只读探测放到独立任务并发执行，最多保留一个在途探测，避免慢 RPC 阻塞 listener.accept()。
-                if !rotation.is_disabled() && rotation_probe.is_none() && !shutdown.is_cancelled() {
+                if rotation.should_probe() && rotation_probe.is_none() && !shutdown.is_cancelled() {
                     rotation_probe = Some(tokio::spawn(rotation::probe_status(
                         service.clone(),
                         stopping.clone(),
@@ -333,16 +339,14 @@ async fn serve(
             probe_result = async { rotation_probe.as_mut().unwrap().await }, if rotation_probe.is_some() => {
                 rotation_probe = None;
                 if let Ok(Some((snapshot, status))) = probe_result
-                    && rotation::eligible(&status)
-                    && let Err(error) = rotation.execute_if_eligible(
+                    && let Err(error) = rotation.execute(
                         spec,
                         launch,
                         &service,
                         &stopping,
                         child,
                         &shutdown,
-                        &snapshot,
-                        &status,
+                        rotation::Trigger::Automatic(snapshot,status),
                     ).await
                 {
                     break Err(error);
@@ -358,7 +362,8 @@ async fn serve(
                     let service = service.clone();
                     let stopping = stopping.clone();
                     let shutdown = shutdown.clone();
-                    requests.spawn(async move { let _ = control(socket, &service, stopping, shutdown).await; });
+                    let drains=drains.clone();
+                    requests.spawn(async move { let _ = control(socket, &service, stopping, shutdown,drains).await; });
                 }
                 Err(cause) => {
                     if last_accept_error.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
@@ -459,21 +464,33 @@ async fn control(
     service: &Mutex<Service>,
     stopping: Arc<Mutex<StopState>>,
     shutdown: CancellationToken,
+    drains: tokio::sync::mpsc::Sender<rotation::Explicit>,
 ) -> Result<()> {
-    let (read, mut write) = socket.into_split();
+    let (mut read, mut write) = socket.into_split();
     let mut line = String::new();
     timeout(
         Duration::from_secs(2),
-        BufReader::new(read.take(8192)).read_line(&mut line),
+        BufReader::new((&mut read).take(8192)).read_line(&mut line),
     )
     .await??;
     let request: Request = serde_json::from_str(&line)?;
+    if let Request::RuntimeDrain { version, command } = request {
+        ensure!(version == VERSION, "unsupported service protocol");
+        drains
+            .try_send(rotation::Explicit {
+                command,
+                socket: read.reunite(write)?,
+            })
+            .map_err(|_| anyhow::anyhow!("rotation queue unavailable"))?;
+        return Ok(());
+    }
     // 容量轮换持有同一锁，控制查询不能拿到已退出 Core 的旧 endpoint。
     let service = service.lock().await;
     let service = &*service;
     let mut should_stop = false;
     let outcome: Result<Response> = async {
         match request {
+            Request::RuntimeDrain{..}=>unreachable!(),
             Request::Status { version } => {
                 ensure!(version == VERSION, "unsupported service protocol");
                 let mut response = service.clone();

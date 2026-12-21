@@ -59,8 +59,85 @@
   },
   "protocolVersion": 1,
   "request": {
+    "$defs": {
+      "RotationStrategy": {
+        "enum": [
+          "ifIdle"
+        ],
+        "type": "string"
+      },
+      "RuntimeDrain": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "expectedRuntimeEpoch": {
+            "type": "string"
+          },
+          "expectedServiceGeneration": {
+            "type": "string"
+          },
+          "hostGeneration": {
+            "type": "string"
+          },
+          "hostId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/$defs/RotationStrategy"
+          },
+          "timeoutMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requestId",
+          "projectId",
+          "hostId",
+          "hostGeneration",
+          "expectedServiceGeneration",
+          "expectedRuntimeEpoch",
+          "strategy",
+          "timeoutMs",
+          "digest"
+        ],
+        "type": "object"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "$ref": "#/$defs/RuntimeDrain"
+          },
+          "method": {
+            "const": "runtimeDrain",
+            "type": "string"
+          },
+          "version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "version",
+          "command"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -371,6 +448,36 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "const": "runtimeDrainReady",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "result": {
+            "const": "runtimeDrainRejected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "code"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {

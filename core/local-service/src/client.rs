@@ -659,7 +659,7 @@ pub async fn request(root: &Path, id: &str, request: Request) -> Result<Service>
     }
 }
 
-async fn control_request(root: &Path, id: &str, request: Request) -> Result<Response> {
+async fn control_socket(root: &Path, id: &str) -> Result<UnixStream> {
     let directory = storage::registry(root, id)?;
     ensure!(directory.is_dir(), "unknown service instance: {id}");
     storage::private_dir(&directory)?;
@@ -668,7 +668,51 @@ async fn control_request(root: &Path, id: &str, request: Request) -> Result<Resp
     let connection = timeout(Duration::from_secs(2), UnixStream::connect(socket))
         .await?
         .map_err(ControlTransportError)?;
-    let (read, mut write) = connection.into_split();
+    Ok(connection)
+}
+
+/// 监督进程持锁核对代际后才可落盘。确认字节丢失时不可用新请求重放。
+pub async fn runtime_drain(
+    root: &Path,
+    id: &str,
+    command: areal_protocol::service::RuntimeDrain,
+    deadline: tokio::time::Instant,
+    persist: impl FnOnce() -> Result<()>,
+) -> Result<Option<String>> {
+    use tokio::io::AsyncReadExt;
+    let (mut stream, response) = tokio::time::timeout_at(deadline, async {
+        let mut stream = control_socket(root, id).await?;
+        let mut bytes = serde_json::to_vec(&Request::RuntimeDrain {
+            version: VERSION,
+            command,
+        })?;
+        bytes.push(b'\n');
+        stream.write_all(&bytes).await?;
+        let mut line = String::new();
+        BufReader::new((&mut stream).take(8192))
+            .read_line(&mut line)
+            .await?;
+        Ok::<_, anyhow::Error>((stream, serde_json::from_str(&line)?))
+    })
+    .await??;
+    match response {
+        Response::RuntimeDrainReady => {
+            persist()?;
+            // 持久准入后独立完成确认，响应预算到期不能中断握手。
+            timeout(Duration::from_secs(1), async {
+                stream.write_all(b"1").await?;
+                stream.flush().await
+            })
+            .await??;
+            Ok(None)
+        }
+        Response::RuntimeDrainRejected { code } => Ok(Some(code)),
+        _ => bail!("unexpected runtime drain response"),
+    }
+}
+
+async fn control_request(root: &Path, id: &str, request: Request) -> Result<Response> {
+    let (read, mut write) = control_socket(root, id).await?.into_split();
     let mut bytes = serde_json::to_vec(&request)?;
     bytes.push(b'\n');
     write

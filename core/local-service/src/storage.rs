@@ -79,6 +79,10 @@ pub fn private_dir(path: &Path) -> Result<()> {
             .mode(0o700)
             .create(path)?;
     }
+    check_private_dir(path)
+}
+
+pub fn check_private_dir(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(
         meta.is_dir()
@@ -784,6 +788,10 @@ pub fn file_digest(path: &Path) -> Result<String> {
         hash.update(&bytes[..n]);
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+pub fn rotation_path(directory: &Path, request_id: &str) -> PathBuf {
+    directory.join(format!("rotation-{}.json", digest(request_id.as_bytes())))
 }
 
 #[cfg(test)]

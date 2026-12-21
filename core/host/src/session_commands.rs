@@ -504,14 +504,15 @@ fn validate_client_options(value: &Value) -> Result<()> {
 
 pub(super) async fn execute(
     host: &Rc<Host>,
+    connection: &str,
     source: &str,
     command: &str,
     request: &Value,
 ) -> Result<Value> {
     match command {
         "fork" => fork(host, source, request).await,
-        "editMessage" => edit_message(host, source, request).await,
-        "continue" => continue_turn(host, source, request).await,
+        "editMessage" => edit_message(host, connection, source, request).await,
+        "continue" => continue_turn(host, connection, source, request).await,
         "configure" => configure(host, source, request).await,
         "prediction" => prediction(host, source, request).await,
         "queue" => queue(host, source, request).await,
@@ -683,7 +684,12 @@ async fn fork(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
     Ok(json!({ "threadId": thread_id, "requestId": req_id }))
 }
 
-async fn edit_message(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
+async fn edit_message(
+    host: &Rc<Host>,
+    connection: &str,
+    source: &str,
+    request: &Value,
+) -> Result<Value> {
     let obj = request.as_object().context("INVALID_PARAMS")?;
     ensure_allowed_keys(
         obj,
@@ -763,6 +769,7 @@ async fn edit_message(host: &Rc<Host>, source: &str, request: &Value) -> Result<
     .context("INVALID_PARAMS")?;
     workbench_submissions::submit_desktop_turn(
         host,
+        connection,
         source,
         &scope.canonical_id,
         serde_json::to_value(typed)?,
@@ -770,7 +777,12 @@ async fn edit_message(host: &Rc<Host>, source: &str, request: &Value) -> Result<
     .await
 }
 
-async fn continue_turn(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
+async fn continue_turn(
+    host: &Rc<Host>,
+    connection: &str,
+    source: &str,
+    request: &Value,
+) -> Result<Value> {
     let obj = request.as_object().context("INVALID_PARAMS")?;
     ensure_allowed_keys(
         obj,
@@ -832,6 +844,7 @@ async fn continue_turn(host: &Rc<Host>, source: &str, request: &Value) -> Result
     .context("INVALID_PARAMS")?;
     workbench_submissions::submit_desktop_turn(
         host,
+        connection,
         source,
         &scope.canonical_id,
         serde_json::to_value(typed)?,

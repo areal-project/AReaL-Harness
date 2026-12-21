@@ -24,6 +24,7 @@ import { botChatMessages } from "./messages/botsChat.js";
 import { botInspectorMessages } from "./messages/botsInspector.js";
 import { botServicesMessages } from "./messages/botsServices.js";
 import { labsMessages } from "./messages/labs.js";
+import { scopedSettingsMessages } from "./messages/scopedSettings.js";
 
 export type AppLocale = "zh-CN" | "en";
 export type MessagePair = Record<AppLocale, string>;
@@ -54,6 +55,7 @@ export const messages = {
   ...botInspectorMessages,
   ...botServicesMessages,
   ...labsMessages,
+  ...scopedSettingsMessages,
 } as const satisfies Record<string, MessagePair>;
 export type MessageId = keyof typeof messages;
 export const catalogs = Object.fromEntries(

@@ -1051,6 +1051,15 @@ export function createHostSnapshotProjector(
         value: libraryValue,
       };
     }
+    const scopedSettingsCapabilities =
+      options.scopedSurface === "settings"
+        ? (shell?.snapshot.scopedSettingsCapabilities ??
+          (connection.connection === "ready"
+            ? connection.identity.scopedSettingsCapabilities
+            : undefined))
+        : undefined;
+    const browserProviderEffective =
+      options.scopedSurface === "settings" ? shell?.snapshot.browserProviderEffective : undefined;
     return {
       sourceId,
       snapshot: {
@@ -1058,6 +1067,8 @@ export function createHostSnapshotProjector(
         projects,
         providerRevision: navigation?.providerRevision,
         revision: ++revision,
+        ...(scopedSettingsCapabilities ? { scopedSettingsCapabilities } : {}),
+        ...(browserProviderEffective ? { browserProviderEffective } : {}),
         ...(connection.connection === "ready" && {
           sideConnectionId: connection.identity.connectionId,
         }),

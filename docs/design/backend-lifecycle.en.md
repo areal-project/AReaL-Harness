@@ -8,6 +8,8 @@ This document defines the target and acceptance boundaries. Implementation and b
 
 Host is the only client entry and owns project registration, activation, and cross-project configuration. Core retains execution, Store, and business receipt authority; the project service proves child exit and resource release. Clients keep projections and unsent input. One upgrade coordinator handles short downtime for the backend set; business views do not independently replace services.
 
+NSH Mode A uses a process-owned read-only loopback snapshot when the native parent negotiates `surfaceV2`. Closing the last view or losing the parent disarms the listener. A new connection binds a fresh document to its Host port. Ordinary Web stays on the Host snapshot and Electron keeps its packaged scheme. See [Mode A](../api/host.en.md#mode-a-management-windows).
+
 ## Deliverables
 
 1. Electron Main starts its child with `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` and owns the lifetime pipe writer. Main checks the authenticated appRunId, PID and generation. When a standalone Host is running, Main requests `ifIdle` against the observed generation. Canceling its active work requires confirmation for that generation. Closing the window keeps the Host alive. Quit, bundle replacement and update installation wait for stop settlement, process exit and lease release. Pipe EOF triggers cleanup when Main dies.

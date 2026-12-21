@@ -1,4 +1,5 @@
 //! Host 准备目录、配置和工具归属；Core 与原请求回执拥有执行结果。
+use super::browser_service::{BrowserProvider, PendingPageBind};
 use super::{Host, library_store, session_commands, worktree_catalog};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -41,6 +42,8 @@ pub(super) fn trace_failure(phase: &str, error: &anyhow::Error) {
 }
 
 pub(super) struct PreparedCore {
+    provider: BrowserProvider,
+    pending: Option<PendingPageBind>,
     host: Weak<Host>,
     project: String,
     method: String,
@@ -84,6 +87,7 @@ fn browser_capability(caps: &Value) -> Result<()> {
 
 pub(super) async fn prepare_core(
     host: &Rc<Host>,
+    connection: &str,
     source: &str,
     project: &str,
     method: &str,
@@ -117,8 +121,31 @@ pub(super) async fn prepare_core(
         }
     }
     let scope = connections.shared_identity(host, project)?;
+    let router = &host.browsers().router;
+    let start = method == "areal/thread/start";
+    let thread = if start {
+        None
+    } else {
+        params["threadId"].as_str().map(String::from)
+    };
+    let provider = router.choose(project, &scope.1, thread.as_deref(), connection)?;
+    let mut pending = if start {
+        if router.disabled()
+            && let Some(tools) = params["dynamicTools"].as_array_mut()
+        {
+            tools.retain(|tool| tool["name"] != "browser_v1");
+        }
+        Some(router.pending(
+            project,
+            &scope.1,
+            params["requestId"].as_str().context("INVALID_PARAMS")?,
+            provider.clone(),
+        )?)
+    } else {
+        None
+    };
     let browser = match connections
-        .frontend_browser_lease(host, source, project)
+        .frontend_browser_lease(host, &provider, project)
         .await?
     {
         None => None,
@@ -176,7 +203,15 @@ pub(super) async fn prepare_core(
         connections.shared_identity(host, project)? == scope,
         "RESYNC_REQUIRED"
     );
+    if let Some((lease, _)) = &browser {
+        host.browsers().check_provider(project, &provider)?;
+        if let Some(thread) = thread.as_deref() {
+            pending = router.pending_turn(project, &scope.1, thread, &provider, lease)?;
+        }
+    }
     Ok(PreparedCore {
+        provider,
+        pending,
         host: Rc::downgrade(host),
         project: project.into(),
         method: method.into(),
@@ -190,7 +225,14 @@ impl PreparedCore {
         self.browser.as_ref().map(|(lease, _)| lease.as_str())
     }
 
-    pub(super) async fn dispatch(&self, source: &str, params: &Value) -> Result<Value> {
+    pub(super) fn commit_turn(&mut self, host: &Host, thread: &str) {
+        if let Some(pending) = self.pending.take() {
+            pending.commit(&host.browsers().router, thread, self.browser_lease());
+        }
+    }
+
+    pub(super) async fn dispatch(&mut self, source: &str, params: &Value) -> Result<Value> {
+        let pending = self.pending.take();
         let host = self.host.upgrade().context("CAPABILITY_UNAVAILABLE")?;
         host.admission()?;
         ensure!(
@@ -202,14 +244,13 @@ impl PreparedCore {
             connections.shared_identity(&host, &self.project)? == self.scope,
             "RESYNC_REQUIRED"
         );
-        if let Some((lease, identity)) = &self.browser {
-            if host.browsers().owns(&self.project) {
-                host.browsers().deployment()?.current()?;
-                ensure!(
-                    host.browsers().leases.borrow().get(&self.project) == Some(lease),
-                    "STALE_GENERATION"
-                );
-            }
+        let result = if let Some((lease, identity)) = &self.browser {
+            host.browsers()
+                .check_provider(&self.project, &self.provider)?;
+            ensure!(
+                host.browsers().leases.borrow().get(&self.project) == Some(lease),
+                "STALE_GENERATION"
+            );
             ensure!(
                 connections.frontend_owns(lease)
                     && connections.workbench_identity(&host, &self.project, lease)? == *identity,
@@ -230,11 +271,25 @@ impl PreparedCore {
                     params.clone(),
                 )
                 .await
+        }?;
+        if let Some(pending) = pending {
+            let thread = if self.method == "areal/thread/start" {
+                result["thread"]["id"]
+                    .as_str()
+                    .or_else(|| result["threadId"].as_str())
+            } else {
+                params["threadId"].as_str()
+            }
+            .filter(|id| !id.is_empty())
+            .context("INVALID_RESPONSE")?;
+            pending.commit(&host.browsers().router, thread, self.browser_lease());
         }
+        Ok(result)
     }
 }
 
 pub(super) struct PreparedCreation {
+    pending: Option<PendingPageBind>,
     host: Weak<Host>,
     logical: String,
     project: String,
@@ -245,6 +300,7 @@ pub(super) struct PreparedCreation {
 
 pub(super) async fn prepare(
     host: &Rc<Host>,
+    connection: &str,
     source: &str,
     logical: &str,
     input: &Value,
@@ -321,10 +377,19 @@ pub(super) async fn prepare(
         host.ensure_subscription_for_project(source, &project)
             .await?;
     }
-    let browser_lease = if input["browserEnabled"] == true {
+    let router = &host.browsers().router;
+    let pending = if input["browserEnabled"] == true {
+        let provider = router.choose(&project, &scope.1, None, connection)?;
+        Some(router.pending(&project, &scope.1, id, provider)?)
+    } else {
+        None
+    };
+    let browser_lease = if let Some(bind) = &pending
+        && !router.disabled()
+    {
         browser_capability(&caps)?;
         let lease = connections
-            .frontend_browser_lease(host, source, &project)
+            .frontend_browser_lease(host, &bind.provider, &project)
             .await?
             .context("CAPABILITY_UNAVAILABLE")?;
         params.dynamic_tools = vec![areal_protocol::desktop::browser_v1_tool()];
@@ -342,6 +407,7 @@ pub(super) async fn prepare(
         "RESYNC_REQUIRED"
     );
     Ok(PreparedCreation {
+        pending,
         host: Rc::downgrade(host),
         logical: logical.into(),
         project,
@@ -352,7 +418,8 @@ pub(super) async fn prepare(
 }
 
 impl PreparedCreation {
-    pub(super) async fn dispatch(&self, source: &str, input: &Value) -> Result<Value> {
+    pub(super) async fn dispatch(&mut self, source: &str, input: &Value) -> Result<Value> {
+        let pending = self.pending.take();
         let host = self.host.upgrade().context("CAPABILITY_UNAVAILABLE")?;
         host.admission()?;
         ensure!(
@@ -367,13 +434,13 @@ impl PreparedCreation {
             "RESYNC_REQUIRED"
         );
         if let Some((lease, identity)) = &self.browser_lease {
-            if host.browsers().owns(&self.project) {
-                host.browsers().deployment()?.current()?;
-                ensure!(
-                    host.browsers().leases.borrow().get(&self.project) == Some(lease),
-                    "STALE_GENERATION"
-                );
-            }
+            let bind = pending.as_ref().context("CAPABILITY_UNAVAILABLE")?;
+            host.browsers()
+                .check_provider(&self.project, &bind.provider)?;
+            ensure!(
+                host.browsers().leases.borrow().get(&self.project) == Some(lease),
+                "STALE_GENERATION"
+            );
             ensure!(
                 host.schedules.connections.frontend_owns(lease),
                 "CAPABILITY_UNAVAILABLE"
@@ -394,6 +461,7 @@ impl PreparedCreation {
             id,
             self.core_params.clone(),
             self.browser_lease.as_ref().map(|(lease, _)| lease.as_str()),
+            pending,
         )
         .await?;
         let result =

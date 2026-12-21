@@ -417,10 +417,7 @@ impl Session {
         if let Some(caps) = caps.as_ref() {
             result["features"] = public_features(caps);
         }
-        ensure!(
-            serde_json::to_vec(&result)?.len() <= 128 * 1024,
-            "LIMIT_EXCEEDED"
-        );
+        check_project_models_budget(&result)?;
         Ok(result)
     }
 
@@ -491,10 +488,7 @@ impl Session {
             "grantRevision":self.grant["revision"],"serviceGeneration":generation,
             "models":models,"profiles":profiles,"defaultProfile":null,
             "lastAcceptedModel":core.get("lastAcceptedModel"),"features":public_features(&caps)});
-        ensure!(
-            serde_json::to_vec(&result)?.len() <= 128 * 1024,
-            "LIMIT_EXCEEDED"
-        );
+        check_project_models_budget(&result)?;
         Ok(result)
     }
 
@@ -641,6 +635,25 @@ impl Session {
         );
         Ok(result)
     }
+}
+
+// GUI 需要完整配置。保留菜单本身的上限，单独给指令、技能和工作流留出空间。
+fn check_project_models_budget(result: &Value) -> Result<()> {
+    let bytes = serde_json::to_vec(result)?.len();
+    // 回环写出时还会附加版本、转义后的请求 ID 和 result 外层。
+    ensure!(bytes <= crate::wire::MAX_FRAME - 4096, "LIMIT_EXCEEDED");
+    if bytes > 128 * 1024 {
+        let mut menu = result.clone();
+        if let Some(fields) = menu.as_object_mut() {
+            fields.remove("profiles");
+            fields.remove("defaultProfile");
+        }
+        ensure!(
+            serde_json::to_vec(&menu)?.len() <= 128 * 1024,
+            "LIMIT_EXCEEDED"
+        );
+    }
+    Ok(())
 }
 
 fn mark_checking(models: &mut [Value]) {
@@ -827,6 +840,42 @@ fn public_features(caps: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_models_reserves_space_for_the_response_envelope() {
+        let mut result = json!({"models":[],"profiles":[{"instructions":""}]});
+        let available = crate::wire::MAX_FRAME - 4096 - serde_json::to_vec(&result).unwrap().len();
+        result["profiles"][0]["instructions"] = json!("a".repeat(available));
+        check_project_models_budget(&result).unwrap();
+        let frame = json!({"version":1,"id":"\n".repeat(256),"result":result});
+        assert!(serde_json::to_vec(&frame).unwrap().len() <= crate::wire::MAX_FRAME);
+        result["profiles"][0]["instructions"] = json!("a".repeat(available + 1));
+        assert_eq!(
+            check_project_models_budget(&result)
+                .unwrap_err()
+                .to_string(),
+            "LIMIT_EXCEEDED"
+        );
+    }
+
+    #[test]
+    fn large_profile_catalog_preserves_menu_limit() {
+        let profiles = (0..32)
+            .map(|n| {
+                json!({"id":format!("agent-{n}"),
+            "instructions":"Review the selected workspace. ".repeat(180),
+            "skills":["review","testing"],"workflow":{"steps":["inspect","test"]}})
+            })
+            .collect::<Vec<_>>();
+        let mut result = json!({"models":[{"id":"local"}],"profiles":profiles});
+        assert!(serde_json::to_vec(&result).unwrap().len() > 128 * 1024);
+        check_project_models_budget(&result).unwrap();
+        result["models"] = json!(["x".repeat(128 * 1024)]);
+        assert!(check_project_models_budget(&result).is_err());
+        result["models"] = json!([]);
+        result["profiles"][0]["instructions"] = json!("x".repeat(1024 * 1024));
+        assert!(check_project_models_budget(&result).is_err());
+    }
 
     #[test]
     fn public_catalog_bounds_and_redacts_existing_core_models() {

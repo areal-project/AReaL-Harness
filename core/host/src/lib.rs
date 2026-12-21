@@ -62,6 +62,7 @@ pub const VERSION: u32 = 1;
 pub const CAPABILITIES: &[&str] = &[
     "projects",
     "stopOperations",
+    "runtimeDrainV1",
     "stopStateV1",
     "subscriptions",
     "legacyMigration",
@@ -252,6 +253,9 @@ pub fn operation_offline(
     let record: Option<Value> =
         areal_local_service::storage::read_optional(&wire::operation_path(home, request_id))?;
     if let Some(record) = record {
+        if record["receipt"]["method"] == "project.runtimeDrain" {
+            return server::runtime_drain::offline(home, request_id, record).map(Some);
+        }
         let snapshot = if record["receipt"]["method"] == "host.stop"
             && !record["receipt"]["projects"].is_array()
         {

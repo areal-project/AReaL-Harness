@@ -117,6 +117,8 @@ export interface Snapshot {
   } | null;
   projectless?: { directory: string };
   revision?: number;
+  scopedSettingsCapabilities?: import("@areal/client").ScopedSettingsCapabilities;
+  browserProviderEffective?: import("@areal/client").BrowserProviderEffective;
   sideConnectionId?: string;
   connection?: {
     code?: string;
@@ -259,7 +261,11 @@ export interface PlatformServices {
     taskManage?: boolean;
     bots?: boolean;
     settings?: readonly string[];
+    scopedSettings?: import("@areal/client").ScopedSettingsCapabilities;
   };
+  scopedSettingsRead?(
+    method: "projectless.summary" | "browser.runtime.status" | "browser.provider.effective",
+  ): Promise<Data>;
   reads?: PlatformReadServices;
   /** 写开关打开时由 Host 接管的命令；返回 undefined 表示仍走桌面原路径。 */
   writes?: {

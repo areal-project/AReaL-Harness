@@ -1,4 +1,6 @@
 use super::*;
+#[path = "scoped_surface_tests.rs"]
+mod scoped_surface_tests;
 
 #[test]
 fn ui_root_finds_the_source_renderer_with_a_symlinked_target() {
@@ -400,7 +402,16 @@ async fn ticket_is_single_use_and_origin_generation_and_expiry_bound() {
             write(&mut socket, hello(&expired)).await;
             closed(&mut socket).await;
             let own_ticket = client.web_ticket(&own_origin).await.unwrap();
-            let _own_socket = authenticate(&own_ticket).await;
+            let mut local = connect(&own_ticket, &own_origin).await;
+            write(
+                &mut local,
+                json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":["gui-read-v1","gui-write-v1"],"ticket":own_ticket.ticket,"expectedGeneration":own_ticket.generation}}),
+            )
+            .await;
+            assert_eq!(
+                read(&mut local).await["result"]["scopes"],
+                json!(["observe", "submit", "approve", "manage"])
+            );
         })
         .await;
 }
@@ -2600,6 +2611,7 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         let progress=read(&mut socket).await;
         assert_eq!(progress["result"]["phase"],"installing","{progress}");
         assert_eq!(progress["result"]["operationId"],first["commandId"]);
+        assert!(host.browsers().blocks_idle_stop());
         let manual=call(install,json!({"userIntent":true}));
         write(&mut socket,manual.clone()).await;
         let attached=read(&mut socket).await;
@@ -2612,6 +2624,7 @@ async fn desktop_prefetch_requires_ticket_and_shares_cancellable_install() {
         write(&mut socket,status).await;
         let cancelled=read(&mut socket).await;
         assert_eq!(cancelled["result"]["reason"],"cancelled","{cancelled}");
+        assert!(!host.browsers().blocks_idle_stop());
         assert_ne!(cancelled["result"]["canPrefetch"],true);
         for request in [first, manual] {
             let receipt = host.receipt(request["commandId"].as_str().unwrap()).unwrap().unwrap();
@@ -2668,6 +2681,13 @@ async fn browser_socket(ticket: &LocalWebTicketResult) -> ClientSocket {
     ]);
     write(&mut socket, request).await;
     let negotiated = read(&mut socket).await;
+    assert_eq!(
+        negotiated["result"]["negotiatedCapabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("browserInteractiveV1")),
+        matches!(ticket.origin.as_str(), NSH_ORIGIN | ELECTRON_ORIGIN)
+    );
     assert!(
         negotiated["result"]["writeMethods"]
             .as_array()
@@ -2717,6 +2737,10 @@ async fn browser_project(fixture: &mut Fixture) -> PathBuf {
 }
 
 async fn named_browser_project(fixture: &mut Fixture, project: &str) -> PathBuf {
+    browser_project_with_tools(fixture, project, false).await
+}
+
+async fn browser_project_with_tools(fixture: &mut Fixture, project: &str, tools: bool) -> PathBuf {
     let host = &fixture.host;
     let workspace = host.home.join(project).join("workspace");
     storage::private_dir(&workspace).unwrap();
@@ -2744,18 +2768,19 @@ async fn named_browser_project(fixture: &mut Fixture, project: &str) -> PathBuf 
         "hostPid":1,"corePid":2,"state":"ready"
     })).unwrap());
     host.slots.borrow_mut().insert(project.into(), slot);
+    let core_workspace = workspace.clone();
     fixture.tasks.spawn_local(async move {
         // 会话观察和浏览器的独立桌面租约分别连接同一个 Core。
         let mut connections = JoinSet::new();
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            connections.spawn_local(serve_browser_core(stream));
+            connections.spawn_local(serve_browser_core(stream, tools, core_workspace.clone()));
         }
     });
     workspace
 }
 
-async fn serve_browser_core(stream: TcpStream) {
+async fn serve_browser_core(stream: TcpStream, tools: bool, workspace: PathBuf) {
     let mut core = tokio_tungstenite::accept_async(stream).await.unwrap();
     while let Some(Ok(Message::Text(text))) = core.next().await {
         let req: Value = serde_json::from_str(&text).unwrap();
@@ -2764,11 +2789,66 @@ async fn serve_browser_core(stream: TcpStream) {
         }
         let result = match req["method"].as_str().unwrap() {
             "initialize" => json!({}),
-            "areal/capabilities" => json!({"features":{"conversationObservation":true}}),
+            "areal/capabilities" if !tools => json!({"features":{"conversationObservation":true}}),
+            "areal/capabilities" => {
+                json!({"methodSemantics":{"areal/turn/submit":{"effect":"mutation"}},"features":{"conversationObservation":true,"browserToolAttachment":true},"browserToolBundles":[{"bundleId":"areal.browser.v1"}]})
+            }
+            "areal/thread/start" if tools => {
+                assert_eq!(req["params"]["dynamicTools"][0]["name"], "browser_v1");
+                if req["params"]["requestId"] == "reject" {
+                    core.send(Message::Text(
+                        json!({"id":req["id"],"error":{"code":-32602,"message":"rejected"}})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await
+                    .unwrap();
+                    continue;
+                }
+                json!({"thread":{"id":"thread"}})
+            }
             "areal/thread/observe" => {
                 json!({"thread":{"id":req["params"]["threadId"],"turns":[]}})
             }
+            "areal/task/list" if tools => json!({"data":[],"nextCursor":null}),
+            "thread/read" if tools => {
+                json!({"thread":{"id":req["params"]["threadId"],"sessionId":"session","cwd":workspace}})
+            }
+            "areal/turn/start" | "areal/turn/submit" if tools => {
+                if req["params"]["requestId"] == "reject" {
+                    let error = json!({"code":-32009,"data":{"outcome":{"kind":"rejected"}}});
+                    let reply = json!({"id":req["id"],"error":error});
+                    core.send(Message::Text(reply.to_string().into()))
+                        .await
+                        .unwrap();
+                    continue;
+                }
+                json!({"threadId":req["params"]["threadId"],"turn":{"id":"turn"}})
+            }
             "thread/read" => json!({"thread":{"id":req["params"]["threadId"]}}),
+            "areal/skill/list" => {
+                json!({"data":[{"id":"example","revision":"r","available":true,"name":"Example","description":"hidden","resourceRoot":"/hidden","resources":null}],"loaded":null})
+            }
+            "areal/skill/read" => {
+                json!({"id":"example","revision":"r","dataBase64":"hidden","text":"hidden","resource":"hidden","nextOffset":4,"sizeBytes":4,"eof":true})
+            }
+            "areal/thread/inspect" => {
+                json!({"configuration":{"revision":4,"options":{"readOnly":true,"systemPrompt":"hidden"}},"turns":["hidden"]})
+            }
+            "areal/worktree/read" => json!({"currentBranch":"main","root":"/hidden"}),
+            "areal/server/status" => {
+                json!({"lifecycle":{"version":1,"admission":"open","ifIdle":{"allowed":true,"reasons":[]},"settled":{"allowed":true,"reasons":[]}},"resources":[],"activeTurns":[],"activeGoals":[],"activeTasks":0,"pendingQueueItems":0,"unresolvedTools":[],"compactions":[],"workgroups":[],"queues":[]})
+            }
+            "areal/task/list" => json!({"data":[],"nextCursor":null}),
+            "areal/execution/trace" => {
+                assert_eq!(req["params"]["threadId"], "thread1");
+                assert!(req["params"].get("executionId").is_none());
+                json!({"threadId":"thread1","parentThreadId":"hidden","title":"root trace","page":{"data":[],"nextCursor":"page2"},"sources":[{"threadId":"hidden"}],"legacySources":[{"threadId":"hidden"}],"executions":{"data":[{"executionId":"hidden"}],"nextOffset":100}})
+            }
+            "areal/execution/list" => {
+                assert_eq!(req["params"]["parentThreadId"], "thread1");
+                json!({"data":[{"executionId":"hidden"}],"nextOffset":100})
+            }
             method => panic!("unexpected Core method {method}"),
         };
         core.send(Message::Text(
@@ -2982,7 +3062,11 @@ async fn browser_standby_serializes_switch_and_retries_unconfirmed_retirement() 
                 "race",
                 false,
                 vec!["browser.session.open"],
-                Some(DesktopTicket(ticket.generation)),
+                Some(DesktopTicket {
+                    generation: ticket.generation,
+                    connection: "race".into(),
+                    kind: DesktopTicketKind::Electron,
+                }),
             );
             assert!(service.enable_interactive("race", &host));
             let scratch = host.home.join("browser");
@@ -3175,6 +3259,10 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert_eq!(opened["result"]["admissionState"], "accepted", "{opened}");
     let state = &opened["result"]["state"];
     assert_eq!(state["phase"], "ready");
+    assert!(matches!(
+        host.browsers().router.bound("project", "service", "thread"),
+        Some(crate::server::browser_service::BrowserProvider::HostChromium)
+    ));
     let resize = json!({"version":1,"id":"resize","method":"browser.page.command","commandId":uuid::Uuid::new_v4(),"context":context,
         "params":{"op":"input","event":{"kind":"resize","width":800,"height":600},"fence":state["fence"]}});
     // Unix 会话不持有桌面票据。即使远端声称相同主体、代际和权限也不得使用人工通道。
@@ -3183,9 +3271,17 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     let local = "local-desktop";
     let mut authority = Authority::default();
     assert!(!authority.interactive(host, local));
-    authority.desktop = Some(DesktopTicket("stale".into()));
+    authority.desktop = Some(DesktopTicket {
+        generation: "stale".into(),
+        connection: "race".into(),
+        kind: DesktopTicketKind::Electron,
+    });
     assert!(!authority.interactive(host, local));
-    authority.desktop = Some(DesktopTicket(ticket.generation.clone()));
+    authority.desktop = Some(DesktopTicket {
+        generation: ticket.generation.clone(),
+        connection: "race".into(),
+        kind: DesktopTicketKind::Electron,
+    });
     assert!(authority.interactive(host, local));
     assert!(!authority.interactive(host, "other"));
     for kind in [TransportKind::Relay, TransportKind::Direct] {
@@ -3233,6 +3329,94 @@ async fn desktop_browser_open(mut fixture: Fixture, install: Option<Value>) {
     assert_non_desktop_denied(&fixture, &resize).await;
     assert_non_desktop_denied(&fixture, &pick).await;
     assert_non_desktop_denied(&fixture, &trial).await;
+    let mut parent = nsh_parent(host).await;
+    let issued = nsh_control(
+        &mut parent,
+        "web.nativeNshTicket",
+        json!({"expectedGeneration":host.identity.generation}),
+    )
+    .await;
+    let mut native =
+        browser_socket(&serde_json::from_value(issued["result"].clone()).unwrap()).await;
+    let mut input = resize.clone();
+    input["commandId"] = json!(uuid::Uuid::new_v4());
+    write(&mut native, input).await;
+    let applied = read(&mut native).await;
+    assert_eq!(applied["result"]["admissionState"], "accepted", "{applied}");
+    write(&mut native, hybrid).await;
+    let stream = read(&mut native).await;
+    assert_eq!(stream["result"]["stream"]["codec"], "hybrid", "{stream}");
+    assert_eq!(stream["result"]["stream"]["maxFps"], 60);
+    let id = host.loopback.native.borrow().keys().next().unwrap().clone();
+    let cancel = host.loopback.native.borrow()[&id].cancel.clone();
+    let subscriptions = host.browsers().client(&id).unwrap().subscriptions;
+    let first = tokio::time::timeout(Duration::from_secs(2), native.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Message::Binary(bytes) = first else {
+        panic!("expected hybrid frame")
+    };
+    let size = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+    let header: Value = serde_json::from_slice(&bytes[4..4 + size]).unwrap();
+    assert_eq!(header["streamId"], stream["result"]["stream"]["streamId"]);
+    assert_eq!(header["viewport"], open["params"]["viewport"]);
+
+    // 已入队的变更和后续缓冲消息都不能等到恢复后再执行。热装测显式撤销，冷启动测父连接 EOF。
+    let (queued, ready) = oneshot::channel();
+    host.loopback.pause_after_enqueue.replace(Some(queued));
+    for thread in ["queued", "buffered"] {
+        let mut request = open.clone();
+        request["id"] = json!(thread);
+        request["commandId"] = json!(uuid::Uuid::new_v4());
+        request["params"]["target"]["threadId"] = json!(thread);
+        write(&mut native, request).await;
+    }
+    let mut resume = tokio::time::timeout(Duration::from_secs(2), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    if install.is_some() {
+        let reply = nsh_control(
+            &mut parent,
+            "web.nativeNshRevoke",
+            json!({"expectedGeneration":host.identity.generation}),
+        )
+        .await;
+        assert!(reply["result"].is_object());
+    } else {
+        drop(parent);
+    }
+    tokio::time::timeout(Duration::from_secs(2), resume.closed())
+        .await
+        .unwrap();
+    assert!(cancel.is_cancelled());
+    assert!(!host.clients.borrow().contains_key(&id));
+    assert!(host.browsers().client(&id).is_none());
+    for thread in ["queued", "buffered"] {
+        assert!(
+            host.browsers()
+                .router
+                .bound("project", "service", thread)
+                .is_none()
+        );
+    }
+
+    // 模拟已排入独立执行器、撤权后才获调度的拉帧任务，直接核对提供方收到的 RPC。
+    let pulls = host.home.join("browser/hybrid-pulls");
+    let before = std::fs::read(&pulls).unwrap();
+    assert!(!before.is_empty());
+    let mut late = super::super::browser_service::Streams::default();
+    late.poll(host, &subscriptions.borrow(), &cancel);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), late.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(std::fs::read(&pulls).unwrap(), before);
+    drop(native);
     write(&mut socket, resize.clone()).await;
     let resized = read(&mut socket).await;
     assert_eq!(resized["result"]["admissionState"], "accepted", "{resized}");
@@ -3403,6 +3587,7 @@ async fn external_profile_journey() {
     )
     .unwrap();
     host.browsers().init(host);
+    let stop_client = fixture.client().await.with_stop_blockers();
     let provider = tokio::task::spawn_local(async move {
         let mut domains = Vec::new();
         while domains.len() < 4 {
@@ -3415,6 +3600,18 @@ async fn external_profile_journey() {
                 "browser.session.open" => json!({"confirmed":true}),
                 "browser.profile.query" => json!({"profileGeneration":1,"busy":false}),
                 "browser.profile.command" => {
+                    // 等真实写命令到达 provider 后才停机，回执前不释放命令。
+                    let receipt = stop_client
+                        .stop(
+                            &uuid::Uuid::new_v4().to_string(),
+                            &stop_client.identity().generation,
+                            crate::StopStrategy::IfIdle,
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(receipt["state"], "blocked", "{receipt}");
+                    assert_eq!(receipt["hostBlocked"], true);
+                    assert_eq!(receipt["projects"], json!([]));
                     json!({"confirmed":true,"profileGeneration":2,"busy":false,"op":"clearAll"})
                 }
                 method => panic!("unexpected browser method {method}"),
@@ -3450,6 +3647,7 @@ async fn external_profile_journey() {
             "profileId":profile,"expectedProfileGeneration":1}})).await;
     let cleared = read(&mut paired).await;
     assert_eq!(cleared["result"]["profileGeneration"], 2, "{cleared}");
+    assert!(!host.browsers().blocks_idle_stop());
     write(&mut desktop, query).await;
     let local = read(&mut desktop).await;
     assert_eq!(local["result"]["profileGeneration"], 1, "{local}");
@@ -3860,7 +4058,7 @@ async fn clear_cache_keeps_concurrent_frame_subscribers_alive_under_profile_lock
             let mut streams = Streams::default();
             subs.open(page.clone(), &json!({"frames":true,"maxFps":10}), true)
                 .unwrap();
-            streams.poll(host, &subs);
+            streams.poll(host, &subs, &CancellationToken::new());
             let frame = tokio::time::timeout(Duration::from_secs(2), streams.next())
                 .await
                 .unwrap()
@@ -4290,4 +4488,419 @@ async fn rejected_persistent_workspace_open_releases_only_rejected_thread_and_pr
             assert_eq!(d_retry["error"]["code"], "CONTROL_BUSY", "{d_retry}");
         })
         .await;
+}
+
+#[test]
+fn browser_retire_removes_disconnected_sessions_but_keeps_shutdown_failures() {
+    use std::io::ErrorKind;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    let loopback = Loopback::default();
+    loopback
+        .sessions
+        .borrow_mut()
+        .insert("other".into(), ("active".into(), client));
+    for kind in [
+        ErrorKind::NotConnected,
+        ErrorKind::ConnectionReset,
+        ErrorKind::BrokenPipe,
+        ErrorKind::PermissionDenied,
+    ] {
+        loopback.sessions.borrow_mut().insert(
+            "old".into(),
+            ("retired".into(), socket.try_clone().unwrap()),
+        );
+        let result = loopback.retire_sessions("retired", |_| Err(kind.into()));
+        let failed = kind == ErrorKind::PermissionDenied;
+        assert_eq!(result.is_err(), failed, "{kind:?}");
+        let sessions = loopback.sessions.borrow();
+        assert_eq!(sessions.contains_key("old"), failed);
+        assert!(sessions.contains_key("other"));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn browser_native_control_socket_binds_only_the_authenticated_parent() {
+    tokio::task::LocalSet::new()
+        .run_until(exercise_native_control())
+        .await;
+}
+
+async fn exercise_native_control() {
+    let mut f = Fixture::start().await;
+    browser_project_with_tools(&mut f, "project", true).await;
+    let host = &f.host;
+    let ticket = f.client().await.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+    let mut parent = connect(&ticket, ELECTRON_ORIGIN).await;
+    let mut msg = hello(&ticket);
+    msg["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "browserNativeParentV1"]);
+    write(&mut parent, msg).await;
+    let parent_id = read(&mut parent).await["result"]["connectionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut socket = tokio::io::BufReader::new(
+        tokio::net::UnixStream::connect(&host.identity.socket_path)
+            .await
+            .unwrap(),
+    );
+    let mut reg = json!({"expectedGeneration":host.identity.generation,"parentConnectionId":"not-the-parent","projectId":"project","viewGen":1,"captureGranted":true,"origin":"https://example.org"});
+    for (method, params, ok) in [
+        (
+            "hello",
+            json!({"protocolVersions":[1],"capabilities":["browserNativeV1"],"authToken":host.token}),
+            true,
+        ),
+        ("browser.native.register", reg.clone(), false),
+        (
+            "browser.native.register",
+            {
+                reg["parentConnectionId"] = json!(parent_id);
+                reg.clone()
+            },
+            true,
+        ),
+        ("browser.native.register", reg.clone(), false),
+        (
+            "browser.native.focusChanged",
+            json!({"expectedGeneration":host.identity.generation,"parentConnectionId":parent_id,"viewGen":2,"focused":true}),
+            false,
+        ),
+        (
+            "browser.native.focusChanged",
+            json!({"expectedGeneration":host.identity.generation,"parentConnectionId":parent_id,"viewGen":1,"focused":true}),
+            true,
+        ),
+        (
+            "browser.native.register",
+            {
+                reg["viewGen"] = json!(2);
+                reg
+            },
+            true,
+        ),
+        (
+            "browser.native.focusChanged",
+            json!({"expectedGeneration":host.identity.generation,"parentConnectionId":parent_id,"viewGen":1,"focused":false}),
+            false,
+        ),
+        (
+            "browser.native.focusChanged",
+            json!({"expectedGeneration":host.identity.generation,"parentConnectionId":parent_id,"viewGen":2,"focused":true}),
+            true,
+        ),
+    ] {
+        wire::write(
+            socket.get_mut(),
+            &json!({"version":1,"id":"request","method":method,"params":params}),
+        )
+        .await
+        .unwrap();
+        let reply = wire::read(&mut socket).await.unwrap().unwrap();
+        assert_eq!(reply["result"].is_object(), ok, "{method}: {reply}");
+        if ok && method != "hello" {
+            assert_eq!(reply["result"]["nativeWebViewWriteReady"], false);
+        }
+    }
+    let router = &host.browsers().router;
+    router.test_write_ready.set(true);
+    let service = host.slots.borrow()["project"].service.clone().unwrap();
+    let close = host
+        .schedules
+        .connections
+        .connect_test_core(host.clone(), "project", service)
+        .await
+        .unwrap();
+    host.gateway.workbench.test_source("host");
+    for request in ["cancel", "reject", "reject", "cancel", "ok"] {
+        let mut params = json!({"requestId":request});
+        let mut prepared = crate::server::execution_preparation::prepare_core(
+            host,
+            &parent_id,
+            "host",
+            "project",
+            "areal/thread/start",
+            &mut params,
+        )
+        .await
+        .unwrap();
+        assert!(router.bound("project", "service", "thread").is_none());
+        if request == "cancel" {
+            drop(prepared);
+            continue;
+        }
+        assert_eq!(
+            prepared.dispatch("host", &params).await.is_ok(),
+            request == "ok"
+        );
+    }
+    assert!(matches!(
+        router.bound("project", "service", "thread"),
+        Some(crate::server::browser_service::BrowserProvider::NativeWebView(_))
+    ));
+    let lease = host.browsers().leases.borrow()["project"].clone();
+    let rpc = |method, params: Value| {
+        let lease = &lease;
+        async move {
+            crate::server::schedule_connection::browser_callback(
+                host,
+                "project",
+                "service",
+                Some(lease),
+                method,
+                &params,
+                || true,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let mut params = json!({"threadId":"thread","tool":"browser_v1","callId":"call","turnId":"turn","itemId":"item","hostGeneration":"generation","arguments":{"operation":"describe"}});
+    let description = rpc("item/tool/call", params.clone()).await;
+    let page: Value =
+        serde_json::from_str(description["contentItems"][0]["text"].as_str().unwrap()).unwrap();
+    params["arguments"] = json!({"operation":"navigate","parameters":{"pageId":page["pageId"],"url":"https://example.org/new"}});
+    let plan = rpc("areal/browser/prepare", params.clone()).await;
+    params["browserApproval"] = json!({"plan":plan});
+    let peer = async {
+        let exec = wire::read(&mut socket).await.unwrap().unwrap();
+        assert_eq!(exec["method"], "browser.native.exec");
+        assert_eq!(exec["params"]["callId"], "call");
+        drop(socket);
+    };
+    let (result, ()) = tokio::join!(rpc("item/tool/call", params), peer);
+    assert_eq!(
+        result,
+        json!({"success":false,"contentItems":[],"structuredContent":{"code":"outcome_unknown","dispatch":"unknown"}})
+    );
+    assert_chat_after_revocation(host, &parent_id).await;
+    close();
+}
+
+async fn assert_chat_after_revocation(host: &Rc<Host>, parent: &str) {
+    let mut params = json!({"requestId":"chat","threadId":"thread"});
+    let mut chat = crate::server::execution_preparation::prepare_core(
+        host,
+        parent,
+        "host",
+        "project",
+        "areal/turn/start",
+        &mut params,
+    )
+    .await
+    .unwrap();
+    assert!(chat.browser_lease().is_none());
+    assert_eq!(
+        chat.dispatch("host", &params).await.unwrap()["turn"]["id"],
+        "turn"
+    );
+}
+
+async fn native_core() -> (Fixture, Box<dyn Fn()>, tokio::sync::mpsc::Receiver<Value>) {
+    let mut f = Fixture::start().await;
+    browser_project_with_tools(&mut f, "project", true).await;
+    let host = &f.host;
+    let events = host.browsers().router.test_native_view();
+    let service = host.slots.borrow()["project"].service.clone().unwrap();
+    let close = host
+        .schedules
+        .connections
+        .connect_test_core(host.clone(), "project", service)
+        .await
+        .unwrap();
+    host.gateway.workbench.test_source("host");
+    (f, close, events)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_creation_keeps_core_receipt_when_view_disconnects_during_start() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (f, close, _events) = native_core().await;
+            let host = &f.host;
+            let router = &host.browsers().router;
+            let mut params =
+                json!({"requestId":"create","firstInput":[{"type":"text","text":"hello"}]});
+            let mut prepared = crate::server::execution_preparation::prepare_core(
+                host,
+                "parent",
+                "host",
+                "project",
+                "areal/thread/start",
+                &mut params,
+            )
+            .await
+            .unwrap();
+            let mut start = Box::pin(prepared.dispatch("host", &params));
+            assert!(futures_util::poll!(start.as_mut()).is_pending());
+            router.disconnect("native");
+            assert_eq!(start.await.unwrap()["thread"]["id"], "thread");
+            assert!(matches!(
+                router.bound("project", "service", "thread"),
+                Some(crate::server::browser_service::BrowserProvider::NativeWebView(_))
+            ));
+            assert_chat_after_revocation(host, "reconnected").await;
+            close();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_existing_turn_releases_on_drop_and_rejection_then_desktop_binds_parent() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (f, close, _events) = native_core().await;
+            let host = &f.host;
+            let router = &host.browsers().router;
+            for request in ["cancel", "reject"] {
+                let mut params = json!({"requestId":request,"threadId":"existing"});
+                let mut prepared = crate::server::execution_preparation::prepare_core(
+                    host,
+                    "parent",
+                    "host",
+                    "project",
+                    "areal/turn/start",
+                    &mut params,
+                )
+                .await
+                .unwrap();
+                assert!(prepared.browser_lease().is_some());
+                assert!(router.bound("project", "service", "existing").is_none());
+                if request == "reject" {
+                    let error = prepared.dispatch("host", &params).await.unwrap_err();
+                    let rpc = error
+                        .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
+                        .unwrap();
+                    assert_eq!(rpc.0["data"]["outcome"]["kind"], "rejected");
+                }
+            }
+            assert!(router.bound("project", "service", "existing").is_none());
+            let params = json!({
+                "requestId":uuid::Uuid::new_v4(),"threadId":"desktop","expectedConfigRevision":1,
+                "intent":{"type":"edit","expectedTurnId":"previous","itemId":"i",
+                    "input":[{"type":"text","text":"new"}]}
+            });
+            let result = crate::server::workbench_submissions::submit_desktop_turn(
+                host, "parent", "host", "project", params,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["turn"]["id"], "turn");
+            assert!(matches!(
+                router.bound("project", "service", "desktop"),
+                Some(crate::server::browser_service::BrowserProvider::NativeWebView(_))
+            ));
+            close();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn local_create_rejects_before_admission_with_matching_command() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        register_runtime_project(&fixture.host);
+        let host = &fixture.host;
+        let mut local = super::super::gateway_owner::LocalSession::new(host.clone(), "local".into()).unwrap();
+        for code in ["INVALID_PARAMS", "FORBIDDEN", "CORE_UNAVAILABLE"] {
+            let command = uuid::Uuid::new_v4().to_string();
+            let mut raw = json!({"version":1,"id":"create","method":"session.create","commandId":command,
+                "context":{"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0},"params":{}});
+            if code == "INVALID_PARAMS" {
+                raw["params"] = json!({"firstMessage":{"text":""}});
+            }
+            if code == "CORE_UNAVAILABLE" {
+                host.slots.borrow_mut().get_mut("project").unwrap().state = "starting".into();
+            }
+            let device = (code == "FORBIDDEN").then_some("revoked");
+            let reply = local_request(host, &mut local, device, false, raw.clone()).await;
+            assert_eq!(reply["error"]["code"], code, "{reply}");
+            assert_eq!(reply["error"]["commandId"], command, "{reply}");
+            assert_eq!(reply["error"]["submissionUnknown"], false, "{reply}");
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            snapshot["pending"].as_array_mut().unwrap().push(json!({
+                "method":"areal/thread/start", "operationId":command, "params":{"requestId":command},
+                "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop",
+                    "projectId":"project","method":"session.create","commandId":command}
+            }));
+            host.journal.native_replace("project", revision, snapshot).unwrap();
+            let repeated = local_request(host, &mut local, device, false, raw).await;
+            assert_eq!(repeated["error"]["code"], code, "{repeated}");
+            assert_ne!(repeated["error"]["submissionUnknown"], false, "{repeated}");
+        }
+    }).await;
+}
+
+async fn nsh_control(
+    socket: &mut tokio::io::BufReader<tokio::net::UnixStream>,
+    method: &str,
+    params: Value,
+) -> Value {
+    wire::write(
+        socket.get_mut(),
+        &json!({"version":1,"id":"nsh","method":method,"params":params}),
+    )
+    .await
+    .unwrap();
+    wire::read(socket).await.unwrap().unwrap()
+}
+
+async fn nsh_parent(host: &Host) -> tokio::io::BufReader<tokio::net::UnixStream> {
+    let mut socket = tokio::io::BufReader::new(
+        tokio::net::UnixStream::connect(&host.identity.socket_path)
+            .await
+            .unwrap(),
+    );
+    let hello=nsh_control(&mut socket,"hello",json!({"protocolVersions":[1],"capabilities":["nativeNshDesktopV1"],"authToken":host.token})).await;
+    assert!(
+        hello["result"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("nativeNshDesktopV1"))
+    );
+    socket
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_nsh_parent_revokes_active_and_unused_tickets() {
+    tokio::task::LocalSet::new().run_until(async {
+        let f=Fixture::start().await;
+        let host=&f.host;
+        let args=json!({"expectedGeneration":host.identity.generation});
+        assert!(f.client().await.web_ticket(NSH_ORIGIN).await.is_err());
+        for explicit in [true,false] {
+            let mut parent=nsh_parent(host).await;
+            let mut unrelated=nsh_parent(host).await;
+            assert!(nsh_control(&mut parent,"web.nativeNshTicket",json!({"expectedGeneration":"old"})).await["error"].is_object());
+            let mut issue=async || -> LocalWebTicketResult {
+                serde_json::from_value(nsh_control(&mut parent,"web.nativeNshTicket",args.clone()).await["result"].clone()).unwrap()
+            };
+            let active=issue().await;
+            let unused=issue().await;
+            assert_eq!(active.origin,NSH_ORIGIN);
+            let mut http=connect(&active,&host.loopback.endpoint().unwrap().origin).await;
+            write(&mut http, hello(&active)).await;
+            closed(&mut http).await;
+            let mut ws=browser_socket(&active).await;
+            let id=host.loopback.native.borrow().keys().next().unwrap().clone();
+            let desktop=host.browsers().client(&id).unwrap().desktop.unwrap();
+            assert!(desktop.bound(host,&id));
+            assert!(!desktop.electron(host));
+            assert!(!desktop.bound(host,"wrong"));
+            assert!(nsh_control(&mut unrelated,"web.nativeNshRevoke",args.clone()).await["result"].is_object());
+            assert!(desktop.current(host));
+            if explicit {
+                assert!(nsh_control(&mut parent,"web.nativeNshRevoke",args.clone()).await["result"].is_object());
+                assert!(!desktop.current(host));
+            } else {
+                drop(parent);
+            }
+            closed(&mut ws).await;
+            assert!(!desktop.current(host));
+            let mut pending=connect(&unused,NSH_ORIGIN).await;
+            write(&mut pending,hello(&unused)).await;
+            closed(&mut pending).await;
+        }
+    }).await;
 }

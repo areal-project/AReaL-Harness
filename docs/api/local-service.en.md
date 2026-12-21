@@ -59,6 +59,8 @@ Descriptor fields are defined in [local-service-v1.json](../../schemas/local-ser
 | `hostPid`, `corePid` | Diagnostic only; never signal a stale PID from discovery |
 | `state` | `ready`, `stopping`, `stopped` or `unavailable` |
 
+NSH Mode A uses a process-owned read-only loopback snapshot when the native parent negotiates `surfaceV2`. Closing the last view or losing the parent disarms the listener. A new connection binds a fresh document to its Host port. Ordinary Web stays on the Host snapshot and Electron keeps its packaged scheme. See [Mode A](../api/host.en.md#mode-a-management-windows).
+
 ## Published task catalog preview
 
 Trusted local callers can read the published scheduled-task catalog before connecting to the execution Core for live state:

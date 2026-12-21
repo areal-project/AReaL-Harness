@@ -200,6 +200,22 @@ for (const transport of ['local','remote','loopback']) {
     validate(entry.request, request, false);
   }
 }
+const drain = schema.$defs.LocalProjectRuntimeDrainRequest.examples[0].params;
+for (const field of ['requestId','projectId','expectedServiceGeneration','expectedRuntimeEpoch','strategy','timeoutMs']) {
+  const missing = {...drain};
+  delete missing[field];
+  validate('#/$defs/LocalProjectRuntimeDrainParams', missing, false);
+}
+for (const invalid of [{strategy:'cancel'},{expectedRuntimeEpoch:''},{timeoutMs:0},{timeoutMs:60001}]) {
+  validate('#/$defs/LocalProjectRuntimeDrainParams', {...drain,...invalid}, false);
+}
+for (const transport of ['remote','loopback']) {
+  assert(!schema['x-current'][transport].methods['project.runtimeDrain']);
+}
+validate('#/$defs/HostStopReceipt', {...schema.$defs.LocalHostStopResult.examples[0],state:'partial'});
+const nativeStatus = schema.$defs.BrowserNativeStatus.examples[0];
+validate('#/$defs/LocalResponse', {version:1,id:'register',result:nativeStatus});
+validate('#/$defs/LocalNotification', schema.$defs.BrowserNativeExec.examples[0]);
 const canonicalUuid = '01234567-89ab-cdef-0123-456789abcdef';
 const stopState = {hostId:canonicalUuid,generation:canonicalUuid,state:'attachable'};
 for (const state of ['attachable','stopping','unsettled']) validate('#/$defs/LocalHostStopStateResult',{...stopState,state});

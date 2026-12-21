@@ -68,59 +68,10 @@ impl Page {
         let w = self.viewport.borrow()["width"].as_u64().unwrap();
         let h = self.viewport.borrow()["height"].as_u64().unwrap();
         if matches!(method, "browser.capture" | "item/tool/call") {
-            let bytes = STANDARD.decode(id_bytes(result)?)?;
-            ensure!(
-                bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
-                "CAPTURE_BLOCKED"
-            );
-            let width = u32::from_be_bytes(bytes[16..20].try_into()?) as u64;
-            let height = u32::from_be_bytes(bytes[20..24].try_into()?) as u64;
-            let command = &params["arguments"]["parameters"]["command"];
-            if method == "item/tool/call"
-                && command["method"] == "screenshot"
-                && command["fullPage"] == true
-            {
-                ensure!(
-                    (1..=4096).contains(&width)
-                        && (1..=8192).contains(&height)
-                        && width * height <= 8388608,
-                    "CAPTURE_BLOCKED"
-                );
-            } else {
-                ensure!(
-                    (1..=w).contains(&width) && (1..=h).contains(&height),
-                    "CAPTURE_BLOCKED"
-                );
-            }
-            let service = host.slots.borrow()[&self.project]
-                .service
-                .clone()
-                .context("STALE_GENERATION")?;
             let state = self.snapshot();
             let thread = id(&state["fence"]["page"]["target"]["threadId"])?;
-            let size = bytes.len();
-            let owner = if method == "item/tool/call" {
-                Some(areal_protocol::blob::ToolBlobOwner::ByItem {
-                    turn_id: id(&params["turnId"])?.to_owned(),
-                    item_id: id(&params["itemId"])?.to_owned(),
-                    generation: id(&params["hostGeneration"])?.to_owned(),
-                })
-            } else {
-                None
-            };
-            let blob = crate::server::conversation_media::upload_owned(
-                &service,
-                thread,
-                "image/png",
-                bytes,
-                owner,
-            )
-            .await?;
-            ensure!(blob["mimeType"] == "image/png", "CAPTURE_BLOCKED");
-            let mut value = json!({"captureId":validate_uuid(&result["captureId"])?,"mediaRef":blob["uri"],"mime":"image/png","width":width,"height":height});
-            if method == "item/tool/call" {
-                value["sizeBytes"] = json!(size);
-            } else {
+            let value = upload(host, &self.project, thread, method, params, result, (w, h)).await?;
+            if method != "item/tool/call" {
                 self.capture.replace(Some(value.clone()));
                 self.selection.take();
             }
@@ -237,7 +188,12 @@ pub(in crate::server) struct Streams {
     pending: JoinSet<Result<Frame>>,
 }
 impl Streams {
-    pub fn poll(&mut self, host: &Rc<Host>, subscriptions: &Subscriptions) {
+    pub fn poll(
+        &mut self,
+        host: &Rc<Host>,
+        subscriptions: &Subscriptions,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) {
         self.next
             .retain(|key, _| subscriptions.streams().any(|(id, _, _)| key == id));
         if !self.pending.is_empty() {
@@ -260,10 +216,17 @@ impl Streams {
             let navigation = subscriptions.navigation(subscription);
             let subscription = subscription.to_string();
             let stream = stream.clone();
+            let cancel = cancel.clone();
             self.pending.spawn_local(async move{
+                ensure!(!cancel.is_cancelled(), "FORBIDDEN");
                 page.current(&host,true)?;
                 let fence=state["fence"].clone();
-                let reply=host.browsers().deployment()?.request_checked("frame",&fence,&stream,||{page.current(&host,true)?;page.validate(&fence)}).await?;
+                let reply=host.browsers().deployment()?.request_checked("frame",&fence,&stream,||{
+                    // 独立拉帧任务连接到提供方时，父连接可能已撤权。
+                    ensure!(!cancel.is_cancelled(), "FORBIDDEN");
+                    page.current(&host,true)?;
+                    page.validate(&fence)
+                }).await?;
                 if reply["changed"]==true{
                     ensure!(!page.input_pending.get(),"CONTROL_BUSY");
                     page.refresh(&host,&fence,&reply).await?;
@@ -293,6 +256,103 @@ impl Streams {
         self.pending.join_next().await?.ok()?.ok()
     }
 }
+async fn upload(
+    host: &Host,
+    project: &str,
+    thread: &str,
+    method: &str,
+    params: &Value,
+    result: &Value,
+    (w, h): (u64, u64),
+) -> Result<Value> {
+    let bytes = STANDARD.decode(id_bytes(result)?)?;
+    ensure!(
+        bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+        "CAPTURE_BLOCKED"
+    );
+    let width = u32::from_be_bytes(bytes[16..20].try_into()?) as u64;
+    let height = u32::from_be_bytes(bytes[20..24].try_into()?) as u64;
+    let command = &params["arguments"]["parameters"]["command"];
+    if method == "item/tool/call"
+        && command["method"] == "screenshot"
+        && command["fullPage"] == true
+    {
+        ensure!(
+            (1..=4096).contains(&width)
+                && (1..=8192).contains(&height)
+                && width * height <= 8388608,
+            "CAPTURE_BLOCKED"
+        );
+    } else {
+        ensure!(
+            (1..=w).contains(&width) && (1..=h).contains(&height),
+            "CAPTURE_BLOCKED"
+        );
+    }
+    let service = host
+        .slots
+        .borrow()
+        .get(project)
+        .context("STALE_GENERATION")?
+        .service
+        .clone()
+        .context("STALE_GENERATION")?;
+
+    let size = bytes.len();
+    let owner = if method == "item/tool/call" {
+        Some(areal_protocol::blob::ToolBlobOwner::ByItem {
+            turn_id: id(&params["turnId"])?.to_owned(),
+            item_id: id(&params["itemId"])?.to_owned(),
+            generation: id(&params["hostGeneration"])?.to_owned(),
+        })
+    } else {
+        None
+    };
+    let blob = crate::server::conversation_media::upload_owned(
+        &service,
+        thread,
+        "image/png",
+        bytes,
+        owner,
+    )
+    .await?;
+    ensure!(blob["mimeType"] == "image/png", "CAPTURE_BLOCKED");
+    let mut value = json!({"captureId":validate_uuid(&result["captureId"])?,"mediaRef":blob["uri"],"mime":"image/png","width":width,"height":height});
+
+    if method == "item/tool/call" {
+        value["sizeBytes"] = json!(size);
+    }
+    Ok(value)
+}
+
+pub(super) async fn native_media(
+    host: &Host,
+    project: &str,
+    page: &str,
+    params: &Value,
+    result: &Value,
+) -> Result<Value> {
+    let media = upload(
+        host,
+        project,
+        id(&params["threadId"])?,
+        "item/tool/call",
+        params,
+        result,
+        (4096, 4096),
+    )
+    .await?;
+    Ok(tool_media(&json!(page), &media))
+}
+
+pub(super) fn tool_media(page: &Value, media: &Value) -> Value {
+    let text = json!({"pageId":page,"observationId":media["captureId"],"width":media["width"],"height":media["height"]});
+    json!({"success":true,"contentItems":[
+    {"type":"inputText","text":text.to_string()},
+    {"type":"arealMedia","modality":"image","media":{"uri":media["mediaRef"],"mimeType":"image/png","sizeBytes":media["sizeBytes"]}}
+    ]})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,17 +7,27 @@ pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub(super) struct Rotation {
     disabled: bool,
+    pending: Option<Journal>,
 }
 
-pub(super) fn eligible(status: &Value) -> bool {
-    status["runtime"]["rotationRecommended"] == true
-        && status["runtime"]["admissionOpen"] == true
+/// 自动与显式轮换共用此判据，缺少必要证据时拒绝。
+fn rotation_idle(status: &Value) -> bool {
+    status["runtime"]["admissionOpen"] == true
         && status["runtime"]["recovery"].is_null()
         && status["runtime"]["activeProcesses"] == 0
+        && status["activeTurns"].as_array().is_some_and(Vec::is_empty)
+        && status["capacity"]["activeTurns"] == 0
+        && status["unresolvedTools"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
         && status["lifecycle"]["version"] == 1
         && status["lifecycle"]["admission"] == "open"
         && status["lifecycle"]["ifIdle"]["allowed"] == true
         && status["lifecycle"]["settled"]["allowed"] == true
+}
+
+pub(super) fn eligible(status: &Value) -> bool {
+    status["runtime"]["rotationRecommended"] == true && rotation_idle(status)
 }
 
 async fn admit(service: &Service, shutdown: &CancellationToken) -> Option<Value> {
@@ -54,13 +64,185 @@ pub(super) async fn probe_status(
     Some((snapshot, status))
 }
 
+pub(super) struct Explicit {
+    pub command: areal_protocol::service::RuntimeDrain,
+    pub socket: UnixStream,
+}
+
+pub(super) enum Trigger {
+    Automatic(Service, Value),
+    Explicit(Explicit),
+}
+
+struct Journal {
+    path: PathBuf,
+    record: Value,
+}
+impl Journal {
+    fn save(&mut self, state: &str, status: Option<&Value>) -> Result<()> {
+        let receipt = &mut self.record["receipt"];
+        receipt["state"] = json!(state);
+        if let Some(status) = status {
+            if state == "blocked" {
+                let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+                receipt["blockedCounts"] = json!({
+                    "activeTurns":count(&status["activeTurns"]).max(status["capacity"]["activeTurns"].as_u64().unwrap_or(0) as usize),
+                    "activeProcesses":status["runtime"]["activeProcesses"].as_u64().unwrap_or(0),
+                    "unresolvedTools":count(&status["unresolvedTools"]),
+                    "resources":count(&status["resources"]),
+                    "idleReasons":count(&status["lifecycle"]["ifIdle"]["reasons"])
+                });
+            } else if state == "completed" {
+                receipt["newRuntimeEpoch"] = status["runtime"]["runtimeEpoch"].clone();
+                receipt["cleanupConfirmed"] = json!(true);
+            }
+        }
+        storage::write(&self.path, &self.record)
+    }
+}
+
+impl Explicit {
+    async fn send(&mut self, response: Response) -> Result<()> {
+        let mut bytes = serde_json::to_vec(&response)?;
+        bytes.push(b'\n');
+        timeout(Duration::from_secs(2), self.socket.write_all(&bytes)).await??;
+        Ok(())
+    }
+    async fn prepare(
+        mut self,
+        service: &Service,
+        directory: &std::path::Path,
+        stopping: &StopState,
+        shutdown: &CancellationToken,
+    ) -> Result<Option<(Value, Journal)>> {
+        if stopping.stopping
+            || shutdown.is_cancelled()
+            || !matches!(
+                storage::has_admitted_stop_receipt(directory, &service.identity),
+                Ok(false)
+            )
+        {
+            return Ok(None);
+        }
+        let Some((status, mut journal)) = (tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => return Ok(None),
+            result = self.preflight(service,directory) => result?,
+        }) else {
+            return Ok(None);
+        };
+        // Ready 后只有确认字节允许派发；断连、停机和超时均留下未派发凭据。
+        let confirmed = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => false,
+            result = async {
+                self.send(Response::RuntimeDrainReady).await?;
+                Ok::<_,anyhow::Error>(timeout(Duration::from_secs(3), self.socket.read_u8()).await??)
+            } => matches!(result, Ok(b'1')),
+        };
+        if !confirmed {
+            journal.record["evidence"] = json!({"dispatch":"notDispatched"});
+            journal.save("blocked", Some(&status))?;
+            return Ok(None);
+        }
+        journal.save("acceptedPending", None)?;
+        Ok(Some((status, journal)))
+    }
+
+    async fn preflight(
+        &mut self,
+        service: &Service,
+        directory: &std::path::Path,
+    ) -> Result<Option<(Value, Journal)>> {
+        use areal_protocol::service::Owner;
+        let c = &self.command;
+        let rejected = |code: &str| Response::RuntimeDrainRejected { code: code.into() };
+        let path = storage::rotation_path(directory, &c.request_id);
+        ensure!(
+            uuid::Uuid::parse_str(&c.request_id).is_ok()
+                && !c.project_id.is_empty()
+                && (1..=60000).contains(&c.timeout_ms),
+            "invalid maintenance request"
+        );
+        let Some(Owner::Host {
+            host_id,
+            generation,
+        }) = &service.owner
+        else {
+            bail!("Host ownership required")
+        };
+        if host_id != &c.host_id {
+            bail!("Host identity mismatch");
+        }
+        if let Some(old) = storage::read_optional::<Value>(&path)? {
+            let response = if old["digest"] == c.digest && old["receipt"]["hostId"] == *host_id {
+                rejected("alreadyRecorded")
+            } else {
+                rejected("requestConflict")
+            };
+            self.send(response).await?;
+            return Ok(None);
+        }
+        if generation != &c.host_generation
+            || service.identity.generation != c.expected_service_generation
+        {
+            self.send(rejected("generationMismatch")).await?;
+            return Ok(None);
+        }
+        let status = timeout(
+            Duration::from_secs(3),
+            rpc(service, "areal/server/status", json!({})),
+        )
+        .await??;
+        if status["runtime"]["runtimeEpoch"] != c.expected_runtime_epoch
+            || c.expected_runtime_epoch.is_empty()
+        {
+            self.send(rejected("generationMismatch")).await?;
+            return Ok(None);
+        }
+        let journal = Journal {
+            path,
+            record: json!({"digest":c.digest,"receipt":{
+                "version":VERSION,"method":"project.runtimeDrain","requestId":c.request_id,"projectId":c.project_id,
+                "hostId":host_id,"generation":generation,"serviceId":service.identity.service_id,
+                "serviceGeneration":service.identity.generation,"previousRuntimeEpoch":c.expected_runtime_epoch,
+                "strategy":"ifIdle","cleanupConfirmed":false
+            }}),
+        };
+        Ok(Some((status, journal)))
+    }
+}
+
+fn replacement_open(status: &Value, previous: &Value) -> bool {
+    status["runtime"]["admissionOpen"] == true
+        && status["runtime"]["runtimeEpoch"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && previous != s)
+}
+
 impl Rotation {
-    pub(super) fn is_disabled(&self) -> bool {
-        self.disabled
+    pub(super) fn should_probe(&self) -> bool {
+        !self.disabled || self.pending.is_some()
+    }
+
+    // 只有成功回收旧子进程、确认 Store 释放并发布新服务后才会挂起读回。
+    fn settle_replacement(&mut self, service: &Service, status: &Value) {
+        let Some(journal) = self.pending.as_mut() else {
+            return;
+        };
+        let receipt = &journal.record["receipt"];
+        if receipt["serviceId"] == service.identity.service_id
+            && receipt["serviceGeneration"] == service.identity.generation
+            && replacement_open(status, &receipt["previousRuntimeEpoch"])
+            && journal.save("completed", Some(status)).is_ok()
+        {
+            self.pending = None;
+            self.disabled = status["runtime"]["rotationRecommended"] == true;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn execute_if_eligible(
+    pub(super) async fn execute(
         &mut self,
         spec: &LaunchSpec,
         launch: LaunchContext<'_>,
@@ -68,58 +250,91 @@ impl Rotation {
         stopping_slot: &Arc<Mutex<StopState>>,
         child: &mut Child,
         shutdown: &CancellationToken,
-        snapshot: &Service,
-        status: &Value,
+        trigger: Trigger,
     ) -> Result<()> {
-        if self.disabled || shutdown.is_cancelled() || !eligible(status) {
-            return Ok(());
-        }
-        // 与 control() 保持一致的加锁顺序：先 service 后 stopping。
         let mut service = service_slot.lock().await;
         let stopping = stopping_slot.lock().await;
-        if stopping.stopping || shutdown.is_cancelled() || service.identity != snapshot.identity {
-            return Ok(());
-        }
-        if !matches!(
-            storage::has_admitted_stop_receipt(&spec.directory()?, &service.identity),
-            Ok(false)
-        ) {
-            return Ok(());
-        }
-        // 维护不得顺便升级二进制、放宽权限或应用待重启配置。模型已支持热更新，单独核对。
-        let Ok(mut fresh) = LaunchSpec::in_bin(&spec.args, spec.bin_dir.clone()) else {
+        let directory = spec.directory()?;
+        let (status, mut journal) = match trigger {
+            Trigger::Automatic(snapshot, status) => {
+                // 自动探测可能跨过一次显式轮换，服务代际在轮换后保持不变。
+                if snapshot.identity != service.identity
+                    || snapshot.core_pid != service.core_pid
+                    || snapshot.endpoint != service.endpoint
+                {
+                    return Ok(());
+                }
+                if self.pending.is_some() {
+                    self.settle_replacement(&service, &status);
+                    return Ok(());
+                }
+                if self.disabled || !eligible(&status) {
+                    return Ok(());
+                }
+                (status, None)
+            }
+            Trigger::Explicit(request) => {
+                if self.pending.is_some() {
+                    return Ok(());
+                }
+                let Ok(Some((status, journal))) = request
+                    .prepare(&service, &directory, &stopping, shutdown)
+                    .await
+                else {
+                    return Ok(());
+                };
+                (status, Some(journal))
+            }
+        };
+        let mut record = |state: &str, status: Option<&Value>| -> Result<()> {
+            if let Some(journal) = journal.as_mut() {
+                journal.save(state, status)?;
+            }
+            Ok(())
+        };
+        let fresh = LaunchSpec::in_bin(&spec.args, spec.bin_dir.clone())
+            .ok()
+            .filter(|fresh| {
+                fresh.fingerprint == spec.fingerprint
+                    && fresh.service_id == spec.service_id
+                    && status["configuration"]["modelRevision"].as_str()
+                        == fresh.components.get("model").map(String::as_str)
+                    && !status["configuration"]["error"].is_string()
+            });
+        let Some(mut fresh) = fresh.filter(|_| {
+            !stopping.stopping
+                && !shutdown.is_cancelled()
+                && matches!(
+                    storage::has_admitted_stop_receipt(&directory, &service.identity),
+                    Ok(false)
+                )
+                && rotation_idle(&status)
+        }) else {
+            let _ = record("blocked", Some(&status));
             return Ok(());
         };
-        if fresh.fingerprint != spec.fingerprint
-            || fresh.service_id != spec.service_id
-            || status["configuration"]["modelRevision"].as_str()
-                != fresh.components.get("model").map(String::as_str)
-            || status["configuration"]["error"].is_string()
-        {
-            return Ok(());
-        }
         fresh.owner = spec.owner.clone();
-        if shutdown.is_cancelled() {
+        if record("admissionUnknown", None).is_err() {
             return Ok(());
         }
         let Some(drained) = admit(&service, shutdown).await else {
-            // 可能是并发显式 drain，或维护受理结果不明；两者都不能授权替代实例。
             return Ok(());
         };
-        // 新工作可能赢得准入锁；Core 此时返回仍开放的状态，维护只推迟，不取消它。
         if drained["draining"] != true {
+            if drained["draining"] == false && drained["lifecycle"]["admission"] == "open" {
+                let _ = record("blocked", Some(&drained));
+            }
             return Ok(());
         }
+        // 即使后续记账失败也必须完成原代清理，不能把关闭准入当作成功。
+        let _ = record("settlementIncomplete", None);
         ensure!(
             drained["lifecycle"]["ifIdle"]["allowed"] == true
                 && drained["lifecycle"]["admission"] == "draining"
                 && drained["lifecycle"]["settled"]["allowed"] == true
-                && drained["restartSafe"] == true,
+                && drained["restartSafe"] == true
+                && drained["runtime"]["runtimeEpoch"] == status["runtime"]["runtimeEpoch"],
             "Runtime rotation admission or settlement is unconfirmed"
-        );
-        eprintln!(
-            "Rotating idle Core/Runtime: {}",
-            status["runtime"]["runtimeEpoch"]
         );
         finish(child, ExitExpectation::RequireSuccess).await?;
         ensure!(
@@ -131,24 +346,51 @@ impl Rotation {
         }
         *child = start_launcher(&fresh, launch).await?;
         let next = wait_ready(&fresh, &service.identity, launch.ready, child, shutdown).await?;
-        storage::write(
-            &spec.directory()?.join("components.json"),
-            &fresh.components,
-        )?;
-        storage::write(&spec.directory()?.join("service.json"), &next)?;
+        storage::write(&directory.join("components.json"), &fresh.components)?;
+        storage::write(&directory.join("service.json"), &next)?;
         *service = next;
-        // 部署小到启动本身已达预警时，禁止在无新工作下反复重启。
-        // 新实例已就绪；辅助观察失败不能再停止它，下次维护周期继续观察。
-        self.disabled = timeout(
+        self.disabled = true;
+        self.pending = journal;
+        if let Ok(Ok(next)) = timeout(
             Duration::from_secs(3),
             rpc(&service, "areal/server/status", json!({})),
         )
         .await
-        .is_ok_and(|result| {
-            result.is_ok_and(|status| status["runtime"]["rotationRecommended"] == true)
-        });
+            && replacement_open(&next, &status["runtime"]["runtimeEpoch"])
+        {
+            if self.pending.is_some() {
+                self.settle_replacement(&service, &next);
+            } else {
+                self.disabled = next["runtime"]["rotationRecommended"] == true;
+            }
+        }
         Ok(())
     }
+}
+
+#[test]
+fn explicit_and_automatic_rotation_require_all_idle_proofs() {
+    let idle = json!({"runtime":{"rotationRecommended":true,"admissionOpen":true,"activeProcesses":0,"runtimeEpoch":"old"},"lifecycle":{"version":1,"admission":"open","ifIdle":{"allowed":true},"settled":{"allowed":true}},"unresolvedTools":[],"activeTurns":[],"capacity":{"activeTurns":0}});
+    assert!(eligible(&idle));
+    for (path, value) in [
+        ("/activeTurns", json!(["turn"])),
+        ("/capacity/activeTurns", json!(1)),
+        ("/unresolvedTools", json!([{}])),
+        ("/unresolvedTools", json!(0)),
+        ("/runtime/activeProcesses", json!(1)),
+        ("/lifecycle/ifIdle/allowed", json!(false)),
+    ] {
+        let mut busy = idle.clone();
+        *busy.pointer_mut(path).unwrap() = value;
+        assert!(!eligible(&busy));
+        assert!(!rotation_idle(&busy));
+    }
+    assert!(!replacement_open(&idle, &json!("old")));
+    let mut next = idle;
+    next["runtime"]["runtimeEpoch"] = json!("new");
+    assert!(replacement_open(&next, &json!("old")));
+    next["runtime"]["admissionOpen"] = json!(false);
+    assert!(!replacement_open(&next, &json!("old")));
 }
 
 #[cfg(test)]
@@ -156,7 +398,7 @@ mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
 
-    async fn stalled_admission(cancel: bool) {
+    async fn fixture() -> (tempfile::TempDir, Service, tokio::net::TcpListener) {
         let directory = tempfile::tempdir().unwrap();
         let auth = directory.path().join("auth.json");
         storage::write(
@@ -176,7 +418,10 @@ mod tests {
                 data_dir: directory.path().into(),
                 config_fingerprint: "fixture".into(),
             },
-            owner: None,
+            owner: Some(areal_protocol::service::Owner::Host {
+                host_id: "host".into(),
+                generation: "host-generation".into(),
+            }),
             endpoint: format!("ws://{}", listener.local_addr().unwrap()),
             web_url: String::new(),
             auth_file: auth,
@@ -185,6 +430,159 @@ mod tests {
             core_pid: 2,
             state: State::Ready,
         };
+        (directory, service, listener)
+    }
+
+    fn explicit() -> (Explicit, UnixStream) {
+        let (socket, client) = UnixStream::pair().unwrap();
+        let command = serde_json::from_value(json!({
+            "requestId":uuid::Uuid::new_v4().to_string(),"projectId":"project","hostId":"host",
+            "hostGeneration":"host-generation","expectedServiceGeneration":"fixture",
+            "expectedRuntimeEpoch":"old","strategy":"ifIdle","timeoutMs":1000,"digest":"digest"
+        }))
+        .unwrap();
+        (Explicit { socket, command }, client)
+    }
+
+    #[tokio::test]
+    async fn disconnect_after_ready_records_non_dispatch() {
+        let (directory, service, listener) = fixture().await;
+        let (request, client) = explicit();
+        let path = storage::rotation_path(directory.path(), &request.command.request_id);
+        let peer = async {
+            let mut socket = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            for method in ["initialize", "initialized", "areal/server/status"] {
+                let message = socket.next().await.unwrap().unwrap();
+                let message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!(message["method"], method);
+                if method == "initialized" {
+                    continue;
+                }
+                socket
+                    .send(tokio_tungstenite::tungstenite::Message::Text(
+                        json!({"id":message["id"],"result":{"runtime":{"runtimeEpoch":"old"}}})
+                            .to_string()
+                            .into(),
+                    ))
+                    .await
+                    .unwrap();
+            }
+            let mut reader = BufReader::new(client);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&line).unwrap()["result"],
+                "runtimeDrainReady"
+            );
+            storage::write(
+                &directory.path().join("host-admission.json"),
+                &json!({"state":"acceptedPending"}),
+            )
+            .unwrap();
+            drop(reader);
+        };
+        let shutdown = CancellationToken::new();
+        let stopping = StopState::default();
+        let (result, ()) = tokio::join!(
+            request.prepare(&service, directory.path(), &stopping, &shutdown),
+            peer
+        );
+        assert!(result.unwrap().is_none());
+        let evidence: Value = storage::read(&path).unwrap();
+        assert_eq!(evidence["receipt"]["state"], "blocked");
+        assert_eq!(evidence["evidence"]["dispatch"], "notDispatched");
+    }
+
+    #[tokio::test]
+    async fn stopping_or_unknown_stop_log_prevents_prepare_io() {
+        let (directory, service, listener) = fixture().await;
+        let shutdown = CancellationToken::new();
+        for stopping in [true, false] {
+            if !stopping {
+                let log = directory.path().join("operations");
+                storage::private_dir(&log).unwrap();
+                std::fs::write(log.join("broken.json"), b"{").unwrap();
+            }
+            let (request, mut client) = explicit();
+            let state = StopState {
+                stopping,
+                ..Default::default()
+            };
+            let result = tokio::select! {
+                result=request.prepare(&service,directory.path(),&state,&shutdown)=>result.unwrap(),
+                _=listener.accept()=>panic!("unexpected status RPC"),
+            };
+            assert!(result.is_none());
+            assert_eq!(client.read(&mut [0; 1]).await.unwrap(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_prepare_status() {
+        let (directory, service, listener) = fixture().await;
+        let (request, mut client) = explicit();
+        let shutdown = CancellationToken::new();
+        let state = StopState::default();
+        let stop = async {
+            let (_socket, _) = listener.accept().await.unwrap();
+            shutdown.cancel();
+            assert_eq!(client.read(&mut [0; 1]).await.unwrap(), 0);
+        };
+        let (result, ()) = timeout(Duration::from_secs(1), async {
+            tokio::join!(
+                request.prepare(&service, directory.path(), &state, &shutdown),
+                stop
+            )
+        })
+        .await
+        .unwrap();
+        assert!(result.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn late_readback_requires_same_service_and_open_new_epoch() {
+        let (directory, service, _listener) = fixture().await;
+        let path = directory.path().join("rotation.json");
+        let mut journal = Journal {
+            path: path.clone(),
+            record: json!({"receipt":{
+                "serviceId":"fixture","serviceGeneration":"fixture","previousRuntimeEpoch":"old","cleanupConfirmed":false
+            }}),
+        };
+        journal.save("settlementIncomplete", None).unwrap();
+        let mut rotation = Rotation {
+            disabled: true,
+            pending: Some(journal),
+        };
+        assert!(rotation.should_probe());
+        let open = json!({"runtime":{"runtimeEpoch":"new","admissionOpen":true}});
+        let mut other = service.clone();
+        other.identity.generation = "other".into();
+        rotation.settle_replacement(&other, &open);
+        rotation.settle_replacement(
+            &service,
+            &json!({"runtime":{"runtimeEpoch":"new","admissionOpen":false}}),
+        );
+        rotation.settle_replacement(
+            &service,
+            &json!({"runtime":{"runtimeEpoch":"old","admissionOpen":true}}),
+        );
+        assert_eq!(
+            storage::read::<Value>(&path).unwrap()["receipt"]["state"],
+            "settlementIncomplete"
+        );
+        rotation.settle_replacement(&service, &open);
+        let receipt = &storage::read::<Value>(&path).unwrap()["receipt"];
+        assert_eq!(receipt["state"], "completed");
+        assert_eq!(receipt["newRuntimeEpoch"], "new");
+        assert_eq!(receipt["cleanupConfirmed"], true);
+        assert!(rotation.pending.is_none());
+    }
+
+    async fn stalled_admission(cancel: bool) {
+        let (_directory, service, listener) = fixture().await;
         let (sent, entered) = tokio::sync::oneshot::channel();
         let peer = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -356,7 +754,14 @@ mod tests {
         let ctrl_stopping = stopping_slot.clone();
         let ctrl_shutdown = shutdown.clone();
         let ctrl_task = tokio::spawn(async move {
-            control(server_sock, &ctrl_service, ctrl_stopping, ctrl_shutdown).await
+            control(
+                server_sock,
+                &ctrl_service,
+                ctrl_stopping,
+                ctrl_shutdown,
+                tokio::sync::mpsc::channel(1).0,
+            )
+            .await
         });
         let req = serde_json::to_vec(&Request::Status { version: VERSION }).unwrap();
         client_sock.write_all(&req).await.unwrap();

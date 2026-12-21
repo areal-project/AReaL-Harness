@@ -55,6 +55,11 @@ export function armSafeModeRecovery(): void {
  * 保证存储配额已满或不可用时“安全模式打开”依然跳过坏会话而非退化成普通重载。
  */
 export function navigateToSafeMode(): void {
+  if (
+    typeof window !== "undefined" &&
+    /^\/(settings|tasks|bots|trajectory)(?:\/|$)/.test(window.location.pathname)
+  )
+    return;
   armSafeModeRecovery();
   if (typeof window === "undefined") return;
   if (window.location.protocol === "areal-ui:" || isDesktopEnvironment()) {

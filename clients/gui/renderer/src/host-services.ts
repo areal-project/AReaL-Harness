@@ -450,13 +450,19 @@ export function createHostReadServices(
     if (currentSession) sessionLoadTiming(currentSession.threadId)?.mark("projection");
     librarySourceId = projection.sourceId;
     if (desktop === undefined && client.snapshot().connection === "ready") {
-      lastReadyCapabilities = hostPlatformCapabilities(client, desktop, librarySourceId);
+      lastReadyCapabilities = hostPlatformCapabilities(
+        client,
+        desktop,
+        librarySourceId,
+        options.scopedSurface,
+      );
     }
   }
 
   let activeProjectId: string | undefined;
 
   function scheduleAuxRefresh() {
+    if (options.scopedSurface === "settings") return;
     if (auxRefreshTimer !== undefined) return;
     // 延后目录、任务和环境巡检等次级刷新，让主线程和 Host 连接先完成首屏与会话恢复；高频更新合并为单次宏任务。
     auxRefreshTimer = setTimeout(() => {
@@ -2020,6 +2026,7 @@ export function createHostReadServices(
     options.events,
     globalThis.document,
     () => librarySourceId,
+    options.scopedSurface,
   );
   const unavailable = () => Promise.reject(new Error("此功能需要桌面应用"));
   const hostCommand = hostDesktopCommand(
@@ -2030,6 +2037,7 @@ export function createHostReadServices(
       publish();
     },
     () => librarySourceId,
+    options.scopedSurface,
   );
   const openExternal = desktop?.openExternal ?? openInBrowser;
   const command = desktopWindowCommand(
@@ -2119,15 +2127,28 @@ export function createHostReadServices(
     }),
     command,
     openExternal,
+    ...(options.scopedSurface === "settings"
+      ? {
+          scopedSettingsRead: (method) => client.scopedSettingsRead(method) as Promise<Data>,
+        }
+      : {}),
     get capabilities() {
       if (desktop !== undefined) return hostPlatformCapabilities(client, desktop, librarySourceId);
       if (client.snapshot().connection === "ready") {
         // 连接就绪时按 Host 权威授权刷新能力；临时断线重连期间保留上次已授权能力，
         // 避免网页工作台瞬时退回只读并卸载输入框/排队编辑态（写操作仍受连接状态拦截）。
-        lastReadyCapabilities = hostPlatformCapabilities(client, desktop, librarySourceId);
+        lastReadyCapabilities = hostPlatformCapabilities(
+          client,
+          desktop,
+          librarySourceId,
+          options.scopedSurface,
+        );
         return lastReadyCapabilities;
       }
-      return lastReadyCapabilities ?? hostPlatformCapabilities(client, desktop, librarySourceId);
+      return (
+        lastReadyCapabilities ??
+        hostPlatformCapabilities(client, desktop, librarySourceId, options.scopedSurface)
+      );
     },
     reads,
     writes,

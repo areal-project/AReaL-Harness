@@ -8,6 +8,8 @@
 
 共享 Host 落地后仍有三个客户端入口：GUI 经 Electron Main 的 48 个桌面命令，远程网页与手机经 Host 内的 Remote Gateway，TUI、CLI 与本地网页向 Host 取 Core 描述后直连 Core。界面也有四份：GUI Renderer、远程网页、手机页面和 `clients/web`。发送、停止、审批、配置与队列在 Main（JS）和 Gateway（Rust）各实现一遍。Main 仍持有约 2.7 万行业务代码，浏览器与手机无法复用。
 
+原生父连接协商 `surfaceV2` 后，NSH 模式 A 从客户端进程持有的只读回环快照加载。关闭最后一个视图或父连接断开即停止提供资源，重连后新文档绑定新连接的 Host 端口。普通 Web 仍使用 Host 内快照，Electron 沿用包内协议。详见[模式 A](../api/host.md#模式-a-独立管理页)。
+
 ## 决策
 
 1. **客户端只是投影。** 客户端只保存可重建的投影和未发送草稿。Thread、Turn、Task、回执以 Core 为准，跨项目数据以 Host 为准。

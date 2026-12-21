@@ -1,0 +1,1330 @@
+[
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1"
+    ],
+    "pageOrigin": "http://127.0.0.1:45124",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45124",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v1"
+    ],
+    "echo": [
+      "surface-v1"
+    ],
+    "name": "v1",
+    "stage": "live",
+    "error": null
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "v2",
+    "stage": "live",
+    "error": null
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:65536"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "port",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:0"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "zero",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:80"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "default",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123/"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "path",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:012"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "leading",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": null
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "null",
+    "stage": "mint",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "paired",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "paired",
+    "stage": "mint",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "electron",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "electron",
+    "stage": "mint",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "remote",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "remote",
+    "stage": "mint",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "unnegotiated",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "unnegotiated",
+    "stage": "mint",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45124"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "same",
+    "stage": "mint",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "http",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "http",
+    "stage": "redeem",
+    "error": "FORBIDDEN"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:451231",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "wrongOrigin",
+    "stage": "upgrade",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none",
+      "Cookie": "fixture"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "cookie",
+    "stage": "upgrade",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "reuse",
+    "stage": "upgrade",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "disconnect",
+    "stage": "upgrade",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "full",
+    "stage": "upgrade",
+    "error": 503
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2",
+      "surface-v1"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "dual",
+    "stage": "hello",
+    "error": "close"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v1"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "downgrade",
+    "stage": "hello",
+    "error": "close"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v1"
+    ],
+    "name": "echo",
+    "stage": "echo",
+    "error": "close"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket/",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "wrongPath",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000,
+      "other": true
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "extra",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": null,
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "nullProtocol",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 1
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "expired",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45124",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "wrongPage",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "none"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v1",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "wrongProtocol",
+    "stage": "bootstrap",
+    "error": "INVALID_PARAMS"
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "cross-site"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "cross-site",
+    "stage": "asset",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": "same-site"
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "same-site",
+    "stage": "asset",
+    "error": 403
+  },
+  {
+    "parent": "nativeNsh",
+    "negotiated": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surfaceV2"
+    ],
+    "pageOrigin": "http://127.0.0.1:45123",
+    "hostOrigin": "http://127.0.0.1:45124",
+    "headers": {
+      "Origin": "http://127.0.0.1:45123",
+      "Sec-Fetch-Site": null
+    },
+    "mint": {
+      "surface": "bots",
+      "windowInstanceId": "b0b99ee2-6e80-4453-87ed-7430cb62e010",
+      "committedDocumentGeneration": 1,
+      "pageOrigin": "http://127.0.0.1:45123"
+    },
+    "redeem": "parent",
+    "result": {
+      "version": 1,
+      "hostId": "host",
+      "generation": "gen",
+      "origin": "http://127.0.0.1:45124",
+      "websocketUrl": "ws://127.0.0.1:45124/host/socket",
+      "surfaceProtocol": "surface-v2",
+      "pageOrigin": "http://127.0.0.1:45123",
+      "scopedWsTicket": "fixture",
+      "expiresAt": 4102444800000
+    },
+    "hello": [
+      "gui-read-v1",
+      "gui-write-v1",
+      "surface-v2"
+    ],
+    "echo": [
+      "surface-v2"
+    ],
+    "name": "missing",
+    "stage": "asset",
+    "error": 403
+  }
+]

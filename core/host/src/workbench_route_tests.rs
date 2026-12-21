@@ -5043,3 +5043,86 @@ async fn host_restart_preserves_unarchived_main_thread_visibility_and_history() 
         })
         .await;
 }
+
+#[test]
+fn saved_source_uses_only_host_core() {
+    for exists in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (host, mut input, source) = resumable_host(&root);
+        let wb = &host.gateway.workbench;
+        assert_eq!(wb.source_status(&host), "none");
+        let other = root.join("areal");
+        if exists {
+            std::fs::write(&other, "foreign").unwrap();
+        }
+        input.options["binary"] = json!(other);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+        storage::write(&launch_record(&host), &input).unwrap();
+        assert_eq!(wb.source_status(&host), "ready");
+        assert_eq!(wb.active_source(), None);
+        wb.restore_source(&host).unwrap();
+        assert_eq!(
+            wb.utility_options(&source).unwrap()["binary"],
+            json!(host.bin.join("areal"))
+        );
+        input.options["binary"] = json!(host.bin.join("areal"));
+        input.options["marker"] = json!("attached");
+        frontend_options(&host, &source, input.options.clone(), None).unwrap();
+        let valid_profile = input.profile.clone();
+        input.profile = root.clone();
+        input.options["guiProfile"] = json!(root);
+        storage::write(&launch_record(&host), &input).unwrap();
+        wb.restore_source(&host).unwrap();
+        assert_eq!(wb.utility_options(&source).unwrap()["marker"], "attached");
+        wb.backend.source.borrow_mut().take();
+        assert_eq!(wb.source_status(&host), "invalid");
+        input.profile = valid_profile;
+        input.options["guiProfile"] = json!(input.profile);
+        storage::write(&launch_record(&host), &input).unwrap();
+        assert_eq!(wb.source_status(&host), "ready");
+        host.stop.replace(Some(json!({"state":"stopping"})));
+        assert_eq!(wb.source_status(&host), "shutdownBlocked");
+        assert!(wb.restore_source(&host).is_err());
+        assert_eq!(wb.active_source(), None);
+
+        let stop = json!({"generation":host.identity.generation, "state":"blocked", "hostBlocked":true, "projects":[]});
+        assert!(crate::server::settled_refusal(&stop));
+        storage::write(&host.home.join("host/stop.json"), &stop).unwrap();
+        host.stop.replace(None);
+        assert_eq!(wb.source_status(&host), "ready");
+        wb.restore_source(&host).unwrap();
+        assert_eq!(wb.active_source().as_deref(), Some(source.as_str()));
+    }
+}
+
+#[test]
+fn saved_source_recovers_electron_profiles_and_preserves_external_config() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (host, mut input, _) = resumable_host(&root);
+    storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+    for (path, managed) in [
+        (
+            "AReaL Harness GUI.app/Contents/Resources/app.asar/node_modules/@areal/workbench/assets/desktop-profile.json",
+            true,
+        ),
+        (
+            "clients/gui/packages/workbench/assets/desktop-profile.json",
+            true,
+        ),
+        ("custom/assets/desktop-profile.json", false),
+    ] {
+        input.options["desktopConfig"] = json!(root.join(path));
+        storage::write(&launch_record(&host), &input).unwrap();
+        let options = saved_launch(&host).unwrap().unwrap().options;
+        assert_eq!(
+            super::super::gui_project::managed(&host, &options).unwrap(),
+            managed,
+            "{path}"
+        );
+        if !managed {
+            assert_eq!(options["desktopConfig"], input.options["desktopConfig"]);
+        }
+    }
+}

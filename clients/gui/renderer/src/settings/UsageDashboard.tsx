@@ -47,7 +47,13 @@ function calendar(year: number) {
   }
   return weeks;
 }
-export function UsageDashboard({ action }: { action: Action }) {
+export function UsageDashboard({
+  action,
+  readOnly = false,
+}: {
+  action: Action;
+  readOnly?: boolean;
+}) {
   const { t, intl } = useI18n();
   const number = (value: number) => intl.formatNumber(value);
   const displayDate = (key: string) =>
@@ -125,10 +131,9 @@ export function UsageDashboard({ action }: { action: Action }) {
     ...Object.keys(data.days).map((d) => Number(d.slice(0, 4))),
   );
   const years = Array.from({ length: currentYear - firstYear + 1 }, (_, i) => currentYear - i);
-  const filtered = data.skills.filter((s) =>
-    s.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  const top = data.skills[0]?.calls || 1;
+  const skills = Array.isArray(data.skills) ? data.skills : [];
+  const filtered = skills.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const top = skills[0]?.calls || 1;
   return (
     <div className="usage-dashboard" data-testid="usage-dashboard">
       <div className="usage-heading">
@@ -138,11 +143,13 @@ export function UsageDashboard({ action }: { action: Action }) {
             {t("settings.usageDashboard.localRecordsAllWorkspaces")}
           </span>
         </div>
-        <ActionButton pending={busy || data.syncing} onClick={() => void refresh(true)}>
-          {busy || data.syncing
-            ? t("settings.usageDashboard.syncing")
-            : t("settings.usageDashboard.syncHistory")}
-        </ActionButton>
+        {!readOnly && (
+          <ActionButton pending={busy || data.syncing} onClick={() => void refresh(true)}>
+            {busy || data.syncing
+              ? t("settings.usageDashboard.syncing")
+              : t("settings.usageDashboard.syncHistory")}
+          </ActionButton>
+        )}
       </div>
       {(error || data.error) && (
         <div className="usage-error" role="alert">
@@ -190,7 +197,7 @@ export function UsageDashboard({ action }: { action: Action }) {
             "Skills 调用",
             t("settings.usageDashboard.skillCalls"),
             number(data.skillCalls),
-            t("settings.usageDashboard.skillCount", { value0: data.skills.length }),
+            t("settings.usageDashboard.skillCount", { value0: skills.length }),
             Sparkles,
           ],
         ].map(([key, label, value, note, Icon]) => {

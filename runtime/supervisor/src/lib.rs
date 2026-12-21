@@ -80,7 +80,16 @@ impl Config {
     }
 }
 
+fn count_scope(totals: &mut [usize; 3], state: ScopeState) {
+    totals[match state {
+        ScopeState::Active => 0,
+        ScopeState::Revoking => 1,
+        ScopeState::Closed => 2,
+    }] += 1;
+}
+
 struct Scope {
+    owner_kind: &'static str,
     executing: usize,
     participant: Option<writes::Participant>,
     info: ScopeInfo,
@@ -190,6 +199,7 @@ impl Supervisor {
             Scope {
                 executing: 0,
                 participant: None,
+                owner_kind: "root",
                 directories: bind_directories(&reads, &writes)?,
                 info: ScopeInfo {
                     scope_id: root.clone(),
@@ -246,7 +256,7 @@ impl Supervisor {
             capabilities: json!({
                 "transport": "privateStdio", "authentication": "inheritedPipe", "reconnect": false,
                 "failureIsolationV1":true,"runtimeImageViewsV1":self.config.file_helper.is_some(),
-                "processReadPathPrecheck": true, "sandbox": self.backend.sandbox_profile(), "restrictedScopeIsolation": self.backend.restricted_scope_isolation() && restricted.is_ok(), "processCleanup": "executorManagedProcesses",
+                "scopeSource": true, "processReadPathPrecheck": true, "sandbox": self.backend.sandbox_profile(), "restrictedScopeIsolation": self.backend.restricted_scope_isolation() && restricted.is_ok(), "processCleanup": "executorManagedProcesses",
                 "processTreeCleanupVerified": false, "coreHostIsolated": false,
                 "directoryObjectIsolation": false, "sandboxDenialAttribution": false,
                 "processLimits": self.config.limits,
@@ -291,6 +301,29 @@ impl Supervisor {
         }
         info
     }
+    fn scope_summary(&self, state: &Registry) -> Vec<Value> {
+        // 留出每种来源一个汇总桶，溢出也不丢失撤权中的资源。
+        let mut buckets = BTreeMap::new();
+        for scope in state.scopes.values() {
+            let owner = &scope.info.owner;
+            let id = owner.plugin_instance_id.as_ref().unwrap_or(&owner.task_id);
+            let hash = |id: &str| {
+                format!(
+                    "{:x}",
+                    Sha256::digest(format!("{}:{}:{id}", self.epoch, scope.owner_kind))
+                )[..12]
+                    .to_owned()
+            };
+            let mut key = (scope.owner_kind, hash(id));
+            if buckets.len() >= 11 && !buckets.contains_key(&key) {
+                key.1 = hash("");
+            }
+            count_scope(buckets.entry(key).or_default(), scope.info.state);
+        }
+        buckets.into_iter().map(|((kind,hash),[active,revoking,closed])|json!({
+            "ownerKind":kind,"ownerHash":hash,"activeCount":active,"revokingCount":revoking,"retainedClosedCount":closed
+        })).collect()
+    }
     pub fn status(&self) -> Value {
         let state = self.registry.lock().unwrap();
         let recovery = state.failure_reason.as_ref().map(|reason| json!({
@@ -303,7 +336,7 @@ impl Supervisor {
         let root = &state.scopes[&self.root].info;
         let output_rotation =
             u128::from(root.output_bytes) * 5 >= u128::from(root.limits.output_bytes) * 4;
-        json!({"rotationRecommended":state.scopes.len()*5>=self.config.max_scopes*4||state.operations.len()*5>=self.config.max_operations*4||output_rotation,"runtimeEpoch":self.epoch,"scopes":{"used":state.scopes.len(),"limit":self.config.max_scopes},
+        json!({"scopeSummary":self.scope_summary(&state),"rotationRecommended":state.scopes.len()*5>=self.config.max_scopes*4||state.operations.len()*5>=self.config.max_operations*4||output_rotation,"runtimeEpoch":self.epoch,"scopes":{"used":state.scopes.len(),"limit":self.config.max_scopes},
             "admissionOpen":state.scopes[&self.root].info.state == ScopeState::Active,"recovery":recovery,
             "operations":{"used":state.operations.len(),"limit":self.config.max_operations},
             "activeProcesses":root.active_processes,"executingProcesses":state.scopes[&self.root].executing,
@@ -371,7 +404,7 @@ impl Supervisor {
             ));
         }
         let digest = digest("scope.createParticipant", &request)?;
-        self.create_scope_inner(request.scope, Some(request.participation), digest)
+        self.create_scope_inner(request.scope, Some(request.participation), None, digest)
     }
 
     pub fn check_scope(&self, request: CheckScope) -> Result<ScopeCheck> {
@@ -431,13 +464,21 @@ impl Supervisor {
     }
 
     pub fn create_scope(&self, request: CreateScope) -> Result<ScopeInfo> {
-        let digest = digest("scope.create", &request)?;
-        self.create_scope_inner(request, None, digest)
+        self.create_owned_scope(None, request)
+    }
+    pub fn create_owned_scope(
+        &self,
+        source: Option<ScopeSource>,
+        request: CreateScope,
+    ) -> Result<ScopeInfo> {
+        let digest = digest("scope.create", &(source, &request))?;
+        self.create_scope_inner(request, None, source, digest)
     }
     fn create_scope_inner(
         &self,
         request: CreateScope,
         role: Option<ScopeParticipation>,
+        source: Option<ScopeSource>,
         digest: [u8; 32],
     ) -> Result<ScopeInfo> {
         self.validate_operation(&request.operation_id)?;
@@ -474,9 +515,19 @@ impl Supervisor {
         }
         self.validate_paths(&state, &request.parent_scope_id)?;
         if state.scopes.len() >= self.config.max_scopes {
-            return Err(exhausted(
-                "scope capacity reached; restart the attached runtime after draining",
-            ));
+            let mut totals = [0; 3];
+            for scope in state.scopes.values() {
+                count_scope(&mut totals, scope.info.state);
+            }
+            let [active, revoking, closed] = totals;
+            let mut error =
+                exhausted("scope capacity reached; restart the attached runtime after draining");
+            error.details = Some(
+                json!({"reason":"scopeCapacityReached","runtimeEpoch":self.epoch,
+                "scopes":{"used":state.scopes.len(),"limit":self.config.max_scopes,"active":active,"revoking":revoking,"retainedClosed":closed},
+                "rotationRecommended":true,"admissionOpen":state.scopes[&self.root].info.state==ScopeState::Active}),
+            );
+            return Err(error);
         }
         let parent = state
             .scopes
@@ -557,6 +608,15 @@ impl Supervisor {
             Scope {
                 executing: 0,
                 participant,
+                owner_kind: if info.owner.plugin_instance_id.is_some() {
+                    "plugin"
+                } else {
+                    match source {
+                        Some(ScopeSource::Turn) => "turn",
+                        Some(ScopeSource::Terminal) => "terminal",
+                        None => "unknown",
+                    }
+                },
                 info: info.clone(),
                 reads,
                 writes,

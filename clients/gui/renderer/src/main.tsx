@@ -1,6 +1,7 @@
 import { TooltipProvider } from "@areal/ui-web";
 import { markRendererStartup } from "./state/startupTiming.js";
 markRendererStartup("module_eval");
+import { scopedBootstrap, getBrowserHostBootstrap } from "./browser-host-bootstrap.js";
 import { BrowserHostAuthGate } from "./BrowserHostAuthStatus.js";
 import {
   getApplicationPreferences,
@@ -95,7 +96,10 @@ function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown)
       () => {},
     );
   };
-  actions.append(reloadBtn, safeBtn, copyBtn);
+  actions.append(reloadBtn);
+  if (!/^\/(settings|tasks|bots|trajectory)(?:\/|$)/.test(window.location.pathname))
+    actions.append(safeBtn);
+  actions.append(copyBtn);
   card.append(title, desc, meta, actions);
   shell.append(card);
   rootElement.append(shell);
@@ -111,14 +115,11 @@ async function start() {
       subscribeApplicationPreferences,
     );
     const origin = desktop ? "areal-ui://app" : location.origin;
-    const sessionCache = createDesktopSessionCache(origin);
+    const scoped = desktop ? undefined : scopedBootstrap(new URL(window.location.href));
+    const sessionCache = scoped ? undefined : createDesktopSessionCache(origin);
     const services = createHostReadServices(desktop, {
-      bootstrap:
-        desktop?.getHostTicket ??
-        (async () => {
-          const { getBrowserHostBootstrap } = await import("./browser-host-bootstrap.js");
-          return getBrowserHostBootstrap();
-        }),
+      scopedSurface: scoped?.route.kind,
+      bootstrap: scoped?.bootstrap ?? desktop?.getHostTicket ?? getBrowserHostBootstrap,
       origin,
       cache: sessionCache,
       events: window,
@@ -134,8 +135,9 @@ async function start() {
       configurable: true,
     });
     if (!rootElement) throw new Error("Missing #root mount element");
-    const standaloneRoute = parseStandaloneSurface(window.location.search);
+    const standaloneRoute = scoped?.route ?? parseStandaloneSurface(window.location.search);
     const exitStandaloneSurface = () => {
+      if (scoped) return window.close();
       const next = new URL(window.location.href);
       next.searchParams.delete("surface");
       next.searchParams.delete("projectId");
@@ -148,6 +150,7 @@ async function start() {
         <React.Suspense fallback={null}>
           <LazyStandaloneSurface
             services={services}
+            scoped={!!scoped}
             route={standaloneRoute}
             onExit={exitStandaloneSurface}
           />
@@ -163,7 +166,7 @@ async function start() {
       <ErrorBoundary level="root" scope="workbench.root">
         <ApplicationIntlProvider>
           <TooltipProvider>
-            {desktop ? workbench : <BrowserHostAuthGate>{workbench}</BrowserHostAuthGate>}
+            {desktop || scoped ? workbench : <BrowserHostAuthGate>{workbench}</BrowserHostAuthGate>}
           </TooltipProvider>
         </ApplicationIntlProvider>
       </ErrorBoundary>,

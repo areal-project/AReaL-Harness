@@ -1285,6 +1285,7 @@ impl Drop for DriverGuard {
         if let Some(host) = self.1.upgrade()
             && let Some(lease) = self.0.workbench_lease.borrow().as_deref()
         {
+            host.browsers().router.revoke_lease(lease);
             emit_workbench_event(
                 &host,
                 &self.0.project_id,
@@ -1537,7 +1538,7 @@ async fn connect_authorized(
                                 let connection = connection.clone();
                                 let method = method.to_owned();
                                 callbacks.spawn_local(async move {
-                                    let result = callback(&host, &connection, &method, &value["params"], &value["id"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else { connection.require_current(&host)?; } Ok(result) });
+                                    let result = callback(&host, &connection, &method, &value["params"], &value["id"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else if !(method=="item/tool/call" && value["params"]["tool"]=="browser_v1") { connection.require_current(&host)?; } Ok(result) });
                                     let response = match result {
                                         Ok(result) => json!({"id":value["id"],"result":result}),
                                         Err(e) => json!({"id":value["id"],"error":callback_error(&e)}),
@@ -1650,6 +1651,53 @@ impl AdmissionRpc for Admission<'_> {
         Ok(result)
     }
 }
+pub(super) async fn browser_callback(
+    host: &Host,
+    project: &str,
+    generation: &str,
+    lease: Option<&str>,
+    method: &str,
+    params: &Value,
+    current: impl Fn() -> bool,
+) -> Result<Value> {
+    use super::browser_service::BrowserProvider::*;
+    ensure!(params["tool"] == "browser_v1", "CAPABILITY_UNAVAILABLE");
+    let browsers = host.browsers();
+    let provider = browsers.router.bound(
+        project,
+        generation,
+        params["threadId"].as_str().context("INVALID_PARAMS")?,
+    );
+    // 无租约的后台请求仍报告缺少依赖。缺少绑定不能作为选择 Chromium 的依据。
+    if provider.is_none() && lease.is_none() && browsers.runtime_status().dependency.is_some() {
+        return Err(MissingBrowser.into());
+    }
+    let provider = provider.context("CAPABILITY_UNAVAILABLE")?;
+    match &provider {
+        DisabledForExternalMcp => {
+            return Ok(if method == "areal/browser/prepare" {
+                json!({"error":"PROVIDER_DISABLED_BY_USER"})
+            } else {
+                json!({"success":false,"contentItems":[],"structuredContent":{"code":"PROVIDER_DISABLED_BY_USER"}})
+            });
+        }
+        HostChromium if browsers.runtime_status().dependency.is_some() => {
+            return Err(MissingBrowser.into());
+        }
+        _ => {}
+    }
+    let lease = lease.context("desktop tool host unavailable")?;
+    browsers.check_provider(project, &provider)?;
+    if let NativeWebView(page) = provider {
+        return page
+            .tool(host, generation, lease, method, params, current)
+            .await;
+    }
+    let result = browsers.tool(host, project, lease, method, params).await?;
+    ensure!(current(), unavailable());
+    Ok(result)
+}
+
 async fn callback(
     host: &Host,
     connection: &CoreSession,
@@ -1678,26 +1726,23 @@ async fn callback(
     }
     connection.require_current(host)?;
     if matches!(method, "item/tool/call" | "areal/browser/prepare") {
-        if params["tool"] == "browser_v1" && host.browsers().runtime_status().dependency.is_some() {
-            return Err(MissingBrowser.into());
-        }
-        let lease = connection
-            .workbench_lease
-            .borrow()
-            .clone()
-            .context("desktop tool host unavailable")?;
+        let lease = connection.workbench_lease.borrow().clone();
         if params["tool"] == "browser_v1" || method == "areal/browser/prepare" {
-            ensure!(
-                params["tool"] == "browser_v1" && host.browsers().owns(&connection.project_id),
-                "CAPABILITY_UNAVAILABLE"
-            );
-            let result = host
-                .browsers()
-                .tool(host, &connection.project_id, &lease, method, params)
-                .await?;
-            connection.require_current(host)?;
-            return Ok(result);
+            return browser_callback(
+                host,
+                &connection.project_id,
+                &connection.service.identity.generation,
+                lease.as_deref(),
+                method,
+                params,
+                || {
+                    connection.require_current(host).is_ok()
+                        && *connection.workbench_lease.borrow() == lease
+                },
+            )
+            .await;
         }
+        let lease = lease.context("desktop tool host unavailable")?;
         if let Some(result) = host
             .schedules
             .connections

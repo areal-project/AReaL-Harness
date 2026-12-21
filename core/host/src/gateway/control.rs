@@ -1202,7 +1202,7 @@ impl Host {
         use crate::server::browser_service::{BrowserService, id, validate_uuid};
         use areal_protocol::host as protocol;
         let write = method != "browser.runtime.status";
-        let desktop = matches!(loopback, Some((None, true, Some(ticket))) if ticket.current(self));
+        let desktop = matches!(loopback, Some((None, true, Some(ticket))) if ticket.electron(self));
         let (project, manage, principal, params, command) = if let Some((device, writable, _)) =
             loopback
         {

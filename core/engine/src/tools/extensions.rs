@@ -45,6 +45,21 @@ fn invalid(error: impl std::fmt::Display) -> rt::Error {
 fn unknown(error: impl std::fmt::Display) -> rt::Error {
     rt::Error::new(rt::ErrorCode::Unavailable, error.to_string())
 }
+async fn check_browser_dispatch(
+    permits: &Mutex<HashSet<String>>,
+    response: &mut DynamicToolResponse,
+) -> rt::Result<()> {
+    if response.structured_content.as_ref().is_some_and(|content| {
+        content["code"] == "outcome_unknown" && content["dispatch"] == "unknown"
+    }) {
+        permits.lock().await.clear();
+        let mut error = unknown("desktop tool outcome is UNKNOWN; inspect before another action");
+        error.details = response.structured_content.take();
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn uncertain(error: &rt::Error) -> bool {
     matches!(
         error.code,
@@ -1169,16 +1184,8 @@ impl Invocation<'_> {
             let parsed = serde_json::from_value(raw.clone()).map_err(unknown)?;
             response = areal_mcp::project_result(&parsed).map_err(unknown)?;
         }
-        if self.call.name == "browser_v1"
-            && response.structured_content.as_ref().is_some_and(|content| {
-                content["code"] == "outcome_unknown" && content["dispatch"] == "unknown"
-            })
-        {
-            self.cell.browser_permits.lock().await.clear();
-            let mut error =
-                unknown("desktop tool outcome is UNKNOWN; inspect before another action");
-            error.details = response.structured_content;
-            return Err(error);
+        if self.call.name == "browser_v1" {
+            check_browser_dispatch(&self.cell.browser_permits, &mut response).await?;
         }
         if self.call.name == "browser_v1" && approval_plan.is_some() && response.success {
             let mut contents: Vec<Value> = response.structured_content.iter().cloned().collect();
@@ -1642,6 +1649,22 @@ fn add_command_sandbox_guidance(
 #[cfg(test)]
 mod guidance_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn browser_unknown_wire_clears_all_permits_and_stays_uncertain() {
+        let permits = Mutex::new(HashSet::from([
+            String::from("page-a"),
+            String::from("page-b"),
+        ]));
+        let mut response:DynamicToolResponse=serde_json::from_value(json!({"success":false,"contentItems":[],"structuredContent":{"code":"outcome_unknown","dispatch":"unknown"}})).unwrap();
+        let details = response.structured_content.clone();
+        let error = check_browser_dispatch(&permits, &mut response)
+            .await
+            .unwrap_err();
+        assert!(uncertain(&error));
+        assert_eq!(error.details, details);
+        assert!(permits.lock().await.is_empty());
+    }
 
     #[test]
     fn creation_conflict_hint_covers_fs_create_and_null_sha_fs_write_only() {

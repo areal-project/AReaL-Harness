@@ -126,7 +126,7 @@ impl Host {
             && proof.service.owner == previous.owner
     }
 
-    async fn retired_service(&self, project: &str) -> Option<Service> {
+    fn inactive_registration(&self, project: &str) -> Option<ProjectRegistration> {
         let registration = {
             let slots = self.slots.borrow();
             let slot = slots.get(project)?;
@@ -147,6 +147,11 @@ impl Host {
             }
             slot.registration.clone()
         };
+        Some(registration)
+    }
+
+    async fn retired_service(&self, project: &str) -> Option<Service> {
+        let registration = self.inactive_registration(project)?;
         let instance = Self::service_id(&registration);
         let directory = storage::registry(&self.home, &instance).ok()?;
         let start = directory.join("start.lock");
@@ -405,17 +410,78 @@ impl Host {
         {
             return false;
         }
-        let Some(service) = self.retired_service(project).await else {
+        let Some(registration) = self.inactive_registration(project) else {
             return false;
         };
-        let expected = Some(Owner::Host {
+        let instance = Self::service_id(&registration);
+        let Some(generation) = r["generation"].as_str() else {
+            return false;
+        };
+        let expected = Owner::Host {
             host_id: self.identity.host_id.clone(),
-            generation: r["generation"].as_str().unwrap_or_default().into(),
-        });
-        service.owner == expected
-            && op.evidence["owner"] == json!(expected)
-            && op.evidence["serviceId"] == service.identity.service_id
-            && op.evidence["registration"] == json!(self.slots.borrow()[project].registration)
+            generation: generation.into(),
+        };
+        if uuid::Uuid::parse_str(generation).is_err()
+            || op.evidence["owner"] != json!(expected)
+            || op.evidence["serviceId"] != instance
+            || op.evidence["registration"] != json!(registration)
+        {
+            return false;
+        }
+        let Ok(directory) = storage::registry(&self.home, &instance) else {
+            return false;
+        };
+        let absent = |path: &std::path::Path| matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let descriptor = directory.join("service.json");
+        if !absent(&descriptor) {
+            return self
+                .retired_service(project)
+                .await
+                .is_some_and(|s| s.owner == Some(expected));
+        }
+        // 未发布的首次派发只观察已有锁。目录可能从未创建，长路径套接字还可能在目录外。
+        // 复查缺失证据，观察期间若有新启动则拒绝排除。原请求仍为 UNKNOWN。
+        let unpublished = || -> Result<bool> {
+            let missing = absent(&directory);
+            if !missing {
+                storage::check_private_dir(&directory)?;
+            }
+            let start = directory.join("start.lock");
+            let guard = if absent(&start) {
+                None
+            } else {
+                let file = storage::open_private(&start, false)?;
+                fs2::FileExt::try_lock_shared(&file)?;
+                storage::check_lock_identity(&file, &start)?;
+                Some(file)
+            };
+            if storage::project_locks(&registration.data_dir)? != storage::ProjectLocks::Free
+                || !absent(&descriptor)
+                || !absent(&storage::control_socket(&directory)?)
+            {
+                return Ok(false);
+            }
+            if missing {
+                return Ok(absent(&directory));
+            }
+            storage::check_private_dir(&directory)?;
+            if let Some(file) = guard {
+                storage::check_lock_identity(&file, &start)?;
+                Ok(true)
+            } else {
+                Ok(absent(&start))
+            }
+        };
+        op.evidence["stage"] == "dispatchStarted"
+            && op.evidence["previousService"].is_null()
+            && op.evidence.get("restartRequestId").is_none()
+            && op.evidence["components"]["runtime"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+            && r["requestId"]
+                .as_str()
+                .is_some_and(|id| !self.schedules.pending_request(project, id))
+            && unpublished().unwrap_or(false)
     }
 
     pub(super) async fn reject_unsafe_stop_locked(
@@ -426,7 +492,11 @@ impl Host {
         self.reconcile_pending_blockers_locked(project, &input.request_id)
             .await?;
         let Some(reason) = self
-            .find_pending_blocker(project, &input.request_id, false, true)
+            .find_pending_blocker(
+                project,
+                &input.request_id,
+                PendingIntent::HostStopLocked(input.strategy),
+            )
             .await?
         else {
             return Ok(None);

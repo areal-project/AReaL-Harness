@@ -25,6 +25,8 @@ mod bundled;
 mod verified_binaries;
 use verified_binaries::VerifiedBinaries;
 mod control;
+mod router;
+pub(super) use router::{BrowserProvider, PendingPageBind};
 mod crash_tail;
 mod lifecycle;
 mod provider;
@@ -133,6 +135,8 @@ pub(super) fn permissions(method: &str, op: &str, frames: bool) -> Permissions {
 
 #[derive(Default)]
 pub(super) struct BrowserService {
+    pub router: router::Router,
+    pending_commands: Rc<std::cell::Cell<usize>>,
     clients: RefCell<BTreeMap<String, ClientEntry>>,
     deployment: OnceCell<Deployment>,
     lifecycle: lifecycle::Lifecycle,
@@ -199,7 +203,34 @@ pub(super) fn validate_uuid(s: &Value) -> Result<&str> {
     );
     Ok(s)
 }
+pub(super) struct BrowserCommand(Rc<std::cell::Cell<usize>>);
+
+impl Drop for BrowserCommand {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
+}
+
 impl BrowserService {
+    // 从第一次异步检查前计数，覆盖尚未创建页面的打开操作和断开后仍在结算的命令。
+    pub fn begin_command(&self) -> BrowserCommand {
+        self.pending_commands.set(self.pending_commands.get() + 1);
+        BrowserCommand(self.pending_commands.clone())
+    }
+
+    pub fn blocks_idle_stop(&self) -> bool {
+        self.pending_commands.get() > 0
+            || self.runtime_busy()
+            || self.pages.borrow().values().any(|page| {
+                let state = page.state.borrow();
+                page.executing.get()
+                    || page.input_pending.get()
+                    || (state["cleanupConfirmed"] != true
+                        && state["phase"] != "closed"
+                        && state["owner"] == "human")
+            })
+    }
+
     pub fn runtime_permitted(host: &Host, project: &str, service: &str, device: &str) -> bool {
         if !["observe", "submit", "manage"]
             .iter()
@@ -284,9 +315,27 @@ impl BrowserService {
         authority: Authority,
         params: &Value,
     ) -> Result<Rc<Page>> {
-        let deployment = self.deployment()?;
+        self.reserve_page(
+            principal,
+            project,
+            lease,
+            authority,
+            params,
+            self.deployment()?.generation,
+        )
+    }
+
+    fn reserve_page(
+        &self,
+        principal: &str,
+        project: &str,
+        lease: String,
+        authority: Authority,
+        params: &Value,
+        generation: Uuid,
+    ) -> Result<Rc<Page>> {
         let page_id = uuid();
-        let page = json!({"target":params["target"],"sessionId":uuid(),"pageId":page_id,"providerGeneration":deployment.generation});
+        let page = json!({"target":params["target"],"sessionId":uuid(),"pageId":page_id,"providerGeneration":generation});
         let fence = json!({"page":page,"pageGeneration":1,"documentGeneration":1,"controlEpoch":1});
         let mut pages = self.pages.borrow_mut();
         pages.retain(|_, p| p.state.borrow()["cleanupConfirmed"] != true);
@@ -373,7 +422,7 @@ impl BrowserService {
         client.interactive = client
             .desktop
             .as_ref()
-            .is_some_and(|ticket| ticket.current(host));
+            .is_some_and(|ticket| ticket.bound(host, connection));
         client.interactive
     }
     pub fn client(&self, connection: &str) -> Option<ClientEntry> {
@@ -446,7 +495,9 @@ impl Intent {
                     .client(&self.connection)
                     .is_some_and(|client| {
                         client.interactive
-                            && client.desktop.is_some_and(|ticket| ticket.current(host))
+                            && client
+                                .desktop
+                                .is_some_and(|ticket| ticket.bound(host, &self.connection))
                     }),
                 "FORBIDDEN"
             );
@@ -462,5 +513,82 @@ impl Intent {
             "FORBIDDEN"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use crate::server::{Stop, StopStrategy};
+
+    async fn stop(host: &Host, strategy: StopStrategy) -> Value {
+        host.stop_host(Stop {
+            request_id: uuid(),
+            expected_generation: host.identity.generation.clone(),
+            strategy,
+            suppress_scheduling: true,
+            project_id: None,
+            service_generation: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn human_page_open_and_command_each_block_idle_but_closed_pages_and_cancel_do_not() {
+        for activity in ["human", "open", "command", "closed", "cancel"] {
+            let root = tempfile::tempdir().unwrap();
+            let host = crate::server::schedules::tests::fixture(root.path());
+            let service = host.browsers();
+            let _opening = (activity == "open").then(|| service.begin_command());
+            if activity != "open" {
+                let page = service
+                    .reserve_page(
+                        "local-desktop",
+                        "project",
+                        "test".into(),
+                        Authority::default(),
+                        &json!({"target":{"threadId":"t"}}),
+                        Uuid::new_v4(),
+                    )
+                    .unwrap();
+                let mut state = page.state.borrow_mut();
+                state["owner"] = json!(if activity == "command" {
+                    "agent"
+                } else {
+                    "human"
+                });
+                state["phase"] = json!(if activity == "closed" {
+                    "closed"
+                } else {
+                    "ready"
+                });
+                state["cleanupConfirmed"] = json!(activity == "closed");
+                page.executing.set(activity == "command");
+            }
+            let receipt = stop(
+                &host,
+                if activity == "cancel" {
+                    StopStrategy::Cancel
+                } else {
+                    StopStrategy::IfIdle
+                },
+            )
+            .await;
+            if matches!(activity, "closed" | "cancel") {
+                assert_eq!(receipt["state"], "completed", "{receipt}");
+            } else {
+                assert_eq!(receipt["state"], "blocked", "{receipt}");
+                assert_eq!(receipt["hostBlocked"], true);
+                assert_eq!(receipt["projects"], json!([]));
+                assert!(
+                    receipt["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("activeBrowserPages")
+                );
+                host.admission().unwrap();
+            }
+        }
     }
 }

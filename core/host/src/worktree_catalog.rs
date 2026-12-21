@@ -1096,9 +1096,12 @@ fn preference_change(state: &mut Value, params: &Value) -> Result<()> {
                     .is_none_or(|value| value.as_u64() == Some(revision)),
                 "settings revision conflict"
             );
-            let root = params["worktreeRoot"]
-                .as_str()
-                .context("invalid worktree root")?;
+            let root = match params.get("worktreeRoot") {
+                Some(value) => value.as_str().context("invalid worktree root")?,
+                None => state["settings"]["worktrees"]["worktreeRoot"]
+                    .as_str()
+                    .unwrap_or(""),
+            };
             ensure!(
                 root.is_empty()
                     || (Path::new(root).is_absolute()
@@ -1865,7 +1868,7 @@ pub(super) async fn bind_thread_target(
     id: &str,
     core_params: Value,
 ) -> Result<Value> {
-    bind_thread_target_with_lease(host, source, logical, id, core_params, None).await
+    bind_thread_target_with_lease(host, source, logical, id, core_params, None, None).await
 }
 
 pub(super) async fn bind_thread_target_with_lease(
@@ -1875,6 +1878,7 @@ pub(super) async fn bind_thread_target_with_lease(
     id: &str,
     mut core_params: Value,
     browser_lease: Option<&str>,
+    pending: Option<super::browser_service::PendingPageBind>,
 ) -> Result<Value> {
     let home = super::library_store::source_home(host, source)?;
     let mut value = record(&home, id, logical)?;
@@ -1994,6 +1998,10 @@ pub(super) async fn bind_thread_target_with_lease(
         .or_else(|| reply["threadId"].as_str())
         .context("INVALID_RESPONSE")?
         .to_owned();
+    // 在可能失败的 setup 之前记录 Core 创建事实，读取旧回执不能为旧线程授予新视图。
+    if !recovered && let Some(pending) = pending {
+        pending.commit(&host.browsers().router, &thread, browser_lease);
+    }
     value["threadId"] = json!(thread);
     let script = platform_script(&value["environment"]["setup"])?;
     if script.is_empty() {
@@ -2435,6 +2443,62 @@ mod tests {
         assert_eq!(observed["state"], "created");
         assert_eq!(observed["recordRevision"], 2);
     }
+    #[test]
+    fn worktree_settings_without_root_preserves_current_root_for_retry_digest() {
+        let mut state = json!({"projects":{},"settings":{"worktrees":{"worktreeRoot":"/isolated/trees","branchPrefix":"old"},"worktreeRevision":3}});
+        preference_change(
+            &mut state,
+            &json!({"operation":"worktreeSettings","branchPrefix":"fixture","expectedRevision":3}),
+        )
+        .unwrap();
+        assert_eq!(
+            state["settings"]["worktrees"]["worktreeRoot"],
+            "/isolated/trees"
+        );
+        assert_eq!(state["settings"]["worktrees"]["branchPrefix"], "fixture");
+    }
+
+    #[test]
+    fn concurrent_root_change_requires_fresh_revision_and_preserves_root() {
+        let mut state = json!({"settings":{"worktreeRevision":3}});
+        let mut edit =
+            json!({"operation":"worktreeSettings","branchPrefix":"mine","expectedRevision":3});
+        preference_change(&mut state,&json!({"operation":"worktreeSettings","branchPrefix":"other","worktreeRoot":"/isolated/new","expectedRevision":3})).unwrap();
+        let before = state.clone();
+        assert_eq!(
+            preference_change(&mut state, &edit)
+                .unwrap_err()
+                .to_string(),
+            "settings revision conflict"
+        );
+        assert_eq!(state, before);
+        edit["expectedRevision"] = json!(4);
+        preference_change(&mut state, &edit).unwrap();
+        assert_eq!(
+            state["settings"]["worktrees"]["worktreeRoot"],
+            "/isolated/new"
+        );
+        assert_eq!(state["settings"]["worktrees"]["branchPrefix"], "mine");
+        assert_eq!(state["settings"]["worktreeRevision"], 5);
+    }
+
+    #[test]
+    fn worktree_root_must_be_a_string_when_present() {
+        let mut state = json!({"settings":{"worktrees":{"worktreeRoot":"/isolated/new"}}});
+        let before = state.clone();
+        for root in [json!(null), json!(1), json!({})] {
+            let params =
+                json!({"operation":"worktreeSettings","branchPrefix":"mine","worktreeRoot":root});
+            assert_eq!(
+                preference_change(&mut state, &params)
+                    .unwrap_err()
+                    .to_string(),
+                "invalid worktree root"
+            );
+            assert_eq!(state, before);
+        }
+    }
+
     #[test]
     fn worktree_preferences_keep_unrelated_desktop_settings_and_use_revisions() {
         let mut state = json!({"projects":{},"settings":{"httpProxy":"preserve","hardwareAcceleration":false,"worktreeRevision":3}});

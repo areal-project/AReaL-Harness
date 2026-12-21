@@ -65,7 +65,10 @@ pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
         .connections
         .frontend_launch_options(source)
         .map(Ok)
-        .unwrap_or_else(|| host.gateway.workbench.utility_options(source))
+        .unwrap_or_else(|| {
+            host.gateway.workbench.restore_source(host)?;
+            host.gateway.workbench.utility_options(source)
+        })
 }
 
 async fn initial_options(host: &Host, source: &str) -> Result<Value> {

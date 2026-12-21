@@ -13,6 +13,20 @@ import { modelServiceObserved } from "./host-auxiliary-reads.js";
 import { settingsNavigationGroups } from "./settings/settingsNavigation.js";
 
 const WORKTREE_READS = new Set(["worktreeList", "worktreeOptions", "worktreeRead"]);
+const SCOPED_SETTINGS_LIBRARY_KEYS = new Set([
+  "preventSleep",
+  "terminalFontFamily",
+  "terminalInheritSystemProfile",
+  "browserFullAddress",
+  "browserLinkTarget",
+  "browserLocalTarget",
+  "busyEnter",
+  "turnNotifications",
+  "notificationSound",
+  "permissionNotifications",
+  "questionNotifications",
+  "taskNotifications",
+]);
 const WORKTREE_WRITES = new Set([
   "worktreeSettings",
   "worktreeEnvironmentSave",
@@ -120,10 +134,21 @@ export function hostDesktopCommand(
   failure: (name: string, params: Record<string, unknown>, error: unknown) => unknown,
   onSnapshot?: (snapshot: Record<string, unknown>) => void,
   source?: () => string | undefined,
+  scopedSurface?: import("@areal/client").HostClientOptions["scopedSurface"],
 ): PlatformServices["command"] {
+  const scopedSettings = scopedSurface === "settings";
   return async (name, params) => {
     if (!DESKTOP_COMMANDS.has(name) || !client.writable("desktop.command"))
       throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+    if (scopedSettings) {
+      const op =
+        "operation" in params && typeof params.operation === "string" ? params.operation : "";
+      const allowed =
+        (name === "resources" && (op === "hooks" || op === "status")) ||
+        ((name === "cloud" || name === "remoteControl") && op === "status") ||
+        (name === "manage" && op === "inspect");
+      if (!allowed) throw backendUnavailable("当前限域设置窗口不允许执行该操作");
+    }
     const sourceId = source?.();
     const owner = name === "resources" || name === "prepareCreator" ? client.snapshot() : undefined;
     try {
@@ -512,7 +537,18 @@ export function createWorkbenchRoutes(
   events: Pick<Window, "addEventListener"> | undefined,
   document: Document | undefined,
   source: () => string | undefined,
+  scopedSurface?: import("@areal/client").HostClientOptions["scopedSurface"],
 ): NonNullable<PlatformServices["workbench"]> {
+  const scopedSettings = desktop === undefined && scopedSurface === "settings";
+  const scopedWritableOp = (opId: string) => {
+    const caps = client.scopedSettingsCapabilities?.();
+    return Boolean(caps && caps.writableOps.includes(opId));
+  };
+  const withScopedSource = (payload: Record<string, unknown>): Record<string, unknown> => {
+    if (!scopedSettings) return payload;
+    const sourceId = source();
+    return sourceId && payload.sourceId === undefined ? { ...payload, sourceId } : payload;
+  };
   // 写操作不再带来源，但 Host 还没认定工作台后台时先挡住，免得落成“结果未确认”。
   const backendReady = () => {
     if (!source()) throw backendUnavailable("工作台后台尚未就绪，请稍后再试");
@@ -604,9 +640,13 @@ export function createWorkbenchRoutes(
         const operation = String(params.operation);
         const read = operation === "plugins" || operation === "plugin" || operation === "mcp";
         if (read || pluginStoreOperation(operation)) {
+          if (scopedSettings && !read)
+            throw backendUnavailable("当前限域设置窗口不允许修改插件或 MCP 配置");
           const method = read ? "plugins.read" : "plugins.command";
           if (!client.writable(method)) return undefined;
-          const payload = hostPluginStoreParams(params) as Parameters<HostClient["workbench"]>[1];
+          const payload = withScopedSource(
+            hostPluginStoreParams(params) as Record<string, unknown>,
+          ) as Parameters<HostClient["workbench"]>[1];
           if (read) return { value: await client.workbench(method, payload) };
           return { value: await acceptedCommand(client, method, payload) };
         }
@@ -666,12 +706,16 @@ export function createWorkbenchRoutes(
         if (!read && !write) return undefined;
         const method = `${domain}.${read ? "read" : "command"}`;
         if (!client.writable(method)) return undefined;
-        const payload = params as NonNullable<Parameters<HostClient["workbench"]>[1]>;
+        const payload = withScopedSource(params) as NonNullable<
+          Parameters<HostClient["workbench"]>[1]
+        >;
         if (read) {
           const value = await client.workbench(method, payload);
           if (name === "providers") modelServiceObserved(client, value);
           return { value };
         }
+        if (scopedSettings && !scopedWritableOp(`${method}.${operation}`))
+          throw backendUnavailable("当前限域设置窗口不允许执行该写操作");
         backendReady();
         // 保留领域请求 ID；Host commandId 管跨端派发，后台原 journal 管领域生命周期。
         const resetStorage = name === "providers" && operation === "resetStorage";
@@ -679,9 +723,44 @@ export function createWorkbenchRoutes(
           resetStorage && typeof params.commandId === "string"
             ? params.commandId
             : crypto.randomUUID();
-        const commandPayload = resetStorage
+        let commandPayload: NonNullable<Parameters<HostClient["workbench"]>[1]> = resetStorage
           ? { operation, expectedRevision: payload.expectedRevision }
           : payload;
+        if (scopedSettings) {
+          const sourceId = source();
+          if (method === "worktree.command" && operation === "worktreeSettings") {
+            commandPayload = {
+              ...(sourceId ? { sourceId } : {}),
+              operation: "worktreeSettings",
+              projectId: payload.projectId,
+              expectedRevision: payload.expectedRevision,
+              branchPrefix: payload.branchPrefix,
+            };
+          } else if (
+            method === "providers.command" &&
+            (operation === "default" || operation === "defaultAndApply")
+          ) {
+            const model = object(payload.model) ? payload.model : {};
+            commandPayload = {
+              ...(sourceId ? { sourceId } : {}),
+              operation,
+              expectedRevision: payload.expectedRevision,
+              model: { providerId: model.providerId, modelId: model.modelId },
+            };
+          } else if (method === "trajectory.command" && operation === "setEnabled") {
+            commandPayload = {
+              ...(sourceId ? { sourceId } : {}),
+              operation: "setEnabled",
+              enabled: payload.enabled,
+              expectedRevision: payload.expectedRevision,
+            };
+          } else if (method === "trajectory.command" && operation === "retry") {
+            commandPayload = {
+              ...(sourceId ? { sourceId } : {}),
+              operation: "retry",
+            };
+          }
+        }
         try {
           const result = (await client.workbench(method, commandPayload, commandId)) as {
             commandId?: string;
@@ -711,17 +790,22 @@ export function createWorkbenchRoutes(
       }
 
       if (name === "library") {
+        if (
+          scopedSettings &&
+          (params.operation !== "settings" ||
+            !scopedWritableOp("library.command.settings") ||
+            typeof params.key !== "string" ||
+            !SCOPED_SETTINGS_LIBRARY_KEYS.has(params.key))
+        )
+          throw backendUnavailable("当前限域设置窗口不允许修改资料库");
         if (!client.writable("library.command"))
           throw backendUnavailable("资料库服务尚未就绪，请稍后再试");
         backendReady();
         const commandId = crypto.randomUUID();
+        const libraryPayload = withScopedSource(params) as Parameters<HostClient["workbench"]>[1];
         // 已派发的写操作不能退回 Main 再做一次；丢失回复保留原 commandId 供查询。
         try {
-          const result = (await client.workbench(
-            "library.command",
-            params as Parameters<HostClient["workbench"]>[1],
-            commandId,
-          )) as {
+          const result = (await client.workbench("library.command", libraryPayload, commandId)) as {
             commandId?: string;
             method?: string;
             admissionState?: string;
@@ -747,9 +831,11 @@ export function createWorkbenchRoutes(
         }
       }
       if (name !== "analytics") return undefined;
+      if (scopedSettings && params.operation === "sync")
+        throw backendUnavailable("当前限域设置窗口仅支持只读查看用量统计");
       const method = params.operation === "sync" ? "analytics.sync" : "analytics.read";
       if (!client.writable(method)) throw backendUnavailable("用量服务尚未就绪，请重新连接");
-      return { value: await client.workbench(method) };
+      return { value: await client.workbench(method, {}) };
     },
   };
 }
@@ -758,7 +844,36 @@ export function hostPlatformCapabilities(
   client: HostClient,
   desktop: NativeServices | undefined,
   librarySourceId: string | undefined,
+  scopedSurface?: import("@areal/client").HostClientOptions["scopedSurface"],
 ): PlatformServices["capabilities"] {
+  if (desktop === undefined && scopedSurface === "settings") {
+    const scopedSettings = client.scopedSettingsCapabilities?.();
+    if (scopedSettings) {
+      return {
+        mutations: scopedSettings.writableOps.length > 0,
+        conversationSubmit: false,
+        conversationCreate: false,
+        native: false,
+        bots: false,
+        library: scopedSettings.writableOps.includes("library.command.settings"),
+        taskCatalog: false,
+        taskManage: false,
+        settings: scopedSettings.pages,
+        scopedSettings,
+      };
+    }
+    return {
+      mutations: false,
+      conversationSubmit: false,
+      conversationCreate: false,
+      native: false,
+      bots: false,
+      library: false,
+      taskCatalog: false,
+      taskManage: false,
+      settings: ["appearance", "Labs"],
+    };
+  }
   const available = (method: string) => !!librarySourceId && client.writable(method);
   const commands = desktop === undefined && !!librarySourceId && client.writable("desktop.command");
   return {

@@ -8,6 +8,8 @@ export function record(value: unknown): value is Record<string, unknown> {
 export function readHostBootstrap(value: unknown): HostBootstrap {
   if (
     !record(value) ||
+    "pageOrigin" in value ||
+    "surfaceProtocol" in value ||
     value.version !== 1 ||
     typeof value.hostId !== "string" ||
     !value.hostId ||
@@ -38,4 +40,45 @@ export function readHostBootstrap(value: unknown): HostBootstrap {
   )
     throw new Error("Invalid Host endpoint");
   return value as unknown as HostBootstrap;
+}
+
+function canonicalLoopback(origin: unknown): origin is string {
+  return (
+    typeof origin === "string" &&
+    /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin) &&
+    Number(origin.slice(origin.lastIndexOf(":") + 1)) <= 65535 &&
+    new URL(origin).origin === origin
+  );
+}
+
+export function readScopedV2Bootstrap(value: unknown, expectedPageOrigin: string) {
+  if (
+    !record(value) ||
+    value.surfaceProtocol !== "surface-v2" ||
+    !canonicalLoopback(value.pageOrigin) ||
+    value.pageOrigin !== expectedPageOrigin ||
+    !canonicalLoopback(value.origin) ||
+    value.origin === expectedPageOrigin ||
+    value.websocketUrl !== `ws${value.origin.slice(4)}/host/socket` ||
+    Object.keys(value).some(
+      (k) =>
+        ![
+          "version",
+          "hostId",
+          "generation",
+          "origin",
+          "websocketUrl",
+          "preferredSourceId",
+          "expiresAt",
+          "surfaceProtocol",
+          "pageOrigin",
+          "scopedWsTicket",
+        ].includes(k),
+    )
+  )
+    throw new Error("Invalid scoped endpoint");
+  const { pageOrigin, surfaceProtocol, scopedWsTicket, ...host } = value;
+  const validated = readHostBootstrap({ ...host, ticket: scopedWsTicket });
+  const { ticket, ...endpoint } = validated;
+  return { ...endpoint, scopedWsTicket: ticket, pageOrigin, surfaceProtocol } as const;
 }

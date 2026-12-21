@@ -1,9 +1,132 @@
 use super::*;
 use hyper::{Method, StatusCode};
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error, MapAccess, Visitor},
+};
+use std::os::unix::fs::OpenOptionsExt;
+
+#[derive(Deserialize)]
+struct Manifest {
+    #[serde(deserialize_with = "digests")]
+    sha256: BTreeMap<String, String>,
+}
+
+fn digests<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+    struct Unique;
+    impl<'de> Visitor<'de> for Unique {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("unique asset paths")
+        }
+        fn visit_map<A: MapAccess<'de>>(
+            self,
+            mut a: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((key, value)) = a.next_entry::<String, String>()? {
+                if key.contains('\\')
+                    || key.split('/').any(|s| matches!(s, "" | "." | ".."))
+                    || out.insert(key, value).is_some()
+                {
+                    return Err(A::Error::custom("invalid manifest"));
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Unique)
+}
+
+fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let metadata = f.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+pub(super) fn snapshot(root: &Path) -> Option<Rc<BTreeMap<String, Bytes>>> {
+    // NSH 随包提供可核对的完整清单。CLI 配置目录和原有 Electron 布局仍可直接建立快照。
+    let mut expected = if root.ends_with("Resources/areal-gui")
+        && root
+            .parent()?
+            .parent()?
+            .join("MacOS/AReaLHarnessNSH")
+            .exists()
+    {
+        let raw = read_regular(
+            &root.parent()?.join("build-provenance.json"),
+            4 * 1024 * 1024,
+        )?;
+        let Manifest {
+            sha256: mut entries,
+        } = serde_json::from_slice(&raw).ok()?;
+        entries.retain(|key, _| key.starts_with("areal-gui/"));
+        Some(entries)
+    } else {
+        None
+    };
+    let mut files = BTreeMap::new();
+    let mut remaining = 64 * 1024 * 1024u64;
+    let mut dirs = vec![root.to_owned()];
+    let mut count = 0;
+    while let Some(dir) = dirs.pop() {
+        if !dir.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+        for entry in std::fs::read_dir(dir).ok()? {
+            count += 1;
+            if count > 8192 {
+                return None;
+            }
+            let entry = entry.ok()?;
+            let path = entry.path();
+            let kind = entry.file_type().ok()?;
+            if kind.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if !kind.is_file() {
+                return None;
+            }
+            let name = path.strip_prefix(root).ok()?.to_str()?.to_owned();
+            let limit = remaining.min(32 * 1024 * 1024);
+            let bytes = read_regular(&path, limit)?;
+            if let Some(entries) = expected.as_mut()
+                && entries.remove(&format!("areal-gui/{name}"))? != storage::digest(&bytes)
+            {
+                return None;
+            }
+            remaining -= bytes.len() as u64;
+            files.insert(name, Bytes::from(bytes));
+        }
+    }
+    if expected.is_some_and(|entries| !entries.is_empty()) {
+        return None;
+    }
+    files.get("index.html").filter(|b| !b.is_empty())?;
+    Some(Rc::new(files))
+}
 
 fn response(status: StatusCode, bytes: impl Into<Bytes>, mime: &str) -> Response<Full<Bytes>> {
-    Response::builder()
-        .status(status)
+    let mut builder = Response::builder().status(status);
+    if matches!(
+        status,
+        StatusCode::FORBIDDEN | StatusCode::SERVICE_UNAVAILABLE
+    ) {
+        builder = builder.header("connection", "close");
+    }
+    builder
         .header("content-type", mime)
         .header("cache-control", "no-store")
         .header("x-content-type-options", "nosniff")
@@ -33,12 +156,33 @@ fn standalone_query(query: &str) -> bool {
                 .is_some_and(|(project, thread)| valid_id(project) && valid_id(thread)))
 }
 
+fn surface_route(path: &str, query: Option<&str>) -> bool {
+    match (path, query) {
+        ("/settings" | "/tasks" | "/bots", None) => true,
+        ("/trajectory", Some(q)) => q
+            .strip_prefix("projectId=")
+            .and_then(|q| q.split_once("&threadId="))
+            .is_some_and(|(p, t)| scoped::identifier(p) && scoped::identifier(t)),
+        _ => false,
+    }
+}
+
 pub(super) fn reject_invalid_target<B>(
     origin: &str,
     request: &Request<B>,
 ) -> Option<Response<Full<Bytes>>> {
-    let valid = request.uri().query().is_none_or(|query| {
-        request.method() == Method::GET && request.uri().path() == "/" && standalone_query(query)
+    let valid = (if matches!(
+        request.uri().path(),
+        "/settings" | "/tasks" | "/bots" | "/trajectory"
+    ) {
+        request.method() == Method::GET
+            && surface_route(request.uri().path(), request.uri().query())
+    } else {
+        request.uri().query().is_none_or(|query| {
+            request.method() == Method::GET
+                && request.uri().path() == "/"
+                && standalone_query(query)
+        })
     }) && request.uri().authority().is_none()
         && request.headers().get_all("host").iter().count() == 1
         && request
@@ -62,7 +206,8 @@ pub(super) async fn request(
 ) -> Response<Full<Bytes>> {
     let path = request.uri().path().to_owned();
     if path.starts_with("/host/auth/") {
-        if request.method() != Method::POST
+        if (path == "/host/auth/surface-ticket" && request.headers().contains_key("cookie"))
+            || request.method() != Method::POST
             || request.headers().get_all("origin").iter().count() != 1
             || request
                 .headers()
@@ -85,6 +230,7 @@ pub(super) async fn request(
                     .to_bytes();
             let params: Value = serde_json::from_slice(&body)?;
             match path.as_str() {
+                "/host/auth/surface-ticket" => host.loopback.redeem_surface(host, None, params),
                 "/host/auth/challenge" => host
                     .loopback
                     .browser
@@ -143,7 +289,7 @@ pub(super) async fn request(
         Ok(value) => value,
         Err(_) => return response(StatusCode::BAD_REQUEST, Bytes::new(), "text/plain"),
     };
-    let relative = if decoded == "/" {
+    let relative = if decoded == "/" || surface_route(&path, request.uri().query()) {
         "index.html"
     } else {
         decoded.trim_start_matches('/')
@@ -154,10 +300,10 @@ pub(super) async fn request(
     {
         return response(StatusCode::NOT_FOUND, Bytes::new(), "text/plain");
     }
-    let path = match root.join(relative).canonicalize() {
-        Ok(path) if path.starts_with(&root) && path.is_file() => path,
-        _ => return response(StatusCode::NOT_FOUND, Bytes::new(), "text/plain"),
+    let Some(bytes) = root.get(relative).cloned() else {
+        return response(StatusCode::NOT_FOUND, Bytes::new(), "text/plain");
     };
+    let path = Path::new(relative);
     let mime = match path.extension().and_then(|value| value.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js" | "mjs") => "text/javascript",
@@ -173,15 +319,6 @@ pub(super) async fn request(
         Some("ico") => "image/x-icon",
         Some("webmanifest") => "application/manifest+json",
         _ => "application/octet-stream",
-    };
-    let bytes = match std::fs::metadata(&path).and_then(|metadata| {
-        if metadata.len() > 32 * 1024 * 1024 {
-            return Err(std::io::Error::other("asset exceeds limit"));
-        }
-        std::fs::read(path)
-    }) {
-        Ok(bytes) => bytes,
-        Err(_) => return response(StatusCode::NOT_FOUND, Bytes::new(), "text/plain"),
     };
     let mut result = response(StatusCode::OK, bytes, mime);
     result.headers_mut().insert("content-security-policy", hyper::header::HeaderValue::from_str(&format!(
@@ -273,4 +410,44 @@ mod tests {
             .unwrap();
         assert!(reject_invalid_target(origin, &valid).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn web_http_snapshot_rejects_ambiguous_manifest_and_special_files() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let resources = tmp.path().join("Resources");
+    let root = resources.join("areal-gui");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir(tmp.path().join("MacOS")).unwrap();
+    fs::write(tmp.path().join("MacOS/AReaLHarnessNSH"), "").unwrap();
+    let index = root.join("index.html");
+    fs::write(&index, "shell").unwrap();
+    let manifest = resources.join("build-provenance.json");
+    let item = format!(r#""areal-gui/index.html":"{}""#, storage::digest(b"shell"));
+    let valid = format!(r#"{{"sha256":{{{item}}}}}"#);
+    fs::write(&manifest, &valid).unwrap();
+    assert!(snapshot(&root).is_some());
+    for invalid in [
+        format!(r#"{{"sha256":{{{item},{item}}}}}"#),
+        format!(r#"{{"sha256":{{}},"sha256":{{{item}}}}}"#),
+        format!(r#"{{"sha256":{{{item},"../x":"x"}}}}"#),
+        format!(r#"{{"sha256":{{{item},"x\\y":"x"}}}}"#),
+    ] {
+        fs::write(&manifest, invalid).unwrap();
+        assert!(snapshot(&root).is_none());
+    }
+    fs::write(&manifest, valid).unwrap();
+    fs::rename(&manifest, resources.join("other")).unwrap();
+    std::os::unix::fs::symlink("other", &manifest).unwrap();
+    assert!(snapshot(&root).is_none());
+    fs::remove_file(&manifest).unwrap();
+    fs::create_dir(&manifest).unwrap();
+    assert!(read_regular(&manifest, 1024).is_none());
+    let fifo = resources.join("fifo");
+    let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+    // 路径在临时目录中，打开管道必须立即拒绝，不能等待写端。
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    assert!(read_regular(&fifo, 1024).is_none());
 }

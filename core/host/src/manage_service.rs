@@ -267,6 +267,70 @@ fn format_workgroup_result(value: Value, from_manage_rpc: bool) -> Result<Value>
     }))
 }
 
+// 限域轨迹只读取已授权的规范项目和根线程。不能再次经工作树别名解析到别的执行项目。
+// 不展开委派树，旧子线程、工作组和执行记录均不构成新的授权。游标只能来自此连接的根页面。
+pub(super) async fn scoped_trace(
+    host: &Rc<Host>,
+    project: &str,
+    thread: &str,
+    params: &Value,
+    cursors: &mut BTreeSet<String>,
+) -> Result<Value> {
+    ensure!(
+        params["projectId"] == project
+            && params.get("executionId").is_none()
+            && params.get("workerThreadId").is_none(),
+        "FORBIDDEN"
+    );
+    let _: areal_protocol::host::WorkbenchManageReadParams =
+        serde_json::from_value(params.clone()).context("FORBIDDEN")?;
+    let operation = params["operation"].as_str().context("FORBIDDEN")?;
+    match operation {
+        "executionTrace" => {
+            ensure!(
+                params["threadId"] == thread
+                    && params
+                        .get("cursor")
+                        .is_none_or(|v| v.as_str().is_some_and(|c| cursors.contains(c))),
+                "FORBIDDEN"
+            );
+        }
+        "executions" => ensure!(
+            params["parentThreadId"] == thread && params.get("offset").is_none_or(|v| v == 0),
+            "FORBIDDEN"
+        ),
+        _ => anyhow::bail!("FORBIDDEN"),
+    }
+    let empty = json!({"data":[],"nextOffset":null});
+    if operation == "executions" {
+        return Ok(empty);
+    }
+    super::session_commands::wait_running_project(host, project).await?;
+    let (method, fields) = direct_read_spec(operation).context("FORBIDDEN")?;
+    let mut result = shared_rpc(host, project, method, pick_fields(params, fields)).await?;
+    ensure!(result["threadId"] == thread, "FORBIDDEN");
+    result["parentThreadId"] = Value::Null;
+    result["sources"] = json!([]);
+    // 过渡：到 0.2.0 删。兼容旧客户端读取的空字段，待协议读者完成迁移后移除。
+    result["legacySources"] = json!([]);
+    result["executions"] = empty;
+    let page = &result["page"];
+    for cursor in page["nextCursor"].as_str().into_iter().chain(
+        page["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["item"]["cursor"].as_str()),
+    ) {
+        ensure!(
+            cursor.len() <= 2048 && cursors.len() < 4096,
+            "LIMIT_EXCEEDED"
+        );
+        cursors.insert(cursor.to_owned());
+    }
+    Ok(result)
+}
+
 fn direct_read_spec(operation: &str) -> Option<(&'static str, &'static [&'static str])> {
     Some(match operation {
         "pluginHooks" => ("areal/plugin/hooks/list", &[]),

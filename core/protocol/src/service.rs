@@ -105,9 +105,33 @@ pub struct StopOperation {
     pub lifecycle: Option<serde_json::Value>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeDrain {
+    pub request_id: String,
+    pub project_id: String,
+    pub host_id: String,
+    pub host_generation: String,
+    pub expected_service_generation: String,
+    pub expected_runtime_epoch: String,
+    pub strategy: RotationStrategy,
+    pub timeout_ms: u64,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RotationStrategy {
+    IfIdle,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    RuntimeDrain {
+        version: u32,
+        command: RuntimeDrain,
+    },
     Status {
         version: u32,
     },
@@ -132,6 +156,8 @@ pub enum Request {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Response {
+    RuntimeDrainReady,
+    RuntimeDrainRejected { code: String },
     Ok { service: Box<Service> },
     Capabilities { capabilities: Capabilities },
     Operation { operation: Box<StopOperation> },
