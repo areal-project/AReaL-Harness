@@ -20,12 +20,18 @@ pub struct Client {
     home: PathBuf,
     identity: HostIdentity,
     stop_blockers: bool,
+    stop_diagnostics: bool,
 }
 impl Client {
     /// 协商停止阻塞回执，仅新调用方消费新增的结构化拒绝。
     pub fn with_stop_blockers(mut self) -> Self {
         self.stop_blockers = true;
         self
+    }
+
+    pub fn with_stop_diagnostics(mut self) -> Self {
+        self.stop_diagnostics = true;
+        self.with_stop_blockers()
     }
 
     pub async fn browser_runtime(&self, method: &str, mut params: Value) -> Result<Value> {
@@ -92,6 +98,7 @@ impl Client {
             home,
             identity,
             stop_blockers: false,
+            stop_diagnostics: false,
         };
         client.connection().await?;
         Ok(client)
@@ -172,6 +179,9 @@ impl Client {
         let mut capabilities = vec!["projects", "stopOperations", "browserRuntimeV1"];
         if self.stop_blockers {
             capabilities.push("stopBlockersV1");
+            if self.stop_diagnostics {
+                capabilities.push("stopDiagnosticsV1");
+            }
         }
         wire::write(connection.get_mut(),&json!({"version":VERSION,"id":"hello","method":"hello","params":{"protocolVersions":[VERSION],"capabilities":capabilities,"authToken":token}})).await?;
         let response = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut connection))

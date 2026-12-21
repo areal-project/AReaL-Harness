@@ -168,6 +168,8 @@ Interactive and headless local TUI use the shared Host, including the compatibil
 
 ## Lifecycle and recovery
 
+Under the startup gate the Host persists the service generation, target and lock identity for the original `requestId` as `ungranted`. After committing inputs it persists `granted` before spawning the service child and passing the generation. For a missing descriptor the Host takes existing exclusive locks in order (`start.lock`, `service.lock`, `owner.lock`) and verifies directory, worktree and lock UIDs, inodes and canonical paths without creating directories or locks. A granted launch requires confirmed cleanup for the exact generation, owner and components. Free locks alone cannot prove subtree cleanup.
+
 Electron Main starts its child with `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` and owns the lifetime pipe writer. Main checks the authenticated appRunId, PID and generation. When a standalone Host is running, Main requests `ifIdle` against the observed generation. Canceling its active work requires confirmation for that generation. Closing the window keeps the Host alive. Quit, bundle replacement and update installation wait for stop settlement, process exit and lease release. Pipe EOF triggers cleanup when Main dies.
 
 When the listener stops, Core signals all upgraded WebSockets to close and waits for their admitted requests and connection cleanup handlers to finish. Shutdown returns an error if any handler is still running after two seconds. This does not establish that the original operation did not run and does not authorize replay.

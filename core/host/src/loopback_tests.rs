@@ -133,6 +133,7 @@ impl Fixture {
             token: "isolated-auth-fixture".into(),
             slots: RefCell::new(BTreeMap::new()),
             stop: RefCell::new(None),
+            recovery: Default::default(),
             host_stop_gate: Mutex::new(()),
             stop_admission: Default::default(),
             clients: Default::default(),
@@ -4826,9 +4827,50 @@ async fn local_create_rejects_before_admission_with_matching_command() {
             }));
             host.journal.native_replace("project", revision, snapshot).unwrap();
             let repeated = local_request(host, &mut local, device, false, raw).await;
-            assert_eq!(repeated["error"]["code"], code, "{repeated}");
+            // 离线时也必须核验已有命令，缺少语义摘要不能证明请求一致。
+            let expected = if code == "CORE_UNAVAILABLE" { "COMMAND_CONFLICT" } else { code };
+            assert_eq!(repeated["error"]["code"], expected, "{repeated}");
             assert_ne!(repeated["error"]["submissionUnknown"], false, "{repeated}");
         }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn offline_create_recovers_original_before_project_and_refuses_unverified_admission() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_runtime_project(host);
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "starting".into();
+        let mut local = super::super::gateway_owner::LocalSession::new(host.clone(), "local".into()).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut request = json!({"version":1,"id":"create","method":"session.create","commandId":id,
+            "context":{"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0},"params":{}});
+        let (revision,mut snapshot) = host.journal.native_snapshot("project").unwrap();
+        snapshot["outcomes"][&id] = json!({
+            "method":"areal/thread/start","operationId":id,"params":{"requestId":id},"admissionState":"accepted","threadId":"original",
+            "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop","projectId":"project",
+                "method":"session.create","commandId":id,"semanticDigest":storage::digest(br#"{"method":"session.create"}"#)}
+        });
+        host.journal.native_replace("project", revision, snapshot).unwrap();
+        let pending = uuid::Uuid::new_v4().to_string();
+        let path = wire::operation_path(&host.home, &pending);
+        storage::write(&path, &json!({"digest":"fixture","receipt":{"method":"project.ensure","projectId":"project","requestId":pending,"state":"admissionUnknown"},"evidence":null})).unwrap();
+        let original = local_request(host,&mut local,None,false,request.clone()).await;
+        assert_eq!(original["result"]["threadId"],"original","{original}");
+        assert_eq!(original["result"]["commandId"],id);
+        request["params"]=json!({"firstMessage":{"text":"different"}});
+        let conflict = local_request(host,&mut local,None,false,request.clone()).await;
+        assert_eq!(conflict["error"]["code"],"COMMAND_CONFLICT","{conflict}");
+        request["params"]=json!({});
+        for corrupt in [false,true] {
+            if corrupt { storage::write(&path,&json!({"invalid":true})).unwrap(); }
+            request["commandId"]=json!(uuid::Uuid::new_v4().to_string());
+            let reply=local_request(host,&mut local,None,false,request.clone()).await;
+            assert!(reply["error"].is_object(),"{reply}");
+            assert_ne!(reply["error"]["submissionUnknown"],false,"{reply}");
+        }
+        assert!(host.journal.native_snapshot("project").unwrap().1["pending"].as_array().unwrap().is_empty());
     }).await;
 }
 

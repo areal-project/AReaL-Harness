@@ -346,6 +346,8 @@ async fn stop_native(f: &mut Fixture, native: &mut NativeCore, proxy: NativeProx
 
 async fn run_native_creation_case() {
     let mut f = Fixture::new().await;
+    insert_cold_dispatch(&f.host, "other-project");
+    f.host.rebuild_recovery().unwrap();
     (f.close)();
     f.server.abort();
     let mut native = start_native_core(&f).await;
@@ -690,6 +692,8 @@ async fn native_send_lost_success_recovers_original_turn_without_replay() {
 
 async fn run_native_send_case() {
     let mut f = Fixture::new().await;
+    insert_cold_dispatch(&f.host, "other-project");
+    f.host.rebuild_recovery().unwrap();
     (f.close)();
     f.server.abort();
     let mut native = start_native_core(&f).await;

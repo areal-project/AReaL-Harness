@@ -37,6 +37,8 @@ Desktop starts from its installed bundle and ignores obsolete stop intent, build
 
 ## Blocked desktop quit
 
+NSH uses optional `stopDiagnosticsV1` to distinguish active work, unresolved startup, missing cleanup proof, pending global stop and unknown legacy blockers. Manual retry uses `ifIdle`. NSH verifies the original stop receipt, process exit and lease release before connecting to a new generation and resubscribing without replaying prompts.
+
 Desktop negotiates `stopBlockersV1` to identify the operation that prevented a stop. Advanced Diagnostics retains both request IDs across settings and notice dismissal. Main checks `host.operation` using `blockerRequestId` and verifies the project, method and original generation. Missing or mismatched receipts leave the outcome unknown. Inspection never resubmits the operation or treats its settlement as a successful quit.
 
 Automatic restoration skips hidden projects and unavailable workspace directories. Explicit selection and Back or Forward navigation retain access to persisted history. Manually stopped projects keep their explicit reconnect action.

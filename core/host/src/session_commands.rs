@@ -563,8 +563,7 @@ pub(super) async fn connect(
         }
     }
     // 未决启动只核对原回执；显式恢复也不能越过原启动另发一次。
-    for path in storage::json_records(&host.home.join("host/operations"), false)? {
-        let record: super::Operation = storage::read(&path)?;
+    for (_, record) in host.pending_operations(id)? {
         if record.receipt["method"] == "project.ensure"
             && record.receipt["projectId"] == *id
             && !record.settled()

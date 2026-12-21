@@ -251,7 +251,11 @@ Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `
 
 `HostStopReceipt` 包含 `version:1`、`requestId`、`hostId`、`generation`、`strategy`、`state`、`projects:StopTarget[]`。`StopTarget` 包含 `projectId`、`serviceId`、`serviceGeneration`、子操作 `requestId`、`dispatch:"notStarted"|"started"` 和可选 `receipt:StopReceipt`。`notStarted` 只表示 Host 尚未下发，不能伪装 Core 已受理。Host 在发送前持久化 `started`；崩溃后没有下层回执时按 UNKNOWN 对账，不假定未发送。汇总状态为 `acceptedPending`、`blocked`、`partial`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。`partial` 表示至少一个目标完成且至少一个未完成；每个目标保留精确状态。`completed` 要求所有目标完成，且 Host 退出交接已持久化。已知忙碌拒绝为 `blocked`，不算 UNKNOWN。`admissionUnknown` 表示尚不能判定受理。UNKNOWN 只能用原 ID 查询，不能重放或自动改成新请求。
 
-全局退出先封闭新准入，再持项目锁检查原操作和当前资源。旧代启动的目标身份和配置证据必须匹配，启动锁、服务锁和 Store 锁均须空闲，且没有活跃写端或迁移。已发布的服务须有 Runtime 清理证明。首次派发且无前代服务时，若服务描述和控制套接字均不存在、没有待定调度意图，可仅从本次退出目标中排除。原 `admissionUnknown` 保留，禁止重放。协商本地 `stopBlockersV1` 的客户端收到持久的预检拒绝时，`state` 为 `blocked`，`hostBlocked` 为 true，`projects` 为空。顶层 `requestId` 属于新停止，`blocker` 包含原操作的 `projectId`、`method`、`blockerRequestId`、`generation` 和 `stage`。原阶段不可考时返回 `unknown`。用新 ID 查询原停止拒绝，用阻塞 ID 核对原项目操作。未协商的连接仍收到 `admissionUnknown` 错误，并将该停止 ID 查询为 null。
+全局退出先封闭新准入，再持项目锁检查原操作和当前资源。旧代启动的目标身份和配置证据必须匹配，启动锁、服务锁和 Store 锁均须空闲，且没有活跃写端或迁移。已发布的服务须有 Runtime 清理证明。首次派发且无前代服务时，只有在安全目录中确认服务描述与控制套接字均不存在，没有待定调度意图，并能证明该请求未获启动授权或对应服务已退出且完整清理，才可在锁内持久写入 `host/retirements/` 下的 `retiredForHostStop` 审计。同一项目的多条判定共用一组锁。全部目标通过核验后，同一停止的多条判定在一个文件的 `retirements` 数组内原子提交。仅本次停止可排除该目标，下次必须重验。缺少子树证明时保留 `cleanupUnconfirmed` 并阻断退出。原 `admissionUnknown` 保留，禁止重放。协商本地 `stopBlockersV1` 的客户端收到持久的预检拒绝时，`state` 为 `blocked`，`hostBlocked` 为 true，`projects` 为空。顶层 `requestId` 属于新停止，`blocker` 包含原操作的 `projectId`、`method`、`blockerRequestId`、`generation` 和 `stage`。原阶段不可考时返回 `unknown`。用新 ID 查询原停止拒绝，用阻塞 ID 核对原项目操作。未协商的连接仍收到 `admissionUnknown` 错误，并将该停止 ID 查询为 null。
+
+同时协商 `stopBlockersV1` 和 `stopDiagnosticsV1` 后，`host.stop` 与原 `host.operation` 的停止回执可附带 `stopDiagnostic`。其中 `category` 区分 `activeWork`、`unresolvedStartup`、`missingCleanupProof`、`globalStopPending` 和 `legacyUnknown`。诊断保留 `blockerRequestId`、`generation`、`method`、`phase`，适用时带 `projectId`、`projectLabel` 或 `missingProofCategory`。仅未结算的停止使用 `globalStopPending`。旧端缺少诊断时，未结算的停止保留原停止 ID 和代际，已结算的拒绝按未知原因处理。
+
+Host 启动时从 `operations` 重建请求和项目、服务、数据目录、工作树的反向索引，原账写入后同步更新。超过 24 小时的未结算操作仅在后台退避核查，最长间隔 15 分钟，保留原账及受保护引用。显式启动、停止和查询仍查原始记录。创建会话、发送与查询命令先恢复原命令关联，再为新写入核对资源冲突，数据目录和工作树别名也参与检查。定时唤醒先在项目写锁内核对原操作，再判断能否准入。索引失配时重建，无法确认读取成功时返回读取错误，全局归属不明仍阻断。
 
 停止准入在等待项目锁前保存策略与准备标记。原请求查询只有取得停止锁并证明未派发任何目标后，才把中断准备结算为拒绝；字段缺失的旧回执只从身份完全匹配的停止快照补全，快照缺失或不匹配仍保持未确认。恢复不会重放停止。
 

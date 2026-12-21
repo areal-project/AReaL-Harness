@@ -306,8 +306,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             let request = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let generation =
                 expected_generation.unwrap_or_else(|| client.identity().generation.clone());
-            client
-                .with_stop_blockers()
+            stop_client(client)
                 .stop(
                     &request,
                     &generation,
@@ -321,7 +320,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         }
         HostCommand::Operation { request_id, .. } => {
             let operation = match Client::connect().await {
-                Ok(client) => client.with_stop_blockers().operation(&request_id).await?,
+                Ok(client) => stop_client(client).operation(&request_id).await?,
                 Err(_) => {
                     areal_host::operation_offline(&areal_local_service::home()?, &request_id)?
                 }
@@ -331,4 +330,13 @@ pub async fn execute(command: HostCommand) -> Result<()> {
     };
     println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
+}
+
+fn stop_client(client: Client) -> Client {
+    if std::env::var_os("AREAL_HOST_STOP_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        client.with_stop_diagnostics()
+    } else {
+        client.with_stop_blockers()
+    }
 }

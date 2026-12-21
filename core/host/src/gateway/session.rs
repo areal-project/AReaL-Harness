@@ -136,8 +136,10 @@ impl gateway_owner::LocalSession {
 }
 
 fn submission_unknown(code: &str, error: &anyhow::Error) -> bool {
-    matches!(code, "CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN")
-        && !error.is::<ProjectUnavailableBeforeAdmission>()
+    matches!(
+        code,
+        "CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN" | "admissionUnknown" | "readError"
+    ) && !error.is::<ProjectUnavailableBeforeAdmission>()
 }
 
 impl std::fmt::Display for BudgetExceeded {
@@ -1951,6 +1953,24 @@ impl Session {
             ensure!(self.project(&project).is_err(), "RESYNC_REQUIRED");
             return Ok(result);
         }
+        // 服务离线时仍须按原命令身份、权限与摘要恢复，不能先把旧请求判为未准入。
+        if matches!(method, "session.send" | "session.create")
+            && let Some(command) = request["commandId"]
+                .as_str()
+                .filter(|c| uuid::Uuid::parse_str(c).is_ok())
+        {
+            if self.command_record(&project, command)?.is_some() {
+                let generation = text(&request["context"], "serviceGeneration")?;
+                return if method == "session.create" {
+                    Box::pin(self.create_session(&project, generation, request)).await
+                } else {
+                    Box::pin(self.send_session(&project, generation, request)).await
+                };
+            }
+            self.host
+                .check_send_recovery(&self.project_id(&project)?)
+                .await?;
+        }
         let (_, generation) = self.project(&project).map_err(|error| {
             if matches!(method, "session.create" | "session.send")
                 && error.to_string() == "CORE_UNAVAILABLE"
@@ -2216,6 +2236,9 @@ impl Session {
             );
             self.authorize_browser_record(project, row)?;
             return Ok(Self::command_view(Some(row), command));
+        }
+        if record.is_none() {
+            self.host.check_command_miss(&self.project_id(project)?)?;
         }
         self.command_result(project, record.as_ref(), command).await
     }

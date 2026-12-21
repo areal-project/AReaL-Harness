@@ -1340,6 +1340,21 @@ async fn cold_project_create_reports_no_admission_for_new_command() {
                 "CORE_UNAVAILABLE",
                 &fail("CORE_UNAVAILABLE")
             ));
+            let prior = insert_cold_dispatch(&f.host, "project");
+            for expected in ["admissionUnknown", "readError"] {
+                if expected == "readError" {
+                    areal_local_service::storage::write(
+                        &crate::wire::operation_path(&f.host.home, &prior),
+                        &json!({"corrupt":true}),
+                    )
+                    .unwrap();
+                }
+                let mut session = f.session("a");
+                let error = session.request(&request).await.unwrap_err();
+                let reply = session.format_error_response(&request, &error);
+                assert_eq!(reply["error"]["code"], expected, "{reply}");
+                assert_eq!(reply["error"]["submissionUnknown"], true, "{reply}");
+            }
         })
         .await;
 }
@@ -2503,7 +2518,7 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let (revision, snapshot) = f.host.journal.native_snapshot("project").unwrap();
             let old_steer = json!({"rustOwner":true,"method":"areal/queue/steer","params":{"requestId":"old-steer","threadId":"thread","queueItemId":"old-item","expectedTurnId":"finished-turn","expectedRevision":1}});
             f.host.journal.native_admit("project", revision, snapshot, old_steer.clone(), true).unwrap();
-            let sending = Fixture::dispatch(session, send);
+            let sending = Fixture::dispatch(session, send.clone());
             f.call("areal/capabilities").await.reply(Fixture::capabilities());
             f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
             f.workspace_admission().await;
@@ -2522,8 +2537,16 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let remote = f.session("a");
             let (_, foreign) = Fixture::dispatch(remote, read.clone()).await.unwrap();
             assert!(foreign.is_err() || foreign.unwrap()["admissionState"] == "notFound");
-            let (_, recovered) = Fixture::dispatch(session, read).await.unwrap();
+            let prior=insert_cold_dispatch(&f.host,"project");
+            f.host.rebuild_recovery().unwrap();
+            let (session, recovered) = Fixture::dispatch(session, read).await.unwrap();
             assert_eq!(recovered.unwrap()["turnId"], "desktop-turn");
+            let (session, replay)=Fixture::dispatch(session,send.clone()).await.unwrap();
+            assert_eq!(replay.unwrap()["turnId"],"desktop-turn");
+            send["commandId"]=json!(uuid::Uuid::new_v4().to_string());
+            let (_,fresh)=Fixture::dispatch(session,send).await.unwrap();
+            assert!(fresh.unwrap_err().to_string().contains(&prior));
+            assert!(f.calls.try_recv().is_err());
         })
         .await;
 }
@@ -4209,4 +4232,17 @@ async fn stable_account_skips_provider_list_until_reconnect_or_account_write() {
         }
         assert_eq!(source.snapshot_reads.get(),3);
     }).await;
+}
+
+fn insert_cold_dispatch(host: &Host, project: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = crate::wire::operation_path(&host.home, &id);
+    storage::write(&path,&json!({"digest":"fixture","receipt":{"version":1,"hostId":host.identity.host_id,
+        "generation":uuid::Uuid::new_v4().to_string(),"requestId":id,"method":"project.ensure","projectId":project,
+        "state":"admissionUnknown"},"evidence":{"stage":"dispatchStarted"}})).unwrap();
+    storage::open_private(&path, false)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90000))
+        .unwrap();
+    id
 }

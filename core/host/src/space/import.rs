@@ -155,10 +155,7 @@ impl Host {
             .context("import receipt missing")?;
         record.receipt["providerId"] = json!(target);
         record.evidence = json!({"provider":provider,"expectedRevision":current.revision,"manifestDigest":manifest_digest});
-        storage::write(
-            &wire::operation_path(&self.home, &input.request_id),
-            &record,
-        )?;
+        self.write_operation(&input.request_id, &record)?;
         let mut data = current.data;
         data.push(provider);
         let outcome = areal_config::models::write(

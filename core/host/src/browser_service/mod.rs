@@ -587,6 +587,8 @@ mod stop_tests {
                         .unwrap()
                         .contains("activeBrowserPages")
                 );
+                let diagnostic = host.project_stop_diagnostic("host.stop", receipt).unwrap();
+                assert_eq!(diagnostic["stopDiagnostic"]["category"], "activeWork");
                 host.admission().unwrap();
             }
         }

@@ -782,8 +782,8 @@ impl Host {
         if matches!(input.action, Action::Apply) {
             receipt["stopRequestId"] = json!(stop_id);
         }
-        storage::write(
-            &wire::operation_path(&self.home, &input.request_id),
+        self.write_operation(
+            &input.request_id,
             &Operation {
                 digest: digest.clone(),
                 receipt: receipt.clone(),
@@ -833,10 +833,7 @@ impl Host {
                     .receipt(&input.request_id)?
                     .context("missing original update")?;
                 operation.evidence["stopDispatch"] = json!("started");
-                storage::write(
-                    &wire::operation_path(&self.home, &input.request_id),
-                    &operation,
-                )?;
+                self.write_operation(&input.request_id, &operation)?;
                 match self
                     .stop_host_new(Stop {
                         request_id: stop_id,

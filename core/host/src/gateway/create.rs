@@ -170,7 +170,8 @@ impl Session {
             })?);
         if let Some(record) = self.command_record(project, &command)? {
             ensure!(
-                record["remote"]["semanticDigest"] == digest,
+                record["remote"]["method"] == "session.create"
+                    && record["remote"]["semanticDigest"] == digest,
                 "COMMAND_CONFLICT"
             );
             return self.command_result(project, Some(&record), &command).await;
@@ -277,6 +278,7 @@ impl Session {
                 serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
                 "LIMIT_EXCEEDED"
             );
+            self.host.check_send_recovery(&id).await?;
             let command_scope = self.creation_command_scope(&id);
             let (revision, snapshot) = self.host.journal.native_snapshot(&command_scope)?;
             self.host.journal.native_admit(
@@ -475,6 +477,7 @@ impl Session {
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"
         );
+        self.host.check_send_recovery(&id).await?;
         let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
         ensure!(
             crate::journal::has_capacity(&snapshot),

@@ -1797,6 +1797,8 @@ for (const stage of ["preparing", "dispatchStarted"]) {
     });
     const result = await f.backend.requestHostStop({ strategy: "cancel", requestId });
     assert.ok(f.calls[0].params.capabilities.includes("stopBlockersV1"));
+    assert.equal(f.calls[0].params.capabilities.includes("stopDiagnosticsV1"), false);
+    assert.equal(Object.hasOwn(result.operation, "stopDiagnostic"), false);
     assert.equal(result.operation.requestId, requestId);
     assert.deepEqual(result.operation.blocker, {
       ...blocker,

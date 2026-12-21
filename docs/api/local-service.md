@@ -168,6 +168,8 @@ Store 当前写入版本、`areal/server/status.stateVersion` 与发行 `manifes
 
 ## 生命周期与恢复
 
+Host 在启动门内按原 `requestId` 持久记录服务代际、目标和锁身份，先写 `ungranted`，提交启动输入后再写 `granted`，随后才可创建服务子进程并交付代际。核对缺失描述时按 `start.lock`、`service.lock`、`owner.lock` 顺序独占已有锁，核对目录、工作树和锁的 UID、inode 与规范路径，不创建缺失目录或锁。已授权的启动须有同代、同 owner、相同组件且确认清理的退出凭证。三锁空闲不足以证明子树已清理。
+
 Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。
 
 停止监听时，Core 会通知所有已升级的 WebSocket 断开，并等待已受理的请求以及连接资源的清理任务退出。两秒内连接处理任务仍未退出时，停止返回错误；这不证明原操作未执行，不能据此重放。

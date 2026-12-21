@@ -98,7 +98,7 @@ impl Host {
             .context("missing drain id")?;
         if current.receipt != op.receipt {
             // 将未派发等审计证据一起接管，服务文件删除后仍可追溯。
-            storage::write(&wire::operation_path(&self.home, id), &current)?;
+            self.write_operation(id, &current)?;
             // Host 已持久接管终态，按现有操作保留期回收，避免服务目录无限累积。
             if current.settled() {
                 let _ = std::fs::remove_file(path);
