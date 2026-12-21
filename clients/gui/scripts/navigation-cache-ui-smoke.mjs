@@ -63,11 +63,10 @@ const vite = await createRendererSmokeServer({
           return source.replace(catalog, "$& window.navigationCounts.catalog++;");
         }
         if (id.endsWith("/state/useSessionNavigation.ts")) {
-          assert.ok(source.includes(".filter((p) => !library.projects?.[p.id]?.hidden)"));
-          return source.replace(
-            ".filter((p) => !library.projects?.[p.id]?.hidden)",
-            ".filter((p) => (window.navigationCounts.projectVisits++, !library.projects?.[p.id]?.hidden))",
-          );
+          // 只在读取隐藏偏好时计数，保留当前项目和待处理项目的完整可见性判断。
+          const visibility = "!library.projects?.[p.id]?.hidden";
+          assert.equal(source.split(visibility).length, 2);
+          return source.replace(visibility, "(window.navigationCounts.projectVisits++, $&)");
         }
         if (id.endsWith("/state/useSidebarNavigation.ts")) {
           assert.ok(source.includes("return compareActivity(a, b);"));

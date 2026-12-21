@@ -113,3 +113,14 @@ test("a hidden project stays reachable while selected or pending, independent of
     ),
   ).toBe(true);
 });
+
+test("partial sidebar records do not interrupt navigation or imply an approval", () => {
+  const project = {
+    id: "p",
+    summaries: {},
+    state: { connected: true, interactions: { t: { data: {} } } },
+  };
+  expect(keepProjectVisible(project, "other")).toBe(false);
+  expect(keepProjectVisible({ ...project, summaries: [] }, "other")).toBe(false);
+  expect(conversationUserState(project, "t", undefined).kind).toBe("idle");
+});

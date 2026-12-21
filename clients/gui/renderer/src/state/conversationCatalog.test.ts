@@ -359,3 +359,8 @@ test("blank attention summaries stay visible without inventing an approval", () 
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ attention: true, stageKind: "needsYou" });
 });
+
+test("a partial pending list leaves the ordinary sidebar catalog usable", () => {
+  const visible = conversationCatalog([{ ...project(true), pending: {} }], library);
+  expect(visible.map((row) => row.summary.id)).toEqual(["named", "titled"]);
+});

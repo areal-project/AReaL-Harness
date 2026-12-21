@@ -4,6 +4,7 @@ import {
   searchSidebarRows as search,
   sidebarKey,
 } from "@areal/client";
+import { dataItems } from "../data-shapes.js";
 import type { Snapshot } from "../services.js";
 import { conversationTitleSource } from "../state/conversationCatalog.js";
 import type { CatalogRow } from "../state/useSidebarNavigation.js";
@@ -21,10 +22,7 @@ export function selectDisplayedRows(
     (row) =>
       (activeThreadId === row.summary.id &&
         (!activeProjectId || activeProjectId === row.owner.id)) ||
-      row.owner.pending?.some(
-        (request: { params?: { threadId?: string } }) =>
-          request.params?.threadId === row.summary.id,
-      ),
+      dataItems(row.owner.pending).some((request) => request?.params?.threadId === row.summary.id),
   );
 }
 export function computeVisualMoveTargets(

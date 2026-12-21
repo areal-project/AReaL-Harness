@@ -170,7 +170,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
         !blank ||
         status.kind === "needsYou" ||
         status.kind === "working" ||
-        owner.pending?.some((item: Data) => item.params?.threadId === summary.id)
+        dataItems(owner.pending).some((item) => item?.params?.threadId === summary.id)
       ) ||
       scheduledThreads.has(summary.id) ||
       (
