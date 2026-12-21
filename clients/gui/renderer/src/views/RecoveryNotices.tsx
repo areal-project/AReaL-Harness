@@ -76,18 +76,17 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
           requestId={notice.requestId}
           onDismiss={() => dismissNotice(notice.id)}
           detail={
-            notice.requestId || notice.detail || isTechnicalErrorMessage(notice.message) ? (
-              <>
-                {notice.requestId && <div>{t("recovery.requestId", { id: notice.requestId })}</div>}
-                {(notice.detail || isTechnicalErrorMessage(notice.message)) && (
-                  <pre>{notice.detail || notice.message}</pre>
-                )}
-              </>
-            ) : undefined
+            [
+              notice.requestId && t("recovery.requestId", { id: notice.requestId }),
+              notice.detail ||
+                (isTechnicalErrorMessage(notice.message) ? notice.message : undefined),
+            ]
+              .filter(Boolean)
+              .join("\n") || undefined
           }
           actions={
             <>
-              {notice.settings && (
+              {notice.kind !== "unconfirmed" && notice.settings && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -105,7 +104,7 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
                   )}
                 </Button>
               )}
-              {notice.kind === "unconfirmed" && (
+              {notice.kind === "unconfirmed" && notice.requestId && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -115,7 +114,6 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
                       ...target,
                       requestId: notice.requestId,
                     }).catch(() => {});
-                    void resourceAction("reconcile", target).catch(() => {});
                   }}
                 >
                   {t("recovery.checkOriginal")}
@@ -140,7 +138,7 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
           onDismiss={() => dismissNotice(restorationNoticeId)}
           actions={
             <>
-              {viewFailure && recoverySettings(viewFailure) && (
+              {viewFailure && recoverySettings(viewFailure) ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -153,10 +151,11 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
                     ? t("cloud.openSettings")
                     : t("recovery.checkSettings")}
                 </Button>
+              ) : (
+                <Button variant="ghost" size="sm" onClick={() => void retryRestoration()}>
+                  {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
+                </Button>
               )}
-              <Button variant="ghost" size="sm" onClick={() => void retryRestoration()}>
-                {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
-              </Button>
             </>
           }
         />

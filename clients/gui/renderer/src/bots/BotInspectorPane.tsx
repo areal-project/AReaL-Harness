@@ -1,3 +1,4 @@
+import { botStatusText } from "./botUserCopy.js";
 import {
   Badge,
   ConfirmDialog,
@@ -777,7 +778,9 @@ export function BotInspectorPane({
                           <Badge tone="info">{t("bots.header.silentWatch")}</Badge>
                         </div>
                       </div>
-                      {w.lastStatus && <p className="bot-row-sub">{w.lastStatus}</p>}
+                      {w.lastStatus && (
+                        <p className="bot-row-sub">{botStatusText(t, w.lastStatus)}</p>
+                      )}
                       {fb && (
                         <p
                           className={
@@ -1112,7 +1115,7 @@ export function BotInspectorPane({
                     <div key={job.id} className="bot-device-job-row">
                       <div className="bot-device-job-copy">
                         <strong>{job.projectName}</strong>
-                        <small>{job.lastStep || job.status}</small>
+                        <small>{job.lastStep || botStatusText(t, job.status)}</small>
                       </div>
                       {(job.status === "running" || job.status === "pending_approval") && (
                         <Button

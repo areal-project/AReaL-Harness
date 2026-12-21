@@ -1,3 +1,4 @@
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import {
   EmptyState,
   NumberInput,
@@ -204,7 +205,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         }
       } catch (cause) {
         if (mounted.current)
-          setReadError(`工作组刷新失败，当前数据可能已过期。${(cause as Error).message}`);
+          setReadError(`工作组刷新失败，当前数据可能已过期。${currentErrorText(cause)}`);
       } finally {
         if (mounted.current) setReading(false);
         listRequest.current = null;
@@ -281,7 +282,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
           setDetailError("");
         }
       } catch (cause) {
-        if (live) setDetailError(`工作组详情读取失败。${(cause as Error).message}`);
+        if (live) setDetailError(`工作组详情读取失败。${currentErrorText(cause)}`);
       }
       if (live) timer = setTimeout(tick, 1500);
     };
@@ -362,7 +363,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
           new CustomEvent("areal:workgroup-operation", { detail: storageKey }),
         );
       }
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -404,7 +405,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         await refresh();
       }
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -442,7 +443,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         setPlanEditor({ id });
       }
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -467,7 +468,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         setPaths({ ...value, paths: more ? [...paths!.paths, ...value.paths] : value.paths });
       }
     } catch (cause) {
-      if (mounted.current && fileGeneration.current === stamp) setError((cause as Error).message);
+      if (mounted.current && fileGeneration.current === stamp) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -534,7 +535,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         setFile({ ...value, data: bytes, preview });
       }
     } catch (cause) {
-      if (mounted.current && fileGeneration.current === stamp) setError((cause as Error).message);
+      if (mounted.current && fileGeneration.current === stamp) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -566,7 +567,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
       if (mounted.current && fileGeneration.current === stamp) setApplyState(value.state);
     } catch (cause) {
       if (mounted.current && fileGeneration.current === stamp)
-        setApplyError((cause as Error).message);
+        setApplyError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) setBusy(false);
@@ -797,7 +798,8 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                   className="w-full"
                   onClick={() => select(group.id)}
                 >
-                  {group.objective} · {status[group.status] ?? group.status}
+                  {group.objective} ·{" "}
+                  {status[group.status] ?? currentTranslate("errors.unknownStatus")}
                 </Button>
               ))}
               {!groups.length && !reading && (
@@ -814,7 +816,9 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                 className="flex flex-col gap-3 rounded-control border border-border p-3"
               >
                 <h3 className="font-medium">{record.objective}</h3>
-                <p role="status">{status[record.status] ?? record.status}</p>
+                <p role="status">
+                  {status[record.status] ?? currentTranslate("errors.unknownStatus")}
+                </p>
                 {workflowOrigins[detail.id] && (
                   <p>
                     本机启动模板：{workflowOrigins[detail.id].displayName} ·{" "}
@@ -844,7 +848,8 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                 {record.tasks.map((task: Data) => (
                   <article key={task.spec.id} className="rounded-control border border-border p-2">
                     <h4>
-                      {task.spec.id} · {status[task.status] ?? task.status}
+                      {task.spec.id} ·{" "}
+                      {status[task.status] ?? currentTranslate("errors.unknownStatus")}
                     </h4>
                     <p>{task.spec.instruction}</p>
                     <p className="text-foreground-subtle">

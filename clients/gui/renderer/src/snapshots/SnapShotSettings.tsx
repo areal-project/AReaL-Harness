@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -84,7 +85,7 @@ export function SnapShotSettings({
       await operation();
       await refresh();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       saving.current = false;
       setBusy(false);
@@ -109,7 +110,7 @@ export function SnapShotSettings({
       setAvailable(result?.available === true);
       if (!result?.available) setError(result?.message ?? t("snapshots.shortcutConflict"));
     } catch (cause) {
-      if (id === checkId.current) setError((cause as Error).message);
+      if (id === checkId.current) setError(currentErrorText(cause));
     }
   };
   const captureStatus = !bridge

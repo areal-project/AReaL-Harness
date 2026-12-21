@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Button,
   Dialog,
@@ -56,7 +57,7 @@ export function SavedPermissionsPane({
       return result;
     } catch (cause) {
       if (sequence.current === id)
-        setError(`无法刷新授权，当前列表可能已过期。${(cause as Error).message}`);
+        setError(`无法刷新授权，当前列表可能已过期。${currentErrorText(cause)}`);
       return null;
     } finally {
       if (sequence.current === id) setReading(false);
@@ -102,7 +103,7 @@ export function SavedPermissionsPane({
     } catch (cause) {
       // No receipt exists for this operation. Refresh, but never retry the write.
       await read();
-      setError(`撤销结果未确认，请核对列表后再操作。${(cause as Error).message}`);
+      setError(`撤销结果未确认，请核对列表后再操作。${currentErrorText(cause)}`);
     } finally {
       locked.current = false;
       setSaving(false);

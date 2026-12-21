@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText } from "./errors/errorCopy.js";
@@ -419,7 +420,7 @@ export function TaskDraft({
           }
         }
       } catch (cause) {
-        if (live) setReadError((cause as Error).message);
+        if (live) setReadError(currentErrorText(cause));
       } finally {
         reading = false;
       }

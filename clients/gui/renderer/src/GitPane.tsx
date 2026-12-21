@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
   Button,
@@ -198,7 +199,7 @@ export function GitPane({
       setCommentError("");
       return true;
     } catch (cause) {
-      setCommentError(`评论保存失败：${(cause as Error).message}`);
+      setCommentError(`评论保存失败：${currentErrorText(cause)}`);
       return false;
     }
   };
@@ -249,7 +250,7 @@ export function GitPane({
         }
       })
       .catch((cause) => {
-        if (active) setCommitsError((cause as Error).message);
+        if (active) setCommitsError(currentErrorText(cause));
       });
     return () => {
       active = false;
@@ -266,7 +267,7 @@ export function GitPane({
         if (active) setBranches(result.branches);
       })
       .catch((cause) => {
-        if (active) setBranchesError((cause as Error).message);
+        if (active) setBranchesError(currentErrorText(cause));
       });
     return () => {
       active = false;
@@ -565,7 +566,7 @@ export function GitPane({
       const editing = captureReviewComment(path, file.patch, range, version, historicalText);
       persist({ ...draft, editing: extending ? { ...editing, id: draft.editing!.id } : editing });
     } catch (cause) {
-      setCommentError((cause as Error).message);
+      setCommentError(currentErrorText(cause));
     }
   };
   const renderComment = (comment: ReviewComment) => {

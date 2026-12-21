@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -268,7 +269,7 @@ export function WorktreesSettings({
     try {
       await work();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       throw cause;
     } finally {
       locked.current = false;
@@ -386,7 +387,7 @@ export function WorktreesSettings({
       );
       await refreshAfterWrite();
     } catch (cause) {
-      const message = (cause as Error).message;
+      const message = currentErrorText(cause);
       setRowErrors((previous) => ({ ...previous, [item.requestId]: message }));
     } finally {
       locked.current = false;

@@ -85,6 +85,14 @@ function proxyHostSocket(socket) {
   socket.onMessage((message) => {
     const frame = JSON.parse(message.toString());
     const { id, method, commandId, params, context } = frame;
+    if (
+      method === "command.read" &&
+      gate?.method === "session.send" &&
+      gate.dropped &&
+      params?.commandId === gate.command.commandId
+    ) {
+      trace.push({ method, id, commandId: params.commandId });
+    }
     const creationId = gate?.method === "session.create" && gate.dropped && gate.command.commandId;
     const creationCommandRead = method === "command.read" && params?.commandId === creationId;
     const creationWorktreeRead =
@@ -354,7 +362,7 @@ try {
     const count = requests.length;
     gate = { method: "session.send", mode };
     await input.fill(text);
-    await page.locator("input[type=file]").setInputFiles({
+    await page.locator("input[type=file][multiple]").setInputFiles({
       name: "message.txt",
       mimeType: "text/plain",
       buffer: Buffer.from("retained attachment"),
@@ -389,6 +397,13 @@ try {
           "Accepted text cannot be resubmitted after reload",
         );
         assert.equal(await userBubble(text).count(), 1);
+        await until(
+          async () =>
+            (await draft(":pending")) === null &&
+            (await editorText()) === "" &&
+            !(await page.getByTestId("composer-attachments").isVisible()),
+          "Accepted original receipt clears submitted text and attachment after reload",
+        );
       } else {
         assert.equal(await editorText(), "");
         await page.getByTestId("chat-input").focus();
@@ -436,6 +451,12 @@ try {
           (row) => row.remote?.commandId === command.commandId,
         ),
       );
+      if (mode === "reject") {
+        assert.equal(await draft(":pending"), null);
+        assert.equal(await input.isEditable(), true);
+        await input.fill(text + " edited");
+        assert.equal(await editorText(), text + " edited");
+      }
       if (mode === "unknown") {
         assert.equal(await draft(":pending"), command.commandId);
         await page.reload();
@@ -444,6 +465,15 @@ try {
         assert.equal(await draft(":pending"), command.commandId);
         assert.equal(await send.isDisabled(), true);
       }
+    }
+    if (gate.dropped) {
+      await until(
+        () =>
+          trace.some(
+            (entry) => entry.method === "command.read" && entry.commandId === command.commandId,
+          ),
+        "Lost send reply reconciles the original command ID",
+      );
     }
     assert.equal(
       commands.filter((item) => item.method === "session.send" && item.params.text === text).length,

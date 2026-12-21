@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { FeedbackNotice, EmptyState, Textarea, Button, Input } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "../i18n/IntlProvider.js";
@@ -86,7 +87,7 @@ export function HooksSettings({
     try {
       await work();
     } catch (cause) {
-      setError(cause instanceof UiMessageError ? cause.descriptor : (cause as Error).message);
+      setError(cause instanceof UiMessageError ? cause.descriptor : currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);

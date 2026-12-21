@@ -19,6 +19,7 @@ import {
   humanizeErrorMessage,
   humanizeStepLabel,
   setGatewayToolLabels,
+  botStatusText,
 } from "./botUserCopy.js";
 import {
   classifyApprovalCard,
@@ -1358,6 +1359,9 @@ describe("Gateway Bot UI surfaces", () => {
     expect(formatAssistantWaitHint(25)).toContain("已进行 25 秒");
     expect(formatAssistantWaitHint(75)).toContain("1 分 15 秒");
 
+    expect(
+      JSON.stringify(formatUserError("HTTP 503 Authorization: Bearer private-value")),
+    ).not.toContain("private-value");
     const errCopy = formatUserError("HTTP 503 Bad Gateway");
     expect(errCopy.summary).toBe("服务端暂时繁忙");
     expect(errCopy.guidance).toContain("数据安全");
@@ -1411,6 +1415,11 @@ describe("Gateway Bot UI surfaces", () => {
     );
     expect(stripHtml).toContain("发布平台监听中");
     expect(stripHtml).toContain("areal-web 灰度发布");
+    expect(botStatusText((id) => catalogs["zh-CN"][id], deployWatch.lastStatus!)).toBe("等待确认");
+    expect(botStatusText((id) => catalogs.en[id], "UNSUPPORTED_NEW_STAGE")).toBe(
+      "Status unconfirmed",
+    );
+    expect(stripHtml).not.toContain("WAIT_GRAY_CONFIRM");
 
     const errorMsgHtml = renderZh(
       createElement(BotMessages, {

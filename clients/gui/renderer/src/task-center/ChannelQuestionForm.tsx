@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   Button,
   Textarea,
@@ -148,8 +149,7 @@ export function ChannelQuestionForm({
     } catch (cause) {
       if (isReplyUnknown(cause)) setUnknown(true);
       else safeRemoveItem(pendingKey);
-      // raw-error-ok: 保留此处已有的操作失败提示。
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       onReplied();
     } finally {
       locked.current = false;
@@ -193,8 +193,7 @@ export function ChannelQuestionForm({
       if (question?.status === "answered" && matches(question.answers) && reply) confirmed();
       else setError("原频道尚未确认这份回答。已保留输入，不会自动重发。");
     } catch (cause) {
-      // raw-error-ok: 保留此处已有的操作失败提示。
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);

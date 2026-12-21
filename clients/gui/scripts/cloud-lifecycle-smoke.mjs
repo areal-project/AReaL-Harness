@@ -347,11 +347,17 @@ try {
     .fill(`http://127.0.0.1:${remote.address().port}/app-server/`);
   await page.getByRole("textbox", { name: "Cloud token", exact: true }).fill("fixture-token");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  const helperFailure = page.getByText(
-    /credential helper (?:exited without a result|result is unavailable)/,
-  );
-  await page.getByText("配置已保存").or(helperFailure).waitFor();
-  if (await helperFailure.count()) {
+  const failure = page.locator("#cloud-settings-failure");
+  await page.getByText("配置已保存").or(failure).waitFor();
+  if (await failure.count()) {
+    await failure.locator("summary[aria-expanded]").click();
+    const helperFailure = failure.getByText(
+      /credential (?:write )?helper (?:exited unsuccessfully|exit could not be verified|result is unavailable|channel failed|timed out or was cancelled|hung after replying)/,
+    );
+    assert.ok(
+      await helperFailure.count(),
+      "Cloud settings save failed outside the credential helper",
+    );
     // 只记录已识别的阶段和信号，不复制含凭据的设置页内容。
     const killed = await helperFailure
       .filter({ hasText: /stage=read-header .*forced=false .*signal=Some\(9\)/ })

@@ -259,6 +259,7 @@ export const botChatMessages = {
     "zh-CN": "平台任务监听（{count}）",
     en: "Platform task watches ({count})",
   },
+  "bots.progressExtra.awaitingConfirmation": { "zh-CN": "等待确认", en: "Awaiting confirmation" },
   "bots.progressExtra.platformRunning": {
     "zh-CN": "运行中",
     en: "Running",

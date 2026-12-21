@@ -157,3 +157,15 @@ it("only offers a fresh start for a confirmed desktop source failure", () => {
     renderStartup({ connection: { state: "ready" }, delayed: true, backendError: "offline" }),
   ).toContain("startup.failed");
 });
+
+it("keeps raw connection codes out of startup guidance and credentials out of details", () => {
+  const html = renderStartup({
+    connection: {
+      state: "unavailable",
+      message: "INVALID_PARAMS: Authorization: Bearer private-value",
+    },
+  });
+  expect(html).not.toContain("private-value");
+  expect(html).not.toContain("INVALID_PARAMS:");
+  expect(html).toContain("errors.redacted");
+});

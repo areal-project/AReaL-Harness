@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Checkbox,
   Button,
@@ -210,7 +211,7 @@ export function WorkgroupPlanEditor({
     try {
       plan = normalized(draft.plan, policy);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       return;
     }
     lock.current = true;
@@ -223,7 +224,7 @@ export function WorkgroupPlanEditor({
         if (mounted.current) onClose();
       }
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       lock.current = false;
       if (mounted.current) setSaving(false);

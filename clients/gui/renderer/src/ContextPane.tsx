@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "./services.js";
@@ -59,7 +60,7 @@ export function ContextPane({
           content.current?.scrollTo(0, 0);
         }
       } catch (cause) {
-        if (sequence.current === id) setError((cause as Error).message);
+        if (sequence.current === id) setError(currentErrorText(cause));
       } finally {
         if (sequence.current === id) setBusy(false);
       }
@@ -101,7 +102,7 @@ export function ContextPane({
       await read(0);
     } catch (cause) {
       if (sequence.current === id)
-        setError(`压缩未确认，请刷新检查结果。${(cause as Error).message}`);
+        setError(`压缩未确认，请刷新检查结果。${currentErrorText(cause)}`);
     } finally {
       locked.current = false;
       if (sequence.current === id || sequence.current === id + 1) {

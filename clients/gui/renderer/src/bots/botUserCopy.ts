@@ -1,3 +1,34 @@
+import { safeDiagnostic } from "../errors/errorCopy.js";
+import type { Translate } from "../i18n/uiMessage.js";
+
+export function botStatusText(t: Translate, status: string) {
+  switch (status.toLowerCase()) {
+    case "running":
+      return t("bots.progressExtra.platformRunning");
+    case "awaiting_reply":
+      return t("bots.progressExtra.threadAwaitingReply");
+    case "watching":
+      return t("bots.progressExtra.threadGroupWatching");
+    case "escalated":
+      return t("bots.progressExtra.threadEscalated");
+    case "replied":
+      return t("bots.progressExtra.threadReplied");
+    case "wait_gray_confirm":
+    case "pending_approval":
+      return t("bots.progressExtra.awaitingConfirmation");
+    case "failed":
+      return t("userState.task.failed");
+    case "completed":
+    case "closed":
+    case "stopped":
+      return t("userState.task.finished");
+    default:
+      return /^[a-z0-9_.-]+$/i.test(status) || !safeDiagnostic(status)
+        ? t("errors.unknownStatus")
+        : status;
+  }
+}
+
 const DEFAULT_TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   web_search: "搜索相关资料",
   web_fetch: "阅读网页内容",

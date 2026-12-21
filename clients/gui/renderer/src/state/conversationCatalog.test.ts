@@ -350,3 +350,12 @@ test("explicit names retain every character even if they look like prompt setup"
     conversationCatalog([owner], { threads: { "p:explicit": { title: name } } })[0]?.title,
   ).toBe(name);
 });
+
+test("blank attention summaries stay visible without inventing an approval", () => {
+  const rows = conversationCatalog(
+    [{ ...project(true), summaries: [{ id: "ask", activity: "needsYou" }] }],
+    {},
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ attention: true, stageKind: "needsYou" });
+});

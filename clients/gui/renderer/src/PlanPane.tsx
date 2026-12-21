@@ -130,7 +130,7 @@ export function PlanPane({
       setDraft({ base: result, steps: result.steps });
       localStorage.removeItem(key);
     } catch (cause) {
-      setError(`保存未确认，草稿已保留。${(cause as Error).message}`);
+      setError(`保存未确认，草稿已保留。${currentErrorText(cause)}`);
     } finally {
       saving.current = false;
       setBusy(false);

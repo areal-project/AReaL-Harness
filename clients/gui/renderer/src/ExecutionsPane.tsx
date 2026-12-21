@@ -1,3 +1,4 @@
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -150,7 +151,7 @@ export function ExecutionsPane({
         }
       } catch (cause) {
         if (mounted.current && stamp === generation.current)
-          setError(`子任务状态未刷新，当前显示可能已过期。${(cause as Error).message}`);
+          setError(`子任务状态未刷新，当前显示可能已过期。${currentErrorText(cause)}`);
       } finally {
         if (mounted.current && stamp === generation.current) setReading(false);
         inflight.current = null;
@@ -208,7 +209,7 @@ export function ExecutionsPane({
           operation === "executionApply" && result.delivery.status !== "applied"
             ? ["candidate", "requiresActiveTurn"].includes(result.delivery.status)
               ? "改动尚未应用。请继续原任务，让任务承接这份交付。"
-              : `改动尚未完成交付：${deliveryLabels[result.delivery.status] ?? result.delivery.status}。`
+              : `改动尚未完成交付：${deliveryLabels[result.delivery.status] ?? currentTranslate("errors.unknownStatus")}。`
             : result.timedOut
               ? "等待时间已到，请查看子任务的当前状态。"
               : operation === "executionCancel" && !result.settled
@@ -218,7 +219,7 @@ export function ExecutionsPane({
       }
     } catch (cause) {
       if (mounted.current)
-        setNotice(`操作结果待确认，请刷新状态；不会自动重发。${(cause as Error).message}`);
+        setNotice(`操作结果待确认，请刷新状态；不会自动重发。${currentErrorText(cause)}`);
     } finally {
       control.current = false;
       if (mounted.current) {
@@ -334,7 +335,7 @@ export function ExecutionsPane({
         }));
       }
     } catch (cause) {
-      if (mounted.current) setNotice(`交付文件读取失败。${(cause as Error).message}`);
+      if (mounted.current) setNotice(`交付文件读取失败。${currentErrorText(cause)}`);
     } finally {
       control.current = false;
       if (mounted.current) {
@@ -395,15 +396,18 @@ export function ExecutionsPane({
                 `子任务 ${execution.executionId.slice(0, 8)}`}
             </h3>
             <p role="status">
-              {statusLabels[execution.status] ?? execution.status}
+              {statusLabels[execution.status] ?? currentTranslate("errors.unknownStatus")}
               {!execution.resourcesReleased && execution.settled ? " · 资源仍待清理" : ""}
             </p>
             <p>
               {verificationKinds[execution.verification.kind]
                 ? `${verificationKinds[execution.verification.kind]} · `
                 : ""}
-              {verificationLabels[execution.verification.status] ?? execution.verification.status} ·{" "}
-              {deliveryLabels[execution.delivery.status] ?? execution.delivery.status}
+              {verificationLabels[execution.verification.status] ??
+                currentTranslate("errors.unknownStatus")}{" "}
+              ·{" "}
+              {deliveryLabels[execution.delivery.status] ??
+                currentTranslate("errors.unknownStatus")}
             </p>
             {execution.error && <p className="text-destructive">{execution.error}</p>}
             {execution.text && <p className="whitespace-pre-wrap break-words">{execution.text}</p>}

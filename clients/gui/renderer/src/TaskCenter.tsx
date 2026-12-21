@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import type { Action, Data, ObservedCatalogOwner } from "./services.js";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -313,8 +314,7 @@ export function TaskCenter(props: TaskCenterProps) {
                 [owner.id]: {
                   status: "error",
                   identity,
-                  // raw-error-ok: 保留此处已有的操作失败提示。
-                  message: (cause as Error).message,
+                  message: currentErrorText(cause),
                   previous: ownerRows(previous[owner.id]),
                   explicit,
                 },

@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   FeedbackNotice,
   Select,
@@ -688,7 +689,7 @@ function SideChatEditor({
       setEvidenceCursor(page.nextCursor ?? null);
       setEvidenceOpen(true);
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       if (mounted.current) setEvidenceBusy(false);
     }
@@ -781,7 +782,7 @@ function SideChatEditor({
       onSelected({ kind: "side", id: result.threadId });
     } catch (cause) {
       if (mounted.current && workspace.isCurrent(token, generation))
-        setError((cause as Error).message);
+        setError(currentErrorText(cause));
     } finally {
       if (mounted.current && workspace.isCurrent(token, generation)) setBusy(false);
     }

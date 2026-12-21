@@ -291,7 +291,7 @@ macOS 桌面适配器通过系统 `/usr/bin/python3` 保留可信 Core 命令的
 
 Electron Crashpad 在两个主进程中只保存本地转储，禁用上传。默认诊断包仅列转储是否可用和有界计数，不附内存内容；它不捕获 Rust Core 或 Runtime 的原生崩溃。转储目录为各诊断角色目录旁的 `main-crashes` 或 `desktop-crashes`，其磁盘占用不受事件文件上限约束。macOS 源码验收使用仓库 `.local/dev-bin/` 下已部署的固定 Core，运行 `AREAL_CORE_BIN="$PWD/.local/dev-bin/areal" pnpm --dir clients/gui run test:diagnostics` 验证有界存储、隐私筛选、WebSocket 超限以及隔离 Electron 的离线导出与强制退出恢复。
 
-启动日志中的 `[startup]` JSON 记录窗口展示、后台连接、项目 Core 启动、供应商同步、模型目录和历史恢复的阶段耗时。GUI Main 输出到开发控制台，后台输出到 Core home 下原有的 `service.log`。每条记录包含进程、尝试和项目关联信息，使用单调时钟计算耗时，不包含凭据、请求内容或配置正文。阶段开始后没有完成记录表示该阶段尚未结束，不能视为启动成功。并行阶段的耗时不能直接相加。
+启动日志中的 `[startup]` JSON 记录窗口展示、后台连接、项目 Core 连接耗时。GUI Main 输出到开发控制台，Host 在服务目录的 `host.log` 记录 `core.connect`。按 Host 进程和 Core 代际关联连接记录，使用单调时钟计算耗时，不包含凭据、请求内容或配置正文。阶段开始后没有完成记录表示该阶段尚未结束，不能视为启动成功。并行阶段的耗时不能直接相加。
 
 Renderer 的 `[composer-skills]` JSON 将 Skills 读取分为 `core` 与可选来源 `labels` 两个阶段。同一请求使用 `requestId` 关联项目、Core 实例与连接代际、Profile 或 Thread 配置，并记录阶段耗时 `elapsedMs` 和结果 `outcome`。`core` 就绪表示权威目录已提交界面状态更新；`labels` 完成表示来源标签读取已结束，失败或过期不影响 Core 目录。记录不包含凭据或消息正文；这些耗时不代表实际绘制完成或整个 Composer 启动耗时。
 

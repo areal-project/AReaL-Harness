@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { ResourceCatalog } from "@areal/harness-ui/compositions";
 import { FeedbackNotice, TitleTooltip, Button, Input, SegmentedControl } from "@areal/ui-web";
 import { feedbackProps } from "../i18n/IntlProvider.js";
@@ -390,7 +391,7 @@ function SkillContent({
                   const result = await read(last!.nextOffset);
                   setExtra((previous) => [...previous, result]);
                 } catch (e) {
-                  setError((e as Error).message);
+                  setError(currentErrorText(e));
                 } finally {
                   setBusy(false);
                 }

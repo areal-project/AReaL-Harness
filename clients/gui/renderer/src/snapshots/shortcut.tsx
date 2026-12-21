@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import { Camera } from "lucide-react";
 import { errorText } from "../errors/errorCopy.js";
@@ -111,7 +112,7 @@ export function SnapShotShortcutRecorder({
           else await bridge.setSnapShotShortcutSuppressed(false);
         } catch (cause) {
           stop();
-          onError((cause as Error).message);
+          onError(currentErrorText(cause));
         }
       }}
       onKeyUp={(event) => held.current.delete(event.code)}

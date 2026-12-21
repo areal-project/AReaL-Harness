@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { SettingsRow } from "@areal/harness-ui/compositions";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -46,7 +47,7 @@ export function FileOpenSetting({
       const saved = await service({ operation: "setDefault", target });
       if (isFileOpenTargets(saved)) setCatalog(saved);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       saving.current = false;
       setBusy(false);

@@ -29,7 +29,7 @@ import {
   type SidebarSection,
 } from "../state/useSidebarNavigation.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
-import { projectUserState } from "../state/userStates.js";
+import { keepProjectVisible, projectUserState } from "../state/userStates.js";
 import { useSidebarActions } from "./SidebarScope.js";
 import { EMPTY_ROWS, selectDisplayedRows } from "./sidebarRows.js";
 import { renderTaskRows } from "./SidebarTaskRows.js";
@@ -37,6 +37,7 @@ import { renderTaskRows } from "./SidebarTaskRows.js";
 type SidebarProjectGroupProps = {
   ownerId: string;
   needsUpgrade: boolean;
+  canHide: boolean;
   rows: readonly CatalogRow[];
   libraryThreads: NonNullable<Snapshot["library"]>["threads"];
   projectDisplayName: string;
@@ -77,6 +78,7 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
   moveUpBefore,
   moveDownBefore,
   emptyProject,
+  canHide,
 }: {
   ownerId: string;
   projectDisplayName: string;
@@ -90,6 +92,7 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
   moveUpBefore: string | null;
   moveDownBefore: string | null;
   emptyProject: boolean;
+  canHide: boolean;
 }) {
   const { t } = useI18n();
   const actions = useSidebarActions();
@@ -191,7 +194,7 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
           >
             {t("common.navigation.moveDown")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => actions.hideProject(ownerId)}>
+          <DropdownMenuItem disabled={!canHide} onClick={() => actions.hideProject(ownerId)}>
             {t("common.navigation.hideProject")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -214,6 +217,7 @@ const SidebarProjectActions = memo(function SidebarProjectActions({
 const SidebarProjectGroup = memo(function SidebarProjectGroup({
   ownerId,
   needsUpgrade,
+  canHide,
   rows,
   libraryThreads,
   projectDisplayName,
@@ -275,8 +279,9 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
     return parts.join(activeLocale.startsWith("zh") ? "、" : ", ");
   }, [rollup, activeLocale, t]);
   const { hiddenCount } = useMemo(
-    () => (collapsed ? { hiddenCount: 0 } : selectDisplayedRows(rows, visibleCount)),
-    [collapsed, rows, visibleCount],
+    () =>
+      collapsed ? { hiddenCount: 0 } : selectDisplayedRows(rows, visibleCount, activeThreadId),
+    [collapsed, rows, visibleCount, activeThreadId],
   );
   const dragSource = useMemo(
     () => ({
@@ -390,6 +395,7 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
           moveUpBefore={moveUpBefore}
           moveDownBefore={moveDownBefore}
           emptyProject={!archived && rows.length === 0}
+          canHide={canHide && !rows.some((row) => row.attention || row.running)}
         />
       </SidebarDragSurface>
       {needsUpgrade && (
@@ -482,6 +488,7 @@ export function renderProjectGroups(
         key={ownerId}
         ownerId={ownerId}
         needsUpgrade={projectUserState(owner).kind === "needsUpgrade"}
+        canHide={!keepProjectVisible(owner, ctx.projectId)}
         rows={ctx.sortedGroups.get(ownerId) ?? EMPTY_ROWS}
         libraryThreads={ctx.library.threads}
         projectDisplayName={projectDisplayName}

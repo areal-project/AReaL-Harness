@@ -157,6 +157,7 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
     const live = owner.state?.threads?.[summary.id];
     const opened = openThreadId === summary.id;
     const threadLibrary = library.threads?.[`${owner.id}:${summary.id}`];
+    const status = conversationUserState(owner, summary.id, live, summary);
     const blank =
       !threadLibrary?.title &&
       !summary.name &&
@@ -164,7 +165,13 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
       !live?.name &&
       !dataItems(live?.turns).some((turn) => turn.items?.length || turn.status === "inProgress");
     if (
-      !(opened || !blank) ||
+      !(
+        opened ||
+        !blank ||
+        status.kind === "needsYou" ||
+        status.kind === "working" ||
+        owner.pending?.some((item: Data) => item.params?.threadId === summary.id)
+      ) ||
       scheduledThreads.has(summary.id) ||
       (
         owner.configurations?.[summary.id]?.options?.appendInstructions ??
@@ -177,7 +184,6 @@ function buildProjectCatalog(owner: Data, library: Data, openThreadId: string | 
     ) {
       continue;
     }
-    const status = conversationUserState(owner, summary.id, live, summary);
     const stage = projectConversationStage(owner, summary.id, status, live);
     const resolvedTitle = title(summary);
     // 仅当实时会话未过期且非离线冷读时优先采用 live.desktop.archived，

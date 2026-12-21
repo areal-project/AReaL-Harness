@@ -122,7 +122,7 @@ export function PluginAuthConfiguration({
         onSaved();
       }
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setBusy(false);
     }

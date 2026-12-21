@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Button,
   Dialog,
@@ -173,7 +174,7 @@ export function ScheduledTaskDialog({
       );
       onClose();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setSaving(false);
     }

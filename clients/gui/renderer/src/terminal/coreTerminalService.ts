@@ -158,7 +158,7 @@ export function createTerminalServices(
       const result = await api({ projectId, threadId, operation: "process", id });
       code = result.runtime?.exitCode ?? null;
     } catch (error) {
-      onError((error as Error).message);
+      onError(currentErrorText(error));
     }
     p.exit.forEach((fn) => fn(code));
   };
@@ -261,7 +261,7 @@ export function createTerminalServices(
             if (!(await recover(clientId))) throw new Error("尚未找到原终端，请核对创建结果。");
             previous = readAttempt(clientId);
           } catch (error) {
-            throw unknown((error as Error).message, requestId);
+            throw unknown(currentErrorText(error), requestId);
           }
         }
         const attempt: Attempt = previous ?? { requestId: crypto.randomUUID(), state: "pending" };
@@ -293,7 +293,7 @@ export function createTerminalServices(
             saveAttempt(clientId, {
               ...attempt,
               state: "rejected",
-              message: (error as Error).message,
+              message: currentErrorText(error),
             });
           throw error;
         }
@@ -341,7 +341,7 @@ export function createTerminalServices(
           if (attempt?.state === "rejected")
             return { message: attempt.message || "终端创建被拒绝，请显式重试。", unknown: false };
         } catch (error) {
-          return { message: (error as Error).message, unknown: true };
+          return { message: currentErrorText(error), unknown: true };
         }
       },
       forget(clientId) {

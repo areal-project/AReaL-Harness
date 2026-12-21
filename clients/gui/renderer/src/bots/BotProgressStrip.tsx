@@ -1,3 +1,4 @@
+import { botStatusText } from "./botUserCopy.js";
 import { Badge, Button } from "@areal/ui-web";
 import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, MessageSquare, RefreshCw, X } from "lucide-react";
@@ -543,7 +544,9 @@ export function BotProgressStrip({
                         {w.targetSummary || w.externalRefId}
                       </span>
                       <Badge tone="info">
-                        {w.lastStatus || t("bots.progressExtra.platformRunning")}
+                        {w.lastStatus
+                          ? botStatusText(t, w.lastStatus)
+                          : t("bots.progressExtra.platformRunning")}
                       </Badge>
                     </div>
                     <p className="bot-thread-purpose">

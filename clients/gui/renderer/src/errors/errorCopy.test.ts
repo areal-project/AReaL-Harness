@@ -114,3 +114,58 @@ test.each(["en", "zh-CN"] as const)("explains blocked capture locally in %s", (l
   expect(message).toMatch(/form|表单/i);
   expect(message).not.toMatch(/手机连接|Mobile Connection/i);
 });
+
+test("unknown submission takes precedence over a transport error and keeps only safe diagnostics", () => {
+  const cause = {
+    code: "DISCONNECTED",
+    submissionUnknown: true,
+    message: "Authorization: Bearer private-value",
+    detail: "https://u:private-value@host/?token=private-value",
+    diagnosticId: "8c891faa",
+  };
+  for (const locale of ["zh-CN", "en"] as const) {
+    const shown = presentError((id) => catalogs[locale][id], cause);
+    expect(shown.message).toBe(catalogs[locale]["errors.SUBMISSION_UNKNOWN"]);
+    expect(shown.retryable).toBe(false);
+    expect(shown.detail).not.toContain("private-value");
+    expect(shown.detail).toContain("#8c891faa");
+    expect(presentBrowserError(zh, cause).detail).toContain("#8c891faa");
+    expect(presentBrowserError(zh, cause).detail).not.toContain("private-value");
+  }
+});
+
+test.each([
+  "X-Api-Key: private-value",
+  "https://host/?sig=private-value",
+  "Authorization Bearer private-value",
+  "session_id=private-value",
+  "Cookie: sid=private-value",
+  "client_secret=private-value",
+])("omits credential material from diagnostics: %s", (message) => {
+  expect(presentError(zh, { code: "INVALID_PARAMS", message }).detail).not.toContain(
+    "private-value",
+  );
+});
+
+test.each(["zh-CN", "en"] as const)(
+  "offers a status check instead of replay for failed or uncertain writes in %s",
+  (locale) => {
+    const t: Translate = (id) => catalogs[locale][id];
+    expect(presentError(t, { code: "COMMAND_FAILED" })).toMatchObject({
+      message: t("errors.originalResult"),
+      action: "refresh",
+      retryable: false,
+    });
+    for (const cause of [
+      { code: "outcomeUnknown" },
+      { code: "DISCONNECTED", outcome: { kind: "unconfirmed" } },
+      { error: { code: "COMMAND_FAILED", submissionUnknown: true } },
+    ]) {
+      expect(presentError(t, cause)).toMatchObject({
+        message: t("errors.SUBMISSION_UNKNOWN"),
+        action: "refresh",
+        retryable: false,
+      });
+    }
+  },
+);

@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { FeedbackNotice, Textarea, Checkbox, Button, Input, Switch } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "../i18n/IntlProvider.js";
@@ -238,7 +239,7 @@ export function SessionSettings({
         id: "settings.sessionSettings.currentSessionSettingsReloadedYourDraftIs",
       });
     } catch (cause) {
-      setError(cause instanceof UiMessageError ? cause.descriptor : (cause as Error).message);
+      setError(cause instanceof UiMessageError ? cause.descriptor : currentErrorText(cause));
     } finally {
       setBusy(false);
     }
@@ -258,7 +259,7 @@ export function SessionSettings({
         id: "settings.sessionSettings.currentSessionSettingsReloadedUnconfirmedChangesWere",
       });
     } catch (cause) {
-      setError(cause instanceof UiMessageError ? cause.descriptor : (cause as Error).message);
+      setError(cause instanceof UiMessageError ? cause.descriptor : currentErrorText(cause));
     } finally {
       setBusy(false);
     }

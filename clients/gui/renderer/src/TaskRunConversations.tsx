@@ -1,3 +1,4 @@
+import { currentTranslate } from "./errors/currentErrorText.js";
 import { DelayedVisible, TitleTooltip, Button } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { describeMoment } from "./scheduleText.js";
@@ -240,7 +241,9 @@ export function TaskRunConversations({
                     ? "—"
                     : describeMoment(run.scheduledAt, t, runZone(run, task))}
                 </h4>
-                <span role="status">{statuses[run.status] ?? run.status}</span>
+                <span role="status">
+                  {statuses[run.status] ?? currentTranslate("errors.unknownStatus")}
+                </span>
               </header>
             </TitleTooltip>
             <p className="text-foreground-subtle" data-run-trigger={run.trigger ?? "scheduled"}>

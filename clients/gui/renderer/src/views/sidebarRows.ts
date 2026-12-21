@@ -1,5 +1,5 @@
 import {
-  selectDisplayedRows,
+  selectDisplayedRows as selectRows,
   computeVisualMoveTargets as moveTargets,
   searchSidebarRows as search,
   sidebarKey,
@@ -9,7 +9,24 @@ import { conversationTitleSource } from "../state/conversationCatalog.js";
 import type { CatalogRow } from "../state/useSidebarNavigation.js";
 
 export const EMPTY_ROWS: readonly CatalogRow[] = [];
-export { selectDisplayedRows };
+export function selectDisplayedRows(
+  rows: readonly CatalogRow[],
+  limit?: number,
+  activeThreadId?: string,
+  activeProjectId?: string,
+) {
+  return selectRows(
+    rows,
+    limit,
+    (row) =>
+      (activeThreadId === row.summary.id &&
+        (!activeProjectId || activeProjectId === row.owner.id)) ||
+      row.owner.pending?.some(
+        (request: { params?: { threadId?: string } }) =>
+          request.params?.threadId === row.summary.id,
+      ),
+  );
+}
 export function computeVisualMoveTargets(
   rows: readonly CatalogRow[],
   fullIndex: number,

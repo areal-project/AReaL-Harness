@@ -246,7 +246,7 @@ export function DraftComposer(props: DraftComposerProps) {
     try {
       finishRecoveredCreation(outcome.threadId);
     } catch (cause) {
-      setDraftError((cause as Error).message);
+      setDraftError(currentErrorText(cause));
       return;
     }
   }, [unknown, project.pending.length, project.outcomes, project.worktreeOperations]);

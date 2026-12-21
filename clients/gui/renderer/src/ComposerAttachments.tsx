@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { TitleTooltip, FileTrigger, Button } from "@areal/ui-web";
 import { AttachmentCard } from "@areal/harness-ui/compositions";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
@@ -218,7 +219,7 @@ export function ComposerAttachment({
                       throw new Error(t("chat.composer.textFileBinaryControls"));
                     onExpand(text);
                   } catch (cause) {
-                    setError(`无法展开 ${name}：${(cause as Error).message}`);
+                    setError(`无法展开 ${name}：${currentErrorText(cause)}`);
                   } finally {
                     setReading(false);
                   }

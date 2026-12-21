@@ -1,6 +1,74 @@
 // 错误码对应的用户文案。只写一次：发生了什么、工作有没有受影响、现在能做什么。
 // 登记与动作见 renderer/src/errors/errorCopy.ts。
 export const errorMessages = {
+  "errors.previousRun": {
+    "zh-CN": "项目暂打不开。历史和草稿已保留，请先确认原任务是否停止。",
+    en: "The previous run is unconfirmed. Check its stop status before opening the project. History and drafts are saved.",
+  },
+  "errors.updateRequired": {
+    "zh-CN": "历史和草稿已保留，请重新连接以更新服务并打开对话。",
+    en: "Reconnect to update the service and open this conversation. History and drafts are saved.",
+  },
+  "errors.restoring": {
+    "zh-CN": "连接恢复尚未完成，历史和草稿已保留。请查看连接详情，确认恢复进度。",
+    en: "Recovery is still in progress. Check connection details. History and drafts are saved.",
+  },
+  "errors.projectStarting": {
+    "zh-CN": "项目仍在启动中，请稍后重试加载。",
+    en: "The project is starting. Try loading it again shortly.",
+  },
+  "errors.draftWaiting": {
+    "zh-CN": "项目启动尚未完成，消息尚未提交，草稿已保留。",
+    en: "The project is starting. Your message was not submitted. Your draft is saved.",
+  },
+  "errors.historyRange": {
+    "zh-CN": "对话内容超过当前加载范围，暂时无法完整显示。请重试或查看详情。",
+    en: "This conversation is too large to load in full. Check the details.",
+  },
+  "errors.checkCredentials": {
+    "zh-CN": "无法完成操作，请检查模型服务的登录或凭据设置后重试。",
+    en: "Check your model provider sign-in or credentials.",
+  },
+  "errors.checkPermissions": {
+    "zh-CN": "当前权限不允许此操作，请检查权限设置后重试。",
+    en: "You don’t have permission for this action. Check your permission settings.",
+  },
+  "errors.checkConfiguration": {
+    "zh-CN": "当前配置不可用，请检查会话或模型配置后重试。",
+    en: "The current configuration is unavailable. Check session or model settings.",
+  },
+  "errors.reloadConnected": {
+    "zh-CN": "暂时无法加载对话。连接恢复后可重新加载，历史和草稿已保留。",
+    en: "Reload this conversation once you’re connected. History and drafts are saved.",
+  },
+  "errors.loadSettings": {
+    "zh-CN": "加载对话需要处理，请检查相关设置或查看详情。",
+    en: "Check your settings to load this conversation.",
+  },
+  "errors.checkResult": {
+    "zh-CN": "此操作需要处理，请检查相关设置或操作结果后重试。",
+    en: "Check the operation status before continuing.",
+  },
+  "errors.loadDetails": {
+    "zh-CN": "暂时无法加载这段对话，请查看详情。",
+    en: "This conversation couldn’t load. Check the details.",
+  },
+  "errors.inputSaved": {
+    "zh-CN": "请求未被接受，输入已保留，请在连接恢复后重试。",
+    en: "Your request wasn’t accepted. Your input is saved. Try again after reconnecting.",
+  },
+  "errors.originalResult": {
+    "zh-CN": "暂时无法完成操作，请检查原操作结果后继续。",
+    en: "Check the original request status before continuing.",
+  },
+  "errors.fileSaveAs": {
+    "zh-CN": "无法另存文件，请检查来源文件与所选位置后重试",
+    en: "Check the source file and destination, then try saving again.",
+  },
+  "errors.unknownStatus": { "zh-CN": "状态待确认", en: "Status unconfirmed" },
+  "errors.modelUnavailable": { "zh-CN": "模型暂不可用", en: "Model unavailable" },
+  "errors.missingKey": { "zh-CN": "缺少 API Key", en: "API key missing" },
+  "errors.redacted": { "zh-CN": "已隐藏敏感信息", en: "Sensitive information hidden" },
   "errors.DESKTOP_HANDOFF_CAPABILITY": {
     "zh-CN": "当前后台需要用原版本安全停止，然后才能打开新版应用。",
     en: "Stop the running background service with its original app, then open the new version.",

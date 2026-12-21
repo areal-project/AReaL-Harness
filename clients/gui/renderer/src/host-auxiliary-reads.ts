@@ -8,6 +8,9 @@ type CacheEntry = {
   connectionId?: string;
   state?: string;
   failed?: boolean;
+  unavailable?: boolean;
+  retries?: number;
+  retryDue?: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
   value?: Record<string, unknown>;
 };
@@ -68,13 +71,47 @@ export function refreshModelCatalogs(
   const stale = staleness(client);
   stale.wake = publish;
   const connection = client.snapshot();
-  if (connection.connection !== "ready") return;
+  if (connection.connection !== "ready") {
+    catalogFlights.delete(client);
+    for (const entry of catalogs.values()) clearTimeout(entry.retryTimer);
+    catalogs.clear();
+    return;
+  }
+  const present = new Set(projects.map((project) => project.projectId));
+  for (const [id, entry] of catalogs) {
+    if (!present.has(id)) {
+      clearTimeout(entry.retryTimer);
+      catalogs.delete(id);
+    }
+  }
   let owner = catalogFlights.get(client);
   if (!owner || owner.connectionId !== connection.identity.connectionId) {
     owner = { connectionId: connection.identity.connectionId, count: 0, priorityActive: false };
     catalogFlights.set(client, owner);
   }
   const flights = owner;
+  const foreground = activeProjectId ?? (projects.length === 1 ? projects[0].projectId : undefined);
+  // 只更新当前项目，不为后台项目启动轮询或激活 Core。
+  const scheduleRetry = (project: ShellProject, entry: CacheEntry) => {
+    if (
+      entry.retryTimer !== undefined ||
+      entry.retryDue ||
+      (entry.retries ?? 0) >= 2 ||
+      project.projectId !== foreground ||
+      project.state !== "ready"
+    )
+      return;
+    entry.retryTimer = setTimeout(
+      () => {
+        entry.retryTimer = undefined;
+        if (catalogs.get(project.projectId) !== entry || catalogFlights.get(client) !== flights)
+          return;
+        entry.retryDue = true;
+        publish();
+      },
+      RETRY_MS * (1 + (entry.retries ?? 0)),
+    );
+  };
   const ordered =
     activeProjectId && projects.some((p) => p.projectId === activeProjectId)
       ? [
@@ -87,6 +124,11 @@ export function refreshModelCatalogs(
   for (const project of ordered) {
     const scope = JSON.stringify([connection.identity.connectionId, project.serviceGeneration]);
     const previous = catalogs.get(project.projectId);
+    if (previous && (project.projectId !== foreground || project.state !== "ready")) {
+      clearTimeout(previous.retryTimer);
+      previous.retryTimer = undefined;
+      previous.retryDue = false;
+    }
     if (!previous || previous.scope === scope) continue;
     if (previous.retryTimer !== undefined) {
       clearTimeout(previous.retryTimer);
@@ -124,10 +166,13 @@ export function refreshModelCatalogs(
     const previous = catalogs.get(project.projectId);
     const retryOnReady =
       previous?.identity === identity &&
-      previous.failed === true &&
+      (previous.failed || previous.unavailable) &&
       previous.state !== "ready" &&
       project.state === "ready";
-    if (previous?.identity === identity && !retryOnReady) continue;
+    if (previous?.identity === identity && !retryOnReady && !previous.retryDue) {
+      if (previous.failed || previous.unavailable) scheduleRetry(project, previous);
+      continue;
+    }
     // 后台目录最多占 2 个槽位；当前选中项目在后台已满时额外拥有最多 1 个有界优先槽位，
     // 快速扫过 16 个项目时排队等待最新选中项，不会并发打满 Host 查询容量。
     const usesPrioritySlot = isActive && flights.count >= 2;
@@ -160,14 +205,33 @@ export function refreshModelCatalogs(
       scope,
       connectionId: connection.identity.connectionId,
       state: project.state,
+      retries: previous?.identity === identity && !retryOnReady ? (previous.retries ?? 0) + 1 : 0,
       ...(carriedValue ? { value: carriedValue } : {}),
     };
     catalogs.set(project.projectId, entry);
+    const current = () => {
+      const latest = client.snapshot();
+      return (
+        latest.connection === "ready" &&
+        latest.identity.connectionId === entry.connectionId &&
+        catalogFlights.get(client) === flights &&
+        catalogs.get(project.projectId) === entry
+      );
+    };
     void client
       .query("project.models", project.projectId, {})
       .then((value) => {
-        if (catalogs.get(project.projectId) !== entry) return;
+        if (!current()) return;
         if (!object(value) || !Array.isArray(value.models)) throw new Error("INVALID_RESPONSE");
+        entry.unavailable =
+          value.models.length > 0 &&
+          value.models.every(
+            (model) =>
+              object(model) &&
+              (model.available === false ||
+                model.availability === "unavailable" ||
+                model.availability === "checking"),
+          );
         // 同一 Core 代际下目录刷新若回退到持久化模型列表，不擦除本代已确认的完整能力。
         entry.value =
           carriedValue &&
@@ -178,14 +242,7 @@ export function refreshModelCatalogs(
             : value;
       })
       .catch(() => {
-        if (catalogs.get(project.projectId) !== entry) return;
-        entry.failed = true;
-        // 后台可能还在连接；这一代的条目先占着挡住重绘重读，过了退避或状态切到 ready 立即放开重试。
-        entry.retryTimer = setTimeout(() => {
-          if (catalogs.get(project.projectId) !== entry) return;
-          catalogs.delete(project.projectId);
-          publish();
-        }, RETRY_MS);
+        if (current()) entry.failed = true;
       })
       .finally(() => {
         if (usesPrioritySlot) flights.priorityActive = false;

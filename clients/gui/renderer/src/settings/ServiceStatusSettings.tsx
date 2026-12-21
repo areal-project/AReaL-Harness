@@ -1,3 +1,4 @@
+import { currentTranslate, currentErrorText } from "../errors/currentErrorText.js";
 import { DelayedVisible, ActionButton, Button } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { FeedbackNotice } from "../FeedbackNotice.js";
@@ -74,7 +75,7 @@ export function ServiceStatusSettings({
         if (ticket === generation.current)
           setReadError({
             id: "settings.serviceStatusSettings.couldNotReadBackgroundServiceStatusTry",
-            values: { value0: (cause as Error).message },
+            values: { value0: currentErrorText(cause) },
           });
       } finally {
         if (ticket === generation.current) setReading(false);
@@ -108,7 +109,7 @@ export function ServiceStatusSettings({
       if (operation === "connect") await onConnect();
       else await action("serviceLifecycle", { operation });
     } catch (cause) {
-      setActionError((cause as Error).message);
+      setActionError(currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -384,7 +385,7 @@ export function ServiceStatusSettings({
                             paused: t("settings.serviceStatusSettings.paused"),
                             budgetLimited: t("settings.serviceStatusSettings.budgetLimitReached"),
                             blocked: t("settings.serviceStatusSettings.blocked"),
-                          }[goal.status] ?? goal.status,
+                          }[goal.status] ?? currentTranslate("errors.unknownStatus"),
                       })}
                       control={
                         <Button

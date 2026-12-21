@@ -159,8 +159,8 @@ export function composerModelOption(model: {
                   : model.unavailableReason === "storageLocked"
                     ? currentTranslate("settings.modelSettings.keychainLocked")
                     : model.credentialState === "unavailable"
-                      ? "缺少 API Key"
-                      : model.unavailableReason || "模型不可用"
+                      ? currentTranslate("errors.missingKey")
+                      : currentTranslate("errors.modelUnavailable")
         : undefined,
   };
 }

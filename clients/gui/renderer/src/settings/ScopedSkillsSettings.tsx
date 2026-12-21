@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { FeedbackNotice, TitleTooltip, Textarea, Button, Input, Switch } from "@areal/ui-web";
 import {
   ResourceScope as ScopeView,
@@ -143,7 +144,7 @@ export function ScopedSkillsSettings({
       await work();
       await state.refresh();
     } catch (e) {
-      setError((e as Error).message);
+      setError(currentErrorText(e));
     } finally {
       setBusy(false);
     }

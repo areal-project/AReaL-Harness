@@ -134,7 +134,7 @@ export function useComposerSkills({
       try {
         setSelected(readComposerSkills(draftKey));
       } catch (cause) {
-        setError((cause as Error).message);
+        setError(currentErrorText(cause));
       }
     };
     const refresh = (event: Event) => {
@@ -366,7 +366,7 @@ export async function composerSkillContent(
         `<skill name=${JSON.stringify(skill.name)} source=${JSON.stringify(skill.source)} id=${JSON.stringify(skill.id)} revision=${JSON.stringify(skill.revision)}>\n${new TextDecoder("utf-8", { fatal: true }).decode(merged)}\n</skill>`,
       );
     } catch (cause) {
-      throw new Error(`无法读取技能 ${skill.name}：${(cause as Error).message}。草稿已保留。`);
+      throw new Error(`无法读取技能 ${skill.name}：${currentErrorText(cause)}。草稿已保留。`);
     }
   }
   return blocks.join("\n\n");

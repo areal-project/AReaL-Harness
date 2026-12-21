@@ -1,10 +1,14 @@
 type Flags = { attention?: unknown; running?: unknown; failed?: unknown };
 export const isExemptPaginationRow = (row: Flags) =>
   Boolean(row.attention || row.running || row.failed);
-export function selectDisplayedRows<T extends Flags>(rows: readonly T[], limit?: number) {
+export function selectDisplayedRows<T extends Flags>(
+  rows: readonly T[],
+  limit?: number,
+  retain?: (row: T) => boolean,
+) {
   const entries: Array<{ row: T; fullIndex: number }> = [];
   rows.forEach((row, fullIndex) => {
-    if (limit === undefined || fullIndex < limit || isExemptPaginationRow(row))
+    if (limit === undefined || fullIndex < limit || isExemptPaginationRow(row) || retain?.(row))
       entries.push({ row, fullIndex });
   });
   return { entries, hiddenCount: rows.length - entries.length };

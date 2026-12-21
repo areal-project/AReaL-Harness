@@ -1,5 +1,5 @@
 import { Button, Textarea } from "@areal/ui-web";
-import { currentErrorText } from "./errors/currentErrorText.js";
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { useState } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
@@ -44,7 +44,7 @@ export function queueEditRefusal(
   if (!draft?.id) return fallback;
   const item = queueItems(queue).find((entry: Data) => entry.id === draft.id);
   if (item && item.status !== "pending") {
-    return `这条消息${blockedBecause[item.status] ?? `当前是${item.status}`}，不能再编辑。未提交的内容已保留。`;
+    return `这条消息${blockedBecause[item.status] ?? currentTranslate("errors.unknownStatus")}，不能再编辑。未提交的内容已保留。`;
   }
   if (queue.revision !== draft.revision) {
     return "队列已有更新，这次修改没有覆盖较新内容。未提交的内容已保留。";
@@ -116,7 +116,7 @@ export function Queue({
           type="submit"
           onClick={() =>
             void action("queue", { projectId, threadId }).catch((cause) =>
-              setError((cause as Error).message),
+              setError(currentErrorText(cause)),
             )
           }
         >
@@ -147,7 +147,9 @@ export function Queue({
         return (
           <article key={item.id} data-core-queue-item={item.id}>
             <div className="utility-actions">
-              <strong>{statusLabel[item.status] ?? item.status}</strong>
+              <strong>
+                {statusLabel[item.status] ?? currentTranslate("errors.unknownStatus")}
+              </strong>
               <small>{item.configuration?.model?.modelId ?? "默认模型"}</small>
             </div>
             {open && current !== open.text && (

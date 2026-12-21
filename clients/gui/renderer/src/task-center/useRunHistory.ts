@@ -135,8 +135,7 @@ export function useRunHistory({
           needsRefresh: reset ? false : previous.needsRefresh || gap,
         }));
       } catch (cause) {
-        // raw-error-ok: 保留此处已有的操作失败提示。
-        if (current()) setHistory((previous) => ({ ...previous, error: (cause as Error).message }));
+        if (current()) setHistory((previous) => ({ ...previous, error: currentErrorText(cause) }));
       } finally {
         loading = false;
         if (current()) setHistory((previous) => ({ ...previous, pending: false }));

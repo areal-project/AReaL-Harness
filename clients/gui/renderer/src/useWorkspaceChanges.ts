@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { processItems, toolPresentation } from "./conversationPresentation.js";
 import type { Action, Data } from "./services.js";
@@ -51,7 +52,7 @@ export function useWorkspaceChanges(project: Data, thread: Data, action: Action)
             : undefined;
         if (live) setGit({ info, review });
       } catch (cause) {
-        if (live) setGit({ error: (cause as Error).message });
+        if (live) setGit({ error: currentErrorText(cause) });
       }
     })();
     return () => {

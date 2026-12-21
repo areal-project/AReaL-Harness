@@ -1,3 +1,4 @@
+import { botStatusText } from "./botUserCopy.js";
 import {
   Badge,
   Callout,
@@ -650,7 +651,7 @@ export function BotOAuthConnectorCard({
                   </div>
                   <div className="bot-routine-actions">
                     <Badge tone="info" size="sm">
-                      {w.status}
+                      {botStatusText(t, w.status)}
                     </Badge>
                     <Button
                       type="button"

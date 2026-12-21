@@ -68,7 +68,8 @@ export function conversationUserState(
     ((project?.state?.interactions?.[threadId]?.data ?? []).some(
       (item: Data) => item.status === "pending",
     ) ||
-      (!thread && summary?.activity === "needsYou"));
+      ((!thread || thread.staleHistory || thread.persistedHistory) &&
+        summary?.activity === "needsYou"));
   if (needsYou) return { kind: "needsYou", message: "userState.conversation.needsYou" };
   const turns: Data[] = thread?.turns ?? [];
   if (
@@ -119,4 +120,19 @@ export function taskUserState(task: Data): TaskUserState {
     default:
       return state("scheduled");
   }
+}
+
+// 用户设置只控制普通项目。当前会话和仍需处理的操作必须可以找回，目录可达性不改变隐藏偏好。
+export function keepProjectVisible(project: Data, selectedId: string | undefined) {
+  return (
+    project.projectless ||
+    project.id === selectedId ||
+    project.pending?.length > 0 ||
+    project.summaries?.some(
+      (summary: Data) => summary.activity === "needsYou" || summary.activity === "working",
+    ) ||
+    Object.values(project.state?.interactions ?? {}).some((value) =>
+      (value as Data)?.data?.some((entry: Data) => entry.status === "pending"),
+    )
+  );
 }

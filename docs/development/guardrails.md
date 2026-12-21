@@ -32,7 +32,7 @@
 | 工作台在常驻滚动条、长标签和 14px／18px 字号下，切换、关闭标签和调整分屏后，活动标签仍完整可见 | 匹配共享组件、工作台和探针改动时，`layout-physics` 在预审运行 `test:cockpit-layout`，在 Linux `gui-browser` 同时运行该测试和 `test:browser-runtime-ux`。前者检查外壳分区、侧栏、标签栏和浏览器工具栏，以及 980×620 三栏布局中输入栏按钮的边界、重叠与命中，记录字体与负对照证据。 |
 | Rust 已启用的测试不得改为忽略，新增无理由忽略失败，有理由的新手动夹具列入审查。禁止删除阅读 P0 文件、放宽总 JS、已有入口或同名 chunk 预算、删除禁载模块 | `make check-gate-delta CI_BASE=<基准提交>`（`pre-review` / `pre-push` / CI `early`）。缺少基准或基准与 HEAD 相同无法通过。发审可用 `make pre-review ARGS="--base origin/main"` 指定目标分支，`--files` 仅检查所选范围。 |
 | 冻结 `renderer/src/workbench.css` 严格只删不增（总行数与 diff 新增行双阻断） | `clients/gui/scripts/gui-health.mjs` + `clients/gui/scripts/gui-health.test.mjs`（`ci-gui-health` / CI） |
-| Host 错误码必须登记用户文案，原始错误仅经 `errorCopy.ts` 进详情（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |
+| Host 错误码必须登记用户文案，原始错误（含类型断言后的错误）仅经 `errorCopy.ts` 脱敏后进详情和剪贴板（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |
 | 界面文案长度预算、双语词条覆盖与 `.mjs`/`.cjs` 测试边界 | `clients/gui/scripts/copy-budget.mjs`、`clients/gui/scripts/verify-i18n.mjs`、`clients/gui/scripts/check-test-module-boundary.mts`（`ci-gui-health` / `verify:ci` / CI） |
 | `legacy`/`compat` 过渡代码标注删除版本且不超期；脚本/文档/workflow 引用一致 | `make check-transitional`、`make check-refs`、`scripts/check-docs.py`、`make workflow-lint`（`pre-push` / CI） |
 | Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |

@@ -10,6 +10,23 @@ import {
 afterEach(() => vi.useRealTimers());
 
 describe("model catalog refresh", () => {
+  it("drops a late reply when the original project was removed", async () => {
+    let reply!: (value: unknown) => void;
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId: "c" } }),
+      query: () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    } as unknown as HostClient;
+    const catalogs = new Map();
+    refreshModelCatalogs(client, [{ projectId: "gone", state: "ready" }], catalogs, () => {});
+    refreshModelCatalogs(client, [], catalogs, () => {});
+    reply({ models: [{ modelId: "stale" }] });
+    await Promise.resolve();
+    expect(catalogs.has("gone")).toBe(false);
+  });
+
   it("leaves room for foreground work while loading multiple project catalogs", async () => {
     const pending: ((value: unknown) => void)[] = [];
     const query = vi.fn(() => new Promise((resolve) => pending.push(resolve)));
@@ -619,4 +636,58 @@ it("stops inspecting archived threads even before the archive projection arrives
     "desktop.command",
     expect.objectContaining({ request: expect.objectContaining({ threadId: "stale" }) }),
   );
+});
+
+describe("foreground catalog recovery", () => {
+  const projects = ["first", "other"].map((projectId) => ({
+    projectId,
+    state: "ready",
+    serviceGeneration: "g1",
+  }));
+  const unavailable = { models: [{ available: false, availability: "unavailable" }] };
+  function fixture() {
+    vi.useFakeTimers();
+    const query = vi.fn().mockResolvedValue(unavailable);
+    const connection = { connection: "ready", identity: { connectionId: "c1" } };
+    const client = { snapshot: () => connection, query } as unknown as HostClient;
+    const catalogs = new Map();
+    let active = "first";
+    const refresh = () =>
+      refreshModelCatalogs(client, projects, catalogs, refresh, undefined, active);
+    refresh();
+    return {
+      query,
+      connection,
+      catalogs,
+      select: (id: string) => {
+        active = id;
+        refresh();
+      },
+    };
+  }
+  it("keeps an unavailable response visible and only rechecks the selected catalog", async () => {
+    const { query, catalogs } = fixture();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(catalogs.get("first").value).toEqual(unavailable);
+    expect(catalogs.get("first").failed).not.toBe(true);
+    query.mockResolvedValue({ models: [{ available: true }] });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenLastCalledWith("project.models", "first", {});
+    expect(catalogs.get("first").value.models[0].available).toBe(true);
+  });
+  it("bounds rechecks and cancels the old selection on a project switch", async () => {
+    const { query, select } = fixture();
+    await vi.advanceTimersByTimeAsync(0);
+    select("other");
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(query.mock.calls.map((call) => call[1])).toEqual(["first", "other", "other", "other"]);
+  });
+  it("drops late success after disconnection without scheduling offline reads", async () => {
+    const { connection, catalogs, query } = fixture();
+    connection.connection = "offline";
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(catalogs.get("first")?.value).toBeUndefined();
+    expect(query).toHaveBeenCalledTimes(2);
+  });
 });

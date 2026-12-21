@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useEffect, useState } from "react";
@@ -83,7 +84,7 @@ export function useReviewComments(key: string) {
     try {
       return { draft: readReviewComments(key), error: "" };
     } catch (cause) {
-      return { draft: { comments: [] } as ReviewCommentDraft, error: (cause as Error).message };
+      return { draft: { comments: [] } as ReviewCommentDraft, error: currentErrorText(cause) };
     }
   };
   const [state, setState] = useState(read);

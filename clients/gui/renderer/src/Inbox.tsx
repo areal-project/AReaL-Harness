@@ -169,7 +169,7 @@ export function Inbox({
         setLoaded(true);
         setHasMore(result.hasMore);
       } catch (cause) {
-        if (request === sequence.current) setError((cause as Error).message);
+        if (request === sequence.current) setError(currentErrorText(cause));
       } finally {
         reading.current = false;
         if (request === sequence.current) setBusy(false);

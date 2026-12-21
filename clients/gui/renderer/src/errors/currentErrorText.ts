@@ -8,7 +8,7 @@ const intls = new Map<string, ReturnType<typeof createIntl>>();
 function currentIntl() {
   // ApplicationIntlProvider 把当前语言写在 <html lang>；不在浏览器里时用默认语言。
   const locale =
-    typeof document !== "undefined" && document.documentElement.lang === "en" ? "en" : "zh-CN";
+    typeof document !== "undefined" && document.documentElement?.lang === "en" ? "en" : "zh-CN";
   let intl = intls.get(locale);
   if (!intl) {
     intl = createIntl({ locale, defaultLocale: "zh-CN", messages: catalogs[locale] });

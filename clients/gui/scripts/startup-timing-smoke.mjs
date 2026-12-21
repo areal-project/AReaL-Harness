@@ -18,7 +18,8 @@ import { createProjectConversation, captureSmokeFailure } from "./smoke-navigati
 import {
   closeSmokeApplication,
   makeFixtureDirectoriesWritable,
-  stopAndAssertFixtureHost,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
 import { applicationFixture } from "./application-fixture.mjs";
 import { CoreClient } from "../packages/runtime-client/core.js";
@@ -381,12 +382,7 @@ if (!process.argv.includes('--areal-core-service') && ${JSON.stringify(Boolean(p
 }
 
 async function stop(fixture, label) {
-  let metadata;
-  try {
-    metadata = JSON.parse(await readFile(join(fixture.home, "service.json"), "utf8"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+  const host = await readFixtureHost(fixture.env);
   const mainPid = app?.process().pid;
   if (app) {
     try {
@@ -405,7 +401,13 @@ async function stop(fixture, label) {
   }
   const cleanupEvidence = join(evidence, `${label}-cleanup`);
   await mkdir(cleanupEvidence, { recursive: true });
-  await stopAndAssertFixtureHost(fixture.binary, fixture.env, cleanupEvidence, metadata);
+  assert.ok(host?.pid, "original Host identified before quit");
+  const receipt = await settleFixtureHostAfterQuit(fixture.binary, fixture.env, cleanupEvidence, {
+    host,
+    pid: mainPid,
+  });
+  assert.equal(receipt.state, "completed");
+  assert.ok(receipt.projects.every((project) => project.receipt?.state === "completed"));
   if (mainPid)
     await until(() => {
       try {
@@ -438,7 +440,7 @@ async function stop(fixture, label) {
         throw error;
       }
     }, `${label} logged service ${pid} exits`);
-  cleanups.push({ label, mainPid, desktopPid: metadata?.pid, servicePids, stopped: true });
+  cleanups.push({ label, mainPid, hostPid: host.pid, servicePids, stopped: true });
   activeHost = false;
 }
 
@@ -676,8 +678,11 @@ try {
       );
       const serviceLog = await readFile(join(fixture.registry, "host.log"), "utf8");
       await writeFile(join(evidence, `${label}-service.log`), serviceLog);
-      const metadata = JSON.parse(await readFile(join(fixture.home, "service.json"), "utf8"));
-      const records = timingRecords(serviceLog).filter((record) => record.pid === metadata.pid);
+      const host = await readFixtureHost(fixture.env);
+      assert.ok(host?.pid);
+      const records = timingRecords(serviceLog).filter(
+        (record) => record.pid === host.pid && record.coreGeneration === descriptor.generation,
+      );
       assert.ok(
         records.some(
           (record) =>

@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Checkbox,
   Button,
@@ -74,7 +75,7 @@ export function UnknownToolInspection({
       });
       setOpen(false);
     } catch (cause) {
-      setError(`核查未确认，请刷新原记录后核对；不会自动重试。${(cause as Error).message}`);
+      setError(`核查未确认，请刷新原记录后核对；不会自动重试。${currentErrorText(cause)}`);
     } finally {
       locked.current = false;
       setBusy(false);
@@ -88,7 +89,7 @@ export function UnknownToolInspection({
       await action("open", params);
       setError("");
     } catch (cause) {
-      setError(`刷新失败，仍显示上次记录。${(cause as Error).message}`);
+      setError(`刷新失败，仍显示上次记录。${currentErrorText(cause)}`);
     } finally {
       locked.current = false;
       setBusy(false);

@@ -432,7 +432,7 @@ export function ThreadScheduledTasks({
           setRead((previous) => ({
             ...previous,
             status: previous.status === "ready" ? "ready" : "error",
-            error: (cause as Error).message,
+            error: currentErrorText(cause),
           }));
       } finally {
         reading = false;

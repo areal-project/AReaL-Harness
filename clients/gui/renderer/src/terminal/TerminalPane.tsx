@@ -111,7 +111,7 @@ export function TerminalPane({
               key,
               cleanupConfirmed: process?.cleanupConfirmed,
               partialOutput: services.terminalService.hasPartialOutput(processId),
-              error: (cause as Error).message,
+              error: currentErrorText(cause),
             });
         }
       }
@@ -135,7 +135,7 @@ export function TerminalPane({
       if (await services.terminalService.recover(key)) recordTerminalFailure(owner, id);
       else message = t("terminal.notFound");
     } catch (error) {
-      message = (error as Error).message;
+      message = currentErrorText(error);
     } finally {
       setRecovery((current) => (current.key === key ? { key, busy: false, message } : current));
     }
@@ -172,7 +172,7 @@ export function TerminalPane({
       await closeTerminal(owner, id);
       onClosed?.(id);
     } catch (error) {
-      onError((error as Error).message);
+      onError(currentErrorText(error));
     }
   };
   return (

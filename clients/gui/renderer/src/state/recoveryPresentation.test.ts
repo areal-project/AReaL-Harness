@@ -111,8 +111,7 @@ test("an outcome without the original operation cannot release an unknown submis
 });
 
 test("migration blocks explain the original stop boundary without releasing unknown operations", () => {
-  const message =
-    "旧运行状态尚未确认，暂时无法打开项目。历史和草稿已保留，请先检查原任务的停止结果。";
+  const message = "项目暂打不开。历史和草稿已保留，请先确认原任务是否停止。";
   for (const code of ["migrationBlocked", "MIGRATION_PENDING"]) {
     const failure = Object.freeze({
       message: "internal lifecycle detail",
@@ -210,4 +209,26 @@ test("diagnosticDetail preserves structured activation fields without duplicates
       diagnosticId: "diag-9",
     }),
   ).toBe("storageLocked failed · explicitlyStopped · act-99 · #diag-9");
+});
+
+test.each(["INVALID_PARAMS", "COMMAND_FAILED", "LIMIT_EXCEEDED", "RESOURCE_UNAVAILABLE"])(
+  "keeps %s out of unstructured recovery messages",
+  (code) => {
+    expect(isTechnicalErrorMessage("Host: " + code)).toBe(true);
+    expect(recoveryMessage({ code, message: code })).not.toContain(code);
+  },
+);
+
+test("uses English for recovery guidance and preserves draft status", () => {
+  const t: Translate = (id) => catalogs.en[id];
+  expect(
+    recoveryMessage({ code: "ACTIVATION_PENDING", message: "pending" }, "operation", t),
+  ).toMatch(/draft/i);
+  expect(
+    recoveryMessage(
+      { code: "COMMAND_FAILED", message: "CREDENTIAL_UNAVAILABLE: private" },
+      "operation",
+      t,
+    ),
+  ).toMatch(/credentials/i);
 });

@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { observeResize } from "@areal/ui-web/observe-resize";
 import { Textarea, Button } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
@@ -380,7 +381,7 @@ export function UserFeedback({
         setOpen(true);
       }
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -419,7 +420,7 @@ export function UserFeedback({
       }
     } catch (cause) {
       if (mounted.current) {
-        setError((cause as Error).message);
+        setError(currentErrorText(cause));
         if ((cause as Data).submissionUnknown) {
           const unknownDraft = { ...draft, submissionUnknown: true };
           setDraft(unknownDraft);

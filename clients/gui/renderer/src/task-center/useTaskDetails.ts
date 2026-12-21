@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { useRunHistory } from "./useRunHistory.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Data, Action } from "../services.js";
@@ -121,8 +122,7 @@ export function useTaskDetails({
         setChannelError("");
       } catch (cause) {
         if (epoch !== channelEpoch.current || selection.current.selected !== owner) return;
-        // raw-error-ok: 保留此处已有的操作失败提示。
-        setChannelError((cause as Error).message);
+        setChannelError(currentErrorText(cause));
       }
     },
     [action, readMessages],
@@ -167,8 +167,7 @@ export function useTaskDetails({
       setControlView(null);
     } catch (cause) {
       setControlView(null);
-      // raw-error-ok: 保留此处已有的操作失败提示。
-      if (current()) setError((cause as Error).message);
+      if (current()) setError(currentErrorText(cause));
       await action("manage", {
         projectId: project.id,
         executionProjectId,

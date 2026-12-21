@@ -303,10 +303,10 @@ describe("PR-S2 Round 3 B2: applyConversationPatch -> projectReadingWindow -> co
     expect(bgNeedsYou).toEqual({ stageKind: "needsYou" });
     expect(
       renderLocalizedTaskItem("zh-CN", { running: false, attention: true, stageKind: "needsYou" }),
-    ).toContain("等你处理");
+    ).toContain("需要处理");
     expect(
       renderLocalizedTaskItem("en", { running: false, attention: true, stageKind: "needsYou" }),
-    ).toContain("Needs you");
+    ).toContain("Needs attention");
 
     const liveApproval = projectConversationStage(
       {

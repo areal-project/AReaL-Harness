@@ -172,7 +172,7 @@ export function AgentsPane({
         }
       } catch (cause) {
         if (mounted.current && generation.current === stamp)
-          setReadError(`子任务刷新失败，当前结果可能已过期。${(cause as Error).message}`);
+          setReadError(`子任务刷新失败，当前结果可能已过期。${currentErrorText(cause)}`);
       } finally {
         if (mounted.current && generation.current === stamp) setReading(false);
         inflight.current = null;
@@ -255,7 +255,7 @@ export function AgentsPane({
       if (!clearSubmission(saved)) throw new Error("当前创建记录已变化，请重新核对。");
       if (mounted.current) setNotice("已确认子任务创建，可在列表中打开结果。");
     } catch (cause) {
-      if (mounted.current) setError((cause as Error).message);
+      if (mounted.current) setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       if (mounted.current) {
@@ -371,7 +371,7 @@ export function AgentsPane({
         }));
       }
     } catch (cause) {
-      if (mounted.current) setError(`等待结束，但结果未确认。${(cause as Error).message}`);
+      if (mounted.current) setError(`等待结束，但结果未确认。${currentErrorText(cause)}`);
     } finally {
       waitLock.current = false;
       if (mounted.current) setWaiting(null);

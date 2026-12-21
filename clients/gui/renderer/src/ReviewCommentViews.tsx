@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Button,
   Textarea,
@@ -261,7 +262,7 @@ export function ReviewCommentAttachment({
               onRemove();
               setError("");
             } catch (cause) {
-              setError((cause as Error).message);
+              setError(currentErrorText(cause));
             }
           }}
         >

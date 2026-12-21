@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import {
   conversationUserState,
   isProjectHibernated,
+  keepProjectVisible,
   projectUserState,
   taskUserState,
 } from "./userStates.js";
@@ -95,4 +96,20 @@ test("task run statuses map onto six user states", () => {
   expect(
     taskUserState({ lastTriggerDecision: { outcome: { kind: "missedWindow" } }, runs: [] }).kind,
   ).toBe("failed");
+});
+
+test("a hidden project stays reachable while selected or pending, independent of reachability", () => {
+  const project = { id: "p", state: { hostState: "workspaceMissing" } };
+  expect(keepProjectVisible(project, "p")).toBe(true);
+  expect(keepProjectVisible(project, "other")).toBe(false);
+  expect(keepProjectVisible({ ...project, pending: [{}] }, "other")).toBe(true);
+  expect(keepProjectVisible({ ...project, summaries: [{ activity: "needsYou" }] }, "other")).toBe(
+    true,
+  );
+  expect(
+    keepProjectVisible(
+      { ...project, state: { interactions: { t: { data: [{ status: "pending" }] } } } },
+      "other",
+    ),
+  ).toBe(true);
 });

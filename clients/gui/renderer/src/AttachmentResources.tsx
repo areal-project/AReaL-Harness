@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   FileTrigger,
   Button,
@@ -46,7 +47,7 @@ export function AttachmentResources({
     try {
       await operation();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);

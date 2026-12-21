@@ -1,3 +1,4 @@
+import { noticeText, safeDiagnostic } from "../errors/errorCopy.js";
 import { StartupSurface } from "@areal/harness-ui/compositions";
 import { ArchiveIcon, ShieldCheckIcon } from "lucide-react";
 import { Button, Spinner } from "@areal/ui-web";
@@ -163,7 +164,9 @@ export function StartupScreen({
         </Button>
       </div>
       {details ? (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all">{details}</pre>
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all">
+          {safeDiagnostic(details) ?? t("errors.redacted")}
+        </pre>
       ) : null}
     </Disclosure>
   );
@@ -289,7 +292,7 @@ export function StartupScreen({
               {actionable &&
                 state.connection?.state === "unavailable" &&
                 state.connection.message && (
-                  <p className="startup-status">{state.connection.message}</p>
+                  <p className="startup-status">{noticeText(t, state.connection.message)}</p>
                 )}
               {showRecoveryActions && (
                 <div className="startup-recovery">
