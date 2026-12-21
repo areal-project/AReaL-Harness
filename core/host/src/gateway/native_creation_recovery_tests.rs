@@ -1,6 +1,7 @@
 use super::*;
 use std::{
     cell::RefCell,
+    os::unix::process::ExitStatusExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
 };
@@ -15,23 +16,29 @@ mod native_stop_recovery_tests;
 #[path = "native_detail_revoke_tests.rs"]
 mod native_detail_revoke_tests;
 
-struct OwnedChild(Child);
+struct OwnedChild(Child, PathBuf);
 impl Drop for OwnedChild {
     fn drop(&mut self) {
-        if self.0.try_wait().unwrap().is_some() {
-            return;
-        }
-        unsafe {
-            libc::kill(self.0.id() as i32, libc::SIGINT);
-        }
-        for _ in 0..100 {
-            if self.0.try_wait().unwrap().is_some() {
-                return;
+        if self.0.try_wait().unwrap().is_none() {
+            unsafe {
+                libc::kill(self.0.id() as i32, libc::SIGINT);
             }
-            std::thread::sleep(Duration::from_millis(25));
+            for _ in 0..100 {
+                if self.0.try_wait().unwrap().is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if self.0.try_wait().unwrap().is_none() {
+                let _ = self.0.kill();
+            }
         }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if let Ok(status) = self.0.wait() {
+            let _ = storage::write(
+                &self.1,
+                &json!({"pid":self.0.id(), "parentPid":std::process::id(), "exit":status.code(), "signal":status.signal()}),
+            );
+        }
     }
 }
 
@@ -122,6 +129,7 @@ server.listen(0,'127.0.0.1',()=>writeFileSync({ready},String(server.address().po
             .stderr(std::fs::File::create(run.join("model.log")).unwrap())
             .spawn()
             .unwrap(),
+        run.join("model-exit.json"),
     );
     for _ in 0..400 {
         if model_ready.exists() {
@@ -165,18 +173,26 @@ server.listen(0,'127.0.0.1',()=>writeFileSync({ready},String(server.address().po
             .stderr(core_log)
             .spawn()
             .unwrap(),
+        run.join("core-exit.json"),
     );
+    let launch = json!({
+        "test": std::thread::current().name(),
+        "parentPid": std::process::id(), "corePid": core.0.id(), "modelPid": model.0.id(),
+        "binary": binary,
+    });
+    storage::write(&run.join("launch.json"), &launch).unwrap();
     for _ in 0..800 {
-        let status = core.0.try_wait().unwrap();
-        assert!(
-            status.is_none(),
-            "native Core exited {status:?}; inspect core.log"
-        );
+        if let Some(status) = core.0.try_wait().unwrap() {
+            let failure = json!({"stage": "before-ready", "exit":status.code(), "signal":status.signal(), "launch":launch});
+            storage::write(&run.join("exit.json"), &failure).unwrap();
+            panic!("native Core exited {failure}");
+        }
         if ready.exists() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    assert!(ready.exists(), "native Core ready timeout {launch}");
     let upstream = std::fs::read_to_string(&ready).unwrap();
     let auth = data.join("security/auth.json");
     let mut direct = f.host.slots.borrow()["project"].service.clone().unwrap();
@@ -902,9 +918,11 @@ async fn native_conversation_read_preserves_archive_fragments_and_inherited_iden
             .arg("--ready-file").arg(&ready).arg("--runtime").arg(std::env::var_os("AREAL_RUNTIME_BIN").map(PathBuf::from).unwrap_or_else(|| native.binary.with_file_name("areal-runtime")))
             .arg("--workspace").arg(&native.direct.identity.workspace).arg("--allow-write")
             .env("HOME", &native.run).env("AREAL_HARNESS_HOME", native.run.join("user"))
-            .stdout(Stdio::null()).stderr(std::fs::File::create(native.run.join("core-restored.log")).unwrap()).spawn().unwrap());
+            .stdout(Stdio::null()).stderr(std::fs::File::create(native.run.join("core-restored.log")).unwrap()).spawn().unwrap(), native.run.join("restored-exit.json"));
         for _ in 0..800 {
-            assert!(native.core.0.try_wait().unwrap().is_none(), "restored Core exited");
+            if let Some(status) = native.core.0.try_wait().unwrap() {
+                panic!("restored Core exited before ready pid={} exit={:?} signal={:?}", native.core.0.id(), status.code(), status.signal());
+            }
             if ready.exists() { break; }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
