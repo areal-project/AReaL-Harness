@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   describeMoment,
   describeSchedule,
+  scheduleChanged,
   scheduleForm,
   scheduleIntent,
   scheduledTaskName,
@@ -158,6 +159,17 @@ describe("edit dialog schedule", () => {
     });
   });
 
+  it("keeps exact seconds on objective edits and detects scheduling changes", () => {
+    const original = scheduleForm(
+      { scheduleV2: { rule: { kind: "interval", anchorAt: 1797869897, intervalSeconds: 127 } } },
+      now,
+    );
+    expect(scheduleChanged(original, { ...original, objective: "updated" })).toBe(false);
+    expect(scheduleChanged(original, { ...original, every: 3 })).toBe(true);
+    const weekly = { ...original, repeat: "weekly" as const, weekdays: [1, 3] };
+    expect(scheduleChanged(weekly, { ...weekly, weekdays: [1, 3] })).toBe(false);
+    expect(scheduleChanged(weekly, { ...weekly, weekdays: [1, 4] })).toBe(true);
+  });
   it("turns an interval into seconds and rejects invalid input", () => {
     const task = { scheduleV2: { rule: { kind: "interval", anchorAt: 0, intervalSeconds: 600 } } };
     const form = scheduleForm(task, now);

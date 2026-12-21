@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import {
+  scheduleChanged,
   scheduleForm,
   scheduleIntent,
   type Repeat,
@@ -59,7 +60,7 @@ const modelKey = (model: { providerId: string | null; modelId: string }) =>
 /** 创建与编辑共用的表单值；model 为 null 表示跟随当前默认模型。 */
 export type ScheduledTaskValues = {
   objective: string;
-  scheduleV2: NonNullable<ReturnType<typeof scheduleIntent>>;
+  scheduleV2?: NonNullable<ReturnType<typeof scheduleIntent>>;
   delivery: "thread" | "newThread";
   model: { providerId: string; modelId: string } | null;
   reasoningEffort: string | null;
@@ -88,6 +89,7 @@ export function ScheduledTaskDialog({
       ? scheduleForm(task)
       : { ...scheduleForm({}), objective: initialObjective, repeat: "daily" },
   );
+  const [initialForm] = useState(form);
   const [advanced, setAdvanced] = useState(false);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -143,8 +145,9 @@ export function ScheduledTaskDialog({
   const missingTime = needsTime && !form.time;
   const save = async () => {
     const objective = form.objective.trim();
-    const scheduleV2 = scheduleIntent(form, task ?? {});
-    if (!objective || !scheduleV2) {
+    const scheduleV2 =
+      editing && !scheduleChanged(initialForm, form) ? undefined : scheduleIntent(form, task ?? {});
+    if (!objective || scheduleV2 === null) {
       setError(t("operations.schedules.invalidEdit"));
       return;
     }
@@ -475,7 +478,7 @@ export function ScheduledTaskEditDialog({
             taskId: base.id,
             expectedRevision: base.revision,
             ...(values.objective !== base.objective ? { objective: values.objective } : {}),
-            scheduleV2: values.scheduleV2,
+            ...(values.scheduleV2 ? { scheduleV2: values.scheduleV2 } : {}),
             ...(values.delivery !== (base.delivery ?? "newThread")
               ? { delivery: values.delivery }
               : {}),

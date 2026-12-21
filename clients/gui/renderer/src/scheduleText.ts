@@ -283,6 +283,19 @@ export function scheduleForm(task: Data, now = Date.now()): ScheduleForm {
   return base;
 }
 
+/** 分钟精度的表单无法还原原始秒级锚点。未改计划时让 Core 保留原规则。 */
+export function scheduleChanged(initial: ScheduleForm, form: ScheduleForm) {
+  return (
+    initial.repeat !== form.repeat ||
+    initial.every !== form.every ||
+    initial.unit !== form.unit ||
+    initial.time !== form.time ||
+    initial.at !== form.at ||
+    initial.weekdays.length !== form.weekdays.length ||
+    initial.weekdays.some((day, index) => day !== form.weekdays[index])
+  );
+}
+
 /** 把表单转成 Core 的 ScheduleIntent；无效输入返回 null。 */
 export function scheduleIntent(form: ScheduleForm, task: Data, now = Date.now()) {
   const zone = scheduleTimeZone(task) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
