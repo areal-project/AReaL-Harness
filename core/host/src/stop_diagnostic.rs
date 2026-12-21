@@ -1,5 +1,8 @@
 use super::*;
 
+// 过渡：到 0.2.0 删；旧停止回执没有可证明的拒绝原因，不能推断为仍有活动任务。
+const UNKNOWN_REFUSAL: &str = "legacyUnknown";
+
 // 仅在协商后的响应副本中附加详情。stop.json、离线 CLI 及 v1 保留原结构。
 impl Host {
     pub(super) fn project_stop_diagnostic(&self, method: &str, mut result: Value) -> Result<Value> {
@@ -50,7 +53,7 @@ pub(super) fn diagnostic(receipt: &Value, evidence: &Value) -> Value {
         } else if blocker["method"] == "project.ensure" {
             json!("unresolvedStartup")
         } else if settled_refusal(receipt) {
-            json!("legacyUnknown")
+            json!(UNKNOWN_REFUSAL)
         } else {
             json!("globalStopPending")
         };
@@ -61,7 +64,7 @@ pub(super) fn diagnostic(receipt: &Value, evidence: &Value) -> Value {
     if !settled_refusal(receipt) {
         return out;
     }
-    out["category"] = json!("legacyUnknown");
+    out["category"] = json!(UNKNOWN_REFUSAL);
     if receipt["hostBlocked"] == true && evidence["activeWork"] == true {
         out["category"] = json!("activeWork");
     } else if let Some(target) = receipt["projects"]
@@ -89,6 +92,7 @@ fn negotiated_categories_do_not_change_old_projection() {
     let mut receipt = json!({"requestId":"stop","generation":"now","state":"blocked","hostBlocked":true,"projects":[]});
     assert_eq!(
         diagnostic(&receipt, &Value::Null)["category"],
+        // 过渡：到 0.2.0 删；随旧停止回执的未知原因投影一起移除。
         "legacyUnknown"
     );
     receipt["message"] = json!("Host has activeBrowserPages");
@@ -111,6 +115,7 @@ fn negotiated_categories_do_not_change_old_projection() {
     receipt["blocker"]["method"] = json!("host.stop");
     assert_eq!(
         diagnostic(&receipt, &Value::Null)["category"],
+        // 过渡：到 0.2.0 删；随旧停止回执的未知原因投影一起移除。
         "legacyUnknown"
     );
     let pending = json!({"requestId":"stop","state":"settlementIncomplete","projects":[]});
@@ -146,6 +151,7 @@ fn settled_non_busy_refusals_never_suggest_polling_an_unsettled_stop() {
         assert!(settled_refusal(&receipt));
         assert_eq!(
             diagnostic(&receipt, &Value::Null)["category"],
+            // 过渡：到 0.2.0 删；随旧停止回执的未知原因投影一起移除。
             "legacyUnknown"
         );
     }
