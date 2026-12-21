@@ -12,6 +12,7 @@ import {
   lstat,
   unlink,
 } from "node:fs/promises";
+import { cleanupSyntheticHostKeychain } from "./application-cleanup.mjs";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -157,6 +158,16 @@ export async function nativeHostFixture(
     process.env.AREAL_CORE_BIN,
     "AREAL_CORE_BIN must identify the locked verification slot",
   );
+  if (process.platform === "darwin" && (!deferNative || config)) {
+    const probe = spawnSync("/usr/bin/security", ["default-keychain", "-d", "user"], {
+      stdio: "ignore",
+    });
+    assert.equal(
+      probe.status,
+      0,
+      `blocked: synthetic Host vault requires a default user Keychain (stage=default-keychain exit=${probe.status} signal=${probe.signal})`,
+    );
+  }
   const binary = resolve(process.env.AREAL_CORE_BIN);
   const root = await realpath(
     caseRoot ?? (await trackedMkdtemp(join(tmpdir(), "native-remote-host-"))),
@@ -377,41 +388,25 @@ export async function nativeHostFixture(
         assert(child.exitCode === 0 || child.signalCode === "SIGTERM");
       else assert.equal(child.exitCode, 0);
       phase = "synthetic-keychain-cleanup";
-      const service = `org.areal.host.v1.${digest(home)}`;
-      // 非敏感 remote.replace 会沿用同一 entryId；按 entryId 去重避免重复校验/删除同一文件。
-      const cleanedEntries = new Set();
-      for (const directory of ["vault-operations", "remote-operations"]) {
-        for (const name of await readdir(join(home, "host", directory)).catch((error) => {
-          if (error.code === "ENOENT") return [];
-          throw error;
-        })) {
-          const receipt = JSON.parse(await readFile(join(home, "host", directory, name), "utf8"));
-          assert.equal(name, `${receipt.requestId}.json`);
-          if (
-            !["vault.replace", "remote.replace"].includes(receipt.method) ||
-            !receipt.entryId ||
-            cleanedEntries.has(receipt.entryId)
-          )
-            continue;
-          cleanedEntries.add(receipt.entryId);
-          if (process.platform === "darwin") {
-            const removal = spawnSync(
-              "/usr/bin/security",
-              ["delete-generic-password", "-s", service, "-a", receipt.entryId],
-              { encoding: "utf8" },
-            );
-            const absent = spawnSync(
-              "/usr/bin/security",
-              ["find-generic-password", "-s", service, "-a", receipt.entryId],
-              { encoding: "utf8" },
-            );
-            assert.equal(absent.status, 44);
-            evidence.cleanup.push({
-              entryId: receipt.entryId,
-              removal: removal.status,
-              absent: true,
-            });
-          } else {
+      if (process.platform === "darwin") {
+        evidence.cleanup.push(...(await cleanupSyntheticHostKeychain(home, root)));
+      } else {
+        // 非敏感 remote.replace 会沿用同一 entryId；按 entryId 去重避免重复校验/删除同一文件。
+        const cleanedEntries = new Set();
+        for (const directory of ["vault-operations", "remote-operations"]) {
+          for (const name of await readdir(join(home, "host", directory)).catch((error) => {
+            if (error.code === "ENOENT") return [];
+            throw error;
+          })) {
+            const receipt = JSON.parse(await readFile(join(home, "host", directory, name), "utf8"));
+            assert.equal(name, `${receipt.requestId}.json`);
+            if (
+              !["vault.replace", "remote.replace"].includes(receipt.method) ||
+              !receipt.entryId ||
+              cleanedEntries.has(receipt.entryId)
+            )
+              continue;
+            cleanedEntries.add(receipt.entryId);
             const path = join(home, "host/vault", `${receipt.entryId}.json`);
             const stat = await lstat(path);
             assert.ok(stat.isFile() && stat.uid === process.getuid());

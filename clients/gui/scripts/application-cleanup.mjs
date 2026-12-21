@@ -175,8 +175,35 @@ export async function cleanupSyntheticHostKeychain(hostHome, isolatedRoot) {
     child && !child.startsWith("..") && !isAbsolute(child),
     "Host home must be inside this fixture",
   );
-  const service = `org.areal.host.v1.${createHash("sha256").update(home).digest("hex")}`;
+  const digest = createHash("sha256").update(home).digest("hex");
+  const service = `org.areal.host.v1.${digest}`;
   const entries = [];
+  const remove = (service, entryId) => {
+    const removal = spawnSync(
+      "/usr/bin/security",
+      ["delete-generic-password", "-s", service, "-a", entryId],
+      { stdio: "ignore" },
+    );
+    const absent = spawnSync(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", service, "-a", entryId],
+      { stdio: "ignore" },
+    );
+    entries.push({
+      entryId,
+      removal: removal.status,
+      absent: absent.status === 44,
+    });
+    assert.equal(absent.status, 44, "original synthetic Keychain entry is absent");
+  };
+  // 主密钥按规范化的隔离目录派生，可能先于第一条成功回执创建。
+  await readFile(join(home, "host/vault-master.lock")).then(
+    () => remove(`org.areal.credential.v1.${digest}`, "master"),
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+    },
+  );
+  const cleaned = new Set();
   for (const directory of ["vault-operations", "remote-operations"]) {
     for (const name of await readdir(join(home, "host", directory)).catch((error) => {
       if (error.code === "ENOENT") return [];
@@ -187,22 +214,9 @@ export async function cleanupSyntheticHostKeychain(hostHome, isolatedRoot) {
       if (!["vault.replace", "remote.replace"].includes(receipt.method) || !receipt.entryId)
         continue;
       assert.match(receipt.entryId, /^[a-f0-9-]{36}$/);
-      const removal = spawnSync(
-        "/usr/bin/security",
-        ["delete-generic-password", "-s", service, "-a", receipt.entryId],
-        { stdio: "ignore" },
-      );
-      const absent = spawnSync(
-        "/usr/bin/security",
-        ["find-generic-password", "-s", service, "-a", receipt.entryId],
-        { stdio: "ignore" },
-      );
-      entries.push({
-        entryId: receipt.entryId,
-        removal: removal.status,
-        absent: absent.status === 44,
-      });
-      assert.equal(absent.status, 44, "original synthetic Keychain entry is absent");
+      if (cleaned.has(receipt.entryId)) continue;
+      cleaned.add(receipt.entryId);
+      remove(service, receipt.entryId);
     }
   }
   return entries;

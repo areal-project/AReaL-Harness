@@ -156,6 +156,14 @@
     "requires": ["electron", "core-binary", "git", "gui-build"]
   },
   {
+    "script": "test:schedule-desktop",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["tasks", "schedules", "desktop"],
+    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "notes": "Real Electron and Host. UI edits must preserve Unix-second schedule fields. Requires synthetic vault authorization on macOS."
+  },
+  {
     "script": "test:scheduled-workspace-ui",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
@@ -824,6 +832,7 @@
   {
     "script": "test:desktop-settings",
     "testFiles": ["scripts/desktop-settings-smoke.mjs"],
+    "notes": "Electron preload ticket, native theme and Host settings write/readback, including MCP rejection.",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["desktop"],
@@ -1009,10 +1018,11 @@
   },
   {
     "script": "test:cloud-lifecycle",
+    "notes": "Defaults to a verified fixed slot. Explicit checkout target/debug/areal runs source-target-debug with the slot lock and matching pre/post doctor receipts.",
     "layer": "e2e",
     "platforms": ["darwin", "linux", "win32"],
     "areas": ["conversation", "desktop"],
-    "requires": ["browser", "gui-build"]
+    "requires": ["browser", "gui-build", "core-binary", "native-runtime"]
   },
   {
     "script": "test:cloud-contracts",
@@ -1119,6 +1129,14 @@
     "requires": []
   },
   {
+    "script": "test:remote-project-models",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["remote", "provider"],
+    "requires": ["core-binary", "native-runtime", "gui-build", "openssl"],
+    "notes": "Native Host, Relay and verified Core catalog. Requires synthetic vault authorization on macOS."
+  },
+  {
     "script": "test:host-protocol-conformance",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
@@ -1169,10 +1187,10 @@
     "script": "test:web-journeys",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
-    "areas": ["composer", "settings", "conversation", "provider"],
+    "areas": ["composer", "settings", "conversation", "provider", "tasks"],
     "requires": ["browser", "core-binary", "git", "gui-build"],
     "testFiles": ["scripts/support/journey-fixture.mjs"],
-    "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, side chat, archive, settings."
+    "notes": "Business journeys in Chromium against the real Host web endpoint using headless GuiSourceSession (no Electron): browser approval, open project by path, send, approval with queued input, completion, reload, streaming, interrupt and continue, side chat, archive, settings and scheduled task readback."
   },
   {
     "script": "test:desktop-owner",

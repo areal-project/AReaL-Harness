@@ -19,6 +19,9 @@ import {
   startModel,
   submitProjectPath,
 } from "./support/journey-fixture.mjs";
+import { until } from "./support/desktop-fixture.mjs";
+import { readHostSnapshot } from "./support/host-observation.mts";
+import { callHost } from "./support/host-command-test-helper.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { expectFeedback, inspectPage, recordToasts } from "./ux-checks.mjs";
 import {
@@ -48,7 +51,9 @@ const factIds = [
   "attachmentSubmitted",
   "queuedFollowUp",
   "modelSwitchNextTurn",
+  "visibleStreaming",
   "cancelAndContinue",
+  "settingsAndTasks",
 ];
 const journeyReport = {
   schemaVersion: 1,
@@ -104,6 +109,7 @@ const unknownSend = { armed: false, dropped: false, requestId: null };
 const sends = [];
 // 仅观察原请求身份和准入结果；不记录正文、凭据、票据或恢复请求的参数。
 const commandTrace = [];
+const protocolErrors = [];
 
 // The browser talks to the real Host loopback socket.  For one explicit
 // acceptance case, discard only the response to a send that Host has already
@@ -114,8 +120,10 @@ function dropOneAcceptedSend(socket) {
   const pending = new Set();
   const sendRequests = new Map();
   const commands = new Map();
+  const inflight = new Map();
   socket.onMessage((message) => {
     const envelope = JSON.parse(message.toString());
+    if (envelope.id != null) inflight.set(envelope.id, { method: envelope.method, stage });
     if (
       [
         "project.activate",
@@ -153,6 +161,14 @@ function dropOneAcceptedSend(socket) {
   });
   server.onMessage((message) => {
     const envelope = JSON.parse(message.toString());
+    const origin = inflight.get(envelope.id);
+    inflight.delete(envelope.id);
+    for (const error of [envelope.error, envelope.result?.error, envelope.result?.receipt?.error]) {
+      for (const code of [error?.code, error?.coreCode]) {
+        if (code === "INVALID_PARAMS" || code === "COMMAND_FAILED")
+          protocolErrors.push({ ...origin, code });
+      }
+    }
     const trace = commands.get(envelope.id);
     if (trace) {
       trace.admissionState = envelope.result?.admissionState ?? null;
@@ -537,7 +553,7 @@ try {
     .waitFor({ timeout: 30_000 });
 
   // FM-CHAT-05：生成中触发停止/取消，核对权威中断态，并验证随后可继续发新消息完成。
-  stage = "cancelAndContinue";
+  stage = "visibleStreaming";
   await input.fill("触发可取消的长任务");
   await sendReady(page);
   await input.press("Enter");
@@ -545,6 +561,14 @@ try {
     .locator('[data-turn-status="inProgress"][data-latest-turn="true"]')
     .filter({ hasText: "正在处理长任务…" })
     .waitFor({ timeout: 60_000 });
+  const live = page.locator('[data-turn-status="inProgress"][data-latest-turn="true"]');
+  const originalTurnId = await live.getAttribute("data-turn-id");
+  assert.ok(originalTurnId);
+  model.advanceLongTask();
+  await live.filter({ hasText: "正在处理长任务…仍在执行" }).waitFor();
+  assert.equal(await live.getAttribute("data-turn-id"), originalTurnId);
+  await passFact("visibleStreaming", { threadId, originalTurnId, visibleDeltas: 2 });
+  stage = "cancelAndContinue";
   const stopButton = page.getByRole("button", { name: "暂停执行", exact: true });
   await stopButton.waitFor({ timeout: 60_000 });
   await stopButton.click();
@@ -557,6 +581,7 @@ try {
     workspace: scene.project,
   });
   const cancelledTurn = afterCancel.turns?.[3];
+  assert.equal(cancelledTurn?.id, originalTurnId);
   assert.equal(
     cancelledTurn?.status,
     "interrupted",
@@ -577,6 +602,9 @@ try {
     workspace: scene.project,
   });
   const continuedTurn = afterContinue.turns?.[4];
+  assert.equal(afterContinue.turns[3].id, originalTurnId);
+  assert.equal(afterContinue.turns[3].status, "interrupted");
+  assert.notEqual(continuedTurn?.id, originalTurnId);
   assert.equal(
     continuedTurn?.status,
     "completed",
@@ -781,13 +809,54 @@ try {
   await archiveRow.waitFor({ state: "detached", timeout: 60_000 });
   record(await inspectPage(page, "W5 归档先确认"));
 
-  // 旅程 W4：设置页能打开模型设置。
-  await page.locator('button[aria-label*="设置"]').first().click();
-  await page.locator(".settings-navigation-item").first().waitFor();
+  stage = "settingsAndTasks";
+  const catalog = await callHost(page, "projectless", { operation: "catalog" });
+  for (const id of ["fixture", "fixture-alt"])
+    assert.ok(catalog.models.some((model) => model.modelId === id && model.available));
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "常规", exact: true }).click();
+  const notifications = page.getByRole("switch", { name: "任务通知", exact: true });
+  assert.equal(await notifications.getAttribute("aria-checked"), "true");
+  await notifications.click();
+  await page.locator('[role="switch"][aria-label="任务通知"][aria-checked="false"]').waitFor();
+  await until(
+    async () => (await readHostSnapshot(page)).library.settings.taskNotifications === false,
+    "Host publishes the notification preference",
+  );
+  const library = JSON.parse(await readFile(join(env.AREAL_CORE_HOME, "library.json"), "utf8"));
+  assert.equal(library.settings.taskNotifications, false);
   await shot("settings");
   record(await inspectPage(page, "W4 设置页"));
-
+  await page.getByRole("button", { name: "返回应用", exact: true }).click();
+  await page.getByRole("button", { name: "定时任务", exact: true }).click();
+  await page.getByRole("button", { name: "新建定时任务", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const objective = "网页定时任务写入验证";
+  await dialog.getByRole("textbox", { name: "指令", exact: true }).fill(objective);
+  await dialog.getByRole("button", { name: "创建", exact: true }).click();
+  await page.getByLabel("定时任务会话").waitFor();
+  const created = (await callHost(page, "tasks", { operation: "list" })).data.find(
+    (task) => task.objectivePreview === objective,
+  );
+  assert.ok(created?.id);
+  const task = await callHost(page, "manage", {
+    operation: "task",
+    projectId: created.executionProjectId ?? created.projectId,
+    taskId: created.id,
+  });
+  assert.equal(task.id, created.id);
+  assert.equal(task.objective, objective);
+  assert.ok(task.scheduleV2);
+  assert.deepEqual(protocolErrors, [], "Host 请求没有非预期参数或命令错误");
   assert.deepEqual(pageErrors, [], "页面没有未捕获异常");
+  await passFact("settingsAndTasks", {
+    catalogSize: catalog.models.length,
+    taskNotifications: false,
+    taskId: task.id,
+    revision: task.revision,
+    protocolErrors,
+    pageErrors,
+  });
 } catch (error) {
   console.error("旅程失败：", error);
   if (!journeyReport.firstFailure) {

@@ -1,5 +1,6 @@
 // 旅程脚本共用的现场：本地假模型、示例 Git 项目、隔离目录里的 Electron 与 Host、按临时目录认领的清理。
 // 只有外部模型是假的；Host、后台、Core 都是真实构建产物，状态全在临时目录里，不碰本机真实数据。
+import assert from "node:assert/strict";
 import { launchTestChromium } from "./test-browser-launch.mjs";
 import { testBrowserArgs } from "./test-browser-args.mts";
 import { execFile, execFileSync } from "node:child_process";
@@ -23,6 +24,8 @@ export const reply = "## 已添加 clamp\n\n在 `src/math.ts` 加了 `clamp`，�
 /** 假模型：读文件 → 要联网的命令（触发审批）→ 最终回答。每条新用户消息重新走一遍。 */
 export async function startModel() {
   const requests = [];
+  const chunk = (delta, finish = null) =>
+    `data: ${JSON.stringify({ id: "ux", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   const heldResponses = new Set();
   const model = createServer((req, res) => {
     let body = "";
@@ -36,8 +39,6 @@ export async function startModel() {
       const request = JSON.parse(body || "{}");
       const messages = request.messages ?? [];
       const tools = (request.tools ?? []).map((tool) => tool.function?.name);
-      const chunk = (delta, finish = null) =>
-        `data: ${JSON.stringify({ id: "ux", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       const call = (id, name, args) =>
         chunk({
           tool_calls: [
@@ -104,6 +105,11 @@ export async function startModel() {
   return {
     port: model.address().port,
     requests,
+    advanceLongTask() {
+      assert.equal(heldResponses.size, 1);
+      const [response] = heldResponses;
+      response.write(chunk({ content: "仍在执行" }));
+    },
     close() {
       for (const res of heldResponses) if (!res.writableEnded) res.end();
       heldResponses.clear();

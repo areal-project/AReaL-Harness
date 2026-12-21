@@ -219,6 +219,8 @@ make gui-build
 python3 scripts/verification.py doctor --core "$PWD/.local/dev-bin/verification/areal" --report "$PWD/.scratch/verification/startup-1.json"
 ```
 
+Cloud 生命周期测试默认使用已部署的固定槽。仅从仓库根显式运行 `AREAL_CORE_BIN="$PWD/target/debug/areal" pnpm --dir clients/gui run test:cloud-lifecycle` 才启用 `source-target-debug`。该模式持有同一目录互斥锁，在运行前后分别执行 doctor，核对 Core、Runtime 和渲染器的输入与产物哈希。请勿在验收期间重新构建。源码结果只证明该构建路径的行为，固定槽失败不会自动切换模式。
+
 部署复用现有进程/打开文件检查，拒绝占用中、缺组件或构建后被改写的产物。验证助手在整轮测试期间持有同槽 `.verification-lock`，部署也使用此锁；锁不自动过期。异常退出后先读取 `owner.json`、确认进程和本轮服务已停止，再处理残留锁。原本机固定路径部署与 doctor 入口调用这些受控实现，不能以测试目录隔离代替构建身份核验。直接 `cargo build` 不产生同批回执，应使用 `make build`。
 
 macOS 固定产物还包含 `shells/bash`、`shells/sh`、构建元数据、GPL 许可与对应源码包。构建回执沿发行打包校验私有 shell 来源并记录全部文件的 SHA256；部署在同一槽锁内复制，doctor 核对文件完整性。缺少或篡改这些文件会拒绝验证，Runtime 不回退到系统 Bash。Linux 保持原有 Runtime 与 reaper 闭包。

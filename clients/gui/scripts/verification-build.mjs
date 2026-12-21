@@ -30,10 +30,23 @@ export async function verificationDoctor({ root, binary, evidence }) {
   return diagnostics;
 }
 
-export async function lockVerificationSlot(binary) {
+export async function lockVerificationSlot(binary, { sourceTargetDebug = false } = {}) {
   const directory = await realpath(dirname(binary));
   const receipt = JSON.parse(await readFile(join(directory, "verification-build.json"), "utf8"));
-  if (receipt.deploymentDirectory !== directory)
+  if (sourceTargetDebug) {
+    const root = fileURLToPath(new URL("../../..", import.meta.url));
+    if (
+      !process.env.AREAL_CORE_BIN ||
+      process.env.AREAL_CORE_BIN !== binary ||
+      binary !== join(root, "target/debug/areal") ||
+      (await realpath(binary)) !== binary ||
+      receipt.sourceRoot !== (await realpath(root)) ||
+      receipt.deploymentDirectory !== undefined
+    )
+      throw new Error(
+        "Source verification requires this checkout's explicit target/debug/areal build",
+      );
+  } else if (receipt.deploymentDirectory !== directory)
     throw new Error("Deploy the matching build to a fixed test slot before verification");
   const lock = join(directory, ".verification-lock");
   await mkdir(lock).catch((error) => {

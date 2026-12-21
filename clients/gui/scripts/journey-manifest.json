@@ -23,7 +23,9 @@
         "attachmentSubmitted",
         "queuedFollowUp",
         "modelSwitchNextTurn",
-        "cancelAndContinue"
+        "visibleStreaming",
+        "cancelAndContinue",
+        "settingsAndTasks"
       ],
       "checks": [
         "smoke:test:ux-journeys",
@@ -40,6 +42,34 @@
         ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-reload-archive"
       ],
       "boundaries": ["request-admission", "history-projection", "provider-configuration"]
+    },
+    {
+      "id": "desktop-settings-schedule",
+      "title": "桌面设置与定时任务编辑后重读",
+      "surfaces": ["desktop"],
+      "paths": [
+        "clients/gui/scripts/desktop-settings-smoke.mjs",
+        "clients/gui/scripts/migration-smoke.mjs",
+        "clients/gui/scripts/schedule-desktop-smoke.mjs",
+        "clients/gui/renderer/src/ScheduledTaskEditDialog.tsx",
+        "clients/gui/renderer/src/TaskRunConversations.tsx",
+        "clients/gui/renderer/src/scheduleText.ts"
+      ],
+      "authorities": ["host", "core", "electron"],
+      "terminalFacts": ["settingsReadback", "pluginWriteRejected", "schedulePreserved"],
+      "checks": ["smoke:test:desktop-settings", "smoke:test:schedule-desktop"]
+    },
+    {
+      "id": "cloud-lifecycle",
+      "title": "云端保存、断线恢复与未知提交",
+      "surfaces": ["web"],
+      "paths": [
+        "clients/gui/scripts/cloud-lifecycle-smoke.mjs",
+        "clients/gui/scripts/verification-build.mjs"
+      ],
+      "authorities": ["host", "core"],
+      "terminalFacts": ["settingsSaved", "offlineCompletion", "unknownWithoutReplay"],
+      "checks": ["smoke:test:cloud-lifecycle"]
     },
     {
       "id": "unknown-receipt-recovery",
