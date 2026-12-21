@@ -33,7 +33,7 @@ import {
   type MediaBytes,
   type Fresh,
 } from "./read-state.js";
-export { readHostBootstrap, type HostBootstrap } from "./bootstrap.js";
+export { readScopedV2Bootstrap, readHostBootstrap, type HostBootstrap } from "./bootstrap.js";
 export type * from "./read-state.js";
 export {
   applyShellDelta,
@@ -137,6 +137,7 @@ export {
   type BrowserCandidate,
 } from "./browser.js";
 export interface HostClientOptions {
+  scopedProtocol?: "surface-v1" | "surface-v2";
   scopedSurface?: import("./protocol.js").SurfaceMintParams["surface"];
   browserRuntime?: import("./browser/runtime.js").BrowserRuntime;
   browser?: import("./browser.js").HostBrowser;
@@ -490,6 +491,7 @@ export class HostClient {
       this.#timer = setTimeout(() => this.retry(), delay * (0.8 + Math.random() * 0.4));
     });
   }
+  #scopedProtocol?: HostClientOptions["scopedProtocol"];
   #connectWebSocket(current: () => boolean, signal: AbortSignal) {
     return connectWebSocket(
       this.options,
@@ -497,6 +499,11 @@ export class HostClient {
       signal,
       (event) => this.#onEvent(event),
       () => this.retry(),
+      undefined,
+      (protocol) => {
+        this.#scopedProtocol ??= protocol;
+        if (this.#scopedProtocol !== protocol) throw new Error("Scoped protocol changed");
+      },
     );
   }
   async #subscribeShell(refresh = false): Promise<ShellRead | null> {

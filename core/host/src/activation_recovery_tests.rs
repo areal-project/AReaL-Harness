@@ -656,3 +656,88 @@ async fn disconnected_dispatch_isolated_only_after_original_owner_and_locks_reti
         "admissionUnknown"
     );
 }
+
+async fn unpublished_dispatch(host: &mut Host) -> Ensure {
+    let request = input(host);
+    let registration = host.slots.borrow()["project"].registration.clone();
+    let instance = Host::service_id(&registration);
+    {
+        let (_guard, _, _) = host
+            .admit_ensure(&request, false, None, None)
+            .await
+            .unwrap();
+        host.mark_ensure_dispatch(&request,json!({"owner":host.owner(),"registration":registration,
+            "serviceId":instance,"fingerprint":"requested","previousService":null,"components":{"runtime":"runtime-digest"}})).unwrap();
+    }
+    assert_eq!(
+        host.stop_host(quit(host)).await.unwrap()["state"],
+        "blocked"
+    );
+    host.identity.generation = id();
+    request
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn missing_service_registry_stays_absent_through_host_stop() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = schedules::tests::fixture(root.path());
+    unpublished_dispatch(&mut host).await;
+    let registration = host.slots.borrow()["project"].registration.clone();
+    let dir = storage::registry(&host.home, &Host::service_id(&registration)).unwrap();
+    assert!(!dir.try_exists().unwrap());
+    storage::private_dir(&registration.data_dir).unwrap();
+    let held = storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
+    held.try_lock_exclusive().unwrap();
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "blocked"
+    );
+    assert!(!dir.try_exists().unwrap());
+    drop(held);
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "completed"
+    );
+    assert!(!dir.try_exists().unwrap());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn unpublished_prior_dispatch_only_skips_exit_target_with_free_locks() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let mut host = schedules::tests::fixture(root.path());
+    let request = unpublished_dispatch(&mut host).await;
+    let registration = host.slots.borrow()["project"].registration.clone();
+    let instance = Host::service_id(&registration);
+    let dir = storage::registry(&host.home, &instance).unwrap();
+    storage::private_dir(&dir).unwrap();
+    storage::private_dir(&registration.data_dir).unwrap();
+    let socket = storage::control_socket(&dir).unwrap();
+    assert!(socket.starts_with(&dir));
+    std::os::unix::fs::symlink(dir.join("missing"), &socket).unwrap();
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "blocked"
+    );
+    assert!(!dir.join("start.lock").try_exists().unwrap());
+    std::fs::remove_file(socket).unwrap();
+    for path in [
+        dir.join("start.lock"),
+        registration.data_dir.join("service.lock"),
+        registration.data_dir.join("owner.lock"),
+    ] {
+        let guard = storage::open_private(&path, true).unwrap();
+        guard.try_lock_exclusive().unwrap();
+        assert_eq!(
+            host.stop_host(quit(&host)).await.unwrap()["state"],
+            "blocked"
+        );
+    }
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "completed"
+    );
+    assert_eq!(
+        host.receipt(&request.request_id).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
+}

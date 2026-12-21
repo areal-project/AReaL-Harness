@@ -240,6 +240,7 @@ impl Drop for ClientConnection {
     }
 }
 struct NativeChild {
+    surface_v2: bool,
     parent: String,
     socket: std::net::TcpStream,
     cancel: CancellationToken,
@@ -262,7 +263,8 @@ pub(super) struct Loopback {
     pause_after_enqueue: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     tickets: RefCell<BTreeMap<String, Ticket>>,
     browser: RefCell<Option<crate::browser_auth::BrowserAuth>>,
-    ui_root: RefCell<Option<PathBuf>>,
+    ui_root: RefCell<Option<Rc<BTreeMap<String, Bytes>>>>,
+    slots: [Rc<std::cell::Cell<usize>>; 3],
 }
 impl Loopback {
     pub(super) fn ticket(&self, input: LocalWebTicketParams) -> Result<LocalWebTicketResult> {
@@ -563,7 +565,8 @@ pub(super) async fn bind(host: Rc<Host>, enabled: bool) -> Result<Listener> {
             &host.home,
             &host.identity.host_id,
         )?);
-        *host.loopback.ui_root.borrow_mut() = ui_root(&host.bin);
+        *host.loopback.ui_root.borrow_mut() =
+            ui_root(&host.bin).and_then(|root| http::snapshot(&root));
         *host.loopback.endpoint.borrow_mut() = Some(endpoint);
         Some(listener)
     } else {
@@ -599,12 +602,12 @@ impl Listener {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, peer)) => {
                         while self.connections.try_join_next().is_some() {}
-                        if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
+                        if !peer.ip().is_loopback(){continue;} let Some(parser)=Slot::take(&self.host.loopback.slots[0],8) else{continue};
                         let host = self.host.clone();
                         self.connections.spawn_local(async move {
                             let cancel = CancellationToken::new();
                             // 连接包含限域会话等大型状态机，避免在取消分支中再次按值搬移。
-                            let work = Box::pin(connection(host, stream, &cancel));
+                            let work = Box::pin(connection(host, stream, &cancel,parser));
                             let _ = revocable(&cancel, work).await;
                         });
                     }
@@ -639,7 +642,46 @@ async fn revocable<T>(cancel: &CancellationToken, work: impl Future<Output = T>)
     }
 }
 
-async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToken) -> Result<()> {
+struct Slot(Rc<std::cell::Cell<usize>>);
+impl Slot {
+    fn take(pool: &Rc<std::cell::Cell<usize>>, limit: usize) -> Option<Self> {
+        if pool.get() >= limit {
+            return None;
+        }
+        pool.set(pool.get() + 1);
+        Some(Self(pool.clone()))
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1)
+    }
+}
+struct Attempt(Rc<Host>, Option<String>);
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        if let Some(origin) = &self.1 {
+            self.0.loopback.surfaces.borrow_mut().failure(origin)
+        }
+    }
+}
+
+// 仅供隔离签名包验收计数，不记录路径、来源、请求头或票据。
+#[cfg(debug_assertions)]
+fn surface_probe(event: &'static str) {
+    if std::env::var_os("AREAL_NSH_SURFACE_PROBE").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && std::env::var_os("AREAL_SPACES_TEST_ROOT").is_some()
+    {
+        eprintln!("nsh-stage {event}");
+    }
+}
+
+async fn connection(
+    host: Rc<Host>,
+    stream: TcpStream,
+    cancel: &CancellationToken,
+    parser: Slot,
+) -> Result<()> {
     let endpoint = host
         .loopback
         .endpoint
@@ -651,53 +693,101 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
     let http_host = host.clone();
+    let slot = Rc::new(RefCell::new(Some(parser)));
+    let classified = slot.clone();
+    let (start, started) = oneshot::channel();
+    let start = Rc::new(RefCell::new(Some(start)));
     let service = service_fn(move |mut request: Request<Incoming>| {
+        let slot = classified.clone();
+        let start = start.clone();
         let endpoint = endpoint.clone();
         let sender = sender.clone();
         let host = http_host.clone();
         async move {
+            #[cfg(debug_assertions)]
+            if request.method() == hyper::Method::GET && request.uri().path() != "/host/socket" {
+                surface_probe("GET");
+            }
             if let Some(rejection) = http::reject_invalid_target(&endpoint.origin, &request) {
                 return Ok::<_, Infallible>(rejection);
             }
-            if request.uri().path() != "/host/socket" {
-                return Ok(http::request(&host, &endpoint, request).await);
-            }
+
             let origin = request
                 .headers()
                 .get("origin")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_owned();
-            let valid = request.headers().get_all("origin").iter().count() == 1
-                && (origin == ELECTRON_ORIGIN || origin == NSH_ORIGIN || origin == endpoint.origin);
-            let mut handshake = Request::builder()
-                .method(request.method())
-                .uri(request.uri())
-                .version(request.version())
-                .body(())
-                .unwrap();
-            *handshake.headers_mut() = request.headers().clone();
-            let response = valid
-                .then(|| {
-                    tokio_tungstenite::tungstenite::handshake::server::create_response(&handshake)
-                        .ok()
-                })
-                .flatten();
-            let response =
-                if let (Some(response), Some(sender)) = (response, sender.borrow_mut().take()) {
-                    let cookie = request.headers().contains_key("cookie");
-                    let _ = sender.send((hyper::upgrade::on(&mut request), origin, cookie));
-                    response.map(|_| Full::new(Bytes::new()))
-                } else {
-                    Response::builder()
-                        .status(403)
-                        .body(Full::new(Bytes::new()))
-                        .unwrap()
+            let reject = |code| {
+                Response::builder()
+                    .status(code)
+                    .header("connection", "close")
+                    .body(Full::new(Bytes::new()))
+                    .unwrap()
+            };
+            let ws = request.uri().path() == "/host/socket";
+            let v2 = ws
+                && origin != ELECTRON_ORIGIN
+                && origin != NSH_ORIGIN
+                && origin != endpoint.origin;
+            let cookie = request.headers().contains_key("cookie");
+            if ws
+                && (request.headers().get_all("origin").iter().count() != 1
+                    || (v2
+                        && (cookie
+                            || !host
+                                .loopback
+                                .surfaces
+                                .borrow_mut()
+                                .has_pending_v2_ticket_for_origin(&host, &origin))))
+            {
+                return Ok(reject(403));
+            }
+            // 先验证升级请求。普通 HTTP 即使来自待兑换页面，也不能占用限域连接配额。
+            let upgrade = if ws {
+                use tokio_tungstenite::tungstenite::handshake::server::create_response_with_body;
+                let Ok(response) = create_response_with_body(&request, || Full::new(Bytes::new()))
+                else {
+                    return Ok(reject(403));
                 };
+                Some(response)
+            } else {
+                None
+            };
+            let (pool, limit) = if v2 { (2, 4) } else { (1, MAX_CONNECTIONS) };
+            if !slot
+                .borrow()
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(&current.0, &host.loopback.slots[pool]))
+            {
+                let Some(permit) = Slot::take(&host.loopback.slots[pool], limit) else {
+                    return Ok(reject(503));
+                };
+                slot.replace(Some(permit));
+            }
+            let Some(response) = upgrade else {
+                return Ok(http::request(&host, &endpoint, request).await);
+            };
+            let Some(sender) = sender.borrow_mut().take() else {
+                return Ok(reject(403));
+            };
+            let deadline =
+                tokio::time::Instant::now() + if v2 { Duration::from_secs(3) } else { TIMEOUT };
+            if v2 && let Some(tx) = start.borrow_mut().take() {
+                let _ = tx.send(deadline);
+            }
+            let attempt = v2.then(|| Attempt(host.clone(), Some(origin.clone())));
+            let _ = sender.send((
+                hyper::upgrade::on(&mut request),
+                origin,
+                cookie,
+                deadline,
+                attempt,
+            ));
             Ok(response)
         }
     });
-    tokio::time::timeout(
+    let http = tokio::time::timeout(
         TIMEOUT,
         hyper::server::conn::http1::Builder::new()
             .timer(TokioTimer::new())
@@ -705,10 +795,19 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
             .max_buf_size(8192)
             .serve_connection(TokioIo::new(stream), service)
             .with_upgrades(),
-    )
-    .await??;
-    let (upgrade, origin, cookie) = receiver.await.context("upgrade rejected")?;
-    let upgraded = tokio::time::timeout(TIMEOUT, upgrade).await??;
+    );
+    tokio::select! {
+        result = http => result??,
+        _ = async {
+            match started.await {
+                Ok(time) => tokio::time::sleep_until(time).await,
+                Err(_) => std::future::pending().await,
+            }
+        } => anyhow::bail!("hello timeout"),
+    }
+    let (upgrade, origin, cookie, deadline, mut attempt) =
+        receiver.await.context("upgrade rejected")?;
+    let upgraded = tokio::time::timeout_at(deadline, upgrade).await??;
     let config = WebSocketConfig::default()
         .max_message_size(Some(wire::MAX_FRAME))
         .max_frame_size(Some(wire::MAX_FRAME))
@@ -716,7 +815,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
         .max_write_buffer_size(8388608 + 4096);
     let mut socket =
         WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
-    let first = tokio::time::timeout(TIMEOUT, socket.next())
+    let first = tokio::time::timeout_at(deadline, socket.next())
         .await?
         .context("hello required")??;
     let Message::Text(bytes) = first else {
@@ -741,21 +840,47 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
         "authentication failed"
     );
     // 限域票与普通票分别查找。这里直接进入封闭的请求和推送循环，不能落入下方全局订阅和 bots.event 广播。
-    if hello.capabilities.iter().any(|c| c == "surface-v1") {
-        ensure!(
-            !cookie
-                && origin == host.loopback.endpoint()?.origin
-                && ["gui-read-v1", "gui-write-v1"]
-                    .iter()
-                    .all(|offer| hello.capabilities.iter().any(|c| c == offer)),
-            "FORBIDDEN"
-        );
+    let v2 = attempt.is_some();
+    if v2
+        || hello
+            .capabilities
+            .iter()
+            .any(|c| c == "surface-v1" || c == "surface-v2")
+    {
+        if v2 {
+            ensure!(
+                hello.capabilities == ["gui-read-v1", "gui-write-v1", "surface-v2"]
+                    && tokio::time::Instant::now() < deadline,
+                "FORBIDDEN"
+            )
+        } else {
+            ensure!(
+                !hello.capabilities.iter().any(|c| c == "surface-v2"),
+                "FORBIDDEN"
+            );
+            ensure!(
+                !cookie
+                    && origin == host.loopback.endpoint()?.origin
+                    && ["gui-read-v1", "gui-write-v1"]
+                        .iter()
+                        .all(|offer| hello.capabilities.iter().any(|c| c == offer)),
+                "FORBIDDEN"
+            );
+        }
         let connection = uuid::Uuid::new_v4().to_string();
-        let (principal, revoked) =
-            host.loopback
-                .surfaces
-                .borrow_mut()
-                .consume(&host, &hello.ticket, &connection)?;
+        let (principal, revoked) = host.loopback.surfaces.borrow_mut().consume(
+            &host,
+            v2.then_some(origin.as_str()),
+            &hello.ticket,
+            &connection,
+        )?;
+        #[cfg(debug_assertions)]
+        if v2 {
+            surface_probe("v2");
+        }
+        if let Some(mut accepted) = attempt.take() {
+            accepted.1 = None;
+        }
         host.clients.borrow_mut().insert(connection.clone(), None);
         let _guard = ClientConnection {
             host: host.clone(),
@@ -814,10 +939,17 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
     host.clients
         .borrow_mut()
         .insert(connection_id.clone(), None);
+    let surface_v2 = negotiated
+        && hello.capabilities.iter().any(|c| c == "gui-write-v1")
+        && device_id.is_none()
+        && !cookie
+        && hello.capabilities.iter().any(|c| c == "surfaceV2")
+        && matches!(&desktop,Some(DesktopTicketKind::NativeNsh{parent}) if host.clients.borrow().contains_key(parent));
     if let Some(DesktopTicketKind::NativeNsh { parent }) = &desktop {
         host.loopback.native.borrow_mut().insert(
             connection_id.clone(),
             NativeChild {
+                surface_v2,
                 parent: parent.clone(),
                 socket: tcp,
                 cancel: cancel.clone(),
@@ -946,6 +1078,10 @@ async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToke
             if writer.is_some() {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value2);
+            }
+            if surface_v2 && writer.is_some() {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value16);
             }
             if persisted_history {
                 capabilities

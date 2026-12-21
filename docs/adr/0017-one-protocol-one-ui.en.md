@@ -8,6 +8,8 @@ Status: accepted; the transitional Node workbench is retired and Rust Host owns 
 
 With the shared Host in place there are still three client entry points: the GUI uses 48 desktop commands on Electron Main, the remote web page and the phone use the Remote Gateway inside the Host, and TUI, CLI and the local web page ask the Host for a Core descriptor and connect to Core directly. There are also four UIs: the GUI Renderer, the remote web page, the phone page and `clients/web`. Send, stop, approve, configure and queue are implemented twice, once in Main (JS) and once in the Gateway (Rust). Main still holds about 27k lines of business code that browsers and phones cannot reuse.
 
+NSH Mode A uses a process-owned read-only loopback snapshot when the native parent negotiates `surfaceV2`. Closing the last view or losing the parent disarms the listener. A new connection binds a fresh document to its Host port. Ordinary Web stays on the Host snapshot and Electron keeps its packaged scheme. See [Mode A](../api/host.en.md#mode-a-management-windows).
+
 ## Decision
 
 1. **Clients are projections.** A client keeps only rebuildable projections and unsent drafts. Thread, Turn, Task and receipts are owned by Core; cross-project data is owned by the Host.

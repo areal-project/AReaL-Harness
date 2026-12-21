@@ -96,7 +96,10 @@ function renderPreMountRecovery(rootElement: HTMLElement | null, cause: unknown)
       () => {},
     );
   };
-  actions.append(reloadBtn, safeBtn, copyBtn);
+  actions.append(reloadBtn);
+  if (!/^\/(settings|tasks|bots|trajectory)(?:\/|$)/.test(window.location.pathname))
+    actions.append(safeBtn);
+  actions.append(copyBtn);
   card.append(title, desc, meta, actions);
   shell.append(card);
   rootElement.append(shell);

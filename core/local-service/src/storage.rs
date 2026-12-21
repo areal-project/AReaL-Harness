@@ -79,6 +79,10 @@ pub fn private_dir(path: &Path) -> Result<()> {
             .mode(0o700)
             .create(path)?;
     }
+    check_private_dir(path)
+}
+
+pub fn check_private_dir(path: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(
         meta.is_dir()

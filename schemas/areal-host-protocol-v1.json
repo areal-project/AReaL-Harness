@@ -13969,7 +13969,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2."
         },
         "ticket": {
           "type": "string"
@@ -14119,7 +14119,8 @@
               "browserProfileV1",
               "browserRuntimeV1",
               "browserInteractiveV1",
-              "sessionWatchPersistedV1"
+              "sessionWatchPersistedV1",
+              "surfaceV2"
             ]
           }
         },
@@ -61987,6 +61988,10 @@
         "threadId": {
           "type": "string",
           "minLength": 1
+        },
+        "pageOrigin": {
+          "type": "string",
+          "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$"
         }
       },
       "required": [
@@ -62113,6 +62118,17 @@
         },
         "scopedWsTicket": {
           "type": "string"
+        },
+        "pageOrigin": {
+          "type": "string",
+          "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$"
+        },
+        "surfaceProtocol": {
+          "type": "string",
+          "enum": [
+            "surface-v1",
+            "surface-v2"
+          ]
         }
       },
       "required": [
@@ -62126,7 +62142,7 @@
       ],
       "additionalProperties": false,
       "x-sensitive": true,
-      "description": "Memory only. Use scopedWsTicket once as hello.ticket on the bound WebSocket with the surface-v1 capability.",
+      "description": "Memory only. origin is the Host. Only surface-v2 carries pageOrigin. Omit both extensions for v1.",
       "examples": [
         {
           "version": 1,

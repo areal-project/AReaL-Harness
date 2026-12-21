@@ -1,22 +1,22 @@
-import { HostClient } from "@areal/client";
+import vectors from "../../../../schemas/surface-v2-contract-vectors.json";
+import { HostClient, readScopedV2Bootstrap, readHostBootstrap } from "@areal/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { getBrowserHostBootstrap, scopedBootstrap, scopedRoute } from "./browser-host-bootstrap.js";
 
 const origin = "http://127.0.0.1:5173";
-const ticket = {
-  version: 1,
-  origin,
-  hostId: "host",
-  generation: "gen",
-  websocketUrl: "ws://127.0.0.1:5173/host/socket",
-  scopedWsTicket: "memory-only",
-  expiresAt: Date.now() + 60_000,
-};
 afterEach(() => vi.unstubAllGlobals());
 
-test.each(["/settings", "/tasks", "/bots", "/trajectory?projectId=p-A&threadId=t_1"])(
-  "scoped %s consumes a fresh in-memory ticket on every connection",
-  async (path) => {
+test.each(
+  ["/settings", "/tasks", "/bots", "/trajectory?projectId=p-A&threadId=t_1"].flatMap((path) =>
+    vectors
+      .filter((row) => row.stage === "live" || row.stage === "echo")
+      .map((row) => ({ path, row })),
+  ),
+)(
+  "scoped $path $row.name consumes a fresh in-memory ticket on every connection",
+  async ({ path, row }) => {
+    const origin = row.pageOrigin;
+    const ticket = row.result;
     const location = new URL(path, origin);
     const persist = vi.fn(),
       pair = vi.fn(),
@@ -57,7 +57,7 @@ test.each(["/settings", "/tasks", "/bots", "/trajectory?projectId=p-A&threadId=t
                 ...identity,
                 hostId: "host",
                 generation: "gen",
-                capabilities: ["surface-v1"],
+                capabilities: row.echo,
                 negotiatedCapabilities: ["gui-read-v1", "gui-write-v1"],
                 writeMethods: ["manage.read"],
                 writeLimits: {},
@@ -99,14 +99,27 @@ test.each(["/settings", "/tasks", "/bots", "/trajectory?projectId=p-A&threadId=t
       expect(surfaceWindow.arealAcceptSurfaceTicket(ticket)).toBe(true);
       expect(surfaceWindow.arealAcceptSurfaceTicket(ticket)).toBe(false);
       await connected;
+      if (row.stage === "echo") {
+        expect(client.readsSnapshot().shell.state).not.toBe("fresh");
+        expect(messages.map((m) => m.method)).toEqual(["hello"]);
+        return;
+      }
       expect(client.readsSnapshot().shell.state).toBe("fresh");
       const method = scoped.route.kind === "trajectory" ? "web.surfaceSession" : "shell.subscribe";
       expect(messages.map((m) => m.method)).toEqual(["hello", method]);
       expect(messages[0].params.ticket).toBe(ticket.scopedWsTicket);
-      expect(messages[0].params.capabilities).toContain("surface-v1");
+      expect(messages[0].params.capabilities).toEqual(row.hello);
       sockets[0].onclose?.();
       await Promise.resolve();
       expect(sockets.length).toBe(1);
+      if (row.name === "v2")
+        expect(
+          surfaceWindow.arealAcceptSurfaceTicket({
+            ...vectors[0].result,
+            origin,
+            websocketUrl: `ws://${location.host}/host/socket`,
+          }),
+        ).toBe(false);
       expect(
         surfaceWindow.arealAcceptSurfaceTicket({ ...ticket, scopedWsTicket: "refreshed" }),
       ).toBe(true);
@@ -133,4 +146,15 @@ test("malformed scoped URLs fail before pairing while existing standalone URLs r
     "/bots?surface=settings",
   ])
     expect(() => scopedRoute(new URL(path, origin))).toThrow();
+});
+
+test("only scoped clients accept the bound v2 envelope", () => {
+  for (const row of vectors) {
+    if (row.stage === "bootstrap")
+      expect(() => readScopedV2Bootstrap(row.result, row.pageOrigin)).toThrow();
+    if (row.name === "v2") {
+      expect(readScopedV2Bootstrap(row.result, row.pageOrigin).scopedWsTicket).toBe("fixture");
+      expect(() => readHostBootstrap({ ...row.result, ticket: "fixture" })).toThrow();
+    }
+  }
 });

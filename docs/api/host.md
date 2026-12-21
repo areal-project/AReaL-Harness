@@ -96,6 +96,10 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 公开 GET 路径为 `/settings`、`/tasks`、`/bots` 和 `/trajectory?projectId=P&threadId=T`。P、T 仅允许 ASCII 字母、数字、连字符与下划线。静态壳无授权，不设置 Cookie。主壳必须在首次导航前安装逐跳守卫并使用独立非持久网页存储。
 
+只有经同用户控制套接字认证、仍在线且已协商 GUI 读写的原生 NSH 父连接才能协商 `surfaceV2`。NSH 在挂载 WebView 前登记本机只读静态源的精确路由和导航策略。父连接在签发时以 `pageOrigin` 指定与 Host 不同的规范 IPv4 回环源，只能通过原 WebSocket 兑换。结果保留 Host 的 `origin` 和 `websocketUrl`，另带 `pageOrigin` 和 `surfaceProtocol: "surface-v2"`。拒绝 HTTP 兑换与 Cookie。仅有待消费票的页面源可升级。子连接只发送 `["gui-read-v1","gui-write-v1","surface-v2"]`，只接受唯一回显 `surface-v2`。四个独立连接名额，握手限三秒。同源连续失败三次，清除未消费授权和票据并冷却十五秒，已建立的连接不受影响。
+
+父连接未收到能力回显时，按下述同源 v1 流程处理，省略两个扩展字段。v2 失败不得自动降级。
+
 1. 已配对、协商读写且有 `manage` 的父 WebSocket 调用 `web.mintSurfaceBootstrap`，传入唯一 UUID `windowInstanceId`、正整数 `committedDocumentGeneration`、`surface` 和仅轨迹需要的规范 `projectId` 与 `threadId`。Host 绑定父连接、设备、本代 Host 与工作台来源，返回有效 15 秒的一次性 `bootstrapGrant` 和 `expiresAt`。
 2. 主帧提交后，父连接用 `web.redeemSurfaceBootstrap` 传入授权、窗口 ID 与相同文档代次。原生壳也可用相同 JSON 调用 `POST /host/auth/surface-ticket`，须携带唯一且精确的 Host Origin。只有原父连接仍有效且授权匹配才能兑换。复核窗口、父连接、文档与路由后，通过主帧的 `window.arealAcceptSurfaceTicket(result)` 交付返回值。票据与授权只在内存中使用，禁止放入 URL、HTML 或浏览器存储。
 3. 专用客户端用 15 秒内有效的一次性 `scopedWsTicket` 作为 `hello.ticket`，同时声明 `surface-v1`、`gui-read-v1` 和 `gui-write-v1`。兑换和限域 WS 均拒绝 Cookie。断线后等待父壳重新签发，不进入设备配对。关窗或换页时父连接用窗口 ID、文档代次调用 `web.revokeSurfaceBootstrap`。撤销覆盖该父连接和窗口下指定代次及更早的文档，保留更新的文档。新文档代次、撤销、父连接断开或设备撤权均清除对应未兑授权、未用票及活连接。限域连接不能再签发、兑换或撤销授权。
@@ -247,7 +251,7 @@ Host 换代后，没有原子进程退出证明的未完成 Relay 目标保持 `
 
 `HostStopReceipt` 包含 `version:1`、`requestId`、`hostId`、`generation`、`strategy`、`state`、`projects:StopTarget[]`。`StopTarget` 包含 `projectId`、`serviceId`、`serviceGeneration`、子操作 `requestId`、`dispatch:"notStarted"|"started"` 和可选 `receipt:StopReceipt`。`notStarted` 只表示 Host 尚未下发，不能伪装 Core 已受理。Host 在发送前持久化 `started`；崩溃后没有下层回执时按 UNKNOWN 对账，不假定未发送。汇总状态为 `acceptedPending`、`blocked`、`partial`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。`partial` 表示至少一个目标完成且至少一个未完成；每个目标保留精确状态。`completed` 要求所有目标完成，且 Host 退出交接已持久化。已知忙碌拒绝为 `blocked`，不算 UNKNOWN。`admissionUnknown` 表示尚不能判定受理。UNKNOWN 只能用原 ID 查询，不能重放或自动改成新请求。
 
-全局退出先封闭新准入，再持项目锁检查原操作和当前资源。只有旧代目标身份吻合、启动与执行锁已释放、没有活跃写端或迁移且 Runtime 清理可证时，才能在保留原 `admissionUnknown` 的同时排除该目标。协商本地 `stopBlockersV1` 的客户端收到持久的预检拒绝时，`state` 为 `blocked`，`hostBlocked` 为 true，`projects` 为空。顶层 `requestId` 属于新停止，`blocker` 包含原操作的 `projectId`、`method`、`blockerRequestId`、`generation` 和 `stage`。原阶段不可考时返回 `unknown`。用新 ID 查询原停止拒绝，用阻塞 ID 核对原项目操作。未协商的连接仍收到 `admissionUnknown` 错误，并将该停止 ID 查询为 null。
+全局退出先封闭新准入，再持项目锁检查原操作和当前资源。旧代启动的目标身份和配置证据必须匹配，启动锁、服务锁和 Store 锁均须空闲，且没有活跃写端或迁移。已发布的服务须有 Runtime 清理证明。首次派发且无前代服务时，若服务描述和控制套接字均不存在、没有待定调度意图，可仅从本次退出目标中排除。原 `admissionUnknown` 保留，禁止重放。协商本地 `stopBlockersV1` 的客户端收到持久的预检拒绝时，`state` 为 `blocked`，`hostBlocked` 为 true，`projects` 为空。顶层 `requestId` 属于新停止，`blocker` 包含原操作的 `projectId`、`method`、`blockerRequestId`、`generation` 和 `stage`。原阶段不可考时返回 `unknown`。用新 ID 查询原停止拒绝，用阻塞 ID 核对原项目操作。未协商的连接仍收到 `admissionUnknown` 错误，并将该停止 ID 查询为 null。
 
 停止准入在等待项目锁前保存策略与准备标记。原请求查询只有取得停止锁并证明未派发任何目标后，才把中断准备结算为拒绝；字段缺失的旧回执只从身份完全匹配的停止快照补全，快照缺失或不匹配仍保持未确认。恢复不会重放停止。
 

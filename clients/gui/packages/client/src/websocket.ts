@@ -1,6 +1,11 @@
 import { browserOffers as offeredGroups } from "./browser.js";
 import type { HostStatus, LoopbackHelloParams } from "./protocol.js";
-import { readHostBootstrap, record, type HostBootstrap } from "./bootstrap.js";
+import {
+  readScopedV2Bootstrap,
+  readHostBootstrap,
+  record,
+  type HostBootstrap,
+} from "./bootstrap.js";
 import { readScopedSettingsCapabilities, type JsonObject } from "./read-state.js";
 import type {
   HostClientOptions,
@@ -71,15 +76,31 @@ export async function connectWebSocket(
   onEvent: (event: unknown) => void,
   onClose: () => void,
   createSocket: (url: string) => WebSocket = (url) => new WebSocket(url),
+  bindProtocol?: (protocol: "surface-v1" | "surface-v2") => void,
 ) {
-  let bootstrap: HostBootstrap | undefined = readHostBootstrap(await options.bootstrap());
-  if (bootstrap.origin !== options.origin) throw new Error("Host origin mismatch");
+  const raw = await options.bootstrap();
+  const v2 = record(raw) && raw.surfaceProtocol === "surface-v2";
+  const protocol = v2 ? "surface-v2" : "surface-v1";
+  if (
+    (v2 && !options.scopedSurface) ||
+    (options.scopedProtocol && options.scopedProtocol !== protocol)
+  )
+    throw new Error("Scoped protocol mismatch");
+  let bootstrap: HostBootstrap | undefined;
+  if (v2) {
+    const scoped = readScopedV2Bootstrap(raw, options.origin);
+    bootstrap = { ...scoped, ticket: scoped.scopedWsTicket };
+  } else {
+    bootstrap = readHostBootstrap(raw);
+  }
+  if (!v2 && bootstrap.origin !== options.origin) throw new Error("Host origin mismatch");
   const { hostId, generation } = bootstrap;
   const preferredSourceId =
     "preferredSourceId" in bootstrap && typeof bootstrap.preferredSourceId === "string"
       ? bootstrap.preferredSourceId
       : undefined;
   if (!current()) throw new Error("Connection cancelled");
+  if (options.scopedSurface) bindProtocol?.(protocol);
   const socket = createSocket(bootstrap.websocketUrl);
   const desktop = bootstrap.origin === "areal-ui://app";
   const browser = desktop ? (options.browserChannel ?? options.browser) : undefined;
@@ -283,7 +304,7 @@ export async function connectWebSocket(
       void request("hello", {
         protocolVersions: [1],
         capabilities: options.scopedSurface
-          ? ["gui-read-v1", "gui-write-v1", "surface-v1"]
+          ? ["gui-read-v1", "gui-write-v1", protocol]
           : options.writes
             ? [
                 "gui-read-v1",
@@ -321,7 +342,10 @@ export async function connectWebSocket(
             throw new Error("Host read contract unavailable");
           if (
             options.scopedSurface &&
-            (!Array.isArray(value.capabilities) || !value.capabilities.includes("surface-v1"))
+            (!Array.isArray(value.capabilities) ||
+              value.capabilities.length !== 1 ||
+              value.capabilities[0] !== protocol ||
+              !value.negotiatedCapabilities.includes("gui-write-v1"))
           )
             throw new Error("Scoped Host unavailable");
           if (typeof value.connectionId !== "string" || value.gatewayGeneration !== generation)

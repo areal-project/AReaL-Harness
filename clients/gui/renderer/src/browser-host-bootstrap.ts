@@ -1,4 +1,4 @@
-import { readHostBootstrap } from "@areal/client";
+import { readHostBootstrap, readScopedV2Bootstrap } from "@areal/client";
 import type { SurfaceRedeemResult } from "@areal/client/protocol";
 
 export type BrowserHostAuthStatus =
@@ -265,6 +265,7 @@ declare global {
 export function scopedBootstrap(location: URL) {
   const route = scopedRoute(location);
   if (!route) return;
+  let boundProtocol: string | undefined;
   let deliver: ((value: unknown) => void) | undefined;
   Object.defineProperty(window, "arealAcceptSurfaceTicket", {
     value(value: SurfaceRedeemResult) {
@@ -272,14 +273,25 @@ export function scopedBootstrap(location: URL) {
         !deliver ||
         !record(value) ||
         typeof value.scopedWsTicket !== "string" ||
-        value.origin !== location.origin ||
-        window.location.href !== location.href ||
-        value.websocketUrl !== `ws://${location.host}/host/socket`
+        window.location.href !== location.href
       )
         return false;
       try {
-        const ticket = readHostBootstrap({ ...value, ticket: value.scopedWsTicket });
-        deliver(ticket);
+        const { surfaceProtocol = "surface-v1", ...rest } = value;
+        if (boundProtocol && boundProtocol !== surfaceProtocol) return false;
+        if (surfaceProtocol === "surface-v2") {
+          deliver(readScopedV2Bootstrap(value, location.origin));
+        } else {
+          if (
+            surfaceProtocol !== "surface-v1" ||
+            "pageOrigin" in value ||
+            value.origin !== location.origin ||
+            value.websocketUrl !== `ws://${location.host}/host/socket`
+          )
+            return false;
+          deliver(readHostBootstrap({ ...rest, ticket: value.scopedWsTicket }));
+        }
+        boundProtocol = surfaceProtocol;
         deliver = undefined;
         return true;
       } catch {

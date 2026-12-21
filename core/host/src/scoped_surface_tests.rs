@@ -425,7 +425,8 @@ async fn exact_public_static_routes_have_no_cookie_or_secret() {
             storage::private_dir(&root).unwrap();
             let shell = "<div id=\"root\"></div>";
             std::fs::write(root.join("index.html"), shell).unwrap();
-            f.host.loopback.ui_root.replace(Some(root));
+            f.host.loopback.ui_root.replace(http::snapshot(&root));
+            std::fs::remove_file(root.join("index.html")).unwrap();
             let endpoint = f.host.loopback.endpoint().unwrap();
             let authority = endpoint.origin.strip_prefix("http://").unwrap();
             for (route, ok) in [
@@ -554,7 +555,12 @@ async fn tasks_offers_and_execution_permissions_follow_parent_device() {
                 .loopback
                 .surfaces
                 .borrow_mut()
-                .consume(&f.host, second["scopedWsTicket"].as_str().unwrap(), "test")
+                .consume(
+                    &f.host,
+                    None,
+                    second["scopedWsTicket"].as_str().unwrap(),
+                    "test",
+                )
                 .unwrap();
             for (method, op, expected) in [
                 ("tasks.read", "observe", true),
@@ -1521,4 +1527,246 @@ async fn settings_rejects_unsafe_fields_and_cross_surface_operations() {
         }
     };
     tokio::task::LocalSet::new().run_until(scenario).await;
+}
+
+fn vectors() -> Vec<Value> {
+    serde_json::from_str(include_str!(
+        "../../../schemas/surface-v2-contract-vectors.json"
+    ))
+    .unwrap()
+}
+async fn native_surface(
+    f: &Fixture,
+) -> (tokio::io::BufReader<tokio::net::UnixStream>, ClientSocket) {
+    let mut control = nsh_parent(&f.host).await;
+    let ticket: LocalWebTicketResult = serde_json::from_value(
+        nsh_control(
+            &mut control,
+            "web.nativeNshTicket",
+            json!({"expectedGeneration":f.host.identity.generation}),
+        )
+        .await["result"]
+            .clone(),
+    )
+    .unwrap();
+    let mut ws = connect(&ticket, NSH_ORIGIN).await;
+    let mut msg = hello(&ticket);
+    msg["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "surfaceV2"]);
+    write(&mut ws, msg).await;
+    let response = read(&mut ws).await;
+    assert!(
+        response["result"]["negotiatedCapabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("surfaceV2"))
+    );
+    (control, ws)
+}
+async fn upgrade(value: &Value, origin: &str, cookie: bool) -> Result<ClientSocket, u16> {
+    let mut req = value["websocketUrl"]
+        .as_str()
+        .unwrap()
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert("origin", origin.parse().unwrap());
+    if cookie {
+        req.headers_mut()
+            .insert("cookie", "fixture=1".parse().unwrap());
+    }
+    tokio_tungstenite::connect_async(req)
+        .await
+        .map(|v| v.0)
+        .map_err(|e| match e {
+            tokio_tungstenite::tungstenite::Error::Http(r) => r.status().as_u16(),
+            _ => 0,
+        })
+}
+async fn child(socket: &mut ClientSocket, t: &Value, caps: &Value) {
+    write(socket,json!({"version":1,"id":"h","method":"hello","params":{"protocolVersions":[1],"expectedGeneration":t["generation"],"ticket":t["scopedWsTicket"],"capabilities":caps}})).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn surface_v2_contract() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::start().await;
+            browser_project(&mut f).await;
+            let (mut paired, _) = parent(&f, &["observe", "manage"]).await;
+            let (mut ordinary, _) = local_parent(&f, true).await;
+            let (control, mut ws) = native_surface(&f).await;
+            let electron_ticket = f.client().await.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let mut electron = connect(&electron_ticket, ELECTRON_ORIGIN).await;
+            let mut msg = hello(&electron_ticket);
+            msg["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1", "surfaceV2"]);
+            write(&mut electron, msg).await;
+            assert!(
+                !read(&mut electron).await["result"]["negotiatedCapabilities"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("surfaceV2"))
+            );
+            let rows = vectors();
+            let v = &rows[1];
+            let u = v["pageOrigin"].as_str().unwrap();
+            for r in rows.iter().filter(|r| r["stage"] == "mint") {
+                let mut input = r["mint"].clone();
+                if r["name"] == "same" {
+                    input["pageOrigin"] = json!(f.host.loopback.endpoint().unwrap().origin);
+                }
+                let p = match r["parent"].as_str().unwrap() {
+                    "nativeNsh" => &mut ws,
+                    "paired" => &mut paired,
+                    "electron" => &mut electron,
+                    "remote" => {
+                        assert!(
+                            f.host
+                                .loopback
+                                .surface_control(
+                                    &f.host,
+                                    "remote",
+                                    None,
+                                    "web.mintSurfaceBootstrap",
+                                    input
+                                )
+                                .is_err()
+                        );
+                        continue;
+                    }
+                    _ => &mut ordinary,
+                };
+                let res = call(p, "web.mintSurfaceBootstrap", input).await;
+                assert_eq!(res["error"]["code"], r["error"], "{}", r["name"]);
+            }
+            for kind in ["bots", "trajectory", "settings", "tasks"] {
+                let mut input = target(kind);
+                input["pageOrigin"] = json!(u);
+                let grant = mint(&mut ws, &input).await;
+                assert!(
+                    f.host
+                        .loopback
+                        .redeem_surface(&f.host, None, grant.clone())
+                        .is_err()
+                );
+                deny(&mut ordinary, "web.redeemSurfaceBootstrap", grant.clone()).await;
+                let t = call(&mut ws, "web.redeemSurfaceBootstrap", grant).await["result"].clone();
+                assert_eq!(t["surfaceProtocol"], "surface-v2");
+                assert_eq!(t["pageOrigin"], u);
+                assert_eq!(t["origin"], f.host.loopback.endpoint().unwrap().origin);
+                assert_eq!(upgrade(&t, u, true).await.err(), Some(403));
+                assert_eq!(
+                    upgrade(&t, "http://127.0.0.1:1", false).await.err(),
+                    Some(403)
+                );
+                for row in rows.iter().filter(|r| r["stage"] == "hello") {
+                    let mut sock = upgrade(&t, u, false).await.unwrap();
+                    child(&mut sock, &t, &row["hello"]).await;
+                    closed(&mut sock).await;
+                }
+                let mut wrong = open(&t, false).await;
+                closed(&mut wrong).await;
+                let mut live = upgrade(&t, u, false).await.unwrap();
+                child(&mut live, &t, &v["hello"]).await;
+                assert_eq!(read(&mut live).await["result"]["capabilities"], v["echo"]);
+                assert_eq!(upgrade(&t, u, false).await.err(), Some(403));
+            }
+            let pending = ticket(&mut ws, &v["mint"]).await;
+            drop(control);
+            closed(&mut ws).await;
+            assert_eq!(upgrade(&pending, u, false).await.err(), Some(403));
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn surface_v2_quota_and_breaker() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            f.host.gateway.workbench.test_source("host");
+            let (_control, mut ws) = native_surface(&f).await;
+            let v = &vectors()[1];
+            let u = v["pageOrigin"].as_str().unwrap();
+            let t = ticket(&mut ws, &v["mint"]).await;
+            let mut slow = Vec::new();
+            for _ in 0..4 {
+                slow.push(upgrade(&t, u, false).await.unwrap());
+            }
+            assert_eq!(upgrade(&t, u, false).await.err(), Some(503));
+            let _normal = local_parent(&f, true).await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for mut s in slow {
+                    assert!(!matches!(s.next().await, Some(Ok(Message::Text(_)))));
+                }
+            })
+            .await
+            .unwrap();
+            deny(&mut ws, "web.mintSurfaceBootstrap", v["mint"].clone()).await;
+            assert_eq!(upgrade(&t, u, false).await.err(), Some(403));
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn surface_v2_breaker_preserves_live_and_other_origins() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            f.host.gateway.workbench.test_source("host");
+            let (_control, mut ws) = native_surface(&f).await;
+            let v = &vectors()[1];
+            let u = v["pageOrigin"].as_str().unwrap();
+            let first = ticket(&mut ws, &v["mint"]).await;
+            let mut live = upgrade(&first, u, false).await.unwrap();
+            child(&mut live, &first, &v["hello"]).await;
+            assert_eq!(read(&mut live).await["result"]["capabilities"], v["echo"]);
+            let mut pending = target("tasks");
+            pending["pageOrigin"] = json!(u);
+            let second = ticket(&mut ws, &pending).await;
+            for _ in 0..3 {
+                let mut bad = upgrade(&second, u, false).await.unwrap();
+                child(&mut bad, &first, &v["hello"]).await;
+                closed(&mut bad).await;
+            }
+            assert_eq!(upgrade(&second, u, false).await.err(), Some(403));
+            pending["pageOrigin"] = json!("http://127.0.0.1:45125");
+            let _ = mint(&mut ws, &pending).await;
+            assert!(call(&mut live, "shell.subscribe", json!({})).await["result"].is_object());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn surface_v2_plain_keep_alive_cannot_hold_upgrade_slots() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            f.host.gateway.workbench.test_source("host");
+            let (_control, mut ws) = native_surface(&f).await;
+            let v = &vectors()[1];
+            let u = v["pageOrigin"].as_str().unwrap();
+            let t = ticket(&mut ws, &v["mint"]).await;
+            let endpoint = f.host.loopback.endpoint().unwrap();
+            let authority = endpoint.origin.strip_prefix("http://").unwrap();
+            let mut clients = Vec::new();
+            for _ in 0..5 {
+                let mut stream = BufReader::new(TcpStream::connect(authority).await.unwrap());
+                let request = format!("GET /host/socket HTTP/1.1\r\nHost: {authority}\r\nOrigin: {u}\r\nConnection: keep-alive\r\n\r\n");
+                stream.get_mut().write_all(request.as_bytes()).await.unwrap();
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert_ne!(stream.read_line(&mut head).await.unwrap(), 0);
+                }
+                clients.push((stream, head));
+            }
+            let mut live = upgrade(&t, u, false).await.unwrap();
+            child(&mut live, &t, &v["hello"]).await;
+            assert_eq!(read(&mut live).await["result"]["capabilities"], v["echo"]);
+            for (mut stream, head) in clients {
+                assert!(head.starts_with("HTTP/1.1 403"));
+                assert!(head.to_ascii_lowercase().contains("\r\nconnection: close\r\n"));
+                assert_eq!(tokio::time::timeout(Duration::from_secs(1), stream.read(&mut [0])).await.unwrap().unwrap(), 0);
+            }
+        })
+        .await;
 }

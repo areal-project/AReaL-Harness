@@ -59,6 +59,8 @@ target/debug/areal web --json
 | `hostPid`, `corePid` | 仅用于诊断，不能据此对旧 PID 发信号 |
 | `state` | `ready`、`stopping`、`stopped` 或 `unavailable` |
 
+原生父连接协商 `surfaceV2` 后，NSH 模式 A 从客户端进程持有的只读回环快照加载。关闭最后一个视图或父连接断开即停止提供资源，重连后新文档绑定新连接的 Host 端口。普通 Web 仍使用 Host 内快照，Electron 沿用包内协议。详见[模式 A](../api/host.md#模式-a-独立管理页)。
+
 ## 已发布任务目录预览
 
 可信本机调用方可以先读取已发布的定时任务目录，再连接原执行 Core 更新实时状态：

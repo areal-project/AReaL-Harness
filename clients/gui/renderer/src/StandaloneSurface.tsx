@@ -308,6 +308,12 @@ export function StandaloneSurface({
   const { t } = useI18n();
   const botDrafts = useRef(new Map<string, string>());
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  useEffect(() => {
+    if (scoped && snapshot?.connection?.state === "ready") {
+      window.dispatchEvent(new Event("areal-scoped-connected"));
+    }
+  }, [scoped, snapshot?.connection?.state]);
+
   // 限域槽位路由纪元由原生外壳注入。
   const routeEpochRef = useRef<number | null>(null);
   // 限域未决锁存于外层，重连与重载均不丢失。

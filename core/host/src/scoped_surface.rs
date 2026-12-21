@@ -26,6 +26,7 @@ pub(super) fn identifier(id: &str) -> bool {
 #[derive(Clone)]
 pub(in crate::server) struct ScopedSurfacePrincipal {
     parent: String,
+    pub(super) page_origin: Option<String>,
     manage: bool,
     read_only: bool,
     device: Option<String>,
@@ -47,7 +48,22 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(super) struct Registry(Vec<Entry>);
+pub(super) struct Registry(Vec<Entry>, BTreeMap<String, (u8, Instant)>);
+
+fn page_origin(value: &str) -> bool {
+    value.strip_prefix("http://127.0.0.1:").is_some_and(|port| {
+        port.parse::<u16>()
+            .is_ok_and(|n| n != 0 && n != 80 && n.to_string() == port)
+    })
+}
+
+fn native_parent(host: &Host, id: &str) -> bool {
+    host.loopback.native.borrow().get(id).is_some_and(|child| {
+        child.surface_v2
+            && !child.cancel.is_cancelled()
+            && host.clients.borrow().contains_key(&child.parent)
+    })
+}
 
 impl Registry {
     pub(super) fn expire(&mut self) {
@@ -69,9 +85,54 @@ impl Registry {
     pub(super) fn retire(&mut self, device: &str) {
         self.revoke(|p| p.device.as_deref() == Some(device));
     }
+    pub(super) fn has_pending_v2_ticket_for_origin(&mut self, host: &Host, origin: &str) -> bool {
+        self.expire();
+        self.0.iter().any(|e| {
+            matches!(e.state, State::Ticket(..))
+                && e.principal.page_origin.as_deref() == Some(origin)
+                && e.principal.current(host)
+        })
+    }
+    fn prune_breakers(&mut self) {
+        let now = Instant::now();
+        self.1
+            .retain(|_, (count, until)| *count < 3 || *until > now);
+    }
+    pub(super) fn failure(&mut self, origin: &str) {
+        self.prune_breakers();
+        if !self.1.contains_key(origin) && self.1.len() >= MAX_TICKETS {
+            self.1.retain(|key, (count, _)| {
+                *count >= 3
+                    || self
+                        .0
+                        .iter()
+                        .any(|entry| entry.principal.page_origin.as_ref() == Some(key))
+            });
+        }
+        let item = self.1.entry(origin.into()).or_insert((0, Instant::now()));
+        if item.0 >= 3 {
+            return;
+        }
+        item.0 += 1;
+        if item.0 == 3 {
+            item.1 = Instant::now() + LIFETIME;
+            crate::fault_events::record_and_log(
+                "surfaceHandshakeFailures",
+                "host.loopback",
+                "surface",
+                "loopback",
+                false,
+            );
+            self.0.retain(|e| {
+                matches!(e.state, State::Live(..))
+                    || e.principal.page_origin.as_deref() != Some(origin)
+            });
+        }
+    }
     pub(super) fn consume(
         &mut self,
         host: &Host,
+        origin: Option<&str>,
         secret: &str,
         connection: &str,
     ) -> Result<(ScopedSurfacePrincipal, oneshot::Receiver<()>)> {
@@ -82,7 +143,13 @@ impl Registry {
             .iter_mut()
             .find(|entry| matches!(&entry.state,State::Ticket(d,_) if d==&digest))
             .context("FORBIDDEN")?;
-        ensure!(entry.principal.current(host), "FORBIDDEN");
+        ensure!(
+            entry.principal.page_origin.as_deref() == origin && entry.principal.current(host),
+            "FORBIDDEN"
+        );
+        if let Some(origin) = origin {
+            self.1.remove(origin);
+        }
         let (tx, rx) = oneshot::channel();
         entry.state = State::Live(connection.into(), tx);
         Ok((entry.principal.clone(), rx))
@@ -128,7 +195,26 @@ impl Loopback {
             return Ok(json!({"revoked":true}));
         }
         ensure!(method == "web.mintSurfaceBootstrap", "FORBIDDEN");
-        let input: protocol::SurfaceMintParams = serde_json::from_value(params)?;
+        ensure!(
+            !params.get("pageOrigin").is_some_and(Value::is_null),
+            "INVALID_PARAMS"
+        );
+        let input: protocol::SurfaceMintParams =
+            serde_json::from_value(params).map_err(|_| anyhow::anyhow!("INVALID_PARAMS"))?;
+        if let Some(origin) = &input.page_origin {
+            ensure!(
+                device.is_none()
+                    && native_parent(host, parent)
+                    && *origin != self.endpoint()?.origin,
+                "FORBIDDEN"
+            );
+            ensure!(page_origin(origin), "INVALID_PARAMS");
+            registry.prune_breakers();
+            ensure!(
+                !registry.1.get(origin).is_some_and(|(count, _)| *count >= 3),
+                "FORBIDDEN"
+            );
+        }
         let manage = device.is_none_or(|d| self.browser_permits(d, "manage"));
         let read_only = input.read_only == Some(true);
         ensure!(manage || read_only, "FORBIDDEN");
@@ -159,6 +245,7 @@ impl Loopback {
         host.admission()?;
         host.gateway.workbench.restore_source(host)?;
         let principal = ScopedSurfacePrincipal {
+            page_origin: input.page_origin,
             parent: parent.into(),
             manage,
             read_only,
@@ -177,6 +264,7 @@ impl Loopback {
                 !same_window(p)
                     || p.document < principal.document
                     || (p.document == principal.document
+                        && p.page_origin == principal.page_origin
                         && p.surface == principal.surface
                         && p.read_only == principal.read_only
                         && p.source == principal.source),
@@ -213,7 +301,7 @@ impl Loopback {
             .context("FORBIDDEN")?;
         let p = &entry.principal;
         ensure!(
-            parent.is_none_or(|id| id == p.parent)
+            parent.map_or(p.page_origin.is_none(), |id| id == p.parent)
                 && p.current(host)
                 && p.window == input.window_instance_id
                 && p.document == input.committed_document_generation,
@@ -228,6 +316,11 @@ impl Loopback {
             version: VERSION.into(),
             host_id: endpoint.host_id,
             generation: endpoint.generation,
+            page_origin: p.page_origin.clone(),
+            surface_protocol: p
+                .page_origin
+                .as_ref()
+                .map(|_| protocol::SurfaceRedeemResultFieldSurfaceProtocol::Value2),
             origin: endpoint.origin,
             websocket_url: endpoint.websocket_url,
             scoped_ws_ticket: secret,
@@ -240,6 +333,7 @@ impl Loopback {
 impl ScopedSurfacePrincipal {
     fn current(&self, host: &Host) -> bool {
         self.generation == host.identity.generation
+            && (self.page_origin.is_none() || native_parent(host, &self.parent))
             && match self.device.as_deref() {
                 Some(device) => {
                     host.loopback
@@ -494,7 +588,7 @@ pub(super) async fn run(
     let mut bots = (p.surface == Surface::Bots).then(|| host.bots.subscribe_events());
     let mut result = json!({
         "version":VERSION,"hostId":host.identity.host_id,"generation":host.identity.generation,
-        "executableVersion":host.identity.executable_version,"capabilities":["surface-v1"],"methods":methods,"transport":"loopback","scopes":["observe"],
+        "executableVersion":host.identity.executable_version,"capabilities":[if p.page_origin.is_some() {"surface-v2"} else {"surface-v1"}],"methods":methods,"transport":"loopback","scopes":["observe"],
         "limits":{"maxFrameBytes":wire::MAX_FRAME},"connectionId":connection,"gatewayGeneration":host.identity.generation,
         "negotiatedCapabilities":["gui-read-v1","gui-write-v1"],"writeMethods":writes,"writeLimits":crate::server::gateway_owner::write_limits()
     });
@@ -573,4 +667,17 @@ impl Registry {
             }
         }
     }
+}
+
+#[test]
+fn scoped_surface_failure_prunes_expired_breakers() {
+    let mut registry = Registry::default();
+    registry.1.insert("expired".into(), (3, Instant::now()));
+    registry
+        .1
+        .insert("live".into(), (3, Instant::now() + LIFETIME));
+    registry.failure("next");
+    assert!(!registry.1.contains_key("expired"));
+    assert_eq!(registry.1["live"].0, 3);
+    assert_eq!(registry.1["next"].0, 1);
 }
