@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import {
   EmptyState,
@@ -463,8 +464,9 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
         offset: more ? paths?.nextOffset : 0,
       });
       if (mounted.current && fileGeneration.current === stamp) {
-        if (!("paths" in value)) throw new Error("产物目录响应不完整，请重新读取。");
-        if (more && paths?.head !== value.head) throw new Error("产物版本已变化，请重新读取。");
+        if (!("paths" in value)) throw new UiMessageError({ id: "errors.artifactList" });
+        if (more && paths?.head !== value.head)
+          throw new UiMessageError({ id: "errors.artifactVersion" });
         setPaths({ ...value, paths: more ? [...paths!.paths, ...value.paths] : value.paths });
       }
     } catch (cause) {
@@ -505,7 +507,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
               file?.exists !== value.exists ||
               file?.executable !== value.executable))
         )
-          throw new Error("产物版本已变化，请重新读取。");
+          throw new UiMessageError({ id: "errors.artifactVersion" });
         const chunk = Uint8Array.from(atob(value.dataBase64), (char) => char.charCodeAt(0));
         const expected = more ? file!.nextOffset : 0;
         if (
@@ -515,7 +517,7 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
           value.complete !== (value.nextOffset === value.bytes) ||
           (!value.complete && !chunk.length)
         )
-          throw new Error("产物分块不完整，请重新读取。");
+          throw new UiMessageError({ id: "errors.artifactChunk" });
         const bytes = [...(more ? file!.data : []), ...chunk];
         const text = new TextDecoder("utf-8", { fatal: true });
         let preview: string | null;
@@ -776,7 +778,10 @@ export function WorkgroupsPane({ project, action }: { project: Data; action: Act
                     count !== undefined &&
                     (!Number.isSafeInteger(count) || count < 1 || count > policy!.workers)
                   )
-                    throw Error(`并发数应为1至${policy!.workers}的整数。`);
+                    throw new UiMessageError({
+                      id: "errors.workerLimit",
+                      values: { limit: policy!.workers },
+                    });
                   return mutate({
                     operation: "workgroupStart",
                     plan,

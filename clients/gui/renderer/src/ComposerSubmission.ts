@@ -54,7 +54,7 @@ export async function submitMessage(
   options: Data = {},
 ) {
   if (hasMissingComposerFiles(files))
-    throw new Error("Missing draft attachment; reattach or remove it before sending.");
+    throw new UiMessageError({ id: "chat.composer.missingAttachmentsBlockSend" });
   const reviewKey = reviewCommentKey(projectId, threadId);
   const comments = options.appMessage ? [] : attachedReviewComments(readReviewComments(reviewKey));
   const key = `areal-gui:draft:${projectId}:${threadId}`;

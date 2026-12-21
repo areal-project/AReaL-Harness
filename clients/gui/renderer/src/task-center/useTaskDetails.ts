@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useRunHistory } from "./useRunHistory.js";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -217,7 +218,7 @@ export function useTaskDetails({
                 : undefined
             : undefined;
         if (!watchedRecord || watchedRecord.id !== task.id)
-          throw new Error("任务观察结果与所选任务不符");
+          throw new UiMessageError({ id: "errors.taskObservation" });
         setConfirmedWatch({ ...confirmation, task: watchedRecord });
       })
       .catch((cause) => {

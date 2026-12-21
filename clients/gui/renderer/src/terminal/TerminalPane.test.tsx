@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { hasPendingSubmission } from "../composerPending.js";
-import { currentTranslate } from "../errors/currentErrorText.js";
+import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
 import type { Action } from "../services.js";
 import { TerminalPane } from "./TerminalPane.js";
 import type { TerminalSession } from "./TerminalSession.js";
@@ -208,4 +208,27 @@ it("keeps a real creation placeholder, then keeps an unknown request across relo
     expect.objectContaining({ operation: "processSubmission", requestId: saved.requestId }),
   );
   expect(action).toHaveBeenCalledOnce();
+});
+
+it("retains the original terminal lookup advice and unknown identity on a missing receipt", async () => {
+  const f = fixture(true);
+  const requestId = crypto.randomUUID();
+  f.store.set(
+    terminalAttemptKey(f.owner, f.key),
+    JSON.stringify({ state: "confirmed", requestId }),
+  );
+  const lookup = vi.fn(async () => ({ confirmed: false }));
+  const service = createTerminalServices(
+    lookup as unknown as Action,
+    f.project.id,
+    "thread",
+    f.onError,
+    localStorage,
+  ).terminalService;
+  const error = await service
+    .create({ clientId: f.key, cols: 80, rows: 24 })
+    .catch((cause) => cause);
+  expect(error).toMatchObject({ submissionUnknown: true, requestId });
+  expect(currentErrorText(error)).toBe("尚未找到原终端，请查看创建结果。");
+  expect(lookup).toHaveBeenCalledTimes(1);
 });

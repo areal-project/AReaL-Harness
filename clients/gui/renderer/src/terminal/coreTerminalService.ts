@@ -1,5 +1,6 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import type { ITheme, IWindowsPty } from "@xterm/xterm";
-import { currentErrorText } from "../errors/currentErrorText.js";
+import { currentErrorText, currentTranslate } from "../errors/currentErrorText.js";
 import { rawText } from "../errors/errorCopy.js";
 import type { Action, CommandParams } from "../services.js";
 type TerminalPresentation = {
@@ -86,13 +87,12 @@ export function createTerminalServices(
       JSON.stringify({
         requestId: attempt.requestId,
         state: attempt.state,
-        message: attempt.message,
       }),
     );
     creations.set(clientId, attempt);
   };
-  const unknown = (message: string, requestId?: string) =>
-    Object.assign(new Error(message), { submissionUnknown: true, requestId });
+  const unknown = (error: Error, requestId?: string) =>
+    Object.assign(error, { submissionUnknown: true, requestId });
   const readAttempt = (clientId: string): Attempt | undefined => {
     if (creations.has(clientId)) return creations.get(clientId);
     try {
@@ -109,12 +109,11 @@ export function createTerminalServices(
       const attempt: Attempt = {
         requestId: value.requestId,
         state: value.state,
-        message: typeof value.message === "string" ? value.message : undefined,
       };
       creations.set(clientId, attempt);
       return attempt;
     } catch {
-      throw unknown("原终端创建记录不可用，请从进程管理核对资源；不会自动重建。");
+      throw unknown(new UiMessageError({ id: "errors.terminalRecord" }));
     }
   };
   let mutations: Promise<unknown> = Promise.resolve();
@@ -134,7 +133,7 @@ export function createTerminalServices(
   };
   const recover = async (clientId: string) => {
     const attempt = readAttempt(clientId);
-    if (!attempt) throw new Error("原终端创建标识不可用；请从进程管理核对资源。");
+    if (!attempt) throw new UiMessageError({ id: "errors.terminalNoIdentity" });
     const receipt = await api({
       projectId,
       threadId,
@@ -148,7 +147,7 @@ export function createTerminalServices(
   };
   const fail = (p: Process, error: unknown) => {
     p.failed = error instanceof Error ? error : new Error(rawText(error));
-    onError(p.failed.message);
+    onError(currentErrorText(p.failed));
   };
   const publishExit = async (id: string, p: Process) => {
     // Output closure is not an exit code. Ask Core for the actual outcome;
@@ -252,16 +251,20 @@ export function createTerminalServices(
       async create({ cols, rows, lifetime = "thread", clientId = crypto.randomUUID() }) {
         let previous = readAttempt(clientId);
         if (previous?.state === "rejected")
-          throw new Error(previous.message || "终端创建被拒绝，请显式重试。");
+          throw new UiMessageError({ id: "errors.terminalRejected" });
         if (previous?.state === "pending")
-          throw unknown("终端创建结果尚未确认，请核对原请求", previous.requestId);
+          throw unknown(new UiMessageError({ id: "errors.terminalPending" }), previous.requestId);
         if (previous && !previous.result) {
           const requestId = previous.requestId;
           try {
-            if (!(await recover(clientId))) throw new Error("尚未找到原终端，请核对创建结果。");
+            if (!(await recover(clientId)))
+              throw new UiMessageError({ id: "errors.terminalNotFound" });
             previous = readAttempt(clientId);
           } catch (error) {
-            throw unknown(currentErrorText(error), requestId);
+            throw unknown(
+              error instanceof UiMessageError ? error : new Error(currentErrorText(error)),
+              requestId,
+            );
           }
         }
         const attempt: Attempt = previous ?? { requestId: crypto.randomUUID(), state: "pending" };
@@ -300,7 +303,7 @@ export function createTerminalServices(
         try {
           saveAttempt(clientId, { ...attempt, state: "confirmed", inFlight: false, result });
         } catch {
-          throw unknown("终端已创建，但本机恢复记录未保存，请核对原请求。", attempt.requestId);
+          throw unknown(new UiMessageError({ id: "errors.terminalSave" }), attempt.requestId);
         }
         const p: Process = {
           closed: "closed" in result && result.closed === true,
@@ -337,9 +340,12 @@ export function createTerminalServices(
         try {
           const attempt = readAttempt(clientId);
           if (attempt?.state === "pending" && !attempt.inFlight)
-            return { message: "终端创建结果尚未确认，请核对原请求", unknown: true };
+            return { message: currentTranslate("errors.terminalPending"), unknown: true };
           if (attempt?.state === "rejected")
-            return { message: attempt.message || "终端创建被拒绝，请显式重试。", unknown: false };
+            return {
+              message: attempt.message || currentTranslate("errors.terminalRejected"),
+              unknown: false,
+            };
         } catch (error) {
           return { message: currentErrorText(error), unknown: true };
         }

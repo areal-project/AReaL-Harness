@@ -213,7 +213,11 @@ export function safeDiagnostic(text: string) {
   if (
     /(?:bearer|basic)\s+\S+|(?:authorization|cookie|password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|session[-_ ]?id|signature|[?&]sig|credential|ticket|密码|令牌|密钥)["']?\s*[:=]\s*\S|[a-z]+:\/\/[^\s/]+@|\b(?:sk-|gh[pousr]_|xox[baprs]-|eyJ)[\w.-]{6,}|-----BEGIN [^\n]*PRIVATE KEY/i.test(
       text,
-    )
+    ) ||
+    /\b(?:auth\.json|vault-sealed|vault-master\.lock|id_rsa|id_ed25519)\b|\.(?:pem|key|netrc)\b|[?&](?:key|auth)=/i.test(
+      text,
+    ) ||
+    /(?:AIza|AKIA)[\w-]+/.test(text)
   )
     return undefined;
   return text;
@@ -222,7 +226,16 @@ export function safeDiagnostic(text: string) {
 export function technicalCode(text: string) {
   const trimmed = text.trim();
   if (registered(trimmed)) return trimmed;
-  return text.match(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/)?.[0];
+  // 普通指引中也可能有环境变量。未知枚举只在独立或明确标为错误码时识别。
+  const known = trimmed
+    .match(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/g)
+    ?.find((code) => registered(code));
+  return (
+    known ??
+    trimmed.match(
+      /^(?:(?:Host|Core|Error|Code|错误码)[:：]\s*)?([A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+)$/,
+    )?.[1]
+  );
 }
 
 /** 混合了界面提示和后台响应的已有文字，只允许安全的人话直接显示。 */
@@ -273,6 +286,9 @@ export function presentError(t: Translate, cause: unknown): PresentedError {
   if (cause instanceof UiMessageError)
     return {
       message: t(cause.descriptor.id, cause.descriptor.values),
+      ...(cause.detailMessage && {
+        detail: safeDiagnostic(t(cause.detailMessage.id, cause.detailMessage.values)),
+      }),
       action: "none",
       retryable: false,
     };

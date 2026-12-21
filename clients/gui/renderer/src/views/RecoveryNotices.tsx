@@ -24,6 +24,7 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
   const { t } = useI18n();
   const isQuitting = useIsQuitting();
   const bannerId = useId();
+  const settings = viewFailure && recoverySettings(viewFailure);
   const showBanner =
     !isQuitting &&
     restorationFailed &&
@@ -138,24 +139,21 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
           onDismiss={() => dismissNotice(restorationNoticeId)}
           actions={
             <>
-              {viewFailure && recoverySettings(viewFailure) ? (
+              {settings && (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    setSettingsTab(recoverySettings(viewFailure)!);
+                    setSettingsTab(settings);
                     setSettingsOpen(true);
                   }}
                 >
-                  {recoverySettings(viewFailure) === "Cloud"
-                    ? t("cloud.openSettings")
-                    : t("recovery.checkSettings")}
-                </Button>
-              ) : (
-                <Button variant="ghost" size="sm" onClick={() => void retryRestoration()}>
-                  {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
+                  {settings === "Cloud" ? t("cloud.openSettings") : t("recovery.checkSettings")}
                 </Button>
               )}
+              <Button variant="ghost" size="sm" onClick={() => void retryRestoration()}>
+                {startup.isCloudSession ? t("cloud.reconnect") : t("recovery.retryView")}
+              </Button>
             </>
           }
         />

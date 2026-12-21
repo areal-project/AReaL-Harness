@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
@@ -194,7 +195,7 @@ export function GitPane({
         localStorage.getItem(`${key}:pending`) ||
         localStorage.getItem(`${key}:pending-create`)
       )
-        throw new Error("当前输入正在提交或等待确认，请稍后添加评论。");
+        throw new UiMessageError({ id: "errors.reviewPending" });
       writeReviewComments(commentKey, next);
       setCommentError("");
       return true;
@@ -437,13 +438,13 @@ export function GitPane({
               turnId: reviewTurnId,
               operation: "turnReview",
             })
-          : Promise.reject(new Error("缺少待比较轮次"))
+          : Promise.reject(new UiMessageError({ id: "errors.reviewTurn" }))
         : action("workspace", { projectId, operation: "review", scope, ref: reviewRef });
     void request
       .then((result) => {
         if (!active) return;
         if (scope === "turn" && result.turnId !== reviewTurnId)
-          throw Error("比较结果不属于所选轮次");
+          throw new UiMessageError({ id: "errors.reviewMismatch" });
         setVersion({
           token: result.token,
           head: result.head,

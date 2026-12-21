@@ -1,6 +1,281 @@
 // 错误码对应的用户文案。只写一次：发生了什么、工作有没有受影响、现在能做什么。
 // 登记与动作见 renderer/src/errors/errorCopy.ts。
 export const errorMessages = {
+  "errors.scheduleCreationFailed": {
+    "zh-CN": "会话创建未完成，请重试。",
+    en: "Session creation did not finish. Try again.",
+  },
+  "errors.planGoal": {
+    "zh-CN": "目标需要文字，且不能超过32000字节。",
+    en: "Enter a goal of up to 32,000 bytes.",
+  },
+  "errors.planStages": { "zh-CN": "计划需要1至64个阶段。", en: "Include 1–64 stages in the plan." },
+  "errors.planStageId": {
+    "zh-CN": "阶段标识需要唯一的字母、数字、下划线或连字符，最多80字符。",
+    en: "Use a unique ID of up to 80 letters, digits, underscores or hyphens.",
+  },
+  "errors.planInstruction": {
+    "zh-CN": "阶段 {stage} 的指令需要文字，且不能超过32000字节。",
+    en: "Enter instructions of up to 32,000 bytes for stage {stage}.",
+  },
+  "errors.planWrites": {
+    "zh-CN": "阶段 {stage} 最多拥有256个写入文件。",
+    en: "Stage {stage} can write up to 256 files.",
+  },
+  "errors.planPath": {
+    "zh-CN": "请使用部署授权范围内的有效相对写入路径。",
+    en: "Use a relative write path permitted by the deployment.",
+  },
+  "errors.planDuplicateDependency": {
+    "zh-CN": "同一依赖不能同时作为执行依赖和集成依赖。",
+    en: "A dependency cannot be both an execution and an integration dependency.",
+  },
+  "errors.planChecks": {
+    "zh-CN": "阶段检查需要有效的命令参数，每阶段最多16项。",
+    en: "Use valid command arguments and at most 16 checks per stage.",
+  },
+  "errors.planDependency": {
+    "zh-CN": "阶段 {stage} 的依赖不存在。",
+    en: "Stage {stage} refers to a missing dependency.",
+  },
+  "errors.planCycle": {
+    "zh-CN": "依赖包含环，请调整执行依赖或集成依赖。",
+    en: "Break the cycle in the execution or integration dependencies.",
+  },
+  "errors.planSize": { "zh-CN": "计划不能超过256 KiB。", en: "The plan cannot exceed 256 KiB." },
+  "errors.agentMissingIdentity": {
+    "zh-CN": "旧版创建记录缺少请求标识，无法确认结果；当前指令保持锁定。",
+    en: "The old record has no request ID to check. Instructions remain locked.",
+  },
+  "errors.agentUnconfirmed": {
+    "zh-CN": "尚未找到原创建请求的确认记录；不能确定是否创建成功，不会重发。",
+    en: "No confirmation found. Creation is still uncertain and will not be repeated.",
+  },
+  "errors.agentChanged": {
+    "zh-CN": "当前创建记录已变化，请重新查看。",
+    en: "The creation record has changed. Check again.",
+  },
+  "errors.agentProfile": {
+    "zh-CN": "所选预设不可用，请重新选择。",
+    en: "This preset is unavailable. Choose another.",
+  },
+  "errors.agentModel": {
+    "zh-CN": "所选模型不可用，请重新选择。",
+    en: "This model is unavailable. Choose another.",
+  },
+  "errors.agentInstructions": {
+    "zh-CN": "附加指令不能超过 16 KiB（UTF-8）。",
+    en: "Additional instructions cannot exceed 16 KiB (UTF-8).",
+  },
+  "errors.agentNeedsProfile": {
+    "zh-CN": "选择 Skills 需要有效预设。",
+    en: "Choose a valid preset before selecting skills.",
+  },
+  "errors.agentSkills": {
+    "zh-CN": "所选 Skills 不属于当前预设，请重新选择。",
+    en: "Select skills from the current preset.",
+  },
+  "errors.agentTools": { "zh-CN": "最多指定 128 个工具。", en: "Specify up to 128 tools." },
+  "errors.agentReceipt": {
+    "zh-CN": "子任务结果不匹配，请刷新状态。",
+    en: "The subtask receipt does not match. Refresh the status.",
+  },
+  "errors.reviewDraft": {
+    "zh-CN": "评论草稿无法读取，原记录已保留。",
+    en: "Could not read the comment draft. The original is preserved.",
+  },
+  "errors.reviewConflict": {
+    "zh-CN": "目标任务已有评论草稿，原评论已保留。",
+    en: "The destination already has a draft. The original comment is preserved.",
+  },
+  "errors.reviewSide": {
+    "zh-CN": "请在同一版本中选择评论行。",
+    en: "Select lines from the same version.",
+  },
+  "errors.reviewRange": { "zh-CN": "请选择 1–1000 行代码。", en: "Select 1–1,000 lines of code." },
+  "errors.reviewHidden": {
+    "zh-CN": "所选范围包含未显示的代码，请在当前差异中重新选择。",
+    en: "The range includes hidden lines. Select lines in the current diff.",
+  },
+  "errors.reviewPending": {
+    "zh-CN": "当前输入正在提交或等待确认，请稍后添加评论。",
+    en: "Wait for submission to finish or be confirmed before commenting.",
+  },
+  "errors.reviewTurn": { "zh-CN": "缺少待比较轮次", en: "Choose a turn to compare." },
+  "errors.reviewMismatch": {
+    "zh-CN": "比较结果不属于所选轮次",
+    en: "The comparison does not match the selected turn.",
+  },
+  "errors.reviewChanged": {
+    "zh-CN": "改动版本已变化，请刷新改动并重新审查。",
+    en: "The changes have been updated. Refresh and review them again.",
+  },
+  "errors.attachmentExpandLimit": {
+    "zh-CN": "文本超过展开上限 1 MiB，请作为附件发送",
+    en: "Text over 1 MiB cannot be expanded. Send it as an attachment.",
+  },
+  "errors.skillDraft": {
+    "zh-CN": "Skills 草稿无法读取，请移除后重新附加。",
+    en: "Could not read the skill draft. Remove and reattach the skill.",
+  },
+  "errors.skillSize": {
+    "zh-CN": "Skills 正文超过消息附件上限 256 KiB",
+    en: "Skill content exceeds the 256 KiB attachment limit.",
+  },
+  "errors.skillPage": { "zh-CN": "Skills 分页无效", en: "The skill page is invalid." },
+  "errors.skillRead": {
+    "zh-CN": "Skills 读取失败，草稿已保留。",
+    en: "Skill loading failed. Your draft is saved.",
+  },
+  "errors.skillReadDetail": {
+    "zh-CN": "无法读取 Skills：{reason}",
+    en: "Could not read the skill. {reason}",
+  },
+  "errors.scheduleIdentity": { "zh-CN": "任务身份不匹配", en: "The task identity does not match." },
+  "errors.draftSync": {
+    "zh-CN": "项目能力信息尚未同步完成，草稿已保留，请稍后重试。",
+    en: "Project capabilities are still syncing. Draft saved. Try again shortly.",
+  },
+  "errors.draftProfile": {
+    "zh-CN": "所选任务配置尚未加载或已失效，草稿已保留，请重新确认后再发送。",
+    en: "The task profile is unavailable or expired. Check it before sending. Draft saved.",
+  },
+  "errors.draftPermissionSupport": {
+    "zh-CN": "当前项目后台不支持权限模式，草稿已保留，请更新后再试。",
+    en: "Update the project service to use permission modes. Draft saved.",
+  },
+  "errors.draftFullAccess": {
+    "zh-CN": "当前项目未启用完全访问权限，草稿已保留，请切换权限后再发送。",
+    en: "Full access is disabled for this project. Change permissions before sending. Draft saved.",
+  },
+  "errors.draftSkillVersion": {
+    "zh-CN": "当前任务配置未提供所选 Skill 的确切版本，草稿已保留。",
+    en: "The task profile lacks the selected skill version. Draft saved.",
+  },
+  "errors.draftStorage": {
+    "zh-CN": "本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。",
+    en: "Local storage is full or unavailable. Sending stopped to protect the creation record.",
+  },
+  "errors.draftAttachmentOwner": {
+    "zh-CN": "无法确认附件所属的执行会话，草稿已保留。",
+    en: "Could not confirm which session owns the attachment. Draft saved.",
+  },
+  "errors.annotationPending": {
+    "zh-CN": "请先确认或取消当前图片标注。",
+    en: "Confirm or cancel the current image annotation first.",
+  },
+  "errors.terminalNoIdentity": {
+    "zh-CN": "原终端创建标识不可用；请在进程管理中查看资源。",
+    en: "The terminal request ID is unavailable. Check resources in Processes.",
+  },
+  "errors.terminalNotFound": {
+    "zh-CN": "尚未找到原终端，请查看创建结果。",
+    en: "Original terminal not found yet. Check the creation result.",
+  },
+  "errors.historyPage": {
+    "zh-CN": "运行记录分页未前进，请重试读取。",
+    en: "Run history did not advance. Try loading it again.",
+  },
+  "errors.historyTarget": {
+    "zh-CN": "运行记录与通知目标不匹配。",
+    en: "The run does not match the notification.",
+  },
+  "errors.taskObservation": {
+    "zh-CN": "返回的任务与所选任务不符",
+    en: "The result does not match the selected task.",
+  },
+  "errors.inboxChanged": {
+    "zh-CN": "待确认记录已变化，请刷新 Inbox。",
+    en: "The pending record changed. Refresh the inbox.",
+  },
+  "errors.scheduleNoIdentity": {
+    "zh-CN": "会话创建结果缺少身份，请查看原请求的状态。",
+    en: "The new session has no identifier. Check the original request.",
+  },
+  "errors.artifactList": {
+    "zh-CN": "产物目录响应不完整，请重新读取。",
+    en: "The artifact list is incomplete. Reload it.",
+  },
+  "errors.artifactVersion": {
+    "zh-CN": "产物版本已变化，请重新读取。",
+    en: "The artifact version changed. Reload it.",
+  },
+  "errors.artifactChunk": {
+    "zh-CN": "产物分块不完整，请重新读取。",
+    en: "The artifact chunk is incomplete. Reload it.",
+  },
+  "errors.workerLimit": {
+    "zh-CN": "并发数应为1至{limit}的整数。",
+    en: "Enter a whole number from 1 to {limit}.",
+  },
+  "errors.channelPage": {
+    "zh-CN": "频道读取未前进，请刷新后重试",
+    en: "The channel did not advance. Refresh and try again.",
+  },
+  "errors.attachmentRelease": {
+    "zh-CN": "释放结果待确认；请刷新上传记录，不会自动重发。",
+    en: "Release is unconfirmed. Refresh the upload history. The request will not be repeated.",
+  },
+  "errors.processIdentity": {
+    "zh-CN": "原创建标识不可用，请查看进程列表。",
+    en: "The original creation ID is unavailable. Check the process list.",
+  },
+  "errors.processMissing": {
+    "zh-CN": "尚未找到原创建结果；不会再次创建，请稍后查看。",
+    en: "No creation result found yet. Check again later. No new process will be created.",
+  },
+  "errors.processCleanup": {
+    "zh-CN": "停止请求已返回，但资源清理尚未确认，请刷新后查看。",
+    en: "Stop returned, but cleanup is unconfirmed. Refresh to check.",
+  },
+  "errors.processSession": {
+    "zh-CN": "会话资源是否已清理仍未确认。",
+    en: "Session resource cleanup is still unconfirmed.",
+  },
+  "errors.processRemaining": {
+    "zh-CN": "仍有资源未确认清理，请在高级诊断中核查旧资源。",
+    en: "Some resource cleanup is unconfirmed. Check old resources in advanced diagnostics.",
+  },
+  "errors.deliveryVersion": {
+    "zh-CN": "交付版本已变化，请重新读取文件。",
+    en: "The delivery version changed. Reload the file.",
+  },
+  "errors.deliveryIncomplete": {
+    "zh-CN": "文件内容不完整，请重新读取。",
+    en: "The file is incomplete. Reload it.",
+  },
+  "errors.deliveryMismatch": {
+    "zh-CN": "文件内容不匹配，请重新读取文件。",
+    en: "The file receipt does not match. Reload the file.",
+  },
+  "errors.deliveryList": {
+    "zh-CN": "交付版本已变化，请重新读取文件列表。",
+    en: "The delivery version changed. Reload the file list.",
+  },
+  "errors.terminalRecord": {
+    "zh-CN": "原终端创建记录不可用，请在进程管理中查看资源；不会自动重建。",
+    en: "Terminal record unavailable. Check Processes. The terminal will not be recreated automatically.",
+  },
+  "errors.terminalRejected": {
+    "zh-CN": "终端创建被拒绝，请显式重试。",
+    en: "Terminal creation was rejected. Retry manually.",
+  },
+  "errors.terminalPending": {
+    "zh-CN": "终端创建结果尚未确认，请查看原请求的状态。",
+    en: "Terminal creation is unconfirmed. Check the original request.",
+  },
+  "errors.terminalSave": {
+    "zh-CN": "终端已创建，但本机恢复记录未保存，请查看原请求的状态。",
+    en: "Terminal created, but the recovery record was not saved. Check the original request.",
+  },
+  "errors.answerMismatch": {
+    "zh-CN": "回答结果与原任务运行不符，请查看原频道。",
+    en: "The reply receipt does not match the original run. Check the original channel.",
+  },
+  "errors.scheduleRejected": {
+    "zh-CN": "会话创建已被拒绝，请重试。",
+    en: "Session creation was rejected. Try again.",
+  },
   "errors.previousRun": {
     "zh-CN": "项目暂打不开。历史和草稿已保留，请先确认原任务是否停止。",
     en: "The previous run is unconfirmed. Check its stop status before opening the project. History and drafts are saved.",

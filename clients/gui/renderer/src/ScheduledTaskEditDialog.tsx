@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Button,
@@ -72,6 +73,7 @@ export function ScheduledTaskDialog({
   task,
   project,
   initialObjective = "",
+  initialError,
   action,
   onClose,
   onSubmit,
@@ -79,6 +81,7 @@ export function ScheduledTaskDialog({
   task?: Data;
   project?: Data;
   initialObjective?: string;
+  initialError?: UiMessageError;
   action: Action;
   onClose: () => void;
   onSubmit: (values: ScheduledTaskValues, base: Data | undefined) => Promise<void>;
@@ -98,7 +101,7 @@ export function ScheduledTaskDialog({
   const [effort, setEffort] = useState<string>(task?.parameters?.reasoningEffort ?? "default");
   const [newThread, setNewThread] = useState(editing && task.delivery !== "thread");
   const [saving, setSaving] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(() => (initialError ? currentErrorText(initialError) : ""));
   useEffect(() => {
     let live = true;
     setModels(null);
@@ -455,12 +458,14 @@ export function ScheduledTaskEditDialog({
   onClose: () => void;
   onChanged?: (task: Data) => void;
 }) {
-  const { t } = useI18n();
-  const [base, setBase] = useState(task);
+  const [{ base, conflict }, setBase] = useState<{ base: Data; conflict?: UiMessageError }>({
+    base: task,
+  });
   return (
     <ScheduledTaskDialog
       key={base.revision}
       task={base}
+      initialError={conflict}
       project={project}
       action={action}
       onClose={onClose}
@@ -504,8 +509,10 @@ export function ScheduledTaskEditDialog({
             taskId: base.id,
           }).catch(() => null);
           if (latest && latest.revision !== base.revision) {
-            setBase(latest);
-            throw new Error(t("operations.schedules.conflict"));
+            // 版本变化会重建表单，新表单也需要显示这次冲突。
+            const conflict = new UiMessageError({ id: "operations.schedules.conflict" });
+            setBase({ base: latest, conflict });
+            throw conflict;
           }
           throw cause;
         }

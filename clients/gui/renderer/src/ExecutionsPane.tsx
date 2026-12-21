@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import type { ManagementResponseMap } from "./services.js";
@@ -265,7 +266,7 @@ export function ExecutionsPane({
           receipt.executionId !== executionId ||
           (receipt.parentThreadId !== undefined && receipt.parentThreadId !== thread.id)
         )
-          throw new Error("子任务回执不匹配，请刷新状态。");
+          throw new UiMessageError({ id: "errors.agentReceipt" });
         generation.current++;
         setExecutions((previous) =>
           previous.map((item) =>
@@ -293,7 +294,7 @@ export function ExecutionsPane({
               previousFile.sha256 !== value.sha256 ||
               previousFile.bytes !== value.bytes))
         )
-          throw new Error("交付版本已变化，请重新读取文件。");
+          throw new UiMessageError({ id: "errors.deliveryVersion" });
         const chunk = Uint8Array.from(atob(value.dataBase64), (char) => char.charCodeAt(0));
         if (
           value.offset !== offset ||
@@ -302,7 +303,7 @@ export function ExecutionsPane({
           value.complete !== (value.nextOffset === value.bytes) ||
           (!value.complete && !chunk.length)
         )
-          throw new Error("文件内容不完整，请重新读取。");
+          throw new UiMessageError({ id: "errors.deliveryIncomplete" });
         const data = [...(more ? previousFile.data : []), ...chunk];
         let text: string | null;
         try {
@@ -323,9 +324,9 @@ export function ExecutionsPane({
           [executionId]: { ...value, data, text },
         }));
       } else {
-        if (path) throw new Error("文件回执不匹配，请重新读取文件。");
+        if (path) throw new UiMessageError({ id: "errors.deliveryMismatch" });
         if (more && artifacts[executionId]?.head !== value.head)
-          throw new Error("交付版本已变化，请重新读取文件列表。");
+          throw new UiMessageError({ id: "errors.deliveryList" });
         setArtifacts((previous) => ({
           ...previous,
           [executionId]: {

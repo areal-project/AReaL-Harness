@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   Button,
@@ -10,7 +11,6 @@ import {
 } from "@areal/ui-web";
 import type { Data, Action } from "../services.js";
 import { useState, useRef } from "react";
-import { useI18n } from "../i18n/IntlProvider.js";
 import {
   readSubmissionIdentityJson,
   safeReadPreferenceJson,
@@ -91,7 +91,6 @@ export function ChannelQuestionForm({
   ) => Promise<void>;
   isReplyUnknown: (cause: unknown) => boolean;
 }) {
-  const { t } = useI18n();
   const message = row.message;
   const owner = `${projectId}:${row.taskId}:${message.runId}:${message.id}`;
   const key = `areal-gui:channel-reply:${owner}`,
@@ -142,7 +141,7 @@ export function ChannelQuestionForm({
         JSON.stringify({ row: { ...row, projectId }, answers }),
       );
       if (!persisted.ok) {
-        throw new Error(t("chat.composer.sendIdentityUnavailable"));
+        throw new UiMessageError({ id: "chat.composer.sendIdentityUnavailable" });
       }
       await submitReply(action, row, projectId, answers);
       confirmed();
@@ -166,7 +165,7 @@ export function ChannelQuestionForm({
         pendingKey,
       );
       const pending = loaded.status === "ok" ? loaded.value : null;
-      if (!pending) throw new Error("待核对记录已变化，请刷新 Inbox。");
+      if (!pending) throw new UiMessageError({ id: "errors.inboxChanged" });
       const messages: Data[] = [];
       await readChannel(
         action,

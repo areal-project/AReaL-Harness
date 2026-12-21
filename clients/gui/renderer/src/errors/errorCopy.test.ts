@@ -1,7 +1,15 @@
 import { expect, test } from "vite-plus/test";
 import { catalogs, type MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
-import { ERROR_CODES, presentBrowserError, presentError } from "./errorCopy.js";
+import {
+  ERROR_CODES,
+  presentBrowserError,
+  presentError,
+  safeDiagnostic,
+  diagnosticDetail,
+  noticeText,
+  technicalCode,
+} from "./errorCopy.js";
 
 const zh: Translate = (id) => catalogs["zh-CN"][id];
 
@@ -169,3 +177,39 @@ test.each(["zh-CN", "en"] as const)(
     }
   },
 );
+
+test.each([
+  "host/auth.json",
+  "C:\\host\\auth.json",
+  "vault-sealed/entry.bin",
+  "vault-master.lock",
+  "id_rsa",
+  "id_ed25519.pub",
+  "tls.pem",
+  "identity.key",
+  ".netrc",
+  "https://host/path?key=private",
+  "https://host/?p=1&auth=private",
+  "AIza" + "x".repeat(35),
+  "AKIA" + "A".repeat(16),
+])("withholds the entire sensitive diagnostic for sample %#", (value) => {
+  const message = "read failed: " + value + " (unavailable)";
+  expect(safeDiagnostic(message)).toBeUndefined();
+  expect(presentError(zh, new Error(message)).detail).toBeUndefined();
+  expect(diagnosticDetail({ detail: message })).toBeUndefined();
+});
+test.each([
+  "Check HTTP_PROXY and SSL_CERT_FILE.",
+  "请检查 SSL_CERT_FILE 配置",
+  "Configure MY_CUSTOM_OPTION first",
+  "Missing keyboard.keymap",
+])("preserves ordinary guidance: %s", (text) => {
+  expect(safeDiagnostic(text)).toBe(text);
+  expect(technicalCode(text)).toBeUndefined();
+  expect(noticeText(zh, text)).toBe(text);
+});
+test("recognizes registered codes in context and standalone unknown enums", () => {
+  expect(technicalCode("HTTP_PROXY failed: INVALID_PARAMS")).toBe("INVALID_PARAMS");
+  expect(technicalCode("FUTURE_BACKEND_STATE")).toBe("FUTURE_BACKEND_STATE");
+  expect(technicalCode("Host: FUTURE_BACKEND_STATE")).toBe("FUTURE_BACKEND_STATE");
+});

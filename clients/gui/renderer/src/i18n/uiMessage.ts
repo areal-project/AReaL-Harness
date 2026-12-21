@@ -6,7 +6,10 @@ export type Translate = (id: MessageId, values?: MessageValues) => string;
 export type UiMessage = { id: MessageId; values?: MessageValues };
 
 export class UiMessageError extends Error {
-  constructor(public readonly descriptor: UiMessage) {
+  constructor(
+    public readonly descriptor: UiMessage,
+    public readonly detailMessage?: UiMessage,
+  ) {
     super(descriptor.id);
     this.name = "UiMessageError";
   }

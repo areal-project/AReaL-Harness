@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import {
   Checkbox,
   Button,
@@ -243,16 +244,15 @@ export function AgentsPane({
         /* 旧版或损坏的记录不能据此解锁。 */
       }
       if (!saved || typeof submission?.requestId !== "string")
-        throw new Error("旧版创建记录缺少请求标识，无法精确核对；当前指令保持锁定。");
+        throw new UiMessageError({ id: "errors.agentMissingIdentity" });
       const receipt = await action("manage", {
         projectId: project.id,
         parentThreadId: thread.id,
         operation: "agentSubmission",
         requestId: submission.requestId,
       });
-      if (!receipt.confirmed)
-        throw new Error("尚未找到原创建请求的确认记录；不能确定是否创建成功，不会重发。");
-      if (!clearSubmission(saved)) throw new Error("当前创建记录已变化，请重新核对。");
+      if (!receipt.confirmed) throw new UiMessageError({ id: "errors.agentUnconfirmed" });
+      if (!clearSubmission(saved)) throw new UiMessageError({ id: "errors.agentChanged" });
       if (mounted.current) setNotice("已确认子任务创建，可在列表中打开结果。");
     } catch (cause) {
       if (mounted.current) setError(currentErrorText(cause));
@@ -286,21 +286,21 @@ export function AgentsPane({
     try {
       const overrides: Data = {};
       if (options.profile !== "inherit") {
-        if (!selectedProfile) throw new Error("所选预设不可用，请重新选择。");
+        if (!selectedProfile) throw new UiMessageError({ id: "errors.agentProfile" });
         overrides.agentProfile = { id: selectedProfile.id, revision: selectedProfile.revision };
       }
       if (options.model !== "inherit") {
         const model = models.find((item) => modelKey(item) === options.model);
-        if (!model) throw new Error("所选模型不可用，请重新选择。");
+        if (!model) throw new UiMessageError({ id: "errors.agentModel" });
         overrides.model = { providerId: model.providerId, modelId: model.modelId };
       }
       if (new TextEncoder().encode(options.instructions).length > 16 * 1024)
-        throw new Error("附加指令不能超过 16 KiB（UTF-8）。");
+        throw new UiMessageError({ id: "errors.agentInstructions" });
       if (options.instructions) overrides.instructions = options.instructions;
       if (options.skillMode === "custom") {
-        if (!selectedProfile) throw new Error("选择技能需要有效预设。");
+        if (!selectedProfile) throw new UiMessageError({ id: "errors.agentNeedsProfile" });
         if (options.skills.some((id) => !skills.some((skill) => versionKey(skill) === id)))
-          throw new Error("所选技能不属于当前预设，请重新选择。");
+          throw new UiMessageError({ id: "errors.agentSkills" });
         overrides.skills = skills.filter((skill) => options.skills.includes(versionKey(skill)));
       }
       if (options.toolMode === "custom") {
@@ -312,7 +312,7 @@ export function AgentsPane({
               .filter(Boolean),
           ),
         ];
-        if (names.length > 128) throw new Error("最多指定 128 个工具。");
+        if (names.length > 128) throw new UiMessageError({ id: "errors.agentTools" });
         overrides.toolAllowlist = names;
       }
       // Preserve uncertainty even if this renderer closes before the response.
@@ -360,7 +360,7 @@ export function AgentsPane({
         timeoutMs: 10000,
       });
       const value = response.data.find((value) => "threadId" in value && value.threadId === id);
-      if (!value || !("threadId" in value)) throw new Error("子任务回执不匹配，请刷新状态。");
+      if (!value || !("threadId" in value)) throw new UiMessageError({ id: "errors.agentReceipt" });
       if (mounted.current) {
         generation.current++;
         setReading(false);

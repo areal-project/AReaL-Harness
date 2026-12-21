@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { FeedbackNotice, Button, Textarea } from "@areal/ui-web";
 import { QuestionCard, QuestionSummary } from "@areal/harness-ui/compositions";
@@ -68,7 +69,7 @@ export function AskUserQuestion({
           ? (detail.body.questions as Data[])
           : [];
         if (!loaded.length) {
-          throw new Error("Missing question details");
+          throw new UiMessageError({ id: "decision.loadQuestionsFailed" });
         }
         setDetailState({
           key: detailKey,

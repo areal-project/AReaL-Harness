@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   FileTrigger,
@@ -123,7 +124,7 @@ export function AttachmentResources({
                         uri: upload.uri,
                       });
                       if (result.released !== true)
-                        throw new Error("释放结果待核对；请刷新上传记录，不会自动重发。");
+                        throw new UiMessageError({ id: "errors.attachmentRelease" });
                       setNotice("上传所有权已释放；实际空间需安全回收。");
                       await read();
                     })

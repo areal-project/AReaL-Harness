@@ -1,3 +1,5 @@
+import { safeDiagnostic } from "./errors/errorCopy.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Checkbox,
@@ -87,16 +89,24 @@ function normalized(plan: WorkgroupPlan, policy: Data): WorkgroupPlan {
     })),
   };
   if (!result.objective.trim() || bytes(result.objective) > 32000)
-    throw Error("目标需要文字，且不能超过32000字节。");
-  if (!result.tasks.length || result.tasks.length > 64) throw Error("计划需要1至64个阶段。");
+    throw new UiMessageError({ id: "errors.planGoal" });
+  if (!result.tasks.length || result.tasks.length > 64)
+    throw new UiMessageError({ id: "errors.planStages" });
   const ids = new Set<string>();
   for (const task of result.tasks) {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(task.id) || ids.has(task.id))
-      throw Error("阶段标识需要唯一的字母、数字、下划线或连字符，最多80字符。");
+      throw new UiMessageError({ id: "errors.planStageId" });
     ids.add(task.id);
     if (!task.instruction.trim() || bytes(task.instruction) > 32000)
-      throw Error(`阶段 ${task.id} 的指令需要文字，且不能超过32000字节。`);
-    if (task.writes.length > 256) throw Error(`阶段 ${task.id} 最多拥有256个写入文件。`);
+      throw new UiMessageError({
+        id: "errors.planInstruction",
+        values: { stage: safeDiagnostic(task.id) ?? "…" },
+      });
+    if (task.writes.length > 256)
+      throw new UiMessageError({
+        id: "errors.planWrites",
+        values: { stage: safeDiagnostic(task.id) ?? "…" },
+      });
     for (const path of task.writes) {
       if (
         path.startsWith("/") ||
@@ -108,10 +118,10 @@ function normalized(plan: WorkgroupPlan, policy: Data): WorkgroupPlan {
           )
         )
       )
-        throw Error(`写入路径超出部署授权或不是有效相对路径：${path}`);
+        throw new UiMessageError({ id: "errors.planPath" });
     }
     if (task.depends.some((id) => task.integrationDepends.includes(id)))
-      throw Error("同一依赖不能同时作为执行依赖和集成依赖。");
+      throw new UiMessageError({ id: "errors.planDuplicateDependency" });
     if (
       task.checks.length > 16 ||
       task.checks.some(
@@ -123,20 +133,24 @@ function normalized(plan: WorkgroupPlan, policy: Data): WorkgroupPlan {
           check.reduce((sum, arg) => sum + bytes(arg), 0) > 32000,
       )
     )
-      throw Error("阶段检查需要有效的命令参数，每阶段最多16项。");
+      throw new UiMessageError({ id: "errors.planChecks" });
   }
   const done = new Set<string>();
   for (const task of result.tasks)
     if ([...task.depends, ...task.integrationDepends].some((id) => !ids.has(id)))
-      throw Error(`阶段 ${task.id} 的依赖不存在。`);
+      throw new UiMessageError({
+        id: "errors.planDependency",
+        values: { stage: safeDiagnostic(task.id) ?? "…" },
+      });
   while (done.size < result.tasks.length) {
     const before = done.size;
     for (const task of result.tasks)
       if ([...task.depends, ...task.integrationDepends].every((id) => done.has(id)))
         done.add(task.id);
-    if (done.size === before) throw Error("依赖包含环，请调整执行依赖或集成依赖。");
+    if (done.size === before) throw new UiMessageError({ id: "errors.planCycle" });
   }
-  if (bytes(JSON.stringify(result)) > 256 * 1024) throw Error("计划不能超过256 KiB。");
+  if (bytes(JSON.stringify(result)) > 256 * 1024)
+    throw new UiMessageError({ id: "errors.planSize" });
   return result;
 }
 

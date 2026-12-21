@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   DropdownMenu,
@@ -382,7 +383,7 @@ export function SnapShotSettings({
               if (changed) await save({ snapShotShortcut: candidate });
               const current = await bridge.getSnapShotState();
               if (!current.shortcutRegistered)
-                throw new Error(current.shortcutMessage || t("snapshots.shortcutConflict"));
+                throw new UiMessageError({ id: "snapshots.shortcutConflict" });
               await save({ snapShotEnabled: true, setupStep: "complete" });
               setWizard(null);
             })

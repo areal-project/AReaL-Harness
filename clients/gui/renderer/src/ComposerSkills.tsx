@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { DelayedVisible, Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
@@ -64,7 +65,13 @@ export async function draftSkillsAvailable(
 }
 
 export function readComposerSkills(key: string): ComposerSkill[] {
-  const value: unknown = JSON.parse(composerDraftStorage.getItem(`${key}:skills`) ?? "[]");
+  const raw = composerDraftStorage.getItem(`${key}:skills`) ?? "[]";
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new UiMessageError({ id: "errors.skillDraft" });
+  }
   if (
     !Array.isArray(value) ||
     value.some(
@@ -74,7 +81,7 @@ export function readComposerSkills(key: string): ComposerSkill[] {
         typeof item?.name !== "string",
     )
   )
-    throw new Error("技能草稿无法读取，请移除后重新附加。");
+    throw new UiMessageError({ id: "errors.skillDraft" });
   return value;
 }
 export const clearComposerSkills = (key: string) =>
@@ -349,11 +356,11 @@ export async function composerSkillContent(
           offset,
           maxBytes: 8192,
         });
-        if (page.sizeBytes > 256 * 1024) throw new Error("技能正文超过消息附件上限 256 KiB");
+        if (page.sizeBytes > 256 * 1024) throw new UiMessageError({ id: "errors.skillSize" });
         bytes.push(Uint8Array.from(atob(page.dataBase64), (char) => char.charCodeAt(0)));
         if (page.eof) break;
         if (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= offset)
-          throw new Error("技能分页无效");
+          throw new UiMessageError({ id: "errors.skillPage" });
         offset = page.nextOffset;
       }
       const merged = new Uint8Array(bytes.reduce((sum, chunk) => sum + chunk.length, 0));
@@ -366,7 +373,13 @@ export async function composerSkillContent(
         `<skill name=${JSON.stringify(skill.name)} source=${JSON.stringify(skill.source)} id=${JSON.stringify(skill.id)} revision=${JSON.stringify(skill.revision)}>\n${new TextDecoder("utf-8", { fatal: true }).decode(merged)}\n</skill>`,
       );
     } catch (cause) {
-      throw new Error(`无法读取技能 ${skill.name}：${currentErrorText(cause)}。草稿已保留。`);
+      throw new UiMessageError(
+        { id: "errors.skillRead" },
+        {
+          id: "errors.skillReadDetail",
+          values: { reason: currentErrorText(cause) },
+        },
+      );
     }
   }
   return blocks.join("\n\n");

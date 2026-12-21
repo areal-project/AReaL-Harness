@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
@@ -128,7 +129,7 @@ export function DraftComposer(props: DraftComposerProps) {
       );
       const frozen = loadedFrozen.status === "ok" ? loadedFrozen.value : null;
       if (frozen && (frozen.requestId !== requestId || frozen.projectId !== project.id))
-        throw new Error(t("worktree.recoveryMismatch"));
+        throw new UiMessageError({ id: "worktree.recoveryMismatch" });
       const result = await readAction("reconcile", { projectId: project.id, requestId });
       if (!mounted.current || readPendingCreateId(key).requestId !== requestId) return;
       const outcome = recoveredOutcome({ ...project, outcomes: result.outcomes }, requestId, "", {
@@ -298,7 +299,7 @@ export function DraftComposer(props: DraftComposerProps) {
     try {
       const owner = prepareProject ? await prepareProject() : project;
       if (!readOnly && owner.desktopCapabilities?.currentCommands === false && !goalMode)
-        throw new Error(t("backend.updateRequired"));
+        throw new UiMessageError({ id: "backend.updateRequired" });
       await validateDraftReferences(
         readAction,
         owner,
@@ -433,7 +434,7 @@ export function DraftComposer(props: DraftComposerProps) {
       });
       const record = result;
       if (record.requestId !== current.requestId || record.projectId !== project.id)
-        throw new Error(t("recovery.createUnconfirmed"));
+        throw new UiMessageError({ id: "recovery.createUnconfirmed" });
       setObservedCreation(record);
       if (record.state !== "cancelled") {
         localStorage.setItem(`${key}:pending-create`, current.requestId);

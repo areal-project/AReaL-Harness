@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { readSubmissionIdentityJson, safeReadString } from "../resilience/safeStorage.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
 import { resolveDraftProfile } from "../ProfileDetails.js";
@@ -16,18 +17,18 @@ export function validateDraftCreation(
 ): void {
   const features = owner.core?.features;
   if (!features) {
-    throw new Error("项目能力信息尚未同步完成，草稿已保留，请稍后重试。");
+    throw new UiMessageError({ id: "errors.draftSync" });
   }
   const profile = resolveDraftProfile(owner, profileSelection);
   if (profileSelection && !profile) {
-    throw new Error("所选任务配置尚未加载或已失效，草稿已保留，请重新确认后再发送。");
+    throw new UiMessageError({ id: "errors.draftProfile" });
   }
   if (profile?.readOnly === true) return;
   if (features.permissionPresets !== true) {
-    throw new Error("当前项目后台不支持权限模式，草稿已保留，请更新后再试。");
+    throw new UiMessageError({ id: "errors.draftPermissionSupport" });
   }
   if (permission === "fullAccess" && features.permissionFullAccess !== true) {
-    throw new Error("当前项目未启用完全访问权限，草稿已保留，请切换权限后再发送。");
+    throw new UiMessageError({ id: "errors.draftFullAccess" });
   }
 }
 
@@ -146,5 +147,5 @@ export async function validateDraftReferences(
       !profileSelection && selection?.mode !== "worktree",
     ))
   )
-    throw new Error("当前任务配置未提供所选 Skill 的确切版本，草稿已保留。");
+    throw new UiMessageError({ id: "errors.draftSkillVersion" });
 }

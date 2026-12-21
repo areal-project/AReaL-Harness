@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -140,7 +141,8 @@ export function Inbox({
                       )
                     )
                       return messages;
-                    if (page.nextSequence <= afterSequence) throw new Error("频道读取未前进");
+                    if (page.nextSequence <= afterSequence)
+                      throw new UiMessageError({ id: "errors.channelPage" });
                     afterSequence = page.nextSequence;
                   }
                 })(),

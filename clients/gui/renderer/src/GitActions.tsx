@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
@@ -85,7 +86,7 @@ export function GitActions({
       });
       if (generation !== readGeneration.current) return;
       if (!review.token || current.token !== review.token)
-        throw Error("改动版本已变化，请刷新改动并重新审查。");
+        throw new UiMessageError({ id: "errors.reviewChanged" });
     }
     setStale(false);
     setRemote((old) =>

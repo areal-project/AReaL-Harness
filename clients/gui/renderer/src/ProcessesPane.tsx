@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import {
   ConfirmDialog,
   DelayedVisible,
@@ -232,14 +233,14 @@ export function ProcessesPane({
     try {
       let id: string;
       if (recover) {
-        if (!requestId) throw new Error("原创建标识不可用，请从进程列表核对。");
+        if (!requestId) throw new UiMessageError({ id: "errors.processIdentity" });
         const receipt = await action("manage", {
           projectId: project.id,
           threadId: thread.id,
           operation: "processSubmission",
           requestId,
         });
-        if (!receipt.confirmed) throw new Error("尚未找到原创建结果；不会再次创建，请稍后核对。");
+        if (!receipt.confirmed) throw new UiMessageError({ id: "errors.processMissing" });
         id = receipt.result.id;
       } else {
         if (requestId) {
@@ -355,7 +356,7 @@ export function ProcessesPane({
         operation: "processes",
       });
       if (!result.data.some((p: Process) => p.id === target.id && p.cleanupConfirmed))
-        throw new Error("停止请求已返回，但资源清理尚未确认，请刷新后核对。");
+        throw new UiMessageError({ id: "errors.processCleanup" });
       sequence.current++; // An earlier background read must not replace confirmed cleanup.
       setItems(result.data);
       setConfirm(null);
@@ -390,7 +391,7 @@ export function ProcessesPane({
         });
         acknowledged = true;
         if (result.cleanupConfirmed !== true)
-          throw Object.assign(new Error("Core 尚未确认会话资源清理。"), {
+          throw Object.assign(new UiMessageError({ id: "errors.processSession" }), {
             submissionUnknown: true,
           });
       }
@@ -409,7 +410,7 @@ export function ProcessesPane({
         ) ||
         result.data.some((p: Process) => !p.cleanupConfirmed)
       ) {
-        throw Object.assign(new Error("仍有资源未确认清理，请在高级诊断中核查旧资源。"), {
+        throw Object.assign(new UiMessageError({ id: "errors.processRemaining" }), {
           submissionUnknown: true,
         });
       }

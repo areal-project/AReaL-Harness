@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { WorktreeStatus as StatusView, WorktreeWorkspace } from "@areal/harness-ui/compositions";
@@ -147,7 +148,7 @@ export function WorktreeActions({
         worktreeRequestId: record.requestId,
         actionId,
       });
-      if (!result) throw new Error(t("worktree.failed"));
+      if (!result) throw new UiMessageError({ id: "worktree.failed" });
       setOutput(result.output ?? "");
       if (result.status !== "succeeded") {
         const message =

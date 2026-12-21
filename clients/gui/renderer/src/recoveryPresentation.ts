@@ -186,7 +186,7 @@ export function recoveryMessage(
     return context === "view"
       ? translate("errors.projectStarting")
       : translate("errors.draftWaiting");
-  if (t && failure instanceof UiMessageError) return errorText(t, failure);
+  if (failure instanceof UiMessageError) return errorText(translate, failure);
   const rawCode = errorCode(failure);
   const coreReason =
     failure.coreError &&
@@ -279,6 +279,8 @@ export function recoveryMessage(
       ? translate("errors.inputSaved")
       : translate("errors.originalResult");
   if (t) return code === "COMMAND_FAILED" ? errorText(t, failure) : t("errors.generic");
+  // 已确认的结构化回执保留经检查的说明，普通异常不能把底层原文带到界面。
+  if (failure instanceof Error) return errorText(translate, failure);
   const message = rawText(failure);
   return !code && message && !isTechnicalErrorMessage(message) && safeDiagnostic(message)
     ? message

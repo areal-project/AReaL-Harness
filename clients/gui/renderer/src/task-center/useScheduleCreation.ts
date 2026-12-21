@@ -56,7 +56,7 @@ export function useScheduleCreation({
   selectTask: (key: string) => void;
   refresh: (more: boolean, projectId: string) => Promise<void>;
   closeDetails: () => void;
-  unconfirmedError: (message: string, requestId: string) => Error;
+  unconfirmedError: (error: UiMessageError, requestId: string) => Error;
   isUnconfirmed: (cause: unknown) => boolean;
 }) {
   const { t } = useI18n();
@@ -75,7 +75,7 @@ export function useScheduleCreation({
   }, []);
   const openCreatedSchedule = (draft: ScheduleCreation) => {
     if (!draft.projectId || !draft.threadId)
-      throw new Error("会话创建结果缺少身份，请核对原请求。");
+      throw new UiMessageError({ id: "errors.scheduleNoIdentity" });
     stageComposerDraft(
       { kind: "thread", projectId: draft.projectId, threadId: draft.threadId },
       draft.text,
@@ -154,7 +154,7 @@ export function useScheduleCreation({
           draft.pending = false;
           draft.requestId = crypto.randomUUID();
           persist();
-          throw new Error(record.message ?? "会话创建未完成，请重试。");
+          throw new UiMessageError({ id: "errors.scheduleCreationFailed" });
         }
         if (record?.state === "ready" && record.threadId) {
           draft.threadId = record.threadId;
@@ -181,10 +181,13 @@ export function useScheduleCreation({
             draft.pending = false;
             draft.requestId = crypto.randomUUID();
             persist();
-            throw new Error(outcome.message ?? "会话创建已被拒绝，请重试。");
+            throw new UiMessageError({ id: "errors.scheduleRejected" });
           } else {
             setCreationChecked(true);
-            throw unconfirmedError(t("recovery.createUnconfirmed"), draft.requestId);
+            throw unconfirmedError(
+              new UiMessageError({ id: "recovery.createUnconfirmed" }),
+              draft.requestId,
+            );
           }
         }
       }
@@ -225,7 +228,7 @@ export function useScheduleCreation({
       );
       const draft = loaded.status === "ok" ? loaded.value : null;
       if (!saved || !draft?.pending || draft.requestId !== creationRequestId)
-        throw new Error(t("worktree.recoveryMismatch"));
+        throw new UiMessageError({ id: "worktree.recoveryMismatch" });
       if (!window.confirm(t("operations.schedules.retainCreationConfirm"))) return;
       if (
         !writeSubmissionIdentity(`areal-gui:retained-schedule-creation:${draft.requestId}`, saved)
