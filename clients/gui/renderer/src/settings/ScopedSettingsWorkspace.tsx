@@ -13,12 +13,24 @@ import { Activity } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { Action, Data, PlatformServices, Snapshot } from "../services.js";
-import { outcomeUnknown, readLibraryRequest } from "../services.js";
+import type {
+  Action,
+  CommandName,
+  CommandParams,
+  CommandResponse,
+  Data,
+  PlatformServices,
+  Snapshot,
+} from "../services.js";
+import { modelRecord, outcomeUnknown, readLibraryRequest } from "../services.js";
 import { AppearanceSettings } from "./DisplaySettings.js";
 import { NotificationSettings } from "./NotificationSettings.js";
 import { SettingsBadge, SettingsSelect, SettingsSwitch } from "./SettingsPageParts.js";
-import { SettingsNavigation, SettingsPage } from "./SettingsWorkspace.js";
+import {
+  SettingsNavigation,
+  type SettingsNavigationGroup,
+  SettingsPage,
+} from "./SettingsWorkspace.js";
 import {
   setApplicationPreferences,
   useAppearance,
@@ -376,7 +388,10 @@ function ScopedGeneralPage({
 
   // 透传给 NotificationSettings 的受控 action，保存后同步更新本地覆盖值；丢失回执时锁定原操作等待父连接核对。
   const libraryAction = useCallback<Action>(
-    async (name, params) => {
+    async <N extends CommandName, P extends CommandParams<N>>(
+      name: N,
+      params: P,
+    ): Promise<CommandResponse<N, P>> => {
       const key =
         name === "library" && params && typeof params === "object" && "key" in params
           ? String(params.key)
@@ -401,7 +416,7 @@ function ScopedGeneralPage({
         const unknownId = extractUnknownCommandId(cause);
         if (unknownId && key) {
           onUnknownWrite(`library:${key}`, "library", unknownId);
-          return undefined as Awaited<ReturnType<Action>>;
+          throw new Error(copy.unknownOutcomeNotice);
         }
         throw cause;
       }
@@ -810,7 +825,27 @@ type ScopedPluginSectionState = {
   error: string;
 };
 
-function ScopedPluginsPage({ action }: { action: Action }) {
+// 限域 Host 按项目返回技能摘要，不要求桌面管理命令的线程或 Agent 配置身份。
+async function readScopedSkills(
+  workbench: PlatformServices["workbench"],
+  projectId: string,
+  unavailable: string,
+) {
+  const result = await workbench?.call("manage", { operation: "skills", projectId });
+  const value = result?.value;
+  if (!modelRecord(value) || !Array.isArray(value.data) || !value.data.every(modelRecord)) {
+    throw new Error(unavailable);
+  }
+  return value.data;
+}
+
+function ScopedPluginsPage({
+  action,
+  workbench,
+}: {
+  action: Action;
+  workbench: PlatformServices["workbench"];
+}) {
   const { t } = useI18n();
   const copy = useScopedCopy();
   const [projects, setProjects] = useState<Array<{ id: string; name?: string }>>([]);
@@ -873,7 +908,7 @@ function ScopedPluginsPage({ action }: { action: Action }) {
     void Promise.allSettled([
       action("manage", { operation: "plugins", projectId: selectedProjectId }),
       action("manage", { operation: "mcp", projectId: selectedProjectId }),
-      action("manage", { operation: "skills", projectId: selectedProjectId }),
+      readScopedSkills(workbench, selectedProjectId, copy.sectionUnavailable),
     ]).then(([pluginsRes, mcpRes, skillsRes]) => {
       if (!active || seq !== requestSeq.current) return;
       setPluginsSection(
@@ -901,7 +936,7 @@ function ScopedPluginsPage({ action }: { action: Action }) {
       setSkillsSection(
         skillsRes.status === "fulfilled"
           ? {
-              items: Array.isArray(skillsRes.value?.data) ? skillsRes.value.data : [],
+              items: skillsRes.value,
               error: "",
             }
           : {
@@ -914,7 +949,7 @@ function ScopedPluginsPage({ action }: { action: Action }) {
     return () => {
       active = false;
     };
-  }, [action, copy.sectionUnavailable, selectedProjectId]);
+  }, [action, copy.sectionUnavailable, selectedProjectId, workbench]);
 
   return (
     <div className="settings-sections" data-scoped-settings-page="plugins">
@@ -1352,8 +1387,7 @@ function ScopedProvidersPage({
             ? {
                 ...prev,
                 revision: receipt.revision ?? prev.revision,
-                providerRevision:
-                  receipt.providerRevision ?? receipt.revision ?? prev.providerRevision,
+                providerRevision: receipt.revision ?? prev.providerRevision,
                 defaultModel: receipt.defaultModel ?? {
                   providerId: chosen.providerId,
                   modelId: chosen.modelId,
@@ -1953,7 +1987,7 @@ function ScopedDiagnosticsPage({ action }: { action: Action }) {
     setLoading(true);
     setError("");
     try {
-      const value = await action("resources", { operation: "status" });
+      const value = await action("serviceStatus", {});
       setStatus(value);
     } catch (cause) {
       setError(currentErrorText(cause));
@@ -2222,7 +2256,7 @@ export function ScopedSettingsWorkspace({
   );
 
   const navGroups = useMemo(() => {
-    const groups = settingsNavigationGroups
+    const groups: SettingsNavigationGroup[] = settingsNavigationGroups
       .map((group) => ({
         ...group,
         label: t(group.label),
@@ -2243,7 +2277,7 @@ export function ScopedSettingsWorkspace({
       };
       const labsGroup = groups.find((group) => group.id === "labs");
       if (labsGroup) {
-        labsGroup.items.push(diagnosticsItem);
+        labsGroup.items = [...labsGroup.items, diagnosticsItem];
       } else {
         groups.push({
           id: "diagnostics",
@@ -2319,7 +2353,7 @@ export function ScopedSettingsWorkspace({
               <UsageDashboard action={action} readOnly />
             </Suspense>
           ) : activeTab === "plugins" ? (
-            <ScopedPluginsPage action={action} />
+            <ScopedPluginsPage action={action} workbench={services.workbench} />
           ) : activeTab === "browser" ? (
             <ScopedBrowserPage
               settings={effectiveSettings}

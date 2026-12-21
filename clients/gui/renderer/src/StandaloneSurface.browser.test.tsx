@@ -285,23 +285,8 @@ test("scoped Settings renders full 14-page navigation, hides Electron-only contr
             },
           };
         }
-        if (name === "manage") return { value: { data: [] } };
-        return undefined;
-      }),
-      command: vi.fn(async (name, params) => {
-        desktopCalls.push({ name, params: params as Record<string, unknown> });
-        if (name === "resources" && (params as Record<string, unknown>).operation === "hooks") {
+        if (name === "serviceStatus") {
           return {
-            ok: true,
-            value: {
-              revision: "h1",
-              hooks: [{ name: "lint", event: "PreToolUse", timeoutMs: 5000, enabled: true }],
-            },
-          };
-        }
-        if (name === "resources" && (params as Record<string, unknown>).operation === "status") {
-          return {
-            ok: true,
             value: {
               connected: true,
               busy: false,
@@ -314,7 +299,20 @@ test("scoped Settings renders full 14-page navigation, hides Electron-only contr
                   unresolvedTools: 0,
                 },
               ],
-              host: { generation: "abcdef123456", executableVersion: "0.2.0" },
+            },
+          };
+        }
+        if (name === "manage") return { value: { data: [] } };
+        return undefined;
+      }),
+      command: vi.fn(async (name, params) => {
+        desktopCalls.push({ name, params: params as Record<string, unknown> });
+        if (name === "resources" && (params as Record<string, unknown>).operation === "hooks") {
+          return {
+            ok: true,
+            value: {
+              revision: "h1",
+              hooks: [{ name: "lint", event: "PreToolUse", timeoutMs: 5000, enabled: true }],
             },
           };
         }
@@ -366,6 +364,10 @@ test("scoped Settings renders full 14-page navigation, hides Electron-only contr
       true,
     );
     expect(host.textContent).not.toContain("hooksSave");
+
+    navButtons.find((b) => /高级诊断|Advanced diagnostics/i.test(b.textContent ?? ""))!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("proj-1"));
+    expect(workbenchCalls).toContainEqual({ name: "serviceStatus", params: {} });
 
     // 切换到 Browser 页：空参读 runtime/effective，零 clearAll/install 按钮。
     navButtons.find((b) => /浏览器|Browser/i.test(b.textContent ?? ""))!.click();
@@ -835,6 +837,13 @@ test("scoped Plugins isolates project lists and never leaks Project A MCP rows w
       };
     }
     if (name === "manage" && params.projectId === "proj-a") {
+      if (params.operation === "skills") {
+        return {
+          value: {
+            data: [{ id: "alpha-skill", name: "Alpha skill", revision: "1", available: true }],
+          },
+        };
+      }
       if (params.operation === "mcp") {
         return { value: { data: [{ id: "alpha-mcp", name: "alpha-mcp", enabled: true }] } };
       }
@@ -863,6 +872,11 @@ test("scoped Plugins isolates project lists and never leaks Project A MCP rows w
   );
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("alpha-mcp"));
+    expect(host.textContent).toContain("Alpha skill");
+    expect(workbenchCall).toHaveBeenCalledWith("manage", {
+      operation: "skills",
+      projectId: "proj-a",
+    });
     // 2 个项目时 SettingsSelect 渲染 SegmentedControl 按钮，点击 Project B 切换项目。
     const projectBBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => (b.textContent ?? "").trim() === "Project B",
@@ -870,6 +884,7 @@ test("scoped Plugins isolates project lists and never leaks Project A MCP rows w
     expect(projectBBtn).toBeTruthy();
     projectBBtn!.click();
     await vi.waitFor(() => expect(host.textContent).not.toContain("alpha-mcp"));
+    expect(host.textContent).not.toContain("Alpha skill");
     expect(host.textContent).toMatch(/此项目下暂无法读取该列表|Unable to load this list/);
   } finally {
     dispose();

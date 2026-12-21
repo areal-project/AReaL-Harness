@@ -9,6 +9,9 @@ import {
   call,
   outcomeUnknown,
   type Action,
+  type CommandName,
+  type CommandParams,
+  type CommandResponse,
   type Data,
   type PlatformServices,
   type Snapshot,
@@ -605,7 +608,10 @@ export function StandaloneSurface({
     };
   }, [services, scoped]);
   const action = useCallback<Action>(
-    async (name, params) => {
+    async <N extends CommandName, P extends CommandParams<N>>(
+      name: N,
+      params: P,
+    ): Promise<CommandResponse<N, P>> => {
       const writeDesc =
         scoped && route.kind === "settings" ? resolveScopedWriteDescriptor(name, params) : null;
       try {
@@ -623,7 +629,7 @@ export function StandaloneSurface({
               })()
             : await call(services, name, params);
         if (writeDesc) window.nsh?.postMessage("hint:refresh");
-        return value as Awaited<ReturnType<Action>>;
+        return value as CommandResponse<N, P>;
       } catch (error) {
         if (writeDesc && outcomeUnknown(error) && error && typeof error === "object") {
           const commandId = (error as { commandId?: unknown }).commandId;

@@ -141,7 +141,8 @@ export function hostDesktopCommand(
     if (!DESKTOP_COMMANDS.has(name) || !client.writable("desktop.command"))
       throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
     if (scopedSettings) {
-      const op = typeof params.operation === "string" ? params.operation : "";
+      const op =
+        "operation" in params && typeof params.operation === "string" ? params.operation : "";
       const allowed =
         (name === "resources" && (op === "hooks" || op === "status")) ||
         ((name === "cloud" || name === "remoteControl") && op === "status") ||
