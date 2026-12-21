@@ -1,5 +1,6 @@
 //! 本机Main附件复用同一Core租约；订阅断开撤销工具宿主与专用连接。
 use super::*;
+use crate::server::browser_service::BrowserProvider;
 fn exact(value: &Value, keys: &[&str]) -> Result<()> {
     ensure!(
         value
@@ -23,41 +24,48 @@ impl Connections {
     pub(crate) async fn frontend_browser_lease(
         &self,
         host: &Rc<Host>,
-        _source: &str,
+        provider: &BrowserProvider,
         project: &str,
     ) -> Result<Option<String>> {
-        if self.browsers.owns(project) {
-            let _gate = self.browsers.attach.lock().await;
-            self.browsers.deployment()?.alive().await?;
-            if let Some(lease) = self.browsers.leases.borrow().get(project)
-                && self.workbench_identity(host, project, lease).is_ok()
-            {
-                return Ok(Some(lease.clone()));
-            }
-            let attached = self.workbench_desktop_attach(host, project).await?;
-            let lease = attached["lease"]
-                .as_str()
-                .context("INVALID_RESPONSE")?
-                .to_string();
-            self.browsers
-                .leases
-                .borrow_mut()
-                .insert(project.into(), lease.clone());
-            return Ok(Some(lease));
+        if matches!(provider, BrowserProvider::NativeWebView(page) if !page.alive())
+            || matches!(provider, BrowserProvider::DisabledForExternalMcp)
+            || (matches!(provider, BrowserProvider::HostChromium) && !self.browsers.owns(project))
+        {
+            return Ok(None);
         }
-        Ok(None)
+        let _gate = self.browsers.attach.lock().await;
+        if matches!(provider, BrowserProvider::HostChromium) {
+            self.browsers.deployment()?.alive().await?;
+        }
+        self.browsers.check_provider(project, provider)?;
+        if let Some(lease) = self.browsers.leases.borrow().get(project)
+            && self.workbench_identity(host, project, lease).is_ok()
+        {
+            return Ok(Some(lease.clone()));
+        }
+        let attached = self.workbench_desktop_attach(host, project).await?;
+        let lease = attached["lease"]
+            .as_str()
+            .context("INVALID_RESPONSE")?
+            .to_string();
+        self.browsers
+            .leases
+            .borrow_mut()
+            .insert(project.into(), lease.clone());
+        self.browsers.check_provider(project, provider)?;
+        Ok(Some(lease))
     }
     // 仅 Host 连接可以发布浏览器工具，桌面连接只订阅通知。
     pub(crate) fn frontend_project_ready(&self, host: &Rc<Host>, project: &str) {
         self.frontend_watch_notices(host, project);
-        if self.browsers.owns(project) {
+        if !self.browsers.router.disabled() && self.browsers.owns(project) {
             let host = host.clone();
             let project = project.to_owned();
             tokio::task::spawn_local(async move {
                 let _ = host
                     .schedules
                     .connections
-                    .frontend_publish_browser(&host, "", &project)
+                    .frontend_publish_browser(&host, &BrowserProvider::HostChromium, &project)
                     .await;
             });
         }
@@ -228,10 +236,10 @@ impl Connections {
     async fn frontend_publish_browser(
         &self,
         host: &Rc<Host>,
-        source: &str,
+        provider: &BrowserProvider,
         project: &str,
     ) -> Result<()> {
-        let Some(lease) = self.frontend_browser_lease(host, source, project).await? else {
+        let Some(lease) = self.frontend_browser_lease(host, provider, project).await? else {
             return Ok(());
         };
         let identity = self.workbench_identity(host, project, &lease)?;
@@ -254,6 +262,7 @@ impl Connections {
         {
             return Ok(());
         }
+        self.browsers.check_provider(project, provider)?;
         session
             .request(
                 "areal/task/tools/ready",
@@ -923,7 +932,7 @@ mod tests {
                 send(&mut event_writer,"subscribe","desktop.core.subscribe",json!({"sourceId":source_id,"options":{"binary":host.bin.join("areal"),"home":source.core_home,"guiProfile":source.profile,"hostHome":host.home,"harnessHome":source.legacy_service_home}})).await;
                 let subscribed=crate::wire::read(&mut events).await.unwrap().unwrap();assert!(subscribed.get("error").is_none(),"{subscribed}");let attachment=subscribed["result"]["attachmentId"].as_str().unwrap().to_owned();host.schedules.connections.frontend_project_ready(&host,"project");
                 let attached=host.schedules.connections.frontend_call(&host,&json!({"attachmentId":attachment,"call":"core.attach","params":{"sourceId":source_id,"projectId":"project"}})).await.unwrap();
-                assert!(host.schedules.connections.frontend_browser_lease(&host,&source_id,"project").await.unwrap().is_none());
+                assert!(host.schedules.connections.frontend_browser_lease(&host,&BrowserProvider::HostChromium,"project").await.unwrap().is_none());
                 let lease=attached["lease"].as_str().unwrap().to_owned();
                 let session=host.schedules.connections.terminals.borrow()[&lease].clone();
                 assert_eq!(host.schedules.connections.terminals.borrow().len(),1);

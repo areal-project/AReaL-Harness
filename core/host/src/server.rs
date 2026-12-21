@@ -54,6 +54,8 @@ mod remote_commands;
 mod resource_inspections;
 #[path = "resources.rs"]
 mod resources;
+#[path = "runtime_drain.rs"]
+pub(super) mod runtime_drain;
 #[path = "schedule_connection.rs"]
 pub(crate) mod schedule_connection;
 #[path = "schedules.rs"]
@@ -382,6 +384,8 @@ struct ConnectionGuard {
 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
+        self.host.loopback.revoke_native(&self.id);
+        self.host.browsers().router.disconnect(&self.id);
         self.host.clients.borrow_mut().remove(&self.id);
         self.host.changed();
         self.host
@@ -429,6 +433,14 @@ impl ReceiptState {
         Self::of(receipt) == Some(state)
     }
 }
+#[derive(Clone, Copy)]
+enum PendingIntent {
+    Activate,
+    RuntimeDrain,
+    Stop(StopStrategy),
+    HostStopLocked(StopStrategy),
+}
+
 impl Operation {
     /// 只有自己和全部停止目标都已结算才算结算；状态未知一律当未结算保留。
     fn settled(&self) -> bool {
@@ -1287,6 +1299,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     );
     let hello: Hello = serde_json::from_value(request.params)?;
     ensure!(hello.auth_token == host.token, "unauthorized");
+    let nsh = hello.capabilities.iter().any(|v| v == "nativeNshDesktopV1");
+    let native = hello.capabilities.iter().any(|v| v == "browserNativeV1");
+    let (native_tx, mut native_rx) = tokio::sync::mpsc::channel::<Value>(8);
     let stop_blockers = hello.capabilities.iter().any(|v| v == "stopBlockersV1");
     let runtime = hello.capabilities.iter().any(|v| v == "browserRuntimeV1");
     let browser_enabled =
@@ -1301,6 +1316,18 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
+    if hello.capabilities.iter().any(|v| v == "workbenchSourceV1")
+        && let Some(caps) = response["result"]["capabilities"].as_array_mut()
+    {
+        let state = host.gateway.workbench.source_status(&host);
+        caps.push(json!(format!("workbenchSourceV1/{state}")));
+    }
+    if nsh && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("nativeNshDesktopV1"));
+    }
+    if native && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("browserNativeV1"));
+    }
     if stop_blockers && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("stopBlockersV1"));
     }
@@ -1364,6 +1391,11 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         // 仅在宿主变更通知或周期对账触发时刷新订阅，避免每条流式事件与常规请求都全量探测所有项目。
         let mut refresh_subscription = false;
         tokio::select! {
+            Some(event)=native_rx.recv(), if native => {
+                if host.browsers().router.current_exec(&connection.id,&event) {
+                    wire::write(&mut writer,&event).await?;
+                }
+            }
             _=browser_tick.tick(),if browser.as_ref().is_some_and(|client| !client.subscriptions.borrow().is_empty())=>{
                 let events=browser.as_ref().unwrap().subscriptions.borrow_mut().poll(&host)?;
                 for event in events{write_local_frame(&mut writer,&json!({"version":1,"method":event["event"],"params":event}),frame_limit).await?;}
@@ -1379,6 +1411,37 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
             value=wire::read_buffered_limit(&mut reader,&mut frame_bytes,frame_limit)=> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
+                // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
+                if request.method=="web.nativeNshTicket" || request.method=="web.nativeNshRevoke" {
+                    let result = (|| -> Result<Value> {
+                        ensure!(nsh && request.version == VERSION && !request.id.is_empty(),error("forbidden","Native desktop channel required"));
+                        let input:areal_protocol::host::LocalNativeNshParams=serde_json::from_value(request.params)?;
+                        host.generation(&input.expected_generation)?;
+                        if request.method=="web.nativeNshRevoke" {
+                            host.loopback.revoke_native(&connection.id);
+                            return Ok(serde_json::to_value(host.loopback.endpoint()?)?);
+                        }
+                        host.admission()?;
+                        Ok(serde_json::to_value(host.loopback.native_ticket(&connection.id, input.expected_generation)?)?)
+                    })();
+                    let response=match result {
+                        Ok(result)=>json!({"version":VERSION,"id":request.id,"result":result}),
+                        Err(e)=>json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)}),
+                    };
+                    wire::write(&mut writer,&response).await?;
+                    continue;
+                }
+                if request.method=="browser.native.register" || request.method=="browser.native.focusChanged" || request.method=="browser.native.result" {
+                    let result = if native && request.version==VERSION && !request.id.is_empty() && request.id.len()<=64 {
+                        host.browsers().router.local(&host.identity.generation,&connection.id,&native_tx,&request)
+                    } else { Err(error("forbidden","Native channel required")) };
+                    let response=match result {
+                        Ok(result)=>json!({"version":VERSION,"id":request.id,"result":result}),
+                        Err(e)=>json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)}),
+                    };
+                    wire::write(&mut writer,&response).await?;
+                    continue;
+                }
                 if request.method=="browser.runtime.status" || request.method=="browser.runtime.install" || request.method=="browser.runtime.import" || request.method=="browser.runtime.cancel" || request.method=="browser.runtime.prune" {
                     let result = if runtime && request.version == VERSION && !request.id.is_empty() {
                         host.runtime_rpc(&request.method,request.params,None).await
@@ -2604,6 +2667,7 @@ impl Host {
             }
             "projects.register" => self.register(serde_json::from_value(params)?).await,
             "project.ensure" => self.ensure(serde_json::from_value(params)?).await,
+            "project.runtimeDrain" => self.runtime_drain(serde_json::from_value(params)?).await,
             "project.stop" => self.stop_project(serde_json::from_value(params)?).await,
             "host.stop" => self.stop_host(serde_json::from_value(params)?).await,
             "host.release" => self.release_when_unused(serde_json::from_value(params)?),
@@ -3260,8 +3324,12 @@ impl Host {
         if self.receipt(&input.request_id)?.is_none() {
             self.reconcile_pending_blockers_locked(&input.project_id, &input.request_id)
                 .await?;
-            self.check_pending(&input.project_id, &input.request_id, true)
-                .await?;
+            self.check_pending(
+                &input.project_id,
+                &input.request_id,
+                PendingIntent::Activate,
+            )
+            .await?;
             self.admission()?;
         }
         let origin = if live.is_some() {
@@ -3935,7 +4003,8 @@ impl Host {
             return Ok(false);
         }
         let service: Service = storage::read(&service_path)?;
-        Ok(service.identity.data_dir == registration.data_dir
+        Ok(service.identity.service_id == instance
+            && service.identity.data_dir == registration.data_dir
             && service.identity.workspace == registration.workspace
             && matches!(&service.owner, Some(Owner::Host { host_id, .. }) if host_id == &self.identity.host_id)
             && (service.identity.generation != generation
@@ -3948,8 +4017,7 @@ impl Host {
         &self,
         project_id: &str,
         current: &str,
-        activating: bool,
-        global_stop: bool,
+        intent: PendingIntent,
     ) -> Result<Option<Value>> {
         for path in storage::json_records(&self.home.join("host/operations"), false)? {
             let record: Operation = storage::read(&path)?;
@@ -3960,7 +4028,7 @@ impl Host {
                     .as_str()
                     .is_some_and(|generation| generation != self.identity.generation);
                 // 仅在目标服务已停止或被替换时放行后继，保留原代未结算回执。
-                let allow_superseded = activating
+                let allow_superseded = matches!(intent, PendingIntent::Activate)
                     || self.previous_generation_stop(&record.receipt)
                     || (prior_host_generation && self.stop_admission.app_run_id.is_some());
                 for target in targets {
@@ -3999,11 +4067,23 @@ impl Host {
                         | ReceiptState::SettlementIncomplete
                 )
             ) {
-                if global_stop && self.inactive_ensure(project_id, &record).await {
+                if matches!(intent, PendingIntent::HostStopLocked(_))
+                    && self.inactive_ensure(project_id, &record).await
+                {
                     continue;
                 }
-                // 旧停止请求只可作用于原服务代际。允许启动后继，不修改原回执。
-                if activating
+                // 显式取消可接管未决轮换。旧轮换仅约束原服务，历史回执留作审计。
+                let drain = record.receipt["method"] == "project.runtimeDrain";
+                if drain
+                    && matches!(
+                        intent,
+                        PendingIntent::Stop(StopStrategy::Cancel)
+                            | PendingIntent::HostStopLocked(StopStrategy::Cancel)
+                    )
+                {
+                    continue;
+                }
+                if (matches!(intent, PendingIntent::Activate) || drain)
                     && record.receipt["version"] == VERSION
                     && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
                         .is_ok()
@@ -4054,6 +4134,10 @@ impl Host {
             {
                 continue;
             }
+            if record.receipt["method"] == "project.runtimeDrain" {
+                self.drain_result(record)?;
+                continue;
+            }
             if record.receipt["method"] == "project.ensure" {
                 if let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned)
                     && wire::operation_path(&self.home, &id) == path
@@ -4099,9 +4183,14 @@ impl Host {
         }
         Ok(())
     }
-    async fn check_pending(&self, project_id: &str, current: &str, activating: bool) -> Result<()> {
+    async fn check_pending(
+        &self,
+        project_id: &str,
+        current: &str,
+        intent: PendingIntent,
+    ) -> Result<()> {
         if let Some(blocker) = self
-            .find_pending_blocker(project_id, current, activating, false)
+            .find_pending_blocker(project_id, current, intent)
             .await?
         {
             let reason = blocker["reason"]
@@ -4209,7 +4298,8 @@ impl Host {
         self.admission()?;
         self.reconcile_pending_blockers_locked(id, &input.request_id)
             .await?;
-        self.check_pending(id, &input.request_id, false).await?;
+        self.check_pending(id, &input.request_id, PendingIntent::Stop(input.strategy))
+            .await?;
         let instance = Self::service_id(&self.slots.borrow()[id].registration);
         let service = areal_local_service::status(&self.home, &instance).await?;
         if input.service_generation.as_deref() != Some(&service.identity.generation) {
@@ -4325,7 +4415,7 @@ impl Host {
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
             if self
-                .find_pending_blocker(id, &input.request_id, false, false)
+                .find_pending_blocker(id, &input.request_id, PendingIntent::Stop(input.strategy))
                 .await?
                 .is_some()
             {
@@ -4342,6 +4432,21 @@ impl Host {
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         self.gateway.local_relay.quiesce(true);
         self.changed();
+        if matches!(input.strategy, StopStrategy::IfIdle) && self.browsers().blocks_idle_stop() {
+            // 浏览器忙态属于 Host 自身的准入边界，不能伪装成某个项目拒绝，
+            // 也不能关闭页面或改变现有 cancel 语义。
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!(
+                "Host has activeBrowserPages; wait for browser activity to finish before restarting"
+            );
+            self.save_host_stop(&input.request_id, &digest, &receipt)?;
+            return Ok(receipt);
+        }
         if matches!(input.strategy, StopStrategy::IfIdle) && self.bots.in_flight_commands() > 0 {
             // 此时 Host 已关闭新 bots.command 准入；在触碰任何项目服务之前直接结算为 blocked。
             receipt
@@ -4460,6 +4565,9 @@ impl Host {
         let Some(mut record) = self.receipt(id)? else {
             return Ok(None);
         };
+        if record.receipt["method"] == "project.runtimeDrain" {
+            return self.drain_result(record).map(Some);
+        }
         if record.receipt["method"] == "project.ensure"
             && let Some(project) = record.receipt["projectId"].as_str()
         {

@@ -313,6 +313,7 @@ impl Session {
             "FORBIDDEN"
         );
         let record = self.browser_record(request, project, &target, &Value::Null, digest)?;
+        let activity = service.begin_command();
         self.admit_browser(alias, project, &record)?;
         let host = self.host.clone();
         let principal = self.peer.clone();
@@ -322,6 +323,7 @@ impl Session {
         let identity = target;
         // 准入后由独立任务持锁到原回执落盘，断线不能重放清理或导入。
         let result = tokio::task::spawn_local(async move {
+            let _activity = activity;
             let _lock = exclusive;
             let service = host.browsers();
             let key = id(&input["commandId"])?;
@@ -688,6 +690,10 @@ impl Session {
         if input || hybrid {
             ensure!(
                 client.interactive
+                    && client
+                        .desktop
+                        .as_ref()
+                        .is_some_and(|ticket| ticket.bound(&self.host, &self.connection))
                     && self.browser_authority().interactive(&self.host, &self.peer)
                     && (!hybrid || params["frames"] == true),
                 "FORBIDDEN"
@@ -816,10 +822,16 @@ impl Session {
             Ok(())
         };
         intent()?;
+        let activity = (!is_read(method)).then(|| service.begin_command());
+        let mut pending_browser = None;
         let page = if open {
             let connections = &self.host.schedules.connections;
             let lease = connections
-                .frontend_browser_lease(&self.host, &self.source_id, &project)
+                .frontend_browser_lease(
+                    &self.host,
+                    &crate::server::browser_service::BrowserProvider::HostChromium,
+                    &project,
+                )
                 .await?
                 .context("PROVIDER_LOST")?;
             authorize()?;
@@ -844,6 +856,19 @@ impl Session {
                 return Ok(result);
             }
             intent()?;
+            // 后台和 CLI 线程可能没有前台发送记录，显式打开成功才绑定 Chromium。
+            if !service.router.disabled() {
+                pending_browser = service
+                    .router
+                    .pending_turn(
+                        &project,
+                        generation,
+                        thread,
+                        &crate::server::browser_service::BrowserProvider::HostChromium,
+                        &lease,
+                    )?
+                    .map(|pending| (pending, thread.to_owned()));
+            }
             service.reserve(&self.peer, &project, lease, authority.clone(), params)?
         } else {
             let page = service.lookup(page_ref, &self.peer, &project)?;
@@ -943,6 +968,7 @@ impl Session {
         let scope = project.clone();
         // 断开客户端不能取消已经持久准入的操作。未证实的请求不再派发。
         let task = tokio::task::spawn_local(async move {
+            let _activity = activity;
             let policy = record_policy(&record, &scope)?;
             let result = page
                 .perform(&host, &operation, &input, &key, intent, &policy)
@@ -953,6 +979,11 @@ impl Session {
             let result = page.authorized(&host, &policy).and(result);
             let value = match result {
                 Ok(extra) => {
+                    if extra.get("error").is_none()
+                        && let Some((pending, thread)) = pending_browser
+                    {
+                        pending.commit(&host.browsers().router, &thread, None);
+                    }
                     if operation == "browser.session.open"
                         && extra.get("error").is_some()
                         && page.snapshot()["cleanupConfirmed"] == true
@@ -1155,6 +1186,48 @@ mod tests {
         stream["codec"] = json!("jpeg");
         assert!(validate("browser.session.subscribe", &stream).is_err());
     }
+    #[tokio::test]
+    async fn remote_cannot_negotiate_or_use_desktop_input_and_frames() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(crate::server::schedules::tests::fixture(root.path()));
+        let page = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"pageId":uuid(),"providerGeneration":uuid(),"sessionId":uuid()});
+        let fence = json!({"page":page,"documentGeneration":1,"pageGeneration":1,"controlEpoch":1});
+        let context = json!({"projectId":"p","serviceGeneration":"s","gatewayGeneration":host.identity.generation,"grantRevision":0});
+        for kind in [
+            gateway_owner::TransportKind::Direct,
+            gateway_owner::TransportKind::Relay,
+        ] {
+            let mut session = Session::local(host.clone(), uuid()).unwrap();
+            session.local = false;
+            session.kind = kind;
+            let _client = host.browsers().connect(
+                &session.connection,
+                false,
+                gateway_owner::LocalSession::browser_methods(|_| true, true, true),
+            );
+            let hello = session.describe(true);
+            let caps = hello["negotiatedCapabilities"].as_array().unwrap();
+            assert!(caps.contains(&json!("browserPageV1")));
+            assert!(!caps.contains(&json!("browserInteractiveV1")));
+            for (method, params) in [
+                (
+                    "browser.page.command",
+                    json!({"op":"input","fence":fence,"event":{"kind":"insertText","text":"test"}}),
+                ),
+                (
+                    "browser.session.subscribe",
+                    json!({"page":page,"frames":true,"maxFps":60,"codec":"hybrid"}),
+                ),
+            ] {
+                let error = session
+                    .browser_request(method, &json!({"context":context,"params":params}))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "FORBIDDEN");
+            }
+        }
+    }
+
     #[test]
     fn browser_input_rejects_extra_fields_and_resource_overflow() {
         let mut p = json!({"target":{"projectId":"p","threadId":"t","serviceGeneration":"s"},"viewport":{"width":800,"height":600,"scale":1}});

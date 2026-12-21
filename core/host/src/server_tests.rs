@@ -1616,9 +1616,13 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
     host.reconcile_pending_blockers_locked("project", "next-host-stop")
         .await
         .unwrap();
-    host.check_pending("project", "next-host-stop", false)
-        .await
-        .expect("settled single-project stop must no longer block host.stop");
+    host.check_pending(
+        "project",
+        "next-host-stop",
+        PendingIntent::Stop(StopStrategy::IfIdle),
+    )
+    .await
+    .expect("settled single-project stop must no longer block host.stop");
     let updated: Operation =
         storage::read(&wire::operation_path(&host.home, &settled_req)).unwrap();
     assert_eq!(updated.receipt["state"], "blocked");
@@ -1646,11 +1650,15 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
         .await
         .unwrap();
     let err = host
-        .check_pending("project", "next-host-stop", false)
+        .check_pending(
+            "project",
+            "next-host-stop",
+            PendingIntent::Stop(StopStrategy::IfIdle),
+        )
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains(&unknown_req));
-    host.check_pending("project", "next-activation", true)
+    host.check_pending("project", "next-activation", PendingIntent::Activate)
         .await
         .unwrap();
     assert_eq!(
@@ -3347,11 +3355,15 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
     )
     .unwrap();
     let err = host
-        .check_pending("project", "next-stop", false)
+        .check_pending(
+            "project",
+            "next-stop",
+            PendingIntent::Stop(StopStrategy::IfIdle),
+        )
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains(&same_gen_req));
-    host.check_pending("project", "next-activate", true)
+    host.check_pending("project", "next-activate", PendingIntent::Activate)
         .await
         .expect("stopped target from earlier host stop must allow successor activation");
 }
@@ -3609,4 +3621,34 @@ async fn check_fresh_host_stop(case: OldStop) {
     }
     assert_eq!(result["state"], "completed");
     task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn bot_command_alone_blocks_idle_host_stop() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    let command = host.bots.hold_command();
+    let receipt = host
+        .stop_host(Stop {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            strategy: StopStrategy::IfIdle,
+            suppress_scheduling: true,
+            project_id: None,
+            service_generation: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipt["state"], "blocked");
+    assert_eq!(receipt["hostBlocked"], true);
+    assert_eq!(receipt["projects"], json!([]));
+    assert!(
+        receipt["message"]
+            .as_str()
+            .unwrap()
+            .contains("bot commands")
+    );
+    host.admission().unwrap();
+    drop(command);
+    assert_eq!(host.bots.in_flight_commands(), 0);
 }

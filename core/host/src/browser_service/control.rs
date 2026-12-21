@@ -685,11 +685,7 @@ impl BrowserService {
             let media = page.media(host, "item/tool/call", params, &result).await?;
             page.authorized(host, &required)?;
             page.validate(fence)?;
-            let text = json!({"pageId":fence["page"]["pageId"],"observationId":media["captureId"],"width":media["width"],"height":media["height"]});
-            result = json!({"success":true,"contentItems":[
-                {"type":"inputText","text":text.to_string()},
-                {"type":"arealMedia","modality":"image","media":{"uri":media["mediaRef"],"mimeType":"image/png","sizeBytes":media["sizeBytes"]}}
-            ]});
+            result = capture::tool_media(&fence["page"]["pageId"], &media);
         }
         if !prepare && result["success"] == true {
             let tab_id = nested.get("tabId").unwrap_or(&fence["page"]["pageId"]);
@@ -749,3 +745,6 @@ impl BrowserService {
         Ok(result)
     }
 }
+
+mod native;
+pub(super) use native::target;

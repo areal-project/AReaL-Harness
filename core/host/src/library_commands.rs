@@ -340,7 +340,7 @@ pub(super) fn apply(state: &mut Value, request: &Value, view: &ContextView) -> R
     Ok(())
 }
 
-fn validate_non_navigation_setting(key: &str, value: &Value) -> Result<Value> {
+pub(super) fn validate_non_navigation_setting(key: &str, value: &Value) -> Result<Value> {
     if matches!(
         key,
         "permissionNotifications"

@@ -33,12 +33,33 @@ fn standalone_query(query: &str) -> bool {
                 .is_some_and(|(project, thread)| valid_id(project) && valid_id(thread)))
 }
 
+fn surface_route(path: &str, query: Option<&str>) -> bool {
+    match (path, query) {
+        ("/settings" | "/tasks" | "/bots", None) => true,
+        ("/trajectory", Some(q)) => q
+            .strip_prefix("projectId=")
+            .and_then(|q| q.split_once("&threadId="))
+            .is_some_and(|(p, t)| scoped::identifier(p) && scoped::identifier(t)),
+        _ => false,
+    }
+}
+
 pub(super) fn reject_invalid_target<B>(
     origin: &str,
     request: &Request<B>,
 ) -> Option<Response<Full<Bytes>>> {
-    let valid = request.uri().query().is_none_or(|query| {
-        request.method() == Method::GET && request.uri().path() == "/" && standalone_query(query)
+    let valid = (if matches!(
+        request.uri().path(),
+        "/settings" | "/tasks" | "/bots" | "/trajectory"
+    ) {
+        request.method() == Method::GET
+            && surface_route(request.uri().path(), request.uri().query())
+    } else {
+        request.uri().query().is_none_or(|query| {
+            request.method() == Method::GET
+                && request.uri().path() == "/"
+                && standalone_query(query)
+        })
     }) && request.uri().authority().is_none()
         && request.headers().get_all("host").iter().count() == 1
         && request
@@ -62,7 +83,8 @@ pub(super) async fn request(
 ) -> Response<Full<Bytes>> {
     let path = request.uri().path().to_owned();
     if path.starts_with("/host/auth/") {
-        if request.method() != Method::POST
+        if (path == "/host/auth/surface-ticket" && request.headers().contains_key("cookie"))
+            || request.method() != Method::POST
             || request.headers().get_all("origin").iter().count() != 1
             || request
                 .headers()
@@ -85,6 +107,7 @@ pub(super) async fn request(
                     .to_bytes();
             let params: Value = serde_json::from_slice(&body)?;
             match path.as_str() {
+                "/host/auth/surface-ticket" => host.loopback.redeem_surface(host, None, params),
                 "/host/auth/challenge" => host
                     .loopback
                     .browser
@@ -143,7 +166,7 @@ pub(super) async fn request(
         Ok(value) => value,
         Err(_) => return response(StatusCode::BAD_REQUEST, Bytes::new(), "text/plain"),
     };
-    let relative = if decoded == "/" {
+    let relative = if decoded == "/" || surface_route(&path, request.uri().query()) {
         "index.html"
     } else {
         decoded.trim_start_matches('/')

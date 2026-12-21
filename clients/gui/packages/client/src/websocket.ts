@@ -1,7 +1,7 @@
 import { browserOffers as offeredGroups } from "./browser.js";
 import type { HostStatus, LoopbackHelloParams } from "./protocol.js";
 import { readHostBootstrap, record, type HostBootstrap } from "./bootstrap.js";
-import type { JsonObject } from "./read-state.js";
+import { readScopedSettingsCapabilities, type JsonObject } from "./read-state.js";
 import type {
   HostClientOptions,
   HostCommandContext,
@@ -92,6 +92,7 @@ export async function connectWebSocket(
   ];
   const browserReads = new Set<string>();
   const browserWrites = new Set<string>();
+  const scopedSettingsReads = new Set<string>();
   if (browser) socket.binaryType = "arraybuffer";
   let sequence = 0;
   const pending = new Map<string, Pending>();
@@ -109,8 +110,13 @@ export async function connectWebSocket(
     new Promise<unknown>((resolve, reject) => {
       if (!current() || socket.readyState !== WebSocket.OPEN)
         return reject(clientError("DISCONNECTED", "Connection unavailable"));
+      const scopedSettingsBrowserRead =
+        options.scopedSurface === "settings" &&
+        (method === "browser.runtime.status" || method === "browser.provider.effective") &&
+        scopedSettingsReads.has(method);
       if (
         method.startsWith("browser.") &&
+        !scopedSettingsBrowserRead &&
         (!browserReads.has(method) || !context?.serviceGeneration)
       )
         return reject(Error("Browser query unavailable"));
@@ -276,29 +282,31 @@ export async function connectWebSocket(
       bootstrap = undefined;
       void request("hello", {
         protocolVersions: [1],
-        capabilities: options.writes
-          ? [
-              "gui-read-v1",
-              "gui-write-v1",
-              ...browserOffers,
-              ...(browser
-                ? ["browserFramesV1", ...(options.browserChannel ? ["browserInteractiveV1"] : [])]
-                : []),
-              "persistedHistoryV1",
-              "sessionWatchPersistedV1",
-              "sessionOpenAutoV1",
-              "activationErrorV1",
-              "conversationTextAppendV1",
-            ]
-          : [
-              "gui-read-v1",
-              ...browserOffers,
-              "persistedHistoryV1",
-              "sessionWatchPersistedV1",
-              "sessionOpenAutoV1",
-              "activationErrorV1",
-              "conversationTextAppendV1",
-            ],
+        capabilities: options.scopedSurface
+          ? ["gui-read-v1", "gui-write-v1", "surface-v1"]
+          : options.writes
+            ? [
+                "gui-read-v1",
+                "gui-write-v1",
+                ...browserOffers,
+                ...(browser
+                  ? ["browserFramesV1", ...(options.browserChannel ? ["browserInteractiveV1"] : [])]
+                  : []),
+                "persistedHistoryV1",
+                "sessionWatchPersistedV1",
+                "sessionOpenAutoV1",
+                "activationErrorV1",
+                "conversationTextAppendV1",
+              ]
+            : [
+                "gui-read-v1",
+                ...browserOffers,
+                "persistedHistoryV1",
+                "sessionWatchPersistedV1",
+                "sessionOpenAutoV1",
+                "activationErrorV1",
+                "conversationTextAppendV1",
+              ],
         ticket,
         expectedGeneration: generation,
       } satisfies LoopbackHelloParams)
@@ -311,6 +319,11 @@ export async function connectWebSocket(
             !value.negotiatedCapabilities.includes("gui-read-v1")
           )
             throw new Error("Host read contract unavailable");
+          if (
+            options.scopedSurface &&
+            (!Array.isArray(value.capabilities) || !value.capabilities.includes("surface-v1"))
+          )
+            throw new Error("Scoped Host unavailable");
           if (typeof value.connectionId !== "string" || value.gatewayGeneration !== generation)
             throw new Error("Invalid Host connection identity");
           const writable =
@@ -345,6 +358,18 @@ export async function connectWebSocket(
                 browserWrites.add(m);
             }
           }
+          const methods = Array.isArray(value.methods)
+            ? (value.methods as unknown[]).filter(
+                (method): method is string => typeof method === "string",
+              )
+            : undefined;
+          if (options.scopedSurface === "settings" && methods) {
+            for (const m of methods) scopedSettingsReads.add(m);
+          }
+          const scopedSettingsCapabilities =
+            options.scopedSurface === "settings"
+              ? readScopedSettingsCapabilities(value.scopedSettingsCapabilities)
+              : undefined;
           connectionIdentity = {
             hostId,
             hostGeneration: generation,
@@ -354,6 +379,8 @@ export async function connectWebSocket(
             persistedHistory: value.negotiatedCapabilities.includes("persistedHistoryV1"),
             persistedWatch: value.negotiatedCapabilities.includes("sessionWatchPersistedV1"),
             sessionOpenAuto: value.negotiatedCapabilities.includes("sessionOpenAutoV1"),
+            ...(methods ? { methods } : {}),
+            ...(scopedSettingsCapabilities ? { scopedSettingsCapabilities } : {}),
             ...(writable
               ? {
                   writeMethods: (value.writeMethods as unknown[]).filter(
@@ -468,6 +495,10 @@ export async function connectWebSocket(
     };
   });
   try {
+    if (options.scopedSurface && connectionIdentity) {
+      connected = true;
+      return { transport, identity: connectionIdentity, status: undefined };
+    }
     const result = await request("host.status", {});
     if (!record(result) || result.hostId !== hostId || result.generation !== generation)
       throw new Error("Host identity changed");

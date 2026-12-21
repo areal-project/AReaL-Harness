@@ -257,3 +257,69 @@ async fn rotation_replies_with_its_own_fence_and_never_closes_on_late_evidence()
         scenario(strategy, "scope.get", false).await;
     }
 }
+
+#[tokio::test]
+async fn turn_wins_against_stale_automatic_probe_and_explicit_rotation() {
+    let runtime = RuntimeProbe::new("runtime.status").await;
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (entered, mut events) = mpsc::unbounded_channel();
+    let engine = Engine::open_with_runtime(
+        store.path(),
+        Arc::new(Controlled {
+            entered,
+            calls: AtomicUsize::new(0),
+        }),
+        Limits::default(),
+        RuntimeConfig {
+            client: runtime.client.clone(),
+            workspace: workspace.path().to_owned(),
+            writable: true,
+            command_scope: None,
+            command_scratch: None,
+        },
+    )
+    .unwrap();
+    let thread = engine
+        .create(workspace.path().display().to_string())
+        .await
+        .unwrap();
+    let deadline = Duration::from_secs(5);
+    // 自动巡检先进入盘点。显式维护与新 Turn 在旧 Runtime 响应返回前到达。
+    let automatic = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.server_status().await }
+    });
+    tokio::time::timeout(deadline, runtime.entered.notified())
+        .await
+        .unwrap();
+    let explicit = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.drain("runtimeRotation".into(), 0).await }
+    });
+    tokio::task::yield_now().await;
+    tokio::time::timeout(
+        deadline,
+        engine.start(&thread.id, vec![Input::text("hold")]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!automatic.is_finished());
+    assert!(!explicit.is_finished());
+    runtime.release.notify_one();
+    let _probe = automatic.await.unwrap();
+    let blocked = explicit.await.unwrap().unwrap();
+    assert_eq!(blocked["draining"], false);
+    assert_eq!(blocked["capacity"]["activeTurns"], 1);
+    tokio::time::timeout(deadline, events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    // 即使旧巡检仍认为可以轮换，真正关闭准入时也必须再验证。
+    let retry = engine.drain("runtimeRotation".into(), 0).await.unwrap();
+    assert_eq!(retry["draining"], false);
+    assert_eq!(retry["acceptingWork"], true);
+    engine.shutdown().await;
+    runtime.close().await;
+}

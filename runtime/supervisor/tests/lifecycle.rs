@@ -855,6 +855,12 @@ async fn cumulative_output_admission_identifies_the_exhausted_ancestor_even_afte
             runtime.start(process(&runtime, &scope)).await.unwrap_err(),
         ] {
             assert_eq!(error.code, ErrorCode::ResourceExhausted);
+            assert!(
+                error
+                    .details
+                    .as_ref()
+                    .is_none_or(|d| d["reason"] != "scopeCapacityReached")
+            );
             assert_eq!(
                 error.details.unwrap(),
                 serde_json::json!({"reason":if root_limit == 1 {"RUNTIME_CUMULATIVE_OUTPUT_EXHAUSTED"} else {"SCOPE_CUMULATIVE_OUTPUT_EXHAUSTED"}, "resource":"outputBytes", "rootExhausted":root_limit == 1,"used":1,"limit":1,"runtimeEpoch":info.runtime_epoch})
@@ -978,10 +984,16 @@ async fn revoking_a_plugin_generation_fences_future_scopes_and_closes_descendant
         );
     }
     assert_eq!(
-        runtime
-            .create_scope(child(&runtime, &root))
-            .unwrap_err()
-            .code,
+        {
+            let error = runtime.create_scope(child(&runtime, &root)).unwrap_err();
+            assert!(
+                error
+                    .details
+                    .as_ref()
+                    .is_none_or(|d| d["reason"] != "scopeCapacityReached")
+            );
+            error.code
+        },
         ErrorCode::ScopeClosed
     );
     runtime
@@ -1609,11 +1621,19 @@ async fn nested_scopes_share_parent_capacity_and_revoke_only_owned_resources() {
         .unwrap();
     let q = runtime.start(process(&runtime, &b.scope_id)).await.unwrap();
     assert_eq!(
-        runtime
-            .start(process(&runtime, &b.scope_id))
-            .await
-            .unwrap_err()
-            .code,
+        {
+            let error = runtime
+                .start(process(&runtime, &b.scope_id))
+                .await
+                .unwrap_err();
+            assert!(
+                error
+                    .details
+                    .as_ref()
+                    .is_none_or(|d| d["reason"] != "scopeCapacityReached")
+            );
+            error.code
+        },
         ErrorCode::ResourceExhausted
     );
     runtime.revoke(&a.scope_id).unwrap();
@@ -1834,6 +1854,11 @@ async fn explicit_rejection_releases_reservation_but_lost_cleanup_remains_unknow
         ErrorCode::CleanupFailed
     );
     assert_eq!(runtime.scope(&root).unwrap().state, ScopeState::Revoking);
+    let bucket = &runtime.status()["scopeSummary"][0];
+    assert_eq!(bucket["ownerKind"], "root");
+    assert_eq!(bucket["activeCount"], 0);
+    assert_eq!(bucket["revokingCount"], 1);
+    assert_eq!(bucket["retainedClosedCount"], 0);
     assert_eq!(runtime.scope(&root).unwrap().active_processes, 1);
     assert_eq!(
         runtime.process(&p.process_id).unwrap().state,
@@ -3173,4 +3198,62 @@ fn browser_workspace_profile_excludes_stale_clears_and_isolates_data() {
     assert!(acquire("one").is_err());
     assert_eq!(fs::read(b.data().join("Cookies")).unwrap(), b"login");
     assert!(b.cache().join("cached").exists());
+}
+
+#[tokio::test]
+async fn scope_capacity_only_reports_retained_and_active_owners_without_raw_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::read_only(dir.path().into());
+    config.max_scopes = 20;
+    let runtime = Supervisor::new(config, Executor::new(false)).unwrap();
+    let root = runtime.connection_info().root_scope_id;
+    for i in 1..20 {
+        let mut request = child(&runtime, &root);
+        request.owner.task_id = format!("/private/prompt-{i}");
+        request.owner.plugin_instance_id = (i == 3).then(|| "private-plugin".into());
+        let source = match i {
+            1 => Some(ScopeSource::Turn),
+            2 => Some(ScopeSource::Terminal),
+            _ => None,
+        };
+        let scope = runtime.create_owned_scope(source, request).unwrap();
+        if i % 2 == 0 {
+            runtime.revoke(&scope.scope_id).unwrap();
+        }
+    }
+    let error = runtime.create_scope(child(&runtime, &root)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::ResourceExhausted);
+    let details = error.details.unwrap();
+    assert_eq!(details["reason"], "scopeCapacityReached");
+    assert_eq!(
+        details["scopes"],
+        serde_json::json!({"used":20,"limit":20,"active":11,"revoking":0,"retainedClosed":9})
+    );
+    let status = runtime.status();
+    assert_eq!(details["runtimeEpoch"], status["runtimeEpoch"]);
+    let summary = status["scopeSummary"].as_array().unwrap();
+    assert!(summary.len() <= 16 && !status.to_string().contains("prompt"));
+    assert_eq!(
+        summary
+            .iter()
+            .map(|b| b["retainedClosedCount"].as_u64().unwrap())
+            .sum::<u64>(),
+        9
+    );
+    assert_eq!(
+        summary
+            .iter()
+            .map(|b| b["activeCount"].as_u64().unwrap())
+            .sum::<u64>(),
+        11
+    );
+    assert!(!status.to_string().contains("private-plugin"));
+    for kind in ["root", "turn", "terminal", "plugin", "unknown"] {
+        let entry = summary.iter().find(|b| b["ownerKind"] == kind).unwrap();
+        let hash = entry["ownerHash"].as_str().unwrap();
+        assert_eq!(hash.len(), 12);
+        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    let next = Supervisor::new(Config::read_only(dir.path().into()), Executor::new(false)).unwrap();
+    assert_eq!(next.scope(&root).unwrap_err().code, ErrorCode::StaleHandle);
 }

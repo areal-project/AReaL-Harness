@@ -87,6 +87,10 @@ while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
         elif request["method"] == "frame":
             frame = bytes.fromhex("ff d8 ff c0 00 07 08 02 58 03 20 ff d9")
             reply["result"] = {"bytes": base64.b64encode(frame).decode(), "width": 800, "height": 600}
+            if request["params"].get("codec") == "hybrid":
+                reply["result"].update(codec="jpeg", viewport={"width":800,"height":600,"scale":2})
+                with open(os.path.join(m["scratch"], "hybrid-pulls"), "a") as pulls:
+                    pulls.write(request["params"]["streamId"] + "\n")
         else:
             assert request["method"] == "browser.session.open"
             reply["result"] = {"confirmed": True}
@@ -315,6 +319,12 @@ async fn empty_store_authorized_install_single_activation_and_clean_exit() {
             service.init(&host);
             assert!(!service.enabled() && !service.owns("project") && !f.store().root.exists());
             assert_eq!(service.runtime_status().phase, Phase::Missing);
+            let status = service.runtime_projection(&host, true, false).unwrap();
+            assert_eq!(status["canManage"], true);
+            assert_eq!(status["recoveryAction"], "provisionStore");
+            let readonly = service.runtime_projection(&host, false, false).unwrap();
+            assert_eq!(readonly["canManage"], false);
+            assert_eq!(readonly["recoveryAction"], "unavailable");
             assert_eq!(
                 service.runtime_status().dependency.unwrap().action,
                 "prefetch"
@@ -360,6 +370,10 @@ async fn invalid_override_blocks_import_and_provider_loss_requires_restart() {
             let path = host.home.join("host/browser-deployment.json");
             symlink("missing", &path).unwrap();
             service.init(&host);
+            assert_eq!(
+                service.runtime_projection(&host, true, false).unwrap()["recoveryAction"],
+                "unavailable"
+            );
             assert!(!service.enabled());
             assert_eq!(
                 service.install_runtime(&host, f.request()).await,
@@ -902,6 +916,17 @@ async fn restart_after_provider_exit() {
             );
             assert!(service.lookup(old, "local-desktop", "project").is_err());
         }
+        let client = service.connect("viewer", true, vec![]);
+        client
+            .subscriptions
+            .borrow_mut()
+            .open(page.clone(), &json!({"frames":true}), true)
+            .unwrap();
+        assert!(!client.subscriptions.borrow().is_empty());
+        service
+            .leases
+            .borrow_mut()
+            .insert("project".into(), "lease".into());
         let result = deployment
             .request_checked("browser.session.open", fence, &params, || {
                 deployment.current()
@@ -921,9 +946,87 @@ async fn restart_after_provider_exit() {
             assert_eq!(page.snapshot()["cleanupConfirmed"], false);
             assert!(service.pages.borrow().is_empty());
             assert!(service.deployment().is_err());
+            assert!(client.subscriptions.borrow().is_empty());
+            assert!(service.leases.borrow().is_empty());
+            let projection = service.runtime_projection(&host, true, false).unwrap();
+            assert_eq!(projection["phase"], "draining");
+            assert_eq!(projection["restartRequired"], true);
+            assert_eq!(projection["recoveryAction"], "restartHost");
             previous = Some(fence["page"].clone());
         } else {
             service.stop_provider().unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn broken_sibling_blocks_valid_store_and_reprovision() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let host = f.host();
+            let store = f.store();
+            store.install(&f.request(), &status()).unwrap();
+            assert!(store.activate(&status()).unwrap().is_some());
+            let res = f.root.join("Contents/Resources");
+            let exe = res.join("areal-core/bin/areal");
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, "").unwrap();
+            let bundle = res.join("areal-browser");
+            fs::create_dir(&bundle).unwrap();
+            fs::write(bundle.join("manifest.json"), "{}").unwrap();
+            let service = host.browsers();
+            *service.lifecycle.executable.borrow_mut() = Some(exe);
+            service.init(&host);
+            let failed = service.runtime_projection(&host, true, false).unwrap();
+            assert_eq!(failed["phase"], "missing");
+            assert_eq!(failed["recoveryAction"], "repairBundle");
+            assert!(!service.enabled());
+            assert_eq!(
+                service.install_runtime(&host, f.request()).await,
+                Err(Reason::Blocked)
+            );
+            fs::rename(bundle, res.join("removed")).unwrap();
+            service.init(&host);
+            assert!(service.enabled());
+            service.stop_provider().unwrap();
+        })
+        .await;
+}
+
+#[test]
+fn provider_projection_separates_disk_and_active_mode() {
+    for (configured, effective, reason) in [
+        (json!("auto"), "hostChromium", "autoResolved"),
+        (json!("hostChromium"), "hostChromium", "pinnedHostChromium"),
+        (
+            json!("disabledForExternalMcp"),
+            "disabled",
+            "disabledByConfig",
+        ),
+        (Value::Null, "disabled", "invalidConfig"),
+    ] {
+        let f = Fixture::new();
+        let host = f.host();
+        let path = host.home.join("host/browser-provider.json");
+        let raw = if configured.is_null() {
+            "{".into()
+        } else {
+            json!({"browserProviderMode":configured}).to_string()
+        };
+        fs::write(&path, raw).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let router = &host.browsers().router;
+        router.configure(&path);
+        assert_eq!(
+            router.effective(&host),
+            json!({"configuredMode":configured,"effectiveMode":effective,"reason":reason,"restartRequiredToApply":false})
+        );
+        fs::remove_file(path).unwrap();
+        assert_eq!(
+            router.effective(&host)["restartRequiredToApply"],
+            configured != "auto"
+        );
+        assert_eq!(router.effective(&host)["effectiveMode"], effective);
     }
 }

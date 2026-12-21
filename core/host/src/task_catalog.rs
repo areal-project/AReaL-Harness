@@ -272,6 +272,15 @@ pub(super) async fn preview(host: &Rc<Host>, params: &Value) -> Result<Value> {
     )
 }
 
+pub(super) async fn active_run_thread(host: &Host, id: &str, thread: &str) -> Result<bool> {
+    let tasks = directory(host, id).await?;
+    Ok(tasks["data"]
+        .as_array()
+        .context("INVALID_RESPONSE")?
+        .iter()
+        .any(|row| row["mode"] == "scheduled" && row["activeRun"]["threadId"] == thread))
+}
+
 async fn directory(host: &Host, id: &str) -> Result<Value> {
     let scope = host.schedules.connections.shared_identity(host, id)?;
     let mut cursor: Option<String> = None;

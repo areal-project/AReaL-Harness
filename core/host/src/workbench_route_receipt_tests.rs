@@ -156,12 +156,14 @@ async fn thread_creation_preparation_and_original_receipt_need_no_node_backend()
         }).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let params = json!({"projectId":TEST_PROJECT_ALIAS,"requestId":id,"options":{"permissionPreset":"ask","appendInstructions":"keep this"},"model":{"providerId":"fixture","modelId":"model"},"parameters":{"temperature":0.25},"browserEnabled":false});
-        let mut prepared = host.gateway.workbench.prepare_execution(&host,"owner","project","workbench/thread/create",params.clone()).await.unwrap().unwrap();
+        let router = &host.browsers().router;
+        let _events = router.test_native_view();
+        let mut prepared = host.gateway.workbench.prepare_execution(&host,"parent","project","workbench/thread/create",params.clone()).await.unwrap().unwrap();
         assert_eq!(prepared.params,params);
         let receipt = prepared.dispatch().await.unwrap();
         assert_eq!(receipt["state"],"ready");
         assert_eq!(receipt["threadId"],"native-created");
-        let again = host.gateway.workbench.prepare_execution(&host,"owner","project","workbench/thread/create",params.clone()).await.unwrap().unwrap().dispatch().await.unwrap();
+        let again = host.gateway.workbench.prepare_execution(&host,"parent","project","workbench/thread/create",params.clone()).await.unwrap().unwrap().dispatch().await.unwrap();
         assert_eq!(again,receipt);
         {
             let calls = calls.borrow();
@@ -170,6 +172,7 @@ async fn thread_creation_preparation_and_original_receipt_need_no_node_backend()
                 .filter(|(method, _)| method == "areal/thread/start")
                 .collect();
             assert_eq!(starts.len(), 1);
+            assert!(starts[0].1["dynamicTools"].as_array().is_none_or(Vec::is_empty));
             assert_eq!(starts[0].1["options"]["appendInstructions"], "keep this");
             assert_eq!(starts[0].1["model"], params["model"]);
             assert_eq!(
@@ -178,6 +181,8 @@ async fn thread_creation_preparation_and_original_receipt_need_no_node_backend()
             );
             assert_eq!(starts[0].1["cwd"], json!(registration.workspace));
         }
+        assert!(router.bound("project","gen-1","native-created").is_none());
+        router.disconnect("parent");
         let mut changed = params.clone();
         changed["model"]["modelId"] = json!("different-model");
         let rejected = host.gateway.workbench.prepare_execution(&host,"owner","project","workbench/thread/create",changed).await;

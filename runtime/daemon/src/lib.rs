@@ -430,9 +430,17 @@ fn immediate(runtime: &Supervisor, method: &str, params: Value) -> Option<Result
         "scope.check" => parse(params)
             .and_then(|request| runtime.check_scope(request))
             .map(|v| json!(v)),
-        "scope.create" => parse(params)
-            .and_then(|request| runtime.create_scope(request))
-            .map(|v| json!(v)),
+        "scope.create" => {
+            let mut params = params;
+            let source = params
+                .as_object_mut()
+                .and_then(|v| v.remove("source"))
+                .map(parse)
+                .transpose();
+            source
+                .and_then(|source| runtime.create_owned_scope(source, parse(params)?))
+                .map(|v| json!(v))
+        }
         "scope.get" => parse::<ScopeId>(params)
             .and_then(|p| runtime.scope(&p.scope_id))
             .map(|v| json!(v)),

@@ -145,7 +145,7 @@ impl PreparedExecution {
     pub(super) async fn dispatch(&mut self) -> Result<Value> {
         ensure!(!self.dispatched, "SUBMISSION_UNKNOWN");
         self.dispatched = true;
-        match &self.owner {
+        match &mut self.owner {
             PreparedOwner::Creation(creation) => {
                 creation.dispatch(&self.source, &self.params).await
             }
@@ -265,7 +265,7 @@ impl Supervisor {
     pub(super) async fn prepare_execution(
         &self,
         host: &Rc<Host>,
-        _connection: &str,
+        connection: &str,
         project: &str,
         method: &str,
         mut params: Value,
@@ -280,7 +280,8 @@ impl Supervisor {
             );
             params["projectId"] = json!(alias);
             let creation =
-                super::execution_preparation::prepare(host, &source, &alias, &params).await?;
+                super::execution_preparation::prepare(host, connection, &source, &alias, &params)
+                    .await?;
             return Ok(Some(PreparedExecution {
                 owner: PreparedOwner::Creation(creation),
                 params,
@@ -293,9 +294,15 @@ impl Supervisor {
             return Ok(None);
         };
         backend_project_alias(host, &source, project)?;
-        let core =
-            super::execution_preparation::prepare_core(host, &source, project, method, &mut params)
-                .await?;
+        let core = super::execution_preparation::prepare_core(
+            host,
+            connection,
+            &source,
+            project,
+            method,
+            &mut params,
+        )
+        .await?;
         Ok(Some(PreparedExecution {
             owner: PreparedOwner::Core(core),
             params,
@@ -430,15 +437,40 @@ impl Supervisor {
         credentials
     }
 
+    // 只探测，不导入配置、不创建附件。没有 GUI 来源时仍允许独立 CLI 项目。
+    pub(super) fn source_status(&self, host: &Host) -> &'static str {
+        if host.admission().is_err() {
+            return "shutdownBlocked";
+        }
+        if self.active_source().is_some() {
+            return "ready";
+        }
+        match saved_launch(host) {
+            Ok(Some(_)) => "ready",
+            Ok(None) => match host.migration.power_sources() {
+                Ok(sources) if sources.len() > 1 => "ambiguous",
+                Ok(_) => "none",
+                Err(_) => "invalid",
+            },
+            Err(_) => "invalid",
+        }
+    }
+
     /// 原生领域只恢复经过校验的来源与配置输入，不为读取目录启动过渡后台。
     pub(super) fn restore_source(&self, host: &Host) -> Result<()> {
+        host.admission()?;
         if self.active_source().is_some() {
             return Ok(());
         }
-        let Some(input) = storage::read_optional::<Ensure>(&launch_record(host))? else {
+        let Some(launch) = saved_launch(host)
+            .map_err(|_| crate::wire::error("GUI_SOURCE_PENDING", "invalid workbench source"))?
+        else {
+            ensure!(
+                host.migration.power_sources()?.len() <= 1,
+                crate::wire::error("GUI_SOURCE_PENDING", "ambiguous workbench source")
+            );
             return Ok(());
         };
-        let (_, launch) = launch(host, input)?;
         *self.backend.source.borrow_mut() = launch.source_id;
         *self.backend.utility_options.borrow_mut() = Some(launch.options);
         if let Some(source) = self.backend_source() {
@@ -993,7 +1025,16 @@ pub(super) fn desktop_command_negotiated<'a>(
                 super::session_commands::connect(host, &source, &params.request, activation_errors)
                     .await
             }
-            _ => super::session_commands::execute(host, &source, command, &params.request).await,
+            _ => {
+                super::session_commands::execute(
+                    host,
+                    connection,
+                    &source,
+                    command,
+                    &params.request,
+                )
+                .await
+            }
         }
     })
 }
@@ -1181,6 +1222,29 @@ fn validate_backend_result(method: &str, value: &Value) -> Result<()> {
         _ => bail!("methodNotFound"),
     }
     Ok(())
+}
+
+fn saved_launch(host: &Host) -> Result<Option<Launch>> {
+    let Some(mut input) = storage::read_optional::<Ensure>(&launch_record(host))? else {
+        return Ok(None);
+    };
+    // 磁盘路径只说明旧包曾提供 Core。绝不解析或执行它，也不改变在线附件的校验。
+    ensure!(input.options["binary"].is_string(), "invalidRequest");
+    input.options["binary"] = json!(host.bin.join("areal"));
+    // Electron 的内置配置可能在另一份安装包的 asar 内。只在离线恢复时改用本代内置配置。
+    if let Some(path) = input.options["desktopConfig"].as_str().map(Path::new)
+        && path.is_absolute()
+        && (path.ends_with("app.asar/node_modules/@areal/workbench/assets/desktop-profile.json")
+            || path.ends_with("clients/gui/packages/workbench/assets/desktop-profile.json"))
+    {
+        input
+            .options
+            .as_object_mut()
+            .unwrap()
+            .remove("desktopConfig");
+    }
+    let (_, launch) = launch(host, input)?;
+    Ok(Some(launch))
 }
 
 fn launch_record(host: &Host) -> PathBuf {

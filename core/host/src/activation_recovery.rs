@@ -426,7 +426,11 @@ impl Host {
         self.reconcile_pending_blockers_locked(project, &input.request_id)
             .await?;
         let Some(reason) = self
-            .find_pending_blocker(project, &input.request_id, false, true)
+            .find_pending_blocker(
+                project,
+                &input.request_id,
+                PendingIntent::HostStopLocked(input.strategy),
+            )
             .await?
         else {
             return Ok(None);

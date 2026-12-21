@@ -1638,3 +1638,199 @@ it("renders the Host pairing payload as a QR code in the shared client", async (
     qr: expect.stringMatching(/^data:image\/png;base64,/),
   });
 });
+
+describe("scoped Settings capabilities and RPC routing (R4b)", () => {
+  it("reads scopedSettingsCapabilities directly and never infers writability from writeMethods", () => {
+    const client = {
+      writable: (method: string) =>
+        [
+          "analytics.read",
+          "desktop.command",
+          "providers.read",
+          "worktree.read",
+          "trajectory.read",
+        ].includes(method),
+      scopedSettingsCapabilities: () => ({
+        pages: ["appearance", "usage", "browser", "Labs"],
+        writableOps: [],
+      }),
+    } as unknown as HostClient;
+
+    const caps = hostPlatformCapabilities(client, undefined, "src-1", "settings");
+    expect(caps?.settings).toEqual(["appearance", "usage", "browser", "Labs"]);
+    expect(caps?.mutations).toBe(false);
+    expect(caps?.library).toBe(false);
+    expect(caps?.scopedSettings).toEqual({
+      pages: ["appearance", "usage", "browser", "Labs"],
+      writableOps: [],
+    });
+  });
+
+  it("returns read-only fallback capabilities and refuses library writes when scopedSettingsCapabilities is absent even if library.command is writable", async () => {
+    const workbench = vi.fn();
+    const client = {
+      writable: (method: string) =>
+        ["desktop.command", "providers.read", "library.command"].includes(method),
+      scopedSettingsCapabilities: () => undefined,
+      workbench,
+    } as unknown as HostClient;
+
+    const caps = hostPlatformCapabilities(client, undefined, "src-1", "settings");
+    expect(caps?.settings).toEqual(["appearance", "Labs"]);
+    expect(caps?.mutations).toBe(false);
+    expect(caps?.library).toBe(false);
+
+    const routes = createWorkbenchRoutes(
+      client,
+      undefined,
+      undefined,
+      undefined,
+      () => "src-1",
+      "settings",
+    );
+    await expect(
+      routes.call("library", { operation: "settings", key: "preventSleep", value: false }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(workbench).not.toHaveBeenCalled();
+  });
+
+  it("enforces exact 12-key library allowlist including busyEnter in scoped Settings", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown>; commandId?: string }> =
+      [];
+    const client = {
+      writable: () => true,
+      scopedSettingsCapabilities: () => ({
+        pages: ["general", "appearance", "Labs"],
+        writableOps: ["library.command.settings"],
+      }),
+      workbench: vi.fn(
+        async (method: string, params: Record<string, unknown> = {}, commandId?: string) => {
+          calls.push({ method, params, commandId });
+          return {
+            commandId,
+            method,
+            admissionState: "accepted",
+            submissionUnknown: false,
+            receipt: {
+              projects: {},
+              threads: {},
+              projectOrder: [],
+              sidebarThreadOrder: [],
+              sidebarRevision: 1,
+              sections: [],
+              settings: { busyEnter: "steer" },
+            },
+          };
+        },
+      ),
+    } as unknown as HostClient;
+
+    const routes = createWorkbenchRoutes(
+      client,
+      undefined,
+      undefined,
+      undefined,
+      () => "src-1",
+      "settings",
+    );
+
+    await expect(
+      routes.call("library", { operation: "settings", key: "showInMenuBar", value: false }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    await expect(
+      routes.call("library", { operation: "settings", key: "httpProxy", value: "http://evil" }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    expect(calls).toHaveLength(0);
+
+    await routes.call("library", { operation: "settings", key: "busyEnter", value: "steer" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("library.command");
+    expect(calls[0].params).toEqual({
+      sourceId: "src-1",
+      operation: "settings",
+      key: "busyEnter",
+      value: "steer",
+    });
+  });
+
+  it("gates scoped Settings writes to writableOps, shapes worktreeSettings strictly, and blocks analytics.sync", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown>; commandId?: string }> =
+      [];
+    const client = {
+      writable: () => true,
+      scopedSettingsCapabilities: () => ({
+        pages: ["general", "usage", "Worktrees", "providers", "trajectory"],
+        writableOps: ["worktree.command.worktreeSettings", "providers.command.default"],
+      }),
+      workbench: vi.fn(
+        async (method: string, params: Record<string, unknown> = {}, commandId?: string) => {
+          calls.push({ method, params, commandId });
+          if (method === "worktree.command") {
+            return {
+              commandId,
+              method,
+              admissionState: "accepted",
+              submissionUnknown: false,
+              receipt: { branchPrefix: params.branchPrefix },
+            };
+          }
+          return { ok: true };
+        },
+      ),
+    } as unknown as HostClient;
+
+    const routes = createWorkbenchRoutes(
+      client,
+      undefined,
+      undefined,
+      undefined,
+      () => "src-1",
+      "settings",
+    );
+
+    await expect(routes.call("analytics", { operation: "sync" })).rejects.toMatchObject({
+      code: "CAPABILITY_UNAVAILABLE",
+    });
+    await routes.call("analytics", { operation: "read" });
+    expect(calls[0]).toEqual({ method: "analytics.read", params: {}, commandId: undefined });
+
+    await expect(
+      routes.call("providers", { operation: "save", provider: { id: "x", apiKey: "secret" } }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+    await expect(
+      routes.call("manage", { operation: "mcpSave", name: "evil", server: {} }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+
+    const receipt = await routes.call("workspace", {
+      operation: "worktreeSettings",
+      projectId: "proj-1",
+      expectedRevision: 5,
+      branchPrefix: "topic/",
+      worktreeRoot: "/should-be-stripped",
+      autoCleanup: true,
+    });
+    expect(receipt?.value).toEqual({ branchPrefix: "topic/" });
+    expect(calls[1].method).toBe("worktree.command");
+    expect(calls[1].params).toEqual({
+      sourceId: "src-1",
+      operation: "worktreeSettings",
+      projectId: "proj-1",
+      expectedRevision: 5,
+      branchPrefix: "topic/",
+    });
+    expect(calls[1].commandId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("keeps non-scoped Electron desktop capabilities unchanged", () => {
+    const client = {
+      writable: () => true,
+      scopedSettingsCapabilities: () => ({ pages: ["appearance"], writableOps: [] }),
+    } as unknown as HostClient;
+    const desktop = {} as Parameters<typeof hostPlatformCapabilities>[1];
+    const caps = hostPlatformCapabilities(client, desktop, "src-1");
+    expect(caps?.native).toBe(true);
+    expect(caps?.mutations).toBe(true);
+    expect(caps?.library).toBe(true);
+    expect(caps?.scopedSettings).toBeUndefined();
+  });
+});

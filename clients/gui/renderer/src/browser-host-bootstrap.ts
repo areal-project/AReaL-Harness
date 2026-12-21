@@ -1,4 +1,5 @@
 import { readHostBootstrap } from "@areal/client";
+import type { SurfaceRedeemResult } from "@areal/client/protocol";
 
 export type BrowserHostAuthStatus =
   | { state: "idle" }
@@ -216,9 +217,84 @@ async function bootstrap() {
 }
 
 export function getBrowserHostBootstrap(): Promise<unknown> {
+  if (scopedRoute(new URL(window.location.href)))
+    return Promise.reject(new Error("Scoped ticket required"));
   if (!running)
     running = bootstrap().finally(() => {
       running = undefined;
     });
   return running;
+}
+
+export type ScopedRoute =
+  | { kind: "settings" }
+  | { kind: "tasks" }
+  | { kind: "bots" }
+  | { kind: "trajectory"; projectId: string; threadId: string };
+
+export function scopedRoute(location: URL): ScopedRoute | null {
+  const { pathname, search, hash } = location;
+  if (!/^\/(settings|tasks|bots|trajectory)$/.test(pathname)) return null;
+  if (
+    location.protocol !== "http:" ||
+    location.hostname !== "127.0.0.1" ||
+    !location.port ||
+    location.username ||
+    location.password ||
+    hash
+  )
+    throw new Error("Invalid scoped origin");
+  if (pathname === "/trajectory") {
+    const match = /^\?projectId=([A-Za-z0-9_-]+)&threadId=([A-Za-z0-9_-]+)$/.exec(search);
+    if (match) return { kind: "trajectory", projectId: match[1], threadId: match[2] };
+  } else if (!search) {
+    return {
+      kind: pathname === "/settings" ? "settings" : pathname === "/tasks" ? "tasks" : "bots",
+    };
+  }
+  throw new Error("Invalid scoped route");
+}
+
+declare global {
+  interface Window {
+    nsh?: { postMessage(data: string): void };
+  }
+}
+
+// 只接受原生主帧直接交付的下一张票。断线后重新等待，绝不读取配对密钥或复用上次的票。
+export function scopedBootstrap(location: URL) {
+  const route = scopedRoute(location);
+  if (!route) return;
+  let deliver: ((value: unknown) => void) | undefined;
+  Object.defineProperty(window, "arealAcceptSurfaceTicket", {
+    value(value: SurfaceRedeemResult) {
+      if (
+        !deliver ||
+        !record(value) ||
+        typeof value.scopedWsTicket !== "string" ||
+        value.origin !== location.origin ||
+        window.location.href !== location.href ||
+        value.websocketUrl !== `ws://${location.host}/host/socket`
+      )
+        return false;
+      try {
+        const ticket = readHostBootstrap({ ...value, ticket: value.scopedWsTicket });
+        deliver(ticket);
+        deliver = undefined;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+  let attempt = 0;
+  return {
+    route,
+    bootstrap: () =>
+      new Promise<unknown>((resolve) => {
+        deliver = resolve;
+        attempt += 1;
+        window.postMessage?.(attempt === 1 ? "hint:ready" : "hint:reconnect", location.origin);
+      }),
+  };
 }

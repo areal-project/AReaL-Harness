@@ -229,6 +229,11 @@ impl BotGatewayService {
         Ok(service)
     }
 
+    fn begin_command(&self) -> InFlightCommandGuard {
+        self.in_flight_commands.fetch_add(1, Ordering::AcqRel);
+        InFlightCommandGuard(self.in_flight_commands.clone())
+    }
+
     pub(crate) fn in_flight_commands(&self) -> usize {
         self.in_flight_commands.load(Ordering::Acquire)
     }
@@ -923,8 +928,7 @@ impl BotGatewayService {
         if let Some(existing) = self.command_ledger.lock().unwrap().admit(command_id)? {
             return Ok(existing);
         }
-        self.in_flight_commands.fetch_add(1, Ordering::AcqRel);
-        let _in_flight = InFlightCommandGuard(self.in_flight_commands.clone());
+        let _in_flight = self.begin_command();
         let admission =
             CommandAdmissionGuard::new(self.command_ledger.clone(), command_id.to_owned());
         let dispatched = admission.dispatched.clone();
@@ -1044,6 +1048,11 @@ pub(crate) struct Bots {
 }
 
 impl Bots {
+    #[cfg(test)]
+    pub(crate) fn hold_command(&self) -> impl Drop + use<> {
+        self.service.begin_command()
+    }
+
     pub(crate) fn load(host_home: &Path) -> Result<Self> {
         let store = GatewayConfigStore::new(host_home);
         let service = BotGatewayService::load(store)?;

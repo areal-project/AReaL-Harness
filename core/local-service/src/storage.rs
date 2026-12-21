@@ -786,6 +786,10 @@ pub fn file_digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+pub fn rotation_path(directory: &Path, request_id: &str) -> PathBuf {
+    directory.join(format!("rotation-{}.json", digest(request_id.as_bytes())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

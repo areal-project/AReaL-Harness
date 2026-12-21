@@ -107,6 +107,34 @@ impl std::fmt::Display for ProjectUnavailableBeforeAdmission {
 
 impl std::error::Error for ProjectUnavailableBeforeAdmission {}
 
+impl gateway_owner::LocalSession {
+    pub(crate) fn annotate_create_rejection(
+        &self,
+        request: &Value,
+        error: &anyhow::Error,
+        reply: &mut Value,
+    ) {
+        if request["method"] != "session.create" {
+            return;
+        }
+        let (Some(project), Some(command)) = (
+            request["context"]["projectId"].as_str(),
+            request["commandId"].as_str(),
+        ) else {
+            return;
+        };
+        // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
+        if error.is::<ProjectUnavailableBeforeAdmission>()
+            || (matches!(reply["code"].as_str(), Some("FORBIDDEN" | "INVALID_PARAMS"))
+                && uuid::Uuid::parse_str(command).is_ok()
+                && matches!(self.0.command_record(project, command), Ok(None)))
+        {
+            reply["commandId"] = json!(command);
+            reply["submissionUnknown"] = json!(false);
+        }
+    }
+}
+
 fn submission_unknown(code: &str, error: &anyhow::Error) -> bool {
     matches!(code, "CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN")
         && !error.is::<ProjectUnavailableBeforeAdmission>()
@@ -1586,6 +1614,14 @@ impl Session {
         let params = &request["params"];
         ensure!(params.is_object(), "INVALID_PARAMS");
         self.authorize(None, "observe")?;
+        // 来源解析仅供本机父连接使用，配对浏览器即使有管理权限也不能跳转。
+        if matches!(
+            (method, params["operation"].as_str()),
+            ("manage.read", Some("resolveTaskRunThread"))
+                | ("bots.read", Some("resolveWatchTarget"))
+        ) {
+            ensure!(self.local && self.browser_device.is_none(), "FORBIDDEN");
+        }
         if BROWSER_METHODS.contains(&method) {
             return Box::pin(self.browser_request(method, request)).await;
         }
@@ -2735,5 +2771,28 @@ mod request_budget_tests {
         assert!(first.check(Some("session.create"), start).is_err());
         assert!(second.check(Some("session.create"), start).is_err());
         assert!(reconnected.check(Some("session.create"), start).is_err());
+    }
+}
+
+#[test]
+fn native_control_methods_are_not_remote_gateway_methods() {
+    for method in [
+        "web.nativeNshTicket",
+        "web.nativeNshRevoke",
+        "local_terminal.attach",
+        "local_terminal.processStart",
+        "local_terminal.processRead",
+        "local_terminal.processSubscribe",
+        "local_terminal.processAck",
+        "local_terminal.processWrite",
+        "local_terminal.processResize",
+        "local_terminal.processTerminate",
+        "local_terminal.processSubmission",
+        "browser.native.register",
+        "browser.native.focusChanged",
+        "browser.native.exec",
+        "browser.native.result",
+    ] {
+        assert!(!Session::known_method(method));
     }
 }

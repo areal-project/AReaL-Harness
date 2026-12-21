@@ -2,7 +2,15 @@
 
 # 共享 Host 协议
 
-只有经当代 `areal-ui://app` 一次性票据验证、同时具备读写、页面和帧能力的桌面连接可协商 `browserInteractiveV1`。Unix、HTTP 页面、配对设备和远程网关均无此授权。该连接可显式订阅 `codec=hybrid`，沿用同一帧头，增加 CSS `viewport`。每帧按 `codec` 解码 JPEG 或 PNG，最大 3840×2160、8388608 字节、每秒 60 帧。仅此本机人工画面展示浏览器原生密码掩码。工具、媒体与其他订阅沿用原有隐私过滤。
+**浏览器工具后端。** 在服务目录的私有文件 `host/browser-provider.json`（0600）写入 `{"browserProviderMode":"disabledForExternalMcp"}`，重启 Host 后可单独使用外部 Playwright 或 ego-lite MCP。新线程不挂载内置工具，已挂载的调用返回 `PROVIDER_DISABLED_BY_USER`。缺文件默认 `auto`，显式 `hostChromium` 固定使用原 Chromium 通道，配置无效时关闭内置工具。当前生产版 `nativeWebViewWriteReady=false`，注册不改变调度就绪状态。后台、CLI、调度和远端只候选 Chromium，保留原项目及像素授权检查。
+
+**本机原生通道。** 本机非配对、可写、非限域的工作台票据连接声明 `browserNativeParentV1`。只有同 UID、令牌认证并协商 `browserNativeV1` 的 `control.sock` 连接可以调用 `browser.native.register`、`browser.native.focusChanged` 和 `browser.native.result`。三者均核对 Host 代次、父连接 ID 和视图代次，注册还指定项目、来源和捕获授权。仅测试打开写闸后，前台请求才可选中该视图。新线程以请求 ID 暂存候选，成功后按项目、服务代次和真实线程 ID 绑定，失败或取消释放。
+
+同一控制连接可为同一父连接注册更高的 `viewGen`，旧视图随即撤销。失焦或断连后，原线程可继续聊天，工具调用仍受原绑定限制。缺少绑定时拒绝调用，显式打开 Chromium 页面成功可为未绑定线程建立绑定。已有线程在提交成功后才绑定。工作台创建线程时，只有 `browserEnabled: true` 才会请求内置浏览器。
+
+每次 `navigate`、`observe`、`act`（click/fill）和 `capture` 都要独立准备一次性计划。Host 下发 `browser.native.exec`，非导航动作以原围栏回报 `completed`。导航先回报 `dispatched`，再以相同 execId、navigationId 回报 `committed`、finalOrigin 和 finalUrl。仅匹配 allowedTarget 时由 Host 增加文档代次并清除计划和快照。派发后断连、超时、接管或意外跳转会撤销租约、递增 controlEpoch，向仍在线的 Core 返回 `{"success":false,"contentItems":[],"structuredContent":{"code":"outcome_unknown","dispatch":"unknown"}}`，禁止重放或换后端重试。
+
+只有经当代 Electron 或 NSH 一次性桌面票据验证、同时具备读写、页面和帧能力的回环连接可协商 `browserInteractiveV1`。普通 Unix 请求、HTTP 页面、配对设备、限域页面和远程网关均无此授权。该连接可显式订阅 `codec=hybrid`，沿用同一帧头，增加 CSS `viewport`。每帧按 `codec` 解码 JPEG 或 PNG，最大 3840×2160、8388608 字节、每秒 60 帧。仅此本机人工画面展示浏览器原生密码掩码。工具、媒体与其他订阅沿用原有隐私过滤。
 
 **本机人工发现。** 协商 `browserTransferV1` 后，`browser.transfer.command` 的两个封闭操作均要求当前人工独占的 fence、`userIntent: true`、本机工作台授权和新的命令 ID。`discoverFrames` 最多返回 64 个跨源直属子帧，每行只有 `frameId`、精确的 HTTP(S) 来源、`revision` 和 `documentGeneration`。授权、重载、撤销都绑定选中的行。`registerDocument` 接受工作区内 HTML 文件的相对路径和明确的 `exactHtml` 或 `workspaceDirectory` 范围，仅返回绑定项目、线程与当前代际的 `documentRef`。拒绝绝对路径、目录穿越、符号链接、已变化的文件和超过 20 MiB 的入口。`openDocument` 继续执行 MIME 白名单与 CSP。Agent 工具和配对设备均无权调用这两个操作。
 
@@ -30,7 +38,6 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 
 本机 Unix domain socket 使用逐行 UTF-8 JSON，每帧一个请求，最大 1 MiB。分发前校验 peer UID 与 Host UID 相同，并核对 `hello.params.authToken` 与当前认证文件秘密。认证失败关闭连接。token 不进入命令行参数、URL、日志、状态事件或 Remote 响应。认证前只接受 `hello`，重连重新握手。认证 token 随 Host generation 轮换。本契约授予可信本机用户访问权，不隔离该用户自己的进程。
 
-
 正常停止在释放 `host.lock` 前移除本代运行描述 `host/host.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
 
 ## 回环 WebSocket 与共享读路径
@@ -38,6 +45,8 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选择随机端口，私有 `host/web-bind.json` 保留本 Host 的端口以维持浏览器 origin；端口被占用时重新选择。`host/endpoint.json` 保存本代 `{version,hostId,generation,origin,websocketUrl}`，正常退出移除。地址来自运行时发现，不写入 Renderer 构建。
 
 已认证 Unix 连接调用 `web.ticket`，参数为 `{origin,expectedGeneration,profile?}`。origin 必须精确等于 `areal-ui://app` 或本代 HTTP origin；可选 profile 只选择已提交来源的导航偏好。结果包含上述身份、调用方 origin、`ticket`、`expiresAt` 和可选 `preferredSourceId`。32 随机字节票据只保存摘要，有效 30 秒，单次使用，最多保留 64 张。每次重连重新取票。
+
+NSH 在同 UID、令牌认证的持久 `control.sock` 连接上协商 `nativeNshDesktopV1`，以 `{expectedGeneration}` 调用 `web.nativeNshTicket`。返回同一票据结构，限定 `areal-nsh://app` 来源且禁止 Cookie。Host 绑定签发连接、Host 代际及兑换后的 WebSocket 连接 ID。来源或能力声明均不能代替票据。父连接断开或在原连接调用 `web.nativeNshRevoke({expectedGeneration})` 时，Host 作废全部未使用的派生票据并关闭对应 WebSocket。显式撤销成功返回当前回环端点。旧 Host 未协商此能力时，NSH 使用普通 HTTP 来源票据，关闭交互输入和混合帧。
 
 Electron 申请票据时只连接现有 Host。Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
 
@@ -54,6 +63,8 @@ WS 只接受 `/host/socket`，拒绝 query，精确校验 Host authority 与单�
 Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后提供，仍受现有设备项目授权约束；基础方法表为 25 项（含 `project.activate`）。共享客户端通过 Noise 或本机 WS 使用同一读模型。具体消息、字段与边界见 `schemas/areal-host-protocol-v1.json`。
 
 `desktop.command` 的 `connect` 由 Host 按逻辑项目和 Thread 解析执行工作区。显式 `resumeScheduling:true` 复用原 `project.ensure` 受理记录清除调度停止意图；遇到未决启动时只核对原回执，返回原 `activationId`，不会重发启动。结果使用原生激活状态，客户端重读共享投影并校验 Core 代际。
+
+本机控制连接在 `hello` 请求 `workbenchSourceV1` 时，Host 在能力列表中返回 `workbenchSourceV1/<状态>`。状态为 `ready`、`none`、`invalid`、`ambiguous` 或 `shutdownBlocked`，分别表示来源可用、缺少启动记录、记录无效、多个来源无法选择或关停受阻。该探测不授予权限。已连接的桌面来源优先。离线恢复只使用 Host 同包的 Core，并核对已登记的 profile、Core 目录及 Host 目录，不执行旧记录中的程序。
 
 本机 WebSocket 协商 `persistedHistoryV1` 后，可对已登记且未运行的项目调用 `session.openPersisted`。Host 核对旧服务身份并取得启动、服务和 Store 锁，生成有大小上限的固定只读快照，不启动 Core 或 Runtime；响应标记 `access.readOnly` 和快照摘要，不改变项目状态或旧回执。历史分页及内容寻址附件绑定该订阅；不支持的继承视图和缺失资源明确返回错误。连接关闭、订阅关闭或项目归属改变后快照失效。此能力不授予发送、任务控制或项目接管权限。已发布导入但从未建立服务的项目，可在完整登记与迁移记录一致、无服务绑定且未指定执行代际时取得同样的锁读取历史；其 `persisted:<snapshotId>` 身份只用于只读订阅，不能充当执行代际。
 
@@ -80,6 +91,16 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 工作台各域的读写（`library`、`worktree`、`tasks`、`trajectory`、`feedback`、`manage`、`providers`）与 `desktop.command` 都不需要客户端指定 `sourceId`：省略时 Host 用当前工作台后台的来源，后台未运行时返回 `CAPABILITY_UNAVAILABLE`；显式传入且不一致时返回 `FORBIDDEN`。
 
 资料库非原生操作（含非导航偏好）统一使用 `library.command` 和原 `commandId` 回执。用量、任务目录、供应商、反馈和轨迹使用各自的 Host 方法。添加项目使用原生项目登记入口。 会话列表读取共享 Shell 目录。读取附加会话使用 `session.watch`，不改变主会话选择。
+
+### 模式 A 独立管理页
+
+公开 GET 路径为 `/settings`、`/tasks`、`/bots` 和 `/trajectory?projectId=P&threadId=T`。P、T 仅允许 ASCII 字母、数字、连字符与下划线。静态壳无授权，不设置 Cookie。主壳必须在首次导航前安装逐跳守卫并使用独立非持久网页存储。
+
+1. 已配对、协商读写且有 `manage` 的父 WebSocket 调用 `web.mintSurfaceBootstrap`，传入唯一 UUID `windowInstanceId`、正整数 `committedDocumentGeneration`、`surface` 和仅轨迹需要的规范 `projectId` 与 `threadId`。Host 绑定父连接、设备、本代 Host 与工作台来源，返回有效 15 秒的一次性 `bootstrapGrant` 和 `expiresAt`。
+2. 主帧提交后，父连接用 `web.redeemSurfaceBootstrap` 传入授权、窗口 ID 与相同文档代次。原生壳也可用相同 JSON 调用 `POST /host/auth/surface-ticket`，须携带唯一且精确的 Host Origin。只有原父连接仍有效且授权匹配才能兑换。复核窗口、父连接、文档与路由后，通过主帧的 `window.arealAcceptSurfaceTicket(result)` 交付返回值。票据与授权只在内存中使用，禁止放入 URL、HTML 或浏览器存储。
+3. 专用客户端用 15 秒内有效的一次性 `scopedWsTicket` 作为 `hello.ticket`，同时声明 `surface-v1`、`gui-read-v1` 和 `gui-write-v1`。兑换和限域 WS 均拒绝 Cookie。断线后等待父壳重新签发，不进入设备配对。关窗或换页时父连接用窗口 ID、文档代次调用 `web.revokeSurfaceBootstrap`。撤销覆盖该父连接和窗口下指定代次及更早的文档，保留更新的文档。新文档代次、撤销、父连接断开或设备撤权均清除对应未兑授权、未用票及活连接。限域连接不能再签发、兑换或撤销授权。
+
+轨迹只用 `web.surfaceSession({})` 取得根线程摘要及 `manage.read` 的 `executionTrace`、`executions`。Host 裁掉执行子树与旧子线程，仅接受本连接根页返回的游标，拒绝全局订阅、采集状态、异项目和异线程访问。其余三页的 `shell.subscribe` 快照和增量均按页面过滤。设置仅可通过 `library.command` 的 `settings` 操作写入允许的偏好，回执不带资料库内容。代理地址、绕过列表和 CA 证书路径均不可读写。任务目录、管理和控制仅可访问当前来源，`task.pause` 要求管理权，`turn.stop` 另需提交权且只允许正在运行的任务线程，`taskRunNow` 等执行写入同时要求管理和提交权。仅 Bots 页接收 `bots.event`。越界调用返回 `FORBIDDEN`。页面发出的 `hint:refresh` 仅提示主壳从 Host 重读。
 
 ## 消息封装与公共类型
 
@@ -127,14 +148,17 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 | `projects.list`     | `{}`                                                                                                             | `{projects:ProjectRegistration[]}`                                                                          | 无                                                                                    | 只读持久登记，包含已停止项目。                                                                                                                                                                       |
 | `projects.register` | `{requestId,expectedGeneration,registration:ProjectRegistration,bindExisting?:boolean}`                          | `{registration,created:boolean}`                                                                            | `projectConflict`、`dataDirConflict`、`defaultBindingConflict`、`migrationConflict`、`aliasConflict`、`sourceNotFound`、`sourceConflict`   | 在 Host 锁下持久化键、规范参数与结果。同键同参数返回原结果，参数变化返回 `requestConflict`。仅本机。                                                                                                 |
 | `project.ensure`    | `{requestId,expectedGeneration,projectId,launchInputs?:LaunchInputs,credentials?:object,noAutoRestart?:boolean,resumeScheduling?:boolean}` | `{project:ProjectStatus,service?:Service}`                                                                  | `projectNotFound`、`workspaceMissing`、`configurationConflict`、`migrationBlocked`、`credentialsRequired` | 显式用户激活。定时激活抑制仅在 `resumeScheduling:true` 时解除。同键返回原受理或结果。同一绑定的并发 ensure 收敛到一个服务。只有核验后的 ready Host-owned 服务返回 `service`。`legacyPending` 只返回状态，不声称已接管。 |
+| `project.runtimeDrain` | `{requestId,projectId,expectedServiceGeneration,expectedRuntimeEpoch,expectedHostGeneration?,strategy:"ifIdle",timeoutMs}` | `RuntimeDrainReceipt` | `requestConflict`, `generationMismatch` | 仅本机，详见下文。 |
 | `project.stop`      | `{requestId,expectedGeneration,projectId,serviceGeneration,strategy:"ifIdle"\|"cancel",suppressScheduling?:boolean}`                         | `StopReceipt`                                                                                               | `projectNotFound`、`generationMismatch`、`requestConflict`                            | drain 前持久化。重复键读取同一操作，不重复 drain。忙碌或结算未知用回执状态表达。                                                                                                                     |
 | `host.stop`         | `{requestId,expectedGeneration,strategy:"ifIdle"\|"cancel"}`                                                     | `HostStopReceipt`                                                                                           | `requestConflict`                                                                     | 分发前冻结目标代际并持久化逐项目子操作 ID。重复键返回原汇总，不存在全局事务。                                                                                                                        |
-| `host.operation`    | `{requestId}`                                                                                                    | `{operation:ProjectMutationReceipt\|StopReceipt\|HostStopReceipt\|UpdateReceipt\|ClientStateReceipt\|null}` | 无                                                                                    | 跨 Host 重启只读核查。`null` 是缺少证据，不授权重放。                                                                                                                                                |
+| `host.operation`    | `{requestId}`                                                                                                    | `{operation:ProjectMutationReceipt\|StopReceipt\|RuntimeDrainReceipt\|HostStopReceipt\|UpdateReceipt\|ClientStateReceipt\|null}` | 无                                                                                    | 跨 Host 重启只读核查。`null` 是缺少证据，不授权重放。                                                                                                                                                |
 | `host.subscribe`    | `{}`                                                                                                             | `{subscriptionId,generation,sequence:0,status:<host.status result>}`                                        | 无                                                                                    | 每次请求在当前连接建立观察，断连释放，不停止工作。                                                                                                                                                   |
 | `host.update`       | `{requestId,expectedGeneration,action:"prepare"\|"apply",targetVersion,strategy?:"ifIdle"\|"cancel"}`            | `UpdateReceipt`                                                                                             | `updateUnavailable`、`invalidUpdateTarget`、`requestConflict`、`generationMismatch`   | `prepare` 登记已在本机安装且验证的目标。`apply` 必须携带 strategy，且目标与准备记录匹配，排空前持久化。回复丢失后只查询。不下载或执行客户端任意路径。                                                |
 | `host.updateStatus` | `{}` | `{restartPending,targetVersion,prepareRequestId,operation:UpdateReceipt\|null}` | 无 | 只读当前准备记录与原升级回执；不重新提交排空或重启。 |
 
 `host.stopState` 返回已认证连接的 `hostId`、`generation` 和 `state`。`attachable` 表示可接入，`stopping` 表示当前 Host 正在执行停止或退出，`unsettled` 表示原停止或更新停止预约仍须核对。响应仅含两个 UUID 和状态枚举，读取不刷新项目，也不展开回执。客户端在接入和发布完成前核对同一代际；新停止仍由 Host 在代际锁内重验。旧 Host 只在同代 `host.status` 明确报告 `running`、`stopIntent:false`、`restartPending:false` 且私有停止记录允许接入时放行。
+
+NSH 通过本机认证后的 `hello` 和系统服务安装记录判断 Host 的启动者。外部桌面持有 `appRunId` 时，NSH 只观察停机并在换代后重连。受管服务由服务管理器升级。独立 Host 的空闲重启先持久化原请求、服务目录、Host 身份、代际和 PID，只发送 `ifIdle`。活跃人工浏览页或在途打开、控制命令会返回 `blocked`、`hostBlocked: true`、空项目列表和 `activeBrowserPages`。仅当所有已派发项目均已完成或已拒绝、未派发项目均已拒绝且至少有一个拒绝时，`partial` 才表示已结算拒绝。其余情况继续查原请求。换代前须确认完成回执、原 PID 退出和原代锁释放，随后核对新代身份。
 
 `host.status.state` 为 `running`、`stopping`、`stopped` 或 `crashLoopStopped`。`restartPending` 与 `stopIntent` 均为布尔值。能力是可加性的字符串，包括 `projects`、`activity`、`stopOperations`、`subscriptions`、`updates`、`legacyMigration`，只声明已实现的契约。缺少 `updates` 的 Host 在副作用前拒绝 `host.update`。Host socket 关闭后，本机发现层通过 `areal host operation` 读取持久终态回执，不启动或恢复停止操作。
 
@@ -358,7 +382,6 @@ macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要
 | queueSteer | queueItemId, expectedTurnId | 当前队列 revision |
 | steer | text, expectedTurnId；gui-write 下还可带 attachments、conversationQuotes、mcpContent | 保留非负安全整数输入，Core 依据确切 Turn 判定 |
 
-
 `review.read` 的历史文件 diff 仅使用同一已完成 Turn/Item 中已确认成功的 Runtime 原生文件结果，核对路径、完整 before/after 字节及 SHA-256 链。它在隔离临时目录生成 Git hunks；当前工作区后续编辑不参与重建，临时路径不进入响应。缺少完整历史或确认来源时返回 `diff.state:unavailable`，不使用当前磁盘内容补齐。
 
 `review.read` 首页面包含最多 16 个原生媒体引用；`artifactRef` 是绑定原 Thread/Turn/Item、连接、grant、Gateway 和 Core scope 的认证不透明选择器。`artifact.read` 要求 `review` 及 `{artifactRef,offset,length}`，重新核对原媒体，只读取获权 Core blob，校验完整长度与 SHA-256，每次返回最多 48 KiB 的 base64 分片。图片最多 16 MiB，沿用静态 PNG/JPEG/GIF/WebP 的 raster 预算。不接受任意 URL 或文件路径，不启动项目；连接或授权变化使原引用失效。
@@ -532,3 +555,9 @@ Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generatio
 本机 Electron 使用本代 Host 签发的单次 `areal-ui://app` 票据协商可写页面通道。外置运行时热安装就绪或冷启动后，Host 在请求时按当前项目、工作区和服务代际核验该通道的桌面权限，无需重新连接或预置授权文件。已有的桌面项目策略仍优先。普通 Unix 连接、HTTP 来源票据和配对设备不继承此权限。
 
 本机配对设备还须具有 observe、submit、manage 权限，在 Host 私有 `host/browser-permissions.json` 中匹配当前 `hostGeneration`，并在 `projects[projectId]["browser-" + deviceId]` 中匹配工作区和服务代际且同时授予 `manage`、`runtimeManage`。安装授权不授予浏览、截图或接管权限。始终按原命令查询状态，连接中断后不要自动重新提交。
+
+## Runtime 维护与可选投影
+
+同用户本机控制连接通过 `project.runtimeDrain` 请求空闲轮换。UUID 与原参数绑定，`timeoutMs` 为 1–60000 毫秒的响应等待预算。先查原回执，再校验新请求的代际。异参冲突或代际失配不创建回执。受理前持久化 `acceptedPending`。活跃轮次、进程、未决工具或不允许空闲停止时返回 `blocked` 和 `blockedCounts`，不取消工作。仅旧子进程成功退出、Store 可用且读回新 epoch 开放准入后返回 `completed` 和 `cleanupConfirmed:true`。丢包或未决时只按原 ID 对账，禁止自动重放。Host 停止的 `partial` 须逐个检查项目回执。确认前断连且监督进程确认未派发时，回执为 `blocked`。首次读回超时时，监督进程在同代服务上继续探测新 epoch。离线查询只读合并身份与摘要匹配的轮换凭据。未决轮换只约束原服务代际，不阻止显式 `cancel` 停止。
+
+限域设置握手与视图可选 `scopedSettingsCapabilities`，仅列页面和允许写操作，不授予权限。只读 `browser.provider.effective` 投影对应 `browserProviderEffective`，配置损坏时 configuredMode 为 null。缺少 `recoveryAction` 时仅展示诊断。原生桌面交互票据不增加设置写权限。

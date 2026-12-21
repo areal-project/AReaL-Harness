@@ -1,4 +1,7 @@
-use super::Host;
+use super::{
+    Host,
+    loopback::scoped::{ScopedSurfacePrincipal, Surface, setting},
+};
 use crate::shell::{self, ShellProject, ShellView};
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -454,7 +457,137 @@ async fn read_online(
     })
 }
 
+async fn surface_view(host: &Host, p: &ScopedSurfacePrincipal) -> Result<ShellView> {
+    let mut view = ShellView {
+        projects: vec![],
+        navigation: vec![],
+    };
+    match &p.surface {
+        Surface::Bots => {}
+        Surface::Settings => {
+            if let Some(source) = p.settings_source() {
+                let library = super::library_store::read_source(host, source)?;
+                let settings = library["settings"]
+                    .as_object()
+                    .context("INVALID_RESPONSE")?
+                    .iter()
+                    .filter(|(k, _)| setting(k))
+                    .filter_map(|(k, v)| {
+                        super::library_commands::validate_non_navigation_setting(k, v)
+                            .ok()
+                            .map(|value| (k.clone(), value))
+                    })
+                    .collect();
+                view.navigation.push(shell::SourceNavigation {
+                    source_id: source.to_owned(),
+                    state: shell::NavigationState::Available,
+                    provider_revision: None,
+                    bindings: vec![],
+                    projects: Default::default(),
+                    threads: Default::default(),
+                    project_order: vec![],
+                    sections: vec![],
+                    sidebar_thread_order: vec![],
+                    sidebar_revision: 0,
+                    preferences: Default::default(),
+                    settings,
+                });
+            }
+        }
+        Surface::Tasks => {
+            let mut all = host.read_models.shell(host).await?;
+            all.projects.retain(|project| {
+                p.source.as_deref().is_some_and(|source| {
+                    source == "host"
+                        || all.navigation.iter().any(|n| {
+                            n.source_id == source
+                                && n.bindings.iter().any(|b| {
+                                    b.project_id == project.project_id && b.alias == b.project_id
+                                })
+                        })
+                        || project
+                            .alias
+                            .as_ref()
+                            .is_some_and(|a| a.source_id == source)
+                })
+            });
+            for mut project in all.projects {
+                if project.kind.as_deref() == Some("cloud") {
+                    continue;
+                }
+                if p.source.as_deref() == Some("host") {
+                    project.alias = None;
+                }
+                project.workspace = project
+                    .workspace
+                    .file_name()
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_default();
+                project.worktree = None;
+                project.model_catalog_revision = None;
+                project.summaries = shell::Summaries::Unknown { items: vec![] };
+                project.attention = shell::Attention::Unknown;
+                view.projects.push(project);
+            }
+            if let Some(source) = &p.source {
+                for mut nav in all
+                    .navigation
+                    .into_iter()
+                    .filter(|n| n.source_id == *source)
+                {
+                    nav.projects.clear();
+                    nav.threads.clear();
+                    nav.settings.clear();
+                    nav.preferences = Default::default();
+                    nav.project_order.clear();
+                    nav.sidebar_thread_order.clear();
+                    nav.sidebar_revision = 0;
+                    nav.sections.clear();
+                    nav.provider_revision = None;
+                    nav.bindings
+                        .retain(|b| view.projects.iter().any(|p| p.project_id == b.project_id));
+                    view.navigation.push(nav);
+                }
+            }
+        }
+        Surface::Trajectory { project, thread } => {
+            let (_, generation, _) = host.schedules.connections.shared_identity(host, project)?;
+            let result = super::session_commands::shared_rpc(
+                host,
+                project,
+                "thread/read",
+                json!({"threadId":thread,"includeTurns":false}),
+            )
+            .await?;
+            ensure!(result["thread"]["id"] == *thread, "FORBIDDEN");
+            let summary = serde_json::from_value(
+                json!({"id":thread,"name":result["thread"]["name"].as_str()}),
+            )?;
+            view.projects.push(ShellProject {
+                project_id: project.clone(),
+                alias: None,
+                logical_project_id: None,
+                worktree: None,
+                projectless: false,
+                workspace: Default::default(),
+                state: "ready".into(),
+                schedule_activation_suppressed: false,
+                service_generation: Some(generation),
+                summaries: shell::Summaries::Fresh {
+                    items: vec![summary],
+                },
+                attention: shell::Attention::Unknown,
+                task_revision: None,
+                model_catalog_revision: None,
+                kind: None,
+            });
+        }
+    }
+    Ok(view)
+}
+
 pub(super) struct Subscription {
+    surface: Option<ScopedSurfacePrincipal>,
     id: String,
     connection: String,
     generation: String,
@@ -472,9 +605,39 @@ impl Subscription {
             sequence: 0,
             view,
             scope: None,
+            surface: None,
         };
         let mut result = sub.keys();
         result["snapshot"] = serde_json::to_value(&sub.view)?;
+        result["snapshot"]["browserProviderEffective"] = host.browsers().router.effective(host);
+        Ok((sub, result))
+    }
+    pub(super) async fn open_surface(
+        host: &Rc<Host>,
+        connection: &str,
+        principal: ScopedSurfacePrincipal,
+    ) -> Result<(Self, Value)> {
+        if let Surface::Trajectory { project, .. } = &principal.surface {
+            super::session_commands::wait_running_project(host, project).await?;
+        }
+        let view = surface_view(host, &principal).await?;
+        let sub = Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            connection: connection.into(),
+            generation: host.identity.generation.clone(),
+            sequence: 0,
+            view,
+            scope: None,
+            surface: Some(principal),
+        };
+        let mut result = sub.keys();
+        result["snapshot"] = serde_json::to_value(&sub.view)?;
+        if let Some(p) = &sub.surface
+            && p.surface == Surface::Settings
+        {
+            result["snapshot"]["scopedSettingsCapabilities"] = p.settings_capabilities();
+            result["snapshot"]["browserProviderEffective"] = host.browsers().router.effective(host);
+        }
         Ok((sub, result))
     }
     pub(super) fn id(&self) -> &str {
@@ -505,7 +668,11 @@ impl Subscription {
         event
     }
     pub(super) async fn refresh(&mut self, host: &Host) -> Result<Option<Value>> {
-        let mut view = host.read_models.shell(host).await?;
+        let mut view = if let Some(p) = &self.surface {
+            surface_view(host, p).await?
+        } else {
+            host.read_models.shell(host).await?
+        };
         if let Some(scope) = &self.scope {
             view = restrict(view, scope);
         }

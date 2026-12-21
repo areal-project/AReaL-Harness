@@ -11,6 +11,8 @@ import type {
   NavigationSummary,
   WorktreeDisplay,
   NavigationPreferences,
+  ScopedSettingsCapabilities,
+  BrowserProviderEffective,
 } from "./protocol.js";
 export type {
   ShellProject,
@@ -20,6 +22,8 @@ export type {
   NavigationSummary,
   WorktreeDisplay,
   NavigationPreferences,
+  ScopedSettingsCapabilities,
+  BrowserProviderEffective,
 } from "./protocol.js";
 export type JsonObject = import("./protocol.js").NativeCoreObject;
 export type SubscriptionIdentity = Pick<
@@ -163,6 +167,12 @@ export function applyShellDelta(current: ShellView, delta: unknown): ShellView {
       delta.navigation.remove,
       (v) => v.sourceId,
     ),
+    ...(current.scopedSettingsCapabilities
+      ? { scopedSettingsCapabilities: current.scopedSettingsCapabilities }
+      : {}),
+    ...(current.browserProviderEffective
+      ? { browserProviderEffective: current.browserProviderEffective }
+      : {}),
   };
 }
 function strings(value: unknown): value is string[] {
@@ -286,6 +296,41 @@ function navigation(n: unknown): n is SourceNavigation {
     Number.isSafeInteger(n.sidebarRevision)
   );
 }
+export function readScopedSettingsCapabilities(
+  value: unknown,
+): ScopedSettingsCapabilities | undefined {
+  if (
+    !record(value) ||
+    !Array.isArray(value.pages) ||
+    !Array.isArray(value.writableOps) ||
+    !value.pages.every((item): item is string => typeof item === "string") ||
+    !value.writableOps.every((item): item is string => typeof item === "string")
+  )
+    return undefined;
+  return { pages: [...value.pages], writableOps: [...value.writableOps] };
+}
+function readBrowserProviderEffective(value: unknown): BrowserProviderEffective | undefined {
+  if (
+    !record(value) ||
+    (value.configuredMode !== null &&
+      value.configuredMode !== "auto" &&
+      value.configuredMode !== "hostChromium" &&
+      value.configuredMode !== "disabledForExternalMcp") ||
+    (value.effectiveMode !== "hostChromium" && value.effectiveMode !== "disabled") ||
+    (value.reason !== "autoResolved" &&
+      value.reason !== "pinnedHostChromium" &&
+      value.reason !== "disabledByConfig" &&
+      value.reason !== "invalidConfig") ||
+    typeof value.restartRequiredToApply !== "boolean"
+  )
+    return undefined;
+  return {
+    configuredMode: value.configuredMode,
+    effectiveMode: value.effectiveMode,
+    reason: value.reason,
+    restartRequiredToApply: value.restartRequiredToApply,
+  };
+}
 export function readShell(value: unknown): ShellView {
   if (
     !record(value) ||
@@ -300,7 +345,16 @@ export function readShell(value: unknown): ShellView {
     new Set(value.navigation.map((n) => n.sourceId)).size !== value.navigation.length
   )
     throw new Error("Duplicate shell identity");
-  return { projects: value.projects, navigation: value.navigation };
+  const scopedSettingsCapabilities = readScopedSettingsCapabilities(
+    value.scopedSettingsCapabilities,
+  );
+  const browserProviderEffective = readBrowserProviderEffective(value.browserProviderEffective);
+  return {
+    projects: value.projects,
+    navigation: value.navigation,
+    ...(scopedSettingsCapabilities ? { scopedSettingsCapabilities } : {}),
+    ...(browserProviderEffective ? { browserProviderEffective } : {}),
+  };
 }
 function ordered(values: JsonObject[], order: unknown): JsonObject[] {
   if (order === undefined) return values;

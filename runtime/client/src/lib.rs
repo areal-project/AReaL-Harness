@@ -334,6 +334,18 @@ impl Client {
         }
         self.call("scope.check", request).await
     }
+    pub async fn create_owned_scope(
+        &self,
+        source: ScopeSource,
+        request: CreateScope,
+    ) -> Result<ScopeInfo> {
+        if self.info.capabilities["scopeSource"] != true {
+            return self.create_scope(request).await;
+        }
+        let mut params = json!(request);
+        params["source"] = json!(source);
+        self.call("scope.create", params).await
+    }
     pub async fn create_scope(&self, request: CreateScope) -> Result<ScopeInfo> {
         self.call("scope.create", request).await
     }

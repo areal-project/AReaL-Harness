@@ -4,6 +4,14 @@ use serde_json::Value;
 mod filesystem;
 pub use filesystem::*;
 
+/// 仅由私有管道上的连接所有者填写，不参与权限判断。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeSource {
+    Turn,
+    Terminal,
+}
+
 pub const VERSION: &str = "areal.runtime.v0";
 pub const MAX_FRAME_BYTES: usize = 128 * 1024;
 pub const MAX_READ_BYTES: usize = 64 * 1024;

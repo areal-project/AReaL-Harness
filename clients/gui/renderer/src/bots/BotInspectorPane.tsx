@@ -119,6 +119,7 @@ export function BotInspectorPane({
   focusWatchId,
   onTabChange,
   onDraftFollowUp,
+  onOpenWatch,
   onOpenServices,
   onClose,
 }: {
@@ -128,6 +129,7 @@ export function BotInspectorPane({
   focusWatchId?: string | null;
   onTabChange: (tab: BotInspectorTab) => void;
   onDraftFollowUp?: (peerName: string, replied: boolean) => void;
+  onOpenWatch?: (watchId: string) => void;
   onOpenServices?: () => void;
   onClose: () => void;
 }) {
@@ -669,6 +671,17 @@ export function BotInspectorPane({
                         </p>
                       )}
                       <div className="bot-routine-actions">
+                        {onOpenWatch && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onOpenWatch(th.id)}
+                            data-testid={`inspector-watch-open-${th.id}`}
+                          >
+                            {t("settings.scoped.openInChat")}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"

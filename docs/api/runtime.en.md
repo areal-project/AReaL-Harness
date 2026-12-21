@@ -70,7 +70,7 @@ The native backend selects admission, command sandbox and syscall policy from th
 |---|---|
 | connection.open / close | `{protocolVersion}` / `{}` |
 | scope.check | `{parentScopeId,permissions?}`; returns `{available:true}` on success |
-| scope.create | `{operationId,parentScopeId,owner,permissions?,limits?}` |
+| scope.create | `{operationId,parentScopeId,owner,permissions?,limits?,source?}` |
 | scope.createParticipant | `{authorityScopeId,scope,participation}` |
 | scope.get / revoke / waitClosed | `{scopeId}` |
 | owner.revoke | `{pluginInstanceId}` |
@@ -106,6 +106,8 @@ Defaults are 30 seconds per process, 8 MiB cumulative descendant output and 4 co
 `wallTimeMs` bounds each process start, write-path queue and execution; it is not cumulative Turn time. Core inherits the parent per-process allowance when creating a Turn authority Scope. Model waiting before the first tool does not consume that allowance. Explicit command deadlines, permission narrowing, cumulative output budgets and post-cancellation cleanup continue to apply.
 
 `runtime.status.rotationRecommended` becomes true at 80% retained Scope, operation or cumulative output usage; closed Scopes still consume retention capacity. The signal does not delete records or reset the epoch. A shared service's trusted Host performs [idle rotation](../guides/runtime.en.md#lifecycle), preserving old-epoch handle and deduplication semantics.
+
+After negotiating `scopeSource`, trusted Core callers may specify `source` (`turn` or `terminal`) on `scope.create`. Optional `runtime.status.scopeSummary` reports only `ownerKind`, an epoch-specific `ownerHash`, and `activeCount`, `revokingCount`, and `retainedClosedCount`. At most 16 buckets are returned, with overflow grouped by kind. Only Closed counts as retained. Revoking scopes may still own processes. Only scope capacity exhaustion adds `reason=scopeCapacityReached`, `runtimeEpoch`, `scopes` (used, limit, active, revoking, retainedClosed), `rotationRecommended`, and `admissionOpen` to `ResourceExhausted` details. Other budget failures give no such signal.
 
 `fs.execute` and `process.startQueued` check conflicting paths and all ancestor process limits together, granting a slot only when both are available. Waiting counts against the original process deadline without using an execution slot. Conflicting writers keep their queue order; independent paths may run first. An ordinary `process.start` still rejects immediately when execution capacity is already full; an accepted path wait keeps its original operation. Duplicate IDs share the receipt, and Scope revocation cancels work that has not started. Exhausted cumulative output, permissions, or operation-record capacity do not trigger resubmission. Core negotiates queued starts for short file reads and searches and does not retry after failure.
 

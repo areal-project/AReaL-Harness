@@ -235,16 +235,19 @@ impl Engine {
         };
         let result = runtime
             .client
-            .create_scope(rt::CreateScope {
-                operation_id: operation.clone(),
-                parent_scope_id: parent,
-                owner: rt::Owner {
-                    task_id: owner,
-                    plugin_instance_id: None,
+            .create_owned_scope(
+                rt::ScopeSource::Turn,
+                rt::CreateScope {
+                    operation_id: operation.clone(),
+                    parent_scope_id: parent,
+                    owner: rt::Owner {
+                        task_id: owner,
+                        plugin_instance_id: None,
+                    },
+                    permissions,
+                    limits,
                 },
-                permissions,
-                limits,
-            })
+            )
             .await;
         match result {
             Ok(scope) => {

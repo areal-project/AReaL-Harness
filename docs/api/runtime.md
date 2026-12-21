@@ -70,7 +70,7 @@ Rust Client 的 `launch_with_limits` 投影可信 PATH 并向 Runtime 传递上�
 |---|---|
 | connection.open / close | `{protocolVersion}` / `{}` |
 | scope.check | `{parentScopeId,permissions?}`；成功返回 `{available:true}` |
-| scope.create | `{operationId,parentScopeId,owner,permissions?,limits?}` |
+| scope.create | `{operationId,parentScopeId,owner,permissions?,limits?,source?}` |
 | scope.createParticipant | `{authorityScopeId,scope,participation}` |
 | scope.get / revoke / waitClosed | `{scopeId}` |
 | owner.revoke | `{pluginInstanceId}` |
@@ -106,6 +106,8 @@ Rust Client 的 `launch_with_limits` 投影可信 PATH 并向 Runtime 传递上�
 `wallTimeMs` 是每次进程启动、写路径排队及执行的上限，不是 Turn 的累计时间。Core 创建 Turn 权限 Scope 时继承父级单进程期限；首次工具调用之前的模型等待不预扣该额度。显式命令期限、权限收窄、累计输出预算以及取消后的清理要求继续适用。
 
 `runtime.status.rotationRecommended` 在 Scope、operation 保留量或累计输出用量达到 80% 时为 true，已关闭 Scope 仍占用保留容量。此信号不自动删除记录或重置 epoch；共享服务由可信宿主执行[空闲轮换](../guides/runtime.md#生命周期)，旧 epoch 的句柄与去重语义保持不变。
+
+协商 `scopeSource` 后可信 Core 可在 `scope.create` 标注 `source`（`turn` 或 `terminal`）。可选 `runtime.status.scopeSummary` 只输出来源 `ownerKind`、按 epoch 哈希的 `ownerHash` 和 `activeCount`、`revokingCount`、`retainedClosedCount`。最多 16 桶，超出部分按来源合并。只有 Closed 计入保留量，Revoking 仍可能持有进程。只有 Scope 容量用尽才在 `ResourceExhausted` 的 `details` 返回 `reason=scopeCapacityReached`、`runtimeEpoch`、`scopes`（used、limit、active、revoking、retainedClosed）、`rotationRecommended` 与 `admissionOpen`。其他预算不能据此推断可轮换。
 
 `fs.execute` 和 `process.startQueued` 在同一处检查冲突路径和所有祖先的执行名额，两者都可用才分配。等待计入原进程期限，不占执行名额；已受理且路径冲突的写按序，无关路径可先执行。普通 `process.start` 遇到已用尽的执行额度仍立即拒绝；已受理的路径等待不丢失原操作。重复 ID 共享回执，撤销 Scope 取消尚未启动的工作；已耗尽的累计输出、权限或操作记录容量不靠再次派发来恢复。Core 的短文件读取与搜索使用协商的排队入口，不在失败后重放。
 

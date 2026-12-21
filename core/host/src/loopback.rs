@@ -1,5 +1,7 @@
 #[path = "web_http.rs"]
 mod http;
+#[path = "scoped_surface.rs"]
+pub(super) mod scoped;
 use super::Host;
 use crate::{VERSION, wire};
 use anyhow::{Context, Result, ensure};
@@ -37,9 +39,13 @@ use tokio_tungstenite::{
         protocol::{Role, WebSocketConfig},
     },
 };
-use tokio_util::task::AbortOnDropHandle;
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 const METHODS: &[&str] = &[
+    "web.mintSurfaceBootstrap",
+    "web.redeemSurfaceBootstrap",
+    "web.revokeSurfaceBootstrap",
+    "web.surfaceSession",
     "browser.runtime.status",
     "browser.runtime.install",
     "browser.runtime.import",
@@ -119,6 +125,7 @@ const MAX_WATCHED: usize = 4;
 const MAX_PENDING_COMMANDS: usize = 16;
 const MAX_PENDING_QUERIES: usize = 16;
 const MAX_PENDING_RECOVERY: usize = 4;
+const NSH_ORIGIN: &str = "areal-nsh://app";
 const ELECTRON_ORIGIN: &str = "areal-ui://app";
 type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -154,7 +161,17 @@ fn find_ui_root(bin: &Path, configured: Option<&Path>, source: Option<&Path>) ->
         })
 }
 
+fn random_secret() -> Result<String> {
+    let mut random = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    Ok(random
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>())
+}
+
 struct Ticket {
+    desktop: Option<DesktopTicketKind>,
     device_id: Option<String>,
     origin: String,
     generation: String,
@@ -162,10 +179,34 @@ struct Ticket {
 }
 // 只在一次性票据通过来源和代际校验后签发，不保存票据秘密。
 #[derive(Clone)]
-pub(super) struct DesktopTicket(String);
+enum DesktopTicketKind {
+    Electron,
+    NativeNsh { parent: String },
+}
+#[derive(Clone)]
+pub(super) struct DesktopTicket {
+    generation: String,
+    connection: String,
+    kind: DesktopTicketKind,
+}
 impl DesktopTicket {
     pub(super) fn current(&self, host: &Host) -> bool {
-        self.0 == host.identity.generation
+        self.generation == host.identity.generation
+            && match &self.kind {
+                DesktopTicketKind::Electron => true,
+                DesktopTicketKind::NativeNsh { parent } => host
+                    .loopback
+                    .native
+                    .borrow()
+                    .get(&self.connection)
+                    .is_some_and(|child| &child.parent == parent),
+            }
+    }
+    pub(super) fn electron(&self, host: &Host) -> bool {
+        matches!(self.kind, DesktopTicketKind::Electron) && self.current(host)
+    }
+    pub(super) fn bound(&self, host: &Host, connection: &str) -> bool {
+        self.connection == connection && self.current(host)
     }
 }
 struct ClientConnection {
@@ -174,6 +215,22 @@ struct ClientConnection {
 }
 impl Drop for ClientConnection {
     fn drop(&mut self) {
+        self.host
+            .loopback
+            .native
+            .borrow_mut()
+            .remove(&self.connection);
+        self.host.browsers().router.disconnect(&self.connection);
+        self.host
+            .loopback
+            .surfaces
+            .borrow_mut()
+            .disconnect(&self.connection);
+        self.host
+            .loopback
+            .sessions
+            .borrow_mut()
+            .remove(&self.connection);
         self.host.clients.borrow_mut().remove(&self.connection);
         self.host.changed();
         self.host
@@ -182,9 +239,27 @@ impl Drop for ClientConnection {
             .disconnect_connection(&self.host, &self.connection);
     }
 }
+struct NativeChild {
+    parent: String,
+    socket: std::net::TcpStream,
+    cancel: CancellationToken,
+}
+
+impl Drop for NativeChild {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Loopback {
     endpoint: RefCell<Option<LoopbackEndpoint>>,
+    surfaces: RefCell<scoped::Registry>,
+    sessions: RefCell<BTreeMap<String, (String, std::net::TcpStream)>>,
+    native: RefCell<BTreeMap<String, NativeChild>>,
+    #[cfg(test)]
+    pause_after_enqueue: RefCell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     tickets: RefCell<BTreeMap<String, Ticket>>,
     browser: RefCell<Option<crate::browser_auth::BrowserAuth>>,
     ui_root: RefCell<Option<PathBuf>>,
@@ -193,10 +268,43 @@ impl Loopback {
     pub(super) fn ticket(&self, input: LocalWebTicketParams) -> Result<LocalWebTicketResult> {
         self.mint_ticket(input, None)
     }
+    pub(super) fn native_ticket(
+        &self,
+        parent: &str,
+        generation: String,
+    ) -> Result<LocalWebTicketResult> {
+        self.issue(
+            LocalWebTicketParams {
+                origin: NSH_ORIGIN.into(),
+                expected_generation: generation,
+                profile: None,
+            },
+            None,
+            Some(DesktopTicketKind::NativeNsh {
+                parent: parent.into(),
+            }),
+        )
+    }
+    pub(super) fn revoke_native(&self, parent: &str) {
+        self.tickets.borrow_mut().retain(|_, t| !matches!(&t.desktop, Some(DesktopTicketKind::NativeNsh { parent: id }) if id == parent));
+        self.native
+            .borrow_mut()
+            .retain(|_, child| child.parent != parent);
+    }
     fn mint_ticket(
         &self,
         input: LocalWebTicketParams,
         device_id: Option<String>,
+    ) -> Result<LocalWebTicketResult> {
+        let desktop = (device_id.is_none() && input.origin == ELECTRON_ORIGIN)
+            .then_some(DesktopTicketKind::Electron);
+        self.issue(input, device_id, desktop)
+    }
+    fn issue(
+        &self,
+        input: LocalWebTicketParams,
+        device_id: Option<String>,
+        desktop: Option<DesktopTicketKind>,
     ) -> Result<LocalWebTicketResult> {
         let endpoint = self.endpoint.borrow();
         let endpoint = endpoint
@@ -207,7 +315,7 @@ impl Loopback {
             wire::error("generationMismatch", "Host generation changed")
         );
         ensure!(
-            input.origin == ELECTRON_ORIGIN || input.origin == endpoint.origin,
+            input.origin == endpoint.origin || desktop.is_some(),
             wire::error("invalidOrigin", "origin is not allowed")
         );
         let mut tickets = self.tickets.borrow_mut();
@@ -216,15 +324,11 @@ impl Loopback {
             tickets.len() < MAX_TICKETS,
             wire::error("resourceLimit", "too many pending tickets")
         );
-        let mut random = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-        let ticket = random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let ticket = random_secret()?;
         tickets.insert(
             storage::digest(ticket.as_bytes()),
             Ticket {
+                desktop,
                 device_id,
                 origin: input.origin.clone(),
                 generation: endpoint.generation.clone(),
@@ -280,11 +384,47 @@ impl Loopback {
             .as_mut()
             .context("loopback unavailable")?
             .revoke(&input.device_id)?;
+        self.retire(host, &input.device_id)?;
+        Ok(result)
+    }
+    // 撤权到关闭连接之间没有 await。回执发出前先使所有派生票和已升级的传输失效。
+    fn retire(&self, host: &Host, device: &str) -> Result<()> {
+        self.surfaces.borrow_mut().retire(device);
         self.tickets
             .borrow_mut()
-            .retain(|_, ticket| ticket.device_id.as_deref() != Some(input.device_id.as_str()));
+            .retain(|_, t| t.device_id.as_deref() != Some(device));
+        let result =
+            self.retire_sessions(device, |socket| socket.shutdown(std::net::Shutdown::Both));
         host.changed();
-        Ok(result)
+        result
+    }
+
+    fn retire_sessions(
+        &self,
+        device: &str,
+        shutdown: impl Fn(&std::net::TcpStream) -> std::io::Result<()>,
+    ) -> Result<()> {
+        use std::io::ErrorKind;
+        let mut failure = None;
+        self.sessions.borrow_mut().retain(|_, (id, socket)| {
+            if id != device {
+                return true;
+            }
+            if let Err(e) = shutdown(socket)
+                && !matches!(
+                    e.kind(),
+                    ErrorKind::NotConnected | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+                )
+            {
+                failure = Some(e);
+                return true;
+            }
+            false
+        });
+        if let Some(e) = failure {
+            return Err(e.into());
+        }
+        Ok(())
     }
     pub(crate) fn browser_permits(&self, device_id: &str, capability: &str) -> bool {
         self.browser
@@ -342,7 +482,7 @@ impl Loopback {
                 .is_some_and(|auth| auth.current(id))
         })
     }
-    fn consume(&self, secret: &str, origin: &str, generation: &str) -> Result<Option<String>> {
+    fn consume(&self, secret: &str, origin: &str, generation: &str) -> Result<Ticket> {
         ensure!(secret.len() == 64, "authentication failed");
         let key = storage::digest(secret.as_bytes());
         let mut tickets = self.tickets.borrow_mut();
@@ -354,7 +494,7 @@ impl Loopback {
                 && self.current(ticket.device_id.as_deref()),
             "authentication failed"
         );
-        Ok(tickets.remove(&key).unwrap().device_id)
+        Ok(tickets.remove(&key).unwrap())
     }
 }
 
@@ -368,6 +508,8 @@ pub(super) struct Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.connections.abort_all();
+        self.host.loopback.surfaces.replace(Default::default());
+        self.host.loopback.native.borrow_mut().clear();
         self.host.loopback.tickets.borrow_mut().clear();
         self.host.loopback.endpoint.borrow_mut().take();
         self.host.loopback.browser.borrow_mut().take();
@@ -459,7 +601,12 @@ impl Listener {
                         while self.connections.try_join_next().is_some() {}
                         if !peer.ip().is_loopback() || self.connections.len() >= MAX_CONNECTIONS { continue; }
                         let host = self.host.clone();
-                        self.connections.spawn_local(async move { let _ = connection(host, stream).await; });
+                        self.connections.spawn_local(async move {
+                            let cancel = CancellationToken::new();
+                            // 连接包含限域会话等大型状态机，避免在取消分支中再次按值搬移。
+                            let work = Box::pin(connection(host, stream, &cancel));
+                            let _ = revocable(&cancel, work).await;
+                        });
                     }
                     Err(_) => {
                         // 瞬态 accept 错误（如 EMFILE/ECONNRESET）跨 select 轮次保持节流与退避，避免外层取消重置计时器。
@@ -482,13 +629,25 @@ impl Listener {
         }
     }
 }
-async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
+// 每次唤醒先看撤权，覆盖缓冲读、分支内部等待和已派发但尚未执行的独立任务。
+// 只偏向取消，正常消息、推送和帧之间仍公平调度。
+async fn revocable<T>(cancel: &CancellationToken, work: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => None,
+        result = work => Some(result),
+    }
+}
+
+async fn connection(host: Rc<Host>, stream: TcpStream, cancel: &CancellationToken) -> Result<()> {
     let endpoint = host
         .loopback
         .endpoint
         .borrow()
         .clone()
         .context("loopback disabled")?;
+    let tcp = stream.into_std()?;
+    let stream = TcpStream::from_std(tcp.try_clone()?)?;
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
     let http_host = host.clone();
@@ -510,7 +669,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 .unwrap_or("")
                 .to_owned();
             let valid = request.headers().get_all("origin").iter().count() == 1
-                && (origin == ELECTRON_ORIGIN || origin == endpoint.origin);
+                && (origin == ELECTRON_ORIGIN || origin == NSH_ORIGIN || origin == endpoint.origin);
             let mut handshake = Request::builder()
                 .method(request.method())
                 .uri(request.uri())
@@ -526,7 +685,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 .flatten();
             let response =
                 if let (Some(response), Some(sender)) = (response, sender.borrow_mut().take()) {
-                    let _ = sender.send((hyper::upgrade::on(&mut request), origin));
+                    let cookie = request.headers().contains_key("cookie");
+                    let _ = sender.send((hyper::upgrade::on(&mut request), origin, cookie));
                     response.map(|_| Full::new(Bytes::new()))
                 } else {
                     Response::builder()
@@ -547,7 +707,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             .with_upgrades(),
     )
     .await??;
-    let (upgrade, origin) = receiver.await.context("upgrade rejected")?;
+    let (upgrade, origin, cookie) = receiver.await.context("upgrade rejected")?;
     let upgraded = tokio::time::timeout(TIMEOUT, upgrade).await??;
     let config = WebSocketConfig::default()
         .max_message_size(Some(wire::MAX_FRAME))
@@ -580,10 +740,45 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 .all(|v| *v <= u32::MAX.into()),
         "authentication failed"
     );
+    // 限域票与普通票分别查找。这里直接进入封闭的请求和推送循环，不能落入下方全局订阅和 bots.event 广播。
+    if hello.capabilities.iter().any(|c| c == "surface-v1") {
+        ensure!(
+            !cookie
+                && origin == host.loopback.endpoint()?.origin
+                && ["gui-read-v1", "gui-write-v1"]
+                    .iter()
+                    .all(|offer| hello.capabilities.iter().any(|c| c == offer)),
+            "FORBIDDEN"
+        );
+        let connection = uuid::Uuid::new_v4().to_string();
+        let (principal, revoked) =
+            host.loopback
+                .surfaces
+                .borrow_mut()
+                .consume(&host, &hello.ticket, &connection)?;
+        host.clients.borrow_mut().insert(connection.clone(), None);
+        let _guard = ClientConnection {
+            host: host.clone(),
+            connection: connection.clone(),
+        };
+        drop(tcp);
+        return tokio::select! {
+            biased;
+            _=revoked=>Ok(()),
+            result=scoped::run(host,socket,&connection,&request.id,principal)=>result,
+        };
+    }
     let mut changes = host.changes.subscribe();
-    let device_id = host
+    let Ticket {
+        device_id, desktop, ..
+    } = host
         .loopback
         .consume(&hello.ticket, &origin, &hello.expected_generation)?;
+    ensure!(
+        !matches!(desktop, Some(DesktopTicketKind::NativeNsh { .. }))
+            || (device_id.is_none() && !cookie),
+        "FORBIDDEN"
+    );
     let negotiated = hello
         .capabilities
         .iter()
@@ -619,6 +814,23 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
     host.clients
         .borrow_mut()
         .insert(connection_id.clone(), None);
+    if let Some(DesktopTicketKind::NativeNsh { parent }) = &desktop {
+        host.loopback.native.borrow_mut().insert(
+            connection_id.clone(),
+            NativeChild {
+                parent: parent.clone(),
+                socket: tcp,
+                cancel: cancel.clone(),
+            },
+        );
+    } else if let Some(id) = &device_id {
+        host.loopback
+            .sessions
+            .borrow_mut()
+            .insert(connection_id.clone(), (id.clone(), tcp));
+    } else {
+        drop(tcp);
+    }
     let _connection = ClientConnection {
         host: host.clone(),
         connection: connection_id.clone(),
@@ -648,6 +860,16 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         ),
     })
     .transpose()?;
+    if device_id.is_none()
+        && writer.is_some()
+        && !cookie
+        && hello
+            .capabilities
+            .iter()
+            .any(|v| v == "browserNativeParentV1")
+    {
+        host.browsers().router.parent(&connection_id);
+    }
     let runtime = negotiated && hello.capabilities.iter().any(|v| v == "browserRuntimeV1");
     // 预先协商页面通道，执行仍由实时提供方和项目授权检查。旧客户端保留原有就绪条件。
     let browser_enabled = negotiated
@@ -663,8 +885,13 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         permits("observe"),
         writer.is_some() && permits("submit"),
     );
-    let desktop = (origin == ELECTRON_ORIGIN && device_id.is_none() && writer.is_some())
-        .then(|| DesktopTicket(hello.expected_generation.clone()));
+    let desktop = desktop
+        .filter(|_| device_id.is_none() && writer.is_some())
+        .map(|kind| DesktopTicket {
+            generation: hello.expected_generation.clone(),
+            connection: connection_id.clone(),
+            kind,
+        });
     let browser = browser_enabled.then(|| {
         host.browsers().connect_with_ticket(
             &connection_id,
@@ -685,6 +912,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         tokio::time::interval(Duration::from_millis(if interactive { 8 } else { 50 }));
     stream_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result = protocol::LoopbackHelloResult {
+        scoped_settings_capabilities: None,
         version: VERSION.into(),
         host_id: host.identity.host_id.clone(),
         generation: host.identity.generation.clone(),
@@ -694,6 +922,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             METHODS
                 .iter()
                 .filter(|method| !method.starts_with("browser.runtime."))
+                .filter(|method| {
+                    !method.starts_with("web.")
+                        || (**method != "web.surfaceSession"
+                            && (writer.is_some() || device_id.is_some()))
+                })
                 .filter(|method| **method != "session.openPersisted" || persisted_history)
                 .map(|method| (*method).into())
                 .collect()
@@ -782,6 +1015,8 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
     }
     if let Some(device) = &device_id {
         result["scopes"] = host.loopback.browser_scopes(device)?;
+    } else if writer.is_some() {
+        result["scopes"] = json!(["observe", "submit", "approve", "manage"]);
     }
     if writer.is_some() {
         result["writeMethods"] = json!(
@@ -837,7 +1072,12 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         handle: AbortOnDropHandle<Result<(super::conversation_read::ConversationReader, Value)>>,
     }
     let mut pending_watches: Vec<PendingWatch> = Vec::new();
+    let alive = || {
+        host.loopback.current(device_id.as_deref())
+            && desktop.as_ref().is_none_or(|ticket| ticket.current(&host))
+    };
     loop {
+        ensure!(alive(), "authentication failed");
         // 业务请求保留同连接顺序与会话状态；等待后台时仍消费读取、事件和撤销授权。
         if command.is_none()
             && let Some(raw) = commands.pop_front()
@@ -847,11 +1087,15 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             let host = host.clone();
             let device = device_id.clone();
             // 读取分支也会等待共享锁；已进入的业务必须独立被轮询，断连仍取消本连接任务。
+            let cancel = cancel.clone();
             command = Some(AbortOnDropHandle::new(tokio::task::spawn_local(
                 async move {
-                    let response =
-                        local_request(&host, &mut local, device.as_deref(), activation_errors, raw)
-                            .await;
+                    let response = revocable(
+                        &cancel,
+                        local_request(&host, &mut local, device.as_deref(), activation_errors, raw),
+                    )
+                    .await
+                    .unwrap_or_default();
                     (local, response)
                 },
             )));
@@ -859,12 +1103,12 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
         tokio::select! {
             Some(response) = queries.join_next(), if !queries.is_empty() => {
                 let response = response.context("Host query task failed")?;
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 send(&mut socket, &response).await?;
             }
             Some(response) = recovery.join_next(), if !recovery.is_empty() => {
                 let response = response.context("Host recovery task failed")?;
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 send(&mut socket, &response).await?;
             }
             completed = async { command.as_mut().unwrap().await }, if command.is_some() => {
@@ -872,7 +1116,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 command = None;
                 inflight_upload = None;
                 writer = Some(local);
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 send(&mut socket, &response).await?;
             }
             (index, completed) = async {
@@ -882,7 +1126,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             }, if !pending_watches.is_empty() => {
                 let PendingWatch { id, project, .. } = pending_watches.swap_remove(index);
                 let result = completed.context("Host watch task failed")?;
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 let response = match result {
                     Ok((mut active, value)) if active.current(&host) => {
                         active.set_text_append(conversation_text_append);
@@ -898,7 +1142,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             }
             opened = async { (&mut pending_open.as_mut().unwrap().3).await }, if pending_open.is_some() => {
                 let (req_id, req_method, req_project, _) = pending_open.take().unwrap();
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 let response = match opened.context("Host session open task failed").and_then(|res| res) {
                     Ok((mut opened_reader, value)) => {
                         // 安装前再次核验代际归属：若打开期间项目已换代或断开，丢弃陈旧基线并要求重同步。
@@ -926,7 +1170,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(error) => return Err(error).context("bot event stream interrupted"),
                 };
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 if let Some(device) = &device_id
                     && !host.loopback.browser_permits(device, "manage")
                 {
@@ -942,7 +1186,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                 let Some(message) = message else { break; };
                 match message? {
                     Message::Text(bytes) => {
-                        ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                        ensure!(alive(), "authentication failed");
                         let raw: Value = serde_json::from_str(&bytes)?;
                         if let Some(method)=raw["method"].as_str().filter(|m|m.starts_with("browser.runtime.")) {
                             let result = if runtime && METHODS.contains(&method) {
@@ -961,7 +1205,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 None=>super::gateway_owner::LocalSession::new_with_key(host.clone(),connection_id.clone(),token_key)?,
                             };
                             let reply=Box::pin(local_request(&host,&mut local,device_id.as_deref(),activation_errors,raw)).await;
-                            ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                            ensure!(alive(),"FORBIDDEN");
                             send(&mut socket,&reply).await?;
                             continue
                         }
@@ -988,11 +1232,18 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 })).await?;
                             } else if lane == RemoteMethodLane::Mutation {
                                 commands.push_back(raw);
+                                #[cfg(test)]
+                                if let Some(queued) = host.loopback.pause_after_enqueue.take() {
+                                    let (resume, paused) = oneshot::channel();
+                                    let _ = queued.send(resume);
+                                    let _ = paused.await;
+                                }
                             } else {
                                 let host = host.clone();
                                 let device = device_id.clone();
                                 let connection = connection_id.clone();
                                 let tasks = if lane == RemoteMethodLane::Control { &mut recovery } else { &mut queries };
+                                let cancel = cancel.clone();
                                 tasks.spawn_local(async move {
                                     // 独立通道不消费上传或观察状态，仍绑定原主体与连接。
                                     let local = match &device {
@@ -1011,7 +1262,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         ),
                                     };
                                     match local {
-                                        Ok(mut local) => local_request(&host, &mut local, device.as_deref(), activation_errors, raw).await,
+                                        Ok(mut local) => revocable(&cancel, local_request(&host, &mut local, device.as_deref(), activation_errors, raw)).await.unwrap_or_default(),
                                         Err(error) => json!({"version":VERSION,"id":id,"error":loopback_error_with_host(Some(&host), &raw, &error)}),
                                     }
                                 });
@@ -1110,8 +1361,9 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                         },
                                         None => super::cloud_sessions::CloudActivationAuth::DesktopLocal,
                                     };
+                                    let cancel = cancel.clone();
                                     let open = async move {
-                                        super::conversation_read::ConversationReader::open_auto(
+                                        revocable(&cancel, super::conversation_read::ConversationReader::open_auto(
                                             &host_clone,
                                             &project_id,
                                             expected_generation.as_deref(),
@@ -1120,8 +1372,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                             reconnect,
                                             allow_persisted,
                                             &cloud_auth,
-                                        )
-                                        .await
+                                        )).await.context("FORBIDDEN")?
                                     };
                                     // 附加观察独立占用配额，等待项目锁时仍允许主会话切换和设备撤权。
                                     if let Some(thread) = watch_thread {
@@ -1153,6 +1404,11 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                             ensure!(!input.id.is_empty(), wire::error("invalidRequest","id must be nonempty"));
                             ensure!(METHODS.contains(&input.method.as_str()) && (negotiated || input.method == "host.status"), wire::error("methodNotFound","method is not available on this connection"));
                             match input.method.as_str() {
+                                "web.mintSurfaceBootstrap"|"web.redeemSurfaceBootstrap"|"web.revokeSurfaceBootstrap"|"web.surfaceSession" => {
+                                    ensure!(input.context.is_none() && (writable || device_id.is_some()
+                                        && (input.method != "web.mintSurfaceBootstrap" || input.params["readOnly"] == true)), "FORBIDDEN");
+                                    host.loopback.surface_control(&host,&connection_id,device_id.as_deref(),&input.method,input.params)
+                                }
                                 "host.status" => { ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), wire::error("invalidRequest","status takes no arguments")); host.dispatch("host.status",input.params).await },
                                 "diagnostics.healthSummary" => {
                                     ensure!(input.context.is_none() && input.params.as_object().is_some_and(|params|params.is_empty()), "INVALID_PARAMS");
@@ -1207,7 +1463,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
                                 _=>unreachable!(),
                             }
                         }.await;
-                        ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                        ensure!(alive(), "authentication failed");
                         let response=match result {
                             Ok(value)=>json!({"version":VERSION,"id":input.id,"result":value}),
                             Err(error)=>json!({"version":VERSION,"id":input.id,"error":read_error_for_host(Some(&host), &error, &req_method, req_project.as_deref())}),
@@ -1222,7 +1478,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             event=async {match reader.as_mut(){Some(reader)=>reader.next_event().await,None=>std::future::pending().await}} => {
                 let active=reader.as_mut().unwrap();
                 let outcome=match event {Ok(event)=>active.event(&host,event).await,Err(error)=>Err(error)};
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 match outcome {
                     Ok(Some(event))=>notify(&mut socket,keys(&host,&connection_id,event)).await?,
                     Ok(None)=>{},
@@ -1236,7 +1492,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             (event,index)=next_watched(&mut watched), if !watched.is_empty() => {
                 let active=&mut watched[index];
                 let outcome=match event {Ok(event)=>active.event(&host,event).await,Err(error)=>Err(error)};
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 match outcome {
                     Ok(Some(event))=>notify(&mut socket,keys(&host,&connection_id,event)).await?,
                     Ok(None)=>{},
@@ -1249,7 +1505,7 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             _=tick.tick(), if shell.is_some()=>{
                 let active=shell.as_mut().unwrap();
                 let refreshed = active.refresh(&host).await;
-                ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                ensure!(alive(), "authentication failed");
                 match refreshed {
                     Ok(Some(event))=>notify(&mut socket,event).await?,
                     Ok(None)=>{},
@@ -1264,26 +1520,27 @@ async fn connection(host: Rc<Host>, stream: TcpStream) -> Result<()> {
             // 配对设备仍按原频率检查撤权。本机订阅由同一连接的命令建立，完成时重新进入 select。
             _=async { browser.as_ref().unwrap().wait_for_poll(&mut stream_tick, device_id.is_some()).await },if browser.as_ref().is_some_and(|client| device_id.is_some() || !client.subscriptions.borrow().is_empty())=>{
                 let client=browser.as_ref().unwrap();
-                ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                ensure!(alive(),"FORBIDDEN");
                 let events=client.subscriptions.borrow_mut().poll(&host)?;
                 for event in events{notify(&mut socket,event).await?;}
-                streams.poll(&host,&client.subscriptions.borrow());
+                ensure!(alive(),"FORBIDDEN");
+                streams.poll(&host,&client.subscriptions.borrow(),cancel);
             }
             frame=streams.next(),if browser_enabled && command.is_none() && recovery.is_empty() && queries.is_empty() && commands.is_empty()=>{
                 if let Some(frame)=frame{
                     let client=browser.as_ref().unwrap();
-                    ensure!(host.loopback.current(device_id.as_deref()),"FORBIDDEN");
+                    ensure!(alive(),"FORBIDDEN");
                     if frame.current(&host,&client.subscriptions.borrow())?{
                         send_browser_frame(&mut socket,frame.bytes).await?;
                     }
                 }
             }
             _=changes.changed()=>{
-                if !host.loopback.current(device_id.as_deref()) { break; }
+                if !alive() { break; }
                 // 先送出最新目录状态，再发 session.invalidated，避免客户端在过期 ready 状态下误重开正在停止的会话。
                 if let Some(active)=shell.as_mut() {
                     let refreshed = active.refresh(&host).await;
-                    ensure!(host.loopback.current(device_id.as_deref()), "authentication failed");
+                    ensure!(alive(), "authentication failed");
                     match refreshed {
                         Ok(Some(event))=>notify(&mut socket,event).await?,
                         Ok(None)=>{},
@@ -1447,9 +1704,10 @@ async fn local_request(
     match result {
         Ok(value) => json!({"version":VERSION,"id":raw["id"],"result":value}),
         Err(error) => {
-            let mut error = loopback_error_with_host(Some(host), &raw, &error);
-            local.upload_admissions().annotate_error(&raw, &mut error);
-            json!({"version":VERSION,"id":raw["id"],"error":error})
+            let mut reply = loopback_error_with_host(Some(host), &raw, &error);
+            local.annotate_create_rejection(&raw, &error, &mut reply);
+            local.upload_admissions().annotate_error(&raw, &mut reply);
+            json!({"version":VERSION,"id":raw["id"],"error":reply})
         }
     }
 }

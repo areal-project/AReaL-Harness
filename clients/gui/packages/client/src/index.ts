@@ -27,6 +27,7 @@ import {
   type SessionRead,
   type ShellProject,
   type ShellRead,
+  type ScopedSettingsCapabilities,
   type JsonObject,
   type MediaSource,
   type MediaBytes,
@@ -70,6 +71,8 @@ export type ReadConnectionIdentity = {
   persistedHistory?: boolean;
   persistedWatch?: boolean;
   sessionOpenAuto?: boolean;
+  methods?: readonly string[];
+  scopedSettingsCapabilities?: ScopedSettingsCapabilities;
   writeMethods?: readonly string[];
   /** 与桌面输入框一致的上限：正文、附件、引用与 MCP 内容。 */
   writeLimits?: Readonly<Record<string, number>>;
@@ -134,6 +137,7 @@ export {
   type BrowserCandidate,
 } from "./browser.js";
 export interface HostClientOptions {
+  scopedSurface?: import("./protocol.js").SurfaceMintParams["surface"];
   browserRuntime?: import("./browser/runtime.js").BrowserRuntime;
   browser?: import("./browser.js").HostBrowser;
   browserChannel?: Pick<import("./browser.js").HostBrowser, "connect" | "event" | "frame">;
@@ -502,11 +506,14 @@ export class HostClient {
     const old = previous(this.#reads.shell);
     // 同一连接上的主动重读保留原目录直到新基线到达；标成过期会让界面把项目当成断开并卸下正在提交的输入框。
     if (!refresh || !old) this.#publishReads({ ...this.#reads, shell: stale(this.#reads.shell) });
-    if (old)
+    if (old && !this.options.scopedSurface)
       void transport
         .request("shell.unsubscribe", { subscriptionId: old.subscriptionId })
         .catch(() => {});
-    const value = await transport.request("shell.subscribe", {});
+    const value = await transport.request(
+      this.options.scopedSurface === "trajectory" ? "web.surfaceSession" : "shell.subscribe",
+      {},
+    );
     if (epoch !== this.#shellEpoch || transport !== this.#transport) return null;
     if (
       !identity(value) ||
@@ -640,6 +647,29 @@ export class HostClient {
       this.#transport?.write !== undefined &&
       this.#state.identity.writeMethods?.includes(method) === true
     );
+  }
+  /** 仅限域 Settings 连接读取 Host 投影的页面与可写操作集，绝不从 writeMethods 反推。 */
+  scopedSettingsCapabilities(): ScopedSettingsCapabilities | undefined {
+    if (this.options.scopedSurface !== "settings") return undefined;
+    const fromShell = previous(this.#reads.shell)?.snapshot.scopedSettingsCapabilities;
+    if (fromShell) return fromShell;
+    return this.#state.connection === "ready"
+      ? this.#state.identity.scopedSettingsCapabilities
+      : undefined;
+  }
+  /** 限域 Settings 专用空参只读查询（无 context、无 commandId）。 */
+  async scopedSettingsRead(
+    method: "projectless.summary" | "browser.runtime.status" | "browser.provider.effective",
+  ): Promise<unknown> {
+    const transport = this.#transport;
+    if (
+      this.options.scopedSurface !== "settings" ||
+      this.#state.connection !== "ready" ||
+      !transport ||
+      !this.#state.identity.methods?.includes(method)
+    )
+      throw new Error("Scoped settings read unavailable");
+    return transport.request(method as keyof LoopbackMethodMap, {});
   }
   #commandContext(projectId: string): HostCommandContext {
     const project = previous(this.#reads.shell)?.snapshot.projects.find(

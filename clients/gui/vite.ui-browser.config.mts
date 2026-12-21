@@ -9,6 +9,7 @@ const { default: tailwind } = await import(renderer.resolve("@tailwindcss/vite")
 
 const browserTests = [
   "renderer/src/views/StartupScreen.browser.test.tsx",
+  "renderer/src/StandaloneSurface.browser.test.tsx",
   "packages/ui-web/src/**/*.browser.test.tsx",
   "packages/harness-ui/src/**/*.browser.test.tsx",
 ];

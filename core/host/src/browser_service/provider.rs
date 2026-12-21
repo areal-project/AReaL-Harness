@@ -111,7 +111,7 @@ impl Deployment {
         let production = root.join("browser-deployment.json");
         let candidate = !runtime_store::exists(&production)?;
         if !Self::overridden(host)? {
-            let sibling = bundled::sibling(&std::env::current_exe()?.canonicalize()?)?;
+            let sibling = bundled::sibling(&host.browsers().executable()?)?;
             let (bundle, lease) = if let Some(bundle) = sibling {
                 (bundle, None)
             } else if let Some(lease) = stored()? {

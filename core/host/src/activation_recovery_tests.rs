@@ -590,7 +590,9 @@ async fn trace(actions: Vec<Action>) {
                 );
                 assert_eq!(receipt["generation"], request.expected_generation);
             }
-            host.check_pending("healthy", "other", true).await.unwrap();
+            host.check_pending("healthy", "other", PendingIntent::Activate)
+                .await
+                .unwrap();
         }
     }
     assert_eq!(observed.len(), usize::from(delivered));

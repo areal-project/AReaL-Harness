@@ -706,6 +706,7 @@ pub(super) async fn submit_shared(
 
 pub(super) async fn submit_desktop_turn(
     host: &Rc<Host>,
+    connection: &str,
     source: &str,
     project: &str,
     mut params: Value,
@@ -714,8 +715,15 @@ pub(super) async fn submit_desktop_turn(
     // 旧请求只用原回执核对，不为读取旧请求重新绑定浏览器。
     let prepared = if find(host, project, request_id(&params)?)?.is_none() {
         Some(
-            super::execution_preparation::prepare_core(host, source, project, method, &mut params)
-                .await?,
+            super::execution_preparation::prepare_core(
+                host,
+                connection,
+                source,
+                project,
+                method,
+                &mut params,
+            )
+            .await?,
         )
     } else {
         None
@@ -724,7 +732,15 @@ pub(super) async fn submit_desktop_turn(
         .as_ref()
         .and_then(|core| core.browser_lease())
         .map_or(Channel::Shared, Channel::Lease);
-    submit_result(host, project, channel, method, params, true).await
+    let thread = params["threadId"]
+        .as_str()
+        .context("INVALID_PARAMS")?
+        .to_owned();
+    let result = submit_result(host, project, channel, method, params, true).await?;
+    if let Some(mut core) = prepared {
+        core.commit_turn(host, &thread);
+    }
+    Ok(result)
 }
 
 async fn submit_result(

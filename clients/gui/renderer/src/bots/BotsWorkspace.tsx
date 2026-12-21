@@ -51,12 +51,14 @@ export function BotsWorkspace({
   active,
   drafts,
   onOpenExternal,
+  onOpenSourceWatch,
 }: {
   service: BotServices | undefined;
   chrome?: React.ReactNode;
   active: boolean;
   drafts: Map<string, string>;
   onOpenExternal?: (url: string) => Promise<void> | void;
+  onOpenSourceWatch?: (botId: string, watchId: string) => void;
 }) {
   const { t } = useI18n();
   const model = useBotsWorkspace(service, active);
@@ -617,7 +619,10 @@ export function BotsWorkspace({
                             size="sm"
                             align="start"
                             className="w-full min-w-0"
-                            onClick={() => openInspectorFromCaps("routines", th.id)}
+                            onClick={() => {
+                              openInspectorFromCaps("routines", th.id);
+                              onOpenSourceWatch?.(selectedBot.id, th.id);
+                            }}
                           >
                             <span
                               className={
@@ -867,6 +872,11 @@ export function BotsWorkspace({
               model.setInspectorTab(nextTab);
             }}
             onDraftFollowUp={handleDraftFollowUp}
+            onOpenWatch={
+              onOpenSourceWatch
+                ? (watchId) => onOpenSourceWatch(selectedBot.id, watchId)
+                : undefined
+            }
             onOpenServices={() => {
               model.setActiveView("services");
             }}
