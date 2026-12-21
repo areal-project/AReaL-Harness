@@ -1210,6 +1210,22 @@
     "notes": "Runs for approximately sixteen minutes: idle hibernation, real process exit, preserved scheduling intent, and reactivation of the same project."
   },
   {
+    "script": "test:packaged-upgrade",
+    "layer": "e2e",
+    "platforms": ["darwin"],
+    "platformReason": "Local macOS acceptance requires two supplied signed app bundles and an isolated install slot.",
+    "areas": ["lifecycle", "conversation", "schedules"],
+    "requires": ["electron"],
+    "notes": "Manual package acceptance only. Supply --old-app, --new-app and --evidence. Never installs into Applications."
+  },
+  {
+    "script": "test:packaged-upgrade-contract",
+    "layer": "contract",
+    "platforms": ["darwin", "linux", "win32"],
+    "areas": ["lifecycle"],
+    "requires": []
+  },
+  {
     "script": "test:history-upgrade",
     "layer": "e2e",
     "platforms": ["darwin"],

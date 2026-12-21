@@ -810,11 +810,16 @@ class CiContracts(unittest.TestCase):
         self.assertIn("core-contracts, smoke", workflow.split("  gate:\n", 1)[1].splitlines()[1])
 
     def test_macos_smoke_excludes_local_synthetic_keychain_journeys(self):
-        local = {"smoke:test:schedule-desktop", "smoke:test:cloud-lifecycle"}
+        local = {
+            "smoke:test:schedule-desktop",
+            "smoke:test:cloud-lifecycle",
+            "smoke:test:packaged-upgrade",
+        }
         plan, _ = self.gate_fixture(
             (
                 "clients/gui/scripts/schedule-desktop-smoke.mjs",
                 "clients/gui/scripts/cloud-lifecycle-smoke.mjs",
+                "clients/gui/scripts/packaged-upgrade-smoke.mjs",
                 "clients/gui/scripts/desktop-settings-smoke.mjs",
             )
         )

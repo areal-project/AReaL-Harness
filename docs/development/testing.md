@@ -258,6 +258,12 @@ CI smoke 执行器与共享源码 Electron fixture 在产品场景启动前自�
 
 工具契约回归为 `cargo test -p areal-engine --lib read_tools_request_only_additional_read_roots` 和 `cargo test -p areal-engine --lib read_permission_admission_rejects_write_and_network_fields`。零写/禁网下真实文本读取和搜索回归为 `AREAL_TEST_BIN_DIR=/absolute/verified/bundle cargo test -p areal-engine --features native-tests --lib read_helpers_work_without_write_or_network_permissions`。这些回归不替代真实桌面媒体链和真实视觉模型验收；保存源码与产物身份、审批 Scope、工具媒体摘要、模型图片摘要及最终回答，凭据不进入证据。
 
+## macOS 实包原地升级手工验收
+
+准备两个不同的已签名应用包和全新的证据目录，运行 `pnpm --dir clients/gui run test:packaged-upgrade --old-app "$OLD_APP" --new-app "$APP" --evidence "$E/upgrade"`。驱动把两个输入复制到 `target/` 下的临时安装位，等待原对话完成后在同一路径交换包，确认 B 首启和重启都产生新进程与 Host 代际，重读原对话、通知偏好与暂停任务。逐次记录原停止请求、完成回执、锁释放及清理前存活进程。使用隔离合成数据、本地模型和浏览器模拟钥匙串，不验 Remote 真实凭据，不进入 CI 必需冒烟。
+
+正式八项 `scripts/release-acceptance-summary.py --strict` 传完整 40 位 `--candidate-revision`、版本与签名后可执行文件的 SHA-256（`--artifact-sha`）。用 `--old-artifact-sha` 单独固定 A，`--upgrade-and-recovery` 指向升级 `manifest.json`。生命周期、升级和 `l4-blind-critique` 使用版本 1 的报告，分项、修订号、文件哈希必须对应，签名和通过标志为真。B 身份须包含版本、可执行路径、已验证签名、签发者和团队，源码干净且已公证。A 需已验证的 Developer ID 签名或公证。终态须完成且无残留进程。每个关键帧使用报告目录内独立 PNG 相对路径和 SHA-256。三项依次要求 `launch/reopen`、`oldBusy/oldIdle/newReady/newLazy/restart`、`light/dark`。视觉盲审要求 `level=release`。ad-hoc 演练和 `--local-package` 都不能证明正式发布就绪。
+
 ## GUI 测试清单与平台资格
 
 `clients/gui/scripts/test-manifest.json` 是根 `package.json` 中全部 `test:*` 命令的登记表。`layer` 区分纯逻辑单元、无 GUI 的契约和浏览器/Electron 端到端边界；`platforms` 声明脚本可运行的平台，`areas` 声明领域，`requires` 声明环境条件。仅支持一个平台的条目必须填写 `platformReason`。平台声明不等于该平台已经验收通过。需要 Core 的无界面测试仍属契约层。
