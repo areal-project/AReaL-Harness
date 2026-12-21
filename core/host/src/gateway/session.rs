@@ -1804,7 +1804,7 @@ impl Session {
             return self.catalog_page(&project, request).await;
         }
         if method == "project.models" {
-            return Box::pin(NativeCoreAdapter::legacy_models(self, &project, request)).await;
+            return Box::pin(NativeCoreAdapter::unpaged_models(self, &project, request)).await;
         }
         if matches!(
             method,

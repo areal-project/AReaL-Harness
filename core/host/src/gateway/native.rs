@@ -89,7 +89,7 @@ impl NativeCoreAdapter {
             }
         }
     }
-    pub(crate) async fn legacy_models(
+    pub(crate) async fn unpaged_models(
         s: &Session,
         project: &str,
         request: &Value,
