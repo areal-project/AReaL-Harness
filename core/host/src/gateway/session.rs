@@ -1,3 +1,7 @@
+#[path = "adapter.rs"]
+pub(super) mod adapter;
+use adapter::{AgentAdapter, NativeCoreAdapter, native::NativeSession};
+pub(crate) const CATALOG_METHODS: &[&str] = &["project.models.page"];
 #[path = "browser.rs"]
 mod browser;
 const BROWSER_METHODS: &[&str] = &[
@@ -108,13 +112,16 @@ impl std::fmt::Display for ProjectUnavailableBeforeAdmission {
 impl std::error::Error for ProjectUnavailableBeforeAdmission {}
 
 impl gateway_owner::LocalSession {
-    pub(crate) fn annotate_create_rejection(
+    pub(crate) fn annotate_submission_rejection(
         &self,
         request: &Value,
         error: &anyhow::Error,
         reply: &mut Value,
     ) {
-        if request["method"] != "session.create" {
+        if !matches!(
+            request["method"].as_str(),
+            Some("session.create" | "session.send")
+        ) {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -124,8 +131,13 @@ impl gateway_owner::LocalSession {
             return;
         };
         // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
+        let deterministic = matches!(
+            reply["code"].as_str(),
+            Some("FORBIDDEN" | "INVALID_PARAMS" | "TARGET_CHANGED" | "CAPABILITY_UNAVAILABLE")
+        ) || (request["method"] == "session.create"
+            && reply["code"] == "RESYNC_REQUIRED");
         if error.is::<ProjectUnavailableBeforeAdmission>()
-            || (matches!(reply["code"].as_str(), Some("FORBIDDEN" | "INVALID_PARAMS"))
+            || (deterministic
                 && uuid::Uuid::parse_str(command).is_ok()
                 && matches!(self.0.command_record(project, command), Ok(None)))
         {
@@ -325,6 +337,9 @@ pub(crate) struct Session {
     shell: Option<crate::server::shell_subscription::Subscription>,
     gui_read: bool,
     gui_write: bool,
+    pub(super) capabilities_v1: bool,
+    pub(super) catalog_v1: bool,
+    adapter_subscriptions: std::collections::BTreeMap<String, (String, adapter::Binding)>,
     session_open_auto: bool,
     pub(super) activation_errors: bool,
     pub(super) conversation_text_append: bool,
@@ -616,6 +631,9 @@ impl Session {
             viewer: None,
             shell: None,
             gui_read: offered("gui-read-v1"),
+            capabilities_v1: offered("gui-read-v1") && offered("sessionCapabilitiesV1"),
+            catalog_v1: offered("gui-read-v1") && offered("modelsCatalogV1"),
+            adapter_subscriptions: Default::default(),
             gui_write: offered("gui-write-v1"),
             session_open_auto: offered("gui-read-v1") && offered("sessionOpenAutoV1"),
             activation_errors: offered("gui-read-v1") && offered("activationErrorV1"),
@@ -846,6 +864,7 @@ impl Session {
 
     fn known_method(method: &str) -> bool {
         BROWSER_METHODS.contains(&method)
+            || CATALOG_METHODS.contains(&method)
             || METHODS.contains(&method)
             || shared_reads::METHODS.contains(&method)
             || uploads::METHODS.contains(&method)
@@ -1101,6 +1120,12 @@ impl Session {
                 negotiated.extend(gateway_owner::LocalSession::browser_groups(&client.methods));
                 value["browserMethods"] = json!(client.methods);
             }
+            if self.capabilities_v1 {
+                negotiated.push("sessionCapabilitiesV1");
+            }
+            if self.catalog_v1 {
+                negotiated.push("modelsCatalogV1");
+            }
             value["negotiatedCapabilities"] = json!(negotiated);
             value["authorityHostId"] = json!(self.host.identity.host_id);
             value["hostGeneration"] = json!(self.host.identity.generation);
@@ -1112,6 +1137,12 @@ impl Session {
                 "subscription.close",
                 "artifact.read"
             ]);
+            if self.catalog_v1 {
+                value["readMethods"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("project.models.page"));
+            }
             value["readLimits"] = json!({"historyPageBytes":131072,"mediaChunkBytes":65536});
         }
         if self.host.gateway.push_supported.get() {
@@ -1151,6 +1182,9 @@ impl Session {
             shell: None,
             gui_read: true,
             gui_write: true,
+            capabilities_v1: false,
+            catalog_v1: false,
+            adapter_subscriptions: Default::default(),
             session_open_auto: true,
             activation_errors: false,
             conversation_text_append: false,
@@ -1381,7 +1415,7 @@ impl Session {
         );
         Ok(result)
     }
-    fn seal(&mut self, scope: String, offset: usize) -> Result<String> {
+    fn seal(&self, scope: String, offset: usize) -> Result<String> {
         let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&(scope, offset))?);
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.token_key)?;
         mac.update(body.as_bytes());
@@ -1443,167 +1477,6 @@ impl Session {
             .as_bytes(),
         )
     }
-    async fn interaction(&self, project: &str, generation: &str, params: &Value) -> Result<Value> {
-        let thread = text(params, "threadId")?;
-        text(params, "turnId")?;
-        text(params, "interactionId")?;
-        let result = match self
-            .rpc(
-                project,
-                generation,
-                "areal/interaction/list",
-                json!({"threadId":thread}),
-            )
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                let missing = error
-                    .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                    .is_some_and(|failure| failure.0["code"] == -32004);
-                if !missing {
-                    return Err(error);
-                }
-                self.authorize(Some(project), "observe")?;
-                ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
-                return Err(fail("TARGET_CHANGED"));
-            }
-        };
-        result["data"]
-            .as_array()
-            .and_then(|items| {
-                items.iter().find(|item| {
-                    item["threadId"] == params["threadId"]
-                        && item["turnId"] == params["turnId"]
-                        && item["requestId"] == params["interactionId"]
-                })
-            })
-            .cloned()
-            .context("TARGET_CHANGED")
-    }
-    async fn interaction_page(
-        &self,
-        project: &str,
-        generation: &str,
-        params: &Value,
-        offset: usize,
-        max_bytes: usize,
-    ) -> Result<(Value, String, usize, String, usize)> {
-        let (id, _) = self.project(project)?;
-        let thread = text(params, "threadId")?;
-        let turn = text(params, "turnId")?;
-        let interaction_id = text(params, "interactionId")?;
-        if self
-            .host
-            .schedules
-            .connections
-            .supports_interaction_read(&self.host, &id)
-        {
-            match self
-                .rpc(
-                    project,
-                    generation,
-                    "areal/interaction/read",
-                    json!({
-                        "threadId": thread,
-                        "turnId": turn,
-                        "requestId": interaction_id,
-                        "offset": offset,
-                        "maxBytes": max_bytes,
-                    }),
-                )
-                .await
-            {
-                Ok(result) => {
-                    let item = result
-                        .get("interaction")
-                        .filter(|v| {
-                            v.is_object()
-                                && v["threadId"] == thread
-                                && v["turnId"] == turn
-                                && v["requestId"] == interaction_id
-                        })
-                        .cloned()
-                        .context("CORE_INCOMPATIBLE")?;
-                    let body_version = result["bodyVersion"]
-                        .as_str()
-                        .filter(|v| !v.is_empty())
-                        .context("CORE_INCOMPATIBLE")?
-                        .to_owned();
-                    let total_bytes =
-                        result["totalBytes"].as_u64().context("CORE_INCOMPATIBLE")? as usize;
-                    let returned_offset =
-                        result["offsetUtf8"].as_u64().context("CORE_INCOMPATIBLE")? as usize;
-                    let chunk = result["chunk"]
-                        .as_str()
-                        .context("CORE_INCOMPATIBLE")?
-                        .to_owned();
-                    let next_offset = result["nextOffsetUtf8"]
-                        .as_u64()
-                        .context("CORE_INCOMPATIBLE")?
-                        as usize;
-                    let complete = result["complete"].as_bool().context("CORE_INCOMPATIBLE")?;
-                    ensure!(
-                        returned_offset == offset
-                            && next_offset == offset.saturating_add(chunk.len())
-                            && next_offset <= total_bytes
-                            && chunk.len() <= max_bytes
-                            && (max_bytes == 0 || offset >= total_bytes || next_offset > offset)
-                            && complete == (next_offset == total_bytes),
-                        "CORE_INCOMPATIBLE"
-                    );
-                    return Ok((item, body_version, total_bytes, chunk, next_offset));
-                }
-                Err(error) => {
-                    let rpc_code = error
-                        .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                        .and_then(|failure| failure.0["code"].as_i64());
-                    if rpc_code == Some(-32004) {
-                        self.authorize(Some(project), "observe")?;
-                        ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
-                        return Err(fail("TARGET_CHANGED"));
-                    }
-                    if rpc_code != Some(-32601) {
-                        return Err(error);
-                    }
-                    // 能力声明异常回退整表 `areal/interaction/list`。
-                }
-            }
-        }
-        let item = self.interaction(project, generation, params).await?;
-        let review = Self::interaction_body(&item);
-        let body = serde_json::to_string(&review)?;
-        let body_version = areal_local_service::storage::digest(body.as_bytes());
-        let total_bytes = body.len();
-        ensure!(
-            (offset < total_bytes || offset == 0) && body.is_char_boundary(offset),
-            "INVALID_PARAMS"
-        );
-        let mut end = offset.saturating_add(max_bytes).min(total_bytes);
-        while end > offset && !body.is_char_boundary(end) {
-            end -= 1;
-        }
-        Ok((
-            item,
-            body_version,
-            total_bytes,
-            body[offset..end].to_owned(),
-            end,
-        ))
-    }
-    fn interaction_body(item: &Value) -> Value {
-        let permissions = match &item["effectivePermissions"] {
-            Value::Object(obj) => {
-                let mut filtered = obj.clone();
-                filtered.remove("grant");
-                filtered.remove("runtime");
-                Value::Object(filtered)
-            }
-            other => other.clone(),
-        };
-        json!({"tool":item["tool"],"generation":item["generation"],"effectiveArguments":item["effectiveArguments"],"effectivePermissions":permissions,"questions":item.get("questions").cloned().unwrap_or(json!([]))})
-    }
-    // 领域执行状态放在堆上，避免通用网关 future 内联携带创建、管理与模型准备的整棵状态机。
     async fn request(&mut self, request: &Value) -> Result<Value> {
         ensure!(
             exact(request, &["id", "method", "context", "params", "commandId"])
@@ -1870,6 +1743,7 @@ impl Session {
                 [
                     "project.activate",
                     "project.models",
+                    "project.models.page",
                     "session.open",
                     "session.history",
                     "session.body",
@@ -1926,12 +1800,22 @@ impl Session {
             let generation = text(&request["context"], "serviceGeneration")?.to_owned();
             return Box::pin(self.upload_attachment(&project, &generation, request)).await;
         }
-        if method == "subscription.close" {
-            return self.close_session(&project, params);
+        if method == "project.models.page" {
+            return self.catalog_page(&project, request).await;
         }
-        if method == "turn.stop" {
-            let generation = text(&request["context"], "serviceGeneration")?;
-            return self.stop_turn(&project, generation, request).await;
+        if method == "project.models" {
+            return Box::pin(NativeCoreAdapter::legacy_models(self, &project, request)).await;
+        }
+        if matches!(
+            method,
+            "session.create"
+                | "session.send"
+                | "session.open"
+                | "interaction.respond"
+                | "turn.stop"
+                | "subscription.close"
+        ) {
+            return Box::pin(self.adapter_request(&project, request)).await;
         }
         if method == "session.control" {
             let generation = text(&request["context"], "serviceGeneration")?;
@@ -1941,53 +1825,12 @@ impl Session {
             let generation = text(&request["context"], "serviceGeneration")?;
             return self.task_command(&project, generation, request).await;
         }
-        if method == "session.open"
-            && self.gui_read
-            && params["view"] == "conversation"
-            && params["mode"] == "auto"
-        {
-            return self.open_session_auto(&project, params).await;
-        }
-        if method == "project.models" && self.project(&project).is_err() {
-            let result = self.persisted_model_catalog(&project, request).await?;
-            ensure!(self.project(&project).is_err(), "RESYNC_REQUIRED");
-            return Ok(result);
-        }
-        // 服务离线时仍须按原命令身份、权限与摘要恢复，不能先把旧请求判为未准入。
-        if matches!(method, "session.send" | "session.create")
-            && let Some(command) = request["commandId"]
-                .as_str()
-                .filter(|c| uuid::Uuid::parse_str(c).is_ok())
-        {
-            if self.command_record(&project, command)?.is_some() {
-                let generation = text(&request["context"], "serviceGeneration")?;
-                return if method == "session.create" {
-                    Box::pin(self.create_session(&project, generation, request)).await
-                } else {
-                    Box::pin(self.send_session(&project, generation, request)).await
-                };
-            }
-            self.host
-                .check_send_recovery(&self.project_id(&project)?)
-                .await?;
-        }
-        let (_, generation) = self.project(&project).map_err(|error| {
-            if matches!(method, "session.create" | "session.send")
-                && error.to_string() == "CORE_UNAVAILABLE"
-                && let Some(command) = request["commandId"].as_str()
-                && uuid::Uuid::parse_str(command).is_ok()
-                && matches!(self.command_record(&project, command), Ok(None))
-            {
-                return ProjectUnavailableBeforeAdmission.into();
-            }
-            error
-        })?;
+        let (_, generation) = self.project(&project)?;
         match method {
-            "project.models" => Box::pin(self.project_models(&project, &generation, request)).await,
             "work.list" | "attention.list" => {
                 self.overview(&project, &generation, method, params).await
             }
-            "session.open" => self.open_session(&project, &generation, params).await,
+
             "session.history" => self.session_history(&project, &generation, params).await,
             "session.body" => self.session_body(&project, &generation, params).await,
             "task.read" | "task.question.read" => {
@@ -2000,30 +1843,6 @@ impl Session {
                 .await
             }
             "attention.read" => self.attention_read(&project, &generation, params).await,
-            "session.create" | "session.send" => {
-                let result = if method == "session.create" {
-                    Box::pin(self.create_session(&project, &generation, request)).await
-                } else {
-                    Box::pin(self.send_session(&project, &generation, request)).await
-                };
-                let Err(error) = result else { return result };
-                if error.to_string() == "RESYNC_REQUIRED"
-                    && let Some(command) = request["commandId"].as_str()
-                    && uuid::Uuid::parse_str(command).is_ok()
-                {
-                    if !matches!(self.command_record(&project, command), Ok(None)) {
-                        return Err(fail("SUBMISSION_UNKNOWN"));
-                    }
-                    return Ok(json!({
-                        "commandId": command,
-                        "admissionState": "rejected",
-                        "submissionUnknown": false,
-                        "error": {"code": "RESYNC_REQUIRED", "message": "项目状态已变化，请刷新后重试"}
-                    }));
-                }
-                Err(error)
-            }
-            "interaction.respond" => self.respond(&project, &generation, request).await,
             "review.read" => self.review(&project, &generation, params).await,
             "artifact.read" => self.artifact(&project, &generation, params).await,
             _ => Err(fail("INVALID_PARAMS")),
@@ -2044,7 +1863,7 @@ impl Session {
             .map(|token| self.decode_cursor_unverified(token))
             .transpose()?;
         let offset = claimed.as_ref().map(|(_, offset)| *offset).unwrap_or(0);
-        let (item, body_version, total_bytes, chunk, end) = match self
+        let (item, body_version, total_bytes, chunk, end) = match NativeSession(self, None)
             .interaction_page(project, generation, params, offset, 16384)
             .await
         {
@@ -2145,70 +1964,12 @@ impl Session {
         result["method"] = record["remote"]["method"].clone();
         result["target"] = record["remote"]["target"].clone();
         result["operationId"] = record["operationId"].clone();
-        if matches!(
-            record["remote"]["method"].as_str(),
-            Some(
-                "session.create"
-                    | "session.send"
-                    | "session.control"
-                    | "task.pause"
-                    | "task.question.reply"
-            )
-        ) && record["method"] != "turn/steer"
-        {
-            result["nativeRequestId"] = record["operationId"].clone();
+        if matches!(adapter::Binding::original(record), Ok(None)) {
+            NativeCoreAdapter::project_receipt(record, &mut result);
         }
         for key in ["threadId", "turnId", "receipt", "browserResult"] {
             if let Some(value) = record.get(key) {
                 result[key] = value.clone();
-            }
-        }
-        if let Some(error) = record.get("error") {
-            let core = error["coreCode"]
-                .as_i64()
-                .or_else(|| error["code"].as_i64());
-            let code = if matches!(
-                error["data"]["reason"].as_str(),
-                Some("CREDENTIAL_UNAVAILABLE" | "MODEL_CREDENTIAL_UNAVAILABLE")
-            ) {
-                "PROVIDER_CREDENTIAL_REQUIRED"
-            } else if error["data"]["reason"] == "EXECUTION_CONFIGURATION_UNAVAILABLE" {
-                "EXECUTION_CONFIGURATION_UNAVAILABLE"
-            } else if error["data"]["reason"] == "INPUT_LIMIT_EXCEEDED" {
-                "INPUT_LIMIT_EXCEEDED"
-            } else if error["data"]["reason"] == "MODEL_REASONING_EFFORT_UNSUPPORTED" {
-                "MODEL_REASONING_EFFORT_UNSUPPORTED"
-            } else if error["data"]["reason"] == "TOOL_HOST_UNAVAILABLE" {
-                "CAPABILITY_UNAVAILABLE"
-            } else if matches!(
-                record["remote"]["method"].as_str(),
-                Some("session.send" | "session.create")
-            ) && error["code"] == "UNSUPPORTED_PROFILE"
-            {
-                "UNSUPPORTED_PROFILE"
-            } else {
-                match core {
-                    Some(-32009) => "TARGET_CHANGED",
-                    Some(-32001) => "CAPACITY_EXCEEDED",
-                    Some(-32602) => "INVALID_PARAMS",
-                    _ => "CORE_UNAVAILABLE",
-                }
-            };
-            let message = match code {
-                "CAPABILITY_UNAVAILABLE" => "桌面工具宿主不可用，请重新打开提供工具的桌面端",
-                "PROVIDER_CREDENTIAL_REQUIRED" => "模型服务凭据不可用，请检查模型服务设置后重试",
-                "EXECUTION_CONFIGURATION_UNAVAILABLE" => {
-                    "历史仍可读取，请修复会话的执行配置后再发送"
-                }
-                "MODEL_REASONING_EFFORT_UNSUPPORTED" => {
-                    "当前模型不支持所选思考强度，请改选支持的档位或默认配置"
-                }
-                "INPUT_LIMIT_EXCEEDED" => "输入内容超出上限，请精简后重试",
-                _ => "命令未受理，请刷新状态后检查草稿",
-            };
-            result["error"] = json!({"code":code,"message":message});
-            if let Some(core) = core {
-                result["error"]["coreCode"] = json!(core);
             }
         }
         result
@@ -2240,7 +2001,21 @@ impl Session {
         if record.is_none() {
             self.host.check_command_miss(&self.project_id(project)?)?;
         }
-        self.command_result(project, record.as_ref(), command).await
+        let mut view = self
+            .command_result(project, record.as_ref(), command)
+            .await?;
+        if self.capabilities_v1
+            && let Some(row) = record.as_ref()
+            && adapter::Binding::original(row)?.is_none()
+            && matches!(
+                row["remote"]["method"].as_str(),
+                Some("session.create" | "session.send")
+            )
+        {
+            view["sessionCapabilities"] =
+                json!(self.effective(project, adapter::CORE, &NativeCoreAdapter)?);
+        }
+        Ok(view)
     }
     async fn command_result(
         &self,
@@ -2249,25 +2024,32 @@ impl Session {
         command: &str,
     ) -> Result<Value> {
         let recovered;
-        let record = if let Some(record) =
-            record.filter(|record| record["remote"]["method"] == "session.create")
-        {
-            recovered = self.reconcile_creation(project, record).await?;
+        let record = if let Some(row) = record {
+            if let Some(binding) = adapter::Binding::original(row)? {
+                // 已结算的准入事实独立于适配器在线状态。查不到新证据时保留原未决行。
+                let receipt = if row.get("admissionState").is_none()
+                    && let Ok(adapter) = self.adapter(&binding.backend_id)
+                {
+                    adapter
+                        .reconcile(self, project, Some(&binding), row)
+                        .await
+                        .unwrap_or(adapter::Receipt::Bound(None))
+                } else {
+                    adapter::Receipt::Bound(None)
+                };
+                self.authorize(Some(project), text(&row["remote"], "capability")?)?;
+                return self.bound_result(project, row, receipt);
+            }
+            let receipt = NativeCoreAdapter
+                .reconcile(self, project, None, row)
+                .await?;
+            let adapter::Receipt::Native(row) = receipt else {
+                return Err(fail("INVALID_RESPONSE"));
+            };
+            recovered = row;
             Some(&recovered)
         } else {
-            record
-        };
-        let sent;
-        let record = if let Some(record) = record.filter(|record| {
-            matches!(
-                record["remote"]["method"].as_str(),
-                Some("session.send" | "session.control" | "task.pause" | "task.question.reply")
-            )
-        }) {
-            sent = self.reconcile_submission(project, record).await?;
-            Some(&sent)
-        } else {
-            record
+            None
         };
         let mut result = Self::command_view(record, command);
         if record.is_some_and(|record| {
@@ -2290,7 +2072,7 @@ impl Session {
                             .connections
                             .shared_identity(&self.host, &id)
                             .ok();
-                        let observed = self
+                        let observed = NativeSession(self, None)
                             .interaction_page(project, &generation, target, 0, 0)
                             .await
                             .map(|(item, _, _, _, _)| item);
@@ -2338,296 +2120,6 @@ impl Session {
             )?;
         }
         Ok(result)
-    }
-    async fn respond(&mut self, project: &str, generation: &str, request: &Value) -> Result<Value> {
-        let params = &request["params"];
-        ensure!(
-            exact(
-                params,
-                &[
-                    "threadId",
-                    "turnId",
-                    "interactionId",
-                    "argumentsDigest",
-                    "decision",
-                    "answers",
-                    "reviewToken"
-                ]
-            ) && exact(
-                &request["context"],
-                &[
-                    "projectId",
-                    "gatewayGeneration",
-                    "grantRevision",
-                    "serviceGeneration"
-                ]
-            ),
-            "INVALID_PARAMS"
-        );
-        let command = text(request, "commandId")?.to_ascii_lowercase();
-        uuid::Uuid::parse_str(&command).map_err(|_| fail("INVALID_PARAMS"))?;
-        text(params, "threadId")?;
-        text(params, "turnId")?;
-        text(params, "interactionId")?;
-        let capability = "answer";
-        self.authorize(Some(project), capability)?;
-        if let Some(decision) = params.get("decision") {
-            ensure!(
-                (matches!(decision.as_str(), Some("allowOnce" | "deny"))
-                    || (self.gui_write
-                        && matches!(decision.as_str(), Some("allowSession" | "allowProject"))))
-                    && params.get("answers").is_none()
-                    && params["argumentsDigest"].as_str().is_some_and(|digest| {
-                        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    }),
-                "INVALID_PARAMS"
-            );
-        } else {
-            ensure!(
-                params.get("argumentsDigest").is_none()
-                    && params["answers"].as_object().is_some_and(|answers| {
-                        !answers.is_empty()
-                            && answers.len() <= 8
-                            && answers.values().all(|answer| {
-                                answer.as_str().is_some_and(|answer| answer.len() <= 4096)
-                            })
-                    }),
-                "INVALID_PARAMS"
-            );
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Semantic<'a> {
-            method: &'a str,
-            thread_id: &'a Value,
-            turn_id: &'a Value,
-            interaction_id: &'a Value,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            arguments_digest: Option<&'a Value>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            decision: Option<&'a Value>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            answers: Option<&'a Value>,
-        }
-        let semantic = Semantic {
-            method: "interaction.respond",
-            thread_id: &params["threadId"],
-            turn_id: &params["turnId"],
-            interaction_id: &params["interactionId"],
-            arguments_digest: params.get("argumentsDigest"),
-            decision: params.get("decision"),
-            answers: params.get("answers"),
-        };
-        let digest = areal_local_service::storage::digest(&serde_json::to_vec(&semantic)?);
-        if let Some(record) = self.command_record(project, &command)? {
-            ensure!(
-                record["remote"]["semanticDigest"] == digest,
-                "COMMAND_CONFLICT"
-            );
-            return self.command_result(project, Some(&record), &command).await;
-        }
-        ensure!(
-            request["context"]["gatewayGeneration"] == self.generation
-                && request["context"]["grantRevision"] == self.grant["revision"]
-                && request["context"]["serviceGeneration"] == generation,
-            "RESYNC_REQUIRED"
-        );
-        if params["decision"] != "deny" {
-            let page0 = self
-                .interaction_page(project, generation, params, 0, 0)
-                .await;
-            if let Some(record) = self.command_record(project, &command)? {
-                self.authorize(Some(project), capability)?;
-                ensure!(
-                    record["remote"]["semanticDigest"] == digest,
-                    "COMMAND_CONFLICT"
-                );
-                return self.command_result(project, Some(&record), &command).await;
-            }
-            let (item, body_version, total_bytes, _, _) = page0?;
-            ensure!(
-                item["status"] == "pending"
-                    && item["expiresAt"].as_i64().is_some_and(|at| at
-                        > std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs() as i64),
-                "TARGET_CHANGED"
-            );
-            if item["kind"] == "approval" {
-                // 记住授权只对声明 gui-write-v1 的客户端开放，且以 Core 给出的 rememberAllowed 为准。
-                ensure!(
-                    params["decision"] == "allowOnce"
-                        || item["effectivePermissions"]["rememberAllowed"] == true,
-                    "INVALID_PARAMS"
-                );
-                ensure!(
-                    params["argumentsDigest"] == item["argumentsDigest"],
-                    "TARGET_CHANGED"
-                );
-            } else {
-                ensure!(
-                    item["kind"] == "question" && params.get("decision").is_none(),
-                    "INVALID_PARAMS"
-                );
-                let answers = params["answers"].as_object().context("INVALID_PARAMS")?;
-                let owned_questions;
-                let questions = if let Some(inline) = item["questions"]
-                    .as_array()
-                    .filter(|questions| !questions.is_empty())
-                {
-                    inline
-                } else {
-                    // `areal/interaction/read` 会剥离元数据中的 `questions` 避免超 128 KiB；
-                    // 此处按分片读取规范审阅正文并在写入 journal 前完成答案校验。
-                    ensure!(total_bytes <= 2 * 1024 * 1024, "RESOURCE_UNAVAILABLE");
-                    let mut offset = 0usize;
-                    let mut assembled = String::new();
-                    while offset < total_bytes {
-                        let chunk_res = self
-                            .interaction_page(project, generation, params, offset, 65_536)
-                            .await;
-                        // 每次分片异步返回后优先核对原命令回执（保留授权校验），
-                        // 防止并发同 commandId 已落盘后此处按旧令牌或漂移返回矛盾的 TARGET_CHANGED。
-                        if let Some(record) = self.command_record(project, &command)? {
-                            self.authorize(Some(project), capability)?;
-                            ensure!(
-                                record["remote"]["semanticDigest"] == digest,
-                                "COMMAND_CONFLICT"
-                            );
-                            return self.command_result(project, Some(&record), &command).await;
-                        }
-                        let (_, chunk_version, chunk_total, chunk, next_offset) = chunk_res?;
-                        ensure!(
-                            chunk_version == body_version
-                                && chunk_total == total_bytes
-                                && next_offset > offset,
-                            "TARGET_CHANGED"
-                        );
-                        assembled.push_str(&chunk);
-                        offset = next_offset;
-                    }
-                    let parsed: Value =
-                        serde_json::from_str(&assembled).context("CORE_INCOMPATIBLE")?;
-                    owned_questions = parsed
-                        .get("questions")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    &owned_questions
-                };
-                ensure!(
-                    !questions.is_empty()
-                        && questions.len() <= 8
-                        && answers.len() == questions.len()
-                        && questions.iter().all(|question| {
-                            question["id"].as_str().is_some_and(|id| {
-                                answers.get(id).is_some_and(|answer| {
-                                    question["allowFreeText"] == true
-                                        || question["options"]
-                                            .as_array()
-                                            .is_some_and(|options| options.contains(answer))
-                                })
-                            })
-                        }),
-                    "INVALID_PARAMS"
-                );
-            }
-            let target = json!({"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"],"kind":item["kind"],"argumentsDigest":item["argumentsDigest"],"expiresAt":item["expiresAt"]});
-            let scope = self.scope(project, generation, &target, &body_version);
-            ensure!(
-                params.get("reviewToken").is_some()
-                    && self.offset(params.get("reviewToken"), &scope)? == total_bytes,
-                "REVIEW_INCOMPLETE"
-            );
-        }
-        // 所有异步点查结束后、journal 写入前无 `.await` 再做最终查重，防止并发同 commandId 重复准入。
-        if let Some(record) = self.command_record(project, &command)? {
-            self.authorize(Some(project), capability)?;
-            ensure!(
-                record["remote"]["semanticDigest"] == digest,
-                "COMMAND_CONFLICT"
-            );
-            return self.command_result(project, Some(&record), &command).await;
-        }
-        let mut native = json!({"threadId":params["threadId"],"turnId":params["turnId"],"requestId":params["interactionId"]});
-        if let Some(decision) = params.get("decision") {
-            native["decision"] = decision.clone();
-            native["argumentsDigest"] = params["argumentsDigest"].clone();
-        } else {
-            native["answers"] = params["answers"].clone();
-        }
-        let (id, _) = self.project(project)?;
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        ensure!(
-            crate::journal::has_capacity(&snapshot),
-            "RESOURCE_UNAVAILABLE"
-        );
-        let operation = uuid::Uuid::new_v4().to_string();
-        let mut target = json!({"threadId":params["threadId"],"turnId":params["turnId"],"interactionId":params["interactionId"]});
-        if let Some(value) = params.get("argumentsDigest") {
-            target["argumentsDigest"] = value.clone();
-        }
-        let record = json!({"method":"areal/interaction/respond","operationId":operation,"params":native,"threadId":params["threadId"],"turnId":params["turnId"],"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"interaction.respond","capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":target}});
-        self.authorize(Some(project), capability)?;
-        ensure!(self.project(project)?.1 == generation, "RESYNC_REQUIRED");
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .push(record.clone());
-        self.host.journal.native_replace(&id, revision, snapshot)?;
-        let (service_id, current, connection_id) = self
-            .host
-            .schedules
-            .connections
-            .shared_identity(&self.host, &id)?;
-        self.authorize(Some(project), capability)?;
-        ensure!(current == generation, "RESYNC_REQUIRED");
-        let result = self
-            .host
-            .schedules
-            .connections
-            .remote_request(
-                &self.host,
-                &id,
-                (&service_id, generation, &connection_id),
-                "areal/interaction/respond",
-                native,
-            )
-            .await;
-        // 未得到权威回应时保留原 pending；查询只能返回原关联，不能再次派发。
-        let mut settled = record.clone();
-        match result {
-            Ok(receipt) => {
-                settled["admissionState"] = json!("accepted");
-                settled["receipt"] = receipt;
-            }
-            Err(error) => {
-                let definitive = error
-                    .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                    .filter(|failure| {
-                        failure.0["code"]
-                            .as_i64()
-                            .is_some_and(|code| code != -32603)
-                    });
-                let Some(failure) = definitive else {
-                    return self.command_result(project, Some(&record), &command).await;
-                };
-                settled["admissionState"] = json!("rejected");
-                settled["error"] = failure.0.clone();
-            }
-        }
-        settled["accepted"] = json!(settled["admissionState"] == "accepted");
-        settled.as_object_mut().unwrap().remove("params");
-        let (revision, mut snapshot) = self.host.journal.native_snapshot(&id)?;
-        snapshot["pending"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|entry| entry["operationId"] != operation);
-        snapshot["outcomes"][&operation] = settled.clone();
-        self.host.journal.native_replace(&id, revision, snapshot)?;
-        self.authorize(Some(project), capability)?;
-        self.command_result(project, Some(&settled), &command).await
     }
 }
 

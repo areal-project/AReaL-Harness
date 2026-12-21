@@ -7691,6 +7691,12 @@
               "$ref": "#/$defs/BrowserProfileCommandResult"
             }
           ]
+        },
+        "sessionCapabilities": {
+          "$ref": "#/$defs/SessionCapabilities"
+        },
+        "serviceGeneration": {
+          "type": "string"
         }
       },
       "required": [
@@ -8566,6 +8572,14 @@
         },
         "firstMessage": {
           "$ref": "#/$defs/RemoteSessionCreateFirstMessage"
+        },
+        "backendId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilitiesRevision": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [],
@@ -8745,6 +8759,10 @@
           "items": {
             "$ref": "#/$defs/ContextPart"
           }
+        },
+        "capabilitiesRevision": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -12136,7 +12154,7 @@
             "minLength": 1,
             "maxLength": 80
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently."
         }
       },
       "required": [
@@ -12247,7 +12265,9 @@
               "browserPageV1",
               "browserAnnotationV1",
               "browserTransferV1",
-              "browserProfileV1"
+              "browserProfileV1",
+              "sessionCapabilitiesV1",
+              "modelsCatalogV1"
             ]
           }
         },
@@ -13137,6 +13157,9 @@
         },
         {
           "$ref": "#/$defs/RemoteBrowserProfileQueryRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoteProjectModelsPageRequest"
         }
       ]
     },
@@ -13249,6 +13272,9 @@
         },
         {
           "$ref": "#/$defs/BrowserCloseResult"
+        },
+        {
+          "$ref": "#/$defs/RemoteProjectModelsPageResult"
         }
       ]
     },
@@ -14013,7 +14039,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2."
+          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Offer browserFramesV1 with it for bounded binary frames. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeParentV1 marks an eligible local ticket parent only. Registration requires the separate authenticated control socket. Native NSH parents may offer surfaceV2. Scoped children use surface-v1 or surface-v2. Offer sessionCapabilitiesV1 and modelsCatalogV1 independently."
         },
         "ticket": {
           "type": "string"
@@ -14164,7 +14190,9 @@
               "browserRuntimeV1",
               "browserInteractiveV1",
               "sessionWatchPersistedV1",
-              "surfaceV2"
+              "surfaceV2",
+              "sessionCapabilitiesV1",
+              "modelsCatalogV1"
             ]
           }
         },
@@ -14226,7 +14254,8 @@
               "browser.runtime.install",
               "browser.runtime.import",
               "browser.runtime.cancel",
-              "browser.runtime.prune"
+              "browser.runtime.prune",
+              "project.models.page"
             ]
           }
         },
@@ -15294,6 +15323,9 @@
             "snapshotId"
           ],
           "additionalProperties": false
+        },
+        "sessionCapabilities": {
+          "$ref": "#/$defs/SessionCapabilities"
         }
       },
       "required": [
@@ -16146,6 +16178,9 @@
         },
         "snapshot": {
           "$ref": "#/$defs/RemoteSessionSnapshot"
+        },
+        "sessionCapabilities": {
+          "$ref": "#/$defs/SessionCapabilities"
         }
       },
       "required": [
@@ -63079,6 +63114,321 @@
           "cleanupConfirmed": false
         }
       ]
+    },
+    "SessionCapabilityFlags": {
+      "type": "object",
+      "properties": {
+        "history": {
+          "type": "boolean"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "receiptLookup": {
+          "type": "boolean"
+        },
+        "cancel": {
+          "type": "boolean"
+        },
+        "approval": {
+          "type": "boolean"
+        },
+        "tools": {
+          "type": "boolean"
+        },
+        "attachments": {
+          "type": "boolean"
+        },
+        "watch": {
+          "type": "boolean"
+        },
+        "browser": {
+          "type": "boolean"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "type": "boolean"
+        },
+        "modelParams": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "history",
+        "resume",
+        "receiptLookup",
+        "cancel",
+        "approval",
+        "tools",
+        "attachments",
+        "watch",
+        "browser",
+        "terminal",
+        "tasks",
+        "modelParams"
+      ],
+      "additionalProperties": false
+    },
+    "SessionCapabilities": {
+      "type": "object",
+      "properties": {
+        "backendId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilitiesRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "$ref": "#/$defs/SessionCapabilityFlags"
+        },
+        "degradedReason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "backendId",
+        "capabilitiesRevision",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "ModelSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "supportedParams": {
+          "type": "object",
+          "properties": {
+            "temperature": {
+              "type": "boolean"
+            },
+            "maxOutputTokens": {
+              "type": "boolean"
+            },
+            "contextWindowTokens": {
+              "type": "boolean"
+            },
+            "reasoningEffort": {
+              "type": "boolean"
+            },
+            "reasoningSummary": {
+              "type": "boolean"
+            },
+            "serviceTier": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "temperature",
+            "maxOutputTokens",
+            "contextWindowTokens",
+            "reasoningEffort",
+            "reasoningSummary",
+            "serviceTier"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "displayName",
+        "provider",
+        "available",
+        "supportedParams"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteProjectModelsPageParams": {
+      "type": "object",
+      "properties": {
+        "backendId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "RemoteProjectModelsPageResult": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backendId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelSummary"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "serviceGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionCapabilities": {
+          "$ref": "#/$defs/SessionCapabilities"
+        },
+        "features": {
+          "type": "object",
+          "description": "Core \u5728\u5f53\u524d\u8fde\u63a5\u4e0a\u516c\u5f00\u58f0\u660e\u3001\u754c\u9762\u636e\u6b64\u663e\u793a\u5165\u53e3\u7684\u529f\u80fd\uff1b\u53ea\u505a\u6295\u5f71\uff0c\u4e0d\u6388\u4e88\u6743\u9650\u3002",
+          "properties": {
+            "conversation": {
+              "type": "boolean"
+            },
+            "promptPrediction": {
+              "type": "boolean"
+            },
+            "ordinaryTurnSubmit": {
+              "type": "boolean"
+            },
+            "editLastMessage": {
+              "type": "boolean"
+            },
+            "permissionPresets": {
+              "type": "boolean"
+            },
+            "permissionFullAccess": {
+              "type": "boolean"
+            },
+            "forkPreview": {
+              "type": "boolean"
+            },
+            "sideExecutableV2": {
+              "type": "boolean"
+            },
+            "sidePreview": {
+              "type": "boolean"
+            },
+            "sideWorkspaceRead": {
+              "type": "boolean"
+            },
+            "goals": {
+              "type": "boolean"
+            },
+            "tasks": {
+              "type": "boolean"
+            },
+            "processes": {
+              "type": "boolean"
+            },
+            "executions": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "conversation",
+            "promptPrediction",
+            "ordinaryTurnSubmit",
+            "editLastMessage",
+            "permissionPresets",
+            "permissionFullAccess",
+            "forkPreview",
+            "sideExecutableV2",
+            "sidePreview",
+            "sideWorkspaceRead",
+            "goals",
+            "tasks",
+            "processes",
+            "executions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "projectId",
+        "backendId",
+        "catalogRevision",
+        "models"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "projectId": "example",
+          "backendId": "areal-core",
+          "catalogRevision": "revision",
+          "models": []
+        }
+      ]
+    },
+    "RemoteProjectModelsPageRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "x-maxUtf8Bytes": 64
+        },
+        "method": {
+          "type": "string",
+          "const": "project.models.page"
+        },
+        "params": {
+          "$ref": "#/$defs/RemoteProjectModelsPageParams"
+        },
+        "context": {
+          "$ref": "#/$defs/RemoteExactContext"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params",
+        "context"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "example",
+          "method": "project.models.page",
+          "params": {},
+          "context": {
+            "projectId": "example"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -63731,7 +64081,7 @@
           "x-lane": "mutation",
           "request": "#/$defs/RemoteInteractionRespondRequest",
           "result": "#/$defs/RemoteInteractionRespondResult",
-          "source": "core/host/src/gateway/session.rs"
+          "source": "core/host/src/gateway/native_interactions.rs"
         },
         "review.read": {
           "x-lane": "query",
@@ -64079,6 +64429,12 @@
           "source": "core/host/src/gateway/browser.rs",
           "x-lane": "query",
           "capability": "browserProfileV1"
+        },
+        "project.models.page": {
+          "x-lane": "query",
+          "request": "#/$defs/RemoteProjectModelsPageRequest",
+          "result": "#/$defs/RemoteProjectModelsPageResult",
+          "source": "core/host/src/gateway/adapter.rs"
         }
       },
       "hello": "#/$defs/RemoteHello",

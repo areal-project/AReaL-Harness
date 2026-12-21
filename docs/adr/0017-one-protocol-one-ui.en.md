@@ -36,3 +36,7 @@ NSH Mode A uses a process-owned read-only loopback snapshot when the native pare
 One Host owns the main connection, registrations, operation ledger, journal and scheduling writes. Project recovery indexes rebuild from the ledger. Local clients negotiate stop diagnostics. Upgrades still require controlled downtime.
 
 No Core Store format change, no data directory moves, no change to the supervision chain or cleanup proofs. UNKNOWN is never replayed, admission receipts win, and single-writer rules still hold. Implementation and acceptance are in the [implementation spec](../development/one-protocol-spec.en.md).
+
+### Session backend boundary
+
+Host routes session operations through AgentAdapter. Production registers only NativeCoreAdapter. Core retains ownership of native threads, admission and execution evidence. Host records command correlation before dispatch. Native records omit backend fields. Other correlations require backendId, ledgerBinding and sessionEpoch together. Reconciliation uses the original binding and operationId, preserves unknown outcomes and never synthesizes nativeRequestId. The test adapter exercises this contract without external processes or Core Store access. Clients negotiate session capabilities and model paging per connection. The service restricts adapter capabilities by project policy, device grants and current resources.

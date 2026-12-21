@@ -36,3 +36,7 @@
 同一 Host 独占主连接、登记、操作账本、journal 和调度写入。项目恢复索引可从原账重建。停止诊断由本机连接协商，升级仍需受控停机。
 
 不改 Core Store 格式，不移动数据目录，不改监督链与清理证明。UNKNOWN 不重放、受理回执优先、单写者继续有效。实施与验收见[实施规格](../development/one-protocol-spec.md)。
+
+### 会话后端边界
+
+Host 通过 AgentAdapter 路由会话操作。生产只注册 NativeCoreAdapter，原生 Core 继续拥有线程、受理和执行证据。Host 在派发前固化命令关联，原生记录省略后端字段。非原生关联必须同时具备 backendId、ledgerBinding、sessionEpoch，对账只查原绑定和 operationId，缺证据保持未知，不合成 nativeRequestId。测试适配器仅验证此契约，不启动外部进程，也不使用 Core Store。客户端按连接协商会话能力和模型分页，服务按项目策略、设备授权与当前资源收窄适配器能力。

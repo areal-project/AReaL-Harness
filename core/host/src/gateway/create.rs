@@ -37,6 +37,8 @@ impl Session {
             )
         )
     }
+}
+impl NativeSession<'_> {
     async fn prepare_creation_scope(
         &self,
         project: &str,
@@ -281,6 +283,7 @@ impl Session {
             self.host.check_send_recovery(&id).await?;
             let command_scope = self.creation_command_scope(&id);
             let (revision, snapshot) = self.host.journal.native_snapshot(&command_scope)?;
+            self.revalidate(project)?;
             self.host.journal.native_admit(
                 &command_scope,
                 revision,
@@ -305,7 +308,7 @@ impl Session {
                 self.reconcile_creation(project, &record).await?
             };
             self.authorize(Some(project), "submit")?;
-            return Ok(Self::command_view(Some(&settled), &command));
+            return Ok(Session::command_view(Some(&settled), &command));
         }
         let scope = if self.uses_workbench_execution() {
             self.prepare_creation_scope(project, &id, &scope).await?
@@ -492,6 +495,7 @@ impl Session {
                 == scope,
             "RESYNC_REQUIRED"
         );
+        self.revalidate(project)?;
         self.host
             .journal
             .native_admit(&id, revision, snapshot, record.clone(), false)?;
@@ -518,13 +522,13 @@ impl Session {
                     .filter(|thread| !thread.is_empty())
                 else {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Self::command_view(Some(&record), &command));
+                    return Ok(Session::command_view(Some(&record), &command));
                 };
                 settled["threadId"] = json!(thread);
                 if original.get("firstInput").is_some() {
                     let Some(turn) = value["turn"]["id"].as_str().filter(|id| !id.is_empty())
                     else {
-                        return Ok(Self::command_view(Some(&record), &command));
+                        return Ok(Session::command_view(Some(&record), &command));
                     };
                     settled["turnId"] = json!(turn);
                 }
@@ -543,7 +547,7 @@ impl Session {
                     });
                 let Some(rejected) = rejected else {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Self::command_view(Some(&record), &command));
+                    return Ok(Session::command_view(Some(&record), &command));
                 };
                 settled["admissionState"] = json!("rejected");
                 settled["error"] = if rejected.0["code"] == -32602
@@ -571,7 +575,7 @@ impl Session {
             Err(error) => return Err(error),
         };
         self.authorize(Some(project), "submit")?;
-        Ok(Self::command_view(Some(&settled), &command))
+        Ok(Session::command_view(Some(&settled), &command))
     }
     fn creation_receipt(operation: &str, thread: &str) -> Value {
         json!({"requestId":operation,"method":"areal/thread/start","status":"completed","accepted":true,"threadId":thread,"result":{"threadId":thread},"operation":{"requestId":operation,"method":"areal/thread/start","target":{"kind":"thread","threadId":thread}}})
@@ -582,6 +586,8 @@ impl Session {
             settled["receipt"]["result"]["turnId"] = turn;
         }
     }
+}
+impl Session {
     pub(super) fn settle_command(&self, id: &str, mut record: Value) -> Result<Value> {
         record["operationId"]
             .as_str()
@@ -603,6 +609,8 @@ impl Session {
             .native_finish(&scope, &original, Some(record))
             .context(OutcomeWrite)
     }
+}
+impl NativeSession<'_> {
     pub(super) async fn reconcile_creation(&self, project: &str, record: &Value) -> Result<Value> {
         if record.get("admissionState").is_some() {
             return Ok(record.clone());

@@ -291,6 +291,7 @@ dependencies = [
  "areal-protocol",
  "areal-runtime-host-tools",
  "areal-trajectory",
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "bytes",

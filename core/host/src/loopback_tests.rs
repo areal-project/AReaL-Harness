@@ -4946,3 +4946,111 @@ async fn native_nsh_parent_revokes_active_and_unused_tickets() {
         }
     }).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn model_pages_are_connection_negotiated_and_work_offline() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        storage::private_dir(&fixture.host.home.join("host/projects")).unwrap();
+        let client = fixture.client().await;
+        let workspace = fixture.host.home.join("workspace");
+        let data_dir = fixture.host.home.join("data");
+        for path in [&workspace,&data_dir]{storage::private_dir(path).unwrap();}
+        client.register(&uuid::Uuid::new_v4().to_string(),crate::ProjectRegistration{
+            project_id:"catalog".into(),workspace,data_dir,source:crate::ProjectSource::Cli,default_binding:false
+        }).await.unwrap();
+        for enabled in [false,true]{
+            let ticket=client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
+            let mut socket=connect(&ticket,ELECTRON_ORIGIN).await;
+            let mut request=hello(&ticket);
+            request["params"]["capabilities"]=if enabled{json!(["gui-read-v1","gui-write-v1","sessionCapabilitiesV1","modelsCatalogV1"])}else{json!(["gui-read-v1","gui-write-v1"])};
+            write(&mut socket,request).await;
+            let ready=read(&mut socket).await;
+            let result=&ready["result"];
+            assert_eq!(result["writeMethods"].as_array().unwrap().contains(&json!("project.models.page")),enabled);
+            for cap in ["sessionCapabilitiesV1","modelsCatalogV1"]{
+                assert_eq!(result["negotiatedCapabilities"].as_array().unwrap().contains(&json!(cap)),enabled);
+            }
+            let query=|method|json!({"version":1,"id":"models","method":method,"params":{},"context":{"projectId":"catalog"}});
+            write(&mut socket,query("project.models")).await;
+            let legacy=read(&mut socket).await;
+            assert!(legacy["result"]["models"].is_array(),"{legacy}");
+            assert!(legacy["result"].get("sessionCapabilities").is_none());
+            write(&mut socket,query("project.models.page")).await;
+            let page=read(&mut socket).await;
+            if enabled {
+                let result=&page["result"];
+                assert_eq!(result["sessionCapabilities"]["backendId"],"areal-core","{page}");
+                assert_eq!(result["sessionCapabilities"]["capabilities"]["resume"],false);
+                assert!(result.get("profiles").is_none());
+                serde_json::from_value::<protocol::RemoteProjectModelsPageResult>(result.clone()).unwrap();
+            } else {
+                assert_eq!(page["error"]["code"],"CAPABILITY_UNAVAILABLE");
+            }
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn local_send_rejects_before_admission_with_matching_command() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_runtime_project(host);
+        let mut local = super::super::gateway_owner::LocalSession::new(host.clone(), "local".into()).unwrap();
+        for code in ["TARGET_CHANGED","INVALID_PARAMS","CAPABILITY_UNAVAILABLE","FORBIDDEN","CORE_UNAVAILABLE"] {
+            local.set_adapter_features(code!="CAPABILITY_UNAVAILABLE",false);
+            let command = uuid::Uuid::new_v4().to_string();
+            let mut raw = json!({"version":1,"id":"send","method":"session.send","commandId":command,
+                "context":{"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0},
+                "params":{"threadId":"t","text":"hello","expectedConfigRevision":1,"capabilitiesRevision":"stale"}});
+            if code=="INVALID_PARAMS" { raw["params"]["capabilitiesRevision"]=json!(42); }
+            if code=="CORE_UNAVAILABLE" { host.slots.borrow_mut().get_mut("project").unwrap().state="starting".into(); }
+            let device=(code=="FORBIDDEN").then_some("revoked");
+            let reply=local_request(host,&mut local,device,false,raw.clone()).await;
+            assert_eq!(reply["error"]["code"],code,"{reply}");
+            assert_eq!(reply["error"]["commandId"],command,"{reply}");
+            assert_eq!(reply["error"]["submissionUnknown"],false,"{reply}");
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            snapshot["pending"].as_array_mut().unwrap().push(json!({
+                "method":"areal/turn/start","operationId":command,"params":{"requestId":command},"nativeDigest":"saved",
+                "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop","projectId":"project","method":"session.send","commandId":command}
+            }));
+            host.journal.native_replace("project",revision,snapshot).unwrap();
+            let retry=local_request(host,&mut local,device,false,raw).await;
+            assert!(retry["error"].is_object(),"{retry}");
+            assert_ne!(retry["error"]["submissionUnknown"],false,"{retry}");
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn create_capability_rejection_requires_an_absent_original_command() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = Fixture::start().await;
+        let host = &fixture.host;
+        register_runtime_project(host);
+        let mut local = super::super::gateway_owner::LocalSession::new(host.clone(), "local".into()).unwrap();
+        for code in ["TARGET_CHANGED", "CAPABILITY_UNAVAILABLE"] {
+            local.set_adapter_features(code == "TARGET_CHANGED", false);
+            let command = uuid::Uuid::new_v4().to_string();
+            let raw = json!({"version":1,"id":"create","method":"session.create","commandId":command,
+                "context":{"projectId":"project","gatewayGeneration":host.identity.generation,"serviceGeneration":"service","grantRevision":0},
+                "params":{"capabilitiesRevision":"stale"}});
+            let reply = local_request(host, &mut local, None, false, raw.clone()).await;
+            assert_eq!(reply["error"]["code"], code, "{reply}");
+            assert_eq!(reply["error"]["commandId"], command, "{reply}");
+            assert_eq!(reply["error"]["submissionUnknown"], false, "{reply}");
+            let (revision, mut snapshot) = host.journal.native_snapshot("project").unwrap();
+            snapshot["pending"].as_array_mut().unwrap().push(json!({
+                "method":"areal/thread/start","operationId":command,"params":{"requestId":command},
+                "remote":{"hostId":host.identity.host_id,"devicePeerId":"local-desktop",
+                    "projectId":"project","method":"session.create","commandId":command}
+            }));
+            host.journal.native_replace("project", revision, snapshot).unwrap();
+            let repeated = local_request(host, &mut local, None, false, raw).await;
+            assert!(repeated["error"].is_object(), "{repeated}");
+            assert_ne!(repeated["error"]["submissionUnknown"], false, "{repeated}");
+        }
+    }).await;
+}

@@ -569,3 +569,13 @@ Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generatio
 同用户本机控制连接通过 `project.runtimeDrain` 请求空闲轮换。UUID 与原参数绑定，`timeoutMs` 为 1–60000 毫秒的响应等待预算。先查原回执，再校验新请求的代际。异参冲突或代际失配不创建回执。受理前持久化 `acceptedPending`。活跃轮次、进程、未决工具或不允许空闲停止时返回 `blocked` 和 `blockedCounts`，不取消工作。仅旧子进程成功退出、Store 可用且读回新 epoch 开放准入后返回 `completed` 和 `cleanupConfirmed:true`。丢包或未决时只按原 ID 对账，禁止自动重放。Host 停止的 `partial` 须逐个检查项目回执。确认前断连且监督进程确认未派发时，回执为 `blocked`。首次读回超时时，监督进程在同代服务上继续探测新 epoch。离线查询只读合并身份与摘要匹配的轮换凭据。未决轮换只约束原服务代际，不阻止显式 `cancel` 停止。
 
 限域设置握手与视图可选 `scopedSettingsCapabilities`，仅列页面和允许写操作，不授予权限。只读 `browser.provider.effective` 投影对应 `browserProviderEffective`，配置损坏时 configuredMode 为 null。缺少 `recoveryAction` 时仅展示诊断。原生桌面交互票据不增加设置写权限。
+
+### 会话能力与模型摘要分页
+
+在 GUI hello 中分别请求 `sessionCapabilitiesV1` 和 `modelsCatalogV1`，按本连接返回的 `negotiatedCapabilities` 启用。回环沿用 `gui-write-v1` 的项目查询通道，远程在 `readMethods` 公布分页。旧连接保持原方法表、响应与 `project.models` 预算（菜单 128 KiB，完整响应保留 4096 字节帧余量）。
+
+协商后，`session.open`、创建和发送回执以及模型页可带 `sessionCapabilities`。其中 `backendId` 标识后端，`capabilitiesRevision` 为不透明版本，`capabilities` 逐项给出历史、恢复、回执、取消、审批、工具、附件、观察、浏览器、终端、任务和模型参数支持，降级时可带 `degradedReason`。创建和发送可在 params 回传版本，过期返回 `TARGET_CHANGED`，原命令重试只恢复原回执。缺审批能力不得自动批准。创建省略后端或指定 `areal-core` 使用原生服务，未配置的后端返回 `CAPABILITY_UNAVAILABLE`。
+
+`project.models.page` 使用 `context.projectId`，可传 `params.backendId`、`catalogRevision`、`cursor`、`maxBytes`。默认 128 KiB，最多 1 MiB 减 4096 字节。每页返回 `models`（每项含 `id`、`displayName`、`provider`、`available` 和 `supportedParams`）、目录版本和可选 `nextCursor`。续读在同一连接原样带回版本和游标。项目、授权、后端或目录快照变化时丢弃部分结果并从首页重读。单项超限返回 `LIMIT_EXCEEDED` 和字段位置。分页不传配置指令、技能或工作流。目录失败保留已选模型，发送仍由服务校验配置。
+
+回环连接的 `session.create` 因目标、代际或能力不匹配在准入前被拒绝时，Host 核实原命令没有持久记录后，才在错误中返回原 `commandId` 和 `submissionUnknown: false`。已有记录或无法核实时，客户端须按原标识查询回执。

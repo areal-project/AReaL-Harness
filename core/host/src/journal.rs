@@ -119,7 +119,8 @@ fn now_secs() -> u64 {
 /// 这些回执是长期授权事实而不只是去重记录，删除会改变行为，永不回收。
 fn retained_forever(outcome: &Value) -> bool {
     let remote = &outcome["remote"];
-    remote["method"] == "session.control" && remote["target"]["operation"] == "goalCreate"
+    (remote["method"] == "session.create" && remote.get("ledgerBinding").is_some())
+        || (remote["method"] == "session.control" && remote["target"]["operation"] == "goalCreate")
 }
 
 /// 旧版 JS 远程网关写下的远程行没有 nativeDigest 与 coreScope。升级不迁移在途工作，
@@ -128,7 +129,8 @@ fn legacy_remote(record: &Value) -> bool {
     matches!(
         record["remote"]["method"].as_str(),
         Some("session.send" | "session.control" | "task.pause" | "task.question.reply")
-    ) && record.get("nativeDigest").is_none()
+    ) && record["remote"].get("backendId").is_none()
+        && record.get("nativeDigest").is_none()
         && record.get("coreScope").is_none()
 }
 
@@ -1411,6 +1413,14 @@ mod tests {
             "goal".into(),
             json!({"remote":{"method":"session.control","target":{"operation":"goalCreate"}},"admissionState":"accepted"}),
         );
+        for method in [
+            "session.create",
+            "session.send",
+            "interaction.respond",
+            "turn.stop",
+        ] {
+            snapshot.outcomes.insert(format!("bound-{method}"), json!({"remote":{"method":method,"ledgerBinding":"bound"},"admissionState":"accepted"}));
+        }
         let mut settled_at: BTreeMap<String, u64> =
             snapshot.outcomes.keys().map(|id| (id.clone(), 0)).collect();
         // 最新的 100 条仍在最短保留期内。
@@ -1433,6 +1443,10 @@ mod tests {
             (CAPACITY - 100..CAPACITY).all(|index| kept.contains_key(&format!("done-{index:05}")))
         );
         assert!(!kept.contains_key("done-00001"));
+        assert!(kept.contains_key("bound-session.create"));
+        for method in ["session.send", "interaction.respond", "turn.stop"] {
+            assert!(!kept.contains_key(&format!("bound-{method}")), "{method}");
+        }
         assert_eq!(record.settled_at.len(), kept.len());
 
         // 全部在最短保留期内时一条都不回收，同一 commandId 仍能命中原回执。

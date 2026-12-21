@@ -75,6 +75,7 @@ const BROWSER_WRITES: &[&str] = &[
     "browser.transfer.command",
     "browser.profile.command",
 ];
+use super::gateway_owner::CATALOG_METHODS;
 const WRITE_METHODS: &[&str] = &[
     "session.create",
     "session.send",
@@ -464,7 +465,7 @@ impl Loopback {
             | "plugins.command"
             | "desktop.command" => "manage",
             "diagnostics.healthSummary" => "observe",
-            _ if WRITE_METHODS.contains(&method) => "observe",
+            _ if WRITE_METHODS.contains(&method) || CATALOG_METHODS.contains(&method) => "observe",
             _ => return false,
         };
         self.browser_permits(device_id, capability)
@@ -1039,6 +1040,32 @@ async fn connection(
             .iter()
             .any(|v| v == "browserInteractiveV1")
         && host.browsers().enable_interactive(&connection_id, &host);
+    let capabilities_v1 = writer.is_some()
+        && hello
+            .capabilities
+            .iter()
+            .any(|v| v == "sessionCapabilitiesV1");
+    let capability_reader = if capabilities_v1 {
+        Some(match &device_id {
+            Some(id) => super::gateway_owner::LocalSession::browser_with_key(
+                host.clone(),
+                connection_id.clone(),
+                id.clone(),
+                token_key,
+            )?,
+            None => super::gateway_owner::LocalSession::new_with_key(
+                host.clone(),
+                connection_id.clone(),
+                token_key,
+            )?,
+        })
+    } else {
+        None
+    };
+    let catalog_v1 = writer.is_some() && hello.capabilities.iter().any(|v| v == "modelsCatalogV1");
+    if let Some(local) = writer.as_mut() {
+        local.set_adapter_features(capabilities_v1, catalog_v1);
+    }
     let mut streams = super::browser_service::Streams::default();
     let mut stream_tick =
         tokio::time::interval(Duration::from_millis(if interactive { 8 } else { 50 }));
@@ -1078,6 +1105,14 @@ async fn connection(
             if writer.is_some() {
                 capabilities
                     .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value2);
+            }
+            if capabilities_v1 {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value17);
+            }
+            if catalog_v1 {
+                capabilities
+                    .push(protocol::LoopbackHelloResultFieldNegotiatedCapabilitiesItem::Value18);
             }
             if surface_v2 && writer.is_some() {
                 capabilities
@@ -1158,6 +1193,7 @@ async fn connection(
         result["writeMethods"] = json!(
             WRITE_METHODS
                 .iter()
+                .chain(CATALOG_METHODS.iter().filter(|_| catalog_v1))
                 .chain(METHODS.iter().filter(|m| runtime
                     && permits("manage")
                     && m.starts_with("browser.runtime.")
@@ -1280,7 +1316,7 @@ async fn connection(
                 let (req_id, req_method, req_project, _) = pending_open.take().unwrap();
                 ensure!(alive(), "authentication failed");
                 let response = match opened.context("Host session open task failed").and_then(|res| res) {
-                    Ok((mut opened_reader, value)) => {
+                    Ok((mut opened_reader, mut value)) => {
                         // 安装前再次核验代际归属：若打开期间项目已换代或断开，丢弃陈旧基线并要求重同步。
                         if !opened_reader.current(&host) {
                             drop(opened_reader);
@@ -1289,6 +1325,9 @@ async fn connection(
                             opened_reader.set_text_append(conversation_text_append);
                             if interactive {
                                 host.prepare_browser_standby(&connection_id, opened_reader.project(), opened_reader.generation());
+                            }
+                            if let Some(local)=&capability_reader && let Ok(caps)=local.native_capabilities(&req_project){
+                                value["sessionCapabilities"]=caps;
                             }
                             reader = Some(opened_reader);
                             json!({"version":VERSION,"id":req_id,"result":keys(&host,&connection_id,value)})
@@ -1345,7 +1384,7 @@ async fn connection(
                             send(&mut socket,&reply).await?;
                             continue
                         }
-                        if let Some(method) = raw["method"].as_str().filter(|method| matches!(*method,"browser.annotation.query"|"browser.profile.query") || (writable && (WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method)))) {
+                        if let Some(method) = raw["method"].as_str().filter(|method| matches!(*method,"browser.annotation.query"|"browser.profile.query") || (writable && (WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || BROWSER_WRITES.contains(method)))) {
                             let id = raw["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 64).context("invalid request")?.to_owned();
                             let lane = request_lane(method, &raw["params"]).context("missing Host method lane")?;
                             let (full, reason) = match lane {
@@ -1398,14 +1437,14 @@ async fn connection(
                                         ),
                                     };
                                     match local {
-                                        Ok(mut local) => revocable(&cancel, local_request(&host, &mut local, device.as_deref(), activation_errors, raw)).await.unwrap_or_default(),
+                                        Ok(mut local) => {local.set_adapter_features(capabilities_v1,catalog_v1); revocable(&cancel, local_request(&host, &mut local, device.as_deref(), activation_errors, raw)).await.unwrap_or_default()},
                                         Err(error) => json!({"version":VERSION,"id":id,"error":loopback_error_with_host(Some(&host), &raw, &error)}),
                                     }
                                 });
                             }
                             continue;
                         }
-                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
+                        if let (false, Some(id)) = (writable, raw["method"].as_str().filter(|method| WRITE_METHODS.contains(method) || CATALOG_METHODS.contains(method) || BROWSER_WRITES.contains(method)).and(raw["id"].as_str())) {
                             send(&mut socket,&json!({"version":VERSION,"id":id,"error":read_error(&wire::error("methodNotFound","method is not available on this connection"))})).await?;
                             continue;
                         }
@@ -1841,7 +1880,7 @@ async fn local_request(
         Ok(value) => json!({"version":VERSION,"id":raw["id"],"result":value}),
         Err(error) => {
             let mut reply = loopback_error_with_host(Some(host), &raw, &error);
-            local.annotate_create_rejection(&raw, &error, &mut reply);
+            local.annotate_submission_rejection(&raw, &error, &mut reply);
             local.upload_admissions().annotate_error(&raw, &mut reply);
             json!({"version":VERSION,"id":raw["id"],"error":reply})
         }
@@ -1895,6 +1934,7 @@ fn verified_loopback_project(host: &Host, supplied: &str) -> bool {
 fn known_loopback_method(method: &str) -> bool {
     METHODS.contains(&method)
         || WRITE_METHODS.contains(&method)
+        || CATALOG_METHODS.contains(&method)
         || BROWSER_WRITES.contains(&method)
         || super::browser_service::is_read(method)
         || method == "read"
