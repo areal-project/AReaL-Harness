@@ -179,7 +179,7 @@ test("cold start, explicit grant, revocation and re-auth discard stale authority
 });
 
 test("trajectory retains its session until unmount and ignores a late open failure", async () => {
-  const { retainTrajectory } = await import("./StandaloneSurface.js");
+  const { retainTrajectory } = await import("./StandaloneTrajectory.js");
   let rejectOpen!: (error: Error) => void;
   const pending = new Promise<void>((_, reject) => {
     rejectOpen = reject;
