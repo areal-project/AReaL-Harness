@@ -287,7 +287,7 @@ export function TaskCenter(props: TaskCenterProps) {
                           hasMore: result.hasMore,
                         }
                       : ownerRows(previous[owner.id]),
-                    explicit,
+                    explicit: !!retryProjectId,
                   },
                 }));
                 continue;
@@ -297,6 +297,17 @@ export function TaskCenter(props: TaskCenterProps) {
                 data: result.data,
                 hasMore: result.hasMore,
               };
+              // 部分覆盖不能证明旧任务已删除，保留本项目尚未被此次读取覆盖的行。
+              if (
+                value.source === "published" &&
+                ["partial", "requiresCore"].includes(value.coverage.kind)
+              ) {
+                const cached = ownerRows(catalogState.current[owner.id]);
+                if (cached) {
+                  const seen = new Set(value.data.map((row) => row.id));
+                  value.data = [...value.data, ...cached.data.filter((row) => !seen.has(row.id))];
+                }
+              }
               warmTaskCatalog.set(owner.id, value);
               setCatalog((previous) => ({
                 ...previous,
@@ -315,7 +326,7 @@ export function TaskCenter(props: TaskCenterProps) {
                   identity,
                   message: currentErrorText(cause),
                   previous: ownerRows(previous[owner.id]),
-                  explicit,
+                  explicit: !!retryProjectId,
                 },
               }));
             }

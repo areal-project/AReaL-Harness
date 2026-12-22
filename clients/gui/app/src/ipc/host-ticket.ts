@@ -11,6 +11,7 @@ export const hostTicketSchema = {
 export function registerHostTicket(options: {
   home: string;
   profile: string;
+  waitForOwner(): Promise<void>;
   assertOwned(client: HostClient): void;
   trusted(event: IpcMainInvokeEvent): unknown;
 }) {
@@ -18,6 +19,9 @@ export function registerHostTicket(options: {
     options.trusted(event);
     if (args.length) throw new Error("Host ticket takes no arguments");
     // 读取票据不能绕过 Main 对原停止回执的核查并启动后继 Host。
+    // 冷启动与页面挂载并行，接管完成前不能向旧进程申请票据。
+    await options.waitForOwner();
+    options.trusted(event);
     const client = new HostClient();
     try {
       await client.connect(options.home);

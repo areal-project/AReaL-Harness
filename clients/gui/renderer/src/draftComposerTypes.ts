@@ -20,6 +20,7 @@ export type DraftComposerProps = {
   conversationReferences?: readonly ConversationReference[];
   draftKey?: string;
   prepareProject?: () => Promise<Data>;
+  restorationBanner?: string;
   preparationStatus?: ReactNode;
   modelCatalogReady?: boolean;
   onAnnotate?: (target: ImageAnnotationTarget) => void;

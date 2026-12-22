@@ -1,4 +1,8 @@
 export const operationMessages = {
+  "operations.schedules.disconnectedProjects": {
+    "zh-CN": "部分项目未连接，任务列表可能不完整。",
+    en: "Some projects are disconnected. The task list may be incomplete.",
+  },
   "operations.openRunHistory": { "zh-CN": "查看完整运行历史", en: "Open full run history" },
   "operations.closeRunHistory": { "zh-CN": "关闭完整运行历史", en: "Close full run history" },
   "operations.loadingRunHistory": { "zh-CN": "正在读取运行历史…", en: "Loading run history…" },

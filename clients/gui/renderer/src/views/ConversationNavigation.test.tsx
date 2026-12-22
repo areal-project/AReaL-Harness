@@ -1175,3 +1175,22 @@ it("counts current and pending rows outside the ordinary page without changing t
   expect(displayed.hiddenCount).toBe(1);
   expect(selectDisplayedRows(rows, 1, "current", "other").hiddenCount).toBe(2);
 });
+
+it("distinguishes duplicate roots across sections and shortens temporary project names", () => {
+  const id = "d38a50dc-8473-4ddb-8dba-0893e5155725";
+  const markup = renderSidebar({
+    projects: [
+      makeProject("a", "ws", "/a/ws"),
+      makeProject("b", "ws", "/b/ws"),
+      makeProject("c", id, "/AReaL/" + id),
+      makeProject("d", "ws", "/d/ws"),
+    ],
+    summaries: [],
+    library: { projects: { a: { pinned: true }, d: { title: "Custom" } } },
+  });
+  expect(markup).toContain("ws · a");
+  expect(markup).toContain("ws · b");
+  expect(markup).toContain("临时项目 · AReaL");
+  expect(markup).not.toContain(id);
+  expect(markup).toContain("Custom");
+});

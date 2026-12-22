@@ -136,8 +136,14 @@ pub fn auth_required_detail(detail: &str) -> Value {
     data
 }
 
-fn terminal_setup(config: Option<&std::path::Path>) -> Option<Value> {
+fn terminal_setup(
+    config: Option<&std::path::Path>,
+    service_home: Option<&std::path::Path>,
+) -> Option<Value> {
     let mut env = json!({});
+    if let Some(path) = service_home {
+        env["AREAL_HARNESS_SERVICE_HOME"] = json!(std::path::absolute(path).ok()?.to_str()?);
+    }
     if let Some(path) = config {
         // 终端可能从另一目录启动。无法准确传递配置路径时，避免误写默认目录。
         let absolute = std::path::absolute(path).ok()?;
@@ -152,12 +158,16 @@ fn terminal_setup(config: Option<&std::path::Path>) -> Option<Value> {
     }))
 }
 
-pub fn initialize_result(capabilities: &Value, config: Option<&std::path::Path>) -> Value {
+pub fn initialize_result(
+    capabilities: &Value,
+    config: Option<&std::path::Path>,
+    service_home: Option<&std::path::Path>,
+) -> Value {
     let terminal = capabilities["auth"]["terminal"]
         .as_bool()
         .unwrap_or_else(|| capabilities["_meta"]["terminal-auth"] == true);
     let mut methods = Vec::new();
-    if terminal && let Some(method) = terminal_setup(config) {
+    if terminal && let Some(method) = terminal_setup(config, service_home) {
         methods.push(method);
     }
     json!({
@@ -1406,12 +1416,17 @@ mod tests {
     #[test]
     fn terminal_auth_requires_client_support_and_preserves_explicit_config() {
         assert_eq!(
-            initialize_result(&json!({}), None)["authMethods"],
+            initialize_result(&json!({}), None, None)["authMethods"],
             json!([])
         );
         let init = initialize_result(
             &json!({"auth":{"terminal":true}}),
             Some(std::path::Path::new("/config.toml")),
+            Some(std::path::Path::new("/isolated/host-home")),
+        );
+        assert_eq!(
+            init["authMethods"][0]["env"]["AREAL_HARNESS_SERVICE_HOME"],
+            "/isolated/host-home"
         );
         assert_eq!(
             init["authMethods"][0]["env"]["AREAL_HARNESS_CONFIG"],
@@ -1423,7 +1438,7 @@ mod tests {
     fn terminal_setup_resolves_relative_config_without_lossy_paths() {
         let caps = json!({"auth":{"terminal":true}});
         let relative = std::path::Path::new("./local.toml");
-        let init = initialize_result(&caps, Some(relative));
+        let init = initialize_result(&caps, Some(relative), None);
         assert_eq!(
             init["authMethods"][0]["env"]["AREAL_HARNESS_CONFIG"],
             std::env::current_dir()
@@ -1437,7 +1452,7 @@ mod tests {
         {
             use std::os::unix::ffi::OsStrExt;
             let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff.toml"));
-            let init = initialize_result(&caps, Some(path));
+            let init = initialize_result(&caps, Some(path), None);
             assert_eq!(init["authMethods"], json!([]));
         }
     }

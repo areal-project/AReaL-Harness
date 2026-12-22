@@ -1,3 +1,4 @@
+import { catalogs } from "../i18n/messages.js";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   clearPluginCenterCache,
@@ -255,4 +256,11 @@ describe("usePluginCenter async coordination and cache isolation", () => {
     expect(state.catalog).toBeNull();
     expect(createPluginCenterSnapshot("proj-a").catalog).toBeNull();
   });
+});
+
+it("separates installed plugin version from its label in both locales", () => {
+  for (const locale of ["zh-CN", "en"] as const)
+    expect(catalogs[locale]["settings.pluginCenter.installedVersionNumber"]).toMatch(
+      / \{version\}$/,
+    );
 });

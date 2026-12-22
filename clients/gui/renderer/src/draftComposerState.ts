@@ -26,10 +26,16 @@ function readSavedModelEfforts(): Record<string, string> {
   return safeReadPreferenceJson<Record<string, string>>(MODEL_EFFORTS_STORAGE_KEY, {}, isEffortMap);
 }
 
+export function visibleDraftError(message: string, banner?: string) {
+  return message === banner ? "" : message;
+}
+
 export function useDraftComposerState(
   key: string,
   api: RefObject<LexicalChatInputHandle | null>,
   defaultPermission: PermissionPreset,
+  connected = false,
+  restorationBanner?: string,
 ) {
   const [profileSelection, setProfileSelection] = useState(
     () => safeReadString(`${key}:profile`) ?? "",
@@ -37,6 +43,13 @@ export function useDraftComposerState(
   useEffect(() => flushComposerDrafts, [key]);
   const [text, setText] = useState(() => composerDraftStorage.getItem(key) ?? "");
   const [draftError, setDraftError] = useState("");
+  const wasConnected = useRef(connected);
+  useEffect(() => {
+    // 顶部已经接管的错误不能在重试撤下横幅后重新出现。
+    if ((connected && !wasConnected.current) || (draftError && draftError === restorationBanner))
+      setDraftError("");
+    wasConnected.current = connected;
+  }, [connected, draftError, restorationBanner]);
   useEffect(() => {
     const refreshDraft = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== key || sending.has(key)) return;

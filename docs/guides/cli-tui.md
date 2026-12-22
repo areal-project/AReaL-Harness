@@ -236,10 +236,12 @@ areal-harness exec --resume SESSION_ID '继续分析刚才的问题'
 | `areal-harness: command not found` | 用 `command -v areal-harness` 检查 PATH。独立安装将 `~/.local/bin` 加入 PATH；Homebrew 按其安装提示设置 shell。 |
 | 升级后仍显示旧版本 | 检查 `command -v areal-harness` 和 `areal-harness --version`。在 Bash/Zsh 中运行 `hash -r`，检查另一套安装是否遮蔽新入口。 |
 | `MODEL_NOT_CONFIGURED` | 检查默认供应商和模型。用 `--model 'PROVIDER_ID:MODEL_ID'` 选择当前 Core 中配置的 API 模型。 |
-| `CREDENTIAL_UNAVAILABLE` | 在启动 Core 的终端设置配置中 `api_key_env` 对应的变量。独立 CLI 不自动读取 GUI 加密凭据；不要复制加密文件作为明文密钥。 |
+| `CREDENTIAL_UNAVAILABLE` | 启动前导出 `api_key_env` 指定的变量，或在桌面端解锁并授权钥匙串。也可用 `--model` 选择其他供应商。 |
 | `401` / `403` | 检查密钥有效性、服务地址和模型访问权限。不得把密钥写入问题报告。 |
 | 更新终端密钥后仍失败 | 新的 owned `areal-harness exec` 使用新环境；共享服务在任务结束后显式重启。`Ctrl-R` 只重连，不更新后台环境。 |
 | 工具等待审批或拒绝执行 | 需要人工审批时使用 TUI。非交互 CLI 没有应答通道时无法批准工具。 |
 | 网络中断或提交结果未确认 | 重连并检查原会话；不要立即重发会修改文件的任务。 |
+
+`areal-harness models --json` 的 `credentialBinding` 显示离线绑定证据。原有的 `available` 字段包含 `vault_bound_unverified`，表示本地已绑定，执行时仍须由 Host 成功读取。校验和设置复用这项检查，不启动 Host 或解密凭据。外部配置和独立服务目录需自行提供环境变量。有效的环境变量优先于 Vault 绑定。
 
 `areal-harness config validate` 检查配置格式和配置约束，不证明模型可连接。用第一次运行的只读命令检查真实模型调用。报告问题时保留退出码和 stderr，并移除凭据。更多选项运行 `areal-harness --help`、`areal-harness exec --help`、`areal-harness service --help`。

@@ -381,3 +381,28 @@ it("merges another window's model effort and follows storage updates in an open 
     vi.stubGlobal("localStorage", previous);
   }
 });
+
+it("discards matching activation errors on retry and clears offline failures on reconnect", async () => {
+  const { useDraftComposerState } = await import("./draftComposerState.js");
+  let snapshot: ReturnType<typeof useDraftComposerState>;
+  function Draft({ connected, banner }: { connected: boolean; banner?: string }) {
+    snapshot = useDraftComposerState("recover", { current: null }, "ask", connected, banner);
+    return null;
+  }
+  function render(connected = false, banner?: string) {
+    hooks.mounted = true;
+    hooks.stateIdx = hooks.refIdx = hooks.effectIdx = 0;
+    renderToStaticMarkup(createElement(Draft, { connected, banner }));
+    return snapshot;
+  }
+  render().setDraftError("activation");
+  render(false, "activation");
+  expect(render().draftError).toBe("");
+  render().setDraftError("other");
+  render(false, "activation");
+  expect(render().draftError).toBe("other");
+  render(true);
+  expect(render(true).draftError).toBe("");
+  render(true).setDraftError("new error");
+  expect(render(true).draftError).toBe("new error");
+});

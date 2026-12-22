@@ -69,10 +69,15 @@ pub struct ResolveProject {
 }
 impl ResolveProject {
     pub fn from_local_args(args: &LocalArgs) -> Result<Self> {
-        Self::from_spec(args, LaunchSpec::resolve(args)?)
+        Self::from_spec(args, LaunchSpec::resolve(args)?, false)
     }
 
-    fn from_spec(args: &LocalArgs, spec: LaunchSpec) -> Result<Self> {
+    /// exec 只请求执行，不能把配置错误覆盖成只读服务的准入拒绝。
+    pub fn from_exec_args(args: &LocalArgs) -> Result<Self> {
+        Self::from_spec(args, LaunchSpec::resolve(args)?, true)
+    }
+
+    fn from_spec(args: &LocalArgs, spec: LaunchSpec, require_execution: bool) -> Result<Self> {
         let context = spec.context.as_ref().unwrap();
         let (config, execution_error) =
             areal_config::load_service_config(&areal_config::ConfigInputs {
@@ -90,6 +95,17 @@ impl ResolveProject {
                     ..Default::default()
                 },
             })?;
+        if require_execution {
+            if let Some(cause) = execution_error.as_ref() {
+                anyhow::bail!(
+                    "Cannot execute. Fix the configuration and run areal config validate: {cause}"
+                );
+            }
+            ensure!(
+                !spec.args.history_only,
+                "Execution deployment is unavailable. Check the desktop configuration and tool extensions."
+            );
+        }
         let mut credentials = BTreeMap::new();
         let mut names = Vec::new();
         let mut references: std::collections::BTreeSet<_> = config
@@ -1240,10 +1256,10 @@ mod tests {
         };
         let spec = LaunchSpec::in_context(&args, fixture.bin.clone(), &context).unwrap();
         assert!(!spec.args.history_only);
-        let active = ResolveProject::from_spec(&args, spec.clone()).unwrap();
+        let active = ResolveProject::from_spec(&args, spec.clone(), false).unwrap();
         assert_eq!(active.credentials.len(), names.len());
         args.api_key_env = Some(names[0].into());
-        let error = ResolveProject::from_spec(&args, spec.clone())
+        let error = ResolveProject::from_spec(&args, spec.clone(), false)
             .err()
             .unwrap();
         assert!(
@@ -1255,7 +1271,14 @@ mod tests {
         // 解析启动参数后，配置文件可能在收集凭据前损坏。
         args.api_key_env = None;
         std::fs::write(&config, "[model").unwrap();
-        let degraded = ResolveProject::from_spec(&args, spec).unwrap();
+        assert!(
+            ResolveProject::from_spec(&args, spec.clone(), true)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("config validate")
+        );
+        let degraded = ResolveProject::from_spec(&args, spec, false).unwrap();
         assert!(degraded.credentials.is_empty());
         assert!(degraded.launch_inputs.credential_names.is_empty());
     }

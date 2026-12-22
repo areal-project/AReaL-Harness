@@ -691,3 +691,54 @@ describe("foreground catalog recovery", () => {
     expect(query).toHaveBeenCalledTimes(2);
   });
 });
+
+it.each(["first settings visit", "explicit recheck"])(
+  "refreshes a blocked offline draft on %s without a revision change",
+  async (mode) => {
+    const { draftModelSelection } = await import("./lib/draftModelSelection.js");
+    const { createWorkbenchRoutes } = await import("./host-workbench.js");
+    vi.useFakeTimers();
+    let locked = true;
+    const query = vi.fn(async () => ({
+      models: [
+        { providerId: "other", modelId: "ok", available: true },
+        {
+          providerId: "p",
+          modelId: "m",
+          available: !locked,
+          credentialState: locked ? "unavailable" : "available",
+          unavailableReason: locked ? "storageLocked" : undefined,
+        },
+      ],
+    }));
+    const client = {
+      snapshot: () => ({ connection: "ready", identity: { connectionId: "c" } }),
+      query,
+      writable: () => true,
+      workbench: async () => observation,
+    } as unknown as HostClient;
+    const catalogs = new Map();
+    const refresh = () =>
+      refreshModelCatalogs(client, [{ projectId: "offline", state: "stopped" }], catalogs, refresh);
+    const blocked = () =>
+      draftModelSelection(
+        { state: { connected: false }, models: catalogs.get("offline").value.models },
+        undefined,
+        "p/m",
+        {},
+      ).credentialBlock;
+    const observation = { revision: "same", credentialStates: { p: "available" }, projects: [] };
+    const routes = createWorkbenchRoutes(client, undefined, undefined, undefined, () => "source");
+    if (mode === "explicit recheck") await routes.call("providers", { operation: "list" });
+    refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocked()).toBeTruthy();
+    locked = false;
+    await routes.call("providers", { operation: "list", recheck: mode === "explicit recheck" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocked()).toBeUndefined();
+    await routes.call("providers", { operation: "list" });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenLastCalledWith("project.models", "offline", {});
+  },
+);

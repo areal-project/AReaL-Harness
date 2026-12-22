@@ -67,9 +67,13 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   const empty =
     projectless || mode === "empty-project" || mode === "no-model" || mode === "schedule-empty";
   if (projectless) localStorage.removeItem("areal-gui:project");
+  const coldImport = mode === "cold-import" || mode === "cold-same";
+  const switching = mode === "sidebar-switch" || mode === "press-only";
+  const locked = mode === "credential-recovery";
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
     root: "/fixture/p" + index,
+    ...(coldImport && index === 0 ? { hostProjectId: "host-p0" } : {}),
     projectless,
     modelCatalogReady: mode !== "empty-project",
     state: {
@@ -105,6 +109,9 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       modelId,
       isDefault: modelId === longModel,
       available: true,
+      ...(mode === "credential-history" && index === 2 && modelId === longModel
+        ? { available: false, credentialState: "unavailable", unavailableReason: "storageLocked" }
+        : {}),
       reasoningEffortOptions: ["low", "high"],
     })),
     lastAcceptedModel: { model: { providerId: "test" }, modelId: shortModel },
@@ -117,6 +124,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   };
   const listeners = new Set<(value: Snapshot) => void>();
   const cache = new Set(["B", "N"]);
+  if (switching) cache.add("A");
   const turns: Data[] = [];
   const gates = new Map<string, () => void>();
   const hold = (name: string) => new Promise<void>((resolve) => gates.set(name, resolve));
@@ -138,9 +146,20 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
             revision: id === "A" ? revisionA : 1,
             model: {
               providerId: "test",
-              modelId: id === "B" ? shortModel : id === "A" ? modelA : longModel,
+              modelId: switching
+                ? shortModel
+                : id === "B"
+                  ? shortModel
+                  : id === "A"
+                    ? modelA
+                    : longModel,
             },
-            parameters: id === "A" ? { reasoningEffort: "high" } : {},
+            parameters:
+              switching && id === "A"
+                ? { serviceTier: "fast", reasoningEffort: "high" }
+                : id === "A"
+                  ? { reasoningEffort: "high" }
+                  : {},
             options: {
               permissionPreset: id === "B" ? "fullAccess" : id === "A" ? "ask" : "autoReview",
             },
@@ -167,7 +186,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
                               ? `Session ${id} paragraph ${i + 1}. A short reading landmark.`
                               : `Session ${id} paragraph ${i + 1}. Reading continuity verifies that layout locks, width changes, and streaming updates keep the visible reading anchor steady across breakpoints.`,
                           ).join("\n\n")
-                        : mode === "history"
+                        : mode === "history" || coldImport
                           ? "History " + id
                           : "History",
                   },
@@ -195,9 +214,31 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     };
     for (const listener of listeners) listener(snapshot);
   }
+  function publishOfflineCatalog(available: boolean) {
+    snapshot = {
+      ...snapshot,
+      revision: (snapshot.revision ?? 0) + 1,
+      projects: snapshot.projects.map((p) =>
+        p.id !== "p0"
+          ? p
+          : {
+              ...p,
+              state: { ...p.state, connected: false, hostState: "stopped" },
+              models: p.models.map((model: Data) => ({
+                ...model,
+                available,
+                credentialState: available ? "available" : "unavailable",
+                unavailableReason: available ? undefined : "storageLocked",
+              })),
+            },
+      ),
+    };
+    for (const listener of listeners) listener(snapshot);
+  }
   Object.assign(window, {
     composerProbe: {
       events,
+      hibernate: () => publishOfflineCatalog(false),
       confirmCatalog() {
         snapshot = {
           ...snapshot,
@@ -275,6 +316,23 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       if (!target) return;
       const { threadId: id, persisted } = target;
       if (active === id && cache.has(id)) return;
+      if (coldImport && id === "A" && !cache.has(id)) {
+        await hold("late-history");
+        await delay(900);
+        cache.add(id);
+        // 旧会话完成时刷新 Shell，原 Host 项目由暂用 ID 切换到资料库的绑定别名。
+        const nextId = mode === "cold-import" ? "imported" : "p0";
+        projects[0] = { ...projects[0], id: nextId };
+        snapshot = {
+          ...snapshot,
+          library: { ...snapshot.library!, projectOrder: [nextId, "p1", "p2"] },
+          revision: snapshot.revision! + 1,
+          projects: snapshot.projects.map((p) => (p.id === "p0" ? { ...p, id: nextId } : p)),
+        };
+        for (const listener of listeners) listener(snapshot);
+        events.push("late-history");
+        return;
+      }
       if (id === "A" && !cache.has(id) && !mode?.startsWith("browser-")) await hold("open");
       if (id === "N") {
         publish(id, "missing");
@@ -337,6 +395,17 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
           return { routed: true, snapshot };
         }
         if (name !== "connect" || params.projectId !== "p2") return;
+        if (mode === "credential-history" && !events.includes("blocked")) {
+          events.push("blocked");
+          throw Object.assign(new Error("pending"), { code: "ACTIVATION_PENDING" });
+        }
+        if (mode === "blocked-history" && !events.includes("blocked")) {
+          events.push("blocked");
+          throw Object.assign(new Error("blocked"), {
+            code: "ACTIVATION_BLOCKED",
+            activationReason: "activationIncomplete",
+          });
+        }
         await hold("wake");
         connected = true;
         publish("H", "persisted");
@@ -344,6 +413,77 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (switching && name === "library" && "operation" in params) {
+        events.push(String(params.operation));
+        if (params.operation === "settings" && "key" in params && "value" in params) {
+          snapshot = {
+            ...snapshot,
+            revision: (snapshot.revision ?? 0) + 1,
+            library: {
+              ...snapshot.library!,
+              settings: { ...snapshot.library?.settings, [params.key]: params.value },
+            },
+          };
+          for (const listener of listeners) listener(snapshot);
+        }
+        return { ok: true, value: snapshot };
+      }
+      if (
+        (mode === "offline-catalog" || mode === "imported-catalog") &&
+        name === "tasks" &&
+        "projectId" in params &&
+        params.projectId === "p2" &&
+        "requestId" in params &&
+        "viewEpoch" in params
+      ) {
+        if (mode === "offline-catalog" && !events.includes("catalog-failed")) {
+          await hold("catalog-read");
+          events.push("catalog-failed");
+          return { ok: false, error: { code: "RESOURCE_UNAVAILABLE", message: "unavailable" } };
+        }
+        const { projectId, requestId, viewEpoch } = params;
+        events.push("published");
+        return {
+          ok: true,
+          value: {
+            projectId,
+            requestId,
+            viewEpoch,
+            errors: [],
+            hasMore: false,
+            owners: [
+              {
+                projectId,
+                status: "unobserved",
+                source: "published",
+                coverage: { kind: "snapshot" },
+                readAt: Date.now(),
+              },
+            ],
+            data: [
+              {
+                projectId,
+                projectName: "p2",
+                scope: "project",
+                mode: "scheduled",
+                id: "daily",
+                objectivePreview: "Daily review",
+                objectiveTruncated: false,
+                revision: 1,
+                paused: true,
+                cancelled: false,
+                enabled: false,
+                channelSequence: 0,
+                hasUnsettledWork: false,
+                runCount: 0,
+                pendingQuestions: 0,
+                skippedRuns: 0,
+                schedule: { at: 4102444800 },
+              },
+            ],
+          },
+        };
+      }
       if (
         mode === "skill-error" &&
         name === "resources" &&
@@ -423,13 +563,17 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         }
       }
       if (
-        mode === "degraded" &&
+        (mode === "degraded" || locked) &&
         name === "providers" &&
         "operation" in params &&
         params.operation === "list"
       ) {
         events.push("providers.read");
-        if (events.filter((n) => n === "providers.read").length === 1)
+        if (locked && "recheck" in params && params.recheck) {
+          events.push("recheck");
+          publishOfflineCatalog(true);
+        }
+        if (!locked && events.filter((n) => n === "providers.read").length === 1)
           return {
             ok: false,
             error: { code: "CAPABILITY_UNAVAILABLE", message: "Host command failed" },

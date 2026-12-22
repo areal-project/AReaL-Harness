@@ -12,7 +12,7 @@ fn prompt(label: &str) -> Result<String> {
     Ok(value.trim().to_owned())
 }
 
-pub fn run(config_file: Option<PathBuf>) -> Result<()> {
+pub fn run(config_file: Option<PathBuf>, service_home: Option<PathBuf>) -> Result<()> {
     let inputs = ConfigInputs {
         cwd: std::env::current_dir()?,
         homedir: std::env::home_dir(),
@@ -20,30 +20,57 @@ pub fn run(config_file: Option<PathBuf>) -> Result<()> {
         config_file,
         ..Default::default()
     };
-    let catalog = models::read(&inputs, &[])?;
+    let (catalog, resolved) = models::read_resolved(&inputs, &[])?;
     eprintln!("Model configuration: {}", catalog.path.display());
-    let available = || -> Result<bool> {
+    let available = || -> Result<Option<crate::models::ModelEntry>> {
         Ok(crate::models::collect_models_with_service_home(
             &inputs.cwd,
             inputs.homedir.as_deref(),
             &inputs.env,
             inputs.config_file.clone(),
-            None,
+            service_home.as_deref(),
         )?
         .models
-        .iter()
-        .any(|model| model.available))
+        .into_iter()
+        .find(|model| model.available))
     };
-    if available()? {
-        eprintln!("A model is already available.");
+    if let Some(model) = available()? {
+        if model.credential_binding == areal_host::CredentialBinding::VaultBoundUnverified {
+            eprintln!("Model {} configured{}", model.id, crate::models::VAULT_NOTE);
+        } else {
+            eprintln!(
+                "Model {} configured ({}).",
+                model.id,
+                model.credential_binding.label()
+            );
+        }
         return Ok(());
     }
+    let bindings = areal_host::OfflineBindings::new(&inputs, &resolved, service_home.as_deref());
+    let mut references = std::collections::BTreeMap::new();
     for provider in &catalog.data {
+        if !provider.enabled {
+            continue;
+        }
         if let Some(name) = &provider.api_key_env {
+            references.insert(&provider.id, name);
+        }
+    }
+    if let Some(name) = &resolved.model.api_key_env {
+        references.insert(&resolved.model.provider, name);
+    }
+    for (id, name) in references {
+        let state = bindings.resolve(&inputs, Some(name));
+        if !state.bound() {
             eprintln!(
-                "For {} set {name} in the ACP launch environment and reconnect.",
-                provider.id
+                "Provider {id} ({}). Export {name} before starting the CLI, TUI or ACP client.",
+                state.label()
             );
+            if name.starts_with("AREAL_CREDENTIAL_") {
+                eprintln!(
+                    "For a desktop provider, check its Vault binding in the same Space and use the shared configuration."
+                );
+            }
         }
     }
     let provider_id = prompt("New provider ID (blank to cancel):")?;
@@ -53,7 +80,7 @@ pub fn run(config_file: Option<PathBuf>) -> Result<()> {
     let key = prompt("API key environment variable NAME only (blank for no auth):")?;
     ensure!(
         key.is_empty() || areal_config::credential_value(&inputs.env, &key).is_some(),
-        "Set the key in the ACP launch environment before running setup"
+        "Export the key before running setup and launching the CLI, TUI or ACP client"
     );
     let mut providers = catalog.data;
     providers.push(models::ProviderConfig {
@@ -85,7 +112,10 @@ pub fn run(config_file: Option<PathBuf>) -> Result<()> {
         },
         &[],
     )?;
-    ensure!(available()?, "Check model configuration and credentials");
-    eprintln!("Model configured. Reconnect the ACP client.");
+    ensure!(
+        available()?.is_some(),
+        "Check model configuration and credentials"
+    );
+    eprintln!("Model configured. Restart the CLI, TUI or ACP client.");
     Ok(())
 }

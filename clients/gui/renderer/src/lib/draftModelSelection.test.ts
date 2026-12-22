@@ -153,3 +153,19 @@ it("never renders an opaque catalog reason as model guidance", () => {
   expect(option.unavailableReason).toBeTruthy();
   expect(option.unavailableReason).not.toContain("RESOURCE_UNAVAILABLE");
 });
+
+it.each(["storageAuthorizationRequired", "storageMissing", "storageLocked"])(
+  "explains %s before waking a disconnected project",
+  (unavailableReason) => {
+    const offline = {
+      ...project,
+      state: { connected: false },
+      models: [{ ...model, available: false, unavailableReason }],
+    };
+    const selection = draftModelSelection(offline, undefined, value, {});
+    expect(selection.credentialBlock).toMatch(/密钥|钥匙串|凭据|credential|Keychain/i);
+    expect(
+      draftModelSelection({ ...offline, models: [model] }, undefined, value, {}).credentialBlock,
+    ).toBeUndefined();
+  },
+);

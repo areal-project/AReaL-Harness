@@ -59,6 +59,7 @@ export function projectCatalog(
     catalogSupported &&
     projects.every(
       (project) =>
+        project.state?.connected !== false &&
         catalog[project.id]?.status === "ready" &&
         ownerRows(catalog[project.id])?.source === "live" &&
         ownerRows(catalog[project.id])?.coverage.kind === "complete",
@@ -71,7 +72,8 @@ export function projectCatalog(
       rows.filter((row) => row.projectId === owner.id).map((row) => [row.id, row]),
     );
     const ownerSettled =
-      catalog[owner.id]?.status === "ready" || catalog[owner.id]?.status === "error";
+      catalog[owner.id]?.status === "ready" &&
+      ["complete", "empty", "snapshot"].includes(ownerRows(catalog[owner.id])?.coverage.kind ?? "");
     for (const live of Object.values<Data>(owner.state?.tasks ?? {})) {
       if (live.mode !== "scheduled") continue;
       const previous = byId.get(live.id);
@@ -79,7 +81,7 @@ export function projectCatalog(
       if (ownerSettled && !previous && !ownerRows(catalog[owner.id])?.hasMore) continue;
       if (
         previous &&
-        ownerRows(catalog[owner.id])?.source === "live" &&
+        (owner.state?.connected === false || ownerRows(catalog[owner.id])?.source === "live") &&
         (live.revision < previous.revision ||
           (live.channelSequence ?? 0) < (previous.channelSequence ?? 0))
       )

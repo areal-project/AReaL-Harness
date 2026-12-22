@@ -41,7 +41,10 @@ pub async fn run(mut options: Options) -> Result<()> {
         *path = std::path::absolute(&*path)?;
     }
     if options.setup {
-        return setup::run(options.config);
+        return setup::run(
+            options.config,
+            options.data_dir.map(|dir| dir.join("host-home")),
+        );
     }
     server::serve_stdio(options).await
 }

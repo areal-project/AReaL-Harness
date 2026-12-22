@@ -52,7 +52,7 @@ async function pointerDrag(page, sourceLocator, targetLocator, targetRatioY = 0.
   assert.ok(srcBox, "Expected source bounding box for pointer drag");
   await page.mouse.move(srcBox.x + srcBox.width / 2, srcBox.y + srcBox.height / 2);
   await page.mouse.down();
-  // 先越过 6px 指针拖拽激活阈值，等“置顶”拖放区展开后再读取目标实时位置。
+  // 先越过 10px 指针拖拽激活阈值，等“置顶”拖放区展开后再读取目标实时位置。
   await page.mouse.move(srcBox.x + srcBox.width / 2, srcBox.y + srcBox.height / 2 + 12, {
     steps: 4,
   });

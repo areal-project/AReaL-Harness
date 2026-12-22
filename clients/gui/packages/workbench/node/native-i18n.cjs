@@ -57,9 +57,13 @@ const nativeMessages = {
     en: "Force quitting terminates the app-managed background process. History and drafts are retained.",
   },
   "quit.forceConfirm": { "zh-CN": "强制退出", en: "Force quit" },
+  "host.notReady": {
+    "zh-CN": "后台服务尚未就绪，请稍后重试。",
+    en: "The background service is not ready yet. Please try again shortly.",
+  },
   "host.takeoverQuestion": {
-    "zh-CN": "CLI 后台有活动任务，要停止并启动桌面吗？",
-    en: "The CLI Host has active tasks. Stop them and launch Desktop?",
+    "zh-CN": "现有后台服务无法空闲退出。停止服务并启动桌面？正在进行的工作可能会中断。",
+    en: "The existing service cannot stop while busy. Stop it and launch Desktop? This may interrupt work.",
   },
   "host.takeoverConfirm": { "zh-CN": "停止并启动桌面", en: "Stop & Launch Desktop" },
   "host.takeoverBlocked": {
@@ -67,6 +71,10 @@ const nativeMessages = {
       `已有旧版或独立的后台进程（PID ${pid}）拒绝停止，请先结束该进程后再点击重新连接。`,
     en: ({ pid }) =>
       `An existing background service (PID ${pid}) refused to stop. Stop that process, then click Reconnect.`,
+  },
+  "host.identityChanged": {
+    "zh-CN": "后台服务已更换。请点击重新连接，核对当前服务后再试。",
+    en: "The background service changed. Click Reconnect to check the current service and retry.",
   },
   "host.takeoverCanceled": {
     "zh-CN": "已取消接管现有后台进程，点击重新连接可重试。",

@@ -1,3 +1,5 @@
+import { useOpenSettings } from "../settings/openSettingsContext.js";
+import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { useDraftComposerState } from "../draftComposerState.js";
 import {
@@ -39,6 +41,7 @@ export function useDraftEditor(
     conversationReferences = [],
     worktree,
     prepareProject,
+    restorationBanner,
     modelCatalogReady = false,
   }: DraftComposerProps,
   key: string,
@@ -66,7 +69,28 @@ export function useDraftEditor(
   const api = useRef<LexicalChatInputHandle | null>(null);
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
-  const draft = useDraftComposerState(key, api, prefs.defaultPermissionPreset);
+  const draft = useDraftComposerState(
+    key,
+    api,
+    prefs.defaultPermissionPreset,
+    !!project.state?.connected,
+    restorationBanner,
+  );
+  const openSettings = useOpenSettings();
+  const [checkingCredentials, setCheckingCredentials] = useState(false);
+  const [credentialError, setCredentialError] = useState("");
+  const recheckCredentials = async () => {
+    if (checkingCredentials) return;
+    setCheckingCredentials(true);
+    setCredentialError("");
+    try {
+      await readAction("providers", { operation: "list", recheck: true });
+    } catch (error) {
+      setCredentialError(recoveryMessage(error as RecoveryFailure));
+    } finally {
+      setCheckingCredentials(false);
+    }
+  };
   const {
     text,
     setText,
@@ -89,14 +113,15 @@ export function useDraftEditor(
   const chosenProfile = resolveDraftProfile(project, profileSelection);
   const [menuAnchor, setMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [model, setModel] = useState<string | null>(() => localStorage.getItem(`${key}:model`));
-  const { effectiveModel, currentModel, effort, serviceTier, notice } = draftModelSelection(
-    project,
-    chosenProfile,
-    model,
-    efforts,
-    requestedServiceTier,
-    savedModelEfforts,
-  );
+  const { effectiveModel, currentModel, effort, serviceTier, notice, credentialBlock } =
+    draftModelSelection(
+      project,
+      chosenProfile,
+      model,
+      efforts,
+      requestedServiceTier,
+      savedModelEfforts,
+    );
   const preferenceNotice =
     notice === "remembered-unavailable"
       ? t("chat.composer.previousModelUnavailable")
@@ -113,6 +138,7 @@ export function useDraftEditor(
       !readOnly &&
       !conversationSubmitReadOnly &&
       !conversationCreateReadOnly &&
+      !credentialBlock &&
       backendReady &&
       project.id !== "projectless",
   });
@@ -121,7 +147,7 @@ export function useDraftEditor(
   const executionReady = backendReady && !!project.state?.connected;
   const modelReady = executionReady || (backendReady && !!prepareProject && modelCatalogReady);
   const modelSelectionDisabled = editLocked || !modelReady;
-  const submitDisabled = busy || modelSelectionDisabled || !effectiveModel;
+  const submitDisabled = busy || modelSelectionDisabled || !!credentialBlock || !effectiveModel;
   const models = draftModelChoices(project, effectiveModel, currentModel);
   const desktopUnsupported =
     conversationSubmitReadOnly ||
@@ -185,6 +211,11 @@ export function useDraftEditor(
     ...draft,
     t,
     comments,
+    credentialBlock,
+    checkingCredentials,
+    credentialError,
+    recheckCredentials,
+    openSettings,
     currentModel,
     effectiveModel,
     effort,

@@ -334,3 +334,92 @@ async fn controlled_status_recovery_respects_lifecycle_authority() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn ready_override_conflict_preserves_project_and_credentials() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut fixture = boundary(Duration::ZERO).await;
+            let host = &fixture.host;
+            let name = "AREAL_CREDENTIAL_LOCAL";
+            let workspace = fixture.service.identity.workspace.clone();
+            let originals =
+                BTreeMap::from([("AREAL_CREDENTIAL_OTHER".to_string(), "cached".to_string())]);
+            let imports = originals.keys().cloned().collect::<BTreeSet<_>>();
+            let active = BTreeMap::from([(name.to_string(), storage::digest(b"original"))]);
+            {
+                let mut slots = host.slots.borrow_mut();
+                let slot = slots.get_mut("project").unwrap();
+                slot.active_overrides = active.clone();
+                slot.credentials = originals.clone();
+                slot.imported_credentials = imports.clone();
+            }
+            for value in ["different", ""] {
+                let input = Ensure {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    expected_generation: host.identity.generation.clone(),
+                    project_id: "project".into(),
+                    no_auto_restart: false,
+                    resume_scheduling: false,
+                    launch_inputs: Some(LaunchInputs {
+                        workspace: workspace.clone(),
+                        cwd: workspace.clone(),
+                        config_home: host.home.clone(),
+                        homedir: None,
+                        config_path: None,
+                        deployment_path: None,
+                        schedule_preparation: None,
+                        environment: BTreeMap::new(),
+                        credential_names: vec![name.into(), "OTHER_KEY".into()],
+                        options: Default::default(),
+                    }),
+                    credentials: BTreeMap::from([
+                        (name.into(), value.into()),
+                        ("OTHER_KEY".into(), "rejected".into()),
+                    ]),
+                };
+                let id = input.request_id.clone();
+                let err = host
+                    .ensure_generation(input, false, None)
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    err.downcast_ref::<wire::Error>().unwrap().code,
+                    "configurationConflict"
+                );
+                assert_eq!(
+                    host.receipt(&id).unwrap().unwrap().receipt["state"],
+                    "blocked"
+                );
+                let slots = host.slots.borrow();
+                let slot = &slots["project"];
+                assert_eq!(slot.credentials, originals);
+                assert_eq!(slot.imported_credentials, imports);
+                assert_eq!(slot.active_overrides, active);
+                assert_eq!(slot.state, "ready");
+                assert_eq!(
+                    host.project_status_snapshot("project")
+                        .service
+                        .unwrap()
+                        .identity,
+                    fixture.service.identity
+                );
+            }
+            assert!(fixture.statuses.get() >= 2);
+            fixture._locks.clear();
+            let receipt = host
+                .stop_project(Stop {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    expected_generation: host.identity.generation.clone(),
+                    strategy: StopStrategy::Cancel,
+                    project_id: Some("project".into()),
+                    service_generation: Some(fixture.service.identity.generation.clone()),
+                    suppress_scheduling: true,
+                })
+                .await
+                .unwrap();
+            assert_eq!(receipt["state"], "completed");
+            assert!(host.slots.borrow()["project"].active_overrides.is_empty());
+        })
+        .await;
+}

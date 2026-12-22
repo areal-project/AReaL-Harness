@@ -280,7 +280,9 @@ export class HostClient {
       !Array.isArray(hello.capabilities)
     ) {
       this.close();
-      throw new Error("Host identity changed during authentication");
+      throw Object.assign(new Error("Host identity changed during authentication"), {
+        code: "HOST_IDENTITY_CHANGED",
+      });
     }
     this.hostId = hello.hostId;
     this.generation = hello.generation;
@@ -672,7 +674,16 @@ function unavailable(error: unknown) {
 }
 async function discover(client: HostClient, home: string) {
   try {
-    await client.connect(home);
+    try {
+      await client.connect(home);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "HOST_IDENTITY_CHANGED"))
+        throw error;
+      // 目录与握手之间发生换代。重读一次，丢弃旧授权，外层从 ifIdle 重新判断。
+      client.close();
+      await client.connect(home);
+      return "rediscovered" as const;
+    }
     return true;
   } catch (error) {
     client.close();
@@ -837,8 +848,15 @@ export class DesktopHostOwner {
             });
           deadline = Date.now() + 20000;
           client.close();
-          if (!(await discover(client, home))) continue;
-          if (client.hostId !== hostId || client.generation !== generation) {
+          const discovered = await discover(client, home);
+          if (!discovered) continue;
+          if (
+            discovered === "rediscovered" ||
+            client.hostId !== hostId ||
+            client.generation !== generation ||
+            client.identity?.pid !== pid ||
+            client.hello?.appRunId
+          ) {
             client.close();
             continue;
           }

@@ -448,6 +448,7 @@ const SidebarProjectGroup = memo(function SidebarProjectGroup({
 export function renderProjectGroups(
   owners: readonly Data[],
   ctx: {
+    labels: ReadonlyMap<string, string>;
     library: NonNullable<Snapshot["library"]>;
     existingSectionIds: ReadonlySet<string>;
     sections: readonly SidebarSection[];
@@ -479,8 +480,7 @@ export function renderProjectGroups(
       ctx.existingSectionIds.has(storedSectionId)
         ? storedSectionId
         : null;
-    const projectDisplayName =
-      ctx.library.projects?.[ownerId]?.title || owner.root.split("/").pop() || ownerId;
+    const projectDisplayName = ctx.labels.get(ownerId) ?? ownerId;
     const threadOverPrefix = `thread:${ownerId}:`;
     const hasThreadOver = Boolean(overKey && overKey.startsWith(threadOverPrefix));
     return (

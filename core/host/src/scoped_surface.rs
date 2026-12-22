@@ -537,6 +537,10 @@ impl Client {
         ensure!(p.current(host), "FORBIDDEN");
         let mut envelope = raw.clone();
         envelope.as_object_mut().unwrap().remove("version");
+        // 受限窗口即使未传来源也只读签发时的资料库，不继承本机主窗口跨资料库的目录视野。
+        if p.surface == Surface::Tasks && method == "tasks.read" {
+            envelope["params"]["sourceId"] = json!(p.source.as_deref().context("FORBIDDEN")?);
+        }
         self.local.request(&envelope).await
     }
 }

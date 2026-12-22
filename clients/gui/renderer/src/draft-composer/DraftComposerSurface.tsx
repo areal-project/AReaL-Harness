@@ -1,3 +1,4 @@
+import { visibleDraftError } from "../draftComposerState.js";
 import { ComposerDock, UserMessageBubble } from "@areal/harness-ui/compositions";
 import {
   FileTrigger,
@@ -36,6 +37,7 @@ export function renderDraftComposerSurface(
     appEntries = [],
     surfaceLayout = "default",
     onAnnotate,
+    restorationBanner,
     preparationStatus,
   }: DraftComposerProps,
   editor: DraftEditor,
@@ -207,7 +209,36 @@ export function renderDraftComposerSurface(
         />
       )}
 
-      {draftError && (
+      {editor.credentialBlock && !restorationBanner && !readOnly && (
+        <FeedbackNotice
+          tone="warning"
+          message={editor.credentialError || editor.credentialBlock}
+          actions={
+            <>
+              {editor.openSettings && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => editor.openSettings?.("providers")}
+                >
+                  {t("recovery.openModelSettings")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={editor.checkingCredentials}
+                onClick={() => void editor.recheckCredentials()}
+              >
+                {t("settings.modelSettings.retryCredentialCheck")}
+              </Button>
+            </>
+          }
+        />
+      )}
+      {visibleDraftError(draftError, restorationBanner) && (
         <FeedbackNotice
           tone="error"
           message={isTechnicalErrorMessage(draftError) ? t("recovery.operationFailed") : draftError}

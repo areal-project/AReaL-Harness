@@ -688,6 +688,13 @@ fn insert(
 }
 
 pub fn load_config(inputs: &ConfigInputs) -> Result<ResolvedCoreConfig> {
+    let config = load_config_structure(inputs)?;
+    config.credential(inputs)?;
+    Ok(config)
+}
+
+/// 离线诊断仍要求完整模型定义，凭据由调用方单独核对。
+pub fn load_config_structure(inputs: &ConfigInputs) -> Result<ResolvedCoreConfig> {
     load_mode(inputs, false, None)
 }
 
@@ -1531,9 +1538,6 @@ pub(crate) fn load_mode(
             &result.sources["limits.context_mode"],
             "context.mode and legacy context_compaction_enabled cannot both be specified",
         ));
-    }
-    if !management {
-        result.credential(inputs)?;
     }
     result
         .warnings

@@ -708,8 +708,8 @@ impl Engine {
                         .get(&(provider.id.clone(), reference.clone()))
                     {
                         Some(name) => invalid(format!(
-                            "CREDENTIAL_UNAVAILABLE: provider '{}' requires environment variable '{}'. Set it to a nonempty valid HTTP header value in the Core launch environment, then restart Core or the shared service.",
-                            provider.id, name
+                            "CREDENTIAL_UNAVAILABLE: provider '{}' requires environment variable {}",
+                            provider.id, model::credential_hint(name)
                         )),
                         None => invalid(format!(
                             "CREDENTIAL_UNAVAILABLE: configure credentials for provider '{}' in Core, then restart Core or the shared service.",

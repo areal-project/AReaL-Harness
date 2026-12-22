@@ -182,7 +182,8 @@ export function hostDesktopCommand(
       if (["connect", "configure", "dismissRecovery"].includes(name) && isDesktopSnapshot(value))
         onSnapshot?.(value);
       if (name === "cloudSession") await client.refreshShell();
-      if (name === "providers") modelServiceObserved(client, value);
+      if (name === "providers")
+        modelServiceObserved(client, value, "recheck" in params && params.recheck === true);
       return { ok: true, value };
     } catch (error) {
       return {
@@ -716,7 +717,8 @@ export function createWorkbenchRoutes(
         >;
         if (read) {
           const value = await client.workbench(method, payload);
-          if (name === "providers") modelServiceObserved(client, value);
+          if (name === "providers")
+            modelServiceObserved(client, value, "recheck" in params && params.recheck === true);
           return { value };
         }
         if (scopedSettings && !scopedWritableOp(`${method}.${operation}`))

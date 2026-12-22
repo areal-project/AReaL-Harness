@@ -252,7 +252,7 @@ async fn main() {
             println!("{}", areal_server::build_info());
             return;
         }
-        Some(Command::Setup { config }) => acp::setup::run(config),
+        Some(Command::Setup { config }) => acp::setup::run(config, None),
         Some(Command::Acp(options)) => acp::run(options).await,
         Some(Command::Models(options)) => models::run(options),
         Some(Command::Space(options)) => space::run(options).await,
@@ -301,7 +301,9 @@ async fn main() {
             return;
         }
         Some(Command::AppServer(args)) => areal_server::run(*args).await,
-        Some(Command::Config(args)) => areal_server::diagnose(*args).await,
+        Some(Command::Config(args)) => {
+            areal_server::diagnose_with_binding(*args, models::validate_binding).await
+        }
         Some(Command::Doctor(options)) => doctor::run(options).await,
         Some(Command::Trajectory(options)) => trajectory::run(options),
         Some(Command::TrajectoryWorker { spool_dir }) => {

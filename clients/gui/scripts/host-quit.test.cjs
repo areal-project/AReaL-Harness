@@ -155,7 +155,14 @@ function quitFixture(overrides = {}) {
       overrides.noBackend
         ? undefined
         : {
-            desktopOwner: { running: true, authenticated: true },
+            desktopOwner: { running: !overrides.starting, authenticated: !overrides.starting },
+            connecting: overrides.starting ? ready : undefined,
+            get takeoverEpoch() {
+              return overrides.epoch;
+            },
+            get takeoverPending() {
+              return overrides.takeoverPending;
+            },
             requestHostStop: async () => ({ stopped: true, operation }),
             waitForApplicationReady: () => (overrides.immediateReady ? Promise.resolve() : ready),
             readHostActivity: async () => overrides.activity ?? active,
@@ -905,6 +912,29 @@ test("desktop startup respects browser preparation opt-out and isolated test pro
     { AREAL_GUI_USER_DATA: "fixture" },
   ])
     assert.deepEqual(browserPrefetchArguments(env), ["--disable-browser-prefetch"]);
+});
+
+test("cold takeover supersedes a racing quit before readiness", async () => {
+  const state = { takeoverPending: true };
+  const f = quitFixture(state);
+  const result = f.context.requestQuit("application");
+  await new Promise((resolve) => setImmediate(resolve));
+  f.release();
+  assert.deepEqual(await result, { canceled: true });
+  assert.ok(!f.events.some((e) => e.value?.state === "quitting"));
+  assert.equal(f.context.exitReady, false);
+});
+
+test("takeover beginning during startup cancels a queued quit even if the owner could not connect", async () => {
+  const state = { starting: true, epoch: 0 };
+  const f = quitFixture(state);
+  const result = f.context.requestQuit("application");
+  await new Promise((resolve) => setImmediate(resolve));
+  state.epoch++;
+  f.release();
+  assert.deepEqual(await result, { canceled: true });
+  assert.ok(!f.events.some((e) => e.value?.state === "quitting"));
+  assert.equal(f.counts().shutdownCalls, 0);
 });
 
 test("install cannot borrow a regular quit while renderer approval is pending", async () => {

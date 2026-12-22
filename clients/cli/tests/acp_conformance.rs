@@ -269,17 +269,15 @@ fn areal_models_json_is_read_only_and_source_aware() {
 
     // 2. 配置目录 + 唯一就绪来源 + vault-slots 元数据
     fs::create_dir_all(home.join("host/vault-slots")).unwrap();
-    fs::create_dir_all(home.join("host/imports/imp-1")).unwrap();
-    fs::write(
-        home.join("host/imports/imp-1/record.json"),
-        serde_json::to_vec(&json!({
-            "requestId": "imp-1",
-            "sourceId": "source-1",
-            "phase": "registered"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    let source = uuid::Uuid::new_v4().to_string();
+    let dir = home.join("host/imports").join(&request);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("record.json"),json!({
+        "requestId":request,"sourceId":source,"phase":"registered",
+        "source":{"profile":"/profile","coreHome":"/core","legacyServiceHome":"/legacy"},
+        "manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]
+    }).to_string()).unwrap();
     let config_text = r#"
 schema_version = 1
 [model]
@@ -298,16 +296,20 @@ models = [
 ]
 "#;
     fs::write(home.join("config.toml"), config_text).unwrap();
+    let slot = format!(
+        r#"{{"kind":"providerCredential","sourceId":"{source}","reference":"AREAL_CREDENTIAL_VAULT_TEST"}}"#
+    );
+    let digest = areal_local_service::storage::digest(slot.as_bytes());
     fs::write(
-        home.join("host/vault-slots/slot.json"),
+        home.join(format!("host/vault-slots/{digest}.json")),
         serde_json::to_vec(&json!({
             "slot": {
                 "kind": "providerCredential",
-                "sourceId": "source-1",
+                "sourceId": source,
                 "reference": "AREAL_CREDENTIAL_VAULT_TEST"
             },
             "revision": 1,
-            "entryId": "vault-entry-1",
+            "entryId": uuid::Uuid::new_v4().to_string(),
             "receipt": null
         }))
         .unwrap(),
@@ -328,6 +330,7 @@ models = [
     assert_eq!(models[0]["providerId"], "fixture");
     assert_eq!(models[0]["name"], "Fast Model");
     assert_eq!(models[0]["available"], true);
+    assert_eq!(models[0]["credentialBinding"], "vault_bound_unverified");
     assert_eq!(
         models[0]["reasoningEfforts"],
         json!(["default", "low", "medium", "high"])
