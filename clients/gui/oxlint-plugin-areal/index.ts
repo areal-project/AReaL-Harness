@@ -1,3 +1,4 @@
+import noSilentCatchFallback from "./rules/no-silent-catch-fallback.ts";
 import { definePlugin } from "@oxlint/plugins";
 import noDisabledTest from "./rules/no-disabled-test.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
@@ -22,6 +23,7 @@ import noUncheckedArrayMethod from "./rules/no-unchecked-array-method.ts";
 export default definePlugin({
   meta: { name: "areal" },
   rules: {
+    "no-silent-catch-fallback": noSilentCatchFallback,
     "no-unchecked-array-method": noUncheckedArrayMethod,
     "no-disabled-test": noDisabledTest,
     "require-suppression-reason": requireSuppressionReason,

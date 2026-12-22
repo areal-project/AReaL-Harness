@@ -12,6 +12,7 @@ path = "junit.xml"
 filter = "test(unspecified_budgets_allow_long_tool_runs_and_large_durable_history) | test(settled_schedule_history_does_not_stop_the_129th_trigger)"
 priority = 100
 
-[[profile.ci.overrides]]
-filter = "test(http_model::) | test(command_scopes::) | test(credential_io::)"
+# delegations_tests.rs 由 delegations.rs 以 mod tests 引入。
+[[profile.default.overrides]]
+filter = "test(http_model::) | test(command_scopes::) | test(credential_io::) | test(task_mode::delegations::tests::) | test(workgroup::tools::) | test(browser_service::)"
 test-group = "timing-sensitive"

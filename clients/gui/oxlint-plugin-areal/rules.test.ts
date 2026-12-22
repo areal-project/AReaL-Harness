@@ -38,7 +38,7 @@ function lint(rule: string, source: string, filename = "fixture.tsx") {
   writeFileSync(file, source);
   const result = spawnSync(process.execPath, [oxlint, "--config", config, file], {
     encoding: "utf8",
-    cwd: rule === "valid-layout-role" ? scratch : root,
+    cwd: rule === "valid-layout-role" || rule === "no-silent-catch-fallback" ? scratch : root,
   });
   if (result.error) throw result.error;
   return { status: result.status, output: result.stdout + result.stderr };
@@ -873,5 +873,59 @@ describe("valid-layout-role", () => {
       "view.tsx",
     ])
       expect(check(src, path).status).toBe(1);
+  });
+});
+
+describe("no-silent-catch-fallback", () => {
+  const rule = "no-silent-catch-fallback";
+  test.each([
+    "void 0",
+    "``",
+    "null",
+    "[]",
+    "undefined",
+    "({})",
+    "false",
+    '""',
+    "{}",
+    "null as unknown",
+    "{ return []; }",
+  ])("rejects %s", (body) => {
+    const result = lint(rule, `load().catch(() => ${body})`);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("areal(no-silent-catch-fallback)");
+    expect(result.output).toContain("Propagate the error");
+  });
+  test.each([
+    "load().catch(error => { throw error; })",
+    "load().catch(error => { recordDiagnostic(error); return null; })",
+    "load().catch(error => ({error}))",
+    "load().then(() => null)",
+  ])("accepts %s", (source) => {
+    expect(lint(rule, source).status).toBe(0);
+  });
+  test("tightens a baseline when old fallbacks are removed", () => {
+    const result = lint(
+      rule,
+      "const value = Promise.resolve(1);",
+      "renderer/src/terminal/TerminalPane.tsx",
+    );
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(
+      "Baseline count for renderer/src/terminal/TerminalPane.tsx is too high",
+    );
+    expect(result.output).toContain("Tighten it to 0");
+    const partial = lint(rule, "load().catch(() => null);", "renderer/src/host-services.ts");
+    expect(partial.status).toBe(1);
+    expect(partial.output).toContain("Tighten it to 1");
+  });
+  test("exempts tests and rejects an additional fallback in an existing file", () => {
+    const source = "load().catch(() => null);";
+    for (const file of ["example.test.ts", "example.spec.js", "__tests__/example.ts"]) {
+      expect(lint(rule, source, file).status).toBe(0);
+    }
+    const file = "renderer/src/terminal/TerminalPane.tsx";
+    expect(lint(rule, source, file).status).toBe(0);
+    expect(lint(rule, source.repeat(2), file).status).toBe(1);
   });
 });

@@ -17,6 +17,7 @@ export default defineConfig({
     jsPlugins: ["./oxlint-plugin-areal/index.ts"],
     rules: {
       "areal/require-suppression-reason": "error",
+      "areal/no-silent-catch-fallback": "error",
     },
     overrides: [
       {

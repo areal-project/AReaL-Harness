@@ -46,6 +46,10 @@ class PreReviewRoutingTests(unittest.TestCase):
             ids,
             [
                 "public-hygiene",
+                "desktop-ipc-freeze",
+                "check-transitional",
+                "check-references",
+                "check-fault-isolation-gates",
                 "gate-delta",
                 "host-protocol-fast",
                 "rust-fmt",
@@ -67,6 +71,15 @@ class PreReviewRoutingTests(unittest.TestCase):
         self.assertIn("areal-host", clippy["cmd"])
         vp_check = next(step for step in steps if step["id"] == "gui-vp-check")
         self.assertIn("renderer/src/Composer.tsx", vp_check["cmd"])
+
+    def test_desktop_freeze_routes_health_baseline_and_checker_changes(self):
+        for path in (
+            "clients/gui/health-baseline.json",
+            "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+        ):
+            with self.subTest(path=path):
+                ids = [step["id"] for step in pre_review.build_steps(ROOT, [path], base="HEAD")]
+                self.assertIn("desktop-ipc-freeze", ids)
 
     def test_gate_delta_uses_merge_base_and_selected_files(self):
         with patch.object(pre_review, "resolve_design_base", return_value="abc") as resolve:
@@ -90,7 +103,14 @@ class PreReviewRoutingTests(unittest.TestCase):
             steps = pre_review.build_steps(ROOT, [doc])
             self.assertEqual(
                 [step["id"] for step in steps],
-                ["public-hygiene", "docs-check"],
+                [
+                    "public-hygiene",
+                    *(["website-build", "website"] if doc == "README.en.md" else []),
+                    "check-transitional",
+                    "check-references",
+                    "check-fault-isolation-gates",
+                    "docs-check",
+                ],
                 f"expected docs-check for {doc}",
             )
 

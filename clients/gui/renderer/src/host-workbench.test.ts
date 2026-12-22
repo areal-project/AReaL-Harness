@@ -1,3 +1,4 @@
+import { assertHostProtocolFrame } from "../test-fixtures/host-protocol-frame.js";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HostClient, type ShellRead } from "@areal/client";
 import { call } from "./services.js";
@@ -706,6 +707,30 @@ describe("Worktree Host routing", () => {
 });
 
 describe("task directory Host routing", () => {
+  it("rejects a misplaced executionProjectId and malformed mock receipts", () => {
+    const params = {
+      operation: "taskCreate",
+      projectId: "project",
+      requestId: crypto.randomUUID(),
+      mode: "scheduled",
+      objective: "fixture",
+      schedule: { at: 1800000000 },
+    };
+    const result = { data: [], errors: [], owners: [], hasMore: false };
+    assertHostProtocolFrame("tasks.read", { operation: "list" }, result);
+    expect(() => assertHostProtocolFrame("tasks.read", { operation: "list" }, {})).toThrow(
+      "tasks.read result",
+    );
+    // executionProjectId 可在请求顶层出现，但不得混入 schedule。
+    const invalid = { ...params, schedule: { ...params.schedule, executionProjectId: "project" } };
+    expect(() => assertHostProtocolFrame("tasks.command", params, {})).toThrow(
+      "tasks.command result",
+    );
+    expect(() => assertHostProtocolFrame("tasks.command", invalid, {})).toThrow(
+      /tasks.command request:.*schedule.*additional properties/,
+    );
+  });
+
   const catalog = {
     data: [],
     errors: [],
@@ -751,6 +776,7 @@ describe("task directory Host routing", () => {
       response,
     );
     expect(requests).toEqual([["tasks.read", params]]);
+    assertHostProtocolFrame("tasks.read", params, response);
     response = {
       ...(response as object),
       owners: [{ projectId: "project", status: "unobserved" }],

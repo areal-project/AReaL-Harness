@@ -36,6 +36,33 @@ timing = load("ci-timing")
 
 
 class CiContracts(unittest.TestCase):
+    def test_local_and_ci_guardrails(self):
+        review = load("pre-review")
+        workflow = (ROOT / ".github/workflows/website.yml").read_text()
+        for event in ("pull_request", "push"):
+            # 用同级事件作边界，避免另一个事件的路径掩盖漏配。
+            trigger = re.split(r"^    \w+:", workflow.split(f"    {event}:\n", 1)[1], flags=re.M)[0]
+            for path in ("README.md", "README.en.md", "website/**"):
+                self.assertIn(f'- "{path}"', trigger.split("paths:")[1])
+                commands = [step["cmd"] for step in review.build_steps(ROOT, [path])]
+                self.assertLess(
+                    commands.index(["npm", "--prefix", "website", "run", "build"]),
+                    commands.index(["node", "website/scripts/check.mjs"]),
+                )
+        path = "clients/gui/packages/workbench/client/desktop-contract/transport.ts"
+        base = scope.git(ROOT, "rev-parse", "HEAD").decode().strip()
+        cmd = ["node", "clients/gui/scripts/check-desktop-ipc-freeze.cjs", "--base", base]
+        self.assertIn(cmd, [s["cmd"] for s in review.build_steps(ROOT, [path], base="HEAD")])
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = scope.build_plan([path], {"baseRevision": base}, manifest)
+        self.assertIn(
+            cmd, [i["command"] for i in load("check-changed").select_checks(plan, "push", {})]
+        )
+        self.assertIn(
+            ["python3", "scripts/check-fault-isolation-gates.py"],
+            [i["command"] for i in plan["items"] if i["group"] == "early"],
+        )
+
     def test_daily_macos_event_policy_and_gate(self):
         docs = scope.impact([".github/README.md", ".github/HELP.md"])
         self.assertFalse(docs["unknown"] or docs["code"] or docs["audit"])
@@ -219,9 +246,66 @@ class CiContracts(unittest.TestCase):
         self.assertEqual(ci["overrides"][0]["priority"], 100)
         self.assertIn("terminate-after", ci["slow-timeout"])
         self.assertEqual(ci["junit"]["path"], "junit.xml")
-        self.assertIn(
-            config["test-groups"][ci["overrides"][1]["test-group"]]["max-threads"], (1, 2)
-        )
+        timing = config["profile"]["default"]["overrides"][0]
+        self.assertEqual(config["test-groups"][timing["test-group"]]["max-threads"], 2)
+        for module in (
+            "http_model",
+            "command_scopes",
+            "credential_io",
+            "task_mode::delegations::tests",
+            "workgroup::tools",
+            "browser_service",
+        ):
+            self.assertIn(f"test({module}::)", timing["filter"])
+
+    def test_push_rust_routes_without_compiling(self):
+        checks = load("check-changed")
+
+        def commands(paths, nextest="cargo-nextest"):
+            plan = {"items": [], "source": {"baseRevision": "HEAD"}, "paths": paths}
+            with patch.object(checks.shutil, "which", return_value=nextest):
+                checks.add_push_tests(ROOT, plan)
+            if plan["items"]:
+                self.assertEqual(plan["planHash"], scope.canonical_plan_hash(plan))
+            self.assertEqual(checks.select_checks(plan, "commit", {}), [])
+            return [i["command"] for i in checks.select_checks(plan, "push", {})]
+
+        self.assertEqual(commands(["core/engine/README.md", ".github/workflows/ci.yml"]), [])
+        with patch.object(checks, "rust_input_changed", return_value=True):
+            for directory, expected in (
+                ("core/engine", ["cli", "engine", "host", "tui"]),
+                ("core/host", ["cli", "host", "tui"]),
+                ("core/local-service", ["cli", "host", "local-service", "tui"]),
+                ("clients/tui", ["cli", "tui"]),
+                ("clients/cli", ["cli"]),
+            ):
+                paths = ["docs/features.md", f"{directory}/src/lib.rs"]
+                self.assertEqual(
+                    commands(paths),
+                    [
+                        [
+                            "cargo",
+                            "nextest",
+                            "run",
+                            "--locked",
+                            "-p",
+                            "areal-" + name,
+                            "--test-threads=2",
+                        ]
+                        for name in expected
+                    ],
+                )
+            self.assertEqual(
+                commands(["clients/cli/Cargo.toml"], None),
+                [["cargo", "test", "--locked", "-p", "areal-cli", "--", "--test-threads=2"]],
+            )
+        path = "core/engine/src/lib.rs"
+        original = (ROOT / path).read_bytes()
+        with patch.object(
+            checks.ci_scope, "git", return_value=b"// note\n/* nested /* */ */\n" + original
+        ):
+            self.assertEqual(commands([path]), [])
+        self.assertNotEqual(checks.rust_code('r"x//a"'), checks.rust_code('r"x//b"'))
 
     def test_daily_workflow_and_cache_contracts(self):
         workflows = ROOT / ".github/workflows"

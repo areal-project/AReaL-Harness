@@ -157,6 +157,38 @@ def build_steps(
         for p in changed
     )
 
+    if any(p in {"README.md", "README.en.md"} or p.startswith("website/") for p in changed):
+        # check.mjs 同时读取 dist/client 和根 README，必须先构建当前源码。
+        steps.append({"id": "website-build", "cmd": ["npm", "--prefix", "website", "run", "build"]})
+        steps.append({"id": "website", "cmd": ["node", "website/scripts/check.mjs"]})
+
+    freeze_inputs = {
+        "clients/gui/health-baseline.json",
+        "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+    }
+    if protocol_touched or any(
+        p in freeze_inputs or p.startswith("clients/gui/packages/workbench/client/")
+        for p in changed
+    ):
+        comparison = resolve_design_base(root, base)
+        if not comparison:
+            raise RuntimeError("desktop-ipc-freeze needs a comparison base; pass --base <ref>")
+        steps.append(
+            {
+                "id": "desktop-ipc-freeze",
+                "cmd": [
+                    "node",
+                    "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+                    "--base",
+                    comparison,
+                ],
+            }
+        )
+
+    if changed:
+        for name in ("check-transitional", "check-references", "check-fault-isolation-gates"):
+            steps.append({"id": name, "cmd": [sys.executable, f"scripts/{name}.py"]})
+
     if selected := scope["gate_delta_paths"](changed):
         comparison = resolve_design_base(root, base)
         if not comparison:

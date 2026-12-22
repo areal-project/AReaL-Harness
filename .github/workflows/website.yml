@@ -3,11 +3,15 @@ name: Website
 on:
     pull_request:
         paths:
+            - "README.md"
+            - "README.en.md"
             - "website/**"
             - ".github/workflows/website.yml"
     push:
         branches: [main]
         paths:
+            - "README.md"
+            - "README.en.md"
             - "website/**"
             - ".github/workflows/website.yml"
     release:

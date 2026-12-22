@@ -7,6 +7,8 @@ DESTDIR ?=
 
 ARGS ?=
 CI_BASE ?=
+export RUST_TEST_THREADS ?= 4
+test_args = $(CARGO_TEST_ARGS) $(if $(filter --,$(CARGO_TEST_ARGS)),,--) $(1)
 PYTHON_SOURCES := scripts tests
 WORKGROUP_ENV = AREAL_WORKGROUP_RUNTIME="$(CURDIR)/target/debug/areal-runtime" AREAL_WORKGROUP_HELPER="$(CURDIR)/target/debug/areal-runtime-fs"
 
@@ -86,13 +88,13 @@ test: build ## 构建匹配 Runtime 后运行 workspace 测试（不含显式容
 	AREAL_TEST_BIN_DIR="$${AREAL_TEST_BIN_DIR:-$(CURDIR)/target/debug}" cargo test --locked --workspace --no-fail-fast $(CARGO_TEST_ARGS)
 
 test-core: ## 运行 Core 模型、会话和并发测试
-	cargo test --locked -p areal-engine
+	cargo test --locked -p areal-engine $(CARGO_TEST_ARGS)
 
 test-protocol: ## 运行 app-server 契约与连接测试
-	cargo test --locked -p areal-app-server
+	cargo test --locked -p areal-app-server $(CARGO_TEST_ARGS)
 
 test-concurrency: ## 运行并发原语行为测试
-	cargo test --locked -p areal-engine --test concurrency
+	cargo test --locked -p areal-engine --test concurrency $(CARGO_TEST_ARGS)
 
 cordis-pin: ## 核对 Cordis 的 Git 来源、lockfile 和 pins.json
 	python3 scripts/cordis-pin.py
@@ -103,7 +105,7 @@ update-cordis: ## 更新 Cordis main 并同步 pin；随后运行 verify 与 ver
 
 test-runtime: cordis-pin ## Runtime 组件、权限、去重、撤销竞态与私有传输测试
 	python3 scripts/prepare-runtime-shell.py --profile debug
-	cargo test --locked -p areal-runtime-protocol -p areal-runtime-client -p areal-runtime-fs -p areal-runtime-supervisor -p areal-runtime-exec-native -p areal-runtime
+	cargo test --locked -p areal-runtime-protocol -p areal-runtime-client -p areal-runtime-fs -p areal-runtime-supervisor -p areal-runtime-exec-native -p areal-runtime $(CARGO_TEST_ARGS)
 
 runtime: ## 启动私有 stdio Runtime；ARGS 指定 --workspace
 	python3 scripts/prepare-runtime-shell.py --profile debug
@@ -299,7 +301,7 @@ WORKGROUP_TEST_RUN = "$(AREAL_WORKGROUP_TEST_BIN)"
 WORKGROUP_TEST_ARGS = --ignored --exact
 else
 WORKGROUP_TEST_RUN = cargo test --locked -p areal-engine --test workgroup
-WORKGROUP_TEST_ARGS = -- --ignored --exact
+WORKGROUP_TEST_ARGS = $(call test_args,--ignored --exact)
 endif
 
 workgroup-smoke: $(CORE_BUILD_DEP) ## 真实 Runtime 的 Workgroup 写入、组合、期限与故障结算回归
@@ -312,10 +314,10 @@ verify-harness: ## 全部常规与原生集成验收（容量测试单独运行�
 	$(MAKE) runtime-smoke harness-smoke examples-desktop-api workgroup-smoke
 
 verify-native: build ## macOS 原生后端与 Harness 集成验收（通用回归由 Linux CI 执行）
-	AREAL_TEST_BIN_DIR="$(CURDIR)/target/debug" cargo test --locked -p areal-engine --features native-tests --test provider_replay
-	cargo test --locked -p areal-app-server --test side_workspace_read -- --ignored
-	cargo test --locked -p areal-runtime-exec-native
-	cargo test --locked -p areal-runtime --features native-tests --test native_transport
+	AREAL_TEST_BIN_DIR="$(CURDIR)/target/debug" cargo test --locked -p areal-engine --features native-tests --test provider_replay $(CARGO_TEST_ARGS)
+	cargo test --locked -p areal-app-server --test side_workspace_read $(call test_args,--ignored)
+	cargo test --locked -p areal-runtime-exec-native $(CARGO_TEST_ARGS)
+	cargo test --locked -p areal-runtime --features native-tests --test native_transport $(CARGO_TEST_ARGS)
 	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke examples-desktop-api workgroup-smoke
 
 smoke: $(CORE_BUILD_DEP) ## 构建后验证 TUI、HTTP/SSE、持久化、强杀恢复和异步轨迹补传
@@ -348,13 +350,13 @@ capacity: ## 顺序运行原语、Core 与多 Runtime 容量测试（可能耗�
 	$(MAKE) capacity-workgroup
 
 capacity-primitives: ## 运行 20000 个异步任务的容量测试
-	cargo test --locked -p areal-engine --test concurrency -- --ignored --nocapture
+	cargo test --locked -p areal-engine --test concurrency $(call test_args,--ignored --nocapture)
 
 capacity-core: ## 运行 10000 个子 Agent 的持久化容量测试
-	cargo test --locked -p areal-engine --test capacity -- --ignored --nocapture
+	cargo test --locked -p areal-engine --test capacity $(call test_args,--ignored --nocapture)
 
 capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收容量测试
-	$(WORKGROUP_ENV) cargo test --locked -p areal-engine --test workgroup thirty_two_real_runtimes_isolate_writes_and_settle_before_final_publication -- --ignored --exact
+	$(WORKGROUP_ENV) cargo test --locked -p areal-engine --test workgroup thirty_two_real_runtimes_isolate_writes_and_settle_before_final_publication $(call test_args,--ignored --exact)
 
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
@@ -390,7 +392,7 @@ host-protocol-static: ## 检查 A0 协议生成物、TS 类型与桌面 IPC 冻�
 	pnpm --dir clients/gui exec vp run desktop-build
 
 host-protocol-check: host-protocol-static ## 检查 A0 协议生成物、桌面 IPC 冻结反例和要 GUI 依赖的用例（先装 clients/gui 依赖）
-	cargo test --locked -p areal-host local_send_and_steer_dispatch_without_node
+	cargo test --locked -p areal-host local_send_and_steer_dispatch_without_node $(CARGO_TEST_ARGS)
 
 package: release ## 生成 macOS arm64 / Linux x86_64 发行产物及完整性清单；ARGS 指定 --output
 	python3 scripts/package.py $(ARGS)
