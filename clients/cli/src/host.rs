@@ -71,6 +71,12 @@ pub enum HostCommand {
     },
     #[command(hide = true)]
     StageRuntime,
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    ExecutablePaths {
+        #[arg(required=true, num_args=1..)]
+        pids: Vec<i32>,
+    },
     #[command(hide = true)]
     LaunchStatus,
     #[command(hide = true)]
@@ -87,6 +93,8 @@ pub enum HostCommand {
     },
     #[command(hide = true)]
     WaitReleased {
+        #[arg(long, requires = "host_id")]
+        stop_request_id: Option<uuid::Uuid>,
         #[arg(long)]
         host_id: Option<uuid::Uuid>,
         #[arg(long)]
@@ -150,8 +158,44 @@ pub enum HostCommand {
         json: bool,
     },
 }
+// macOS 的 ps comm 可能只有进程名。只返回内核报告的可执行路径，不读取命令行或环境。
+#[cfg(target_os = "macos")]
+fn executable_path(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut bytes = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, bytes.as_mut_ptr().cast(), bytes.len() as u32) };
+    if length <= 0 {
+        return None;
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&bytes)
+        .ok()?
+        .to_str()
+        .ok()?;
+    path.starts_with('/').then(|| path.to_owned())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn process_path_is_kernel_executable_and_unknown_for_invalid_pid() {
+    assert_eq!(
+        std::path::Path::new(&executable_path(std::process::id() as i32).unwrap())
+            .canonicalize()
+            .unwrap(),
+        std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
+    assert_eq!(executable_path(-1), None);
+}
+
 pub async fn execute(command: HostCommand) -> Result<()> {
     let value = match command {
+        #[cfg(target_os = "macos")]
+        HostCommand::ExecutablePaths { pids } => serde_json::to_value(
+            pids.into_iter()
+                .map(|pid| (pid, executable_path(pid)))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )?,
         HostCommand::HistorySnapshot {
             service,
             thread,
@@ -241,12 +285,19 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             .await?
         }
         HostCommand::WaitReleased {
+            stop_request_id,
             generation,
             host_id,
         } => {
             let home = areal_local_service::home()?;
             if let Some(id) = host_id {
-                areal_host::wait_released_for(&home, generation, &id.to_string()).await?;
+                areal_host::wait_released_for_stop(
+                    &home,
+                    generation,
+                    &id.to_string(),
+                    stop_request_id.map(|id| id.to_string()).as_deref(),
+                )
+                .await?;
             } else {
                 areal_host::wait_released(&home, generation).await?;
             }

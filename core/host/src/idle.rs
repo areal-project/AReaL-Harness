@@ -166,9 +166,29 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     Ok("stopDispatched")
 }
 
+fn remote_enabled(config: &Value) -> Result<bool> {
+    let enabled = config["enabled"]
+        .as_bool()
+        .context("unknown Remote demand")?;
+    let direct = config["directEnabled"]
+        .as_bool()
+        .context("unknown Direct demand")?;
+    let relay = config
+        .get("relayLocal")
+        .map(|local| {
+            local["enabled"]
+                .as_bool()
+                .context("unknown local relay demand")
+        })
+        .transpose()?
+        .unwrap_or(false);
+    Ok(enabled || direct || relay)
+}
+
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
     if host.stop_admission.managed
         || crate::ServiceInstallation::status(&host.home)?["installed"] == true
+        || host.gateway.has_direct()
         || host.gateway.pending.get() != 0
         || !host.gateway.peers.borrow().is_empty()
         || host.browsers().blocks_idle_stop()
@@ -182,15 +202,8 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
         || host.home.join("host/remote-state.json").try_exists()?
     {
         let remote = host.remote.snapshot(&host.migration)?;
-        let config = &remote["config"];
-        ensure!(config.is_object(), "unknown Remote configuration");
-        for flag in [config.get("enabled"), config["relayLocal"].get("enabled")]
-            .into_iter()
-            .flatten()
-        {
-            if flag.as_bool().context("unknown Remote demand")? {
-                return Ok(Some("remoteEnabled"));
-            }
+        if remote_enabled(&remote["config"])? {
+            return Ok(Some("remoteEnabled"));
         }
     }
     for path in storage::json_records(&host.home.join("host/projects"), false)? {
@@ -285,13 +298,7 @@ pub(super) async fn run(host: Rc<Host>) {
                 Some(&service),
             )
             .await;
-            let idle = matches!(
-                observed,
-                Ok(ProjectActivity::Observed {
-                    idle_allowed: true,
-                    ..
-                })
-            );
+            let idle = observed.as_ref().is_ok_and(crate::activity::idle_allowed);
             let due = {
                 let mut slots = host.slots.borrow_mut();
                 let Some(slot) = slots.get_mut(&id) else {
@@ -539,13 +546,14 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn zero_peer_remote_and_relay_both_keep_released_host_alive() {
+    async fn zero_peer_remote_direct_and_relay_keep_released_host_alive() {
         for config in [
-            json!({"enabled":true}),
-            json!({"enabled":false,"relayLocal":{"enabled":true}}),
+            json!({"enabled":true,"directEnabled":false}),
+            json!({"enabled":false,"directEnabled":true}),
+            json!({"enabled":false,"directEnabled":false,"relayLocal":{"enabled":true}}),
         ] {
             let root = tempfile::tempdir().unwrap();
-            let mut h = schedules::tests::fixture(root.path());
+            let (mut h, _lease) = locked_fixture(root.path());
             Rc::get_mut(&mut h.migration).unwrap().vault =
                 crate::vault::Vault::isolated_files(&h.home);
             h.remote.dispatch_async("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":h.identity.generation,"sourceId":"source","expectedRevision":0,"config":config}),"fixture",&h.identity.generation,&h.migration,&[]).await.unwrap();
@@ -555,6 +563,23 @@ mod tests {
             assert_eq!(try_release(&host).await.unwrap(), "remoteEnabled");
             assert!(host.stop.borrow().is_none());
         }
+    }
+
+    #[test]
+    fn unknown_remote_demand_is_never_idle() {
+        for config in [
+            json!({}),
+            json!({"enabled":false}),
+            json!({"directEnabled":false}),
+            json!({"enabled":0,"directEnabled":false}),
+            json!({"enabled":false,"directEnabled":"bad"}),
+            json!({"enabled":false,"directEnabled":false,"relayLocal":"bad"}),
+            json!({"enabled":false,"directEnabled":false,"relayLocal":{}}),
+            json!({"enabled":false,"directEnabled":false,"relayLocal":{"enabled":1}}),
+        ] {
+            assert!(remote_enabled(&config).is_err(), "{config}");
+        }
+        assert!(!remote_enabled(&json!({"enabled":false,"directEnabled":false})).unwrap());
     }
 
     #[test]

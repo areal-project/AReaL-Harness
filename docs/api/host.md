@@ -517,7 +517,7 @@ Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appR
 
 写入要求各连接的身份、代际与必需能力一致，`host.stopState` 为 `attachable` 且没有待核查的更新。协议不兼容时用原版本管理，不打开活 Store。仅协商 `runtimeMetadataV1` 后传递运行包元数据。macOS 暂存运行包有可用新版本时，菜单可显式重启。候选登记不改选择器，切换沿用 `host.update` 的 prepare、apply、原停止回执和受控换代。
 
-显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。
+显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
 
 离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。有效的指针仍须走原回执恢复。
 

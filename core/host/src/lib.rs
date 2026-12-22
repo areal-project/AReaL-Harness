@@ -65,7 +65,9 @@ pub use server::{
     HostExit, RunOptions, completed_stop, run, run_desktop, run_managed, settled_refusal,
 };
 pub use service::ServiceInstallation;
-pub use service_run::{offline_service_status, wait_released, wait_released_for};
+pub use service_run::{
+    offline_service_status, wait_released, wait_released_for, wait_released_for_stop,
+};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const VERSION: u32 = 1;

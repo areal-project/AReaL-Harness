@@ -7,6 +7,7 @@ fn offer(home: &Path, channel: &str, version: &str) -> PathBuf {
 }
 
 pub async fn stage_update(home: &Path) -> Result<Value> {
+    storage::check_private_dir(home)?;
     let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
     let exe = std::env::current_exe()?.canonicalize()?;
     ensure!(
@@ -30,7 +31,12 @@ pub async fn stage_update(home: &Path) -> Result<Value> {
     let candidate = bundle::stage(&cache, resources, inventory)?;
     signature::staged(&runtime.root, &team).await?;
     bundle::verify(&runtime.root, &candidate)?;
-    let path = offer(home, &channel, version);
+    publish_offer(home, &channel, candidate)
+}
+
+pub(super) fn publish_offer(home: &Path, channel: &str, candidate: Candidate) -> Result<Value> {
+    let version = &candidate.version;
+    let path = offer(home, channel, version);
     let mut tmp = tempfile::NamedTempFile::new_in(home)?;
     serde_json::to_writer(&mut tmp, &candidate)?;
     tmp.as_file().sync_all()?;
@@ -46,6 +52,7 @@ pub async fn stage_update(home: &Path) -> Result<Value> {
 }
 
 pub async fn verify_runtime(home: &Path) -> Result<Value> {
+    storage::check_private_dir(home)?;
     let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
     let runtime = choose(&cache, home, &channel, None, false)?;
     let team = signature::team(&std::env::current_exe()?).await?;
@@ -73,13 +80,22 @@ impl Upgrade {
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "stable".into());
+        let upgrade = Self::read_offer(home, cache, channel, version)?;
+        let runtime = lease(&upgrade.cache, home, upgrade.candidate.clone(), false)?;
+        let team = signature::team(&std::env::current_exe()?).await?;
+        signature::staged(&runtime.root, &team).await?;
+        Ok(upgrade)
+    }
+    pub(super) fn read_offer(
+        home: &Path,
+        cache: PathBuf,
+        channel: String,
+        version: &str,
+    ) -> Result<Self> {
         channel_version(&channel, version)?;
         let candidate: Candidate = storage::read(&offer(home, &channel, version))?;
         candidate.validate(&channel)?;
         ensure!(candidate.version == version, "wrong offer version");
-        let runtime = lease(&cache, home, candidate.clone(), false)?;
-        let team = signature::team(&std::env::current_exe()?).await?;
-        signature::staged(&runtime.root, &team).await?;
         Ok(Self {
             cache,
             channel,
@@ -103,11 +119,25 @@ impl Upgrade {
         check_revocation(&self.cache, &self.candidate)?;
         bundle::verify(&self.cache.join(&self.candidate.digest), &self.candidate)
     }
+    pub(super) fn recover(&self, cache: &Path, home: &Path, channel: &str) -> Result<Runtime> {
+        ensure!(
+            cache == self.cache && channel == self.channel,
+            "controlled runtime source changed"
+        );
+        self.verify(&self.executable(), &self.candidate.version)?;
+        lease(&self.cache, home, self.candidate.clone(), false)
+    }
     pub(crate) fn activate(self, home: &Path) -> Result<()> {
-        self.verify(
+        let runtime = self.select(
+            home,
             &std::env::current_exe()?.canonicalize()?,
             env!("CARGO_PKG_VERSION"),
         )?;
+        ensure!(ACTIVE.set(runtime).is_ok(), "already active");
+        Ok(())
+    }
+    pub(super) fn select(self, home: &Path, exe: &Path, version: &str) -> Result<Runtime> {
+        self.verify(exe, version)?;
         let runtime = lease(&self.cache, home, self.candidate.clone(), false)?;
         let path = home.join(SELECTOR);
         let mut entries = storage::read::<Selector>(&path)?;
@@ -121,8 +151,7 @@ impl Upgrade {
         );
         entries.insert(self.channel, self.candidate);
         storage::write(&path, &entries)?;
-        ensure!(ACTIVE.set(runtime).is_ok(), "already active");
-        Ok(())
+        Ok(runtime)
     }
 }
 
@@ -165,5 +194,18 @@ mod tests {
         fs::remove_file(&revoked).unwrap();
         fs::write(exe.parent().unwrap().join("foreign"), b"replacement").unwrap();
         assert!(upgrade.verify(&exe, "1.2.3").is_err());
+    }
+
+    #[tokio::test]
+    async fn stage_and_verify_refuse_public_home_before_cache_lookup() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        for result in [
+            stage_update(root.path()).await,
+            verify_runtime(root.path()).await,
+        ] {
+            assert!(result.unwrap_err().to_string().contains("mode 700"));
+        }
     }
 }

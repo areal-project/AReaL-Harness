@@ -1,7 +1,7 @@
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
@@ -222,6 +222,25 @@ try {
   assert.deepEqual(authoritative, receipt.result.receipt);
   await assertApplicationStopped(binary, env, { pid: child.pid, hostPid: firstHost.pid });
   result.reached.push("original Host and project processes exited");
+  const pending = JSON.parse(
+    await readFile(join(env.AREAL_GUI_USER_DATA, "host-intents.json"), "utf8"),
+  );
+  assert.deepEqual(pending, { version: 1, pending: [] });
+  const intermediate = new HostClient();
+  try {
+    await intermediate.connectOrStart(env.AREAL_HARNESS_SERVICE_HOME, binary);
+    const second = await observeHost();
+    assert.equal(second.hostId, firstHost.hostId);
+    assert.notEqual(second.generation, firstHost.generation);
+    const stopped = await intermediate.stop(randomUUID(), second.generation, "cancel");
+    assert.equal(stopped.state, "completed");
+    intermediate.close();
+    await assertApplicationStopped(binary, env, { pid: child.pid, hostPid: second.pid });
+    result.intermediate = second;
+    result.reached.push("intermediate Host started and stopped");
+  } finally {
+    intermediate.close();
+  }
   await launch();
   result.reached.push("GUI reopened ready");
   await capture("after-reopen");
@@ -280,6 +299,7 @@ try {
     "stop receipt completed",
     "GUI exited",
     "original Host and project processes exited",
+    "intermediate Host started and stopped",
     "GUI reopened ready",
     "successor Host observed",
   ];

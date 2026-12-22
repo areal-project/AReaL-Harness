@@ -106,6 +106,12 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   await backend.desktopOwner.connect(f.client, f.home, binary);
   f.client.close();
   const original = HostClient.prototype.stop;
+  let pendingBeforeExit;
+  const save = backend.intents.save.bind(backend.intents);
+  backend.intents.save = async (pending) => {
+    if (pending.length) pendingBeforeExit = structuredClone(pending);
+    await save(pending);
+  };
   let dispatches = 0;
   t.mock.method(HostClient.prototype, "stop", async function (...args) {
     dispatches++;
@@ -117,6 +123,15 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   assert.equal(result.stopped, true);
   await f.client.connectOrStart(f.home, binary);
   assert.notEqual(f.client.generation, f.original.generation);
+  assert.deepEqual(await backend.intents.load(f.home), []);
+  assert.equal((await f.client.stopState()).state, "attachable");
+  const successor = f.client.identity.pid;
+  const secondStop = await original.call(f.client, randomUUID(), f.client.generation, "cancel");
+  assert.equal(secondStop.state, "completed");
+  f.client.close();
+  await waitFor(() => !alive(successor), "second generation must exit");
+  // 模拟 G1 完成停止后、Main 持久化清理之前崩溃，此时 G2 已覆盖 service-run 的最近退出。
+  await save(pendingBeforeExit);
   const reopened = new SharedCoreBackend(options);
   await reopened.init({ automatic: true });
   assert.equal(reopened.hostReceipts.get(result.operation.requestId).state, "completed");
@@ -125,6 +140,11 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
     f.original.generation,
   );
   assert.equal(dispatches, 1);
+  assert.deepEqual(await reopened.intents.load(f.home), []);
+  reopened.initialize = async () => {
+    await reopened.desktopOwner.connect(f.client, f.home, binary);
+  };
+  await reopened.init();
   assert.equal((await f.client.stopState()).state, "attachable");
 });
 

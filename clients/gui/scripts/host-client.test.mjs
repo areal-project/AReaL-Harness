@@ -2928,3 +2928,47 @@ exit 0
   assert.equal(missedAfterExit, true);
   assert.equal(loser.target.pid, 42);
 });
+
+test("attach distinguishes a newer prepared or refused offer from an unsettled apply", async () => {
+  const { assertAttachable } = appRequire("@areal/client/node");
+  const client = new NativeHostClient();
+  client.hostId = "host";
+  client.generation = "generation";
+  client.requireCapability = () => {};
+  client.stopState = async () => ({
+    state: "attachable",
+    hostId: client.hostId,
+    generation: client.generation,
+  });
+  const status = {
+    restartPending: true,
+    targetVersion: "0.2.0",
+    prepareRequestId: "prepare",
+    operation: {
+      version: 1,
+      method: "host.update",
+      action: "prepare",
+      state: "prepared",
+      requestId: "prepare",
+      targetVersion: "0.2.0",
+      hostId: client.hostId,
+      generation: client.generation,
+    },
+  };
+  client.request = async () => status;
+  await assertAttachable(client);
+  status.operation.requestId = "other";
+  await assert.rejects(assertAttachable(client), { code: "LIFECYCLE_INCOMPLETE" });
+  Object.assign(status.operation, {
+    action: "apply",
+    requestId: "apply",
+    stopRequestId: "stop",
+    state: "blocked",
+  });
+  await assertAttachable(client);
+  status.operation.generation = "old";
+  await assert.rejects(assertAttachable(client), { code: "LIFECYCLE_INCOMPLETE" });
+  status.operation.generation = client.generation;
+  status.operation.state = "acceptedPending";
+  await assert.rejects(assertAttachable(client), { code: "LIFECYCLE_INCOMPLETE" });
+});

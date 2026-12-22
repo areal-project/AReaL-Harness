@@ -16,46 +16,72 @@ pub async fn wait_released(home: &Path, generation: uuid::Uuid) -> Result<()> {
 }
 
 pub async fn wait_released_for(home: &Path, generation: uuid::Uuid, id: &str) -> Result<()> {
-    ensure!(
-        storage::read::<String>(&home.join("host/identity.json"))? == id,
-        "Host identity changed"
-    );
+    wait_released_for_stop(home, generation, id, None).await
+}
+
+pub async fn wait_released_for_stop(
+    home: &Path,
+    generation: uuid::Uuid,
+    id: &str,
+    stop_id: Option<&str>,
+) -> Result<()> {
     let expected = generation.to_string();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
     let lease = storage::open_private(&home.join("host.lock"), false)?;
+    let proved = |run: &ServiceRun| {
+        (run.last_clean_exit_host_id.as_deref() == Some(id)
+            && run.last_clean_exit_generation.as_deref() == Some(&expected))
+            || stop_id
+                .is_some_and(|request| crate::server::clean_stop_exit(home, id, &expected, request))
+    };
     loop {
+        ensure!(
+            storage::read::<String>(&home.join("host/identity.json"))? == id,
+            "Host identity changed"
+        );
+        storage::check_lock_identity(&lease, &home.join("host.lock"))?;
         match lease.try_lock_exclusive() {
             Ok(()) => {
                 let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
                 ensure!(
-                    !run.active
-                        && run.last_clean_exit_host_id.as_deref() == Some(id)
-                        && run.last_clean_exit_generation.as_deref() == Some(&expected),
+                    proved(&run)
+                        && (!run.active
+                            || stop_id.is_some_and(|request| crate::server::clean_stop_exit(
+                                home, id, &expected, request
+                            ))),
                     "original Host clean exit is unconfirmed"
                 );
                 return storage::check_lock_identity(&lease, &home.join("host.lock"));
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if let Some(next) =
-                    storage::read_optional::<crate::HostIdentity>(&home.join("host/host.json"))?
-                    && next.generation != expected
+                // 描述发布、socket 开始接收和切代不原子。仅在同一总期限内重读，不重发任何操作。
+                if let Ok(next) = storage::read::<crate::HostIdentity>(&home.join("host/host.json"))
                 {
-                    let successor = crate::Client::connect_at(home.to_owned()).await?;
-                    let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
-                    ensure!(
-                        successor.identity().generation == next.generation
-                            && successor.identity().host_id == id
+                    ensure!(next.host_id == id, "successor Host identity changed");
+                    if next.generation != expected
+                        && let Ok(Ok(successor)) = tokio::time::timeout_at(
+                            deadline,
+                            crate::Client::connect_at(home.to_owned()),
+                        )
+                        .await
+                    {
+                        let actual = successor.identity();
+                        ensure!(actual.host_id == id, "successor Host identity changed");
+                        if actual.generation == next.generation
+                            && actual.pid == next.pid
+                            && let Ok(run) =
+                                storage::read::<ServiceRun>(&home.join("host/service-run.json"))
                             && run.active
-                            && run.pid == successor.identity().pid
-                            && run.last_clean_exit_host_id.as_deref() == Some(id)
-                            && run.last_clean_exit_generation.as_deref() == Some(&expected),
-                        "original Host clean exit or successor is unconfirmed"
-                    );
-                    return storage::check_lock_identity(&lease, &home.join("host.lock"));
+                            && run.pid == actual.pid
+                            && proved(&run)
+                        {
+                            return storage::check_lock_identity(&lease, &home.join("host.lock"));
+                        }
+                    }
                 }
                 ensure!(
                     tokio::time::Instant::now() < deadline,
-                    "original Host lease is still held"
+                    "original Host lease or successor remains unconfirmed"
                 );
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -161,6 +187,7 @@ impl ServiceRun {
         home: &Path,
         managed: bool,
         publication: &crate::publication::Publication,
+        controlled: bool,
     ) -> Result<Option<Duration>> {
         let path = home.join("host/service-run.json");
         let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
@@ -174,6 +201,17 @@ impl ServiceRun {
             .duration_since(UNIX_EPOCH)?
             .as_millis()
             .try_into()?;
+        if controlled {
+            // activate 已在命名锁内核验原停止、旧代干净退出、候选清单和当前可执行文件。
+            // 重新进入尚未结算的同一目标时，不能把崩溃的新代当作原停止代清除证据。
+            ensure!(
+                !managed
+                    && state.acknowledged_stop_request_id == completed_stop
+                    && completed_stop.is_some(),
+                "controlled stop changed"
+            );
+            state.active = false;
+        }
         let delay = state.begin(managed, completed_stop, now);
         if delay.is_some() {
             state.managed = managed;
@@ -280,7 +318,7 @@ impl ServiceRun {
     pub(crate) fn verify_controlled_exit(home: &Path, stop: &Value) -> Result<()> {
         let state: Self = storage::read(&home.join("host/service-run.json"))?;
         ensure!(
-            !state.active
+            !state.managed
                 && state.last_exit_kind == Some(LastExitKind::Clean)
                 && state.acknowledged_stop_request_id.as_deref()
                     == Some(
@@ -510,5 +548,82 @@ mod tests {
             storage::read(&root.path().join("host/service-run.json")).unwrap();
         assert_eq!(after_crash_ack.last_clean_exit_host_id, None);
         assert_eq!(after_crash_ack.last_clean_exit_generation, None);
+    }
+
+    #[tokio::test]
+    async fn wait_released_retries_handoff_and_binds_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = &storage::prepare_host_home(&temp.path().join("home")).unwrap();
+        storage::private_dir(&home.join("host")).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = uuid::Uuid::new_v4();
+        storage::write(&home.join("host/identity.json"), &id).unwrap();
+        let lock = acquire_host_lock(home, false).await.unwrap().unwrap();
+        let next = crate::HostIdentity {
+            version: crate::VERSION,
+            host_id: id.clone(),
+            generation: uuid::Uuid::new_v4().to_string(),
+            pid: std::process::id(),
+            socket_path: storage::control_socket(&home.join("host")).unwrap(),
+            auth_file: home.join("host/auth.json"),
+            executable_version: "1.0.0".into(),
+            executable_digest: None,
+        };
+        storage::write(&home.join("host/host.json"), &next).unwrap();
+        storage::write(
+            &home.join("host/service-run.json"),
+            &ServiceRun {
+                last_clean_exit_host_id: Some(id.clone()),
+                last_clean_exit_generation: Some(generation.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(wait_released_for(home, generation, "other").await.is_err());
+        // 描述先于 socket 发布，受控 exec 的后继和原代使用相同 PID。
+        let (released, ()) = tokio::join!(wait_released_for(home, generation, &id), async {
+            use std::os::unix::fs::PermissionsExt;
+            tokio::time::sleep(Duration::from_millis(90)).await;
+            let listener = tokio::net::UnixListener::bind(&next.socket_path).unwrap();
+            std::fs::set_permissions(&next.socket_path, std::fs::Permissions::from_mode(0o600))
+                .unwrap();
+            storage::write(&next.auth_file, &"test").unwrap();
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut stream = tokio::io::BufReader::new(stream);
+            let hello = crate::wire::read(&mut stream).await.unwrap().unwrap();
+            assert_eq!(hello["method"], "hello");
+            storage::write(
+                &home.join("host/service-run.json"),
+                &ServiceRun {
+                    active: true,
+                    pid: next.pid,
+                    last_clean_exit_host_id: Some(id.clone()),
+                    last_clean_exit_generation: Some(generation.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            crate::wire::write(stream.get_mut(),&serde_json::json!({"version":1,"id":"hello","result":{"hostId":id,"generation":next.generation}})).await.unwrap();
+        });
+        released.unwrap();
+        drop(lock);
+        storage::write(
+            &home.join("host/service-run.json"),
+            &ServiceRun {
+                last_clean_exit_host_id: Some(id.clone()),
+                last_clean_exit_generation: Some(generation.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        wait_released_for(home, generation, &id).await.unwrap();
+        assert!(
+            wait_released_for(home, uuid::Uuid::new_v4(), &id)
+                .await
+                .is_err()
+        );
     }
 }

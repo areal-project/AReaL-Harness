@@ -3,7 +3,7 @@
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { realpath } = require("node:fs/promises");
-const { join } = require("node:path");
+const { join, dirname, basename } = require("node:path");
 const execute = promisify(execFile);
 const psOptions = { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } };
 /** @param {string} path */
@@ -64,6 +64,44 @@ async function ownsReporter(child, database) {
     return false;
   }
 }
+/** @param {string} bundle @param {number[]} pids @returns {Promise<Record<string,unknown>>} */
+async function kernelPaths(bundle, pids) {
+  if (!pids.length) return {};
+  const binary = join(bundle, "Contents/Resources/areal-core/bin/areal");
+  const { stdout } = await execute(binary, ["host", "executable-paths", ...pids.map(String)], {
+    ...psOptions,
+    timeout: 5000,
+  });
+  return JSON.parse(stdout);
+}
+
+/** @param {number} pid @param {string} comm @param {string} bundle */
+async function deletedExecutableOutside(pid, comm, bundle) {
+  // 已 unlink 的可执行文件可能没有 proc_pidpath。必须找到对应文本映射，单独的 dyld 映射不能证明来源。
+  if (!comm.startsWith("/") || comm.startsWith(bundle + "/")) return false;
+  try {
+    const { stdout } = await execute(
+      "/usr/sbin/lsof",
+      ["-nP", "-a", "-p", String(pid), "-d", "txt", "-F0pn"],
+      { ...psOptions, timeout: 5000 },
+    );
+    const fields = stdout.split("\0").map((value) => value.replace(/^\n/, ""));
+    if (fields[0] !== "p" + pid) return false;
+    const parent = await canonical(dirname(comm));
+    const expected = parent && join(parent, basename(comm));
+    let matched = false;
+    for (const entry of fields) {
+      if (!entry.startsWith("n")) continue;
+      const path = entry.slice(1);
+      if (!path.startsWith("/") || path.startsWith(bundle + "/")) return false;
+      if (path === expected) matched = true;
+    }
+    return matched;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 针对总览 `ps` 输出中未能严格解析的行，按 PID 二次精确查询 `stat=` 与完整可执行路径并核对归属：
  * - 只有该 PID 已退出、确认为僵尸进程（stat 以 Z 开头）或已解析出真实路径且不在当前安装包目录内时才允许跳过；
@@ -72,12 +110,16 @@ async function ownsReporter(child, database) {
  * @param {string} bundle
  * @param {(args: string[]) => Promise<string>} [queryProcess]
  * @param {(path: string) => Promise<string|null>} [resolveCanonical]
+ * @param {Record<string,unknown>} [kernel]
+ * @param {ReturnType<typeof processes>[number]} [expected]
  */
 async function isProvablyUnrelatedPsLine(
   line,
   bundle,
   queryProcess = processList,
   resolveCanonical = canonical,
+  kernel,
+  expected,
 ) {
   const trimmed = line.trim();
   if (!trimmed) return true;
@@ -113,16 +155,31 @@ async function isProvablyUnrelatedPsLine(
       detailLine,
     );
   if (!parsed) return false;
-  const [, detailPid, detailPpid, , stat, , rawComm] = parsed;
+  const [, detailPid, detailPpid, uid, stat, started, rawComm] = parsed;
   if (Number(detailPid) !== pid) return false;
   // 真实内核态/僵尸态无法持有活动应用包执行句柄。
   if (stat.startsWith("Z")) return true;
+  if (
+    expected &&
+    (expected.started !== started ||
+      expected.parent !== Number(detailPpid) ||
+      expected.uid !== Number(uid) ||
+      expected.executable !== rawComm)
+  )
+    return false;
   const comm = rawComm.trim();
   if (Number(detailPpid) === 0 && !comm.startsWith("/")) return true;
-  if (!comm.startsWith("/")) return false;
-  const resolved = await resolveCanonical(comm);
-  if (!resolved) return false;
-  return resolved !== bundle && !resolved.startsWith(bundle + "/");
+  if (comm.startsWith(bundle + "/")) return false;
+  const resolved = comm.startsWith("/") && (await resolveCanonical(comm));
+  if (resolved) return resolved !== bundle && !resolved.startsWith(bundle + "/");
+  /** @type {Record<string,unknown>} */
+  const paths = kernel ?? (await kernelPaths(bundle, [pid]).catch(() => ({})));
+  const path = paths[String(pid)];
+  if (typeof path !== "string" || !path.startsWith("/"))
+    return deletedExecutableOutside(pid, comm, bundle);
+  const actual = await resolveCanonical(path);
+  if (!actual) return deletedExecutableOutside(pid, comm, bundle);
+  return actual !== bundle && !actual.startsWith(bundle + "/");
 }
 /** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
 /** @param {PackageOptions} [options] */
@@ -165,8 +222,21 @@ async function assertPackageUsersReleased(options = {}) {
   const unknown = running.filter(
     (child) => child.pid > 0 && !current.has(child.pid) && !paths.get(child.executable),
   );
+  const kernel = await kernelPaths(
+    bundle,
+    unknown.map((child) => child.pid),
+  ).catch(() => ({}));
   for (const child of unknown) {
-    if (!(await isProvablyUnrelatedPsLine(child.pid + " " + child.executable, bundle)))
+    if (
+      !(await isProvablyUnrelatedPsLine(
+        child.pid + " " + child.executable,
+        bundle,
+        processList,
+        canonical,
+        kernel,
+        child,
+      ))
+    )
       throw blocked("无法核对运行程序的安装来源。进程 " + child.pid);
   }
   for (;;) {

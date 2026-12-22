@@ -191,7 +191,16 @@ function completedStop(receipt) {
 async function waitReleased(binary, reference) {
   const { stdout } = await executeHost(
     binary,
-    ["host", "wait-released", "--generation", reference.generation, "--host-id", reference.hostId],
+    [
+      "host",
+      "wait-released",
+      "--generation",
+      reference.generation,
+      "--host-id",
+      reference.hostId,
+      "--stop-request-id",
+      reference.requestId,
+    ],
     {
       env: require("@areal/client/node").hostEnvironment(reference.home),
       timeout: 16000,

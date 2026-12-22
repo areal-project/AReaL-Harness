@@ -733,13 +733,33 @@ export async function assertAttachable(client: HostClient) {
   ])
     client.requireCapability(capability);
   const update = await client.request("host.updateStatus", {});
+  // restartPending 也表示有较新候选。仅当同代准备或拒绝回执完整且 Host 确认可附着时放行。
+  const op = update.operation;
+  const inactiveOffer =
+    update.restartPending === true &&
+    op?.version === 1 &&
+    op.method === "host.update" &&
+    op.hostId === client.hostId &&
+    op.generation === client.generation &&
+    !!update.targetVersion &&
+    op.targetVersion === update.targetVersion &&
+    !!update.prepareRequestId &&
+    !!op.requestId &&
+    ((op.action === "prepare" &&
+      op.state === "prepared" &&
+      op.requestId === update.prepareRequestId &&
+      op.stopRequestId === undefined) ||
+      (op.action === "apply" &&
+        op.state === "blocked" &&
+        op.requestId !== update.prepareRequestId &&
+        !!op.stopRequestId));
   const state = await client.stopState();
   if (
     state.hostId !== client.hostId ||
     state.generation !== client.generation ||
     state.state !== "attachable" ||
-    update.restartPending !== false ||
-    (update.operation && !["blocked", "completed"].includes(update.operation.state))
+    (!inactiveOffer &&
+      (update.restartPending !== false || (op && !["blocked", "completed"].includes(op.state))))
   )
     throw Object.assign(
       new Error("后台正在停止或更新未结算。请用原版本检查 host update-status 和 host operation。"),

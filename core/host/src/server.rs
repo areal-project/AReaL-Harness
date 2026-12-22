@@ -664,11 +664,12 @@ async fn run_local_mode_inner(
         return Ok(HostExit::AlreadyRunning);
     };
     let lock = Arc::new(lock);
-    crate::staged_runtime::activate(&home, managed)?;
+    let controlled = crate::staged_runtime::activate(&home, managed)?;
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
-    let Some(delay) = crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard)?
+    let Some(delay) =
+        crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?
     else {
         return Ok(HostExit::Stopped);
     };
@@ -748,10 +749,12 @@ async fn run_local_mode_inner(
         // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
         None
     } else {
-        match storage::read_optional(&directory.join("stop.json")) {
-            Ok(stop) => stop
-                .filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v)),
-            Err(_) => {
+        match storage::read_optional::<Value>(&directory.join("stop.json")) {
+            Ok(None) => None,
+            Ok(Some(stop)) if valid_stop_pointer(&stop) => {
+                Some(stop).filter(|v| !completed_stop(v) && !settled_refusal(v))
+            }
+            _ => {
                 // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
                 crate::fault_events::record_and_log(
                     "stopPointerCorrupt",
@@ -1059,6 +1062,7 @@ async fn run_local_mode_inner(
         &host.identity.host_id,
         &host.identity.generation,
     )?;
+    host.record_clean_stop_exit()?;
     if desktop.is_none() {
         host.exec_update(managed)?;
     }
@@ -4721,6 +4725,22 @@ impl Host {
             "settlementIncomplete"
         });
     }
+    // 在 finish 成功且仍持有命名锁时给原停止回执补充离线退出证据。沿用原操作的保留期。
+    fn record_clean_stop_exit(&self) -> Result<()> {
+        let stop = self.stop.borrow();
+        let Some(stop) = stop.as_ref().filter(|s| {
+            completed_stop(s)
+                && s["hostId"] == self.identity.host_id
+                && s["generation"] == self.identity.generation
+        }) else {
+            return Ok(());
+        };
+        let id = stop["requestId"].as_str().context("missing stop id")?;
+        let mut operation = self.read_operation(id)?.context("missing stop receipt")?;
+        ensure!(operation.receipt == *stop, "stop receipt changed");
+        operation.evidence["cleanExit"] = json!({"hostId":self.identity.host_id,"generation":self.identity.generation,"requestId":id});
+        self.write_operation(id, &operation)
+    }
     fn save_host_stop(&self, id: &str, digest: &str, receipt: &Value) -> Result<()> {
         self.save(id, digest, receipt)?;
         self.publish_host_stop(receipt)
@@ -5055,6 +5075,34 @@ pub fn settled_refusal(receipt: &Value) -> bool {
                     && ReceiptState::is(&target["receipt"], ReceiptState::Blocked))
         })
 }
+pub(crate) fn clean_stop_exit(
+    home: &std::path::Path,
+    host_id: &str,
+    generation: &str,
+    id: &str,
+) -> bool {
+    storage::read::<Operation>(&wire::operation_path(home, id)).is_ok_and(|op| {
+        let stop = &op.receipt;
+        valid_stop_pointer(stop)
+            && completed_stop(stop)
+            && stop["requestId"] == id
+            && stop["hostId"] == host_id
+            && stop["generation"] == generation
+            && op.evidence["cleanExit"]
+                == json!({"hostId":host_id,"generation":generation,"requestId":id})
+    })
+}
+
+fn valid_stop_pointer(stop: &Value) -> bool {
+    stop["version"] == VERSION
+        && ["requestId", "hostId", "generation"]
+            .iter()
+            .all(|&key| stop[key].as_str().is_some_and(|s| !s.trim().is_empty()))
+        && stop["projects"].is_array()
+        && matches!(stop["strategy"].as_str(), Some("cancel" | "ifIdle"))
+        && ReceiptState::of(stop).is_some()
+}
+
 pub fn completed_stop(receipt: &Value) -> bool {
     receipt["state"] == "completed"
         && receipt["preparationPending"] != true

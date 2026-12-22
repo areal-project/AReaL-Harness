@@ -87,6 +87,36 @@ async function fixture(t, scenario = "main") {
   const original = childProcess.execFile;
   const fake = () => {};
   fake[promisify.custom] = async (_file, args) => {
+    const system = (path) =>
+      process.getuid && require("node:fs").existsSync(path) ? path : external;
+    const rows = [
+      [392, 1, 0, "Ss", "autofsd", system("/usr/libexec/autofsd")],
+      [838, 1, 0, "Ss", "automountd", system("/usr/libexec/automountd")],
+      [1051, 1049, uid, "S+", "-/bin/zsh", scenario === "kernel child" ? cli : system("/bin/zsh")],
+      [1052, 1049, uid, "S", join(root, "deleted-temp"), null],
+    ];
+    if (_file === "/usr/sbin/lsof") {
+      const mapped =
+        scenario === "deleted alias"
+          ? cli
+          : scenario === "only dyld"
+            ? "/usr/lib/dyld"
+            : join(root, "deleted-temp");
+      return { stdout: "p1052\0\nftxt\0n" + mapped + "\0\nftxt\0n/usr/lib/dyld\0\n", stderr: "" };
+    }
+    if (args[1] === "executable-paths")
+      return {
+        stdout: JSON.stringify(Object.fromEntries(rows.map(([pid, , , , , path]) => [pid, path]))),
+        stderr: "",
+      };
+    if (args.includes("-p")) {
+      const detail = rows.find(([pid]) => String(pid) === args[args.indexOf("-p") + 1]);
+      if (detail)
+        return {
+          stdout: detail.slice(0, 4).join(" ") + " " + started + " " + detail[4] + "\n",
+          stderr: "",
+        };
+    }
     if (args.includes("-axo"))
       return {
         stdout:
@@ -95,6 +125,14 @@ async function fixture(t, scenario = "main") {
             : row(helper, started, scenario === "uid" ? uid + 1 : uid) +
               (scenario === "system uid"
                 ? "2147483002 1 -2 Fri Oct 30 12:00:00 2026 /usr/bin/true\n"
+                : "") +
+              (["macos system", "deleted alias", "only dyld", "kernel child"].includes(scenario)
+                ? rows
+                    .map(
+                      ([pid, parent, uid, , comm]) =>
+                        [pid, parent, uid, started, comm].join(" ") + "\n",
+                    )
+                    .join("")
                 : ""),
         stderr: "",
       };
@@ -124,7 +162,7 @@ async function fixture(t, scenario = "main") {
   };
 }
 
-for (const scenario of ["main", "service", "alias", "system uid"])
+for (const scenario of ["main", "service", "alias", "system uid", "macos system"])
   test(
     "only the current " + scenario + " reporter is released from the package gate",
     async (t) => {
@@ -156,7 +194,14 @@ test("unparsed process enumeration keeps the package gate closed", async (t) => 
   await assert.rejects(f.run(), (error) => error.code === "LIFECYCLE_BLOCKED");
 });
 
-for (const scenario of ["child host", "child relay", "unknown"]) {
+for (const scenario of [
+  "child host",
+  "child relay",
+  "unknown",
+  "deleted alias",
+  "only dyld",
+  "kernel child",
+]) {
   test("package admission rejects " + scenario, async (t) => {
     const f = await fixture(t, scenario);
     await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });

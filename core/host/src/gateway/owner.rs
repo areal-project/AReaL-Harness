@@ -167,6 +167,9 @@ pub(super) fn transport_key(config: &Value, kind: TransportKind) -> String {
     storage::digest(&serde_json::to_vec(&transport).unwrap())
 }
 impl Gateway {
+    pub(super) fn has_direct(&self) -> bool {
+        self.direct.borrow().is_some()
+    }
     pub fn current(&self, generation: &str) -> bool {
         self.generation.borrow().as_str() == generation
     }

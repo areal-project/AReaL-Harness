@@ -525,6 +525,12 @@ function startDesktop() {
             canStartHost: bundleGuard.canStartHost,
             showMessageBox,
             onChange: publish,
+            onConnected: (connected) => {
+              const target = connected.desktopOwner.target;
+              void connected.checkRuntimeUpdate(app.getVersion()).catch((error) => {
+                if (connected.desktopOwner.target === target) connected.reportLifecycleError(error);
+              });
+            },
             onNotification: (notice) => {
               const window = windowController.getWindow();
               if (!backend || !window || window.isDestroyed() || quitCoordinator.isQuitting())
@@ -545,9 +551,6 @@ function startDesktop() {
             await serviceBackend.init({ automatic: connectedOnce });
             if (serviceBackend.status.connected) {
               connectedOnce = true;
-              void serviceBackend
-                .checkRuntimeUpdate(app.getVersion())
-                .catch((error) => serviceBackend.reportLifecycleError(error));
               void serviceBackend
                 .readHostHealthSummary()
                 .then((summary) => {

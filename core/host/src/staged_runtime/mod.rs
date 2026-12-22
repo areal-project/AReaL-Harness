@@ -231,6 +231,14 @@ async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Resul
     let Some(lock) = crate::service_run::acquire_host_lock(home, false).await? else {
         return Ok(StageLaunch::AlreadyRunning);
     };
+    if let Some(upgrade) = crate::server::updates::controlled_start(home)? {
+        let runtime = upgrade.recover(cache, home, channel)?;
+        if exe != runtime.root.join(EXE) {
+            signature::staged(&runtime.root, &signature::team(exe).await?).await?;
+        }
+        storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+        return Ok(StageLaunch::Selected(runtime.candidate.digest));
+    }
     eligible(home)?;
     let entries = storage::read_optional::<Selector>(&home.join(SELECTOR))?.unwrap_or_default();
     let old = entries.get(channel);
@@ -299,13 +307,17 @@ pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
     };
     let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
     let home = storage::prepare_host_home(&crate::RunOptions::current()?.home)?;
-    let selected = storage::read::<Selector>(&home.join(SELECTOR))?
-        .remove(&channel)
-        .context("missing runtime selector")?;
-    selected.validate(&channel)?;
-    ensure!(selected.digest == digest, "staged runtime changed");
-    eligible(&home)?;
-    let runtime = lease(&cache, &home, selected, false)?;
+    let runtime = if let Some(upgrade) = crate::server::updates::controlled_start(&home)? {
+        upgrade.recover(&cache, &home, &channel)?
+    } else {
+        let selected = storage::read::<Selector>(&home.join(SELECTOR))?
+            .remove(&channel)
+            .context("missing runtime selector")?;
+        selected.validate(&channel)?;
+        eligible(&home)?;
+        lease(&cache, &home, selected, false)?
+    };
+    ensure!(runtime.candidate.digest == digest, "staged runtime changed");
     let target = runtime.root.join(EXE);
     if std::env::current_exe()?.canonicalize()? == target {
         return Ok(None);
@@ -317,19 +329,20 @@ pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
         .into())
 }
 
-pub(crate) fn activate(home: &Path, managed: bool) -> Result<()> {
+pub(crate) fn activate(home: &Path, managed: bool) -> Result<bool> {
     if managed {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(upgrade) = crate::server::updates::controlled_start(home)? {
-        return upgrade.activate(home);
+        upgrade.activate(home)?;
+        return Ok(true);
     }
     ensure!(
         std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_none(),
         "missing controlled runtime evidence"
     );
     let Some((cache, channel)) = cache_channel()? else {
-        return Ok(());
+        return Ok(false);
     };
     let runtime = choose(&cache, home, &channel, None, false)?;
     ensure!(
@@ -338,7 +351,7 @@ pub(crate) fn activate(home: &Path, managed: bool) -> Result<()> {
         "staged runtime changed"
     );
     ensure!(ACTIVE.set(runtime).is_ok(), "runtime already active");
-    Ok(())
+    Ok(false)
 }
 
 pub(crate) fn digest() -> Option<&'static str> {
@@ -358,3 +371,39 @@ pub(crate) fn verify_group(group: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn fixture_upgrade(home: &Path) -> Upgrade {
+    let cache = home.join("cache");
+    storage::private_dir(&cache).unwrap();
+    let resources = tests::fixture(&home.join("App.app"));
+    let candidate = bundle::stage(
+        &cache,
+        &resources,
+        bundle::inspect(&resources, "1.2.3").unwrap(),
+    )
+    .unwrap();
+    lease(&cache, home, candidate.clone(), true).unwrap();
+    storage::write(&home.join(SELECTOR), &Selector::new()).unwrap();
+    update::publish_offer(home, "stable", candidate.clone()).unwrap();
+    assert_eq!(
+        update::publish_offer(home, "stable", candidate.clone()).unwrap()["bundleDigest"],
+        candidate.digest
+    );
+    assert!(Upgrade::read_offer(home, cache.clone(), "stable".into(), "1.2.4").is_err());
+    Upgrade::read_offer(home, cache, "stable".into(), "1.2.3").unwrap()
+}
+
+#[cfg(test)]
+pub(crate) async fn exercise_reentry(home: &Path, exe: &Path) {
+    let cache = home.join("cache");
+    let upgrade = crate::server::updates::controlled_start(home)
+        .unwrap()
+        .unwrap();
+    assert!(upgrade.recover(&cache, home, "beta").is_err());
+    let runtime = upgrade.select(home, exe, "1.2.3").unwrap();
+    assert_eq!(
+        register(&cache, home, "stable", exe).await.unwrap(),
+        StageLaunch::Selected(runtime.candidate.digest)
+    );
+}

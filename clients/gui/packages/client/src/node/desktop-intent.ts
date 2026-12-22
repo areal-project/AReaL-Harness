@@ -75,6 +75,8 @@ export class DesktopIntentStore {
       )
         throw new Error("无法安全读取原后台操作引用");
       const data = JSON.parse(await file.readFile("utf8"));
+      if (data?.version === 1 && Array.isArray(data.pending) && data.pending.length === 0)
+        return [];
       const canonical = await realpath(home);
       if (
         data?.version !== 1 ||

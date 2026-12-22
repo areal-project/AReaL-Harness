@@ -2283,9 +2283,23 @@ test("controlled exec preserves PID and requires the original apply, stop, clean
   await reopened.restoreIntents();
   const ref = reopened.hostReferences.get(requestId);
   f.operations.set(requestId, { ...apply, state: "blocked" });
-  await assert.rejects(reopened.waitForRestart(ref), { code: "LIFECYCLE_BLOCKED" });
+  reopened.verifyExit = async () => {
+    throw new Error("exit not proven");
+  };
+  await assert.rejects(reopened.readHostStop(ref), /exit not proven/);
+  assert.equal((await reopened.intents.load(f.hostHome)).length, 1);
+  reopened.verifyExit = async (original) => {
+    assert.equal(original.requestId, stopRequestId);
+    assert.equal(original.update, undefined);
+  };
+  assert.equal((await reopened.readHostStop(ref)).operation.phase, "blocked");
+  await expectReopen(f);
+  delete reopened.verifyExit;
+  await reopened.intents.save([original]);
   f.operations.delete(stopRequestId);
-  await assert.rejects(reopened.readHostStop(ref), { code: "LIFECYCLE_BLOCKED" });
+  await assert.rejects(reopened.waitForRestart(ref), { code: "LIFECYCLE_BLOCKED" });
+  assert.equal((await reopened.readHostStop(ref)).operation.phase, "blocked");
+  await expectReopen(f);
   assert.equal(reopened.serviceExited, false);
   f.operations.set(requestId, apply);
   f.operations.set(stopRequestId, stop);
@@ -2337,7 +2351,7 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
   f.setHandler(async ({ method, params }, socket) => {
     if (method === "host.operation") return { operation: f.operations.get(params.requestId) };
     assert.equal(method, "host.update");
-    const ref = JSON.parse(await readFile(join(f.home, "host-intents.json"), "utf8")).pending[0];
+    const [ref] = await backend.intents.load(f.hostHome);
     const result = {
       version: 1,
       requestId: params.requestId,
@@ -2349,11 +2363,11 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
     };
     if (params.action === "prepare") {
       prepareId = params.requestId;
-      applyId = ref.requestId;
-      assert.equal(ref.update.prepareId, prepareId);
-      assert.notEqual(applyId, prepareId);
+      assert.equal(ref, undefined);
       return { ...result, state: "prepared" };
     }
+    applyId = ref.requestId;
+    assert.notEqual(applyId, prepareId);
     assert.equal(ref.update.prepareId, prepareId);
     assert.equal(ref.requestId, applyId);
     assert.equal(params.requestId, applyId);
@@ -2371,4 +2385,169 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
   );
   assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
   assert.deepEqual(await backend.intents.load(f.hostHome), []);
+});
+
+async function expectReopen(f) {
+  const reopened = new SharedCoreBackend({
+    app: f.backend.app,
+    home: f.home,
+    hostHome: f.hostHome,
+  });
+  let starts = 0;
+  reopened.initialize = async () => {
+    starts++;
+  };
+  await reopened.init();
+  assert.equal(starts, 1);
+  assert.deepEqual(await reopened.intents.load(f.hostHome), []);
+}
+
+test("empty pending file does not require an existing Host directory", async (t) => {
+  const f = await fixture(t);
+  await f.backend.intents.save([]);
+  assert.deepEqual(await f.backend.intents.load(join(f.root, "new-home")), []);
+});
+
+for (const reason of ["ownership", "persistence", "process instance"]) {
+  test("stop rolls back before dispatch on " + reason + " failure and reopens", async (t) => {
+    const f = await fixture(t);
+    let checks = 0;
+    if (reason === "ownership")
+      f.backend.desktopOwner.assertOwned = () => {
+        if (++checks === 2) throw new Error("stale owner");
+      };
+    const save = f.backend.intents.save.bind(f.backend.intents);
+    f.backend.intents.save = async (pending) => {
+      await save(pending);
+      if (pending.length && reason === "persistence") throw new Error("sync failed");
+      if (pending.length && reason === "process instance")
+        [...f.backend.hostReferences.values()][0].processInstance += "changed";
+    };
+    await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }));
+    assert.equal(
+      f.calls.some((q) => q.method === "host.stop"),
+      false,
+    );
+    assert.equal(f.backend.hostReferences.size, 0);
+    await expectReopen(f);
+  });
+}
+
+test("settled refusal and verified completion retire their durable stop references", async (t) => {
+  const f = await fixture(t);
+  for (const state of ["blocked", "completed"]) {
+    f.setHandler(({ params }) => ({
+      ...f.receipt(params.requestId, state),
+      hostBlocked: state === "blocked",
+    }));
+    const result = await f.backend.requestHostStop({ strategy: "cancel", requestId: randomUUID() });
+    assert.equal(result.operation.phase, state);
+    assert.deepEqual(await f.backend.intents.load(f.hostHome), []);
+  }
+  await expectReopen(f);
+});
+
+for (const failure of ["prepare", "apply", "pre-dispatch owner", "pre-dispatch persistence"]) {
+  test("restart allows reopening after " + failure + " refusal", async (t) => {
+    const f = await fixture(t);
+    const backend = f.backend;
+    backend.showMessageBox = async () => ({ response: 1 });
+    backend.runtimeUpdate = {
+      version: "0.2.0",
+      digest: "f".repeat(64),
+      target: backend.desktopOwner.target,
+    };
+    let disconnects = 0;
+    backend.disconnected = () => {
+      disconnects++;
+    };
+    if (failure === "pre-dispatch persistence") {
+      const save = backend.intents.save.bind(backend.intents);
+      backend.intents.save = async (pending) => {
+        await save(pending);
+        if (pending.length) throw new Error("sync failed");
+      };
+    }
+    f.setHandler(({ method, params }) => {
+      if (method === "host.operation")
+        return { operation: f.operations.get(params.requestId) ?? null };
+      assert.equal(method, "host.update");
+      if (failure === "prepare")
+        return { __rpcError: { code: "updateUnavailable", message: "offer expired" } };
+      const receipt = {
+        version: 1,
+        method,
+        action: params.action,
+        requestId: params.requestId,
+        generation: f.generation,
+        hostId: f.hostId,
+        targetVersion: "0.2.0",
+        state: params.action === "prepare" ? "prepared" : "blocked",
+        stopRequestId: randomUUID(),
+      };
+      f.operations.set(params.requestId, receipt);
+      if (failure === "pre-dispatch owner")
+        backend.desktopOwner.assertOwned = () => {
+          throw new Error("stale owner");
+        };
+      return receipt;
+    });
+    await assert.rejects(backend.restartHost());
+    if (failure !== "apply") assert.equal(disconnects, 0);
+    assert.equal(
+      f.calls.filter((q) => q.params.action === "apply").length,
+      failure === "apply" ? 1 : 0,
+    );
+    assert.deepEqual(await backend.intents.load(f.hostHome), []);
+    await expectReopen(f);
+  });
+}
+
+test("each successful reconnect refreshes the runtime offer once", async (t) => {
+  const f = await fixture(t);
+  const backend = f.backend;
+  let checked = 0;
+  backend.options.onConnected = (current) => {
+    assert.equal(current, backend);
+    checked++;
+  };
+  backend.initialize = async () => {
+    backend.status.connected = true;
+  };
+  await backend.init();
+  await backend.init();
+  assert.equal(checked, 1);
+  backend.status.connected = false;
+  await backend.init({ automatic: true });
+  assert.equal(checked, 2);
+});
+
+test("cold start consumes a persisted blocked apply without submitting another stop or update", async (t) => {
+  const f = await fixture(t);
+  const requestId = randomUUID();
+  const reference = {
+    kind: "stopHost",
+    home: f.hostHome,
+    requestId,
+    hostId: f.hostId,
+    generation: f.generation,
+    pid: process.pid,
+    processInstance: await require("@areal/client/node").processInstance(process.pid),
+    strategy: "cancel",
+    update: { action: "apply", version: "0.2.0", digest: "a".repeat(64), prepareId: randomUUID() },
+  };
+  await f.backend.intents.save([reference]);
+  f.operations.set(requestId, {
+    version: 1,
+    method: "host.update",
+    action: "apply",
+    state: "blocked",
+    targetVersion: "0.2.0",
+    generation: f.generation,
+    hostId: f.hostId,
+    requestId,
+    stopRequestId: randomUUID(),
+  });
+  await expectReopen(f);
+  assert.ok(f.calls.every((q) => q.method === "hello" || q.method === "host.operation"));
 });
