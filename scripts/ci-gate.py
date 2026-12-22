@@ -199,7 +199,8 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
 def validate_jobs(plan, workflow, needs, *, event_name=None):
     failures = []
     allow_deferred = tiering_permitted(plan, event_name=event_name)
-    if plan.get("tiering", {}).get("tier") == "pr-linux" and event_name != "pull_request":
+    linux_only = plan.get("tiering", {}).get("tier") == "pr-linux"
+    if linux_only and event_name != "pull_request":
         failures.append("Linux-only tier outside pull_request")
     for job, groups in scope.JOB_GROUPS[workflow].items():
         if job not in needs:
@@ -226,7 +227,7 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
             selected = needed and (job == "container-full") == full
             if not scope.require_result(selected, value):
                 failures.append(f"job {job}: {value}; selected={selected}")
-        elif groups and groups <= scope.ALL_MACOS_GROUPS and not needed and not deferred:
+        elif linux_only and groups and groups <= scope.ALL_MACOS_GROUPS:
             if value != "skipped":
                 failures.append(f"job {job}: {value}; expected skipped")
         elif deferred:
