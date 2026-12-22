@@ -539,6 +539,10 @@ export const pluginMessages = {
     "zh-CN": "尚未安装插件",
     en: "No plugins installed",
   },
+  "settings.pluginCenter.noMarketplaceAdded": {
+    "zh-CN": "尚未添加插件市场",
+    en: "No plugin marketplaces added",
+  },
   "settings.pluginCenter.noOfficialPluginMarketplaceAdded": {
     "zh-CN": "尚未添加官方插件市场",
     en: "No official plugin marketplace added",

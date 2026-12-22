@@ -43,6 +43,7 @@ export function usePluginOperations({
   const {
     busy,
     disabled,
+    marketplaceDisabled,
     scope,
     blockingPending,
     checkingProjectOperation,
@@ -70,6 +71,7 @@ export function usePluginOperations({
     projectId,
     connected,
     disabled,
+    marketplaceDisabled,
     api,
     mounted,
     selectedRef,
@@ -99,7 +101,13 @@ export function usePluginOperations({
           setRoute({ kind: "plugin", id: result.id, returnTo: listRoute });
         }
       }
-      if (operation === "pluginSetup" && original.pluginId && result && "thread" in result)
+      if (
+        operation === "pluginSetup" &&
+        original.projectId &&
+        original.pluginId &&
+        result &&
+        "thread" in result
+      )
         setSetup({
           projectId: original.projectId,
           pluginId: original.pluginId,

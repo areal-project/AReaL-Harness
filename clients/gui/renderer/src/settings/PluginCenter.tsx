@@ -99,10 +99,10 @@ export function PluginCenter(options: PluginCenterProps) {
   const { installed, audience } = catalogView;
   const { loading, refresh } = reads;
   const { detailContent } = presentation;
-  const { project, projectId, connected, api } = host;
+  const { project, projectId, api } = host;
   const { setError } = writes;
   const { setAdding, setArchive } = form;
-  const { busy, disabled } = operationState;
+  const { busy, disabled, marketplaceDisabled } = operationState;
   const { draftBusy, createSkill } = drafts;
   const { t } = useI18n();
   const openSkill = (skill: CenterSkill) =>
@@ -127,7 +127,7 @@ export function PluginCenter(options: PluginCenterProps) {
           <Button
             variant={workspace ? "default" : "outline"}
             shape={workspace ? "pill" : "default"}
-            disabled={disabled}
+            disabled={marketplaceDisabled}
             aria-label={t("settings.pluginCenter.addResource")}
           >
             {t("settings.pluginCenter.add")}
@@ -141,6 +141,7 @@ export function PluginCenter(options: PluginCenterProps) {
           {t("settings.pluginCenter.addMarketplace")}
         </DropdownMenuItem>
         <DropdownMenuItem
+          disabled={disabled}
           onClick={() =>
             navigate(() => {
               setRoute({ kind: "installed", tab: "mcp" });
@@ -151,7 +152,7 @@ export function PluginCenter(options: PluginCenterProps) {
           <Plug size={16} />
           {t("settings.pluginCenter.addMCP")}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void pickArchive()}>
+        <DropdownMenuItem disabled={disabled} onClick={() => void pickArchive()}>
           <Upload size={16} />
           {t("settings.pluginCenter.uploadPluginPackage")}
         </DropdownMenuItem>
@@ -349,7 +350,7 @@ export function PluginCenter(options: PluginCenterProps) {
                           variant="ghost"
                           size="icon"
                           aria-label={t("settings.pluginCenter.refreshMarketplace")}
-                          disabled={!connected || busy || loading}
+                          disabled={busy || loading}
                           onClick={() => void refresh()}
                         >
                           <RefreshCw size={16} />

@@ -38,7 +38,7 @@ To install official Heptabase, select **Heptabase** in the example marketplace, 
 
 ## Plugins, Skills, and MCP
 
-The global **Plugins** entry opens the marketplace. Public and Personal list registered sources. Skills and installed plugins share this workspace navigation. A plugin or Skill opens a content page with a return path. The Skills installed overview initially shows six items and expands with Show more. Personal and project tabs below show installed Skills from each source and retain separate expansion state. Search shows all matching results. Management uses the previously selected project. Select or open a project when none is selected. Browsing does not create a task directory.
+The global **Plugins** entry opens the marketplace. Public and Personal list registered sources. Skills and installed plugins share this workspace navigation. A plugin or Skill opens a content page with a return path. The Skills installed overview initially shows six items and expands with Show more. Personal and project tabs below show installed Skills from each source and retain separate expansion state. Search shows all matching results. You can add, refresh, and remove user marketplace sources without opening a project. When installing a plugin, select a project when prompted to enable it there. Browsing does not create a task directory.
 
 **Settings → Plugins** manages installed plugins, MCP servers, Skills, and marketplace sources. Skills and MCP include standalone resources and installed package components, with their sources shown. Resources with the same name retain separate owner identities and configurations.
 

@@ -5,6 +5,7 @@ import * as resourceContract from "@areal/workbench/desktop-contract/resource";
 import * as catalog from "@areal/workbench/desktop-contract/catalog";
 import * as trajectory from "@areal/workbench/desktop-contract/trajectory";
 import * as feedback from "@areal/workbench/desktop-contract/feedback";
+import { marketplaceRequest } from "@areal/workbench/desktop-contract/plugin-store";
 import * as management from "@areal/workbench/desktop-contract/management";
 import * as cloud from "@areal/workbench/desktop-contract/cloud";
 import * as workspace from "@areal/workbench/desktop-contract/workspace";
@@ -289,10 +290,11 @@ function validateCommand(
     scope !== "app" &&
     !(
       name === "manage" &&
-      // 直接添加的 MCP 是用户级插件，不属于某个项目。
-      ["pluginStoreSnapshot", "pluginStoreDoctor", "mcp", "mcpSave", "mcpRemove"].includes(
-        String(params.operation),
-      )
+      // 用户插件库的快照、市场来源和直接添加的 MCP 不依赖项目。
+      (marketplaceRequest(params) ||
+        ["pluginStoreSnapshot", "pluginStoreDoctor", "mcp", "mcpSave", "mcpRemove"].includes(
+          String(params.operation),
+        ))
     ) &&
     !(
       name === "workspace" &&

@@ -314,7 +314,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["interaction"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"]
   },
   {
     "script": "test:permission-presets",

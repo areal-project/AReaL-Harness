@@ -72,6 +72,22 @@ const results: Readonly<Record<PluginStoreOperation, "detail" | "list" | "mcp">>
 export function pluginStoreOperation(value: unknown): value is PluginStoreOperation {
   return typeof value === "string" && Object.hasOwn(results, value);
 }
+// 市场来源统一登记在用户插件库，读写均不依赖项目。
+type MarketplaceRequest = Record<string, unknown> & {
+  operation: Extract<PluginStoreOperation, `marketplace${string}`>;
+};
+export function marketplaceRequest(
+  request: Record<string, unknown>,
+): request is MarketplaceRequest {
+  const value = request.operation;
+  return (
+    value === "marketplaceAdd" ||
+    value === "marketplaceAddGit" ||
+    value === "marketplaceRemove" ||
+    value === "marketplaceUpdate" ||
+    value === "marketplaceSyncDefault"
+  );
+}
 const text = (value: unknown) => typeof value === "string" && value.length > 0;
 const revision = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
 function base(value: Record<string, unknown>) {

@@ -56,6 +56,7 @@ export {
   isSnapShotSource,
   modelRecord,
   modelUsage,
+  marketplaceRequest,
   pluginStoreOperation,
   readLibraryRequest,
   readSnapShotSettings,
