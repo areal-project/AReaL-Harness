@@ -26,7 +26,7 @@ impl Vault {
             .join(format!("{command}.json"))
     }
 
-    fn reset_files(&self) -> (&str, &str) {
+    pub(super) fn reset_files(&self) -> (&str, &str) {
         #[cfg(test)]
         if self.isolated_files {
             return ("vault", "json");
@@ -200,7 +200,7 @@ impl Vault {
         Ok(plan)
     }
 
-    fn require_no_unfinished_reset(&self) -> Result<()> {
+    pub(super) fn require_no_unfinished_reset(&self) -> Result<()> {
         let scopes = match std::fs::read_dir(self.home.join("host/vault-resets")) {
             Ok(scopes) => scopes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),

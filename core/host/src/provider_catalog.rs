@@ -48,7 +48,7 @@ struct Target {
 }
 fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     let home = super::library_store::source_home(host, source)?;
-    let profile = host.migration.source_profile(source)?;
+
     let mut targets: BTreeMap<_, _> = super::worktree_catalog::saved_projects(&home)?
         .into_iter()
         .map(|row| {
@@ -83,19 +83,11 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         .into_iter()
         .collect();
     for (registration, state) in registrations {
-        let owned = match &registration.source {
-            crate::ProjectSource::Gui { profile: owner, .. } if *owner == profile => true,
-            _ if host.project_uses_shared_config(&registration)
-                && host
-                    .migration
-                    .shared_credential_source(&registration, true)?
-                    .as_deref()
-                    == Some(source) =>
-            {
-                true
-            }
-            _ => false,
-        };
+        let owned = host.migration.project_uses_source(
+            &registration,
+            host.project_uses_shared_config(&registration),
+            source,
+        )?;
         if !owned {
             continue;
         }
@@ -446,6 +438,11 @@ impl Providers {
         let config = areal_config::models::config_path(&workbench_utility::inputs(&options)?)?;
         files.watch(config)?;
         files.watch(super::library_store::source_home(host, source)?.join("projects.json"))?;
+        let publications = host.home.join("host/provider-setups");
+        files.watch(publications.clone())?;
+        for path in storage::json_records(&publications, false)? {
+            files.watch(path)?;
+        }
         let slots = host.home.join("host/vault-slots");
         files.watch(slots.clone())?;
         for path in storage::json_records(&slots, false)? {

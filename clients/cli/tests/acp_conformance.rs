@@ -226,6 +226,18 @@ fn terminal_setup_accepts_appended_and_replacement_args_and_saves_only_a_referen
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let stop = invoke_areal(
+            root.path(),
+            &home,
+            &["host", "stop", "--cancel", "--json"],
+            None,
+            &[],
+        );
+        assert!(
+            stop.status.success(),
+            "{}",
+            String::from_utf8_lossy(&stop.stderr)
+        );
         let config = fs::read_to_string(home.join("config.toml")).unwrap();
         assert!(config.contains("TEST_MODEL_KEY"));
         assert!(!config.contains("synthetic-model-credential"));

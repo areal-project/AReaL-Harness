@@ -851,6 +851,7 @@ fn authenticate(channel: &UnixStream, owner: &File, authority: &Authority) -> Re
 fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
     crate::wire::request_id(entry)?;
     for directory in [
+        "provider-setups",
         "vault-operations",
         "vault-slots",
         "remote-operations",
@@ -891,7 +892,11 @@ fn entry_is_owned(home: &Path, entry: &str) -> Result<bool> {
             }) else {
                 continue;
             };
-            let owned = if directory == "imports" {
+            let owned = if directory == "provider-setups" {
+                path.file_stem()
+                    .and_then(|v| v.to_str())
+                    .is_some_and(|id| crate::migration::setup::setup_owns_entry(home, id, entry))
+            } else if directory == "imports" {
                 record["vaultReceipts"].as_array().is_some_and(|receipts| {
                     receipts.iter().any(|receipt| receipt["entryId"] == entry)
                 })

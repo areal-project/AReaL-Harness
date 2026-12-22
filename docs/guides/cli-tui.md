@@ -242,6 +242,21 @@ areal-harness exec --resume SESSION_ID '继续分析刚才的问题'
 | 工具等待审批或拒绝执行 | 需要人工审批时使用 TUI。非交互 CLI 没有应答通道时无法批准工具。 |
 | 网络中断或提交结果未确认 | 重连并检查原会话；不要立即重发会修改文件的任务。 |
 
-`areal-harness models --json` 的 `credentialBinding` 显示离线绑定证据。原有的 `available` 字段包含 `vault_bound_unverified`，表示本地已绑定，执行时仍须由 Host 成功读取。校验和设置复用这项检查，不启动 Host 或解密凭据。外部配置和独立服务目录需自行提供环境变量。有效的环境变量优先于 Vault 绑定。
+## 保存供应商凭据
+
+先通过安全渠道设置环境变量 `MY_MODEL_KEY`。将下面的供应商、模型和完整 Chat Completions 地址换成实际值。命令行仅传变量名。显式保存会连接所选服务目录的本地 Host，必要时启动后台 Host，写入 Vault 并设为默认模型。首次使用无需打开桌面端。
+
+```sh
+areal-harness setup --save-key-env MY_MODEL_KEY --provider example --model example-chat \
+  --endpoint https://api.example.org/v1/chat/completions
+areal-harness models --json
+areal-harness config validate
+```
+
+保存到共享 `config.toml`。多个已就绪的 GUI 来源需要附加 `--source-id <UUID>` 明确选择。更换目标时重新提供密钥。交互式 `setup` 可新建只引用环境变量名的供应商，之后的客户端需要保留该环境变量。外部 `--config` 和 ACP 的独立 `--data-dir` 不借用共享 Vault。
+
+若保存未确认，保留终端显示的请求 ID，在 Host 运行时执行 `areal-harness setup --receipt <UUID>`。返回 `unknown` 时不要重发。明确版本冲突时，先重新读取配置并核对目标。详见 [ADR 0018](../adr/0018-detached-host-and-unified-vault.md)。
+
+`areal-harness models --json` 的 `credentialBinding` 显示离线绑定证据。原有的 `available` 字段包含 `vault_bound_unverified`，表示本地已绑定，执行时仍须由 Host 成功读取。校验和设置预检复用这项检查，不启动 Host 或解密凭据。外部配置和独立服务目录需自行提供环境变量。有效的环境变量优先于 Vault 绑定。
 
 `areal-harness config validate` 检查配置格式和配置约束，不证明模型可连接。用第一次运行的只读命令检查真实模型调用。报告问题时保留退出码和 stderr，并移除凭据。更多选项运行 `areal-harness --help`、`areal-harness exec --help`、`areal-harness service --help`。

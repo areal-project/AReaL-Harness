@@ -42,9 +42,13 @@ pub async fn run(mut options: Options) -> Result<()> {
     }
     if options.setup {
         return setup::run(
-            options.config,
+            setup::Options {
+                config: options.config,
+                ..Default::default()
+            },
             options.data_dir.map(|dir| dir.join("host-home")),
-        );
+        )
+        .await;
     }
     server::serve_stdio(options).await
 }

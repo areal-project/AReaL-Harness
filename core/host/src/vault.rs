@@ -245,6 +245,60 @@ impl Vault {
             }
         }
     }
+    pub(crate) fn check_setup_owner(&self, generation: &str) -> Result<()> {
+        self.require_no_unfinished_reset()?;
+        #[cfg(test)]
+        if self.isolated_files && self.owner.lock().unwrap().is_none() {
+            return Ok(());
+        }
+        let owner = self
+            .owner
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| error("generationMismatch", "Host owner is missing"))?;
+        storage::check_lock_identity(&owner, &self.home.join("host.lock"))?;
+        let identity: crate::HostIdentity = storage::read(&self.home.join("host/host.json"))?;
+        ensure!(
+            !self.closing.load(Ordering::Acquire)
+                && identity.pid == std::process::id()
+                && identity.generation == generation,
+            error("generationMismatch", "setup owner changed")
+        );
+        Ok(())
+    }
+
+    pub(crate) fn setup_entry_exists(&self, entry: &str) -> Result<bool> {
+        crate::wire::request_id(entry)?;
+        let (dir, extension) = self.reset_files();
+        let directory = self.home.join("host").join(dir);
+        if !directory.try_exists()? {
+            return Ok(false);
+        }
+        storage::check_private_dir(&directory)?;
+        let path = directory.join(format!("{entry}.{extension}"));
+        Ok(match std::fs::symlink_metadata(path) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        })
+    }
+
+    pub(crate) fn discard_setup_entry(&self, entry: &str) -> Result<()> {
+        crate::wire::request_id(entry)?;
+        let (dir, extension) = self.reset_files();
+        let directory = self.home.join("host").join(dir);
+        if directory.try_exists()? {
+            storage::check_private_dir(&directory)?;
+            let path = directory.join(format!("{entry}.{extension}"));
+            if path.try_exists()? {
+                std::fs::remove_file(path)?;
+                std::fs::File::open(directory)?.sync_all()?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn idle(&self) -> Result<()> {
         if !self.worker
             && (self.closing.load(Ordering::Acquire) || !self.flight.lock().unwrap().is_empty())

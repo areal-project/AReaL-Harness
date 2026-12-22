@@ -127,6 +127,7 @@ pub(super) fn intent(
 
 struct Desired {
     source: String,
+    providers: crate::migration::setup::ProviderBindings,
     document: areal_config::models::ModelConfiguration,
     stamp: Value,
 }
@@ -141,24 +142,28 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .registration
         .clone();
     let mut launch = inputs(host, &session.project_id)?;
-    let Some(source) = host
+    let source = host
         .migration
-        .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?
-    else {
-        return Ok(None);
-    };
+        .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?;
     let credentials = host.gateway.workbench.project_environment_credentials(
         &registration,
-        Some(&source),
+        source.as_deref(),
         &mut launch.credential_names,
     );
     let mut config = crate::launch::config_inputs(&host.home, &launch, &credentials);
-    let references = host
+    let providers = host
         .migration
-        .vault
-        .provider_references(&source)?
-        .into_iter()
-        .collect::<Vec<_>>();
+        .provider_bindings(&config, source.as_deref())?;
+    // Core 可能还持有相同引用的旧值。作用域变化时，禁止把新目标与该值一起热应用。
+    ensure!(
+        providers.unavailable.is_empty(),
+        "provider binding requires confirmation"
+    );
+    if source.is_none() && providers.slots.is_empty() {
+        return Ok(None);
+    }
+    let references = providers.references(&host.migration, source.as_deref())?;
+    let source = source.unwrap_or_default();
     for reference in &references {
         config.env.remove(std::ffi::OsStr::new(reference));
     }
@@ -176,8 +181,9 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .max_by_key(|entry| entry["intentRevision"].as_u64().unwrap_or(0))
         .map(|entry| entry["params"]["requestId"].clone());
     let stamp = json!({"revision":document.revision,"credentials":host.migration.vault.provider_stamp(&source)?,
-        "models":session.model_revision.get(),"intent":intent});
+        "models":session.model_revision.get(),"intent":intent,"providerBindings":providers.stamp()});
     Ok(Some(Desired {
+        providers,
         source,
         document,
         stamp,
@@ -279,6 +285,14 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
             desired.document.credential_sources.get(&provider.id),
             Some(areal_config::models::CredentialSource::Stored)
         ) {
+            continue;
+        }
+        if let Some(slot) = desired.providers.slots.get(reference) {
+            if let Ok(value) = slot.read(&host.migration.vault).await
+                && let Some(key) = value.as_str()
+            {
+                credentials.insert(reference.clone(), key.to_owned());
+            }
             continue;
         }
         let stored = host.migration.vault.dispatch_async("vault.read", json!({"slot":{

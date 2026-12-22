@@ -54,12 +54,8 @@ pub(super) fn models_catalog(host: &Host, source: &str, options: &Value) -> Resu
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
     }
-    let references: Vec<_> = host
-        .migration
-        .vault
-        .provider_references(source)?
-        .into_iter()
-        .collect();
+    let providers = host.migration.provider_bindings(&inputs, Some(source))?;
+    let references = providers.references(&host.migration, Some(source))?;
     for reference in &references {
         inputs.env.remove(OsString::from(reference).as_os_str());
     }
@@ -140,16 +136,34 @@ pub(super) async fn execute_with_options(
             credential_references.push(reference.clone());
             inputs.env.remove(OsString::from(reference).as_os_str());
         }
-        let batch = host
+        let providers = host.migration.provider_bindings(&inputs, Some(source))?;
+        let imported = references
+            .iter()
+            .filter(|name| {
+                !providers.slots.contains_key(*name) && !providers.unavailable.contains_key(*name)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut batch = host
             .migration
             .vault
             .read_provider_batch(
                 source,
-                &references,
+                &imported,
                 &host.identity.generation,
                 &host.migration,
             )
             .await?;
+        for (name, binding) in &providers.slots {
+            batch.insert(
+                name.clone(),
+                binding.read(&host.migration.vault).await.map(Some),
+            );
+        }
+        ensure!(
+            providers == host.migration.provider_bindings(&inputs, Some(source))?,
+            "TARGET_CHANGED"
+        );
         for reference in references {
             match batch.get(&reference) {
                 Some(Ok(Some(value))) => {

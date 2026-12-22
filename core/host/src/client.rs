@@ -176,7 +176,12 @@ impl Client {
             "invalid Host peer"
         );
         let mut connection = BufReader::new(stream);
-        let mut capabilities = vec!["projects", "stopOperations", "browserRuntimeV1"];
+        let mut capabilities = vec![
+            "projects",
+            "stopOperations",
+            "browserRuntimeV1",
+            "providerSetupV1",
+        ];
         if self.stop_blockers {
             capabilities.push("stopBlockersV1");
             if self.stop_diagnostics {
@@ -196,7 +201,18 @@ impl Client {
         Ok((connection, result))
     }
     pub(crate) async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
-        let mut connection = self.connection().await?;
+        let (mut connection, hello) = self.handshake().await?;
+        if method.starts_with("setup.") {
+            ensure!(
+                hello["capabilities"]
+                    .as_array()
+                    .is_some_and(|caps| caps.iter().any(|v| v == "providerSetupV1")),
+                RemoteError {
+                    code: "capabilityRequired".into(),
+                    message: "Host lacks providerSetupV1, upgrade the Host before saving".into()
+                }
+            );
+        }
         let id = uuid::Uuid::new_v4().to_string();
         wire::write(
             connection.get_mut(),
@@ -207,6 +223,56 @@ impl Client {
             .await?
             .context("Host disconnected; reconcile the original requestId before any retry")?;
         Ok(serde_json::from_value(response_result(response, &id)?)?)
+    }
+    pub async fn setup_receipt(&self, request_id: &str) -> Result<Value> {
+        wire::request_id(request_id)?;
+        let receipt: Value = tokio::time::timeout(
+            Duration::from_secs(10),
+            self.call("setup.receipt", json!({"requestId":request_id})),
+        )
+        .await??;
+        ensure!(receipt["requestId"] == request_id, "wrong setup receipt");
+        Ok(receipt)
+    }
+    pub async fn commit_setup(
+        &self,
+        input: areal_protocol::host::LocalSetupCommitParams,
+    ) -> Result<Value> {
+        let id = input.request_id.clone();
+        let params = serde_json::to_value(input)?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(120),
+            self.call::<Value>("setup.commit", params),
+        )
+        .await;
+        let receipt = match result {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(e))
+                if e.downcast_ref::<RemoteError>()
+                    .is_some_and(|e| e.code != "internalError") =>
+            {
+                return Err(e);
+            }
+            _ => {
+                // 已派发后只能查原操作，不能在重连时重发密钥。
+                let query = async {
+                    Self::connect_at(self.home.clone())
+                        .await?
+                        .setup_receipt(&id)
+                        .await
+                };
+                query
+                    .await
+                    .unwrap_or_else(|_| json!({"requestId":id,"state":"unknown"}))
+            }
+        };
+        ensure!(
+            receipt["requestId"] == id
+                && (receipt["state"] == "unknown"
+                    || receipt["generation"] == self.identity.generation),
+            "wrong setup receipt"
+        );
+        Ok(receipt)
     }
     pub async fn web_ticket(
         &self,

@@ -242,6 +242,21 @@ areal-harness exec --resume SESSION_ID 'Continue the previous analysis'
 | Tools wait for approval or are denied | Use the TUI for human approvals. A non-interactive CLI without an answer channel cannot approve tools. |
 | Disconnection or unknown submission outcome | Reconnect and inspect the original session. Do not immediately resubmit a task that changes files. |
 
-`areal-harness models --json` reports offline evidence in `credentialBinding`. The existing `available` flag includes `vault_bound_unverified`. This means a local binding exists, while execution still requires a successful Host read. Validation and setup use the same check without launching Host or decrypting secrets. External configurations and separate service homes require their own environment variables. A valid environment value takes priority over a Vault binding.
+## Save a provider credential
+
+Set `MY_MODEL_KEY` through a secure channel. Substitute your provider, model and full Chat Completions endpoint below. Pass only the variable name on the command line. An explicit save connects to the local Host for the selected service home, starts a background Host if necessary, saves to the Vault and sets the default model. First use requires no desktop setup.
+
+```sh
+areal-harness setup --save-key-env MY_MODEL_KEY --provider example --model example-chat \
+  --endpoint https://api.example.org/v1/chat/completions
+areal-harness models --json
+areal-harness config validate
+```
+
+Saving targets the shared `config.toml`. With multiple ready GUI sources, select one with `--source-id <UUID>`. Supply the key again when changing the target. Interactive `setup` can also create a provider that references just an environment variable name. Subsequent clients need that variable. External `--config` files and a separate ACP `--data-dir` cannot borrow the shared Vault.
+
+For an unconfirmed save, keep the printed request ID and run `areal-harness setup --receipt <UUID>` while the Host is running. Do not resubmit an `unknown` outcome. On a definite revision conflict, refresh the configuration and check the target first. See [ADR 0018](../adr/0018-detached-host-and-unified-vault.en.md).
+
+`areal-harness models --json` reports offline evidence in `credentialBinding`. The existing `available` flag includes `vault_bound_unverified`. This means a local binding exists, while execution still requires a successful Host read. Validation and setup preflight use the same check without launching Host or decrypting secrets. External configurations and separate service homes require their own environment variables. A valid environment value takes priority over a Vault binding.
 
 `areal-harness config validate` checks configuration format and constraints, not model connectivity. Use the first read-only task to check a real model call. Preserve exit codes and stderr when reporting failures, and remove credentials. Run `areal-harness --help`, `areal-harness exec --help`, or `areal-harness service --help` for more options.

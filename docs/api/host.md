@@ -440,6 +440,14 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 离线查询优先使用已持久化的提交证据，包括原子 journal、vault 槽和 Remote 状态内的最终回执。独立回执文件缺失或仍为 pending 时，已存在的最终证据仍可返回 completed。只写入秘密 entry 而未提交状态的操作保持 acceptedPending，等待在线 owner 核查。未提交 journal slot 保持 prepared，不因离线查询而过期。`null` 始终表示缺少证据，不证明未受理，也不授权重放。Remote 状态在线恢复仍依据原稳定 vault entry 与 revision 核查，不使用新 requestId。
 
+## 本地供应商设置
+
+双方在同用户、已认证的 Unix 连接上协商 `providerSetupV1`。客户端未提供该能力时，严格 v1 握手不增加字段或能力。旧 Host 未回送能力时，客户端停止保存。远程网关和桌面 IPC 不转发这些请求。
+
+- `setup.commit` 接收 `requestId`（规范 UUID）、`expectedGeneration`、`expectedConfigRevision`、`expectedSlotRevision`、`providerId`、`modelId` 和完整 `endpoint`。首次创建默认域槽的预期版本是 0。可选的 `apiKey` 与 `apiKeyEnv` 互斥。前者通过私有连接一次提交，后者仅配置环境变量名。新建免认证供应商可省略两者。保存密钥时可指定已就绪的 `sourceId`，多个来源时必填。
+- `setup.receipt` 只接收原 `requestId`。成功的响应带 `requestId`、原 `generation`、`state: completed`、`configRevision`、`slotRevision`。已结算拒绝带 `state: rejected` 和 `code`。证据不足返回 `state: unknown`，未查到操作时没有代际。回执不含秘密。
+- 受理前可能返回 `generationMismatch`、`sourceConflict`、`sourceNotFound` 或 `revisionConflict`。重复提交已受理的 ID 返回 `requestConflict`。超时或断连后只查原回执。发布、恢复和作用域见 [ADR 0018](../adr/0018-detached-host-and-unified-vault.md)。
+
 ## 固定凭据槽
 
 `credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。Vault 修订为零且 `cloud.json` 仍含密文时，Host 阻止 Cloud 配置读写。用户确认并归档原文件后可重新配置。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。

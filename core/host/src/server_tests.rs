@@ -3698,3 +3698,170 @@ async fn bot_command_alone_blocks_idle_host_stop() {
     drop(command);
     assert_eq!(host.bots.in_flight_commands(), 0);
 }
+
+tokio::task_local! {pub(super) static SETUP_VAULT: std::path::PathBuf;}
+
+// 仅测试二进制可在新建私有目录中替换后端，生产 Host 不认测试变量。
+#[tokio::test(flavor = "current_thread")]
+async fn isolated_provider_setup_host() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    let options = RunOptions {
+        home: home.clone(),
+        bin_dir: std::env::var_os("AREAL_SETUP_TEST_BIN_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.path().into()),
+    };
+    let server = SETUP_VAULT.scope(home.clone(), run(options));
+    let client = async {
+        let connection = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Ok(client) = Client::connect_at(home.clone()).await {
+                    break client;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let generation = &connection.identity().generation;
+        if std::env::var_os("AREAL_SETUP_TEST_BIN_DIR").is_some() {
+            println!("SETUP_HOME={}", home.display());
+            std::future::pending::<()>().await;
+        }
+        // 严格 v1 对端不提供新能力时，无额外字段也无隐式写权限。
+        let mut old = BufReader::new(
+            UnixStream::connect(&connection.identity().socket_path)
+                .await
+                .unwrap(),
+        );
+        let auth: String = storage::read(&connection.identity().auth_file).unwrap();
+        wire::write(old.get_mut(), &json!({"version":1,"id":"hello","method":"hello","params":{"protocolVersions":[1],"capabilities":[],"authToken":auth}})).await.unwrap();
+        let hello = wire::read(&mut old).await.unwrap().unwrap();
+        let result: areal_protocol::host::LocalHelloResult =
+            serde_json::from_value(hello["result"].clone()).unwrap();
+        assert!(
+            !result
+                .capabilities
+                .iter()
+                .any(|item| item == "providerSetupV1")
+        );
+        wire::write(
+            old.get_mut(),
+            &json!({"version":1,"id":"old","method":"setup.commit","params":{}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            wire::read(&mut old).await.unwrap().unwrap()["error"]["code"],
+            "forbidden"
+        );
+        drop(old);
+        let (mut socket, hello) = connection.handshake().await.unwrap();
+        assert!(
+            hello["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("providerSetupV1"))
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        let inputs = areal_config::ConfigInputs {
+            cwd: home.clone(),
+            homedir: Some(root.path().into()),
+            env: [("AREAL_HARNESS_HOME".into(), home.as_os_str().into())].into(),
+            ..Default::default()
+        };
+        let revision = areal_config::models::read(&inputs, &[]).unwrap().revision;
+        let params = json!({"expectedGeneration":generation,"expectedConfigRevision":revision,"expectedSlotRevision":0,"providerId":"fixture","endpoint":"https://example.org/v1/chat/completions","modelId":"sample","requestId":id,"apiKey":"synthetic"});
+        let mut stale = params.clone();
+        stale["expectedGeneration"] = json!("retired");
+        assert!(
+            connection
+                .call::<Value>("setup.commit", stale)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("generationMismatch")
+        );
+        wire::write(
+            socket.get_mut(),
+            &json!({"version":1,"method":"setup.commit","id":"lost","params":params}),
+        )
+        .await
+        .unwrap();
+        drop(socket);
+        let receipt = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let receipt = connection.setup_receipt(&id).await.unwrap();
+                if receipt["state"] != "unknown" {
+                    break receipt;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(receipt["state"], "completed");
+        assert_eq!(receipt["slotRevision"], 1);
+        assert_eq!(
+            receipt["configRevision"],
+            areal_config::models::read(&inputs, &[]).unwrap().revision
+        );
+        assert!(
+            connection
+                .call::<Value>("setup.commit", params.clone())
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("requestConflict")
+        );
+        // 两条独立认证连接争用同一个版本。只有胜者能发布新引用，旧回执不变。
+        let next = || {
+            let mut request = params.clone();
+            request["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+            request["expectedConfigRevision"] = receipt["configRevision"].clone();
+            request["expectedSlotRevision"] = receipt["slotRevision"].clone();
+            serde_json::from_value(request).unwrap()
+        };
+        let (a, b) = tokio::join!(
+            connection.commit_setup(next()),
+            connection.commit_setup(next())
+        );
+        let (winner, loser) = match (a, b) {
+            (Ok(winner), Err(loser)) | (Err(loser), Ok(winner)) => (winner, loser),
+            _ => panic!("expected exactly one successful commit"),
+        };
+        assert!(loser.to_string().contains("revisionConflict"));
+        assert_eq!(winner["state"], "completed");
+        assert_eq!(winner["slotRevision"], 2);
+        assert_eq!(
+            storage::json_records(&home.join("host/vault"), false)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(connection.setup_receipt(&id).await.unwrap(), receipt);
+        assert_eq!(
+            areal_config::models::read(&inputs, &[]).unwrap().revision,
+            winner["configRevision"]
+        );
+        let stop = connection
+            .stop(
+                &uuid::Uuid::new_v4().to_string(),
+                generation,
+                StopStrategy::Cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stop["state"], "completed");
+    };
+    if std::env::var_os("AREAL_SETUP_TEST_BIN_DIR").is_some() {
+        tokio::select! {
+            result=server=>{ result.unwrap(); }
+            ()=client=>panic!("external Host fixture stopped early"),
+        }
+    } else {
+        let (result, ()) = tokio::join!(server, client);
+        result.unwrap();
+    }
+}

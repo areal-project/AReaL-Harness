@@ -487,6 +487,9 @@ fn local_hello(
 ) -> areal_protocol::host::LocalHelloResult {
     let negotiated = offered.iter().any(|v| v == "runtimeMetadataV1");
     let mut capabilities: Vec<_> = CAPABILITIES.iter().map(|v| (*v).to_owned()).collect();
+    if offered.iter().any(|v| v == "providerSetupV1") {
+        capabilities.push("providerSetupV1".into());
+    }
     if negotiated {
         capabilities.push("runtimeMetadataV1".into());
     }
@@ -726,7 +729,23 @@ async fn run_local_mode_inner(
         );
     }
     let mut migration = crate::migration::Migration::new(&home)?;
+    #[cfg(test)]
+    if tests::SETUP_VAULT
+        .try_with(|root| root == &home)
+        .unwrap_or(false)
+    {
+        migration.vault = crate::vault::Vault::isolated_files(&home);
+    }
     migration.vault.hold_owner(lock.clone(), &identity, &token);
+    if migration.recover_setups().is_err() {
+        crate::fault_events::record_and_log(
+            "providerSetupUnknown",
+            "host.startup",
+            "provider",
+            "setup",
+            true,
+        );
+    }
     for registration in migration.published()? {
         if slots
             .get(&registration.project_id)
@@ -1448,6 +1467,30 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
                 // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
+                if request.method == "setup.commit" || request.method == "setup.receipt" {
+                    let result = async {
+                        ensure!(request.version == VERSION && !request.id.is_empty()
+                            && hello.capabilities.iter().any(|v| v == "providerSetupV1"),
+                            error("forbidden", "providerSetupV1 negotiation required"));
+                        if request.method == "setup.receipt" {
+                            let query: areal_protocol::host::LocalSetupReceiptParams = serde_json::from_value(request.params)?;
+                            return host.migration.setup_receipt(&query.request_id);
+                        }
+                        let input: areal_protocol::host::LocalSetupCommitParams = serde_json::from_value(request.params)
+                            .map_err(|_| error("invalidRequest","invalid setup parameters"))?;
+                        host.generation(&input.expected_generation)?;
+                        host.admission()?;
+                        let result = host.migration.commit_setup(input).await;
+                        host.changed();
+                        result
+                    }.await;
+                    let reply = match result {
+                        Ok(value) => json!({"version":VERSION,"id":request.id,"result":value}),
+                        Err(e) => json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)}),
+                    };
+                    wire::write(&mut writer,&reply).await?;
+                    continue;
+                }
                 if request.method=="web.nativeNshTicket" || request.method=="web.nativeNshRevoke" {
                     let result = (|| -> Result<Value> {
                         ensure!(nsh && request.version == VERSION && !request.id.is_empty(),error("forbidden","Native desktop channel required"));
@@ -3631,11 +3674,43 @@ impl Host {
             "invalidRequest: credentials must be named by launch inputs"
         );
 
+        let provider_inputs = launch::config_inputs(&self.home, &inputs, &BTreeMap::new());
+        let bindings = || {
+            if uses_shared_host_config {
+                self.migration
+                    .provider_bindings(&provider_inputs, credential_source.as_deref())
+            } else {
+                Ok(Default::default())
+            }
+        };
+        let providers = bindings()?;
         let mut issues = BTreeMap::new();
         let mut deferred_credentials = BTreeSet::new();
         let mut imported_credentials = BTreeMap::new();
         let mut pending_credentials = Vec::new();
         for name in &inputs.credential_names {
+            if let Some(slot) = providers.slots.get(name) {
+                if !overrides.contains_key(name) {
+                    match slot.read(&self.migration.vault).await {
+                        Ok(value) => {
+                            imported_credentials
+                                .insert(name.clone(), value.as_str().map(str::to_owned));
+                        }
+                        Err(e) => {
+                            issues.insert(
+                                name.clone(),
+                                e.downcast_ref::<wire::Error>()
+                                    .map_or("unknown", |e| e.code),
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            if providers.unavailable.contains_key(name) {
+                issues.insert(name.clone(), "storageMissing");
+                continue;
+            }
             if let Some(source) = &credential_source
                 && name.starts_with("AREAL_CREDENTIAL_")
             {
@@ -3681,7 +3756,21 @@ impl Host {
             };
             imported_credentials.insert(name, credential);
         }
+        let check_bindings = || -> Result<()> {
+            ensure!(
+                providers == bindings()?,
+                error(
+                    "configurationConflict",
+                    "provider binding changed during activation"
+                )
+            );
+            Ok(())
+        };
+        check_bindings()?;
         for (name, value) in environment_credentials {
+            if providers.slots.contains_key(&name) || providers.unavailable.contains_key(&name) {
+                continue;
+            }
             imported_credentials.insert(name, Some(value));
         }
         let mut credentials: BTreeMap<_, _> = {
@@ -3870,6 +3959,7 @@ impl Host {
         let activation_checked = std::cell::Cell::new(false);
         let inputs_committed = std::cell::Cell::new(false);
         let before_launch = || -> Result<()> {
+            check_bindings()?;
             self.slots
                 .borrow_mut()
                 .get_mut(&input.project_id)

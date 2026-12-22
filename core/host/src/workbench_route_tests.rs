@@ -1592,6 +1592,15 @@ async fn provider_save_discovers_models_natively_before_canonical_write() {
         assert_eq!(discovered["receipt"]["models"],json!(["discovered"]));
         server.await.unwrap();
         assert_eq!(backend_command(&host,"web:fixture",&discover).await.unwrap(),discovered);
+        // 即使配置版本正确，草稿也不能借已保存的凭据切换目标或协议。
+        let reads=host.migration.vault.backend_read_count();
+        for (field,value) in [("baseUrl",format!("{url}/other")),("protocol","chatCompletions".to_owned())] {
+            let mut changed=discover.clone();
+            changed["commandId"]=json!(uuid::Uuid::new_v4().to_string());
+            changed["params"]["connection"][field]=json!(value);
+            assert_eq!(backend_command(&host,"web:fixture",&changed).await.unwrap_err().to_string(),"TARGET_CHANGED");
+            assert_eq!(host.migration.vault.backend_read_count(),reads);
+        }
         let mut stale=discover;stale["commandId"]=json!(uuid::Uuid::new_v4().to_string());stale["params"]["connection"]["credential"]["expectedRevision"]=initial["revision"].clone();
         assert_eq!(backend_command(&host,"web:fixture",&stale).await.unwrap_err().to_string(),"TARGET_CHANGED");
     }).await;

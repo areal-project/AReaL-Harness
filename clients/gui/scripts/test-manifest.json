@@ -1282,6 +1282,7 @@
   },
   {
     "script": "test:host-scheduled-hibernation",
+    "testFiles": ["scripts/support/provider-setup.mjs"],
     "layer": "e2e",
     "platforms": ["darwin"],
     "platformReason": "Uses isolated real Core and Runtime with macOS permission presets.",

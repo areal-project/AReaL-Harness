@@ -579,6 +579,23 @@ pub fn write(
     update: ModelConfigurationUpdate,
     stored_credential_envs: &[String],
 ) -> Result<ModelConfiguration> {
+    prepare_write(inputs, update, stored_credential_envs)?.commit()
+}
+
+/// 保持配置锁直到发布，供 Host 在同一 CAS 窗口内准备不可变凭据。
+pub struct PreparedWrite {
+    _lock: fs::File,
+    temporary: tempfile::NamedTempFile,
+    result: ModelConfiguration,
+    expected_revision: String,
+    explicit: bool,
+}
+
+pub fn prepare_write(
+    inputs: &ConfigInputs,
+    update: ModelConfigurationUpdate,
+    stored_credential_envs: &[String],
+) -> Result<PreparedWrite> {
     let location = resolve::location(inputs)?;
     let path = &location.selected;
     let at = file::source(path, "", 0);
@@ -656,18 +673,44 @@ pub fn write(
         .write_all(text.as_bytes())
         .and_then(|_| temporary.as_file().sync_all())
         .map_err(|_| io_error())?;
-    // 外部编辑器未参与此锁；再次检查可检测已发生的编辑，不宣称文件系统原子 CAS。
-    if revision(path, &file::read(path, location.explicit)?) != update.expected_revision {
-        return Err(error(
-            Kind::Conflict,
-            "config_file",
-            &at,
-            "configuration changed; refresh before saving",
-        ));
+    Ok(PreparedWrite {
+        _lock: lock,
+        temporary,
+        result,
+        expected_revision: update.expected_revision,
+        explicit: location.explicit,
+    })
+}
+
+impl PreparedWrite {
+    pub fn revision(&self) -> &str {
+        &self.result.revision
     }
-    temporary.persist(path).map_err(|_| io_error())?;
-    fs::File::open(parent)
-        .and_then(|file| file.sync_all())
-        .map_err(|_| io_error())?;
-    Ok(result)
+    pub fn commit(self) -> Result<ModelConfiguration> {
+        let path = &self.result.path;
+        let at = file::source(path, "", 0);
+        let io_error = || {
+            error(
+                Kind::Io,
+                "config_file",
+                &at,
+                "cannot safely write model configuration",
+            )
+        };
+        let parent = path.parent().ok_or_else(io_error)?;
+        // 外部编辑器未参与此锁；再次检查可检测已发生的编辑，不宣称文件系统原子 CAS。
+        if revision(path, &file::read(path, self.explicit)?) != self.expected_revision {
+            return Err(error(
+                Kind::Conflict,
+                "config_file",
+                &at,
+                "configuration changed; refresh before saving",
+            ));
+        }
+        self.temporary.persist(path).map_err(|_| io_error())?;
+        fs::File::open(parent)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| io_error())?;
+        Ok(self.result)
+    }
 }

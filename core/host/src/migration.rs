@@ -20,6 +20,8 @@ use std::{
 mod bindings;
 pub use bindings::*;
 mod progressive;
+pub(crate) mod setup;
+pub use setup::setup_versions;
 pub(crate) mod retirement;
 
 pub(crate) const FENCE: &str = "AREAL_HOST_MIGRATED\n";
@@ -2011,6 +2013,18 @@ impl Migration {
             return Ok(Some(source));
         }
         self.fallback_credential_source(project, shared)
+    }
+    // 目录和管理操作只对相同的已发布来源生效。默认 provider 域不授予插件或订阅权限。
+    pub(crate) fn project_uses_source(
+        &self,
+        project: &ProjectRegistration,
+        shared: bool,
+        source: &str,
+    ) -> Result<bool> {
+        Ok(
+            (shared || matches!(project.source, ProjectSource::Gui { .. }))
+                && self.shared_credential_source(project, shared)?.as_deref() == Some(source),
+        )
     }
     pub(crate) fn fallback_credential_source(
         &self,

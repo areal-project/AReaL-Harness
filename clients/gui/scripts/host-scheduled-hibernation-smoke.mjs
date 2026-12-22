@@ -11,23 +11,25 @@ import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 
 const binary = resolve(process.env.AREAL_CORE_BIN || "../../target/debug/areal");
 const root = await realpath(await trackedMkdtemp(join(tmpdir(), "areal-scheduled-idle-")));
-const home = join(root, "host"),
-  user = join(root, "user"),
+let home = join(root, "host");
+const user = join(root, "user"),
   workspace = join(root, "workspace"),
   data = join(root, "data");
 for (const path of [home, user, workspace, join(root, "scratch")])
   await mkdir(path, { mode: 0o700 });
 const host = new HostClient();
 const evidence = { passed: false, reached: [], cleanup: null, modelRequests: 0 };
-let core, hostPid, modelFailure;
+let core, hostPid, modelFailure, setup;
 const corePids = new Set();
 const model = createServer(async (request, response) => {
   try {
     let raw = "";
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
+    setup?.authenticate(request);
     if (respondToSessionName(body, response)) return;
-    evidence.modelRequests++;
+    setup?.recordTurn(body.messages);
+    if (!setup || setup.requests.schedule > 0) evidence.modelRequests++;
     const text = (message) =>
       typeof message.content === "string"
         ? message.content
@@ -101,13 +103,25 @@ async function waitExit(pid) {
 }
 await new Promise((done) => model.listen(0, "127.0.0.1", done));
 try {
-  const config = join(user, "config.toml");
-  await writeFile(
-    config,
-    `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n[permissions]\nmode="YOLO"\n`,
-    { mode: 0o600 },
-  );
-  await host.connectOrStart(home, binary);
+  let config = join(user, "config.toml");
+  if (process.env.AREAL_SETUP_TEST_HOST) {
+    const { setupHost } = await import("./support/provider-setup.mjs");
+    setup = await setupHost(process.env.AREAL_SETUP_TEST_HOST, binary, root, host);
+    home = setup.home;
+    config = join(home, "config.toml");
+    await setup.save(`http://127.0.0.1:${model.address().port}/v1/chat/completions`);
+    evidence.runtime = { version: host.hello.runtimeVersion, staged: host.hello.stagedRuntime };
+    evidence.reached.push(
+      "Detached Host runtime negotiated, CLI setup, receipt and offline metadata",
+    );
+  } else {
+    await writeFile(
+      config,
+      `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n[permissions]\nmode="YOLO"\n`,
+      { mode: 0o600 },
+    );
+    await host.connectOrStart(home, binary);
+  }
   hostPid = host.identity.pid;
   const generation = host.generation;
   const projectId = randomUUID();
@@ -121,7 +135,7 @@ try {
   const initial = await host.ensureProject(randomUUID(), projectId, {
     workspace,
     cwd: workspace,
-    configHome: user,
+    configHome: setup ? home : user,
     homedir: user,
     configPath: config,
     environment: { PATH: process.env.PATH, NO_PROXY: "127.0.0.1,localhost,::1" },
@@ -168,6 +182,14 @@ try {
   });
   await core.close();
   core = undefined;
+  if (setup) {
+    await setup.exercise(until);
+    evidence.reached.push(
+      "Electron and CLI used the saved key and ordinary quit retained the scheduled Host",
+    );
+    evidence.requests = setup.requests;
+    evidence.generation = generation;
+  }
   await host.releaseWhenUnused(randomUUID());
   host.close();
   const servicePath = join(
@@ -219,6 +241,7 @@ try {
   evidence.runId = completed.runs[0].id;
   evidence.lastTriggerDecision = completed.lastTriggerDecision;
   assert.ok(evidence.modelRequests > 0);
+  if (setup) assert.ok(setup.requests.schedule > 0);
   evidence.reached.push(
     "Host wakes a new Core generation near the original occurrence without Workbench",
     "Core admits and completes exactly one scheduled Run",
@@ -246,6 +269,7 @@ try {
     process.exitCode = 1;
   }
   host.close();
+  setup?.cleanup();
   model.closeAllConnections();
   await new Promise((done) => model.close(done));
   const path = join(root, "result.json");
