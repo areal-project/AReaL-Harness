@@ -509,14 +509,16 @@ export function useSessionNavigation(
                   attempt.prewarmDeferred = "successor";
                   return;
                 }
-                // 持久化历史已渲染成功时，后台静默预热的瞬态 pending/blocked 不应升级为“无法加载对话”红条；
+                // 持久化历史已渲染成功时，后台静默预热的瞬态 pending/无原因 blocked 不应升级为“无法加载对话”红条；
                 // 共享客户端会在项目就绪后自动升级实时阅读，发送消息时仍按需激活并在输入区反馈。
                 if (
                   persisted &&
                   !options.resumeScheduling &&
                   !options.forceConnect &&
                   (failure?.code === "ACTIVATION_PENDING" ||
-                    (failure?.code === "ACTIVATION_BLOCKED" && !failure.causeCode)) &&
+                    (failure?.code === "ACTIVATION_BLOCKED" &&
+                      !failure.causeCode &&
+                      !failure.activationReason)) &&
                   failure.recovery?.kind !== "needsUser" &&
                   !unresolved
                 ) {
@@ -770,6 +772,17 @@ export function useSessionNavigation(
       },
     );
   };
+  // 跨项目点击直接同步当前选择。偏好写入可能失败或被另一窗口覆盖，不能读回它覆盖本次点击。
+  const commitSelection = (pid: string, id: string) => {
+    pendingSelection.current = undefined;
+    safeEmptyRef.current = false;
+    setNoProject(false);
+    setProjectId(pid);
+    setSelectedProject(pid);
+    setThreadId(id);
+    safeWritePreference("areal-gui:project", pid);
+    safeWritePreference(`areal-gui:thread:${pid}`, id);
+  };
   const selectConversation = async (
     pid: string,
     id: string,
@@ -812,20 +825,10 @@ export function useSessionNavigation(
           logicalAfter.core.serviceGeneration !== expectedServiceGeneration)
       )
         return;
-      pendingSelection.current = undefined;
-      safeEmptyRef.current = false;
-      setNoProject(false);
-      setProjectId(pid);
-      setThreadId(id);
-      safeWritePreference(`areal-gui:thread:${pid}`, id);
+      commitSelection(pid, id);
       return;
     }
-    pendingSelection.current = undefined;
-    safeEmptyRef.current = false;
-    setNoProject(false);
-    setProjectId(pid);
-    setThreadId(id);
-    safeWritePreference(`areal-gui:thread:${pid}`, id);
+    commitSelection(pid, id);
     // 选择保留到下次握手；离线时不向旧 Host 发起打开或预热。
     if (services.reads && services.reads.status().connection !== "ready") return;
     await restoreConversation(owner, target?.state?.connected ? "open" : "connect");

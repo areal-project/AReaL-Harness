@@ -131,32 +131,54 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
   expect(html).toContain("Daily review");
 });
 
-it.each([false, true])(
-  "only hides templates for unavailable owners with history (%s)",
-  async (offlineHistory) => {
+it.each([
+  ["empty", false, true],
+  ["empty", true, false],
+  ["error", false, false],
+  ["pending", false, false],
+  ["partial", false, false],
+] as const)(
+  "only offers templates for confirmed empty catalogs (%s, history %s)",
+  async (state, offlineHistory, templates) => {
     const { projectCatalog } = await import("./task-center/catalogProjection.js");
     const { TaskList } = await import("./task-center/TaskList.js");
     const projects = [
       { id: "online", state: { connected: true }, hasTaskHistory: true },
       { id: "offline", state: { connected: false }, hasTaskHistory: offlineHistory },
     ];
-    const catalog = Object.fromEntries(
-      projects.map(({ id }) => [
-        id,
-        {
-          status: "ready" as const,
-          identity: { requestId: id, viewEpoch: 1 },
-          value: {
-            source: "live" as const,
-            readAt: 1,
-            connectionGeneration: 1,
-            coverage: { kind: "complete" },
-            data: [],
-            hasMore: false,
+    const catalog: Record<string, import("./task-center/catalogProjection.js").OwnerRead> =
+      Object.fromEntries(
+        projects.map(({ id }) => [
+          id,
+          {
+            status: "ready" as const,
+            identity: { requestId: id, viewEpoch: 1 },
+            value: {
+              source: "live" as const,
+              readAt: 1,
+              connectionGeneration: 1,
+              coverage: { kind: "complete" },
+              data: [],
+              hasMore: false,
+            },
           },
+        ]),
+      );
+    const identity = { requestId: "offline", viewEpoch: 1 };
+    if (state === "error" || state === "pending")
+      catalog.offline = { status: state, identity, message: "RESOURCE_UNAVAILABLE" };
+    if (state === "partial")
+      catalog.offline = {
+        status: "ready",
+        identity,
+        value: {
+          source: "published",
+          coverage: { kind: "partial" },
+          data: [],
+          hasMore: false,
+          readAt: 1,
         },
-      ]),
-    );
+      };
     const html = renderToStaticMarkup(
       <TaskList
         hidden={false}
@@ -173,6 +195,8 @@ it.each([false, true])(
       />,
     );
     expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
-    expect(html.includes("整理每日计划")).toBe(!offlineHistory);
+    expect(html.includes("整理每日计划")).toBe(templates);
+    if (state === "pending") expect(html).toContain("Reading tasks");
+    if (state === "error" || state === "partial") expect(html).toContain("Reload tasks");
   },
 );

@@ -876,6 +876,11 @@ it.each([
   { code: "ACTIVATION_BLOCKED", expectedError: false },
   {
     code: "ACTIVATION_BLOCKED",
+    failureFields: { activationReason: "activationIncomplete" },
+    expectedError: true,
+  },
+  {
+    code: "ACTIVATION_BLOCKED",
     failureFields: { causeCode: "credentialHostRestartRequired" },
     expectedError: true,
   },

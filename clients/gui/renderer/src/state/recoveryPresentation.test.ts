@@ -3,6 +3,7 @@ import {
   isTechnicalErrorMessage,
   recoveredOutcome,
   recoveryMessage,
+  recoverySettings,
   sameRecoveryOwner,
   type RecoveryOperation,
 } from "../recoveryPresentation.js";
@@ -163,14 +164,18 @@ test("a pending activation with an outstanding receipt does not claim the messag
 test.each([
   "credentialHostRestartRequired",
   "storageLocked",
+  "storageMissing",
   "storageAuthorizationRequired",
   "migrationBlocked",
 ] as const)("blocked activation presents %s without overriding unknown submission", (causeCode) => {
   const failure = { code: "ACTIVATION_BLOCKED", causeCode, message: "private detail" };
+  if (causeCode === "storageMissing") expect(recoverySettings(failure)).toBe("providers");
   const key =
-    causeCode === "migrationBlocked"
-      ? ("errors.MIGRATION_PENDING" as const)
-      : (`errors.${causeCode}` as const);
+    causeCode === "storageMissing"
+      ? "settings.modelSettings.storedCredentialMissing"
+      : causeCode === "migrationBlocked"
+        ? ("errors.MIGRATION_PENDING" as const)
+        : (`errors.${causeCode}` as const);
   expect(recoveryMessage(failure, "view")).toBe(catalogs["zh-CN"][key]);
   expect(recoveryMessage(failure, "operation", (id) => catalogs.en[id])).toBe(catalogs.en[key]);
   expect(recoveryMessage({ ...failure, recovery: { kind: "queryOriginal" } }, "view")).toBe(

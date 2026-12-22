@@ -67,6 +67,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   const empty =
     projectless || mode === "empty-project" || mode === "no-model" || mode === "schedule-empty";
   if (projectless) localStorage.removeItem("areal-gui:project");
+  const switching = mode === "sidebar-switch";
   const locked = mode === "credential-recovery";
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
@@ -106,6 +107,9 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       modelId,
       isDefault: modelId === longModel,
       available: true,
+      ...(mode === "credential-history" && index === 2 && modelId === longModel
+        ? { available: false, credentialState: "unavailable", unavailableReason: "storageLocked" }
+        : {}),
       reasoningEffortOptions: ["low", "high"],
     })),
     lastAcceptedModel: { model: { providerId: "test" }, modelId: shortModel },
@@ -118,6 +122,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   };
   const listeners = new Set<(value: Snapshot) => void>();
   const cache = new Set(["B", "N"]);
+  if (switching) cache.add("A");
   const turns: Data[] = [];
   const gates = new Map<string, () => void>();
   const hold = (name: string) => new Promise<void>((resolve) => gates.set(name, resolve));
@@ -139,9 +144,20 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
             revision: id === "A" ? revisionA : 1,
             model: {
               providerId: "test",
-              modelId: id === "B" ? shortModel : id === "A" ? modelA : longModel,
+              modelId: switching
+                ? shortModel
+                : id === "B"
+                  ? shortModel
+                  : id === "A"
+                    ? modelA
+                    : longModel,
             },
-            parameters: id === "A" ? { reasoningEffort: "high" } : {},
+            parameters:
+              switching && id === "A"
+                ? { serviceTier: "fast", reasoningEffort: "high" }
+                : id === "A"
+                  ? { reasoningEffort: "high" }
+                  : {},
             options: {
               permissionPreset: id === "B" ? "fullAccess" : id === "A" ? "ask" : "autoReview",
             },
@@ -360,6 +376,17 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
           return { routed: true, snapshot };
         }
         if (name !== "connect" || params.projectId !== "p2") return;
+        if (mode === "credential-history" && !events.includes("blocked")) {
+          events.push("blocked");
+          throw Object.assign(new Error("pending"), { code: "ACTIVATION_PENDING" });
+        }
+        if (mode === "blocked-history" && !events.includes("blocked")) {
+          events.push("blocked");
+          throw Object.assign(new Error("blocked"), {
+            code: "ACTIVATION_BLOCKED",
+            activationReason: "activationIncomplete",
+          });
+        }
         await hold("wake");
         connected = true;
         publish("H", "persisted");
@@ -367,6 +394,77 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       },
     },
     async command(name, params) {
+      if (switching && name === "library" && "operation" in params) {
+        events.push(String(params.operation));
+        if (params.operation === "settings" && "key" in params && "value" in params) {
+          snapshot = {
+            ...snapshot,
+            revision: (snapshot.revision ?? 0) + 1,
+            library: {
+              ...snapshot.library!,
+              settings: { ...snapshot.library?.settings, [params.key]: params.value },
+            },
+          };
+          for (const listener of listeners) listener(snapshot);
+        }
+        return { ok: true, value: snapshot };
+      }
+      if (
+        mode === "offline-catalog" &&
+        name === "tasks" &&
+        "projectId" in params &&
+        params.projectId === "p2" &&
+        "requestId" in params &&
+        "viewEpoch" in params
+      ) {
+        if (!events.includes("catalog-failed")) {
+          await hold("catalog-read");
+          events.push("catalog-failed");
+          return { ok: false, error: { code: "RESOURCE_UNAVAILABLE", message: "unavailable" } };
+        }
+        const { projectId, requestId, viewEpoch } = params;
+        events.push("published");
+        return {
+          ok: true,
+          value: {
+            projectId,
+            requestId,
+            viewEpoch,
+            errors: [],
+            hasMore: false,
+            owners: [
+              {
+                projectId,
+                status: "unobserved",
+                source: "published",
+                coverage: { kind: "snapshot" },
+                readAt: Date.now(),
+              },
+            ],
+            data: [
+              {
+                projectId,
+                projectName: "p2",
+                scope: "project",
+                mode: "scheduled",
+                id: "daily",
+                objectivePreview: "Daily review",
+                objectiveTruncated: false,
+                revision: 1,
+                paused: true,
+                cancelled: false,
+                enabled: false,
+                channelSequence: 0,
+                hasUnsettledWork: false,
+                runCount: 0,
+                pendingQuestions: 0,
+                skippedRuns: 0,
+                schedule: { at: 4102444800 },
+              },
+            ],
+          },
+        };
+      }
       if (
         mode === "skill-error" &&
         name === "resources" &&

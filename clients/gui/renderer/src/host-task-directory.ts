@@ -44,10 +44,23 @@ export function refreshTaskDirectory(
   const registered = new Set(projects.map((p) => p.projectId));
   for (const id of tasks.keys()) if (!registered.has(id)) tasks.delete(id);
   if (state.retryAt !== undefined && Date.now() < state.retryAt) return;
-  const ready = projects.filter((project) => project.state === "ready" && project.taskRevision);
-  const revisions = new Map(ready.map((project) => [project.projectId, project.taskRevision!]));
-  const changed = ready.filter(
-    (project) => taskReads.get(project.projectId) !== project.taskRevision,
+  // 冷启动失败或休眠的项目没有实时修订号。用一次被动目录读取取得已发布的任务，
+  // 后续只有进入实时新代次或移除项目才使这次读取失效。
+  const revisions = new Map<string, string>();
+  for (const project of projects) {
+    if (project.kind === "cloud" || project.projectId.startsWith("cloud-session:")) continue;
+    if (project.state === "ready" && project.taskRevision)
+      revisions.set(project.projectId, project.taskRevision);
+    else if (
+      project.state !== "ready" &&
+      (!tasks.has(project.projectId) || taskReads.get(project.projectId) === "published")
+    )
+      revisions.set(project.projectId, "published");
+  }
+  const changed = projects.filter(
+    (project) =>
+      revisions.has(project.projectId) &&
+      taskReads.get(project.projectId) !== revisions.get(project.projectId),
   );
   if (!changed.length && revisions.size === taskReads.size) return;
   const previous = new Map(taskReads);
@@ -74,8 +87,25 @@ export function refreshTaskDirectory(
         rows.set(projectId, [...(rows.get(projectId) ?? []), row]);
       }
 
-      for (const projectId of revisions.keys())
-        tasks.set(projectId, taskDirectory(rows.get(projectId) ?? []));
+      const failed = new Set(
+        Array.isArray(value.errors)
+          ? value.errors.filter(object).map((error) => error.projectId)
+          : [],
+      );
+      for (const project of projects) {
+        const projectId = project.projectId;
+        if (!revisions.has(projectId)) continue;
+        const owner = project.logicalProjectId ?? projectId;
+        const directory = taskDirectory(rows.get(projectId) ?? []);
+        // 失败、未覆盖和截断均不能证明旧行已删除。
+        if (
+          failed.has(ids.get(owner) ?? owner) ||
+          value.hasMore ||
+          revisions.get(projectId) === "published"
+        ) {
+          if (rows.has(projectId)) tasks.set(projectId, { ...tasks.get(projectId), ...directory });
+        } else tasks.set(projectId, directory);
+      }
       publish();
       if (typeof window === "undefined") return;
       const changedOwners = new Set(

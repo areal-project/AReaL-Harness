@@ -1,7 +1,7 @@
 import { EmptyState, Button } from "@areal/ui-web";
 import { useReadOnly, useLibraryReadOnly } from "../PlatformReadContext.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useLayoutEffect, useRef } from "react";
 import { SidebarSectionToggle } from "../app-shell/ApplicationNavigation.js";
 import { NavAddProjectIcon } from "../navigationIcons.js";
 import type { Data, Snapshot } from "../services.js";
@@ -79,6 +79,13 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   hasVisibleRows: boolean;
   pinnedProjects: readonly Data[];
 }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const positions = useRef({ active: 0, archived: 0 });
+  const list = archived ? "archived" : "active";
+  // 过滤会使浏览器把原列表的滚动位置截短。首帧绘制前恢复对应列表，搜索结果从顶部开始。
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = search ? 0 : positions.current[list];
+  }, [list, search]);
   const readOnly = useReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
   const { intl, locale, t } = useI18n();
@@ -176,7 +183,13 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   );
 
   return (
-    <div className="sidebar-scroll">
+    <div
+      className="sidebar-scroll"
+      ref={scroll}
+      onScroll={(event) => {
+        if (!search) positions.current[list] = event.currentTarget.scrollTop;
+      }}
+    >
       {(pinnedRows.length > 0 ||
         pinnedProjects.length > 0 ||
         (dragActiveType !== undefined && dragActiveType !== "section")) && (

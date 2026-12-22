@@ -334,6 +334,12 @@ export async function checkComposerBoundaries(browser, url, evidence) {
     "history",
     "browser-empty",
     "browser-file",
+    "sidebar-filter",
+    "rapid-switch",
+    "credential-history",
+    "blocked-history",
+    "offline-catalog",
+    "sidebar-switch",
     "credential-recovery",
     "schedule-time",
     "slash",
@@ -442,6 +448,145 @@ export async function checkComposerBoundaries(browser, url, evidence) {
           ["create"],
         );
         await shot("opened");
+      } else if (mode === "sidebar-filter") {
+        await page.setViewportSize({ width: 1050, height: 390 });
+        const scroll = page.locator(".sidebar-scroll");
+        await scroll.evaluate((el) => (el.scrollTop = 45));
+        const sample = async () =>
+          scroll.evaluate(async (el) => {
+            const frames = [];
+            for (let i = 0; i < 16; i++) {
+              await new Promise(requestAnimationFrame);
+              const heading = el.querySelector('[data-sidebar-drop-zone="projects"]');
+              const box = heading.getBoundingClientRect();
+              frames.push([el.clientWidth, el.scrollTop, box.height, box.width]);
+            }
+            return frames;
+          });
+        const active = await sample();
+        assert.ok(active[0][1] > 0);
+        await button("侧栏整理").click();
+        await page.getByTestId("sidebar-toggle-archive-item").click();
+        await page.getByTestId("sidebar-exit-archive").waitFor();
+        const archived = await sample();
+        await page.getByTestId("sidebar-exit-archive").click();
+        await page.getByTestId("task-item-B").first().waitFor();
+        const restored = await sample();
+        assert.deepEqual(
+          [...new Set([...active, ...archived, ...restored].map((f) => JSON.stringify(f)))],
+          [JSON.stringify(active[0]), JSON.stringify([active[0][0], 0, ...active[0].slice(2)])],
+        );
+        assert.deepEqual(restored, active);
+      } else if (mode === "rapid-switch") {
+        // 模拟另一窗口留下的旧偏好以及本窗口配额耗尽，当前用户点击必须仍为准。
+        await page.evaluate(() => {
+          localStorage.setItem("areal-gui:thread:p1", "D");
+          const save = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (key === "areal-gui:thread:p1") throw new DOMException("full", "QuotaExceededError");
+            save.call(this, key, value);
+          };
+        });
+        for (const id of ["D", "B", "C"])
+          await page
+            .getByTestId("task-item-" + id)
+            .first()
+            .click();
+        await page.waitForFunction(() => window.composerProbe.events.includes("C-live"));
+        const selected = await page.evaluate(async () => {
+          const frames = new Set();
+          for (let i = 0; i < 30; i++) {
+            await new Promise(requestAnimationFrame);
+            frames.add(document.querySelector('[data-view="workspace"]')?.dataset.threadId);
+          }
+          return [...frames];
+        });
+        assert.deepEqual(selected, ["C"]);
+      } else if (mode === "blocked-history" || mode === "credential-history") {
+        await page.getByTestId("task-item-H").first().click();
+        await page.waitForFunction(() => window.composerProbe.events.includes("blocked"));
+        await page.getByText("History", { exact: true }).first().waitFor();
+        assert.equal(await button("检查设置").count(), 1);
+        await button("重试加载对话").click();
+        await release("wake");
+        await button("检查设置").waitFor({ state: "hidden" });
+      } else if (mode === "offline-catalog") {
+        await button("定时任务").click();
+        const list = page.getByTestId("task-center-list");
+        await page.waitForFunction(() => window.composerProbe.waiting("catalog-read"));
+        assert.match(await list.innerText(), /正在读取任务/);
+        await release("catalog-read");
+        await button("重新加载任务").waitFor();
+        assert.doesNotMatch(await list.innerText(), /整理每日计划/);
+        assert.equal(
+          await list.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).count(),
+          1,
+        );
+        await button("重新加载任务").click();
+        await list.locator('[data-task-id="daily"]').waitFor();
+        assert.match(await list.innerText(), /Daily review/);
+        assert.equal(await page.evaluate(() => window.composerProbe.waiting("wake")), false);
+      } else if (mode === "sidebar-switch") {
+        const row = (id) => page.getByTestId("task-item-" + id).first();
+        const selected = async (id) =>
+          page
+            .locator('[data-testid="task-item-' + id + '"][aria-current="page"]')
+            .first()
+            .waitFor();
+        await row("B").click();
+        await selected("B");
+        await page.getByTestId("context-meter").waitFor();
+        const positions = async () =>
+          page.evaluate(async () => {
+            const frames = [];
+            for (let i = 0; i < 30; i++) {
+              await new Promise(requestAnimationFrame);
+              const x = (name) =>
+                document.querySelector('[data-testid="' + name + '"]')?.getBoundingClientRect()
+                  .left;
+              const scroll = document.querySelector(".sidebar-scroll");
+              frames.push([
+                x("context-meter"),
+                x("composer-model-trigger"),
+                scroll.clientWidth,
+                scroll.scrollTop,
+                document.querySelector('[data-testid="task-item-B"]')?.getBoundingClientRect().top,
+              ]);
+            }
+            return frames;
+          });
+        const frames = await positions();
+        await row("A").click();
+        await selected("A");
+        frames.push(...(await positions()));
+        await button("侧栏整理").click();
+        await page.getByText("项目内任务排序", { exact: true }).hover();
+        await page.getByRole("menuitemradio", { name: "优先处理" }).click();
+        await page.waitForFunction(() => window.composerProbe.events.includes("settings"));
+        frames.push(...(await positions()));
+        const box = await row("B").boundingBox();
+        const x = box.x + box.width / 2,
+          y = box.y + box.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 8, y, { steps: 3 });
+        const dragging = await page.locator('[data-sidebar-dragging="true"]').count();
+        await page.mouse.up();
+        const delta = frames[0].map(
+          (_, i) => Math.max(...frames.map((f) => f[i])) - Math.min(...frames.map((f) => f[i])),
+        );
+        assert.deepEqual({ dragging, delta }, { dragging: 0, delta: [0, 0, 0, 0, 0] });
+        await selected("B");
+        await row("C").click();
+        await row("B").click();
+        await selected("B");
+        await positions();
+        await selected("B");
+        assert.ok(!(await events()).includes("dropSidebar"));
+        assert.doesNotMatch(
+          await page.locator("body").innerText(),
+          /尚未确认操作结果|还不确定这次操作是否完成/,
+        );
       } else if (mode === "credential-recovery") {
         await page.evaluate(() => window.composerProbe.hibernate());
         await input.fill("保留草稿");

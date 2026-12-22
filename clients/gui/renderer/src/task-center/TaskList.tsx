@@ -1,4 +1,4 @@
-import { Button, Input, DelayedVisible } from "@areal/ui-web";
+import { Button, Input } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState, type RefObject } from "react";
@@ -49,7 +49,15 @@ export function TaskList({
       row.mode === "scheduled" &&
       (row.objectivePreview ?? row.objective).toLowerCase().includes(search.toLowerCase()),
   );
+  const incompleteRead = projects.some(({ id }) => {
+    const read = catalog[id];
+    return (
+      read?.status === "error" ||
+      (read?.status === "ready" && ["partial", "requiresCore"].includes(read.value.coverage.kind))
+    );
+  });
   const showTemplates =
+    !incompleteRead &&
     !readOnly &&
     connected &&
     catalogSupported &&
@@ -163,10 +171,13 @@ export function TaskList({
             />
           );
         })}
-        {!listed.length && (
-          <DelayedVisible active={initialLoading}>
-            <p role="status">{t("operations.schedules.readingCatalog")}</p>
-          </DelayedVisible>
+        {!listed.length && initialLoading && (
+          <p role="status">{t("operations.schedules.readingCatalog")}</p>
+        )}
+        {connected && catalogSupported && incompleteRead && !initialLoading && (
+          <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
+            {t("operations.schedules.retryCatalog")}
+          </Button>
         )}
         {(
           [

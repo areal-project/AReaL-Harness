@@ -287,7 +287,7 @@ export function TaskCenter(props: TaskCenterProps) {
                           hasMore: result.hasMore,
                         }
                       : ownerRows(previous[owner.id]),
-                    explicit,
+                    explicit: !!retryProjectId,
                   },
                 }));
                 continue;
@@ -326,7 +326,7 @@ export function TaskCenter(props: TaskCenterProps) {
                   identity,
                   message: currentErrorText(cause),
                   previous: ownerRows(previous[owner.id]),
-                  explicit,
+                  explicit: !!retryProjectId,
                 },
               }));
             }

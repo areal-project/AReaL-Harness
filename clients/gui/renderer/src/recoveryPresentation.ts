@@ -137,6 +137,8 @@ export function blockedActivationMessage(
   t: Translate = currentTranslate,
 ) {
   switch (causeCode) {
+    case "storageMissing":
+      return t("settings.modelSettings.storedCredentialMissing");
     case "workspaceMissing":
       return t("recovery.workspaceMissing");
     case "credentialHostRestartRequired":
@@ -292,9 +294,12 @@ export function recoveryMessage(
 export function recoverySettings(failure: RecoveryFailure): RecoveryNotice["settings"] {
   if (
     failure.code === "ACTIVATION_BLOCKED" &&
-    (["storageLocked", "storageAuthorizationRequired", "credentialHostRestartRequired"].includes(
-      String(failure.causeCode),
-    ) ||
+    ([
+      "storageMissing",
+      "storageLocked",
+      "storageAuthorizationRequired",
+      "credentialHostRestartRequired",
+    ].includes(String(failure.causeCode)) ||
       (!failure.causeCode && failure.activationReason === "activationIncomplete"))
   )
     return "providers";

@@ -38,12 +38,13 @@ fn require_published_catalog(catalog: &Value) -> Result<()> {
     }
     Ok(())
 }
+const CATALOG_UNAVAILABLE: &str = "任务目录暂不可用，尚不能确认实时状态";
 fn catalog_error_message(error: &anyhow::Error) -> String {
     // 仅公开目录合同中的有限原因，不把进程 stderr 或传输错误带给客户端。
     error
         .downcast_ref::<CatalogRequiresCore>()
         .map(ToString::to_string)
-        .unwrap_or_else(|| "任务目录暂不可用，尚不能确认实时状态".into())
+        .unwrap_or_else(|| CATALOG_UNAVAILABLE.into())
 }
 #[derive(Clone)]
 struct Owner {
@@ -53,10 +54,11 @@ struct Owner {
     name: String,
     independent: bool,
 }
-async fn owners(host: &Host, params: &Value) -> Result<Vec<Owner>> {
-    owners_with_cloud(host, params, false).await
+struct CatalogOwners {
+    available: Vec<Owner>,
+    unavailable: Vec<String>,
 }
-async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> Result<Vec<Owner>> {
+async fn owners(host: &Host, params: &Value, include_cloud: bool) -> Result<CatalogOwners> {
     let view = host.read_models.shell(host).await?;
     let native_projects =
         super::worktree_catalog::saved_projects(&host.home.join("workbench/native"))?;
@@ -76,6 +78,7 @@ async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> 
         .iter()
         .find(|nav| Some(nav.source_id.as_str()) == source);
     let mut result = Vec::new();
+    let mut unavailable = Vec::new();
     for project in &view.projects {
         // 云端会话在 ShellView 中以虚拟项目呈现，仅承载远端对话，不拥有本地任务目录或执行槽位。
         if !include_cloud
@@ -107,11 +110,22 @@ async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> 
                     .and_then(|row| row["logicalProjectId"].as_str())
             })
             .unwrap_or(&project.project_id);
-        let logical = view
+        let Some(logical) = view
             .projects
             .iter()
             .find(|entry| entry.project_id == logical_id)
-            .context("RESOURCE_UNAVAILABLE")?;
+        else {
+            // 孤立工作树不能阻断其他项目的定向目录读取，访问它本身仍须拒绝。
+            if let Some(id) = params["projectId"].as_str() {
+                ensure!(
+                    id != logical_id && id != project.project_id && id != public_id(project),
+                    "RESOURCE_UNAVAILABLE"
+                );
+            } else {
+                unavailable.push(public_id(project));
+            }
+            continue;
+        };
         let public = public_id(logical);
         let execution = (logical_id != project.project_id).then(|| public_id(project));
         if params["projectId"]
@@ -153,7 +167,10 @@ async fn owners_with_cloud(host: &Host, params: &Value, include_cloud: bool) -> 
         params["projectId"].is_null() || !result.is_empty(),
         "RESOURCE_UNAVAILABLE"
     );
-    Ok(result)
+    Ok(CatalogOwners {
+        available: result,
+        unavailable,
+    })
 }
 fn owner_home(host: &Host, params: &Value) -> Result<std::path::PathBuf> {
     super::library_store::source_home(host, params["sourceId"].as_str().unwrap_or("host"))
@@ -170,7 +187,7 @@ async fn resolve_project_with_cloud(
         .as_str()
         .or_else(|| params["projectId"].as_str())
         .context("INVALID_PARAMS")?;
-    let candidates = owners_with_cloud(host, params, include_cloud).await?;
+    let candidates = owners(host, params, include_cloud).await?.available;
     let selected: Vec<_> = candidates
         .iter()
         .filter(|owner| {
@@ -368,7 +385,14 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
     let mut owner_states = BTreeMap::<String, Value>::new();
     let mut has_more = false;
     // 多项目/多工作树并发读取目录并保持输入顺序，避免按项目串行叠加延迟。
-    let results = futures_util::future::join_all(owners(host, params).await?.into_iter().map(
+    let catalog = owners(host, params, false).await?;
+    for id in catalog.unavailable {
+        owner_states.insert(id.clone(), json!({"projectId":id,"status":"error"}));
+        errors.push(
+            json!({"projectId":id,"code":"TASK_CATALOG_READ_FAILED","message":CATALOG_UNAVAILABLE}),
+        );
+    }
+    let results = futures_util::future::join_all(catalog.available.into_iter().map(
         |owner| async move {
             let result: Result<(Vec<Value>, bool, Value)> = async {
                 let live = operation != "preview"
@@ -1364,6 +1388,80 @@ mod tests {
                 .registration
                 .data_dir
                 .exists()
+        );
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_project_reads_published_schedule_despite_unrelated_orphan() {
+        use areal_engine::{Engine, Limits, model::ChatModel};
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+        let registration = host.slots.borrow()["project"].registration.clone();
+        let data = &registration.data_dir;
+        storage::private_dir(data).unwrap();
+        storage::write(&data.join("service-workspace"), &registration.workspace).unwrap();
+        // 先用真正的引擎发布目录，再完全关闭引擎，模拟冷启动时只有磁盘记录。
+        storage::private_dir(&data.join("desktop")).unwrap();
+        storage::write(
+            &data.join("desktop/task-mode.json"),
+            &json!({"version":3,"tasks":{"daily":{
+            "id":"daily","revision":1,"channelSequence":0,"owner":"owner",
+            "mode":"scheduled","interactionMode":"interactive","objective":"Daily review",
+            "threadId":null,"schedule":{"at":4102444800_i64,"intervalSeconds":1},
+            "nextRunAt":4102444800_i64,"paused":false,"cancelled":false,
+            "tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,
+            "runs":[],"messages":[]
+        }},"receipts":[]}),
+        )
+        .unwrap();
+        let model = ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None).unwrap();
+        let engine = Engine::open(data, std::sync::Arc::new(model), Limits::default()).unwrap();
+        engine.shutdown().await;
+        drop(engine);
+        host.slots.borrow_mut().get_mut("project").unwrap().state = "failed".into();
+        let mut other = registration.clone();
+        other.project_id = "orphan".into();
+        other.workspace = root.path().join("other");
+        other.data_dir = host.home.join("other-data");
+        storage::private_dir(&other.workspace).unwrap();
+        let native = host.home.join("workbench/native");
+        storage::private_dir(&native).unwrap();
+        storage::write(
+            &native.join("projects.json"),
+            &json!([{"id":"orphan","root":other.workspace,"logicalProjectId":"removed"}]),
+        )
+        .unwrap();
+        host.slots
+            .borrow_mut()
+            .insert("orphan".into(), super::super::Slot::imported(other));
+        let result = read(
+            &host,
+            "local",
+            &json!({"operation":"observe","projectId":"project"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["owners"][0]["source"], "published");
+        assert_eq!(result["data"][0]["id"], "daily");
+        let batch = read(&host, "local", &json!({"operation":"observe"}))
+            .await
+            .unwrap();
+        assert_eq!(batch["data"][0]["id"], "daily");
+        assert_eq!(batch["errors"][0]["projectId"], "orphan");
+        assert_eq!(host.slots.borrow()["project"].state, "failed");
+        assert_eq!(
+            std::fs::read_dir(host.home.join("host/operations"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert!(
+            read(
+                &host,
+                "local",
+                &json!({"operation":"observe","projectId":"orphan"})
+            )
+            .await
+            .is_err()
         );
     }
     #[tokio::test(flavor = "current_thread")]

@@ -130,12 +130,18 @@
   flex-direction: column;
   flex-shrink: 0;
 }
+/* 侧栏筛选前后共用滚动条留白，设置角标与会话状态列保持对齐。 */
+.sidebar-scroll,
+.sidebar-footer {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
 .sidebar-scroll {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 0 var(--spacing-inline) var(--spacing-field);
-  scrollbar-width: thin;
 }
 @media not all and ((prefers-contrast: more) or (forced-colors: active)) {
   .sidebar-scroll {
@@ -147,6 +153,7 @@
   }
 }
 .sidebar-footer {
+  overflow: hidden;
   height: var(--shell-bar-height);
   min-height: var(--shell-bar-height);
   flex-shrink: 0;

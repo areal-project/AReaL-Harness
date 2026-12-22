@@ -62,7 +62,8 @@ type SidebarDragActivatorContextValue = {
 
 const SidebarDragActivatorContext = createContext<SidebarDragActivatorContextValue | null>(null);
 // 必须模块级稳定引用：内联对象会导致 @dnd-kit useSensor 每帧重建并唤醒全部 200+ 个 draggable/droppable 订阅者。
-const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
+// 行本身也是点击目标，给按下到抬起间的指针漂移留出空间，避免误提交排序。
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 10 } };
 
 /**
  * 指针与键盘拖拽共用的单一落点边缘判定函数，供碰撞检测、落点预览与提交三处一致复用（Round 3 N7）。
@@ -306,7 +307,14 @@ export function SidebarDragSurface({
         {...props}
         onPointerDown={(event) => {
           onPointerDown?.(event);
-          pointerDownFromDrag?.(event);
+          if (
+            !event.defaultPrevented &&
+            !(
+              event.target instanceof Element &&
+              event.target.closest("[data-sidebar-drag-handle], [aria-haspopup]")
+            )
+          )
+            pointerDownFromDrag?.(event);
         }}
         draggable={false}
         ref={(element: HTMLElement | null) => {

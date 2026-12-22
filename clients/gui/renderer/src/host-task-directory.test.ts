@@ -75,3 +75,37 @@ it("retains the last directory across disconnect and evicts removed projects", (
   refresh([]);
   expect(tasks.size).toBe(0);
 });
+
+it("keeps published rows in a cold failed project when individual reads are unavailable", async () => {
+  const state: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
+  const workbench = vi.fn(async () => ({
+    data: [{ id: "daily", projectId: "offline", mode: "scheduled" }],
+    owners: [
+      {
+        projectId: "offline",
+        status: "unobserved",
+        source: "published",
+        coverage: { kind: "snapshot" },
+      },
+    ],
+    errors: [],
+    hasMore: false,
+  }));
+  const projects = [{ projectId: "canonical", state: "failed" }] as ShellProject[];
+  const refresh = () =>
+    refreshTaskDirectory(
+      { workbench } as unknown as HostClient,
+      projects,
+      new Map([["canonical", "offline"]]),
+      state,
+      refresh,
+    );
+  refresh();
+  await vi.waitFor(() =>
+    expect(state.tasks.get("canonical")?.daily).toMatchObject({ id: "daily" }),
+  );
+  expect(workbench).toHaveBeenCalledExactlyOnceWith("tasks.read", {
+    operation: "observe",
+    limit: 1024,
+  });
+});
