@@ -163,6 +163,10 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
         .count();
     let keep_short_models =
         turn.status != TurnStatus::InProgress && model_count <= MAX_CONVERSATION_SHORT_TURN_MODELS;
+    // 长轮次的总用量累计了所有请求。历史阅读只需额外保留最后一次模型调用来估算上下文。
+    let last_model = (turn.status == TurnStatus::Completed)
+        .then(|| raw.iter().rposition(|activity| activity.kind == "model"))
+        .flatten();
     let mut kept_indices: Vec<usize> = Vec::new();
     let mut in_progress_model_indices: Vec<usize> = Vec::new();
     for (index, activity) in raw.iter().enumerate() {
@@ -174,6 +178,7 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
                     .as_deref()
                     .is_some_and(|logical| retry_logical_ids.contains(logical))
                     || keep_short_models
+                    || last_model == Some(index)
                 {
                     kept_indices.push(index);
                 } else if turn.status == TurnStatus::InProgress {
@@ -1475,6 +1480,26 @@ fn assemble_page(
 mod conversation_projection_tests {
     use super::*;
     use areal_protocol::desktop::{DesktopState, Interaction, PermissionGrant};
+
+    #[test]
+    fn conversation_projection_keeps_final_request_usage_for_long_turns() {
+        let activities: Vec<_> = (1..=30)
+            .map(|i| {
+                json!({
+                    "id": format!("request-{i}"), "kind":"model", "label":"request",
+                    "startedAtMs":i, "status":"completed",
+                    "usage":{"inputTokens":i * 1000, "outputTokens":200}
+                })
+            })
+            .collect();
+        let turn: Turn = serde_json::from_value(json!({
+            "id":"long","status":"completed","items":[], "trace":{"activities":activities}
+        }))
+        .unwrap();
+        let trace = conversation_turn_trace(&turn);
+        assert_eq!(trace["activities"].as_array().unwrap().len(), 1);
+        assert_eq!(trace["activities"][0]["usage"]["inputTokens"], 30000);
+    }
 
     #[test]
     fn conversation_projection_defers_oversized_pending_and_bounds_empty_active_turn() {

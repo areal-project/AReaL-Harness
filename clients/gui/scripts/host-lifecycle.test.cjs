@@ -1995,7 +1995,8 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
     harnessHome: join(root, "harness"),
     binary: process.execPath,
     prerequisiteCheck: async () => {},
-    showMessageBox: async () => {
+    showMessageBox: async ({ message }) => {
+      assert.doesNotMatch(message, /CLI|active tasks|活动任务/);
       dialogCalls++;
       return { response: 1, checkboxChecked: false };
     },
@@ -2018,6 +2019,12 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
   assert.equal(backend.connectionState.state, "unavailable");
   assert.match(backend.connectionState.message ?? "", /11617/);
 
+  backend.desktopOwner.connect = async () => {
+    throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+  };
+  await assert.rejects(backend.init(), { code: "HOST_IDENTITY_CHANGED" });
+  assert.equal(backend.connectionState.state, "unavailable");
+  assert.match(backend.connectionState.message, /重新连接|Reconnect/);
   backend.desktopOwner.connect = async () => {
     throw Object.assign(new Error("Desktop startup canceled"), { code: "LIFECYCLE_CANCELED" });
   };

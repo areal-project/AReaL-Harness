@@ -3,7 +3,8 @@ import type { PlatformServices } from "../src/services";
 
 export function coldNavigation(base: PlatformServices): PlatformServices {
   const identity = { connectionId: "socket", gatewayGeneration: "gateway" };
-  const ready = new Set(["home"]);
+  const switching = location.hash === "#switch";
+  const ready = new Set(switching ? ["home", "cold"] : ["home"]);
   const events: string[] = [];
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const projects = ["home", "cold", "tree", "early", "fail", "rapid"].map((projectId) => ({
@@ -144,9 +145,23 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
                     },
                   },
                   turns: [
+                    ...(switching && id === "cold"
+                      ? Array.from({ length: 80 }, (_, i) => ({
+                          id: "prior-turn-" + i,
+                          status: "completed",
+                          items: [
+                            {
+                              id: "prior-message-" + i,
+                              type: "agentMessage",
+                              phase: "final_answer",
+                              text: "Paragraph ".repeat(20 + (i % 7)),
+                            },
+                          ],
+                        }))
+                      : []),
                     {
                       id: "turn-" + id,
-                      status: "completed",
+                      status: switching && id === "cold" ? "inProgress" : "completed",
                       items: [
                         {
                           id: "prior-" + id,
@@ -157,8 +172,22 @@ export function coldNavigation(base: PlatformServices): PlatformServices {
                           id: "answer-" + id,
                           type: "agentMessage",
                           phase: "final_answer",
-                          text: "History " + id,
+                          text:
+                            switching && id === "cold"
+                              ? "History cold\n\n" + "Long paragraph. ".repeat(130)
+                              : "History " + id,
                         },
+                        ...(switching && id === "cold"
+                          ? [
+                              {
+                                id: "running",
+                                type: "dynamicToolCall",
+                                tool: "fs_read",
+                                arguments: { path: "sample.txt" },
+                                status: "inProgress",
+                              },
+                            ]
+                          : []),
                       ],
                     },
                   ],

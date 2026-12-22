@@ -89,14 +89,15 @@ export function useDraftEditor(
   const chosenProfile = resolveDraftProfile(project, profileSelection);
   const [menuAnchor, setMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [model, setModel] = useState<string | null>(() => localStorage.getItem(`${key}:model`));
-  const { effectiveModel, currentModel, effort, serviceTier, notice } = draftModelSelection(
-    project,
-    chosenProfile,
-    model,
-    efforts,
-    requestedServiceTier,
-    savedModelEfforts,
-  );
+  const { effectiveModel, currentModel, effort, serviceTier, notice, credentialBlock } =
+    draftModelSelection(
+      project,
+      chosenProfile,
+      model,
+      efforts,
+      requestedServiceTier,
+      savedModelEfforts,
+    );
   const preferenceNotice =
     notice === "remembered-unavailable"
       ? t("chat.composer.previousModelUnavailable")
@@ -113,6 +114,7 @@ export function useDraftEditor(
       !readOnly &&
       !conversationSubmitReadOnly &&
       !conversationCreateReadOnly &&
+      !credentialBlock &&
       backendReady &&
       project.id !== "projectless",
   });
@@ -121,7 +123,7 @@ export function useDraftEditor(
   const executionReady = backendReady && !!project.state?.connected;
   const modelReady = executionReady || (backendReady && !!prepareProject && modelCatalogReady);
   const modelSelectionDisabled = editLocked || !modelReady;
-  const submitDisabled = busy || modelSelectionDisabled || !effectiveModel;
+  const submitDisabled = busy || modelSelectionDisabled || !!credentialBlock || !effectiveModel;
   const models = draftModelChoices(project, effectiveModel, currentModel);
   const desktopUnsupported =
     conversationSubmitReadOnly ||
@@ -185,6 +187,7 @@ export function useDraftEditor(
     ...draft,
     t,
     comments,
+    credentialBlock,
     currentModel,
     effectiveModel,
     effort,

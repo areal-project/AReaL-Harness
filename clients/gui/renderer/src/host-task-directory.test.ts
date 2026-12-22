@@ -64,3 +64,14 @@ describe("task directory refresh", () => {
     expect(state.tasks.get("host")).toMatchObject({ task: { id: "task" } });
   });
 });
+
+it("retains the last directory across disconnect and evicts removed projects", () => {
+  const tasks = new Map([["p", { a: { id: "a" } }]]);
+  const state = { tasks, reads: new Map([["p", "r"]]) };
+  const refresh = (projects: ShellProject[]) =>
+    refreshTaskDirectory({} as HostClient, projects, new Map(), state, vi.fn());
+  refresh([{ projectId: "p", state: "stopped" } as ShellProject]);
+  expect(tasks.get("p")).toEqual({ a: { id: "a" } });
+  refresh([]);
+  expect(tasks.size).toBe(0);
+});

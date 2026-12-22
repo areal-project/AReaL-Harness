@@ -714,6 +714,10 @@ export const errorMessages = {
     "zh-CN": "项目暂时无法启动，草稿已保留。",
     en: "The project couldn’t start. Your draft is saved.",
   },
+  "errors.activationIncomplete": {
+    "zh-CN": "项目启动未完成。请检查模型凭据和系统钥匙串访问权限后重试。",
+    en: "Project startup didn’t finish. Check model credentials and Keychain access, then retry.",
+  },
   "errors.activationBlockedConnect": {
     "zh-CN": "项目暂时无法启动，请重试或查看详情。",
     en: "The project couldn’t start. Try again or view the details.",

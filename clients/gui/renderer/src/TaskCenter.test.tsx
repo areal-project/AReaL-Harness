@@ -91,3 +91,42 @@ describe("TaskCenter catalog diagnosis", () => {
     expect(trimmed).toBe("First reason\nSecond reason");
   });
 });
+
+it("keeps scheduled rows and summarizes disconnected projects once", async () => {
+  const { projectCatalog } = await import("./task-center/catalogProjection.js");
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const projects = ["a", "b"].map((id) => ({
+    id,
+    name: id,
+    state: {
+      connected: false,
+      tasks: { t: { mode: "scheduled", id: "t", objective: "Daily review", paused: true } },
+    },
+  }));
+  const catalog = Object.fromEntries(
+    projects.map((p) => [
+      p.id,
+      { status: "error" as const, message: "offline", identity: { requestId: p.id, viewEpoch: 1 } },
+    ]),
+  );
+  const projection = projectCatalog(projects, catalog, true, "", 1);
+  expect(projection.listed).toHaveLength(2);
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={projects}
+      catalog={catalog}
+      projection={projection}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
+  expect(html).not.toContain("task-catalog-error");
+  expect(html).toContain("Daily review");
+});

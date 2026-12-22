@@ -1103,6 +1103,11 @@ function DraftConversation() {
               modelCatalogReady={Boolean(
                 project.models?.length || project.core?.features?.conversation,
               )}
+              restorationBanner={
+                startup.restorationFailed && !projectUserState(project).canAct
+                  ? startup.restorationError
+                  : undefined
+              }
               prepareProject={prepareProject}
               action={action}
               readAction={resourceAction}

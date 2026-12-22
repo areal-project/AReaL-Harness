@@ -40,6 +40,9 @@ export function refreshTaskDirectory(
   publish: () => void,
 ) {
   const { tasks, reads: taskReads } = state;
+  // 断连不等于删除。保留目录快照，直到项目移除或新目录覆盖。
+  const registered = new Set(projects.map((p) => p.projectId));
+  for (const id of tasks.keys()) if (!registered.has(id)) tasks.delete(id);
   if (state.retryAt !== undefined && Date.now() < state.retryAt) return;
   const ready = projects.filter((project) => project.state === "ready" && project.taskRevision);
   const revisions = new Map(ready.map((project) => [project.projectId, project.taskRevision!]));
@@ -53,10 +56,7 @@ export function refreshTaskDirectory(
   const current = () =>
     taskReads.size === revisions.size &&
     [...revisions].every(([projectId, revision]) => taskReads.get(projectId) === revision);
-  if (!revisions.size) {
-    tasks.clear();
-    return;
-  }
+  if (!revisions.size) return;
   const hostIds = new Map([...ids].map(([hostId, alias]) => [alias, hostId]));
   void client
     .workbench("tasks.read", {
@@ -73,7 +73,7 @@ export function refreshTaskDirectory(
         const projectId = hostIds.get(owner) ?? owner;
         rows.set(projectId, [...(rows.get(projectId) ?? []), row]);
       }
-      tasks.clear();
+
       for (const projectId of revisions.keys())
         tasks.set(projectId, taskDirectory(rows.get(projectId) ?? []));
       publish();

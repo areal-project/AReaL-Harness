@@ -308,6 +308,27 @@ describe("useContextUsage stability during active turns", () => {
     vi.unstubAllGlobals();
   });
 
+  it("backfills a disconnected long turn from its last model call and recorded capacity", async () => {
+    const action = vi.fn();
+    const thread = makeThread({ status: "completed" });
+    Object.assign(thread.turns[0], {
+      configuration: { contextWindow: { windowTokens: 128000 } },
+      usage: { inputTokens: 3100000, outputTokens: 3200 },
+      generation: { usageRequests: 30 },
+      trace: {
+        activities: [
+          { kind: "model", status: "completed", usage: { inputTokens: 60000, outputTokens: 3200 } },
+          { kind: "tool" },
+        ],
+      },
+    });
+    const project = { ...makeProject({ connected: false }), models: [] };
+    const hook = mountHook({ project, thread, action });
+    expect(hook.current().historical).toEqual({ tokens: 63200, windowTokens: 128000 });
+    expect(action).not.toHaveBeenCalled();
+    hook.update({ thread: makeThread({ id: "t2", status: "completed" }) });
+    expect(hook.current().historical).toBeUndefined();
+  });
   it("keeps the displayed context reading stable when items stream in on the same thread", async () => {
     const queue: Array<ReturnType<typeof deferred<ContextUsageResponse>>> = [];
     const action = vi.fn(() => {
@@ -604,4 +625,14 @@ describe("useContextUsage stability during active turns", () => {
       estimate: { tokens: 70_000 },
     });
   });
+});
+
+it("uses the last recorded request, never cumulative multi-request usage, for historical context", async () => {
+  const { historicalContext } = await import("./contextUsage.js");
+  const usage = { inputTokens: 60000, outputTokens: 3200, cachedInputTokens: 10000 };
+  const prior = { usage: { ...usage, inputTokens: 3100000 }, generation: { usageRequests: 30 } };
+  const last = { usage, generation: { usageRequests: 1 } };
+  expect(historicalContext([prior, last], 128000)).toEqual({ tokens: 63200, windowTokens: 128000 });
+  expect(historicalContext([prior], 128000)).toBeUndefined();
+  expect(historicalContext([last], 0)).toBeUndefined();
 });

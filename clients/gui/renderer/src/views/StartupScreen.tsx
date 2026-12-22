@@ -43,7 +43,7 @@ export function StartupScreen({
   onSettings: () => void;
   onRetry: () => void;
   onBackendAction: (kind: BackendStatusAction) => void;
-  onQuit: () => void;
+  onQuit: () => void | Promise<void>;
 }) {
   const { t } = useI18n();
   const appQuitting = useIsQuitting();
@@ -148,7 +148,7 @@ export function StartupScreen({
   const showDiagnosticsDisclosure = actionable || delayed;
   const requestQuit = () => {
     setQuitRequested(true);
-    onQuit();
+    void Promise.resolve(onQuit()).finally(() => setQuitRequested(false));
   };
   const diagnostics = showDiagnosticsDisclosure && (
     <Disclosure

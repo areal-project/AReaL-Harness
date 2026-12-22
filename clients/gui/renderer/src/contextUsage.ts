@@ -45,6 +45,30 @@ export function resetContextUsageCache() {
   contextUsageCache.clear();
 }
 
+// 每轮 usage 可能累计多次模型请求，优先使用末次请求，不能把多次累计量当作窗口占用。
+export function historicalContext(
+  turns: readonly Data[] | undefined,
+  windowTokens: number | undefined,
+) {
+  const last = turns?.at(-1);
+  if (!last || !windowTokens || windowTokens <= 0 || !Number.isFinite(windowTokens)) return;
+  const activities = last.trace?.activities;
+  const request = Array.isArray(activities)
+    ? activities.findLast((a) => a.kind === "model")
+    : undefined;
+  const usage = request
+    ? request.status === "completed"
+      ? request.usage
+      : undefined
+    : last.generation?.usageRequests > 1 || last.generation?.missingUsageRequests > 0
+      ? undefined
+      : last.usage;
+  if (!usage) return;
+  const tokens = usage.inputTokens + usage.outputTokens;
+  if (Number.isFinite(tokens) && tokens > 0 && tokens <= windowTokens)
+    return { tokens, windowTokens };
+}
+
 export function useContextUsage(
   project: Data,
   thread: Data | undefined,
@@ -211,7 +235,23 @@ export function useContextUsage(
       window.clearInterval(timer);
     };
   }, [enabled, active, scopeKey, read]);
-  return { result: acceptedScope.current === scopeKey ? result : initialCached, error, busy, read };
+  const current = acceptedScope.current === scopeKey ? result : initialCached;
+  const historical =
+    !active &&
+    current?.contextUsage.kind !== "ready" &&
+    current?.contextUsage.reason !== "instructionBasisChanged"
+      ? historicalContext(
+          thread?.turns,
+          current?.contextUsage.budget?.windowTokens ??
+            last?.configuration?.contextWindow?.windowTokens ??
+            config?.contextWindow?.windowTokens ??
+            selectedModel?.effectiveContextWindowTokens ??
+            config?.resolvedParameters?.contextWindowTokens ??
+            selectedModel?.contextWindowTokens ??
+            selectedModel?.parameters?.contextWindowTokens,
+        )
+      : undefined;
+  return { result: current, historical, error, busy, read };
 }
 
 export const tokenCount = (value: number) =>

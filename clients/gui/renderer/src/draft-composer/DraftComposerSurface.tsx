@@ -1,3 +1,4 @@
+import { visibleDraftError } from "../draftComposerState.js";
 import { ComposerDock, UserMessageBubble } from "@areal/harness-ui/compositions";
 import {
   FileTrigger,
@@ -36,6 +37,7 @@ export function renderDraftComposerSurface(
     appEntries = [],
     surfaceLayout = "default",
     onAnnotate,
+    restorationBanner,
     preparationStatus,
   }: DraftComposerProps,
   editor: DraftEditor,
@@ -207,7 +209,7 @@ export function renderDraftComposerSurface(
         />
       )}
 
-      {draftError && (
+      {visibleDraftError(draftError, restorationBanner) && (
         <FeedbackNotice
           tone="error"
           message={isTechnicalErrorMessage(draftError) ? t("recovery.operationFailed") : draftError}
@@ -261,12 +263,16 @@ export function renderDraftComposerSurface(
                 !skills.selected.length)
           }
           blockedSubmitMessage={
-            modelReady && project.modelCatalogReady && !project.models.length && !desktopUnsupported
+            editor.credentialBlock ??
+            (modelReady &&
+            project.modelCatalogReady &&
+            !project.models.length &&
+            !desktopUnsupported
               ? t("chat.composer.connectBeforeSending")
-              : undefined
+              : undefined)
           }
           submitDisabledReason={
-            desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined
+            desktopUnsupported && !goalMode ? t("backend.updateRequired") : editor.credentialBlock
           }
           submitting={busy}
           submitLabel={goalMode ? "开始目标" : "发送"}

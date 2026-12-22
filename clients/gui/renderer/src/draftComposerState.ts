@@ -26,6 +26,10 @@ function readSavedModelEfforts(): Record<string, string> {
   return safeReadPreferenceJson<Record<string, string>>(MODEL_EFFORTS_STORAGE_KEY, {}, isEffortMap);
 }
 
+export function visibleDraftError(message: string, banner?: string) {
+  return message === banner ? "" : message;
+}
+
 export function useDraftComposerState(
   key: string,
   api: RefObject<LexicalChatInputHandle | null>,

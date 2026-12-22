@@ -40,6 +40,9 @@ export function TaskList({
   const { t } = useI18n();
   const readOnly = useTaskReadOnly();
   const { listed, catalogSupported, initialLoading, fresh, loading, moreAvailable } = projection;
+  const incomplete = projects.some(
+    (p) => p.state?.connected === false || p.scheduling?.activationError,
+  );
   const [searching, setSearching] = useState(false),
     [search, setSearch] = useState("");
   const visibleRows = listed.filter(
@@ -51,16 +54,18 @@ export function TaskList({
     !readOnly &&
     connected &&
     catalogSupported &&
+    !incomplete &&
     !loading &&
     !moreAvailable &&
     !listed.length &&
     !search;
   const rowDescription = (row: Data) => {
+    const owner = projects.find((project) => project.id === row.projectId);
     const cached =
       ownerRows(catalog[row.projectId])?.source === "published" ||
+      owner?.state?.connected === false ||
       !connected ||
       catalog[row.projectId]?.status === "error";
-    const owner = projects.find((project) => project.id === row.projectId);
     const state = scheduledTaskState(row, owner, t);
     const pausedGroupRow = row.paused && !row.cancelled && !finished(row);
     const text =
@@ -133,17 +138,12 @@ export function TaskList({
         {connected && !catalogSupported && (
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
         )}
+        {connected && incomplete && (
+          <p role="status">{t("operations.schedules.disconnectedProjects")}</p>
+        )}
         {!connected && <p role="status">{t("operations.schedules.disconnectedCatalog")}</p>}
         {projects.map((owner) => {
           const read = catalog[owner.id];
-          const relevant =
-            (read?.status === "error" && read.explicit) ||
-            Boolean(owner.state?.connected) ||
-            Boolean(owner.hasTaskHistory) ||
-            Boolean(ownerRows(read)?.data.length) ||
-            Object.values<Data>(owner.state?.tasks ?? {}).some(
-              (entry) => entry.mode === "scheduled",
-            );
           return (
             <TaskCatalogNotice
               key={owner.id}
@@ -151,7 +151,9 @@ export function TaskList({
               paused={owner.scheduling?.suppressed === true}
               onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
               error={
-                catalogSupported && read?.status === "error" && relevant
+                catalogSupported &&
+                read?.status === "error" &&
+                (read.explicit || (owner.state?.connected && !owner.scheduling?.activationError))
                   ? read.message || t("operations.schedules.readFailed")
                   : undefined
               }

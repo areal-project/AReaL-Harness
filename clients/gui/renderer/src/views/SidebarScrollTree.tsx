@@ -92,7 +92,41 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   const chatsCollapsed = !!collapsedProjects["sidebar:chats"];
   const visibleProjectList = unsectionedProjects;
   const showArchivedEmpty = archived && !hasVisibleRows;
+  const labels = useMemo(() => {
+    const owners = [
+      ...pinnedProjects,
+      ...unsectionedProjects,
+      ...Array.from(sectionProjectsMap.values()).flat(),
+    ];
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    const names = new Map<string, string>();
+    const counts = new Map<string, number>();
+    const rows = owners.map(({ id, root }) => {
+      const parts = String(root ?? "")
+        .split(/[\\/]/)
+        .filter(Boolean);
+      const leaf = parts.pop() || id;
+      const temporary = uuid.test(leaf);
+      const name = temporary ? t("common.navigation.temporaryProject") : leaf;
+      const title = library.projects?.[id]?.title;
+      counts.set(title || name, (counts.get(title || name) ?? 0) + 1);
+      return { id, name, title, temporary, parts };
+    });
+    const used = new Set<string>();
+    for (const { id, name, title, temporary, parts } of rows) {
+      let label = title || name;
+      if (!title && (temporary || counts.get(name)! > 1)) {
+        const parent = parts.findLast((part) => !uuid.test(part));
+        label += " · " + (parent || id.slice(0, 6));
+        if (used.has(label)) label += " · " + id.slice(0, 6);
+      }
+      names.set(id, label);
+      used.add(label);
+    }
+    return names;
+  }, [library.projects, pinnedProjects, unsectionedProjects, sectionProjectsMap, t]);
   const renderGroupProps = {
+    labels,
     library,
     existingSectionIds,
     sections,

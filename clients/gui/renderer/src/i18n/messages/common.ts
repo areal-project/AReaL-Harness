@@ -1345,6 +1345,8 @@ export const commonMessages = {
   },
   "chat.agent.conversation": { "zh-CN": "子代理对话", en: "Subagent conversation" },
   "chat.command.details": { "zh-CN": "命令与输出", en: "Command and output" },
+  "common.navigation.temporaryProject": { "zh-CN": "临时项目", en: "Temporary project" },
+  "chat.context.historical": { "zh-CN": "上次请求估算", en: "Last request estimate" },
   "chat.context.occupancy": { "zh-CN": "上下文占用", en: "Context usage" },
   "chat.context.close": { "zh-CN": "关闭上下文详情", en: "Close context details" },
   "chat.context.allocation": { "zh-CN": "上下文容量分配", en: "Context capacity allocation" },

@@ -69,7 +69,18 @@ export function draftModelSelection(
         : ""
       : "";
   const serviceTier = requestedServiceTier ?? currentModel?.parameters?.serviceTier;
-  return { effectiveModel, currentModel, effort, serviceTier, notice };
+  // 离线草稿仍保留原模型。只有目录明确拒绝凭据时才阻止无效唤醒，检查中和未取到目录时允许重连。
+  const credentialBlock =
+    !project.state?.connected &&
+    selected &&
+    selected.availability !== "checking" &&
+    (selected.credentialState === "unavailable" ||
+      ["storageAuthorizationRequired", "storageMissing", "storageLocked"].includes(
+        selected.unavailableReason,
+      ))
+      ? composerModelOption(selected).unavailableReason
+      : undefined;
+  return { effectiveModel, currentModel, effort, serviceTier, notice, credentialBlock };
 }
 
 export function draftModelOptions(

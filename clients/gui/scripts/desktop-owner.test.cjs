@@ -267,7 +267,7 @@ async function serveBusyCli() {
     process.send("ready");
   });
 }
-for (const decision of ["confirm", "replace", "cancel"]) {
+for (const decision of ["confirm", "replace", "cancel", "identityRace"]) {
   test(`busy CLI takeover binds approval to its generation (${decision})`, async (t) => {
     const replace = decision === "replace";
     const { spawn } = require("node:child_process");
@@ -302,6 +302,19 @@ for (const decision of ["confirm", "replace", "cancel"]) {
       await rm(home, { recursive: true, force: true });
     });
     let prompts = 0;
+    if (decision === "identityRace") {
+      const connect = client.connect.bind(client);
+      let injected = false;
+      client.connect = async (home) => {
+        if (prompts === 1 && !injected) {
+          injected = true;
+          throw Object.assign(new Error("changed during authentication"), {
+            code: "HOST_IDENTITY_CHANGED",
+          });
+        }
+        return connect(home);
+      };
+    }
     const connecting = owner.connect(client, home, binary, async () => {
       if (++prompts === 1 && replace) {
         const exit = once(original, "exit");
@@ -323,12 +336,13 @@ for (const decision of ["confirm", "replace", "cancel"]) {
       return;
     }
     await connecting;
-    assert.equal(prompts, replace ? 2 : 1);
+    assert.equal(prompts, replace || decision === "identityRace" ? 2 : 1);
     assert.deepEqual(
       (await readFile(join(home, "requests"), "utf8")).trim().split("\n").map(JSON.parse),
       [
         { generation: first, strategy: "ifIdle" },
         ...(replace ? [{ generation: second, strategy: "ifIdle" }] : []),
+        ...(decision === "identityRace" ? [{ generation: first, strategy: "ifIdle" }] : []),
         { generation: replace ? second : first, strategy: "cancel" },
       ],
     );

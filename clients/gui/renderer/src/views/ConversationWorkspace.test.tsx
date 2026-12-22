@@ -652,3 +652,9 @@ it("renders Cloud-specific reconnect and Cloud settings actions with structured 
   expect(html).toContain(catalogs["zh-CN"]["cloud.openSettings"]);
   expect(html).not.toContain("项目服务暂不可用");
 });
+
+it("shows a repeated project activation error only once without hiding other draft failures", async () => {
+  const { visibleDraftError } = await import("../draftComposerState.js");
+  expect(visibleDraftError("denied", "denied")).toBe("");
+  expect(visibleDraftError("upload", "denied")).toBe("upload");
+});

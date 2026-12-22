@@ -115,6 +115,7 @@ try {
   await vite.listen();
   browser = await launchTestChromium();
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/__navigation-cache.html`;
+  if (!workspaceUX) report.switchGeometry = await checkSwitchGeometry(browser, url);
   if (!workspaceUX) report.panels = await checkColdPanels(browser, url, evidence);
   if (!workspaceUX) report.cold = await checkColdSwitch(browser, url, evidence);
   if (workspaceUX) {
@@ -715,6 +716,64 @@ async function checkPanelMotion(browser, url, phase) {
       await page.getByTestId("workspace-review").waitFor();
     }
     return frames;
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkSwitchGeometry(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 998, height: 625 } });
+  try {
+    await page.goto(url + "?cold#switch");
+    await page.getByText("History home", { exact: true }).first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const samples = [];
+    for (const id of ["cold", "home", "cold", "home"]) {
+      const frames = await page
+        .getByTestId("task-item-" + id)
+        .first()
+        .evaluate(async (row, id) => {
+          row.click();
+          const result = [];
+          for (let i = 0; i < 30; i++) {
+            await new Promise(requestAnimationFrame);
+            const pane = document.querySelector('[data-testid="chat-view"]');
+            const editor = pane.querySelector('[data-testid="chat-input"]');
+            const tail = pane.querySelector('[data-turn-id="turn-' + id + '"]');
+            const reader = pane.querySelector(".messages");
+            result.push([
+              editor?.getBoundingClientRect().top,
+              tail?.getBoundingClientRect().bottom,
+              reader && reader.scrollHeight - reader.clientHeight - reader.scrollTop,
+              document.querySelector(".workspace-header")?.getBoundingClientRect().bottom,
+              editor?.getBoundingClientRect().width,
+            ]);
+            if (id === "cold" && tail && !tail.dataset.probed) {
+              tail.dataset.probed = "true";
+              // 模拟上一轮附件在首帧之后完成解码，改变尾部上方的内容高度。
+              const prior = pane.querySelector('[data-turn-id="prior-turn-79"]');
+              if (!prior) throw Error("missing preceding turn");
+              prior.style.paddingBottom = "96px";
+            }
+          }
+          return result;
+        }, id);
+
+      const visible = frames.filter((f) => f[1] != null);
+      assert.ok(visible.length > 2);
+      assert.equal(visible.length, frames.length - frames.indexOf(visible[0]));
+      samples.push({ id, frames: visible.length, tail: visible[0][1], editor: frames[0][0] });
+      for (const i of [0, 1, 2, 3, 4]) {
+        const values = (i === 1 || i === 2 ? visible : frames).map((f) => f[i]);
+        assert.ok(values.every(Number.isFinite));
+        if (i === 2) assert.ok(values.every((v) => Math.abs(v) <= 1));
+        assert.ok(
+          Math.max(...values) - Math.min(...values) <= 1,
+          JSON.stringify({ id, i, values }),
+        );
+      }
+    }
+    return samples;
   } finally {
     await page.close();
   }
