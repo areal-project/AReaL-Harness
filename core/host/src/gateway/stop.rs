@@ -13,7 +13,7 @@ struct Semantic<'a> {
     #[serde(flatten)]
     params: &'a Message,
 }
-impl Session {
+impl NativeSession<'_> {
     pub(super) async fn stop_turn(
         &self,
         project: &str,
@@ -187,7 +187,7 @@ impl Session {
                     })
                 else {
                     self.authorize(Some(project), "interrupt")?;
-                    return Ok(Self::command_view(Some(&record), command));
+                    return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["admissionState"] = json!("rejected");
                 settled["error"] = rejected.0.clone();
@@ -195,6 +195,6 @@ impl Session {
         }
         let settled = self.settle_command(&id, settled)?;
         self.authorize(Some(project), "interrupt")?;
-        Ok(Self::command_view(Some(&settled), command))
+        Ok(Session::command_view(Some(&settled), command))
     }
 }

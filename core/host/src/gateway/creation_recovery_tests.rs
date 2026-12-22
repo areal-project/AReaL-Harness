@@ -109,7 +109,7 @@ async fn creation_recovery_incomplete_or_changed_evidence_remains_unknown() {
             let original = record.clone();
             let session = f.session("a");
             let alias = f.alias.clone();
-            let mut recovering = tokio::task::spawn_local(async move { session.reconcile_creation(&alias, &record).await });
+            let mut recovering = tokio::task::spawn_local(async move { NativeSession(&session,None).reconcile_creation(&alias, &record).await });
             if matches!(case, "wrong-service" | "original-malformed") {
                 assert_eq!(recovering.await.unwrap().unwrap(), original, "{case}");
             } else {

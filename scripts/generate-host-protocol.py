@@ -271,6 +271,9 @@ def current_inventory(root):
     match = re.search(r"const METHODS: &\[&str\] = &\[(.*?)\];", remote, re.S)
     if not match:
         raise ValueError("Remote METHODS declaration moved; update inventory extractor")
+    catalog_match = re.search(r"const CATALOG_METHODS: &\[&str\] = &\[(.*?)\];", remote, re.S)
+    if not catalog_match:
+        raise ValueError("Negotiated catalog inventory missing")
     browser_match = re.search(r"const BROWSER_METHODS: &\[&str\] = &\[(.*?)\];", remote, re.S)
     if not browser_match:
         raise ValueError("Browser method inventory missing")
@@ -337,6 +340,7 @@ def current_inventory(root):
             re.findall(
                 r'"([A-Za-z][A-Za-z0-9_.:/-]*)"',
                 match[1]
+                + catalog_match[1]
                 + read_match[1]
                 + upload_match[1]
                 + workbench_match[1]

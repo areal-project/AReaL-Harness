@@ -81,6 +81,14 @@ fn read_saved_accepted_model(path: &std::path::Path) -> SavedAcceptedModel {
     }
 }
 fn catalog(core: &[Value], subscription: Option<&Value>, remembered: &[Value]) -> Vec<Value> {
+    catalog_rows(core, subscription, remembered, false)
+}
+fn catalog_rows(
+    core: &[Value],
+    subscription: Option<&Value>,
+    remembered: &[Value],
+    paged: bool,
+) -> Vec<Value> {
     let metadata = subscription
         .and_then(|value| value["models"].as_array())
         .map(Vec::as_slice)
@@ -113,7 +121,7 @@ fn catalog(core: &[Value], subscription: Option<&Value>, remembered: &[Value]) -
     }
     models
         .iter()
-        .take(200)
+        .take(if paged { usize::MAX } else { 200 })
         .map(|model| {
             let mut value = projection::pick(
                 model,
@@ -187,6 +195,14 @@ impl Session {
         project: &str,
         request: &Value,
     ) -> Result<Value> {
+        self.persisted_source(project, request, false).await
+    }
+    pub(super) async fn persisted_source(
+        &self,
+        project: &str,
+        request: &Value,
+        paged: bool,
+    ) -> Result<Value> {
         ensure!(
             exact(&request["context"], &["projectId"])
                 && exact(&request["params"], &[])
@@ -253,18 +269,19 @@ impl Session {
         let models = configured_models(&config);
         let subscription = resolve_subscription_catalog(subscription, &models)?;
         let mut value = json!({"projectId":project,"gatewayGeneration":self.generation,
-            "grantRevision":self.grant["revision"], "models":catalog(&models, subscription.as_ref(), &[])});
+            "grantRevision":self.grant["revision"], "models":catalog_rows(&models, subscription.as_ref(), &[],paged)});
         let accepted = self.accepted_model(effective_source, Value::Null)?;
         if !accepted.is_null() {
             value["lastAcceptedModel"] = accepted;
         }
-        if self.gui_read
+        if !paged
+            && self.gui_read
             && let Some(default_profile) = crate::launch::remote_profile(&inputs)?
         {
             value["defaultProfile"] = serde_json::to_value(default_profile)?;
         }
         ensure!(
-            serde_json::to_vec(&value)?.len() <= 128 * 1024,
+            paged || serde_json::to_vec(&value)?.len() <= 128 * 1024,
             "LIMIT_EXCEEDED"
         );
         Ok(value)
@@ -276,6 +293,15 @@ impl Session {
         generation: &str,
         request: &Value,
     ) -> Result<Value> {
+        self.model_source(project, generation, request, false).await
+    }
+    pub(super) async fn model_source(
+        &self,
+        project: &str,
+        generation: &str,
+        request: &Value,
+        paged: bool,
+    ) -> Result<Value> {
         ensure!(
             exact(&request["context"], &["projectId"])
                 && exact(&request["params"], &[])
@@ -286,7 +312,7 @@ impl Session {
         let (id, current) = self.project(project)?;
         ensure!(current == generation, "RESYNC_REQUIRED");
         if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
-            return self.cloud_models(project, generation).await;
+            return self.cloud_models(project, generation, paged).await;
         }
         let metadata_revision = self
             .host
@@ -303,7 +329,7 @@ impl Session {
             json!({"projectId":project,"gatewayGeneration":self.generation,
                 "grantRevision":self.grant["revision"]})
         } else {
-            let persisted = self.persisted_model_catalog(project, request).await?;
+            let persisted = self.persisted_source(project, request, paged).await?;
             ensure!(
                 self.project(project)?.1 == generation
                     && self
@@ -359,14 +385,19 @@ impl Session {
             let subscription = resolve_subscription_catalog(subscription, models)?;
             let mut remembered = vec![metadata["models"]["lastAcceptedModel"]["model"].clone()];
             remembered.extend(self.observed_model(project)?);
-            result["models"] = json!(catalog(models, subscription.as_ref(), &remembered));
+            result["models"] = json!(catalog_rows(
+                models,
+                subscription.as_ref(),
+                &remembered,
+                paged
+            ));
             result["lastAcceptedModel"] = metadata["models"]["lastAcceptedModel"].clone();
         } else if let Some(models) = result["models"].as_array_mut() {
             mark_checking(models);
         }
         result["lastAcceptedModel"] =
             self.accepted_model(&source, result["lastAcceptedModel"].clone())?;
-        if self.gui_read {
+        if !paged && self.gui_read {
             let profiles = metadata.as_ref().map(|value| &value["profiles"]);
             result["profiles"] = json!(
                 profiles
@@ -417,15 +448,23 @@ impl Session {
         if let Some(caps) = caps.as_ref() {
             result["features"] = public_features(caps);
         }
-        check_project_models_budget(&result)?;
+        if !paged {
+            check_project_models_budget(&result)?;
+        }
         Ok(result)
     }
 
-    async fn cloud_models(&self, project: &str, generation: &str) -> Result<Value> {
+    async fn cloud_models(&self, project: &str, generation: &str, paged: bool) -> Result<Value> {
         let core = self
             .rpc(project, generation, "areal/model/list", json!({}))
             .await?;
         let models = core["data"].as_array().context("CORE_UNAVAILABLE")?;
+        if paged {
+            let caps = self
+                .rpc(project, generation, "areal/capabilities", json!({}))
+                .await?;
+            return Ok(json!({"models":models,"features":public_features(&caps)}));
+        }
         ensure!(models.len() <= 200, "LIMIT_EXCEEDED");
         let models: Vec<_> = models
             .iter()
@@ -532,7 +571,7 @@ impl Session {
     ) -> Result<Value> {
         let (id, _) = self.project(project)?;
         if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
-            return self.cloud_models(project, generation).await;
+            return self.cloud_models(project, generation, false).await;
         }
         let identity = self
             .host

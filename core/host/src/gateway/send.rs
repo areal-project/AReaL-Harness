@@ -28,7 +28,7 @@ struct Semantic<'a> {
     #[serde(flatten)]
     params: &'a Message,
 }
-impl Session {
+impl NativeSession<'_> {
     pub(super) async fn send_session(
         &self,
         project: &str,
@@ -291,6 +291,7 @@ impl Session {
         self.host.check_send_recovery(&id).await?;
         let (revision, snapshot) = self.host.journal.native_snapshot(&id)?;
         self.authorize(Some(project), "submit")?;
+        self.revalidate(project)?;
         self.host
             .journal
             .native_admit(&id, revision, snapshot, record.clone(), true)?;
@@ -313,9 +314,9 @@ impl Session {
         let mut settled = record.clone();
         match response {
             Ok(result) => {
-                if !Self::submission_receipt(&mut settled, &result) {
+                if !Session::submission_receipt(&mut settled, &result) {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Self::command_view(Some(&record), command));
+                    return Ok(Session::command_view(Some(&record), command));
                 }
             }
             Err(error) => {
@@ -329,7 +330,7 @@ impl Session {
                     })
                 else {
                     self.authorize(Some(project), "submit")?;
-                    return Ok(Self::command_view(Some(&record), command));
+                    return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["admissionState"] = json!("rejected");
                 settled["error"] = if rejected.0["code"] == -32602
@@ -346,8 +347,10 @@ impl Session {
         let settled = self.settle_command(&id, settled)?;
         gateway_owner::push::track(&self.host, &id, project, &settled, false);
         self.authorize(Some(project), "submit")?;
-        Ok(Self::command_view(Some(&settled), command))
+        Ok(Session::command_view(Some(&settled), command))
     }
+}
+impl Session {
     pub(super) fn submission_receipt(record: &mut Value, result: &Value) -> bool {
         if matches!(
             record["remote"]["method"].as_str(),
@@ -378,6 +381,8 @@ impl Session {
         record["admissionState"] = json!("accepted");
         true
     }
+}
+impl NativeSession<'_> {
     pub(super) async fn reconcile_submission(
         &self,
         project: &str,
@@ -487,7 +492,7 @@ impl Session {
             return Ok(record.clone());
         };
         let mut settled = record.clone();
-        if !Self::submission_receipt(&mut settled, &result) {
+        if !Session::submission_receipt(&mut settled, &result) {
             return Ok(record.clone());
         }
         let settled = self.settle_command(&id, settled)?;

@@ -1,3 +1,5 @@
+#[path = "adapter_tests.rs"]
+mod adapter_tests;
 #[path = "native_creation_recovery_tests.rs"]
 mod native_creation_recovery_tests;
 
@@ -341,6 +343,9 @@ impl Fixture {
             shell: None,
             gui_read: false,
             gui_write: false,
+            capabilities_v1: false,
+            catalog_v1: false,
+            adapter_subscriptions: Default::default(),
             session_open_auto: false,
             activation_errors: false,
             conversation_text_append: false,

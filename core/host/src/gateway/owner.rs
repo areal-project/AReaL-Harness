@@ -14,7 +14,7 @@ mod push;
 mod session;
 pub(crate) use session::models::projectless_models;
 pub(crate) use session::{
-    UploadAdmissions, error_code, rich_message_input_with_command, write_limits,
+    CATALOG_METHODS, UploadAdmissions, error_code, rich_message_input_with_command, write_limits,
 };
 
 /// 执行方明确报出的失败：结果已知，不记成“结果未知”，也不需要事后核对。
@@ -55,6 +55,17 @@ impl LocalSession {
             host, connection, device, token_key,
         )?))
     }
+    pub(crate) fn native_capabilities(&self, project: &str) -> Result<Value> {
+        Ok(json!(self.0.effective(
+            project,
+            session::adapter::CORE,
+            &session::adapter::NativeCoreAdapter
+        )?))
+    }
+    pub(crate) fn set_adapter_features(&mut self, capabilities: bool, catalog: bool) {
+        self.0.capabilities_v1 = capabilities;
+        self.0.catalog_v1 = catalog;
+    }
     pub(crate) fn set_activation_errors(&mut self, enabled: bool) {
         self.0.activation_errors = enabled;
     }
@@ -68,6 +79,8 @@ impl LocalSession {
 
 #[derive(Default)]
 pub(super) struct Gateway {
+    #[cfg(test)]
+    adapters: RefCell<BTreeMap<String, Rc<dyn session::adapter::AgentAdapter>>>,
     pub(super) local_relay: crate::local_relay::LocalRelay,
     pub(super) workbench: super::workbench_route::Supervisor,
     generation: RefCell<String>,

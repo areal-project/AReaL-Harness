@@ -1,3 +1,4 @@
+export { readModelCatalog } from "./model-catalog.js";
 import type {
   HostStatus,
   LoopbackMethodMap,

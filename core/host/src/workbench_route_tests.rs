@@ -2519,7 +2519,7 @@ async fn native_cloud_sessions_create_and_submit_without_node_or_local_core() {
                 observed.borrow_mut().push(request.clone());
                 let result=match request["method"].as_str().unwrap() {
                     "initialize"=>json!({}),
-                    "areal/capabilities"=>json!({"apiVersion":"areal.core.v1","methods":["areal/profile/list","areal/thread/start","thread/read","areal/thread/observe","areal/conversation/history","areal/turn/start","turn/interrupt","areal/request/read"],"features":{"conversationObservation":true,"threadCreationJournal":{"binding":{"identity":"remote-cloud-store","journalEpoch":"epoch","coreInstanceId":"remote-core"}}},"methodSemantics":{"areal/thread/start":{"effect":"mutation","receipt":"management"},"areal/turn/start":{"effect":"mutation","receipt":"management"},"turn/interrupt":{"effect":"mutation","receipt":"management"}}}),
+                    "areal/capabilities"=>json!({"apiVersion":"areal.core.v1","methods":["areal/profile/list","areal/thread/start","thread/read","areal/thread/observe","areal/conversation/history","areal/turn/start","turn/interrupt","areal/request/read","areal/side/create","areal/side/close"],"features":{"sideExecutableV2":true,"conversationObservation":true,"threadCreationJournal":{"binding":{"identity":"remote-cloud-store","journalEpoch":"epoch","coreInstanceId":"remote-core"}}},"methodSemantics":{"areal/thread/start":{"effect":"mutation","receipt":"management"},"areal/turn/start":{"effect":"mutation","receipt":"management"},"turn/interrupt":{"effect":"mutation","receipt":"management"}}}),
                     "areal/profile/list"=>json!({"data":[{"id":"remote-default","revision":"v1"}]}),
                     "areal/model/list"=>json!({"data":[{"providerId":"remote","modelId":"remote-model","displayName":"Remote model","available":true}]}),
                     "areal/thread/start"=>{
@@ -2564,6 +2564,11 @@ async fn native_cloud_sessions_create_and_submit_without_node_or_local_core() {
         assert!(gateway.request(&json!({"id":"cloud-other","method":"session.open","context":{"projectId":virtual_id,"serviceGeneration":remote["serviceGeneration"]},"params":{"threadId":"another-thread","view":"conversation"}})).await.is_err());
         let models=gateway.request(&json!({"id":"cloud-models","method":"project.models","context":{"projectId":virtual_id},"params":{}})).await.unwrap();
         assert_eq!(models["models"][0]["modelId"],"remote-model");
+        gateway.set_adapter_features(true,true);
+        let page=gateway.request(&json!({"id":"cloud-page","method":"project.models.page","context":{"projectId":virtual_id},"params":{}})).await.unwrap();
+        assert_eq!(page["models"][0]["id"],"remote-model");
+        assert_eq!(page["features"]["sideExecutableV2"],true);
+        assert_eq!(page["features"],models["features"]);
         let uploaded=gateway.request(&json!({"id":"cloud-upload","method":"attachment.upload","context":{"projectId":virtual_id,"gatewayGeneration":host.identity.generation,"grantRevision":0,"serviceGeneration":remote["serviceGeneration"]},"params":{"threadId":"native-cloud-thread","uploadId":uuid::Uuid::new_v4().to_string(),"mimeType":"text/plain","sizeBytes":5,"offset":0,"base64":"aGVsbG8="}})).await.unwrap();
         assert_eq!(uploaded["attachment"]["uri"],format!("areal://blob/{}",storage::digest(b"hello")));
         assert!(host.gateway.workbench.cloud.sessions.scope(&host,virtual_id).is_ok());

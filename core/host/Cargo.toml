@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 tempfile.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
 areal-config.workspace = true
 areal-trajectory.workspace = true
 areal-engine.workspace = true

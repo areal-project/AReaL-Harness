@@ -423,7 +423,15 @@ impl Session {
             project: prepared.project_alias.clone(),
             reader,
         });
-        Ok(self.conversation_keys(result, &prepared.project_alias))
+        let mut value = self.conversation_keys(result, &prepared.project_alias);
+        if self.capabilities_v1 {
+            value["sessionCapabilities"] = json!(self.effective(
+                &prepared.project_alias,
+                adapter::CORE,
+                &NativeCoreAdapter
+            )?);
+        }
+        Ok(value)
     }
 
     pub(super) async fn open_session_auto(

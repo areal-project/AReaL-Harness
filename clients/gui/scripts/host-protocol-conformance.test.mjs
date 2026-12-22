@@ -155,7 +155,8 @@ async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   assert.deepEqual(
     [...active.methods].sort(),
     Object.entries(schema["x-current"].remote.methods)
-      .filter(([, entry]) => !entry.capability)
+      // project.models.page 仅在协商 modelsCatalogV1 后列入 readMethods，不属于基础 methods。
+      .filter(([method, entry]) => !entry.capability && method !== "project.models.page")
       .map(([method]) => method)
       .sort(),
   );
