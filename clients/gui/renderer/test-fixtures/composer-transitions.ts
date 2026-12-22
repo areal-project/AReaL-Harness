@@ -67,6 +67,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   const empty =
     projectless || mode === "empty-project" || mode === "no-model" || mode === "schedule-empty";
   if (projectless) localStorage.removeItem("areal-gui:project");
+  const locked = mode === "credential-recovery";
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
     root: "/fixture/p" + index,
@@ -195,9 +196,31 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
     };
     for (const listener of listeners) listener(snapshot);
   }
+  function publishOfflineCatalog(available: boolean) {
+    snapshot = {
+      ...snapshot,
+      revision: (snapshot.revision ?? 0) + 1,
+      projects: snapshot.projects.map((p) =>
+        p.id !== "p0"
+          ? p
+          : {
+              ...p,
+              state: { ...p.state, connected: false, hostState: "stopped" },
+              models: p.models.map((model: Data) => ({
+                ...model,
+                available,
+                credentialState: available ? "available" : "unavailable",
+                unavailableReason: available ? undefined : "storageLocked",
+              })),
+            },
+      ),
+    };
+    for (const listener of listeners) listener(snapshot);
+  }
   Object.assign(window, {
     composerProbe: {
       events,
+      hibernate: () => publishOfflineCatalog(false),
       confirmCatalog() {
         snapshot = {
           ...snapshot,
@@ -423,13 +446,17 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         }
       }
       if (
-        mode === "degraded" &&
+        (mode === "degraded" || locked) &&
         name === "providers" &&
         "operation" in params &&
         params.operation === "list"
       ) {
         events.push("providers.read");
-        if (events.filter((n) => n === "providers.read").length === 1)
+        if (locked && "recheck" in params && params.recheck) {
+          events.push("recheck");
+          publishOfflineCatalog(true);
+        }
+        if (!locked && events.filter((n) => n === "providers.read").length === 1)
           return {
             ok: false,
             error: { code: "CAPABILITY_UNAVAILABLE", message: "Host command failed" },

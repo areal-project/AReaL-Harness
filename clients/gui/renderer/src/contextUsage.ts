@@ -53,20 +53,26 @@ export function historicalContext(
   const last = turns?.at(-1);
   if (!last || !windowTokens || windowTokens <= 0 || !Number.isFinite(windowTokens)) return;
   const activities = last.trace?.activities;
-  const request = Array.isArray(activities)
-    ? activities.findLast((a) => a.kind === "model")
-    : undefined;
-  const usage = request
-    ? request.status === "completed"
-      ? request.usage
-      : undefined
-    : last.generation?.usageRequests > 1 || last.generation?.missingUsageRequests > 0
-      ? undefined
-      : last.usage;
-  if (!usage) return;
-  const tokens = usage.inputTokens + usage.outputTokens;
-  if (Number.isFinite(tokens) && tokens > 0 && tokens <= windowTokens)
-    return { tokens, windowTokens };
+  const measured = (usage: Data | undefined) => {
+    if (!usage || !Number.isFinite(usage.inputTokens) || !Number.isFinite(usage.outputTokens))
+      return;
+    const tokens = usage.inputTokens + usage.outputTokens;
+    if (tokens > 0 && tokens <= windowTokens) return { tokens, windowTokens };
+  };
+  if (Array.isArray(activities)) {
+    let sawModel = false;
+    for (let i = activities.length - 1; i >= 0; i--) {
+      const activity = activities[i];
+      if (activity.kind !== "model") continue;
+      sawModel = true;
+      if (activity.status !== "completed") continue;
+      const result = measured(activity.usage);
+      if (result) return result;
+    }
+    if (sawModel) return;
+  }
+  if (last.generation?.usageRequests > 1 || last.generation?.missingUsageRequests > 0) return;
+  return measured(last.usage);
 }
 
 export function useContextUsage(

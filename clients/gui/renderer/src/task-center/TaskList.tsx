@@ -40,9 +40,8 @@ export function TaskList({
   const { t } = useI18n();
   const readOnly = useTaskReadOnly();
   const { listed, catalogSupported, initialLoading, fresh, loading, moreAvailable } = projection;
-  const incomplete = projects.some(
-    (p) => p.state?.connected === false || p.scheduling?.activationError,
-  );
+  const unavailable = (p: Data) => p.state?.connected === false || !!p.scheduling?.activationError;
+  const incomplete = projects.some(unavailable);
   const [searching, setSearching] = useState(false),
     [search, setSearch] = useState("");
   const visibleRows = listed.filter(
@@ -55,7 +54,7 @@ export function TaskList({
     connected &&
     catalogSupported &&
     (!incomplete ||
-      (!projects.some((p) => p.hasTaskHistory) &&
+      (!projects.some((p) => unavailable(p) && p.hasTaskHistory) &&
         projects.some((p) => p.state?.connected && !p.scheduling?.activationError))) &&
     !loading &&
     !moreAvailable &&

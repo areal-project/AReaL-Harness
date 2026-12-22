@@ -334,6 +334,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
     "history",
     "browser-empty",
     "browser-file",
+    "credential-recovery",
     "schedule-time",
     "slash",
     "file-race",
@@ -441,6 +442,23 @@ export async function checkComposerBoundaries(browser, url, evidence) {
           ["create"],
         );
         await shot("opened");
+      } else if (mode === "credential-recovery") {
+        await page.evaluate(() => window.composerProbe.hibernate());
+        await input.fill("保留草稿");
+        const send = page.getByTestId("chat-send-button");
+        assert.ok(await send.isDisabled());
+        await shot("blocked");
+        await button("前往模型设置").click();
+        const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+        await dialog.getByRole("heading", { name: "模型设置", exact: true }).waitFor();
+        await page.mouse.click(8, 8);
+        await dialog.waitFor({ state: "hidden" });
+        await button("重新检查").click();
+        await button("重新检查").waitFor({ state: "hidden" });
+        assert.equal((await events()).filter((e) => e === "recheck").length, 1);
+        assert.equal(await input.textContent(), "保留草稿");
+        assert.ok(await send.isEnabled());
+        await shot("available");
       } else if (mode === "schedule-time") {
         await button("定时任务").click();
         // p2 未连接，其他项目仍可用模板创建任务。先明确目录不完整。

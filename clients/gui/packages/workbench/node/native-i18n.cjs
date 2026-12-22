@@ -52,6 +52,10 @@ const nativeMessages = {
     en: "Force quitting terminates the app-managed background process. History and drafts are retained.",
   },
   "quit.forceConfirm": { "zh-CN": "强制退出", en: "Force quit" },
+  "host.notReady": {
+    "zh-CN": "后台服务尚未就绪，请稍后重试。",
+    en: "The background service is not ready yet. Please try again shortly.",
+  },
   "host.takeoverQuestion": {
     "zh-CN": "现有后台服务无法空闲退出。停止服务并启动桌面？正在进行的工作可能会中断。",
     en: "The existing service cannot stop while busy. Stop it and launch Desktop? This may interrupt work.",

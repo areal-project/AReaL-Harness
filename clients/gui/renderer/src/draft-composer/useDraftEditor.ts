@@ -1,3 +1,5 @@
+import { useOpenSettings } from "../settings/openSettingsContext.js";
+import { recoveryMessage, type RecoveryFailure } from "../recoveryPresentation.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { useDraftComposerState } from "../draftComposerState.js";
 import {
@@ -39,6 +41,7 @@ export function useDraftEditor(
     conversationReferences = [],
     worktree,
     prepareProject,
+    restorationBanner,
     modelCatalogReady = false,
   }: DraftComposerProps,
   key: string,
@@ -66,7 +69,28 @@ export function useDraftEditor(
   const api = useRef<LexicalChatInputHandle | null>(null);
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
-  const draft = useDraftComposerState(key, api, prefs.defaultPermissionPreset);
+  const draft = useDraftComposerState(
+    key,
+    api,
+    prefs.defaultPermissionPreset,
+    !!project.state?.connected,
+    restorationBanner,
+  );
+  const openSettings = useOpenSettings();
+  const [checkingCredentials, setCheckingCredentials] = useState(false);
+  const [credentialError, setCredentialError] = useState("");
+  const recheckCredentials = async () => {
+    if (checkingCredentials) return;
+    setCheckingCredentials(true);
+    setCredentialError("");
+    try {
+      await readAction("providers", { operation: "list", recheck: true });
+    } catch (error) {
+      setCredentialError(recoveryMessage(error as RecoveryFailure));
+    } finally {
+      setCheckingCredentials(false);
+    }
+  };
   const {
     text,
     setText,
@@ -188,6 +212,10 @@ export function useDraftEditor(
     t,
     comments,
     credentialBlock,
+    checkingCredentials,
+    credentialError,
+    recheckCredentials,
+    openSettings,
     currentModel,
     effectiveModel,
     effort,

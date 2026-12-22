@@ -130,3 +130,49 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
   expect(html).not.toContain("task-catalog-error");
   expect(html).toContain("Daily review");
 });
+
+it.each([false, true])(
+  "only hides templates for unavailable owners with history (%s)",
+  async (offlineHistory) => {
+    const { projectCatalog } = await import("./task-center/catalogProjection.js");
+    const { TaskList } = await import("./task-center/TaskList.js");
+    const projects = [
+      { id: "online", state: { connected: true }, hasTaskHistory: true },
+      { id: "offline", state: { connected: false }, hasTaskHistory: offlineHistory },
+    ];
+    const catalog = Object.fromEntries(
+      projects.map(({ id }) => [
+        id,
+        {
+          status: "ready" as const,
+          identity: { requestId: id, viewEpoch: 1 },
+          value: {
+            source: "live" as const,
+            readAt: 1,
+            connectionGeneration: 1,
+            coverage: { kind: "complete" },
+            data: [],
+            hasMore: false,
+          },
+        },
+      ]),
+    );
+    const html = renderToStaticMarkup(
+      <TaskList
+        hidden={false}
+        connected
+        projects={projects}
+        catalog={catalog}
+        projection={projectCatalog(projects, catalog, true, "", 1)}
+        selected=""
+        onSelect={vi.fn()}
+        refresh={vi.fn()}
+        resumeScheduling={vi.fn()}
+        beginCreate={vi.fn()}
+        newTaskButton={{ current: null }}
+      />,
+    );
+    expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
+    expect(html.includes("整理每日计划")).toBe(!offlineHistory);
+  },
+);

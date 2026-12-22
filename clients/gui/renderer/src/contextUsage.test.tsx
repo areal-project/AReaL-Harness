@@ -636,3 +636,22 @@ it("uses the last recorded request, never cumulative multi-request usage, for hi
   expect(historicalContext([prior], 128000)).toBeUndefined();
   expect(historicalContext([last], 0)).toBeUndefined();
 });
+
+it.each(["completed", "interrupted", "failed"])(
+  "uses the last measured request of a %s turn after early retry and trailing errors",
+  async (status) => {
+    const { historicalContext } = await import("./contextUsage.js");
+    const model = { kind: "model", status: "completed" };
+    const activities = [
+      { kind: "retryWait" },
+      { ...model, usage: { inputTokens: 2000, outputTokens: 30 } },
+      { ...model, usage: { inputTokens: 60000, outputTokens: 3200 } },
+      model,
+      { ...model, status: "failed", usage: { inputTokens: 1, outputTokens: 0 } },
+    ];
+    expect(historicalContext([{ status, trace: { activities } }], 128000)).toEqual({
+      tokens: 63200,
+      windowTokens: 128000,
+    });
+  },
+);

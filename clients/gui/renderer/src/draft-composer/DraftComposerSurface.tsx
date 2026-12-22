@@ -209,6 +209,35 @@ export function renderDraftComposerSurface(
         />
       )}
 
+      {editor.credentialBlock && !restorationBanner && !readOnly && (
+        <FeedbackNotice
+          tone="warning"
+          message={editor.credentialError || editor.credentialBlock}
+          actions={
+            <>
+              {editor.openSettings && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => editor.openSettings?.("providers")}
+                >
+                  {t("recovery.openModelSettings")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={editor.checkingCredentials}
+                onClick={() => void editor.recheckCredentials()}
+              >
+                {t("settings.modelSettings.retryCredentialCheck")}
+              </Button>
+            </>
+          }
+        />
+      )}
       {visibleDraftError(draftError, restorationBanner) && (
         <FeedbackNotice
           tone="error"
@@ -263,16 +292,12 @@ export function renderDraftComposerSurface(
                 !skills.selected.length)
           }
           blockedSubmitMessage={
-            editor.credentialBlock ??
-            (modelReady &&
-            project.modelCatalogReady &&
-            !project.models.length &&
-            !desktopUnsupported
+            modelReady && project.modelCatalogReady && !project.models.length && !desktopUnsupported
               ? t("chat.composer.connectBeforeSending")
-              : undefined)
+              : undefined
           }
           submitDisabledReason={
-            desktopUnsupported && !goalMode ? t("backend.updateRequired") : editor.credentialBlock
+            desktopUnsupported && !goalMode ? t("backend.updateRequired") : undefined
           }
           submitting={busy}
           submitLabel={goalMode ? "开始目标" : "发送"}

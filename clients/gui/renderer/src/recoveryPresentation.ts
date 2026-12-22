@@ -183,11 +183,7 @@ export function recoveryMessage(
   )
     return translate("errors.activationIncomplete");
   if (failure.code === "ACTIVATION_BLOCKED")
-    return blockedActivationMessage(
-      failure.causeCode,
-      failure.activationIntent ?? (context === "view" ? "connect" : "submit"),
-      t,
-    );
+    return blockedActivationMessage(failure.causeCode, "connect", t);
   if (failure.code === "ACTIVATION_PENDING")
     return context === "view"
       ? translate("errors.projectStarting")

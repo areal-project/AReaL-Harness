@@ -2176,3 +2176,51 @@ test("desktop archive stops when backup names are exhausted", async (t) => {
   await assert.rejects(archive(), /backup name/);
   assert.equal(await readFile(join(home, "projects.json"), "utf8"), "old");
 });
+
+test("a ticket before desktop ownership reports service readiness without suggesting quit", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-ticket-not-ready-"));
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root, isPackaged: false },
+    home: join(root, "core"),
+    hostHome: join(root, "host"),
+    guiProfile: join(root, "profile"),
+    harnessHome: join(root, "harness"),
+  });
+  t.after(() => backend.dispose?.());
+  await assert.rejects(backend.waitForHostTicketOwner(), (error) => {
+    assert.equal(error.code, "SERVICE_NOT_READY");
+    assert.doesNotMatch(error.message, /退出|quit/i);
+    return true;
+  });
+});
+
+test("successful takeover releases the quit guard before source registration", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-end-"));
+  stubElectronStorage(t);
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root, isPackaged: false },
+    home: join(root, "core"),
+    hostHome: join(root, "host"),
+    guiProfile: join(root, "profile"),
+    harnessHome: join(root, "harness"),
+    binary: process.execPath,
+    prerequisiteCheck: async () => {},
+    showMessageBox: async () => ({ response: 1, checkboxChecked: false }),
+  });
+  t.after(() => backend.dispose?.());
+  const { GuiSourceSession } = require("node:module").createRequire(
+    require.resolve("../app/package.json"),
+  )("@areal/client/gui-source");
+  backend.desktopOwner.connect = async (_client, _home, _binary, confirmBusy) => {
+    assert.equal(await confirmBusy(), true);
+    assert.equal(backend.takeoverPending, true);
+  };
+  let duringRegistration;
+  t.mock.method(GuiSourceSession.prototype, "init", async () => {
+    duringRegistration = backend.takeoverPending;
+    throw new Error("registration probe");
+  });
+  await assert.rejects(backend.init(), /registration probe/);
+  assert.equal(duringRegistration, false);
+  assert.equal(backend.takeoverEpoch, 1);
+});

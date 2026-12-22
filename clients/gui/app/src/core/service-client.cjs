@@ -628,6 +628,7 @@ class SharedCoreBackend {
         });
         return answer.response === 1;
       });
+      this.takeoverPending = false;
       // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
         await source.init({ deferCredentials: true });
@@ -1259,6 +1260,13 @@ class SharedCoreBackend {
         });
     }
     await this.desktopOwner.finish();
+  }
+  async waitForHostTicketOwner() {
+    await this.waitForApplicationReady();
+    if (!this.desktopOwner.authenticated) {
+      const { nativeText } = require("@areal/workbench/node/native-i18n");
+      throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
+    }
   }
   async waitForApplicationReady() {
     if (this.archiving) await this.archiving.catch(() => {});

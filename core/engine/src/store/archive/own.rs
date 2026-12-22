@@ -163,9 +163,15 @@ fn conversation_turn_trace(turn: &Turn) -> Value {
         .count();
     let keep_short_models =
         turn.status != TurnStatus::InProgress && model_count <= MAX_CONVERSATION_SHORT_TURN_MODELS;
-    // 长轮次的总用量累计了所有请求。历史阅读只需额外保留最后一次模型调用来估算上下文。
-    let last_model = (turn.status == TurnStatus::Completed)
-        .then(|| raw.iter().rposition(|activity| activity.kind == "model"))
+    // 长轮次的总用量累计了所有请求。历史阅读保留末次有用量的成功调用，避免中断后误用早期重试。
+    let last_model = (turn.status != TurnStatus::InProgress)
+        .then(|| {
+            raw.iter().rposition(|activity| {
+                activity.kind == "model"
+                    && activity.status == "completed"
+                    && activity.usage.is_some()
+            })
+        })
         .flatten();
     let mut kept_indices: Vec<usize> = Vec::new();
     let mut in_progress_model_indices: Vec<usize> = Vec::new();
@@ -1499,6 +1505,49 @@ mod conversation_projection_tests {
         let trace = conversation_turn_trace(&turn);
         assert_eq!(trace["activities"].as_array().unwrap().len(), 1);
         assert_eq!(trace["activities"][0]["usage"]["inputTokens"], 30000);
+    }
+
+    #[test]
+    fn settled_long_turn_keeps_last_measured_request_after_retry() {
+        let mut activities: Vec<_> = (1..=20)
+            .map(|i| {
+                json!({
+                    "id": format!("request-{i}"), "logicalId":format!("model-{i}"),
+                    "kind":"model", "label":"request", "startedAtMs":i, "status":"completed",
+                    "usage":{"inputTokens":i * 1000, "outputTokens":200}
+                })
+            })
+            .collect();
+        activities.insert(
+            1,
+            json!({
+                "kind":"retryWait","id":"retry","logicalId":"model-2",
+                "label":"retry","startedAtMs":1,"status":"completed"
+            }),
+        );
+        activities.push(json!({
+            "kind":"model","id":"unmeasured","label":"request",
+            "startedAtMs":21,"status":"completed"
+        }));
+        activities.push(json!({
+            "kind":"model","id":"error","label":"request",
+            "startedAtMs":22,"status":"failed","usage":{"inputTokens":1,"outputTokens":0}
+        }));
+        for status in ["interrupted", "failed", "completed"] {
+            let turn: Turn = serde_json::from_value(json!({
+                "id":"long","status":status,"items":[], "trace":{"activities":activities}
+            }))
+            .unwrap();
+            let trace = conversation_turn_trace(&turn);
+            let models: Vec<_> = trace["activities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|a| a["kind"] == "model")
+                .map(|a| a["usage"]["inputTokens"].as_u64().unwrap_or_default())
+                .collect();
+            assert_eq!(models, [2000, 20000], "{status}");
+        }
     }
 
     #[test]
