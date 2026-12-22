@@ -1541,8 +1541,19 @@ impl Session {
             }
             if method.ends_with(".read") {
                 ensure!(request.get("commandId").is_none(), "INVALID_PARAMS");
-                return Box::pin(workbench_route::backend_read(
-                    &self.host, &self.peer, &request,
+                // 受限窗口由 scoped_surface 固定来源，配对浏览器仍只读其原有资料库。
+                let desktop_directory = self.browser_device.is_none()
+                    && params.get("sourceId").is_none()
+                    && method == "tasks.read"
+                    && matches!(
+                        params["operation"].as_str(),
+                        Some("observe" | "list" | "preview")
+                    );
+                return Box::pin(workbench_route::backend_read_with_scope(
+                    &self.host,
+                    &self.peer,
+                    &request,
+                    desktop_directory,
                 ))
                 .await;
             }

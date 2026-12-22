@@ -122,6 +122,64 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
     (Rc::new(host), input, source_id)
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_catalog_reads_blocked_import_by_current_navigation_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let (host, _, source) = resumable_host(&root);
+    host.gateway.workbench.test_source(&source);
+    let profile = root.join("other-profile");
+    storage::private_dir(&profile).unwrap();
+    {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut("project").unwrap();
+        slot.registration.source = crate::ProjectSource::Gui {
+            profile,
+            legacy_project_id: "imported".into(),
+        };
+        slot.state = "failed".into();
+    }
+    bind_cli_fixture_store(&host);
+    let data = host.slots.borrow()["project"].registration.data_dir.clone();
+    super::super::task_catalog::tests::publish_daily(&data).await;
+    let shell = host.read_models.shell(&host).await.unwrap();
+    let binding = &shell
+        .navigation
+        .iter()
+        .find(|n| n.source_id == source)
+        .unwrap()
+        .bindings[0];
+    assert!(!binding.owned);
+    assert_ne!(binding.alias, "project");
+    let mut desktop =
+        crate::server::gateway_owner::LocalSession::new(host.clone(), "desktop".into()).unwrap();
+    let mut request = json!({"id":"read","method":"tasks.read","params":{"operation":"observe","projectId":binding.alias,"requestId":"req","viewEpoch":1}});
+    let result = desktop.request(&request).await.unwrap();
+    assert_eq!(result["owners"][0]["source"], "published");
+    assert_eq!(result["data"][0]["id"], "daily");
+    assert_eq!(result["data"][0]["projectId"], binding.alias);
+    assert_eq!(result["requestId"], "req");
+    request["params"]["operation"] = json!("list");
+    assert_eq!(
+        desktop.request(&request).await.unwrap()["data"][0]["id"],
+        "daily"
+    );
+    request["params"]["sourceId"] = json!(source);
+    assert!(desktop.request(&request).await.is_err());
+    assert!(
+        super::super::task_catalog::resolve_project(&host, &request["params"])
+            .await
+            .is_err()
+    );
+    request["params"] = json!({"operation":"observe"});
+    assert_eq!(
+        desktop.request(&request).await.unwrap()["data"][0]["projectId"],
+        binding.alias
+    );
+    assert_eq!(host.slots.borrow()["project"].state, "failed");
+    assert!(host.slots.borrow()["project"].service.is_none());
+}
+
 fn bind_cli_fixture_store(host: &Host) {
     let registration = &host.slots.borrow()["project"].registration;
     storage::private_dir(&registration.data_dir).unwrap();

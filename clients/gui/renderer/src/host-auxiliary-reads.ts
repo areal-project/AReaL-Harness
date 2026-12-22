@@ -36,7 +36,7 @@ const catalogFlights = new WeakMap<
 // 每个连接一份：模型服务设置变化后加一，同一代 Core 的目录重读，重读期间继续显示旧目录。
 const stalenessByClient = new WeakMap<
   HostClient,
-  { epoch: number; seen?: string; wake?: () => void }
+  { epoch: number; seen?: string; catalogs?: Cache; wake?: () => void }
 >();
 function staleness(client: HostClient) {
   let entry = stalenessByClient.get(client);
@@ -47,14 +47,36 @@ function staleness(client: HostClient) {
  * 每次拿到模型服务设置（providers 命令的结果）都对一下：保存先落盘、再逐个应用到各项目的 Core，
  * 写入返回时目录可能还是旧的。修订号、凭据状态或任一项目的应用状态变了，就让模型目录重读。
  */
-export function modelServiceObserved(client: HostClient, value: unknown) {
+export function modelServiceObserved(client: HostClient, value: unknown, recheck = false) {
   if (!object(value) || !Array.isArray(value.projects)) return;
   const entry = staleness(client);
   const seen = JSON.stringify([value.revision, value.credentialStates, value.projects]);
   const first = entry.seen === undefined;
-  if (entry.seen === seen) return;
+  if (!recheck && entry.seen === seen) return;
   entry.seen = seen;
-  if (first) return;
+  // 首次进入设置之前，系统凭据可能已经恢复。离线目录不会轮询，混合目录也可能只有选中的模型被锁定。
+  if (first && !recheck) {
+    const states = object(value.credentialStates) ? value.credentialStates : {};
+    const stale = Array.from(entry.catalogs?.values() ?? []).some(({ value }) => {
+      const models = value?.models;
+      return (
+        Array.isArray(models) &&
+        models.some((model) => {
+          if (!object(model)) return false;
+          const observed =
+            typeof model.providerId === "string" ? states[model.providerId] : undefined;
+          return (
+            model.available === false ||
+            model.availability === "unavailable" ||
+            model.credentialState === "unavailable" ||
+            !!model.unavailableReason ||
+            (observed !== undefined && observed !== model.credentialState)
+          );
+        })
+      );
+    });
+    if (!stale) return;
+  }
   entry.epoch++;
   entry.wake?.();
 }
@@ -70,6 +92,7 @@ export function refreshModelCatalogs(
 ) {
   const stale = staleness(client);
   stale.wake = publish;
+  stale.catalogs = catalogs;
   const connection = client.snapshot();
   if (connection.connection !== "ready") {
     catalogFlights.delete(client);

@@ -1085,10 +1085,21 @@ async fn attachment_inventory_command(
     .await
 }
 
+// 直接调用后端的测试只模拟固定来源，主窗口跨资料库读取由真实网关入口测试。
+#[cfg(test)]
 pub(super) async fn backend_read(
     host: &Rc<Host>,
     principal: &str,
     request: &Value,
+) -> Result<Value> {
+    backend_read_with_scope(host, principal, request, false).await
+}
+
+pub(super) async fn backend_read_with_scope(
+    host: &Rc<Host>,
+    principal: &str,
+    request: &Value,
+    desktop_directory: bool,
 ) -> Result<Value> {
     let method = request["method"].as_str().context("INVALID_PARAMS")?;
     let mut params = match method {
@@ -1140,6 +1151,9 @@ pub(super) async fn backend_read(
         .context("INVALID_PARAMS")?
         .to_owned();
     if method == "tasks.read" && host.gateway.workbench.backend_has_source(&source) {
+        if desktop_directory {
+            return super::task_catalog::read_directory(host, &params, true).await;
+        }
         return super::task_catalog::read(host, principal, &params).await;
     }
     if method == "providers.read" {

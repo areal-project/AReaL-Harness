@@ -501,6 +501,17 @@ describe("useReadingLayout streaming upward scroll and scrollbar grab regression
     expect(scroller.scrollTop).toBe(691);
   });
 
+  it("follows measured height immediately after a cached tool survives a history refresh", () => {
+    const scroller = createMockScroller({ clientHeight: 600, scrollHeight: 1200, scrollTop: 600 });
+    const { render, history } = mountReadingPair(scroller, "old");
+    render(0, true, false, "cached");
+    history.generation = "fresh";
+    render(1, true, false, "cached");
+    scroller.scrollHeight += 96;
+    hooks.resize();
+    expect(scroller.scrollTop).toBe(696);
+  });
+
   it("resumes following an ordinary tool without waiting for another update", () => {
     vi.useFakeTimers();
     try {

@@ -1,7 +1,7 @@
 import { EmptyState, Button } from "@areal/ui-web";
 import { useReadOnly, useLibraryReadOnly } from "../PlatformReadContext.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useLayoutEffect, useRef } from "react";
 import { SidebarSectionToggle } from "../app-shell/ApplicationNavigation.js";
 import { NavAddProjectIcon } from "../navigationIcons.js";
 import type { Data, Snapshot } from "../services.js";
@@ -79,6 +79,13 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   hasVisibleRows: boolean;
   pinnedProjects: readonly Data[];
 }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const positions = useRef({ active: 0, archived: 0 });
+  const list = archived ? "archived" : "active";
+  // 过滤会使浏览器把原列表的滚动位置截短。首帧绘制前恢复对应列表，搜索结果从顶部开始。
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = search ? 0 : positions.current[list];
+  }, [list, search]);
   const readOnly = useReadOnly();
   const libraryReadOnly = useLibraryReadOnly();
   const { intl, locale, t } = useI18n();
@@ -92,7 +99,41 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   const chatsCollapsed = !!collapsedProjects["sidebar:chats"];
   const visibleProjectList = unsectionedProjects;
   const showArchivedEmpty = archived && !hasVisibleRows;
+  const labels = useMemo(() => {
+    const owners = [
+      ...pinnedProjects,
+      ...unsectionedProjects,
+      ...Array.from(sectionProjectsMap.values()).flat(),
+    ];
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    const names = new Map<string, string>();
+    const counts = new Map<string, number>();
+    const rows = owners.map(({ id, root }) => {
+      const parts = String(root ?? "")
+        .split(/[\\/]/)
+        .filter(Boolean);
+      const leaf = parts.pop() || id;
+      const temporary = uuid.test(leaf);
+      const name = temporary ? t("common.navigation.temporaryProject") : leaf;
+      const title = library.projects?.[id]?.title;
+      counts.set(title || name, (counts.get(title || name) ?? 0) + 1);
+      return { id, name, title, temporary, parts };
+    });
+    const used = new Set<string>();
+    for (const { id, name, title, temporary, parts } of rows) {
+      let label = title || name;
+      if (!title && (temporary || counts.get(name)! > 1)) {
+        const parent = parts.findLast((part) => !uuid.test(part));
+        label += " · " + (parent || id.slice(0, 6));
+        if (used.has(label)) label += " · " + id.slice(0, 6);
+      }
+      names.set(id, label);
+      used.add(label);
+    }
+    return names;
+  }, [library.projects, pinnedProjects, unsectionedProjects, sectionProjectsMap, t]);
   const renderGroupProps = {
+    labels,
     library,
     existingSectionIds,
     sections,
@@ -142,7 +183,13 @@ export const SidebarScrollTree = memo(function SidebarScrollTree({
   );
 
   return (
-    <div className="sidebar-scroll">
+    <div
+      className="sidebar-scroll"
+      ref={scroll}
+      onScroll={(event) => {
+        if (!search) positions.current[list] = event.currentTarget.scrollTop;
+      }}
+    >
       {(pinnedRows.length > 0 ||
         pinnedProjects.length > 0 ||
         (dragActiveType !== undefined && dragActiveType !== "section")) && (

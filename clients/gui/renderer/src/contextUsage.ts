@@ -45,6 +45,36 @@ export function resetContextUsageCache() {
   contextUsageCache.clear();
 }
 
+// 每轮 usage 可能累计多次模型请求，优先使用末次请求，不能把多次累计量当作窗口占用。
+export function historicalContext(
+  turns: readonly Data[] | undefined,
+  windowTokens: number | undefined,
+) {
+  const last = turns?.at(-1);
+  if (!last || !windowTokens || windowTokens <= 0 || !Number.isFinite(windowTokens)) return;
+  const activities = last.trace?.activities;
+  const measured = (usage: Data | undefined) => {
+    if (!usage || !Number.isFinite(usage.inputTokens) || !Number.isFinite(usage.outputTokens))
+      return;
+    const tokens = usage.inputTokens + usage.outputTokens;
+    if (tokens > 0 && tokens <= windowTokens) return { tokens, windowTokens };
+  };
+  if (Array.isArray(activities)) {
+    let sawModel = false;
+    for (let i = activities.length - 1; i >= 0; i--) {
+      const activity = activities[i];
+      if (activity.kind !== "model") continue;
+      sawModel = true;
+      if (activity.status !== "completed") continue;
+      const result = measured(activity.usage);
+      if (result) return result;
+    }
+    if (sawModel) return;
+  }
+  if (last.generation?.usageRequests > 1 || last.generation?.missingUsageRequests > 0) return;
+  return measured(last.usage);
+}
+
 export function useContextUsage(
   project: Data,
   thread: Data | undefined,
@@ -211,7 +241,23 @@ export function useContextUsage(
       window.clearInterval(timer);
     };
   }, [enabled, active, scopeKey, read]);
-  return { result: acceptedScope.current === scopeKey ? result : initialCached, error, busy, read };
+  const current = acceptedScope.current === scopeKey ? result : initialCached;
+  const historical =
+    !active &&
+    current?.contextUsage.kind !== "ready" &&
+    current?.contextUsage.reason !== "instructionBasisChanged"
+      ? historicalContext(
+          thread?.turns,
+          current?.contextUsage.budget?.windowTokens ??
+            last?.configuration?.contextWindow?.windowTokens ??
+            config?.contextWindow?.windowTokens ??
+            selectedModel?.effectiveContextWindowTokens ??
+            config?.resolvedParameters?.contextWindowTokens ??
+            selectedModel?.contextWindowTokens ??
+            selectedModel?.parameters?.contextWindowTokens,
+        )
+      : undefined;
+  return { result: current, historical, error, busy, read };
 }
 
 export const tokenCount = (value: number) =>

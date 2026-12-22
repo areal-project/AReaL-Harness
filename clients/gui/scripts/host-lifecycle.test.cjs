@@ -1995,7 +1995,8 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
     harnessHome: join(root, "harness"),
     binary: process.execPath,
     prerequisiteCheck: async () => {},
-    showMessageBox: async () => {
+    showMessageBox: async ({ message }) => {
+      assert.doesNotMatch(message, /CLI|active tasks|活动任务/);
       dialogCalls++;
       return { response: 1, checkboxChecked: false };
     },
@@ -2018,6 +2019,12 @@ test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injec
   assert.equal(backend.connectionState.state, "unavailable");
   assert.match(backend.connectionState.message ?? "", /11617/);
 
+  backend.desktopOwner.connect = async () => {
+    throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+  };
+  await assert.rejects(backend.init(), { code: "HOST_IDENTITY_CHANGED" });
+  assert.equal(backend.connectionState.state, "unavailable");
+  assert.match(backend.connectionState.message, /重新连接|Reconnect/);
   backend.desktopOwner.connect = async () => {
     throw Object.assign(new Error("Desktop startup canceled"), { code: "LIFECYCLE_CANCELED" });
   };
@@ -2168,4 +2175,52 @@ test("desktop archive stops when backup names are exhausted", async (t) => {
   for (let index = 0; index <= 1000; index++) await mkdir(index ? base + "-" + index : base);
   await assert.rejects(archive(), /backup name/);
   assert.equal(await readFile(join(home, "projects.json"), "utf8"), "old");
+});
+
+test("a ticket before desktop ownership reports service readiness without suggesting quit", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-ticket-not-ready-"));
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root, isPackaged: false },
+    home: join(root, "core"),
+    hostHome: join(root, "host"),
+    guiProfile: join(root, "profile"),
+    harnessHome: join(root, "harness"),
+  });
+  t.after(() => backend.dispose?.());
+  await assert.rejects(backend.waitForHostTicketOwner(), (error) => {
+    assert.equal(error.code, "SERVICE_NOT_READY");
+    assert.doesNotMatch(error.message, /退出|quit/i);
+    return true;
+  });
+});
+
+test("successful takeover releases the quit guard before source registration", async (t) => {
+  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-end-"));
+  stubElectronStorage(t);
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => root, isPackaged: false },
+    home: join(root, "core"),
+    hostHome: join(root, "host"),
+    guiProfile: join(root, "profile"),
+    harnessHome: join(root, "harness"),
+    binary: process.execPath,
+    prerequisiteCheck: async () => {},
+    showMessageBox: async () => ({ response: 1, checkboxChecked: false }),
+  });
+  t.after(() => backend.dispose?.());
+  const { GuiSourceSession } = require("node:module").createRequire(
+    require.resolve("../app/package.json"),
+  )("@areal/client/gui-source");
+  backend.desktopOwner.connect = async (_client, _home, _binary, confirmBusy) => {
+    assert.equal(await confirmBusy(), true);
+    assert.equal(backend.takeoverPending, true);
+  };
+  let duringRegistration;
+  t.mock.method(GuiSourceSession.prototype, "init", async () => {
+    duringRegistration = backend.takeoverPending;
+    throw new Error("registration probe");
+  });
+  await assert.rejects(backend.init(), /registration probe/);
+  assert.equal(duringRegistration, false);
+  assert.equal(backend.takeoverEpoch, 1);
 });

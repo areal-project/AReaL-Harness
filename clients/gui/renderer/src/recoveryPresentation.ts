@@ -137,6 +137,8 @@ export function blockedActivationMessage(
   t: Translate = currentTranslate,
 ) {
   switch (causeCode) {
+    case "storageMissing":
+      return t("settings.modelSettings.storedCredentialMissing");
     case "workspaceMissing":
       return t("recovery.workspaceMissing");
     case "credentialHostRestartRequired":
@@ -176,12 +178,14 @@ export function recoveryMessage(
     return translate("errors.updateRequired");
   if (failure.code === "LIFECYCLE_INCOMPLETE") return translate("errors.restoring");
   if (failure.code === "workspaceMissing") return translate("recovery.workspaceMissing");
+  if (
+    failure.code === "ACTIVATION_BLOCKED" &&
+    !failure.causeCode &&
+    failure.activationReason === "activationIncomplete"
+  )
+    return translate("errors.activationIncomplete");
   if (failure.code === "ACTIVATION_BLOCKED")
-    return blockedActivationMessage(
-      failure.causeCode,
-      failure.activationIntent ?? (context === "view" ? "connect" : "submit"),
-      t,
-    );
+    return blockedActivationMessage(failure.causeCode, "connect", t);
   if (failure.code === "ACTIVATION_PENDING")
     return context === "view"
       ? translate("errors.projectStarting")
@@ -288,6 +292,17 @@ export function recoveryMessage(
 }
 
 export function recoverySettings(failure: RecoveryFailure): RecoveryNotice["settings"] {
+  if (
+    failure.code === "ACTIVATION_BLOCKED" &&
+    ([
+      "storageMissing",
+      "storageLocked",
+      "storageAuthorizationRequired",
+      "credentialHostRestartRequired",
+    ].includes(String(failure.causeCode)) ||
+      (!failure.causeCode && failure.activationReason === "activationIncomplete"))
+  )
+    return "providers";
   const code = errorCode(failure);
   if (
     code === "CLOUD_NOT_CONFIGURED" ||

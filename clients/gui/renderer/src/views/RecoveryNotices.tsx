@@ -2,6 +2,8 @@ import { observeResize } from "@areal/ui-web/observe-resize";
 import { Button } from "@areal/ui-web";
 import { useLayoutEffect, useId } from "react";
 import { diagnosticDetail } from "../errors/errorCopy.js";
+import { offlineCredentialBlock } from "../lib/draftModelSelection.js";
+import type { Data } from "../services.js";
 import { FeedbackNotice } from "../FeedbackNotice.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useIsQuitting } from "../QuitProgressDialog.js";
@@ -24,12 +26,32 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
   const { t } = useI18n();
   const isQuitting = useIsQuitting();
   const bannerId = useId();
-  const settings = viewFailure && recoverySettings(viewFailure);
+  const { project, thread, threadId } = session;
+  const model = project?.configurations?.[threadId]?.model ?? thread?.desktop?.configuration?.model;
+  const credentialBlock =
+    !viewFailure &&
+    !startup.viewRefreshing &&
+    project &&
+    thread &&
+    model &&
+    session.services.capabilities?.native
+      ? offlineCredentialBlock(
+          project,
+          project.models?.find(
+            (entry: Data) =>
+              entry.modelId === model.modelId && entry.providerId === model.providerId,
+          ),
+        )
+      : undefined;
+  const settings = credentialBlock ? "providers" : viewFailure && recoverySettings(viewFailure);
+  const noticeId = credentialBlock
+    ? JSON.stringify([project?.id, threadId, credentialBlock])
+    : restorationNoticeId;
   const showBanner =
     !isQuitting &&
-    restorationFailed &&
+    (restorationFailed || !!credentialBlock) &&
     !!session.thread &&
-    !dismissedNotices.has(restorationNoticeId);
+    !dismissedNotices.has(noticeId);
   useLayoutEffect(() => {
     if (!showBanner) return;
     const banner = document.getElementById(bannerId);
@@ -130,13 +152,13 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
           id={bannerId}
           layout="inline"
           tone={viewFailure?.code === "ACTIVATION_PENDING" ? "warning" : "error"}
-          message={restorationError}
+          message={credentialBlock || restorationError}
           detail={
             viewFailure && diagnosticDetail(viewFailure) !== restorationError
               ? diagnosticDetail(viewFailure)
               : undefined
           }
-          onDismiss={() => dismissNotice(restorationNoticeId)}
+          onDismiss={() => dismissNotice(noticeId)}
           actions={
             <>
               {settings && (

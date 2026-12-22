@@ -693,7 +693,7 @@ function AppContent({ services }: { services: PlatformServices }) {
               );
               setSettingsOpen(true);
             }}
-            onQuit={() => void quitStartup()}
+            onQuit={quitStartup}
           />
         ) : (
           <>

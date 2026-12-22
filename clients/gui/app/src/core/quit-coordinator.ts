@@ -351,6 +351,14 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         }
         return { stopped: false, quitting: true };
       }
+      // 启动过程中收到的退出请求不能穿过接管确认。否则原生弹窗后方会先显示退出进度，
+      // 接管失败后又因没有已认证的子进程而直接完成退出。
+      if (backend.takeoverPending) return { canceled: true };
+      if (backend.connecting && !backend.desktopOwner.authenticated) {
+        const epoch = backend.takeoverEpoch;
+        await backend.waitForApplicationReady();
+        if (epoch !== backend.takeoverEpoch) return { canceled: true };
+      }
       if (!(await confirmRendererQuit(attempt))) {
         recordQuitStage(attempt, "canceled");
         return { canceled: true };

@@ -71,6 +71,7 @@ type RestorationState = RestorationOwner & {
   failure?: RecoveryFailure;
 };
 type RestorationAttempt = RestorationOwner & {
+  selectionEpoch: number;
   operation: "connect" | "open";
   pending: boolean;
   promise: Promise<void>;
@@ -194,6 +195,12 @@ export function useSessionNavigation(
   );
   // 启动筛选只约束自动定位。显式打开及前进后退仍可读取隐藏项目的历史。
   const explicitSelection = useRef(false);
+  const selectionEpoch = useRef(0);
+  const renderEpoch = selectionEpoch.current;
+  // 导航来源就绪后，Shell 可能为同一个 Host 项目发布新的显示别名。
+  const chosenHost = useRef<{ id: string; projectId: string; threadId: string } | undefined>(
+    undefined,
+  );
   const automatic = selectedProject === undefined && !explicitSelection.current;
   const canRestore = (candidate: Snapshot["projects"][number]) => {
     if (library.projects?.[candidate.id]?.hidden || !candidate.root) return false;
@@ -209,9 +216,15 @@ export function useSessionNavigation(
       )
     );
   };
+  const chosen = chosenHost.current;
+  const rebound =
+    chosen && chosen.projectId === projectId && chosen.threadId === threadId
+      ? snapshot.projects.find((p) => p.hostProjectId === chosen.id)
+      : undefined;
   const logicalProject = noProject
     ? undefined
-    : (snapshot.projects.find((p) => p.id === projectId && (!automatic || canRestore(p))) ??
+    : (rebound ??
+      snapshot.projects.find((p) => p.id === projectId && (!automatic || canRestore(p))) ??
       (snapshot.connection?.state === "ready"
         ? projects.find((p) => !p.projectless && canRestore(p))
         : undefined));
@@ -311,10 +324,14 @@ export function useSessionNavigation(
         forceConnect?: boolean;
       } = {},
     ) => {
+      const epoch = selectionEpoch.current;
+      if (epoch && !sameRestorationOwner(selectedRestoration.current, owner))
+        return Promise.resolve();
       const previous = restorationAttempt.current;
       if (
         sameRestorationOwner(previous, owner) &&
-        previous?.operation === operation &&
+        previous?.selectionEpoch === epoch &&
+        previous.operation === operation &&
         previous.pending &&
         (!options.connectService || previous.connectService) &&
         (!options.resumeScheduling || previous.resumeScheduling) &&
@@ -322,6 +339,7 @@ export function useSessionNavigation(
       )
         return previous.promise;
       const attempt: RestorationAttempt = {
+        selectionEpoch: epoch,
         ...owner,
         operation,
         pending: true,
@@ -336,8 +354,10 @@ export function useSessionNavigation(
           ? { ...previous, pending: true }
           : { ...owner, pending: true, error: "" },
       );
+      const ownsAttempt = () =>
+        epoch === selectionEpoch.current && restorationAttempt.current === attempt;
       const current = () =>
-        restorationAttempt.current === attempt &&
+        ownsAttempt() &&
         sameRestorationOwner(selectedRestoration.current, owner) &&
         sameRestorationOwner({ ...owner, ...readHostOwner(services.reads) }, owner);
       attempt.promise = (async () => {
@@ -345,7 +365,7 @@ export function useSessionNavigation(
         try {
           if (services.recoverPersistedHistory) {
             await services.recoverPersistedHistory(null);
-            if (restorationAttempt.current !== attempt) return;
+            if (!ownsAttempt()) return;
           }
           if (options.connectService) {
             await resourceAction("connectService", {});
@@ -381,7 +401,7 @@ export function useSessionNavigation(
               // Cloud 原子打开期间目录可能先推入新的 connectionGeneration：按同一 Host、连接、项目与会话核对并结算恢复。
               const selected = selectedRestoration.current;
               const cloudCurrent =
-                restorationAttempt.current === attempt &&
+                ownsAttempt() &&
                 selected.projectId === owner.projectId &&
                 selected.threadId === owner.threadId &&
                 selected.hostGeneration === owner.hostGeneration &&
@@ -509,14 +529,16 @@ export function useSessionNavigation(
                   attempt.prewarmDeferred = "successor";
                   return;
                 }
-                // 持久化历史已渲染成功时，后台静默预热的瞬态 pending/blocked 不应升级为“无法加载对话”红条；
+                // 持久化历史已渲染成功时，后台静默预热的瞬态 pending/无原因 blocked 不应升级为“无法加载对话”红条；
                 // 共享客户端会在项目就绪后自动升级实时阅读，发送消息时仍按需激活并在输入区反馈。
                 if (
                   persisted &&
                   !options.resumeScheduling &&
                   !options.forceConnect &&
                   (failure?.code === "ACTIVATION_PENDING" ||
-                    (failure?.code === "ACTIVATION_BLOCKED" && !failure.causeCode)) &&
+                    (failure?.code === "ACTIVATION_BLOCKED" &&
+                      !failure.causeCode &&
+                      !failure.activationReason)) &&
                   failure.recovery?.kind !== "needsUser" &&
                   !unresolved
                 ) {
@@ -588,7 +610,7 @@ export function useSessionNavigation(
         } catch (cause) {
           const failure = cause as RecoveryFailure;
           if (
-            restorationAttempt.current === attempt &&
+            ownsAttempt() &&
             services.recoverPersistedHistory &&
             owner.threadId &&
             !options.resumeScheduling &&
@@ -643,7 +665,12 @@ export function useSessionNavigation(
     return unsubscribe;
   };
   const synchronizeSelection = () => {
-    if (snapshot.connection?.state !== "ready" || selectionReady) return;
+    if (
+      renderEpoch !== selectionEpoch.current ||
+      snapshot.connection?.state !== "ready" ||
+      selectionReady
+    )
+      return;
     // Main 校验当前连接的目录后才允许自动激活，主动阅读不依赖此检查。
     if (automatic && services.shell && services.reads && !prewarmReady) return;
     markRendererStartup("selection_ready", {
@@ -660,7 +687,13 @@ export function useSessionNavigation(
       }
       setProjectId(project.id);
       safeWritePreference("areal-gui:project", project.id);
-      setThreadId(resolveSynchronizedThread(project.id, safeEmptyRef.current));
+      if (rebound && chosen) {
+        chosenHost.current = { ...chosen, projectId: project.id };
+        safeWritePreference(`areal-gui:thread:${project.id}`, threadId);
+      } else {
+        chosenHost.current = undefined;
+        setThreadId(resolveSynchronizedThread(project.id, safeEmptyRef.current));
+      }
     };
     if (
       selectedProject === undefined &&
@@ -672,7 +705,7 @@ export function useSessionNavigation(
       let active = true;
       void restoredCliProjectId(projectId, projects.filter(canRestore)).then(
         (id) => {
-          if (!active) return;
+          if (!active || renderEpoch !== selectionEpoch.current) return;
           if (!id) {
             selectCurrent();
             return;
@@ -684,7 +717,7 @@ export function useSessionNavigation(
           safeWritePreference("areal-gui:project", id);
         },
         () => {
-          if (active) selectCurrent();
+          if (active && renderEpoch === selectionEpoch.current) selectCurrent();
         },
       );
       return () => {
@@ -770,12 +803,26 @@ export function useSessionNavigation(
       },
     );
   };
+  // 跨项目点击直接同步当前选择。偏好写入可能失败或被另一窗口覆盖，不能读回它覆盖本次点击。
+  const commitSelection = (pid: string, id: string) => {
+    pendingSelection.current = undefined;
+    const hostId = snapshotRef.current.projects.find((p) => p.id === pid)?.hostProjectId;
+    chosenHost.current = hostId ? { id: hostId, projectId: pid, threadId: id } : undefined;
+    safeEmptyRef.current = false;
+    setNoProject(false);
+    setProjectId(pid);
+    setSelectedProject(pid);
+    setThreadId(id);
+    safeWritePreference("areal-gui:project", pid);
+    safeWritePreference(`areal-gui:thread:${pid}`, id);
+  };
   const selectConversation = async (
     pid: string,
     id: string,
     options?: { waitForReady?: boolean },
   ) => {
     explicitSelection.current = true;
+    const epoch = ++selectionEpoch.current;
     beginSessionLoad(id);
     if (id) void preloadMessageResponse();
     const logicalBefore = snapshotRef.current.projects.find((item) => item.id === pid);
@@ -802,6 +849,7 @@ export function useSessionNavigation(
       const currentHost = readHostOwner(services.reads);
       const logicalAfter = snapshotRef.current.projects.find((item) => item.id === pid);
       if (
+        epoch !== selectionEpoch.current ||
         pendingSelection.current !== owner ||
         !sameRestorationOwner(selectedRestoration.current, owner) ||
         services.reads.status().connection !== "ready" ||
@@ -812,27 +860,22 @@ export function useSessionNavigation(
           logicalAfter.core.serviceGeneration !== expectedServiceGeneration)
       )
         return;
-      pendingSelection.current = undefined;
-      safeEmptyRef.current = false;
-      setNoProject(false);
-      setProjectId(pid);
-      setThreadId(id);
-      safeWritePreference(`areal-gui:thread:${pid}`, id);
+      commitSelection(pid, id);
       return;
     }
-    pendingSelection.current = undefined;
-    safeEmptyRef.current = false;
-    setNoProject(false);
-    setProjectId(pid);
-    setThreadId(id);
-    safeWritePreference(`areal-gui:thread:${pid}`, id);
+    commitSelection(pid, id);
     // 选择保留到下次握手；离线时不向旧 Host 发起打开或预热。
     if (services.reads && services.reads.status().connection !== "ready") return;
     await restoreConversation(owner, target?.state?.connected ? "open" : "connect");
   };
+  const invalidateSelection = () => {
+    selectionEpoch.current++;
+    chosenHost.current = undefined;
+    pendingSelection.current = undefined;
+  };
   const selectDraft = (pid: string | undefined) => {
     explicitSelection.current = true;
-    pendingSelection.current = undefined;
+    invalidateSelection();
     safeEmptyRef.current = false;
     beginSessionLoad("");
     if (services.recoverPersistedHistory) {
@@ -880,20 +923,20 @@ export function useSessionNavigation(
     selectConversation,
     selectDraft,
     dispose: () => {
-      pendingSelection.current = undefined;
+      invalidateSelection();
       restorationAttempt.current = undefined;
     },
     pendingRestoration: () =>
       restorationAttempt.current?.pending ? restorationAttempt.current.promise : undefined,
     selectProject(pid: string) {
       explicitSelection.current = true;
-      pendingSelection.current = undefined;
+      invalidateSelection();
       setNoProject(false);
       setProjectId(pid);
     },
     beginChosenProject(pid: string) {
       explicitSelection.current = true;
-      pendingSelection.current = undefined;
+      invalidateSelection();
       setNoProject(false);
       setProjectId(pid);
       setThreadId("");

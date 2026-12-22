@@ -64,3 +64,73 @@ describe("task directory refresh", () => {
     expect(state.tasks.get("host")).toMatchObject({ task: { id: "task" } });
   });
 });
+
+it("retains the last directory across disconnect and evicts removed projects", () => {
+  const tasks = new Map([["p", { a: { id: "a" } }]]);
+  const state = { tasks, reads: new Map([["p", "r"]]) };
+  const refresh = (projects: ShellProject[]) =>
+    refreshTaskDirectory({} as HostClient, projects, new Map(), state, vi.fn());
+  refresh([{ projectId: "p", state: "stopped" } as ShellProject]);
+  expect(tasks.get("p")).toEqual({ a: { id: "a" } });
+  refresh([]);
+  expect(tasks.size).toBe(0);
+});
+
+it("keeps published rows in a cold failed project when individual reads are unavailable", async () => {
+  const state: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
+  const workbench = vi.fn(async () => ({
+    data: [{ id: "daily", projectId: "offline", mode: "scheduled" }],
+    owners: [
+      {
+        projectId: "offline",
+        status: "unobserved",
+        source: "published",
+        coverage: { kind: "snapshot" },
+      },
+    ],
+    errors: [],
+    hasMore: false,
+  }));
+  const projects = [{ projectId: "canonical", state: "failed" }] as ShellProject[];
+  const refresh = () =>
+    refreshTaskDirectory(
+      { workbench } as unknown as HostClient,
+      projects,
+      new Map([["canonical", "offline"]]),
+      state,
+      refresh,
+    );
+  refresh();
+  await vi.waitFor(() =>
+    expect(state.tasks.get("canonical")?.daily).toMatchObject({ id: "daily" }),
+  );
+  expect(workbench).toHaveBeenCalledExactlyOnceWith("tasks.read", {
+    operation: "observe",
+    limit: 1024,
+  });
+});
+
+it("rereads a sleeping import when the navigation binding changes during a cold read", async () => {
+  const state: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
+  const ids = new Map([["canonical", "old"]]);
+  const projects = [{ projectId: "canonical", state: "failed" }] as ShellProject[];
+  let finish!: () => void;
+  const workbench = vi.fn(async () => {
+    const alias = ids.get("canonical");
+    if (alias === "old") await new Promise<void>((resolve) => (finish = resolve));
+    return {
+      data: [{ projectId: alias, id: "daily", mode: "scheduled", paused: true }],
+      errors: [],
+    };
+  });
+  const refresh = () =>
+    refreshTaskDirectory({ workbench } as unknown as HostClient, projects, ids, state, refresh);
+  refresh();
+  ids.set("canonical", "imported");
+  refresh();
+  finish();
+  await vi.waitFor(() =>
+    expect(state.tasks.get("canonical")?.daily).toMatchObject({ projectId: "imported" }),
+  );
+  expect(workbench).toHaveBeenCalledTimes(2);
+});

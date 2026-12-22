@@ -217,6 +217,7 @@ export function useReadingLayout(
     (item) => item.type === "dynamicToolCall" && item.status === "inProgress",
   )?.id;
   const holdTail = useRef(false);
+  const seenTool = useRef<{ owner: string; tool?: string } | undefined>(undefined);
   const latestUserId = thread.turns
     ?.at(-1)
     ?.items?.find((item: Data) => item.type === "userMessage")?.id;
@@ -532,10 +533,20 @@ export function useReadingLayout(
         const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
         const prevViewport = readingViewport.current;
         const heightGrew = !prevViewport || element.scrollHeight > prevViewport.scrollHeight + 0.5;
+        // 已有工具的审批区可能先挤占视口。仅视口缩小时保持原文，内容实测增长仍立即跟尾。
+        const toolViewportShrank =
+          seenTool.current?.tool &&
+          prevViewport &&
+          element.clientHeight < prevViewport.height &&
+          !heightGrew;
         // 首次进入要先按新会话的占位高度落到尾部，审批只冻结此后的尺寸变化。
         if (firstOwnerLayout) {
           scrollToTail(element, { force: true });
-        } else if (!holdTail.current && (remaining > 2 || (remaining > 0.5 && heightGrew))) {
+        } else if (
+          !toolViewportShrank &&
+          !holdTail.current &&
+          (remaining > 2 || (remaining > 0.5 && heightGrew))
+        ) {
           scrollToTail(element, { force: heightGrew });
         }
       } else if (
@@ -1146,19 +1157,22 @@ export function useReadingLayout(
   // 工具行与审批请求分两次到达。合并短暂的执行提示和随后的卡片占位，
   // 保留 following 意图。未进入审批的工具在短暂等待后仍跟随尾部。
   useLayoutEffect(() => {
+    // 切入已有工具的会话时，首屏仍需跟随虚拟行实测高度。只有本次阅读中新出现的工具才等待审批。
+    const previous = seenTool.current;
+    seenTool.current = latestTurnId ? { owner, tool: startingTool } : undefined;
     holdTail.current = false;
     if (embedded || activeOwner.current !== owner || reading.current.kind !== "following") return;
     if (awaitingApproval) {
       holdTail.current = true;
       return;
     }
-    if (!startingTool) return;
+    if (!startingTool || previous?.owner !== owner || previous.tool === startingTool) return;
     holdTail.current = true;
     return scheduleDelayedTask(() => {
       holdTail.current = false;
       layoutReading.current();
     }, 200);
-  }, [owner, history.generation, embedded, startingTool, awaitingApproval]);
+  }, [owner, history.generation, latestTurnId, embedded, startingTool, awaitingApproval]);
   useLayoutEffect(() => {
     layoutAfterCommit.current();
   });

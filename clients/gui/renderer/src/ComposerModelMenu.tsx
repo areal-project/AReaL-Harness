@@ -367,7 +367,7 @@ export function ComposerModelMenu({
               aria-busy={busy || undefined}
               size="none"
               data-composer-model
-              className={`h-control min-w-0 w-(--composer-model-max-width) group-data-[composer-model-icon]/toolbar:w-7 max-w-36 ${fast ? "@md/composer:max-w-55 @2xl/composer:max-w-85" : "@md/composer:max-w-55 @xl/composer:max-w-68 @2xl/composer:max-w-85"}`}
+              className="h-control min-w-0 w-(--composer-model-max-width) group-data-[composer-model-icon]/toolbar:w-7 max-w-36 @md/composer:max-w-55 @2xl/composer:max-w-85"
               data-testid="composer-model-trigger"
             />
           }
@@ -503,11 +503,7 @@ export function ComposerModelMenu({
                 disabled={disabled}
                 aria-disabled={busy || undefined}
                 aria-busy={busy || undefined}
-                className={
-                  fast
-                    ? "min-w-16 @md/composer:min-w-37 max-w-55 shrink-0 gap-1"
-                    : "min-w-16 @md/composer:min-w-23 max-w-55 shrink-0 gap-1"
-                }
+                className="min-w-16 @md/composer:min-w-37 max-w-55 shrink-0 gap-1"
               />
             }
           >

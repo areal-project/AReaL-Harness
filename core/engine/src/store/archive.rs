@@ -1617,26 +1617,41 @@ mod tests {
         );
         let mut envelope = json!({"thread": hot});
         envelope["thread"]["turns"] = json!([]);
-        // 350 条原始 model trace 超过 128 KiB；对话视图裁剪无关 model/approvalWait 后必须能正常放入 128 KiB 首屏。
+        let budget = 128 * 1024;
+        assert!(
+            serde_json::to_vec(&hot.turns[0].trace.activities)
+                .unwrap()
+                .len()
+                > budget
+        );
         let observed = store
             .own_history_page(
                 hot.clone(),
                 "owner".into(),
                 None,
-                128 * 1024,
+                budget,
                 Some(envelope),
                 None,
                 true,
             )
             .await
-            .expect("conversation baseline must succeed even with 350 raw model trace activities");
-        let kept: Vec<&str> = observed["thread"]["turns"][0]["trace"]["activities"]
+            .expect("trimmed conversation must fit the first page");
+        assert!(serde_json::to_vec(&observed).unwrap().len() <= budget);
+        let projected = observed["thread"]["turns"][0]["trace"]["activities"]
             .as_array()
-            .unwrap()
+            .unwrap();
+        let kept: Vec<&str> = projected
             .iter()
-            .filter_map(|activity| activity["id"].as_str())
+            .map(|activity| activity["id"].as_str().unwrap())
             .collect();
-        assert_eq!(kept, vec!["compact-1", "retry-wait-1", "retry-model-1"]);
+        // 重试虽已完成却没有用量，历史上下文仍需最后一次有用量的请求。
+        assert_eq!(
+            kept,
+            ["model-449", "compact-1", "retry-wait-1", "retry-model-1"]
+        );
+        assert_eq!(projected[0]["usage"]["inputTokens"], 90000);
+        assert_eq!(projected[0]["usage"]["outputTokens"], 500);
+        assert!(projected[3]["usage"].is_null());
 
         // 展开被折叠的 tool-ok 分片详情仍能命中同一 version，不触发 HISTORY_ITEM_CHANGED。
         let deferred = observed["thread"]["turns"][0]["items"]
@@ -1650,7 +1665,7 @@ mod tests {
                 hot.clone(),
                 "owner".into(),
                 Some(deferred["cursor"].as_str().unwrap().into()),
-                128 * 1024,
+                budget,
                 None,
                 None,
                 false,

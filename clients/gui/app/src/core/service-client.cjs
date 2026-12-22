@@ -145,6 +145,8 @@ class SharedCoreBackend {
     /** @type {string|undefined} */
     this.startupStage = undefined;
     this.revision = 0;
+    this.takeoverPending = false;
+    this.takeoverEpoch = 0;
     this.initializing = false;
     /** @type {Promise<void>|undefined} */
     this.archiving = undefined;
@@ -536,7 +538,9 @@ class SharedCoreBackend {
               ? nativeText("host.takeoverBlocked", { pid: error.pid })
               : failure.code === "LIFECYCLE_CANCELED"
                 ? nativeText("host.takeoverCanceled")
-                : failure.message;
+                : failure.code === "HOST_IDENTITY_CHANGED"
+                  ? nativeText("host.identityChanged")
+                  : failure.message;
           this.connectionState = {
             state: "unavailable",
             message: takeoverMessage,
@@ -557,6 +561,7 @@ class SharedCoreBackend {
         },
       )
       .finally(() => {
+        this.takeoverPending = false;
         this.initializing = false;
         this.connecting = null;
         this.onChange();
@@ -611,6 +616,8 @@ class SharedCoreBackend {
       trace?.advance("ensure_host");
       await this.desktopOwner.connect(source.client, options.hostHome, binary, async () => {
         const { nativeText } = require("@areal/workbench/node/native-i18n");
+        this.takeoverEpoch++;
+        this.takeoverPending = true;
         const answer = await this.showMessageBox({
           type: "warning",
           message: nativeText("host.takeoverQuestion"),
@@ -621,6 +628,7 @@ class SharedCoreBackend {
         });
         return answer.response === 1;
       });
+      this.takeoverPending = false;
       // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
         await source.init({ deferCredentials: true });
@@ -1252,6 +1260,13 @@ class SharedCoreBackend {
         });
     }
     await this.desktopOwner.finish();
+  }
+  async waitForHostTicketOwner() {
+    await this.waitForApplicationReady();
+    if (!this.desktopOwner.authenticated) {
+      const { nativeText } = require("@areal/workbench/node/native-i18n");
+      throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
+    }
   }
   async waitForApplicationReady() {
     if (this.archiving) await this.archiving.catch(() => {});

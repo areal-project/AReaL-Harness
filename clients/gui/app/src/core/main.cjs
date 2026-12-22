@@ -498,6 +498,7 @@ function startDesktop() {
           registerHostTicket({
             home: cfg.serviceOptions(app).hostHome,
             profile: app.getPath("userData"),
+            waitForOwner: () => serviceBackend.waitForHostTicketOwner(),
             assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
             trusted: windowController.trusted,
           });

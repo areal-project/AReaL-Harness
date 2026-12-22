@@ -482,8 +482,8 @@ describe("unavailable model guidance", () => {
         onClose: vi.fn(),
       }),
     );
-    expect(normalMarkup).toContain("@md/composer:min-w-23");
-    expect(normalMarkup).toContain("@xl/composer:max-w-68 @2xl/composer:max-w-85");
+    expect(normalMarkup).toContain("@md/composer:min-w-37");
+    expect(normalMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
 
     const fastMarkup = renderToStaticMarkup(
       createElement(ComposerModelMenu, {

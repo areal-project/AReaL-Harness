@@ -2241,7 +2241,7 @@ export const pluginMessages = {
     en: "{enabled, select, true {Enabled} other {Disabled}} in current project",
   },
   "settings.pluginCenter.installedVersionNumber": {
-    "zh-CN": "已安装版本{version}",
+    "zh-CN": "已安装版本 {version}",
     en: "Installed version {version}",
   },
   "settings.pluginCenter.enableForScope": {

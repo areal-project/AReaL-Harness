@@ -61,15 +61,20 @@ export function ContextMeter({
   const { t } = useI18n();
   const configured =
     !thread || !!(project.configurations?.[thread.id] ?? thread.desktop?.configuration);
-  const { result, busy, error, read } = useContextUsage(project, thread, action, configured);
+  const { result, historical, busy, error, read } = useContextUsage(
+    project,
+    thread,
+    action,
+    configured,
+  );
   const [open, setOpen] = useState(false);
   const reading = configured ? result?.contextUsage : undefined,
     budget = reading?.budget,
     estimate = reading?.kind === "ready" ? reading.estimate : null;
+  const tokens = estimate?.tokens ?? historical?.tokens;
+  const capacity = budget?.windowTokens ?? historical?.windowTokens;
   const percent =
-    estimate && budget && budget.windowTokens > 0
-      ? Math.min(100, (estimate.tokens / budget.windowTokens) * 100)
-      : null;
+    tokens != null && capacity && capacity > 0 ? Math.min(100, (tokens / capacity) * 100) : null;
   const reservePercent =
     percent !== null && budget
       ? Math.min(100 - percent, (budget.outputReserveTokens / budget.windowTokens) * 100)
@@ -98,7 +103,13 @@ export function ContextMeter({
   const label =
     estimate && budget
       ? `上下文 ${tokenCount(estimate.tokens)} / ${budget.windowTokens > 0 ? tokenCount(budget.windowTokens) : t("chat.context.unlimited")} Token`
-      : "查看上下文";
+      : historical
+        ? t("chat.context.historical") +
+          " " +
+          tokenCount(historical.tokens) +
+          " / " +
+          tokenCount(historical.windowTokens)
+        : "查看上下文";
   return (
     <Popover
       open={open}
@@ -165,21 +176,18 @@ export function ContextMeter({
                   ? `≈${tokenCount(estimate.tokens)}`
                   : "—"}
               <small>
-                {estimate
-                  ? percent !== null
-                    ? t("chat.context.usedEstimate")
-                    : t("chat.context.inputEstimate")
-                  : t("chat.context.noEstimate")}
+                {historical
+                  ? t("chat.context.historical")
+                  : estimate
+                    ? percent !== null
+                      ? t("chat.context.usedEstimate")
+                      : t("chat.context.inputEstimate")
+                    : t("chat.context.noEstimate")}
               </small>
             </strong>
             <span>
-              {estimate ? `≈${tokenCount(estimate.tokens)} / ` : ""}
-              {budget?.windowTokens
-                ? tokenCount(budget.windowTokens)
-                : budget
-                  ? t("chat.context.unlimited")
-                  : "—"}{" "}
-              Token
+              {tokens != null ? `≈${tokenCount(tokens)} / ` : ""}
+              {capacity ? tokenCount(capacity) : budget ? t("chat.context.unlimited") : "—"} Token
             </span>
           </div>
           {percent !== null && (
@@ -270,7 +278,7 @@ export function ContextMeter({
               }
             </p>
           )}
-          {!reading && !error && (
+          {!reading && !historical && !error && (
             <p role="status">{busy ? t("chat.context.reading") : t("chat.context.empty")}</p>
           )}
           {error && <p role="alert">{error}</p>}
