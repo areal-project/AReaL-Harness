@@ -1121,12 +1121,31 @@ async fn explicit_quiet_policy_preserves_legacy_return_and_cursor() {
 
 #[tokio::test(start_paused = true)]
 async fn timeout_and_output_loss_are_returned_without_waiting_again() {
-    let client = process_fixture(2000, None, Some("wallTime"), false).await;
+    let client = process_fixture(2000, None, Some("wallTimeMs exceeded"), false).await;
     let (success, result) = command(&client, None, false).await;
     assert!(!success);
-    assert_eq!(result["stopReason"], "wallTime");
+    assert_eq!(result["stopReason"], "wallTimeMs exceeded");
     assert_eq!(result["commandStatus"], "terminated");
+    assert_eq!(result["timedOut"], true);
+    assert!(
+        result["nextAction"]
+            .as_str()
+            .unwrap()
+            .contains("execution deadline (timeoutMs / wallTimeMs)"),
+        "{result}"
+    );
     client.shutdown().await.unwrap();
+
+    let registry = Registry::new(true, &ToolExtensions::default()).unwrap();
+    let search_tool = registry.get("search_files").unwrap();
+    search_tool
+        .validate_input(&json!({"pattern": "needle", "limit": 200}))
+        .unwrap();
+    assert!(
+        search_tool
+            .validate_input(&json!({"pattern": "needle", "limit": 0}))
+            .is_err()
+    );
     let client = process_fixture(180_000, None, None, true).await;
     let started = Instant::now();
     let (_, result) = command(&client, None, false).await;

@@ -819,7 +819,16 @@ impl Invocation<'_> {
                     .runtime
                     .as_ref()
                     .expect("registered Runtime tool");
-                let effective = args.clone();
+                let mut effective = args.clone();
+                if self.call.name == "search_files"
+                    && let Some(fields) = effective.as_object_mut()
+                    && let Some(limit) = fields.get("limit").and_then(Value::as_u64)
+                {
+                    fields.insert(
+                        "limit".into(),
+                        json!(limit.min(super::SEARCH_FILES_MAX_LIMIT)),
+                    );
+                }
                 let state = self.cell.state.lock().await;
                 let call = ToolCall {
                     id: self.call.id.clone(),

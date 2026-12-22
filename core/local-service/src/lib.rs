@@ -17,7 +17,7 @@ pub use client::{
     stop_operation, stop_with_generation,
 };
 pub use spec::{
-    DEFAULT_RUNTIME_OUTPUT_BYTES, LaunchContext, LaunchSpec, LocalArgs,
+    DEFAULT_COMMAND_TIMEOUT_MS, DEFAULT_RUNTIME_OUTPUT_BYTES, LaunchContext, LaunchSpec, LocalArgs,
     effective_runtime_output_bytes, parse_agent_profile,
 };
 

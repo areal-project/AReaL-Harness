@@ -230,6 +230,15 @@ impl RegisteredTool {
         }
         self.input.validate(arguments).map_err(|e| {
             let path = e.instance_path.to_string();
+            if matches!(self.backend, Backend::Builtin)
+                && self.definition.name == "run_command"
+                && path == "/command"
+                && arguments.get("command").is_some_and(Value::is_array)
+            {
+                return anyhow::anyhow!(
+                    "invalid tool arguments at /command: expected a shell command string; pass an argument array via \"argv\" instead of \"command\""
+                );
+            }
             if matches!(self.backend, Backend::Core)
                 && self.definition.name == "edit_files"
                 && path
@@ -348,7 +357,10 @@ impl Registry {
                 branch["properties"]["timeoutMs"]["maximum"] = json!(limits.wall_time_ms);
             }
             definition.description.push_str(&format!(
-                " This Runtime permits timeoutMs from 1 through {} (including write-queue time). yieldMs/read_process.waitMs only control waiting, not the execution deadline.", limits.wall_time_ms));
+                " This Runtime permits timeoutMs from 1 through {} (default {}; including write-queue time). yieldMs/read_process.waitMs only control waiting, not the execution deadline.",
+                limits.wall_time_ms,
+                super::DEFAULT_COMMAND_TIMEOUT_MS.min(limits.wall_time_ms)
+            ));
             let input = compile(&definition.input_schema)?;
             self.tools.insert(
                 "run_command".into(),
@@ -819,6 +831,18 @@ mod tests {
         ] {
             assert!(command.validate_input(&args).is_err(), "{args}");
         }
+        let array_command_error = command
+            .validate_input(&json!({"command":["bash","-lc","echo LONG_PAYLOAD_SHOULD_NOT_ECHO"]}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            array_command_error.contains("pass an argument array via \"argv\""),
+            "{array_command_error}"
+        );
+        assert!(
+            !array_command_error.contains("LONG_PAYLOAD_SHOULD_NOT_ECHO"),
+            "{array_command_error}"
+        );
 
         // 同名外部工具仍保留其完整契约，不按名称删除用户 schema 的约束。
         let mut external = Registry::default();

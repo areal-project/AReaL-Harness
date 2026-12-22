@@ -520,7 +520,9 @@ impl Backend for NativeBackend {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
             }
-            let mut child = command.spawn().map_err(spawn_error)?;
+            let mut child = command
+                .spawn()
+                .map_err(|error| spawn_execution_error(error, &execution, effective))?;
             #[cfg(target_os = "linux")]
             reaper.spawned();
             // Command retains configured PTY slave descriptors until dropped.
@@ -546,6 +548,9 @@ impl Backend for NativeBackend {
         let state = self.state.clone();
         let stop = self.stop.clone();
         let (tx, rx) = mpsc::channel(128);
+        #[cfg(target_os = "linux")]
+        let enoent_context = (effective == SandboxProfile::FullAccess)
+            .then(|| FullAccessEnoentContext::from_execution(&execution));
         #[cfg(target_os = "linux")]
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         #[cfg(target_os = "linux")]
@@ -590,7 +595,7 @@ impl Backend for NativeBackend {
         // 先登记并移交 monitor 所有权，再等待真实命令的启动回执。
         // 调用方丢弃 start future 时，rx 关闭仍会触发已登记执行的回收。
         #[cfg(target_os = "linux")]
-        if let Err(error) = started_rx
+        if let Err(mut error) = started_rx
             .await
             .map_err(|_| cleanup_error("execution startup monitor was lost"))?
         {
@@ -600,6 +605,9 @@ impl Backend for NativeBackend {
                     .changed()
                     .await
                     .map_err(|_| cleanup_error("execution startup cleanup was lost"))?;
+            }
+            if let Some(context) = &enoent_context {
+                annotate_reaper_enoent(&mut error, context);
             }
             return Err(error);
         }
@@ -972,6 +980,101 @@ fn spawn_error(error: io::Error) -> Error {
         ErrorCode::InvalidArgument,
         format!("cannot start sandboxed process: {error}"),
     )
+}
+
+struct FullAccessEnoentContext {
+    cwd: PathBuf,
+    program: Option<String>,
+    path_env: Option<String>,
+}
+
+impl FullAccessEnoentContext {
+    fn from_execution(execution: &Execution) -> Self {
+        Self {
+            cwd: execution.cwd.clone(),
+            program: execution.argv.first().cloned(),
+            path_env: execution.env.get("PATH").cloned(),
+        }
+    }
+
+    fn describe(&self) -> Option<String> {
+        // 仅在 full-access 未收窄执行下细化 ENOENT 原因，不为受限沙箱构造宿主路径探测 oracle。
+        if !self.cwd.exists() {
+            return Some(format!(
+                "working directory {:?} does not exist",
+                self.cwd.display()
+            ));
+        }
+        if !self.cwd.is_dir() {
+            return Some(format!(
+                "working directory {:?} is not a directory",
+                self.cwd.display()
+            ));
+        }
+        let program = self.program.as_deref()?;
+        if !program.contains('/') {
+            let found_in_path = self.path_env.as_deref().is_some_and(|raw_path| {
+                std::env::split_paths(raw_path).any(|dir| {
+                    let candidate = if dir.as_os_str().is_empty() {
+                        self.cwd.join(program)
+                    } else if dir.is_absolute() {
+                        dir.join(program)
+                    } else {
+                        self.cwd.join(dir).join(program)
+                    };
+                    candidate.is_file()
+                })
+            });
+            return Some(if found_in_path {
+                format!(
+                    "executable {program:?} was found in PATH, but its #! interpreter or dynamic linker was not found"
+                )
+            } else {
+                format!("executable {program:?} not found in PATH")
+            });
+        }
+        let candidate = if std::path::Path::new(program).is_absolute() {
+            PathBuf::from(program)
+        } else {
+            self.cwd.join(program)
+        };
+        Some(if candidate.exists() {
+            format!(
+                "executable {program:?} exists, but its #! interpreter or dynamic linker was not found"
+            )
+        } else {
+            format!("executable {program:?} does not exist")
+        })
+    }
+}
+
+fn spawn_execution_error(
+    error: io::Error,
+    execution: &Execution,
+    effective: SandboxProfile,
+) -> Error {
+    if effective == SandboxProfile::FullAccess
+        && error.kind() == io::ErrorKind::NotFound
+        && let Some(detail) = FullAccessEnoentContext::from_execution(execution).describe()
+    {
+        return Error::new(
+            ErrorCode::InvalidArgument,
+            format!("cannot start sandboxed process: {detail} ({error})"),
+        );
+    }
+    spawn_error(error)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn annotate_reaper_enoent(error: &mut Error, context: &FullAccessEnoentContext) {
+    const PREFIX: &str = "cannot start sandboxed process: ";
+    if error.code == ErrorCode::InvalidArgument
+        && let Some(raw) = error.message.strip_prefix(PREFIX)
+        && (raw.contains("No such file or directory") || raw.contains("(os error 2)"))
+        && let Some(detail) = context.describe()
+    {
+        error.message = format!("{PREFIX}{detail} ({raw})");
+    }
 }
 fn unavailable(message: &str) -> Error {
     Error::new(ErrorCode::Unavailable, message)
