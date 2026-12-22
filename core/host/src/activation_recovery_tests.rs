@@ -885,6 +885,119 @@ async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn startup_cleanup_proof_reconciles_prepublication_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    let identity = areal_protocol::service::Identity {
+        protocol_version: VERSION,
+        service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+        generation: op.evidence["launchHandoff"]["serviceGeneration"]
+            .as_str()
+            .unwrap()
+            .into(),
+        workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+            .unwrap(),
+        data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone()).unwrap(),
+        config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+    };
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: request.clone(),
+            identity,
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    assert!(host.verified_startup_cleanup(&op, "project").unwrap());
+    host.reconcile(&request).await.unwrap();
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+    let stop = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stop["state"], "completed", "{stop}");
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    let identity = areal_protocol::service::Identity {
+        protocol_version: VERSION,
+        service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+        generation: op.evidence["launchHandoff"]["serviceGeneration"]
+            .as_str()
+            .unwrap()
+            .into(),
+        workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+            .unwrap(),
+        data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone()).unwrap(),
+        config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+    };
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            identity,
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    host.reconcile(&request).await.unwrap();
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: request,
+            identity: areal_protocol::service::Identity {
+                protocol_version: VERSION,
+                service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+                generation: op.evidence["launchHandoff"]["serviceGeneration"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+                workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+                    .unwrap(),
+                data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone())
+                    .unwrap(),
+                config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+            },
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    let stop = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stop["state"], "completed", "{stop}");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn missing_descriptor_negative_evidence_matrix() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     for case in [

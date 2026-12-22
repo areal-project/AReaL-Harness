@@ -590,6 +590,9 @@ pub(crate) struct SkillTreeSnapshot {
 
 /// 扫描、刷新与启动打包共用同一套技能目录树校验与内容摘要（覆盖相对路径、文件内容与可执行位）。
 pub(crate) fn inspect_skill_tree(source: &Path) -> Result<SkillTreeSnapshot> {
+    // 与自动发现共用同一符号链接边界。显式 deployment 仍在此处继续生成
+    // 内容摘要，不能通过 CLI 的过滤绕过 Host 的最终校验。
+    areal_config::skills::validate_skill_root(source)?;
     let canonical = source.canonicalize()?;
     ensure!(
         canonical.is_dir(),

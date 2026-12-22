@@ -133,10 +133,12 @@ impl RetirementLocks {
             let name = name
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("invalid registry entry"))?;
+            let known = name == "startup-cleanup.json";
             ensure!(
                 !entry.file_type()?.is_symlink()
                     && !name.starts_with(".tmp")
-                    && uuid::Uuid::parse_str(name).is_err(),
+                    && uuid::Uuid::parse_str(name).is_err()
+                    && !known,
                 "unresolved launch remnant"
             );
         }

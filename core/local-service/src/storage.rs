@@ -445,6 +445,32 @@ pub struct LauncherCleanup {
     pub runtime_cleanup_confirmed: bool,
 }
 
+/// 启动尚未发布 service.json 时的有界清理证明。
+///
+/// 该证明只由 launcher 在 startup 阶段观察到两个受管子进程退出、并由
+/// Runtime 的专用清理 FD 确认后写入。Host 仍须核对 requestId、代际、owner、
+/// serviceId、组件和锁指纹，缺任一绑定都不能把 admissionUnknown 放行。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LauncherStartupCleanup {
+    pub request_id: String,
+    pub identity: areal_protocol::service::Identity,
+    pub child_exit_confirmed: bool,
+    pub runtime_cleanup_confirmed: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartupCleanup {
+    pub version: u32,
+    pub request_id: String,
+    pub identity: areal_protocol::service::Identity,
+    pub owner: Option<areal_protocol::service::Owner>,
+    pub components: std::collections::BTreeMap<String, String>,
+    pub child_exit_confirmed: bool,
+    pub cleanup_confirmed: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ReplacementPublication {

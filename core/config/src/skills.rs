@@ -38,6 +38,39 @@ pub struct SkillDiscovery {
     pub warnings: Vec<String>,
 }
 
+/// 校验一个已发现的技能目录，保持与 Host 打包时的符号链接边界一致。
+/// 技能目录本身可以是安装器提供的顶层链接，目录内部资源必须是目录树内的
+/// 常规文件，避免自动发现把一个越界资源带入 deployment 后才退化成 history-only。
+pub fn validate_skill_root(source: &Path) -> Result<()> {
+    let canonical = source.canonicalize()?;
+    ensure!(
+        canonical.is_dir(),
+        "deployment skill root must be a directory"
+    );
+    let mut pending = vec![canonical.clone()];
+    while let Some(parent) = pending.pop() {
+        for entry in fs::read_dir(&parent)? {
+            let path = entry?.path();
+            let metadata = fs::symlink_metadata(&path)?;
+            ensure!(
+                !metadata.file_type().is_symlink(),
+                "skill resource symlink is unsupported"
+            );
+            let resolved = path.canonicalize()?;
+            ensure!(
+                resolved.starts_with(&canonical),
+                "skill reference escapes its root"
+            );
+            if metadata.is_dir() {
+                pending.push(path);
+            } else {
+                ensure!(metadata.is_file(), "skill resources must be regular files");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 按目录名覆盖：项目优先于全局，同级 .agents 优先于 .claude，最后是 .codex。
 /// 只解析安装器的目录链接，Skill 内部资源仍禁止符号链接。
 /// 单个 Skill 校验失败时返回告警，调用方负责展示；搜索目录本身的错误仍返回失败。
@@ -146,6 +179,7 @@ pub fn discover(workspace: Option<&Path>, homedir: Option<&Path>) -> Result<Skil
     for (id, (path, target)) in selected {
         let loaded = target.and_then(|root| {
             let root = root.context("skill directory missing")?;
+            validate_skill_root(&root)?;
             use rustix::fs::{Mode, OFlags, open};
             let directory = fs::File::from(open(
                 &root,
@@ -229,4 +263,53 @@ pub fn read_metadata(directory: &fs::File, id: &str) -> Result<SkillMetadata> {
         metadata.description.truncate(end);
     }
     Ok(metadata)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_discovered_skill_rejects_internal_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let skill = root.path().join("skill");
+        fs::create_dir(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "# test\n").unwrap();
+        symlink(root.path().join("outside"), skill.join("config.json")).unwrap();
+        let error = validate_skill_root(&skill).unwrap_err().to_string();
+        assert!(error.contains("symlink"), "{error}");
+    }
+
+    #[test]
+    fn skill_tree_with_regular_nested_files_is_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        let skill = root.path().join("skill");
+        fs::create_dir_all(skill.join("docs")).unwrap();
+        fs::write(skill.join("SKILL.md"), "# test\n").unwrap();
+        fs::write(skill.join("docs/readme.md"), "ok\n").unwrap();
+        validate_skill_root(&skill).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_skips_invalid_auto_skill_without_failing_deployment() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        let skills = home.path().join(DEFAULT_SKILL_DIRECTORY);
+        fs::create_dir_all(&skills).unwrap();
+        let skill = skills.join("escaped");
+        fs::create_dir(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "# escaped\n").unwrap();
+        symlink(home.path().join("outside"), skill.join("tool.json")).unwrap();
+        let found = discover(None, Some(home.path())).unwrap();
+        assert!(found.skills.is_empty());
+        assert!(
+            found
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("escaped"))
+        );
+    }
 }

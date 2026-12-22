@@ -244,6 +244,99 @@ impl Host {
     }
 
     // 外层查询持有读锁，激活和停止直接复用写锁。锁内不再尝试获取项目门。
+    pub(super) fn verified_startup_cleanup(
+        &self,
+        record: &Operation,
+        project: &str,
+    ) -> Result<bool> {
+        if record.receipt["method"] != "project.ensure"
+            || record.receipt["projectId"] != project
+            || record.receipt["hostId"] != self.identity.host_id
+            || record.evidence["stage"] != "dispatchStarted"
+            || record.evidence["launchHandoff"]["state"] != "granted"
+        {
+            return Ok(false);
+        }
+        let Some(Owner::Host {
+            host_id,
+            generation,
+        }) = serde_json::from_value(record.evidence["owner"].clone()).ok()
+        else {
+            return Ok(false);
+        };
+        if host_id != self.identity.host_id
+            || record.receipt["generation"] != generation
+            || record.receipt["hostId"] != host_id
+        {
+            return Ok(false);
+        }
+        let registration: ProjectRegistration =
+            serde_json::from_value(record.evidence["registration"].clone())?;
+        if registration.project_id != project
+            || self
+                .slots
+                .borrow()
+                .get(project)
+                .is_none_or(|slot| slot.registration != registration)
+            || record.evidence["serviceId"] != Self::service_id(&registration)
+        {
+            return Ok(false);
+        }
+        let instance = Self::service_id(&registration);
+        let dir = storage::registry(&self.home, &instance)?;
+        let Some(proof) =
+            storage::read_optional::<storage::StartupCleanup>(&dir.join("startup-cleanup.json"))?
+        else {
+            return Ok(false);
+        };
+        let Some(generation) = record.evidence["launchHandoff"]["serviceGeneration"].as_str()
+        else {
+            return Ok(false);
+        };
+        if uuid::Uuid::parse_str(generation).is_err()
+            || record.evidence["launchHandoff"]["requestId"] != record.receipt["requestId"]
+            || record.evidence["launchHandoff"]["serviceId"] != instance
+            || record.evidence["launchHandoff"]["owner"] != record.evidence["owner"]
+            || record.evidence["launchHandoff"]["fingerprint"] != record.evidence["fingerprint"]
+            || record.evidence["launchHandoff"]["pins"]
+                != areal_local_service::retirement::snapshot(
+                    &storage::registry(&self.home, &instance)?,
+                    &registration.data_dir,
+                    &registration.workspace,
+                )?
+        {
+            return Ok(false);
+        }
+        if dir.join("service.json").try_exists()?
+            || dir.join("components.json").try_exists()?
+            || dir.join("cleanup.json").try_exists()?
+            || dir.join("crash.json").try_exists()?
+        {
+            return Ok(false);
+        }
+        Ok(proof.version == VERSION
+            && record.receipt["requestId"]
+                .as_str()
+                .is_some_and(|request| proof.request_id == request)
+            && proof.identity.protocol_version == VERSION
+            && proof.identity.service_id == instance
+            && proof.identity.generation == generation
+            && proof.identity.workspace == registration.workspace
+            && proof.identity.data_dir == registration.data_dir
+            && record.evidence["fingerprint"]
+                .as_str()
+                .is_some_and(|fingerprint| proof.identity.config_fingerprint == fingerprint)
+            && proof
+                .owner
+                .as_ref()
+                .is_some_and(|owner| json!(owner) == record.evidence["owner"])
+            && json!(proof.components) == record.evidence["components"]
+            && proof.child_exit_confirmed
+            && proof.cleanup_confirmed
+            && storage::available(&registration.data_dir.join("service.lock"))?
+            && storage::store_available(&registration.data_dir)?)
+    }
+
     pub(super) async fn reconcile_ensure_locked(
         &self,
         id: &str,
@@ -263,6 +356,15 @@ impl Host {
             ReceiptState::of(&record.receipt),
             Some(ReceiptState::AcceptedPending | ReceiptState::AdmissionUnknown)
         ) {
+            if self.verified_startup_cleanup(record, &project)? {
+                record.receipt["state"] = json!(ReceiptState::Blocked);
+                record.receipt["error"] = json!({
+                    "code":"activationInterrupted",
+                    "message":"launcher failed before service publication; child cleanup is confirmed"
+                });
+                self.save(id, &record.digest, &record.receipt)?;
+                return Ok(());
+            }
             let preparing = record.evidence["stage"] == "preparing"
                 && record.receipt["hostId"] == self.identity.host_id
                 && record.receipt["version"] == VERSION

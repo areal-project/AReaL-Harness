@@ -4006,6 +4006,26 @@ impl Host {
             &before_launch,
         )
         .await;
+        let startup_cleanup = if result.is_err() {
+            if let Some(record) = self.receipt(&input.request_id)? {
+                self.verified_startup_cleanup(&record, &input.project_id)?
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if startup_cleanup {
+            let mut record = self
+                .receipt(&input.request_id)?
+                .context("missing activation receipt after startup cleanup")?;
+            record.receipt["state"] = json!(ReceiptState::Blocked);
+            record.receipt["error"] = json!({
+                "code":"activationInterrupted",
+                "message":"launcher failed before service publication; child cleanup is confirmed"
+            });
+            self.save(&input.request_id, &record.digest, &record.receipt)?;
+        }
         if !activation_checked.get()
             && current
                 .as_ref()
@@ -4016,7 +4036,7 @@ impl Host {
                 && result.is_err()
                 && self
                     .receipt(&input.request_id)?
-                    .is_some_and(|op| op.evidence["stage"] == "preparing");
+                    .is_some_and(|op| op.evidence["stage"] == "preparing" || startup_cleanup);
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
             slot.uncertain_start = false;
@@ -4210,7 +4230,7 @@ impl Host {
         current: &str,
         intent: PendingIntent<'_>,
     ) -> Result<Option<Value>> {
-        for (_, record) in self.pending_operations(project_id)? {
+        for (_, mut record) in self.pending_operations(project_id)? {
             if record.receipt["requestId"] != current
                 && let Some(targets) = record.receipt["projects"].as_array()
             {
@@ -4258,6 +4278,19 @@ impl Host {
             }
             if record.receipt["requestId"] == current || record.receipt["projects"].is_array() {
                 continue;
+            }
+            // 同一工作区/数据目录的关联项目也会索引到这条 ensure。若启动器已
+            // 产生绑定的 pre-publish cleanup proof，先结算原请求，再决定是否阻断
+            // 当前项目的 Host stop，避免关联登记把已确认清理永久卡成 UNKNOWN。
+            if record.receipt["method"] == "project.ensure"
+                && let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned)
+                && let Some(target_project) = record.receipt["projectId"].as_str()
+                && target_project != project_id
+            {
+                self.reconcile_ensure_locked(&id, &mut record).await?;
+                if record.settled() {
+                    continue;
+                }
             }
             if record.receipt["projectId"] != project_id
                 || record.evidence["schedulingIntentPending"] == true

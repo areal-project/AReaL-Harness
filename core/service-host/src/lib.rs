@@ -232,6 +232,43 @@ async fn run_host(
             },
         )?;
     }
+    let startup_cleanup = if result.is_err() && launcher_exited && process_cleanup.is_ok() {
+        storage::read::<storage::LauncherStartupCleanup>(&run.join("startup-cleanup.json"))
+            .ok()
+            .filter(|proof| {
+                proof.request_id
+                    == spec
+                        .launch_grant
+                        .as_ref()
+                        .map(|(request, _)| request.as_str())
+                        .unwrap_or("")
+                    && proof.identity == identity
+                    && proof.child_exit_confirmed
+                    && proof.runtime_cleanup_confirmed
+            })
+    } else {
+        None
+    };
+    if let Some(proof) = startup_cleanup {
+        storage::write(
+            &directory.join("startup-cleanup.json"),
+            &storage::StartupCleanup {
+                version: VERSION,
+                request_id: proof.request_id,
+                identity: proof.identity,
+                owner: spec.owner.clone(),
+                components: spec.components.clone(),
+                child_exit_confirmed: true,
+                cleanup_confirmed: true,
+            },
+        )?;
+    } else if result.is_ok() {
+        match std::fs::remove_file(directory.join("startup-cleanup.json")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     if result.is_err()
         && !shutdown.is_cancelled()
         && let Some(proof) = cleanup_proof
@@ -421,6 +458,9 @@ async fn start_launcher(spec: &LaunchSpec, launch: LaunchContext<'_>) -> Result<
         .stderr(Stdio::inherit())
         .kill_on_drop(false);
     command.parent_pid_arg();
+    if let Some((request, _)) = &spec.launch_grant {
+        command.arg("--launch-request-id").arg(request);
+    }
     command
         .spawn()
         .await
