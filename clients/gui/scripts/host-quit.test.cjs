@@ -81,6 +81,7 @@ function quitFixture(overrides = {}) {
     ? [...overrides.dialogResponses]
     : null;
   const coordinator = createQuitCoordinator({
+    releasePackageForInstall: overrides.releasePackageForInstall,
     app: {
       isPackaged: false,
       getPath: () => "/tmp/areal-quit-test",
@@ -904,4 +905,27 @@ test("desktop startup respects browser preparation opt-out and isolated test pro
     { AREAL_GUI_USER_DATA: "fixture" },
   ])
     assert.deepEqual(browserPrefetchArguments(env), ["--disable-browser-prefetch"]);
+});
+
+test("install cannot borrow a regular quit while renderer approval is pending", async () => {
+  const f = quitFixture({ activity: idle, immediateReady: true });
+  const quit = f.coordinator.requestQuit();
+  const install = f.coordinator.requestQuit("install");
+  assert.deepEqual(await install, { canceled: true });
+  assert.deepEqual(await quit, { stopped: true, quitting: true });
+  assert.equal(f.counts().shutdownCalls, 1);
+});
+
+test("only install reports preparation after package users are released", async () => {
+  let released = false;
+  const f = quitFixture({
+    activity: idle,
+    immediateReady: true,
+    releasePackageForInstall: async () => {
+      released = true;
+    },
+  });
+  const result = await f.coordinator.requestQuit("install");
+  assert.equal(released, true);
+  assert.equal(result.installPrepared, true);
 });

@@ -147,8 +147,8 @@ const desktopBridge = {
   },
   /** @returns {Promise<unknown>} */
   updateState: () => invokeDesktop("areal-core:update-state"),
-  /** @returns {Promise<unknown>} */
-  downloadUpdate: () => invokeDesktop("areal-core:update-download"),
+  /** @param {unknown} action @param {unknown} [target] */
+  downloadUpdate: (action, target) => invokeDesktop("areal-core:update-download", action, target),
   /** @returns {Promise<unknown>} */
   recoverUpdateResources: () => invokeDesktop("areal-core:update-recover-resources"),
   /** @param {(value:unknown)=>void} listener */

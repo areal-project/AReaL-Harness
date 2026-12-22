@@ -72,6 +72,81 @@ export function verifyChannelRuntime(metadata, assets, descriptor, publicKey) {
   }
 }
 
+// 仅接受标签查询本身的 GitHub 404。已列出的资产在读取时消失也属于不确定状态。
+function githubApi(path, binary) {
+  const args = ["api", path];
+  if (binary) args.push("-H", "Accept: application/octet-stream");
+  return execFileSync("gh", args, { encoding: "utf8", stdio: "pipe", timeout: 30000 });
+}
+
+export function readChannel(channel, api = githubApi) {
+  const root = `repos/${githubRepository}/releases`;
+  let body;
+  try {
+    body = api(`${root}/tags/${channel.tag}`);
+  } catch (error) {
+    if (/^gh: Not Found \(HTTP 404\)$/.test(error.stderr?.trim())) {
+      const detail = JSON.parse(error.stdout);
+      if (detail.message === "Not Found" && detail.status === "404") return { exists: false };
+    }
+    throw error;
+  }
+  const { assets } = JSON.parse(body);
+  assert.ok(Array.isArray(assets) && assets.every((asset) => typeof asset.name === "string"));
+  const manifests = assets.filter((asset) => asset.name === "latest-mac.yml");
+  if (!manifests.length) return { exists: true };
+  assert.equal(manifests.length, 1);
+  const [manifest] = manifests;
+  assert.equal(manifest.state, "uploaded");
+  assert.ok(Number.isSafeInteger(manifest.id) && manifest.id > 0);
+  const info = parse(api(`${root}/assets/${manifest.id}`, true));
+  validateUpdate(info, channel.feed, { engine: "electron" });
+  return { exists: true, version: info.version };
+}
+
+export function advanceChannels(info, manifest, publish, read = readChannel, write = gh) {
+  const { version } = info;
+  const stepFor = (channel, current) => {
+    // 正式版修复可以独立推进，保留已领先的预发布版本。
+    if (
+      channel.feed === githubBetaFeedUrl &&
+      !version.includes("-") &&
+      current?.includes("-beta.") &&
+      newer(current, version)
+    )
+      return "preserve";
+    return channelStep(version, current);
+  };
+  // 先完整预检两个频道，写入前再读，避免覆盖预检后推进的版本。
+  const channels = channelsFor(version);
+  for (const channel of channels) {
+    validateUpdate(info, channel.feed, { engine: "electron" });
+    const current = read(channel).version;
+    const step = stepFor(channel, current);
+    console.log(`${channel.tag}: ${current ?? "(empty)"} -> ${version} [${step}]`);
+  }
+  if (!publish) return console.log("dry run: pass --publish to update the channels");
+  for (const channel of channels) {
+    const current = read(channel);
+    if (stepFor(channel, current.version) !== "advance") continue;
+    if (!current.exists) {
+      write(
+        "release",
+        "create",
+        channel.tag,
+        "--prerelease",
+        "--latest=false",
+        "--title",
+        channel.tag,
+        "--notes",
+        "Update channel manifest; not a product release.",
+      );
+    }
+    // 首次上传不能覆盖并发创建的资产。
+    write("release", "upload", channel.tag, manifest, ...(current.version ? ["--clobber"] : []));
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const tag = args[args.indexOf("--tag") + 1] ?? "";
@@ -116,38 +191,7 @@ async function main() {
     } else verifyChannelRuntime(metadata, release.assets);
     const info = parse(bytes.toString("utf8"));
     assert.equal(info.version, version);
-    for (const channel of channelsFor(version)) {
-      validateUpdate(info, channel.feed, { engine: "electron" });
-      let current;
-      try {
-        const existing = join(directory, channel.tag);
-        gh("release", "download", channel.tag, "--dir", existing, "--pattern", "latest-mac.yml");
-        current = parse(await readFile(join(existing, "latest-mac.yml"), "utf8")).version;
-      } catch {
-        current = undefined;
-      }
-      const step = channelStep(version, current);
-      console.log(`${channel.tag}: ${current ?? "(empty)"} -> ${version} [${step}]`);
-      if (!publish || step === "unchanged") continue;
-      if (current === undefined)
-        try {
-          gh("release", "view", channel.tag, "--json", "tagName");
-        } catch {
-          gh(
-            "release",
-            "create",
-            channel.tag,
-            "--prerelease",
-            "--latest=false",
-            "--title",
-            channel.tag,
-            "--notes",
-            "Update channel manifest; not a product release.",
-          );
-        }
-      gh("release", "upload", channel.tag, manifest, "--clobber");
-    }
-    if (!publish) console.log("dry run: pass --publish to update the channels");
+    advanceChannels(info, manifest, publish);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

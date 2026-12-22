@@ -88,3 +88,17 @@
     display: block;
   }
 }
+
+.areal-update-reminder {
+  position: fixed;
+  inset-block-start: calc(var(--spacing-control-lg) + var(--spacing-field));
+  inset-inline-end: var(--spacing-field);
+  z-index: calc(var(--layer-dialog) - 1);
+  max-width: calc(100vw - 2 * var(--spacing-field));
+  padding: var(--spacing-1);
+  background: var(--color-popover);
+  border: var(--border-width-default) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-overlay);
+  -webkit-app-region: no-drag;
+}

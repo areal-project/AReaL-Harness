@@ -159,6 +159,9 @@ export interface Snapshot {
 export interface UpdateState {
   enabled: boolean;
   channel?: "stable" | "beta";
+  checking?: boolean;
+  lastCheckedAt?: number;
+  checkFailed?: boolean;
   status:
     | "idle"
     | "available"
@@ -311,7 +314,7 @@ export interface PlatformServices {
   onQuitProgress?(listener: (progress: QuitProgress) => void): () => void;
   onNotificationOpen?(listener: (target: NotificationTarget) => void): () => void;
   updateState?(): Promise<UpdateState>;
-  downloadUpdate?(): Promise<UpdateState>;
+  downloadUpdate?(action: "check" | "download" | "install", target?: string): Promise<UpdateState>;
   recoverUpdateResources?(): Promise<UpdateState>;
   retryNetworkPolicy?(): Promise<unknown>;
   onUpdate?(listener: (state: UpdateState) => void): () => void;

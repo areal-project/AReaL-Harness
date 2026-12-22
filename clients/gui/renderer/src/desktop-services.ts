@@ -357,7 +357,8 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     theme: async (id) => readTheme(await bridge.theme(id)),
     onTheme: (listener) => bridge.onTheme((value) => listener(readTheme(value))),
     updateState: async () => readUpdateState(await bridge.updateState()),
-    downloadUpdate: async () => readUpdateState(await bridge.downloadUpdate()),
+    downloadUpdate: async (action, target) =>
+      readUpdateState(await bridge.downloadUpdate(action, target)),
     recoverUpdateResources: async () => readUpdateState(await bridge.recoverUpdateResources()),
     ...(bridge.retryNetworkPolicy && {
       retryNetworkPolicy: async () => bridge.retryNetworkPolicy!(),

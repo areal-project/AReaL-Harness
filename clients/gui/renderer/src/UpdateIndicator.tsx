@@ -1,11 +1,13 @@
 import {
   Button,
+  FeedbackNotice,
   Popover,
   PopoverContent,
   PopoverDescription,
   PopoverTitle,
   PopoverTrigger,
 } from "@areal/ui-web";
+import { SettingsRow } from "@areal/harness-ui/compositions";
 import { Check, CircleAlert, Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { RefreshIcon } from "./interfaceIcons.js";
@@ -15,14 +17,17 @@ import type { PlatformServices, UpdateState } from "./services.js";
 export function UpdateIndicator({
   services,
   settings = false,
+  reminder,
 }: {
   services: Pick<
     PlatformServices,
-    "updateState" | "onUpdate" | "downloadUpdate" | "recoverUpdateResources"
+    "openExternal" | "updateState" | "onUpdate" | "downloadUpdate" | "recoverUpdateResources"
   >;
   settings?: boolean;
+  reminder?: "visible" | "hidden";
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [dismissed, setDismissed] = useState("");
   const [update, setUpdate] = useState<UpdateState | null>(null);
   const updateRevision = useRef(0);
   const [open, setOpen] = useState(false);
@@ -42,11 +47,7 @@ export function UpdateIndicator({
       .catch(() => {});
     return off;
   }, [services]);
-  const installed =
-    settings && update?.currentVersion ? (
-      <p>{t("common.update.installedVersion", { version: update.currentVersion })}</p>
-    ) : null;
-  if (!update?.enabled || update.status === "idle") return installed;
+  if (!update) return null;
   const installationError =
     update.status === "error" && Boolean(update.downloaded || update.installing);
   const canDownload =
@@ -83,7 +84,152 @@ export function UpdateIndicator({
     installing: "common.update.installing",
     error: installationError ? "common.update.installIncomplete" : "common.update.failed",
   } as const;
+  const run = (action: "check" | "download" | "install") => {
+    const submit = services.downloadUpdate;
+    if (submit)
+      void performUpdate(() => submit(action, update.version), t("common.update.downloadFailed"));
+  };
+  const ready = update.status === "ready";
+  const offered = update.status === "available" || ready;
+  const key = [update.status, update.version, update.lastCheckedAt].join("/");
+  const action = ready ? "install" : update.version ? "download" : "check";
+  const actionText = t(ready ? "common.update.restart" : "common.update.download");
+  if (reminder) {
+    if (
+      reminder === "hidden" ||
+      !update.enabled ||
+      !offered ||
+      !update.version ||
+      !services.downloadUpdate ||
+      dismissed === key
+    )
+      return null;
+    return (
+      <div className="areal-update-reminder">
+        <FeedbackNotice
+          layout="inline"
+          tone="info"
+          data-testid="areal-update-reminder"
+          message={t("common.update.version", { version: update.version })}
+          actions={
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={update.checking}
+              onClick={() => run(action)}
+            >
+              {actionText}
+            </Button>
+          }
+          onDismiss={() => setDismissed(key)}
+        />
+      </div>
+    );
+  }
+  const recoveryButton =
+    needsResources && services.recoverUpdateResources ? (
+      <Button
+        variant="default"
+        size="sm"
+        className={settings ? undefined : "w-full"}
+        data-testid="areal-update-recover"
+        aria-label={t("common.update.recoverLabel")}
+        onClick={() => {
+          if (services.recoverUpdateResources)
+            void performUpdate(services.recoverUpdateResources, t("common.update.recoveryFailed"));
+        }}
+      >
+        {t("common.update.recover")}
+      </Button>
+    ) : null;
+  if (settings) {
+    const version = update.version ?? update.currentVersion;
+    const result = update.checkFailed
+      ? t("common.update.checkFailed")
+      : update.status === "idle"
+        ? t("common.update.current")
+        : t(titles[update.status]);
+    const checked =
+      update.lastCheckedAt &&
+      t("common.update.checked", {
+        time: new Date(update.lastCheckedAt).toLocaleString(locale, {
+          dateStyle: "short",
+          timeStyle: "short",
+        }),
+      });
+    return (
+      <SettingsRow
+        label={t("common.update.installedVersion", { version: update.currentVersion ?? "" })}
+        description={
+          update.enabled &&
+          (update.checking
+            ? t("common.update.checking")
+            : [
+                checked,
+                (checked || update.status !== "idle") && result,
+                update.version,
+                update.status === "downloading" && percent !== null && `${percent}%`,
+              ]
+                .filter(Boolean)
+                .join(" · "))
+        }
+        control={
+          <div className="flex flex-wrap items-center gap-inline">
+            {recoveryButton}
+            {update.enabled && services.openExternal && version && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void services.openExternal?.(
+                    `https://github.com/areal-project/AReaL-Harness/releases/tag/gui-v${encodeURIComponent(version)}`,
+                  )
+                }
+              >
+                {t("common.update.notes")}
+              </Button>
+            )}
+            {update.enabled &&
+              services.downloadUpdate &&
+              !update.downloaded &&
+              !update.installing &&
+              update.status !== "downloading" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={update.checking}
+                  onClick={() => run("check")}
+                >
+                  {t(update.checkFailed ? "common.update.retryCheck" : "common.update.check")}
+                </Button>
+              )}
+            {update.enabled &&
+              services.downloadUpdate &&
+              (offered || (canDownload && update.version)) && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={update.checking}
+                  onClick={() => run(action)}
+                >
+                  {offered ? actionText : t("common.update.retry")}
+                </Button>
+              )}
+          </div>
+        }
+        detail={
+          installationError
+            ? t("common.update.reopenHelp")
+            : needsResources
+              ? t("common.update.deferredHelp")
+              : update.status === "error" && t("common.update.settingsRetry")
+        }
+      />
+    );
+  }
+  if (!update.enabled || update.status === "idle") return null;
   const title = t(titles[update.status]);
+
   const descriptions = {
     available: "common.update.availableHelp",
     downloading: "common.update.downloadingHelp",
@@ -113,7 +259,6 @@ export function UpdateIndicator({
       data-testid="areal-update-status"
       data-state={update.status}
     >
-      {installed}
       <span className="sr-only" role="status" aria-live="polite">
         {title}
       </span>
@@ -233,6 +378,7 @@ export function UpdateIndicator({
           )}
           {canDownload && services.downloadUpdate ? (
             <Button
+              variant="default"
               size="sm"
               className="w-full"
               data-testid="areal-update-download"
@@ -248,10 +394,8 @@ export function UpdateIndicator({
                       )
                     : t("common.update.retryCheck")
               }
-              onClick={() => {
-                if (services.downloadUpdate)
-                  void performUpdate(services.downloadUpdate, t("common.update.downloadFailed"));
-              }}
+              disabled={update.checking}
+              onClick={() => run(action)}
             >
               {update.status === "available" ? <Download size={16} /> : <RefreshIcon size={16} />}
               {t(
@@ -262,23 +406,9 @@ export function UpdateIndicator({
                     : "common.update.download",
               )}
             </Button>
-          ) : needsResources && services.recoverUpdateResources ? (
-            <Button
-              size="sm"
-              className="w-full"
-              data-testid="areal-update-recover"
-              aria-label={t("common.update.recoverLabel")}
-              onClick={() => {
-                if (services.recoverUpdateResources)
-                  void performUpdate(
-                    services.recoverUpdateResources,
-                    t("common.update.recoveryFailed"),
-                  );
-              }}
-            >
-              {t("common.update.recover")}
-            </Button>
-          ) : null}
+          ) : (
+            recoveryButton
+          )}
         </PopoverContent>
       </Popover>
     </div>

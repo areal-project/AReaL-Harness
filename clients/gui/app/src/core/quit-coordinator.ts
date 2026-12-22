@@ -18,7 +18,7 @@ export type QuitPhase = "checking" | "stopping" | "finishing" | null;
 export type QuitResult =
   | import("@areal/workbench/desktop-contract/desktop-control").LifecycleResult
   | { kind?: string; canceled: boolean }
-  | { stopped: boolean; quitting: true };
+  | { stopped: boolean; quitting: true; installPrepared?: true };
 
 export interface QuitAttempt {
   id: number;
@@ -292,6 +292,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     relaunchExecPath?: string,
   ): Promise<QuitResult> {
     if (quitAttempt) {
+      if (quitAttempt.intent !== intent) return Promise.resolve({ canceled: true });
       if (intent !== "install") quitAttempt.reprompt?.();
       return quitAttempt.promise;
     }
@@ -413,6 +414,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           stopped = true;
         }
       }
+      if (intent === "install" && !stopped) throw new Error(nativeText("lifecycle.stopIncomplete"));
       beginQuit("finishing");
       setQuitProgress(attempt, "finishing");
       recordQuitStage(attempt, "terminal");
@@ -442,6 +444,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       } else if (intent !== "install") {
         setImmediate(() => options.app.quit());
       }
+      if (intent === "install") return { stopped, quitting: true, installPrepared: true };
       return { stopped, quitting: true };
     };
 

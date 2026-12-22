@@ -5,9 +5,9 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在安全停止和占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
-/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string}} UpdateState */
-/** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
-/** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,log?:Pick<Console,'warn'>}} options */
+/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string}} UpdateState */
+/** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
+/** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
   config,
@@ -19,11 +19,21 @@ function createUpdater({
   hasWork,
   prepareInstall,
   prepareNativeInstall,
+  installedVersion,
+  exitTimeoutMs = 30000,
+  waitForNetwork,
   recoverInstall,
   recoverAfterInstallFailure,
   log = console,
 }) {
   const enabled = !!config && platform === "darwin" && arch === "arm64";
+  /** @type {NodeJS.Timeout|undefined} */
+  let exitTimer;
+  /** @type {number|undefined} */
+  let lastCheckedAt;
+  let checkFailed = false;
+  let nativeFailure = false;
+  let recoveryOpen = false;
   let checking = false,
     downloading = false,
     installing = false,
@@ -53,6 +63,8 @@ function createUpdater({
     enabled,
     channel: wanted,
     checking,
+    lastCheckedAt,
+    checkFailed,
     downloading,
     installing,
     downloaded: downloaded?.version,
@@ -95,9 +107,43 @@ function createUpdater({
   });
   updater.on("error", (error) => {
     log.warn("[areal-update]", error.message);
-    if (installing) set("error", `${nativeText("update.installFailed")} ${error.message}`);
+    if (exitTimer) void failNativeInstall(error);
     else if (downloading) set("error", error.message);
   });
+  function stopObservingExit() {
+    clearTimeout(exitTimer);
+    exitTimer = undefined;
+  }
+  /** @param {Error} error */
+  async function failNativeInstall(error) {
+    if (installUnconfirmed) return;
+    stopObservingExit();
+    installing = false;
+    installUnconfirmed = true;
+    // 超时不能取消 Squirrel，磁盘版本也不能证明没有迟到安装。保留退出门闩，不重放安装。
+    nativeFailure = true;
+    set("error", [nativeText("update.stageFailed"), error.message].join(" "));
+    await showNativeRecovery();
+  }
+  async function showNativeRecovery() {
+    if (recoveryOpen || !nativeFailure) return;
+    recoveryOpen = true;
+    try {
+      const diskVersion = installedVersion?.();
+      const disk = diskVersion ? nativeText("update.diskVersion", { value: diskVersion }) : "";
+      const recovery = await question(
+        "warning",
+        nativeText("update.incomplete"),
+        [detail, disk].filter(Boolean).join(" "),
+        [nativeText("update.reopenLater"), nativeText("common.quit")],
+      );
+      if (recovery?.response === 1) await recoverAfterInstallFailure?.();
+    } catch (cause) {
+      log.warn("[areal-update] recovery dialog failed", cause);
+    } finally {
+      recoveryOpen = false;
+    }
+  }
   async function install() {
     if (!downloaded || installing || installAttempt || installUnconfirmed || downloading)
       return state();
@@ -128,22 +174,14 @@ function createUpdater({
       set("validating");
       await prepareNativeInstall?.();
       set("installing");
+      exitTimer = setTimeout(() => {
+        void failNativeInstall(new Error(nativeText("update.exitTimeout")));
+      }, exitTimeoutMs).unref();
       updater.quitAndInstall();
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause));
       if (prepared) {
-        installing = false;
-        installUnconfirmed = true;
-        set("error", `${nativeText("update.stageFailed")} ${error.message}`);
-        // 原生安装失败时给出可恢复选项，避免永久停留在已停服的退出覆盖页。
-        const recovery = await question("warning", nativeText("update.incomplete"), detail, [
-          nativeText("update.reopenLater"),
-          nativeText("update.reconnect"),
-        ]);
-        if (recovery?.response === 1) {
-          installUnconfirmed = false;
-          await (recoverAfterInstallFailure ?? recoverInstall)?.();
-        }
+        await failNativeInstall(error);
         return state();
       }
       installing = false;
@@ -191,6 +229,7 @@ function createUpdater({
     percent = 0;
     set("downloading");
     try {
+      await waitForNetwork?.();
       await updater.downloadUpdate();
       downloaded = available;
       downloading = false;
@@ -206,8 +245,8 @@ function createUpdater({
     }
     return state();
   }
-  /** @param {boolean} [manual] @param {{background?:boolean}} [options] 后台检查失败只记日志，不在界面上报错。 */
-  async function check(manual = false, { background = false } = {}) {
+  /** @param {boolean} [manual] @param {{background?:boolean,refresh?:boolean}} [options] 后台检查失败只记日志，不在界面上报错。 */
+  async function check(manual = false, { background = false, refresh = false } = {}) {
     if (checking || downloading || installing) {
       if (manual && !onState) await message("更新操作正在进行", "请等待当前更新操作完成。");
       return state();
@@ -225,16 +264,21 @@ function createUpdater({
       set("idle");
     }
     if (downloaded) {
-      if (manual && onState)
+      if (manual && nativeFailure) await showNativeRecovery();
+      else if (manual && onState)
         await message(`版本 ${downloaded.version} 已下载`, "点击侧栏的更新图标重启安装。");
       else if (manual) await install();
       return state();
     }
-    // electron-updater remembers the latest check target; keep it aligned with the displayed offer.
-    if (available) return manual ? offerDownload() : state();
+    if (available && !manual && !refresh) return state();
+    // 依赖会先更换内部下载目标，重新检查后只有通过校验的新结果可以下载。
+    available = null;
+    percent = null;
     checking = true;
-    publish();
+    if (status === "available") set("idle");
+    else publish();
     try {
+      if (waitForNetwork) await waitForNetwork();
       const result = await updater.checkForUpdates().catch((error) => {
         if (wanted === channel) throw error;
         return null;
@@ -242,8 +286,10 @@ function createUpdater({
       // 检查期间设置可能已改变，旧频道的结果不能成为新频道的下载目标。
       if (wanted !== channel) {
         checking = false;
-        return await check(manual, { background });
+        return await check(manual, { background, refresh });
       }
+      lastCheckedAt = Date.now();
+      checkFailed = false;
       const info = result?.updateInfo;
       if (!info || !newer(info.version, version)) {
         checking = false;
@@ -260,6 +306,8 @@ function createUpdater({
     } catch (cause) {
       const error = cause instanceof Error ? cause : new Error(String(cause));
       log.warn("[areal-update]", error.message);
+      lastCheckedAt = Date.now();
+      checkFailed = true;
       if (!background) set("error", error.message);
       if (manual) await message("更新失败", error.message);
     } finally {
@@ -276,6 +324,15 @@ function createUpdater({
     publish();
     return enabled ? check(false, { background: true }) : Promise.resolve(state());
   }
-  return { check, download, install, state, setChannel };
+  // 点击与主进程状态变化可能交错。旧的下载动作绝不能升级为重启或下载另一版本。
+  /** @param {unknown} action @param {unknown} [target] */
+  async function perform(action, target) {
+    if (action === "check") return check(false, { refresh: true });
+    if (action === "install" && downloaded && target === downloaded.version) return install();
+    if (action === "download" && !downloaded && available && target === available.version)
+      return download();
+    return state();
+  }
+  return { check, download, install, perform, state, setChannel, stopObservingExit };
 }
 module.exports = { createUpdater };
