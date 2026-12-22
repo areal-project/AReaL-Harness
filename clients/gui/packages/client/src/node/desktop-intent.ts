@@ -111,7 +111,9 @@ export class DesktopIntentStore {
       await dir.sync();
     } finally {
       await dir.close();
-      await unlink(path).catch(() => {});
+      await unlink(path).catch((error) => {
+        console.warn("temporary desktop intent cleanup failed", error);
+      });
     }
   }
 }

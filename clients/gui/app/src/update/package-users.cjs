@@ -173,7 +173,12 @@ async function isProvablyUnrelatedPsLine(
   const resolved = comm.startsWith("/") && (await resolveCanonical(comm));
   if (resolved) return resolved !== bundle && !resolved.startsWith(bundle + "/");
   /** @type {Record<string,unknown>} */
-  const paths = kernel ?? (await kernelPaths(bundle, [pid]).catch(() => ({})));
+  const paths =
+    kernel ??
+    (await kernelPaths(bundle, [pid]).catch((error) => {
+      console.warn("kernel process path lookup failed, treating path as unknown", error);
+      return {};
+    }));
   const path = paths[String(pid)];
   if (typeof path !== "string" || !path.startsWith("/"))
     return deletedExecutableOutside(pid, comm, bundle);
@@ -225,7 +230,10 @@ async function assertPackageUsersReleased(options = {}) {
   const kernel = await kernelPaths(
     bundle,
     unknown.map((child) => child.pid),
-  ).catch(() => ({}));
+  ).catch((error) => {
+    console.warn("kernel process path lookup failed, treating paths as unknown", error);
+    return {};
+  });
   for (const child of unknown) {
     if (
       !(await isProvablyUnrelatedPsLine(

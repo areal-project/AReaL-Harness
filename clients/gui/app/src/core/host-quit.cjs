@@ -30,7 +30,10 @@ async function confirmHostStop(backend, notify, onStopping = () => {}) {
   const target = backend.desktopOwner?.target;
   if (!target)
     throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
-  const activity = await backend.readHostActivity().catch(() => null);
+  const activity = await backend.readHostActivity().catch((error) => {
+    console.warn("host stop activity read failed, continuing with unknown activity", error);
+    return null;
+  });
   const answer = await notify({
     type: "warning",
     message: nativeText("host.stopQuestion"),

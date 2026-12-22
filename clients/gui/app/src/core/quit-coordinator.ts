@@ -424,7 +424,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "finalizing");
       recordQuitStage(attempt, "disconnect");
-      if (intent === "application") await backend.releaseWhenUnused().catch(() => {});
+      if (intent === "application")
+        await backend.releaseWhenUnused().catch((error) => {
+          console.warn("host release during application quit failed", error);
+        });
       await backend.shutdown();
       lastQuitIntent = intent;
       exitReady = true;
