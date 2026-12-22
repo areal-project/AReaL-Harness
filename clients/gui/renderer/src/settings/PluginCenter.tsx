@@ -12,7 +12,8 @@ import {
 } from "@areal/ui-web";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { useI18n } from "../i18n/IntlProvider.js";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
+import { ErrorBoundary } from "../resilience/ErrorBoundary.js";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -41,7 +42,12 @@ import { PluginCatalogFeedback } from "./plugin-center/PluginCatalogFeedback.js"
 import { PluginCatalogList } from "./plugin-center/PluginCatalogList.js";
 import { PluginResourceLists } from "./plugin-center/PluginResourceLists.js";
 import { PluginSourceDialogs } from "./plugin-center/PluginSourceDialogs.js";
-import { PluginDetailPage } from "./plugin-center/PluginDetailPage.js";
+
+const PluginDetailPage = lazy(() =>
+  import("./plugin-center/PluginDetailPage.js").then((module) => ({
+    default: module.PluginDetailPage,
+  })),
+);
 
 export type { PluginDetail, PluginCommand, PluginMutate } from "./pluginTypes.js";
 export type PluginCenterProps = ScopedProps & {
@@ -407,16 +413,24 @@ export function PluginCenter(options: PluginCenterProps) {
             catalogView={catalogView}
             options={options}
           />
-          <PluginDetailPage
-            session={session}
-            operations={operations}
-            catalogView={catalogView}
-            drafts={drafts}
-            presentation={presentation}
-            options={options}
-            openSkill={openSkill}
-            isDetail={isDetail}
-          />
+          {selected && (
+            <ErrorBoundary level="panel" scope="plugins.detail" resetKey={selected}>
+              <Suspense
+                fallback={route.kind === "plugin" && <div role="status">{t("common.loading")}</div>}
+              >
+                <PluginDetailPage
+                  session={session}
+                  operations={operations}
+                  catalogView={catalogView}
+                  drafts={drafts}
+                  presentation={presentation}
+                  options={options}
+                  openSkill={openSkill}
+                  isDetail={isDetail}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </div>
       </div>
     </div>
