@@ -55,7 +55,8 @@ impl Bundled {
         bundle: PathBuf,
         mut lease: Option<runtime_store::Lease>,
     ) -> Result<(Self, PathBuf, Uuid)> {
-        crate::staged_runtime::verify_group("areal-browser")?;
+        // 先核对清单自身，下面逐项验证清单固定的五个入口，避免同步重扫整个 Chromium。
+        crate::staged_runtime::verify_group("areal-browser/manifest.json")?;
         ensure!(bundle.canonicalize()? == bundle, "FORBIDDEN");
         let mut manifest: Value = serde_json::from_slice(&runtime_store::tree::read(
             &bundle.join("manifest.json"),

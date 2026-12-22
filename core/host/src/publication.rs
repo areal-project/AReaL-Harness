@@ -1,4 +1,4 @@
-//! 持锁世代的发布目录。检查之后即使路径换代，renameat/unlinkat 也只能作用于原目录。
+//! 持锁世代的发布目录。目录句柄固定写入位置；长路径回退共用父目录，清理还须核对本代 socket 身份。
 use crate::service_run::socket_identity;
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
@@ -6,7 +6,7 @@ use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
 use std::{
     fs::File,
     io::{ErrorKind, Write},
-    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -32,6 +32,14 @@ pub(crate) struct Publication {
     armed: bool,
 }
 
+fn directory(path: &Path) -> Result<File> {
+    Ok(fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?
+    .into())
+}
 impl Publication {
     pub fn new(home: &Path, lock: &File) -> Result<Self> {
         let dir = home.join("host");
@@ -40,10 +48,10 @@ impl Publication {
         storage::private_dir(parent)?;
         let this = Self {
             home: home.into(),
-            root: File::open(home)?,
+            root: directory(home)?,
             lock: lock.try_clone()?,
-            directory: File::open(&dir)?,
-            parent: File::open(parent)?,
+            directory: directory(&dir)?,
+            parent: directory(parent)?,
             socket,
             bound: None,
             descriptor: None,
@@ -52,11 +60,15 @@ impl Publication {
         this.check()?;
         Ok(this)
     }
-    pub fn check(&self) -> Result<()> {
+    fn check_owner(&self) -> Result<()> {
         same(&self.root, &self.home)?;
         same(&self.lock, &self.home.join("host.lock"))?;
         same(&self.directory, &self.home.join("host"))?;
         same(&self.parent, self.socket.parent().unwrap())?;
+        Ok(())
+    }
+    pub fn check(&self) -> Result<()> {
+        self.check_owner()?;
         if let Some(bound) = self.bound {
             ensure!(
                 socket_identity(&self.socket)? == bound,
@@ -124,10 +136,17 @@ impl Publication {
         self.check()?;
         let dead = self.dead().await?;
         let path = storage::private_socket_name(&self.socket)?;
+        self.check_owner()?;
         let listener = UnixListener::bind(&path)?;
         let bound = socket_identity(&path)?;
         let result = async {
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            self.check_owner()?;
+            fs::chmodat(
+                &self.parent,
+                path.file_name().unwrap(),
+                Mode::RUSR | Mode::WUSR,
+                AtFlags::empty(),
+            )?;
             ensure!(
                 dead == self.dead().await? && socket_identity(&path)? == bound,
                 "Host socket changed"
@@ -186,20 +205,30 @@ impl Publication {
         self.armed = false;
     }
     pub fn cleanup(&mut self) -> Result<()> {
-        self.check()?;
-        if self.descriptor.is_some() {
+        self.check_owner()?;
+        let descriptor = self.home.join("host/host.json");
+        let matches = |path: &Path, expected: Option<(u64, u64)>| -> Result<bool> {
+            let Some(id) = expected else { return Ok(false) };
+            let Some(m) = metadata(path)? else {
+                return Ok(false);
+            };
+            ensure!((m.dev(), m.ino()) == id, "Host artifact displaced");
+            Ok(true)
+        };
+        matches(&self.socket, self.bound)?;
+        if matches(&descriptor, self.descriptor)? {
             fs::unlinkat(&self.directory, "host.json", AtFlags::empty())?;
-            self.descriptor = None;
         }
-        if self.bound.is_some() {
-            self.check()?;
+        self.descriptor = None;
+        self.check_owner()?;
+        if matches(&self.socket, self.bound)? {
             fs::unlinkat(
                 &self.parent,
                 self.socket.file_name().unwrap(),
                 AtFlags::empty(),
             )?;
-            self.bound = None;
         }
+        self.bound = None;
         Ok(())
     }
 }
@@ -221,6 +250,35 @@ impl Drop for Publication {
 mod tests {
     use super::*;
     use crate::service_run::{ServiceRun, acquire_host_lock};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn missing_descriptor_allows_clean_exit_only_for_original_socket() {
+        for replace in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            let mut p = owner(home).await;
+            let (_listener, path) = p.bind().await.unwrap();
+            publish(&mut p, "original");
+            std::fs::remove_file(home.join("host/host.json")).unwrap();
+            if replace {
+                std::fs::rename(&path, home.join("old.sock")).unwrap();
+                let _other = UnixListener::bind(&path).unwrap();
+                assert!(p.cleanup().is_err());
+                assert!(ServiceRun::finish(&p, home, "id", "original").is_err());
+                assert!(UnixStream::connect(path).await.is_ok());
+            } else {
+                p.cleanup().unwrap();
+                assert!(!path.exists());
+                ServiceRun::finish(&p, home, "id", "original").unwrap();
+                assert_eq!(
+                    storage::read::<serde_json::Value>(&home.join("host/service-run.json"))
+                        .unwrap()["active"],
+                    false
+                );
+            }
+        }
+    }
 
     async fn owner(home: &Path) -> Publication {
         storage::private_dir(&home.join("host")).unwrap();

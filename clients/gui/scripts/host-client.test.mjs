@@ -2776,3 +2776,127 @@ test("staged desktop owner rejects missing negotiation and mismatched executable
     else process.env.AREAL_STAGED_RUNTIME_CACHE = previous;
   }
 });
+
+test("desktop staging checks ownership, output and leases, then rediscovers on lock contention", async (t) => {
+  const { DesktopHostOwner } = appRequire("@areal/client/node");
+  const { mkdtemp, mkdir, writeFile, rm, realpath, access } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const base = await realpath(await mkdtemp(join(tmpdir(), "stage-owner-")));
+  const cache = join(base, "cache");
+  const home = join(base, "space");
+  const binary = join(base, "host");
+  const saved = {
+    AREAL_STAGED_RUNTIME_CACHE: process.env.AREAL_STAGED_RUNTIME_CACHE,
+    AREAL_STAGED_RUNTIME_CHANNEL: process.env.AREAL_STAGED_RUNTIME_CHANNEL,
+  };
+  t.after(async () => {
+    for (const key of ["AREAL_STAGED_RUNTIME_CACHE", "AREAL_STAGED_RUNTIME_CHANNEL"]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    await rm(base, { recursive: true, force: true });
+  });
+  process.env.AREAL_STAGED_RUNTIME_CACHE = cache;
+  process.env.AREAL_STAGED_RUNTIME_CHANNEL = "";
+  const absent = () => {
+    throw Object.assign(new Error("not started"), { code: "ENOENT" });
+  };
+  const client = { home, connect: absent, close() {} };
+  const run = (owner = new DesktopHostOwner()) => owner.connect(client, home, binary, assert.fail);
+  const marker = join(base, "invoked");
+  const script = (action) =>
+    writeFile(
+      binary,
+      `#!/bin/sh
+[ "$1 $2" = "host stage-runtime" ] || exit 87
+touch "${marker}"
+${action}
+`,
+      { mode: 0o700 },
+    );
+  await script("exit 42");
+  await mkdir(join(home, "host"), { recursive: true, mode: 0o700 });
+  const managed = join(home, "host/service-install.json");
+  await writeFile(managed, "{}");
+  await assert.rejects(run(), /Installed service/);
+  await rm(managed);
+  await assert.rejects(run(new DesktopHostOwner("old", () => false)), {
+    code: "credentialHostRestartRequired",
+  });
+  process.env.AREAL_STAGED_RUNTIME_CACHE = "relative";
+  await assert.rejects(run(), /absolute/);
+  process.env.AREAL_STAGED_RUNTIME_CACHE = cache;
+  await assert.rejects(access(marker), { code: "ENOENT" });
+  await assert.rejects(run(), { code: 42 });
+  await access(marker);
+  for (const [output, error] of [
+    ["{", SyntaxError],
+    ["null", /Invalid staged runtime response/],
+    ['{"bundleDigest":"../.."}', /Invalid staged runtime digest/],
+  ]) {
+    await script(`echo '${output}'`);
+    await assert.rejects(run(), error);
+  }
+  const owner = new DesktopHostOwner();
+  const digest = "d".repeat(64);
+  const version = "0.1.35";
+  const selection = { digest, version };
+  const key = createHash("sha256").update(home).digest("hex");
+  const lease = join(cache, "leases", digest, key + ".lease");
+  const selector = join(home, "runtime-selector.json");
+  const write = (path, data) => writeFile(path, JSON.stringify(data), { mode: 0o600 });
+  await mkdir(join(cache, "leases", digest), { recursive: true, mode: 0o700 });
+  await write(lease, selection);
+  await write(selector, { stable: selection });
+  await script("echo '{\"alreadyRunning\":true}'");
+  let calls = 0;
+  client.connect = () => {
+    if (++calls === 1) absent();
+    owner.child = { pid: 42, exitCode: null, signalCode: null };
+    owner.generation = client.generation = "generation";
+    client.identity = { executableDigest: "a".repeat(64) };
+    client.hello = {
+      pid: 42,
+      appRunId: owner.appRunId,
+      capabilities: ["runtimeMetadataV1"],
+      stagedRuntime: true,
+      executableDigest: client.identity.executableDigest,
+      bundleDigest: digest,
+      runtimeVersion: version,
+      executableVersion: version,
+    };
+  };
+  await run(owner);
+  assert.equal(calls, 2);
+  assert.equal(owner.authenticated, true);
+  await write(selector, { stable: { ...selection, digest: "e".repeat(64) } });
+  await assert.rejects(run(owner), /Staged Host identity changed/);
+  await write(selector, { stable: selection });
+  await write(lease, { ...selection, version: "0.1.34" });
+  await assert.rejects(run(owner), /Staged Host identity changed/);
+
+  // 登记之后另一进程拿锁，子进程以 0 退出。只等待发现并执行原有的禁止接管策略。
+  await script(`echo '{"bundleDigest":"${digest}"}'`);
+  const loser = new DesktopHostOwner();
+  const bin = join(cache, digest, "Contents/Resources/areal-core/bin");
+  await mkdir(bin, { recursive: true, mode: 0o700 });
+  await writeFile(join(bin, "areal"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  let missedAfterExit = false;
+  const winner = {
+    close() {},
+    connect() {
+      if (loser.child?.exitCode !== 0) absent();
+      if (!missedAfterExit) {
+        missedAfterExit = true;
+        absent();
+      }
+    },
+  };
+  await assert.rejects(loser.connect(winner, home, binary, assert.fail, false), {
+    code: "LIFECYCLE_INCOMPLETE",
+  });
+  assert.equal(missedAfterExit, true);
+  assert.equal(loser.child, undefined);
+});

@@ -2,6 +2,17 @@ use super::*;
 use serde_json::json;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+fn stage(
+    cache: &Path,
+    source: &Path,
+    version: &str,
+    authenticate: impl FnOnce(&Candidate) -> Result<()>,
+) -> Result<Candidate> {
+    let inventory = bundle::inspect(source, version)?;
+    authenticate(&inventory.candidate)?;
+    bundle::stage(cache, source, inventory)
+}
+
 fn fixture(root: &Path) -> PathBuf {
     let resources = root.join(RES);
     let hash = storage::digest(b"asset");
@@ -90,7 +101,7 @@ fn concurrent_spaces_share_bytes_but_hold_distinct_durable_leases() {
     let run = |name: &str| {
         let home = base.join(name);
         storage::private_dir(&home).unwrap();
-        let c = bundle::stage(&cache, &source, "0.1.35", |_| Ok(())).unwrap();
+        let c = stage(&cache, &source, "0.1.35", |_| Ok(())).unwrap();
         let r = choose(&cache, &home, "stable", Some(&c), true).unwrap();
         (lease_path(&cache, &home, &c), r)
     };
@@ -133,11 +144,11 @@ fn stale_corrupt_revoked_or_incomplete_bundle_never_replaces_content() {
     let cache = base.join("cache");
     storage::private_dir(&cache).unwrap();
     let source = fixture(&base.join("package"));
-    assert!(bundle::stage(&cache, &source, "0.1.35", |_| anyhow::bail!("untrusted")).is_err());
+    assert!(stage(&cache, &source, "0.1.35", |_| anyhow::bail!("untrusted")).is_err());
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
     let changed = source.join("areal-core/bin/areal");
     assert!(
-        bundle::stage(&cache, &source, "0.1.35", |_| {
+        stage(&cache, &source, "0.1.35", |_| {
             fs::write(&changed, b"replaced")?;
             Ok(())
         })
@@ -145,7 +156,7 @@ fn stale_corrupt_revoked_or_incomplete_bundle_never_replaces_content() {
     );
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
     fs::write(changed, b"asset").unwrap();
-    let stage = || bundle::stage(&cache, &source, "0.1.35", |_| Ok(()));
+    let stage = || stage(&cache, &source, "0.1.35", |_| Ok(()));
     let candidate = stage().unwrap();
     let root = cache.join(&candidate.digest);
     let home = base.join("home");
@@ -156,6 +167,10 @@ fn stale_corrupt_revoked_or_incomplete_bundle_never_replaces_content() {
     let revoked = cache.join("revoked").join(&candidate.digest);
     fs::write(&revoked, b"").unwrap();
     assert!(select().is_err());
+    fs::remove_file(&revoked).unwrap();
+    symlink("unknown", &revoked).unwrap();
+    assert!(select().is_err());
+    assert!(stage().is_err());
     fs::remove_file(revoked).unwrap();
     let link = root.join(RES).join("areal-core/link");
     symlink(root.join(EXE), &link).unwrap();
@@ -179,12 +194,14 @@ fn selector_serializes_competing_offline_clients_and_isolates_channels() {
     let cache = base.join("cache");
     storage::private_dir(&cache).unwrap();
     let source = fixture(&base.join("bundle"));
-    let version = |v| bundle::stage(&cache, &source, v, |_| Ok(())).unwrap();
+    let version = |v| stage(&cache, &source, v, |_| Ok(())).unwrap();
     let low = version("0.1.34");
     let high = version("0.1.35");
     let beta = version("0.1.36-beta.2");
     let dev = version("0.1.37-dev.1");
     assert!(decide(None, Some(&beta), "stable").is_err());
+    assert!(decide(None, Some(&dev), "beta").is_err());
+    assert!(decide(None, Some(&high), "beta").is_ok());
     assert_eq!(decide(Some(&high), Some(&low), "stable").unwrap(), high);
     assert_eq!(decide(Some(&low), Some(&high), "stable").unwrap(), high);
     let mut rebuild = high.clone();
@@ -230,25 +247,39 @@ fn selector_serializes_competing_offline_clients_and_isolates_channels() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn signed_package_inventory_when_supplied() {
+#[tokio::test]
+async fn signed_package_inventory_when_supplied() {
     let Some(source) = std::env::var_os("AREAL_TEST_SIGNED_RESOURCES") else {
         return;
     };
     let source = PathBuf::from(source).canonicalize().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().canonicalize().unwrap();
-    let entry = bundle::stage(&cache, &source, env!("CARGO_PKG_VERSION"), |c| {
-        authenticate(&source, c)
-    })
-    .unwrap();
-    let staged = cache.join(&entry.digest);
-    signed(&staged.join(EXE), true).unwrap();
+    let team = signature::team(&source.join("areal-core/bin/areal"))
+        .await
+        .unwrap();
+    let home = cache.join("space");
+    storage::private_dir(&home).unwrap();
+    let exe = source.join("areal-core/bin/areal");
+    let StageLaunch::Selected(digest) = register(&cache, &home, "stable", &exe).await.unwrap()
+    else {
+        panic!("signed runtime not registered");
+    };
+    let staged = cache.join(&digest);
+    let selected = storage::read::<Selector>(&home.join(SELECTOR))
+        .unwrap()
+        .remove("stable")
+        .unwrap();
+    assert_eq!(digest, selected.digest);
+    assert!(lease_path(&cache, &home, &selected).is_file());
+    assert!(signature::source(&source, "0000000000").await.is_err());
+    assert!(signature::staged(&staged, "0000000000").await.is_err());
+    signature::staged(&staged, &team).await.unwrap();
     let bin = staged.join(RES).join("areal-core/bin");
     let directory = areal_local_service::runtime_bin_dir(&bin);
     assert!(directory.join("areal-runtime").is_file());
     assert!(directory.canonicalize().unwrap().starts_with(&staged));
-    eprintln!("staged signed runtime {}", entry.digest);
+    eprintln!("staged signed runtime {digest}");
 }
 
 #[test]
@@ -259,7 +290,8 @@ fn staged_owner_entry() {
         .unwrap()
         .parse::<i32>()
         .unwrap();
-    if fd != 3 {
+    let in_cache = std::env::current_exe().unwrap().ends_with(EXE);
+    if !in_cache && fd != 3 {
         assert_eq!(unsafe { libc::dup2(fd, 3) }, 3);
         assert_eq!(unsafe { libc::close(fd) }, 0);
     }
@@ -269,7 +301,16 @@ fn staged_owner_entry() {
         .unwrap()
         .block_on(async {
             let options = crate::RunOptions::current().unwrap();
-            stage_host_launch(&options, true).await.unwrap();
+            if !in_cache {
+                let digest = std::env::var("AREAL_TEST_SELECTED").unwrap();
+                stage_host_launch(StageLaunch::Selected(digest)).unwrap();
+                panic!("external launch did not exec");
+            }
+            assert!(
+                stage_host_launch(prepare_staged_runtime(&options).await.unwrap())
+                    .unwrap()
+                    .is_none()
+            );
             let generation = std::env::var("AREAL_TEST_OWNER_GENERATION")
                 .unwrap()
                 .parse()
@@ -280,6 +321,7 @@ fn staged_owner_entry() {
         });
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() {
     use std::{os::fd::AsRawFd, time::Duration};
@@ -296,15 +338,15 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     let mut pins: serde_json::Value = serde_json::from_slice(&fs::read(&core).unwrap()).unwrap();
     pins["files"]["bin/areal"] = json!(storage::file_digest(&host).unwrap());
     fs::write(&core, serde_json::to_vec(&pins).unwrap()).unwrap();
-    let c = bundle::stage(&cache, &source, env!("CARGO_PKG_VERSION"), |_| Ok(())).unwrap();
+    let c = stage(&cache, &source, env!("CARGO_PKG_VERSION"), |_| Ok(())).unwrap();
     let runtime = choose(&cache, &home, "stable", Some(&c), true).unwrap();
     fs::remove_dir_all(base.join("origin")).unwrap();
     let generation = uuid::Uuid::new_v4();
     let (reader, writer) = std::io::pipe().unwrap();
     let fd = reader.as_raw_fd();
-    // 使用与项目服务相同的受信父进程启动新复制的 Mach-O，同时核对实际 Host PID。
+    // 从缓存外的测试程序启动，经过原位 exec 后仍须能核对原子进程 PID。
     let mut cmd = areal_local_service::native_process::TrustedCommand::owned_host(
-        &runtime.root.join(EXE),
+        &std::env::current_exe().unwrap(),
         fd,
     )
     .unwrap();
@@ -319,6 +361,7 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     .env("AREAL_HARNESS_SERVICE_HOME", &home)
     .env("AREAL_HARNESS_HOME", &home)
     .env("AREAL_TEST_OWNER_GENERATION", generation.to_string())
+    .env("AREAL_TEST_SELECTED", &c.digest)
     .env(CACHE, &cache)
     .kill_on_drop(true);
     cmd.env("AREAL_TEST_OWNER_FD", fd.to_string());
@@ -384,4 +427,86 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     );
     crate::wait_released(&home, generation).await.unwrap();
     assert!(!home.join("host/host.json").exists());
+}
+
+#[test]
+fn framework_links_are_sealed_and_each_cold_group_rejects_tampering() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let cache = base.join("cache");
+    storage::private_dir(&cache).unwrap();
+    let source = fixture(&base.join("source"));
+    let framework = "areal-browser/Browser.app/Contents/Frameworks/Test.framework/Versions";
+    let versions = source.join(framework);
+    fs::create_dir_all(versions.join("A")).unwrap();
+    fs::write(versions.join("A/lib"), b"asset").unwrap();
+    let link = versions.join("Current");
+    for target in ["../Versions/A", "A\\lib", "missing", "/tmp"] {
+        symlink(target, &link).unwrap();
+        assert!(bundle::inspect(&source, "0.1.35").is_err());
+        fs::remove_file(&link).unwrap();
+    }
+    symlink("A", &link).unwrap();
+    let c = stage(&cache, &source, "0.1.35", |_| Ok(())).unwrap();
+    let root = cache.join(&c.digest);
+    let res = root.join(RES);
+    let current = res.join(framework).join("Current");
+    assert_eq!(fs::read_link(&current).unwrap(), Path::new("A"));
+    fs::remove_file(&current).unwrap();
+    symlink("./A", &current).unwrap();
+    assert!(bundle::verify_group(&root, &c, "areal-browser").is_err());
+    assert!(bundle::verify(&root, &c).is_err());
+    fs::remove_file(&current).unwrap();
+    symlink("A", &current).unwrap();
+    for (group, file) in [
+        ("areal-core/bin/areal", "areal-core/bin/areal"),
+        ("areal-core", "areal-core/libexec/areal/areal-runtime"),
+        ("areal-browser", "areal-browser/node"),
+        ("areal-browser/manifest.json", "areal-browser/manifest.json"),
+        ("areal-relay", "areal-relay/src/host-runner.mjs"),
+        ("areal-gui", "areal-gui/index.html"),
+    ] {
+        let path = res.join(file);
+        bundle::verify_group(&root, &c, group).unwrap();
+        let old = fs::read(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&path, b"changed").unwrap();
+        assert!(bundle::verify_group(&root, &c, group).is_err());
+        fs::write(&path, old).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn staging_busy_is_a_distinct_exit_and_preview_only_lists_dead_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let cache = home.join("cache");
+    storage::private_dir(&cache).unwrap();
+    assert!(require_platform("linux").is_err());
+    assert!(require_platform("macos").is_ok());
+    assert!(
+        register(&cache, &home, "unknown", &home.join(EXE))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("invalid runtime channel")
+    );
+    let _lock = crate::service_run::acquire_host_lock(&home, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let plan = register(&cache, &home, "stable", &home.join(EXE))
+        .await
+        .unwrap();
+    assert_eq!(plan, StageLaunch::AlreadyRunning);
+    assert_eq!(
+        stage_host_launch(plan).unwrap().unwrap().code(),
+        crate::HostExit::AlreadyRunning.code()
+    );
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+    let stale = "staging.2147483647.abc";
+    fs::create_dir(cache.join(stale)).unwrap();
+    fs::create_dir(cache.join(format!("staging.{}.xyz", std::process::id()))).unwrap();
+    assert_eq!(runtime_gc_preview(&cache).unwrap(), [stale]);
+    assert!(cache.join(stale).exists());
 }

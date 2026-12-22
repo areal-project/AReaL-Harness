@@ -44,7 +44,7 @@ Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均�
 
 ### 可选的运行包试运行
 
-将 `AREAL_STAGED_RUNTIME_CACHE` 设为用户私有缓存的绝对路径，可让现有桌面 owner 或 `host run` 通过内容摘要选择运行包。完整桌面包提供 Core、Runtime、浏览器与 Node、Relay、Web 和 Remote 资源。macOS 要求签名验证，其他平台登记候选需要可信的 `AREAL_STAGED_RUNTIME_SHA256`。资源不齐时拒绝登记。仅有 CLI 时可使用已登记的包。已安装服务优先，待处理的更新阻止试运行。关闭该环境变量后下次恢复原入口，不改变桌面退出或数据版本。
+将 `AREAL_STAGED_RUNTIME_CACHE` 设为用户私有缓存的绝对路径，可让现有桌面 owner 或 `host run` 通过内容摘要选择运行包。完整桌面包提供 Core、Runtime、浏览器与 Node、Relay、Web 和 Remote 资源。S1 仅支持 macOS，其他平台显式拒绝暂存启动。发行入口、桌面应用和暂存组件须通过同一团队的 Developer ID 签名验证。仅保留 Browser.app 内部的相对框架链接。资源不齐时拒绝登记。仅有 CLI 时可使用已登记的包。已安装服务优先，待处理的更新阻止试运行。关闭该环境变量后下次恢复原入口，不改变桌面退出或数据版本。
 
 每个服务 home 的 `runtime-selector.json` 分别保存 `AREAL_STAGED_RUNTIME_CHANNEL` 指定的 stable（默认）、beta 或 dev 选择。仅更高版本可替换，同版本保留首个登记的摘要。缓存中 `revoked/<digest>` 阻止后续启动。各 home 在 `leases/<digest>/<home-hash>.lease` 保留引用，不自动回收。
 

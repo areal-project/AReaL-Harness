@@ -1,6 +1,6 @@
 use super::*;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 
 const GROUPS: [&str; 5] = [
     "areal-core",
@@ -14,9 +14,10 @@ pub(super) const EXE: &str = "Contents/Resources/areal-core/bin/areal";
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    sha256: String,
-    executable: bool,
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Entry {
+    File { sha256: String, executable: bool },
+    Symlink { target: String },
 }
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -53,21 +54,37 @@ impl Manifest {
     }
     fn scan(&mut self, resources: &Path, name: &Path, source: bool) -> Result<()> {
         let path = resources.join(name);
-        let real = path.canonicalize()?;
-        // Chromium 的版本化框架有内部别名。只展开框架内部目标，拒绝环路、外链和缓存中的所有链接。
-        if real != path {
+        let meta = path.symlink_metadata()?;
+        if meta.is_symlink() {
+            // 浏览器签名封存了框架链接的原始文本。仅保留包内相对链接，绝不遍历别名。
             let app = resources.join("areal-browser/Browser.app");
+            let target = fs::read_link(&path)?;
+            let text = target.to_str().context("invalid link encoding")?;
+            let resolved = path.canonicalize()?;
             ensure!(
-                source
+                path != app
                     && path.starts_with(&app)
-                    && real.starts_with(&app)
-                    && name.components().count() < 64,
+                    && !target.is_absolute()
+                    && !text.contains('\\')
+                    && !text.split('/').any(|part| part == "..")
+                    && resolved != app
+                    && resolved.starts_with(&app),
                 "unsafe runtime link"
             );
+            self.files.insert(
+                name.into(),
+                Entry::Symlink {
+                    target: text.into(),
+                },
+            );
+            return Ok(());
         }
-        let meta = real.symlink_metadata()?;
+        ensure!(path.canonicalize()? == path, "unsafe runtime path");
         if meta.is_dir() {
-            for item in fs::read_dir(&real)? {
+            if !source {
+                storage::check_private_dir(&path)?;
+            }
+            for item in fs::read_dir(&path)? {
                 self.scan(resources, &name.join(item?.file_name()), source)?;
             }
         } else {
@@ -77,8 +94,8 @@ impl Manifest {
             );
             self.files.insert(
                 name.into(),
-                Entry {
-                    sha256: storage::file_digest(&real)?,
+                Entry::File {
+                    sha256: storage::file_digest(&path)?,
                     executable: meta.mode() & 0o100 != 0,
                 },
             );
@@ -97,16 +114,13 @@ impl Manifest {
             ensure!(
                 self.files
                     .get(&PathBuf::from("areal-core").join(name))
-                    .is_some_and(|e| *digest == e.sha256),
+                    .is_some_and(|e| matches!(e, Entry::File{sha256,..} if digest == sha256)),
                 "Core digest mismatch"
             );
         }
         let bin = resources.join("areal-core/bin");
         let runtime = areal_local_service::runtime_bin_dir(&bin).canonicalize()?;
-        for name in ["areal", "areal-runtime", "areal-runtime-fs"]
-            .into_iter()
-            .chain(cfg!(target_os = "linux").then_some("areal-runtime-reaper"))
-        {
+        for name in ["areal", "areal-runtime", "areal-runtime-fs"] {
             let path = if name == "areal" {
                 bin.join(name)
             } else {
@@ -114,13 +128,18 @@ impl Manifest {
             };
             let relative = path.strip_prefix(resources)?;
             ensure!(
-                self.files.get(relative).is_some_and(|v| v.executable)
-                    && files.contains_key(
-                        relative
-                            .strip_prefix("areal-core")?
-                            .to_str()
-                            .context("invalid Core path")?
-                    ),
+                matches!(
+                    self.files.get(relative),
+                    Some(Entry::File {
+                        executable: true,
+                        ..
+                    })
+                ) && files.contains_key(
+                    relative
+                        .strip_prefix("areal-core")?
+                        .to_str()
+                        .context("invalid Core path")?
+                ),
                 "missing runtime executable {name}"
             );
         }
@@ -142,7 +161,7 @@ impl Manifest {
                     && self
                         .files
                         .get(&PathBuf::from("areal-browser").join(path))
-                        .is_some_and(|e| e.executable && pin["sha256"] == e.sha256),
+                        .is_some_and(|e| matches!(e, Entry::File {sha256,executable:true} if pin["sha256"] == *sha256)),
                 "invalid browser pin {key}"
             );
         }
@@ -185,18 +204,18 @@ pub(super) fn verify(root: &Path, entry: &Candidate) -> Result<()> {
         "invalid runtime layout"
     );
     ensure!(
-        manifest == Manifest::collect(&resources, &entry.version, false)?,
+        manifest == Manifest::collect(&resources, &entry.version, false)?
+            && manifest.digest()? == entry.digest,
         "runtime inventory mismatch"
     );
     manifest.validate(&resources)
 }
 
-pub(super) fn stage(
-    cache: &Path,
-    resources: &Path,
-    version: &str,
-    authenticate: impl FnOnce(&Candidate) -> Result<()>,
-) -> Result<Candidate> {
+pub(super) struct Inventory {
+    pub candidate: Candidate,
+    manifest: Manifest,
+}
+pub(super) fn inspect(resources: &Path, version: &str) -> Result<Inventory> {
     ensure!(
         resources.canonicalize()? == resources,
         "invalid source resources"
@@ -206,7 +225,18 @@ pub(super) fn stage(
         version: version.into(),
         digest: manifest.digest()?,
     };
-    authenticate(&candidate)?;
+    Ok(Inventory {
+        candidate,
+        manifest,
+    })
+}
+
+pub(super) fn stage(cache: &Path, resources: &Path, inventory: Inventory) -> Result<Candidate> {
+    let Inventory {
+        candidate,
+        manifest,
+    } = inventory;
+    check_revocation(cache, &candidate)?;
     let root = cache.join(&candidate.digest);
     if !root.try_exists()? {
         let temp = tempfile::Builder::new()
@@ -215,13 +245,21 @@ pub(super) fn stage(
         let dest = temp.path().join(RES);
         for (name, entry) in &manifest.files {
             let file = dest.join(name);
-            fs::create_dir_all(file.parent().unwrap())?;
-            fs::copy(resources.join(name), &file)?;
-            fs::set_permissions(
-                &file,
-                fs::Permissions::from_mode(if entry.executable { 0o500 } else { 0o400 }),
-            )?;
-            File::open(&file)?.sync_all()?;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(file.parent().unwrap())?;
+            match entry {
+                Entry::Symlink { target } => symlink(target, &file)?,
+                Entry::File { executable, .. } => {
+                    fs::copy(resources.join(name), &file)?;
+                    fs::set_permissions(
+                        &file,
+                        fs::Permissions::from_mode(if *executable { 0o500 } else { 0o400 }),
+                    )?;
+                    File::open(&file)?.sync_all()?;
+                }
+            }
         }
         storage::write_bytes(
             &temp.path().join("manifest.json"),
@@ -229,7 +267,10 @@ pub(super) fn stage(
         )?;
         verify(temp.path(), &candidate)?;
         match renameat_with(CWD, temp.path(), CWD, &root, RenameFlags::NOREPLACE) {
-            Ok(()) => File::open(cache)?.sync_all()?,
+            Ok(()) => {
+                let _ = temp.keep();
+                File::open(cache)?.sync_all()?;
+            }
             Err(rustix::io::Errno::EXIST) => (),
             Err(e) => return Err(e.into()),
         }
@@ -240,6 +281,10 @@ pub(super) fn stage(
 
 /// 冷启动重新核对即将执行的文件，不能仅凭同一路径或初次清单就派生子进程。
 pub(super) fn verify_group(root: &Path, candidate: &Candidate, group: &str) -> Result<()> {
+    ensure!(
+        root.canonicalize()? == root && root.join("manifest.json").symlink_metadata()?.is_file(),
+        "invalid staged manifest"
+    );
     let bytes = fs::read(root.join("manifest.json"))?;
     ensure!(
         storage::digest(&bytes) == candidate.digest,

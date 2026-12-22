@@ -166,10 +166,15 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         } => serde_json::to_value(Client::connect().await?.revoke_browser(&device_id).await?)?,
         HostCommand::StageRuntime => {
             let options = areal_host::RunOptions::current()?;
-            let digest = areal_host::prepare_staged_runtime(&options, true)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("staged runtime not configured"))?;
-            serde_json::json!({"bundleDigest":digest})
+            match areal_host::prepare_staged_runtime(&options).await? {
+                areal_host::StageLaunch::Disabled => anyhow::bail!("staged runtime not configured"),
+                areal_host::StageLaunch::AlreadyRunning => {
+                    serde_json::json!({"alreadyRunning":true})
+                }
+                areal_host::StageLaunch::Selected(digest) => {
+                    serde_json::json!({"bundleDigest":digest})
+                }
+            }
         }
         HostCommand::Run {
             managed,
@@ -183,10 +188,14 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             {
                 return Ok(());
             }
-            if !managed {
-                areal_host::stage_host_launch(&options, desktop_owner.is_some()).await?;
-            }
-            let exit = if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
+            let staged_exit = if managed {
+                None
+            } else {
+                areal_host::stage_host_launch(areal_host::prepare_staged_runtime(&options).await?)?
+            };
+            let exit = if let Some(exit) = staged_exit {
+                exit
+            } else if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
                 areal_host::run_desktop(options, owner, generation).await?
             } else if managed {
                 areal_host::run_managed(options).await?

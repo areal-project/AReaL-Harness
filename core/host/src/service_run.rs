@@ -48,6 +48,7 @@ pub(crate) fn exec_host(exe: &Path, home: &Path, managed: bool) -> std::io::Erro
     let mut command = std::process::Command::new(exe);
     command
         .args(["host", "run"])
+        .env_remove("AREAL_STAGED_RUNTIME_CACHE")
         .env("AREAL_HARNESS_HOME", home)
         .env("AREAL_HARNESS_SERVICE_HOME", home);
     if managed {

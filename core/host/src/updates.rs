@@ -49,6 +49,15 @@ fn pending(home: &Path) -> Result<Option<Pending>> {
     storage::read_optional(&home.join("host/update.json"))
 }
 
+// 只有更新结算方能移除指针。目标版本已运行时仍须通过原入口完成结算。
+pub(crate) fn unsettled_update(home: &Path) -> Result<bool> {
+    match home.join("host/update.json").symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) fn restart_pending(home: &Path) -> Result<bool> {
     let pending = match pending(home) {
         Ok(Some(pending)) => pending,
@@ -1257,6 +1266,8 @@ mod tests {
             )
             .unwrap();
             assert!(!restart_pending(root.path()).unwrap(), "{target}");
+            assert!(unsettled_update(root.path()).unwrap());
+            assert!(crate::staged_runtime::eligible(root.path()).is_err());
         }
         storage::write(
             &wire::operation_path(root.path(), "prepare"),

@@ -1,5 +1,6 @@
 //! 只在显式试运行时从完整发行包登记候选。缓存仅保存内容，选择权属于服务 home。
 mod bundle;
+mod signature;
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use bundle::{EXE, RES};
@@ -26,14 +27,23 @@ struct Candidate {
     digest: String,
 }
 
+fn channel_version(channel: &str, value: &str) -> Result<Version> {
+    let version = Version::parse(value)?;
+    ensure!(
+        match channel {
+            "dev" => true,
+            "stable" => version.pre.is_empty(),
+            "beta" => version.pre.is_empty() || version.pre.as_str().starts_with("beta."),
+            _ => false,
+        },
+        "invalid runtime channel"
+    );
+    Ok(version)
+}
+
 impl Candidate {
     fn validate(&self, channel: &str) -> Result<Version> {
-        let version = Version::parse(&self.version)?;
-        ensure!(
-            matches!(channel, "dev" | "beta" | "stable")
-                && (channel != "stable" || version.pre.is_empty()),
-            "invalid runtime channel"
-        );
+        let version = channel_version(channel, &self.version)?;
         ensure!(
             self.digest.len() == 64
                 && self
@@ -63,13 +73,13 @@ fn decide(old: Option<&Candidate>, new: Option<&Candidate>, channel: &str) -> Re
     Ok(new.clone())
 }
 
-fn eligible(home: &Path) -> Result<()> {
+pub(crate) fn eligible(home: &Path) -> Result<()> {
     ensure!(
         crate::ServiceInstallation::status(home)?["installed"] == false,
         "installed service owns runtime"
     );
     ensure!(
-        !crate::server::updates::restart_pending(home)?,
+        !crate::server::updates::unsettled_update(home)?,
         "pending Host update"
     );
     Ok(())
@@ -89,7 +99,20 @@ struct Runtime {
     _lease: File,
 }
 
+fn check_revocation(cache: &Path, candidate: &Candidate) -> Result<()> {
+    match cache
+        .join("revoked")
+        .join(&candidate.digest)
+        .symlink_metadata()
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => anyhow::bail!("revoked runtime"),
+    }
+}
+
 fn lease(cache: &Path, home: &Path, candidate: Candidate, register: bool) -> Result<Runtime> {
+    check_revocation(cache, &candidate)?;
     let root = cache.join(&candidate.digest);
     let path = lease_path(cache, home, &candidate);
     let dir = path.parent().unwrap();
@@ -108,11 +131,6 @@ fn lease(cache: &Path, home: &Path, candidate: Candidate, register: bool) -> Res
         storage::read::<Candidate>(&path)? == candidate,
         "invalid runtime lease"
     );
-    ensure!(
-        !cache.join("revoked").join(&candidate.digest).try_exists()?,
-        "revoked runtime"
-    );
-    bundle::verify(&root, &candidate)?;
     Ok(Runtime {
         root,
         candidate,
@@ -127,6 +145,21 @@ pub fn runtime_gc_preview(cache: &Path) -> Result<Vec<String>> {
     for entry in fs::read_dir(cache)? {
         let item = entry?;
         let digest = item.file_name().to_string_lossy().to_string();
+        if let Some(rest) = digest.strip_prefix("staging.")
+            && let Some((pid, suffix)) = rest.split_once('.')
+            && !suffix.is_empty()
+            && let Ok(pid) = pid.parse::<i32>()
+            && pid > 0
+            && item.file_type()?.is_dir()
+        {
+            // 仅探测进程是否存在，权限不明或 PID 复用时保留。
+            if unsafe { libc::kill(pid, 0) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            {
+                result.push(digest);
+            }
+            continue;
+        }
         if digest.len() != 64
             || !digest.bytes().all(|v| v.is_ascii_hexdigit())
             || !item.file_type()?.is_dir()
@@ -155,6 +188,7 @@ fn choose(
     let mut entries = storage::read_optional::<Selector>(&path)?.unwrap_or_default();
     let selected = decide(entries.get(channel), new, channel)?;
     let runtime = lease(cache, home, selected.clone(), register)?;
+    bundle::verify(&runtime.root, &selected)?;
     if entries.get(channel) != Some(&selected) {
         ensure!(register, "unregistered runtime");
         entries.insert(channel.into(), selected);
@@ -163,102 +197,117 @@ fn choose(
     Ok(runtime)
 }
 
+fn require_platform(os: &str) -> Result<()> {
+    ensure!(os == "macos", "staged runtime requires macOS");
+    Ok(())
+}
+
 fn cache_channel() -> Result<Option<(PathBuf, String)>> {
     let Some(value) = std::env::var_os(CACHE) else {
         return Ok(None);
     };
+    require_platform(std::env::consts::OS)?;
     let path = PathBuf::from(value);
     ensure!(path.is_absolute(), "runtime cache must be absolute");
     storage::private_dir(&path)?;
-    let channel = std::env::var(CHANNEL).unwrap_or_else(|_| "stable".into());
+    let channel = std::env::var(CHANNEL)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "stable".into());
     Ok(Some((path.canonicalize()?, channel)))
 }
 
-#[cfg(target_os = "macos")]
-fn signed(path: &Path, core: bool) -> Result<()> {
-    let mut cmd = Command::new("/usr/bin/codesign");
-    cmd.args(["--verify", "--strict"]);
-    if core {
-        cmd.args([
-            "-R",
-            "=anchor apple generic and identifier \"org.areal.harness.core\"",
-        ]);
-    } else {
-        cmd.arg("--deep");
-    }
-    ensure!(
-        cmd.arg(path).output()?.status.success(),
-        "runtime signature verification failed"
-    );
-    Ok(())
+#[derive(Debug, PartialEq)]
+pub enum StageLaunch {
+    Disabled,
+    AlreadyRunning,
+    Selected(String),
 }
 
-fn authenticate(resources: &Path, candidate: &Candidate) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        signed(
-            resources
-                .parent()
-                .and_then(Path::parent)
-                .context("missing app root")?,
-            false,
-        )?;
-        signed(&resources.join("areal-core/bin/areal"), true)?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = resources;
-    if !cfg!(target_os = "macos") || std::env::var_os("AREAL_STAGED_RUNTIME_SHA256").is_some() {
-        ensure!(
-            std::env::var("AREAL_STAGED_RUNTIME_SHA256")? == candidate.digest,
-            "untrusted runtime digest"
-        );
-    }
-    Ok(())
-}
-
-/// 返回受控缓存中的内容标识，调用方不能提供任意可执行路径。
-pub async fn prepare_staged_runtime(
-    options: &crate::RunOptions,
-    desktop: bool,
-) -> Result<Option<String>> {
-    let Some((cache, channel)) = cache_channel()? else {
-        return Ok(None);
+async fn register(cache: &Path, home: &Path, channel: &str, exe: &Path) -> Result<StageLaunch> {
+    let Some(lock) = crate::service_run::acquire_host_lock(home, false).await? else {
+        return Ok(StageLaunch::AlreadyRunning);
     };
-    let home = storage::prepare_host_home(&options.home)?;
-    let exe = std::env::current_exe()?.canonicalize()?;
-    if exe.starts_with(&cache) {
-        return Ok(None);
-    }
-    eligible(&home)?;
-    let new = if exe.ends_with(EXE) {
+    eligible(home)?;
+    let entries = storage::read_optional::<Selector>(&home.join(SELECTOR))?.unwrap_or_default();
+    let old = entries.get(channel);
+    let version = env!("CARGO_PKG_VERSION");
+
+    // 已缓存的入口只参与选择，不能把没有外层签名的缓存重新当成发行包。
+    let cached = exe
+        .strip_prefix(cache)
+        .ok()
+        .and_then(|p| p.iter().next())
+        .is_some_and(|dir| cache.join(dir).join(EXE) == exe);
+    let source = if exe.ends_with(EXE) && !cached {
+        channel_version(channel, version)?;
         let resources = exe.ancestors().nth(3).context("invalid runtime path")?;
         ensure!(!cache.starts_with(resources), "nested runtime cache");
-        Some(bundle::stage(
-            &cache,
-            resources,
-            env!("CARGO_PKG_VERSION"),
-            |entry| authenticate(resources, entry),
-        )?)
+        Some((resources, bundle::inspect(resources, version)?))
     } else {
         None
     };
-    let _lock = crate::service_run::acquire_host_lock(&home, desktop)
-        .await?
-        .context("Host already running")?;
-    let runtime = choose(&cache, &home, &channel, new.as_ref(), true)?;
+    let selected = decide(old, source.as_ref().map(|(_, v)| &v.candidate), channel)?;
+    check_revocation(cache, &selected)?;
+    let target = cache.join(&selected.digest).join(EXE);
+    if exe == target {
+        return Ok(StageLaunch::Selected(selected.digest));
+    }
+    let team = signature::team(exe).await?;
+    if let Some((resources, inventory)) = source
+        && selected == inventory.candidate
+    {
+        if let Some(pin) = std::env::var_os("AREAL_STAGED_RUNTIME_SHA256") {
+            ensure!(pin == selected.digest.as_str(), "untrusted runtime digest");
+        }
+        signature::source(resources, &team).await?;
+        // 持锁引用须跨过发布窗口，避免预览将刚发布的目录误报为无主。
+        storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+        let _lease = lease(cache, home, selected.clone(), true)?;
+        bundle::stage(cache, resources, inventory)?;
+    }
+    signature::staged(&cache.join(&selected.digest), &team).await?;
+    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+    let runtime = choose(cache, home, channel, Some(&selected), true)?;
+    Ok(StageLaunch::Selected(runtime.candidate.digest))
+}
 
-    #[cfg(target_os = "macos")]
-    signed(&runtime.root.join(EXE), true)?;
-    Ok(Some(runtime.candidate.digest))
+/// 返回受控缓存中的内容标识，调用方不能提供任意可执行路径。
+pub async fn prepare_staged_runtime(options: &crate::RunOptions) -> Result<StageLaunch> {
+    let Some((cache, channel)) = cache_channel()? else {
+        return Ok(StageLaunch::Disabled);
+    };
+    let home = storage::prepare_host_home(&options.home)?;
+    register(
+        &cache,
+        &home,
+        &channel,
+        &std::env::current_exe()?.canonicalize()?,
+    )
+    .await
 }
 
 /// 直接调用 host run 时原位 exec，保留原 PID、参数和 fd 3。
-pub async fn stage_host_launch(options: &crate::RunOptions, desktop: bool) -> Result<()> {
-    let Some(digest) = prepare_staged_runtime(options, desktop).await? else {
-        return Ok(());
+pub fn stage_host_launch(plan: StageLaunch) -> Result<Option<crate::HostExit>> {
+    let digest = match plan {
+        StageLaunch::Disabled => return Ok(None),
+        StageLaunch::AlreadyRunning => return Ok(Some(crate::HostExit::AlreadyRunning)),
+        StageLaunch::Selected(digest) => digest,
     };
-    let (cache, _) = cache_channel()?.context("missing runtime cache")?;
-    let target = cache.join(digest).join(EXE);
+    let (cache, channel) = cache_channel()?.context("missing runtime cache")?;
+    let home = storage::prepare_host_home(&crate::RunOptions::current()?.home)?;
+    let selected = storage::read::<Selector>(&home.join(SELECTOR))?
+        .remove(&channel)
+        .context("missing runtime selector")?;
+    selected.validate(&channel)?;
+    ensure!(selected.digest == digest, "staged runtime changed");
+    eligible(&home)?;
+    let runtime = lease(&cache, &home, selected, false)?;
+    let target = runtime.root.join(EXE);
+    if std::env::current_exe()?.canonicalize()? == target {
+        return Ok(None);
+    }
+    bundle::verify_group(&runtime.root, &runtime.candidate, "areal-core/bin/areal")?;
     Err(Command::new(target)
         .args(std::env::args_os().skip(1))
         .exec()

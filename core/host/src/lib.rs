@@ -46,7 +46,9 @@ pub use space::{
     resolve_space,
 };
 mod staged_runtime;
-pub use staged_runtime::{prepare_staged_runtime, runtime_gc_preview, stage_host_launch};
+pub use staged_runtime::{
+    StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch,
+};
 mod subscription;
 mod vault;
 mod wire;

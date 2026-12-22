@@ -138,6 +138,7 @@ struct BrowserBinding {
 
 pub(super) fn ui_root(bin: &Path) -> Option<PathBuf> {
     if let Some(resources) = crate::staged_runtime::resources() {
+        crate::staged_runtime::verify_group("areal-gui").ok()?;
         return Some(resources.join("areal-gui"));
     }
     let configured = std::env::var_os("AREAL_WEB_UI_ROOT").map(PathBuf::from);

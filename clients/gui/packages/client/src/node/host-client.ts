@@ -751,11 +751,14 @@ export class DesktopHostOwner {
     )
       throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
   }
-  private async spawn(home: string, binary: string) {
+  private requireStart() {
     if (!this.canStart())
       throw Object.assign(new Error("Restart Desktop to use the replacement build"), {
         code: "credentialHostRestartRequired",
       });
+  }
+  private async spawn(home: string, binary: string) {
+    this.requireStart();
     const log = await openHostLog(home);
     try {
       this.target = undefined;
@@ -785,7 +788,18 @@ export class DesktopHostOwner {
   ) {
     await prepareHostHome(home);
     const cache = process.env.AREAL_STAGED_RUNTIME_CACHE;
+    let cacheRoot: string | undefined;
+    async function resolveCache() {
+      if (!cache || !isAbsolute(cache)) throw new Error("Staged runtime cache must be absolute");
+      if (cacheRoot) return cacheRoot;
+      const info = await lstat(cache);
+      if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0)
+        throw new Error("Staged runtime cache must be private");
+      cacheRoot = await realpath(cache);
+      return cacheRoot;
+    }
     if (cache) {
+      if (!isAbsolute(cache)) throw new Error("Staged runtime cache must be absolute");
       try {
         await lstat(join(home, "host", "service-install.json"));
         throw new Error("Installed service owns this Host");
@@ -800,18 +814,32 @@ export class DesktopHostOwner {
         if (Date.now() >= deadline) throw new Error("Desktop Host startup timed out");
         if (!(await discover(client, home))) {
           if (!this.running) {
+            // 登记完成到派生之间也可能输掉锁。macOS 的竞争退出码为 0，只等赢家发布，不重复启动。
+            if (started && cache && this.child?.exitCode === 0) {
+              await pause();
+              continue;
+            }
             if (started) throw new Error("Desktop Host exited during startup");
             let executable = binary;
             if (cache) {
               // 准备大体积浏览器资产独立于启动握手。只接受摘要，本地重建固定入口。
+              this.requireStart();
               const { stdout } = await executeHost(binary, ["host", "stage-runtime"], {
                 env: hostEnvironment(home),
+                timeout: 120000,
               });
-              const digest: unknown = JSON.parse(stdout).bundleDigest;
+              const parsed: unknown = JSON.parse(stdout);
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+                throw new Error("Invalid staged runtime response");
+              if ("alreadyRunning" in parsed && parsed.alreadyRunning === true) {
+                await pause();
+                continue;
+              }
+              const digest = "bundleDigest" in parsed ? parsed.bundleDigest : undefined;
               if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))
                 throw new Error("Invalid staged runtime digest");
               executable = join(
-                await realpath(cache),
+                await resolveCache(),
                 digest,
                 "Contents/Resources/areal-core/bin/areal",
               );
@@ -826,13 +854,15 @@ export class DesktopHostOwner {
         if (client.hello?.appRunId) {
           this.assertOwned(client);
           if (cache) {
-            const channel = process.env.AREAL_STAGED_RUNTIME_CHANNEL ?? "stable";
+            const channel = process.env.AREAL_STAGED_RUNTIME_CHANNEL || "stable";
             const selected = (await privateJson(join(client.home, "runtime-selector.json")))[
               channel
             ];
             const homeKey = createHash("sha256").update(client.home).digest("hex");
             const digest = client.hello.bundleDigest!;
-            const lease = await privateJson(join(cache, "leases", digest, `${homeKey}.lease`));
+            const lease = await privateJson(
+              join(await resolveCache(), "leases", digest, `${homeKey}.lease`),
+            );
             if (
               selected?.digest !== digest ||
               lease.digest !== digest ||
