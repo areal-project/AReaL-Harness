@@ -87,7 +87,7 @@ export function RecoveryNotices({ recovery, startup, session, surfaces }: Recove
           }
           actions={
             <>
-              {notice.kind !== "unconfirmed" && notice.settings && (
+              {notice.kind === "error" && notice.settings && (
                 <Button
                   variant="ghost"
                   size="sm"

@@ -179,6 +179,9 @@ function identifier(value: unknown): value is string {
 function invalid(): never {
   throw Object.assign(new Error("无效桌面操作或参数"), { code: "INVALID_DESKTOP_REQUEST" });
 }
+function isUnsettledOutcomeKind(kind: unknown) {
+  return kind === "admitted" || kind === "unconfirmed";
+}
 function desktopError(error: unknown): DesktopError {
   const value = record(error) || error instanceof Error ? error : {};
   const code = "code" in value ? value.code : undefined;
@@ -197,7 +200,7 @@ function desktopError(error: unknown): DesktopError {
     outcome = { kind: rawOutcome.kind };
   if (
     record(rawOutcome) &&
-    (rawOutcome.kind === "admitted" || rawOutcome.kind === "unconfirmed") &&
+    isUnsettledOutcomeKind(rawOutcome.kind) &&
     record(rawOutcome.operation)
   ) {
     const op = rawOutcome.operation;
@@ -237,7 +240,7 @@ function desktopError(error: unknown): DesktopError {
   // 桌面直连有时只返回错误码；有原回执或明确标志时以它们为准。
   const reportedUnknown = "submissionUnknown" in value ? value.submissionUnknown : undefined;
   const unknown = outcome
-    ? outcome.kind === "admitted" || outcome.kind === "unconfirmed"
+    ? isUnsettledOutcomeKind(outcome.kind)
     : typeof reportedUnknown === "boolean"
       ? reportedUnknown
       : code === "SUBMISSION_UNKNOWN";
@@ -290,6 +293,7 @@ export {
   desktopError,
   commandResponseError,
   outcomeUnknown,
+  isUnsettledOutcomeKind,
   record,
   identifier,
   invalid,

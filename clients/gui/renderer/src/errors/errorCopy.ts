@@ -1,3 +1,4 @@
+import { isUnsettledOutcomeKind } from "../services.js";
 import type { MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
 
@@ -174,17 +175,16 @@ function field(value: unknown, key: string): unknown {
 }
 
 function receiptErrorCode(cause: unknown, commandKind?: unknown) {
-  if (commandKind === "unknown") return "SUBMISSION_UNKNOWN";
-  for (const candidate of [cause, field(cause, "error")]) {
-    const kind = field(field(candidate, "outcome"), "kind");
-    if (
-      field(candidate, "submissionUnknown") === true ||
-      field(candidate, "code") === "outcomeUnknown" ||
-      kind === "unconfirmed" ||
-      kind === "admitted"
+  if (
+    commandKind === "unknown" ||
+    [cause, field(cause, "error")].some(
+      (candidate) =>
+        field(candidate, "submissionUnknown") === true ||
+        field(candidate, "code") === "outcomeUnknown" ||
+        isUnsettledOutcomeKind(field(field(candidate, "outcome"), "kind")),
     )
-      return "SUBMISSION_UNKNOWN";
-  }
+  )
+    return "SUBMISSION_UNKNOWN";
 }
 
 export function errorCode(cause: unknown): string | undefined {
