@@ -1319,7 +1319,20 @@ async fn connect_owned(
         .as_str()
         .filter(|token| !token.is_empty())
         .context("schedule host principal has no token")?;
-    connect_authorized(host, id, service, terminal, token.to_owned(), None).await
+    // 连接已归 Host 管理，启动跟踪只关联本地服务代际，不记录端点或凭据。
+    let generation = uuid::Uuid::parse_str(&service.identity.generation).ok();
+    let started = std::time::Instant::now();
+    let result = connect_authorized(host, id, service, terminal, token.to_owned(), None).await;
+    eprintln!(
+        "[startup] {}",
+        json!({
+            "event": "startup", "scope": "core.connect", "kind": "finish",
+            "pid": std::process::id(), "coreGeneration": generation.map(|id| id.to_string()),
+            "elapsedMs": started.elapsed().as_secs_f64() * 1000.0,
+            "outcome": if result.is_ok() { "ok" } else { "error" },
+        })
+    );
+    result
 }
 fn tls_connector_for_endpoint(endpoint: &str) -> Result<Option<tokio_tungstenite::Connector>> {
     if !endpoint.starts_with("wss://") {

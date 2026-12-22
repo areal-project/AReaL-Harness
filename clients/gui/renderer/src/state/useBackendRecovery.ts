@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { useEffect, useRef, useState } from "react";
 import type { Action, Snapshot } from "../services.js";
 import type { BackendStatusAction } from "../BackendStatusNotice.js";
@@ -39,7 +40,7 @@ export function useBackendRecovery(
         await reconnectService();
       }
     } catch (cause) {
-      setBackendActionError((cause as Error).message);
+      setBackendActionError(currentErrorText(cause));
     } finally {
       backendActionInFlight.current = false;
       setBackendActionPending(false);
@@ -51,7 +52,7 @@ export function useBackendRecovery(
     try {
       await resourceAction("serviceLifecycle", { operation: "quitInterface" });
     } catch (cause) {
-      setBackendActionError((cause as Error).message);
+      setBackendActionError(currentErrorText(cause));
     } finally {
       quitInFlight.current = false;
     }

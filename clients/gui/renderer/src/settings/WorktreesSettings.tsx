@@ -1,3 +1,5 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   SettingsGroupCard,
   SettingsRow,
@@ -261,14 +263,14 @@ export function WorktreesSettings({
     setPage((previous) => (previous.view === "editor" ? change(previous) : previous));
   };
   const perform = async (next: Operation, work: () => Promise<void>) => {
-    if (locked.current) throw new Error(t("worktree.saving"));
+    if (locked.current) throw new UiMessageError({ id: "worktree.saving" });
     locked.current = true;
     setOperation(next);
     setError("");
     try {
       await work();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       throw cause;
     } finally {
       locked.current = false;
@@ -290,7 +292,8 @@ export function WorktreesSettings({
     if (!routeId || !listing || !defaults) return;
     await perform({ kind: "save" }, async () => {
       if (editor && tab === "environments") {
-        if (!validEnvironment) throw new Error(t("worktree.settings.validEnvironment"));
+        if (!validEnvironment)
+          throw new UiMessageError({ id: "worktree.settings.validEnvironment" });
         const result = (await action("workspace", {
           projectId: editor.projectId,
           operation: "worktreeEnvironmentSave",
@@ -308,7 +311,7 @@ export function WorktreesSettings({
         );
         setPage({ view: "project", projectId: editor.projectId });
       } else {
-        if (!validDefaults) throw new Error(t("worktree.settings.validDefaults"));
+        if (!validDefaults) throw new UiMessageError({ id: "worktree.settings.validDefaults" });
         const result = (await action("workspace", {
           projectId: routeId,
           operation: "worktreeSettings",
@@ -375,8 +378,7 @@ export function WorktreesSettings({
         requestId: crypto.randomUUID(),
         worktreeRequestId: item.requestId,
       });
-      if (!result.deleted)
-        throw new Error(result.deletion?.blockers?.join("\n") || t("worktree.deleteBlocked"));
+      if (!result.deleted) throw new UiMessageError({ id: "worktree.deleteBlocked" });
       setListing(
         (previous) =>
           previous && {
@@ -386,7 +388,7 @@ export function WorktreesSettings({
       );
       await refreshAfterWrite();
     } catch (cause) {
-      const message = (cause as Error).message;
+      const message = currentErrorText(cause);
       setRowErrors((previous) => ({ ...previous, [item.requestId]: message }));
     } finally {
       locked.current = false;

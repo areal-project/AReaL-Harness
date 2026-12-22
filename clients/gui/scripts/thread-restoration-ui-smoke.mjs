@@ -700,7 +700,7 @@ try {
   );
   check(
     (await page
-      .getByText("操作尚未受理，输入已保留，请在连接恢复后重试。", { exact: true })
+      .getByText("请求未被接受，输入已保留，请在连接恢复后重试。", { exact: true })
       .count()) === 0,
     "Only explicit rejection can describe an operation as not admitted.",
   );

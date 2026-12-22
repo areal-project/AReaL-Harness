@@ -1,3 +1,5 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { Action } from "./services.js";
 import { submitMessage } from "./Composer.js";
@@ -89,11 +91,11 @@ describe("composer submission upload lifetime", () => {
 
   it("blocks restored missing files before uploads or admission", async () => {
     const action = vi.fn<Action>();
-    await expect(
-      submitMessage(action as Action, "project", "thread", "keep my context", [
-        { kind: "missing-file", name: "diagram.png", size: 10, type: "image/png", lastModified: 0 },
-      ]),
-    ).rejects.toThrow("Missing draft attachment");
+    const failure = await submitMessage(action as Action, "project", "thread", "keep my context", [
+      { kind: "missing-file", name: "diagram.png", size: 10, type: "image/png", lastModified: 0 },
+    ]).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(UiMessageError);
+    expect(currentErrorText(failure)).toBe("请重新添加或移除未恢复的附件后再发送。草稿已保留。");
     expect(action).not.toHaveBeenCalled();
   });
   it("releases prepared file references after explicit acceptance", async () => {

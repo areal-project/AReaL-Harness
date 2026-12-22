@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { ScheduledWorkspace } from "@areal/harness-ui/compositions";
 import {
   DelayedVisible,
@@ -432,7 +433,7 @@ export function ThreadScheduledTasks({
           setRead((previous) => ({
             ...previous,
             status: previous.status === "ready" ? "ready" : "error",
-            error: (cause as Error).message,
+            error: currentErrorText(cause),
           }));
       } finally {
         reading = false;
@@ -668,7 +669,7 @@ function ScheduledTaskCard({
               taskId: saved.task.id,
             });
             if (task.id !== saved.task.id || task.mode !== "scheduled")
-              throw new Error("任务身份不匹配");
+              throw new UiMessageError({ id: "errors.scheduleIdentity" });
             return task;
           },
           { forceRefresh },

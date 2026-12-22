@@ -48,6 +48,7 @@ export {
   commandResponseError,
   isDesktopSnapshot,
   outcomeUnknown,
+  isUnsettledOutcomeKind,
   generationStats,
   hostPluginStoreParams,
   isModifierPairShortcut,

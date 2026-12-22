@@ -1,7 +1,15 @@
 import { expect, test } from "vite-plus/test";
 import { catalogs, type MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
-import { ERROR_CODES, presentBrowserError, presentError } from "./errorCopy.js";
+import {
+  ERROR_CODES,
+  presentBrowserError,
+  presentError,
+  safeDiagnostic,
+  diagnosticDetail,
+  noticeText,
+  technicalCode,
+} from "./errorCopy.js";
 
 const zh: Translate = (id) => catalogs["zh-CN"][id];
 
@@ -113,4 +121,95 @@ test.each(["en", "zh-CN"] as const)("explains blocked capture locally in %s", (l
   });
   expect(message).toMatch(/form|表单/i);
   expect(message).not.toMatch(/手机连接|Mobile Connection/i);
+});
+
+test("unknown submission takes precedence over a transport error and keeps only safe diagnostics", () => {
+  const cause = {
+    code: "DISCONNECTED",
+    submissionUnknown: true,
+    message: "Authorization: Bearer private-value",
+    detail: "https://u:private-value@host/?token=private-value",
+    diagnosticId: "8c891faa",
+  };
+  for (const locale of ["zh-CN", "en"] as const) {
+    const shown = presentError((id) => catalogs[locale][id], cause);
+    expect(shown.message).toBe(catalogs[locale]["errors.SUBMISSION_UNKNOWN"]);
+    expect(shown.retryable).toBe(false);
+    expect(shown.detail).not.toContain("private-value");
+    expect(shown.detail).toContain("#8c891faa");
+    expect(presentBrowserError(zh, cause).detail).toContain("#8c891faa");
+    expect(presentBrowserError(zh, cause).detail).not.toContain("private-value");
+  }
+});
+
+test.each([
+  "X-Api-Key: private-value",
+  "https://host/?sig=private-value",
+  "Authorization Bearer private-value",
+  "session_id=private-value",
+  "Cookie: sid=private-value",
+  "client_secret=private-value",
+])("omits credential material from diagnostics: %s", (message) => {
+  expect(presentError(zh, { code: "INVALID_PARAMS", message }).detail).not.toContain(
+    "private-value",
+  );
+});
+
+test.each(["zh-CN", "en"] as const)(
+  "offers a status check instead of replay for failed or uncertain writes in %s",
+  (locale) => {
+    const t: Translate = (id) => catalogs[locale][id];
+    expect(presentError(t, { code: "COMMAND_FAILED" })).toMatchObject({
+      message: t("errors.originalResult"),
+      action: "refresh",
+      retryable: false,
+    });
+    for (const cause of [
+      { code: "outcomeUnknown" },
+      { code: "DISCONNECTED", outcome: { kind: "unconfirmed" } },
+      { error: { code: "COMMAND_FAILED", submissionUnknown: true } },
+    ]) {
+      expect(presentError(t, cause)).toMatchObject({
+        message: t("errors.SUBMISSION_UNKNOWN"),
+        action: "refresh",
+        retryable: false,
+      });
+    }
+  },
+);
+
+test.each([
+  "host/auth.json",
+  "C:\\host\\auth.json",
+  "vault-sealed/entry.bin",
+  "vault-master.lock",
+  "id_rsa",
+  "id_ed25519.pub",
+  "tls.pem",
+  "identity.key",
+  ".netrc",
+  "https://host/path?key=private",
+  "https://host/?p=1&auth=private",
+  "AIza" + "x".repeat(35),
+  "AKIA" + "A".repeat(16),
+])("withholds the entire sensitive diagnostic for sample %#", (value) => {
+  const message = "read failed: " + value + " (unavailable)";
+  expect(safeDiagnostic(message)).toBeUndefined();
+  expect(presentError(zh, new Error(message)).detail).toBeUndefined();
+  expect(diagnosticDetail({ detail: message })).toBeUndefined();
+});
+test.each([
+  "Check HTTP_PROXY and SSL_CERT_FILE.",
+  "请检查 SSL_CERT_FILE 配置",
+  "Configure MY_CUSTOM_OPTION first",
+  "Missing keyboard.keymap",
+])("preserves ordinary guidance: %s", (text) => {
+  expect(safeDiagnostic(text)).toBe(text);
+  expect(technicalCode(text)).toBeUndefined();
+  expect(noticeText(zh, text)).toBe(text);
+});
+test("recognizes registered codes in context and standalone unknown enums", () => {
+  expect(technicalCode("HTTP_PROXY failed: INVALID_PARAMS")).toBe("INVALID_PARAMS");
+  expect(technicalCode("FUTURE_BACKEND_STATE")).toBe("FUTURE_BACKEND_STATE");
+  expect(technicalCode("Host: FUTURE_BACKEND_STATE")).toBe("FUTURE_BACKEND_STATE");
 });

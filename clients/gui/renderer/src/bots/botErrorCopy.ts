@@ -1,3 +1,4 @@
+import { safeDiagnostic } from "../errors/errorCopy.js";
 /**
  * 三段式面向用户的报错格式化器（对齐 DESIGN.md UX Writing 铁律）：
  * 1. 发生了什么（自然语言，不暴露内部术语或堆栈）
@@ -18,15 +19,17 @@ export function formatUserError(
   rawInput: unknown,
   fallback?: { summary?: string; guidance?: string },
 ): UserErrorCopy {
-  const raw = (
-    rawInput instanceof Error
-      ? rawInput.message
-      : typeof rawInput === "string"
-        ? rawInput
-        : rawInput == null
-          ? ""
-          : String(rawInput)
-  ).trim();
+  const raw =
+    safeDiagnostic(
+      (rawInput instanceof Error
+        ? rawInput.message
+        : typeof rawInput === "string"
+          ? rawInput
+          : rawInput == null
+            ? ""
+            : String(rawInput)
+      ).trim(),
+    ) ?? "";
 
   const lower = raw.toLowerCase();
 

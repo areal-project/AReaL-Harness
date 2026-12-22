@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   FeedbackNotice,
   DelayedVisible,
@@ -268,7 +269,7 @@ export function PluginSkillsPage({
       await work();
       await refresh();
     } catch (cause) {
-      setError(cause instanceof UiMessageError ? cause.descriptor : (cause as Error).message);
+      setError(cause instanceof UiMessageError ? cause.descriptor : currentErrorText(cause));
     } finally {
       setBusy(false);
     }

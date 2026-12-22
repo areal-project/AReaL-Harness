@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
   Button,
@@ -193,12 +195,12 @@ export function GitPane({
         localStorage.getItem(`${key}:pending`) ||
         localStorage.getItem(`${key}:pending-create`)
       )
-        throw new Error("当前输入正在提交或等待确认，请稍后添加评论。");
+        throw new UiMessageError({ id: "errors.reviewPending" });
       writeReviewComments(commentKey, next);
       setCommentError("");
       return true;
     } catch (cause) {
-      setCommentError(`评论保存失败：${(cause as Error).message}`);
+      setCommentError(`评论保存失败：${currentErrorText(cause)}`);
       return false;
     }
   };
@@ -249,7 +251,7 @@ export function GitPane({
         }
       })
       .catch((cause) => {
-        if (active) setCommitsError((cause as Error).message);
+        if (active) setCommitsError(currentErrorText(cause));
       });
     return () => {
       active = false;
@@ -266,7 +268,7 @@ export function GitPane({
         if (active) setBranches(result.branches);
       })
       .catch((cause) => {
-        if (active) setBranchesError((cause as Error).message);
+        if (active) setBranchesError(currentErrorText(cause));
       });
     return () => {
       active = false;
@@ -436,13 +438,13 @@ export function GitPane({
               turnId: reviewTurnId,
               operation: "turnReview",
             })
-          : Promise.reject(new Error("缺少待比较轮次"))
+          : Promise.reject(new UiMessageError({ id: "errors.reviewTurn" }))
         : action("workspace", { projectId, operation: "review", scope, ref: reviewRef });
     void request
       .then((result) => {
         if (!active) return;
         if (scope === "turn" && result.turnId !== reviewTurnId)
-          throw Error("比较结果不属于所选轮次");
+          throw new UiMessageError({ id: "errors.reviewMismatch" });
         setVersion({
           token: result.token,
           head: result.head,
@@ -565,7 +567,7 @@ export function GitPane({
       const editing = captureReviewComment(path, file.patch, range, version, historicalText);
       persist({ ...draft, editing: extending ? { ...editing, id: draft.editing!.id } : editing });
     } catch (cause) {
-      setCommentError((cause as Error).message);
+      setCommentError(currentErrorText(cause));
     }
   };
   const renderComment = (comment: ReviewComment) => {

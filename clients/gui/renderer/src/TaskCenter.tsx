@@ -1,6 +1,7 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import type { Action, Data, ObservedCatalogOwner } from "./services.js";
-import { useI18n } from "./i18n/IntlProvider.js";
 import { formatTaskCatalogErrors } from "./TaskCatalogNotice.js";
 import { type RecoveryFailure } from "./recoveryPresentation.js";
 import { useScheduleCreation } from "./task-center/useScheduleCreation.js";
@@ -55,7 +56,7 @@ const readChannelMessages: ReadChannel = async (action, owner, acceptPage, isCur
     if (isCurrent && !isCurrent()) return;
     acceptPage(page.data);
     if (!page.hasMore) return;
-    if (page.nextSequence <= afterSequence) throw new Error("频道读取未前进，请刷新后重试");
+    if (page.nextSequence <= afterSequence) throw new UiMessageError({ id: "errors.channelPage" });
     afterSequence = page.nextSequence;
   }
 };
@@ -82,11 +83,11 @@ async function submitReply(
     result.runId !== message.runId ||
     result.questionId !== message.id
   )
-    throw unconfirmedError("回答回执与原任务运行不符，请核对原频道。");
+    throw unconfirmedError(new UiMessageError({ id: "errors.answerMismatch" }));
 }
 
-function unconfirmedError(message: string, requestId?: string) {
-  return Object.assign(new Error(message), {
+function unconfirmedError(error: UiMessageError, requestId?: string) {
+  return Object.assign(error, {
     submissionUnknown: true,
     ...(requestId === undefined ? {} : { requestId }),
   });
@@ -109,7 +110,6 @@ export function ChannelQuestion(props: ChannelQuestionProps) {
 
 export function TaskCenter(props: TaskCenterProps) {
   const { projects, connected, action, onOpenThread, target, catalogRequest } = props;
-  const { t } = useI18n();
   const [allRunsShown, setAllRunsShown] = useState(false);
   const [catalog, setCatalog] = useState<Record<string, OwnerRead>>(() =>
     Object.fromEntries(
@@ -269,7 +269,7 @@ export function TaskCenter(props: TaskCenterProps) {
                 result.requestId !== identity.requestId ||
                 result.viewEpoch !== viewEpoch
               )
-                throw new Error(t("operations.schedules.backendUpdateRequired"));
+                throw new UiMessageError({ id: "operations.schedules.backendUpdateRequired" });
               const observation = result.owners[0];
               if (result.errors.length || observation.status === "error") {
                 if (quiet) continue;
@@ -313,8 +313,7 @@ export function TaskCenter(props: TaskCenterProps) {
                 [owner.id]: {
                   status: "error",
                   identity,
-                  // raw-error-ok: 保留此处已有的操作失败提示。
-                  message: (cause as Error).message,
+                  message: currentErrorText(cause),
                   previous: ownerRows(previous[owner.id]),
                   explicit,
                 },

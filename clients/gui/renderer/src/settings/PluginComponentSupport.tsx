@@ -1,3 +1,4 @@
+import { currentTranslate } from "../errors/currentErrorText.js";
 import { useI18n, type Translate } from "../i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "../services.js";
 
@@ -111,7 +112,8 @@ export function PluginComponentSupport({
         {report.components.map((row, index) => (
           <li key={`${row.sourceField}:${index}`}>
             <strong>
-              {kinds(t)[row.kind] ?? row.kind} · {statuses(t)[row.status]}
+              {kinds(t)[row.kind] ?? currentTranslate("errors.unknownStatus")} ·{" "}
+              {statuses(t)[row.status]}
               {row.required ? t("operations.required") : ""}
             </strong>
             <p>

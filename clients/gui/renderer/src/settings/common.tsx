@@ -5,7 +5,6 @@ import {
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Action, Data } from "../services.js";
-import { errorCode } from "../errors/errorCopy.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 export type SettingsProps = { project: Data; thread?: Data; action: Action };
 export function useResource(
@@ -35,11 +34,7 @@ export function useResource(
         setState((s) => ({
           ...s,
           loading: false,
-          error:
-            describe.current?.(error) ??
-            (errorCode(error) === "DISCONNECTED"
-              ? currentErrorText(error)
-              : (error as Error).message),
+          error: describe.current?.(error) ?? currentErrorText(error),
         }));
       return undefined;
     }

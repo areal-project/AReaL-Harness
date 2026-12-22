@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { RuntimePanel, type RuntimePanelProps } from "../host-browser/RuntimePanel.js";
 import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
@@ -37,7 +38,7 @@ export function BrowserSettings({
     try {
       await action("library", readLibraryRequest({ operation: "settings", key, value }));
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       pending.current = false;
       setBusy(false);

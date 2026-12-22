@@ -1,3 +1,4 @@
+import { dataItems } from "../data-shapes.js";
 import type { MessageId } from "../i18n/messages.js";
 
 // R-COPY-005 用户能看到的状态只有下面几种。视图从这里取状态和文字，不直接读 Host/Core/Run 的内部字段。
@@ -65,10 +66,11 @@ export function conversationUserState(
   const live = (summary?.executionConnected ?? project?.state?.connected) === true;
   const needsYou =
     live &&
-    ((project?.state?.interactions?.[threadId]?.data ?? []).some(
-      (item: Data) => item.status === "pending",
+    (dataItems(project?.state?.interactions?.[threadId]?.data).some(
+      (item) => item?.status === "pending",
     ) ||
-      (!thread && summary?.activity === "needsYou"));
+      ((!thread || thread.staleHistory || thread.persistedHistory) &&
+        summary?.activity === "needsYou"));
   if (needsYou) return { kind: "needsYou", message: "userState.conversation.needsYou" };
   const turns: Data[] = thread?.turns ?? [];
   if (
@@ -119,4 +121,19 @@ export function taskUserState(task: Data): TaskUserState {
     default:
       return state("scheduled");
   }
+}
+
+// 用户设置只控制普通项目。当前会话和仍需处理的操作必须可以找回，目录可达性不改变隐藏偏好。
+export function keepProjectVisible(project: Data, selectedId: string | undefined) {
+  return (
+    project.projectless ||
+    project.id === selectedId ||
+    dataItems(project.pending).length > 0 ||
+    dataItems(project.summaries).some(
+      (summary) => summary?.activity === "needsYou" || summary?.activity === "working",
+    ) ||
+    Object.values(project.state?.interactions ?? {}).some((value) =>
+      dataItems((value as Data)?.data).some((entry) => entry?.status === "pending"),
+    )
+  );
 }

@@ -1,3 +1,4 @@
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { TaskContext } from "@areal/harness-ui/compositions";
 import { DelayedVisible, TitleTooltip, Button } from "@areal/ui-web";
 import { useI18n } from "./i18n/IntlProvider.js";
@@ -74,7 +75,7 @@ export function ConversationStatusCard({
           setProcessError("");
         }
       } catch (cause) {
-        if (live) setProcessError((cause as Error).message);
+        if (live) setProcessError(currentErrorText(cause));
       }
       if (live) timer = setTimeout(read, 2000);
     };
@@ -338,7 +339,7 @@ export function ConversationStatusCard({
                         closed: "已关闭",
                         unknown: "待确认",
                       } as Record<string, string>
-                    )[process.state] ?? process.state}
+                    )[process.state] ?? currentTranslate("errors.unknownStatus")}
                   </span>
                   <small className="task-resource-description text-ui-xs text-foreground-subtle">
                     {process.argv?.join(" ") || process.id}

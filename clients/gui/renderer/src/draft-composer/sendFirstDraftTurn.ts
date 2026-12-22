@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import { composerUploadOwner } from "../ComposerUploadState.js";
 import { persistComposerSend } from "../ComposerSubmission.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
@@ -48,7 +49,7 @@ export async function sendFirstDraftTurn(
     const goalRequestId = crypto.randomUUID();
     const persistedGoal = writeSubmissionIdentity(`${targetKey}:pending`, goalRequestId);
     if (!persistedGoal.ok) {
-      throw new Error("本地存储已满或不可用，无法安全记录目标创建身份，已阻止发送。");
+      throw new UiMessageError({ id: "errors.draftStorage" });
     }
     safeWritePreference(`${targetKey}:pending-goal`, goalRequestId);
     onDispatch(goalRequestId);
@@ -76,7 +77,7 @@ export async function sendFirstDraftTurn(
         })
       ).projects.find((project) => project.id === owner.id)
     : owner;
-  if (!attachmentOwner) throw new Error("无法确认附件所属的执行会话，草稿已保留。");
+  if (!attachmentOwner) throw new UiMessageError({ id: "errors.draftAttachmentOwner" });
   const firstSendRequestId = crypto.randomUUID();
 
   await submitMessage(action, owner.id, threadId, value, files, {

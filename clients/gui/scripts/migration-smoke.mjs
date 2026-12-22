@@ -652,8 +652,16 @@ try {
   await button("不在项目中工作").click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   if (desktopSettingsMode) {
-    await page.getByRole("button", { name: /^选择模型/ }).click();
-    await page.getByRole("radio", { name: "fixture", exact: true }).click();
+    await waitForSnapshot((s) => !!project(s), "settings project registered");
+    await page.waitForFunction(
+      (id) => document.querySelector('[data-testid="areal-workbench"]')?.dataset.projectId === id,
+      project(await state()).id,
+    );
+    await page
+      .locator(
+        '[data-testid="composer-model-trigger"][aria-label="选择模型 · fixture"]:not([aria-busy="true"])',
+      )
+      .waitFor();
   } else {
     await waitForSnapshot((s) => project(s)?.state?.connected, "project ready");
   }

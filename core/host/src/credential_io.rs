@@ -11,7 +11,10 @@ use std::{
     os::unix::{ffi::OsStringExt, fs::MetadataExt},
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::{net::UnixStream, process::CommandExt},
+        unix::{
+            net::UnixStream,
+            process::{CommandExt, ExitStatusExt},
+        },
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -194,7 +197,9 @@ fn receive_with_deadline<T: serde::de::DeserializeOwned>(
     channel: &mut UnixStream,
     deadline: Instant,
     cancel: Option<&AtomicBool>,
+    stage: &mut &'static str,
 ) -> Result<Option<T>> {
+    *stage = "read-header";
     let mut length = [0; 4];
     if !read_exact_with_deadline(channel, &mut length, deadline, cancel)? {
         return Ok(None);
@@ -204,10 +209,12 @@ fn receive_with_deadline<T: serde::de::DeserializeOwned>(
         length <= crate::wire::MAX_FRAME,
         "credential frame exceeds limit"
     );
+    *stage = "read-body";
     let mut bytes = vec![0; length];
     if !read_exact_with_deadline(channel, &mut bytes, deadline, cancel)? {
         return Ok(None);
     }
+    *stage = "decode";
     // 解码错误不附带输入，避免秘密进入诊断。
     serde_json::from_slice(&bytes)
         .map(Some)
@@ -339,18 +346,15 @@ fn reap_helper_with_deadline(
     child: &mut Child,
     deadline: Instant,
     cancel: Option<&AtomicBool>,
-    force_kill_immediately: bool,
 ) -> Result<(std::process::ExitStatus, bool)> {
-    if !force_kill_immediately {
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok((status, false));
-            }
-            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, false));
         }
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
     match child.kill() {
         Ok(()) => {}
@@ -359,6 +363,36 @@ fn reap_helper_with_deadline(
     }
     let status = child.wait()?;
     Ok((status, true))
+}
+
+fn channel_failure(
+    stage: &'static str,
+    cause: &anyhow::Error,
+    status: std::process::ExitStatus,
+    forced: bool,
+) -> String {
+    // 只取枚举和数值。原错误可能包含凭据、响应或路径，通道中断也没有可信的 Keychain OSStatus。
+    let category = match cause.downcast_ref::<std::io::Error>() {
+        Some(io) => format!("{:?} errno={:?}", io.kind(), io.raw_os_error()),
+        None => "invalid-frame".into(),
+    };
+    format!(
+        "stage={stage} category={category} {}",
+        exit_detail(status, forced)
+    )
+}
+
+fn exit_detail(status: std::process::ExitStatus, forced: bool) -> String {
+    let exit = if forced {
+        "unobserved".into()
+    } else {
+        status.to_string()
+    };
+    format!(
+        "preKill={exit} forced={forced} exit={:?} signal={:?}",
+        status.code(),
+        status.signal()
+    )
 }
 
 pub(crate) fn execute_with_options(
@@ -406,6 +440,7 @@ pub(crate) fn execute_with_options(
     let _ = channel.set_write_timeout(Some(POLL_STEP));
     let deadline = Instant::now() + timeout;
 
+    let mut stage = "send";
     let response = match send_with_deadline(
         &mut channel,
         &Invocation {
@@ -415,23 +450,49 @@ pub(crate) fn execute_with_options(
         deadline,
         cancel,
     ) {
-        Ok(true) => receive_with_deadline::<Reply>(&mut channel, deadline, cancel),
+        Ok(true) => receive_with_deadline::<Reply>(&mut channel, deadline, cancel, &mut stage),
         Ok(false) => Ok(None),
         Err(cause) => Err(cause),
     };
 
     drop(channel);
+    // EOF 可能略早于退出。限于原预算等一次轮询周期，区分自主退出与父进程强制回收。
+    let exit_deadline = if response.is_err() {
+        deadline.min(Instant::now() + POLL_STEP)
+    } else {
+        deadline
+    };
+    let exit = reap_helper_with_deadline(&mut child, exit_deadline, cancel);
+    finish_helper(response, exit, stage, is_write, cancel)
+}
+
+fn finish_helper(
+    response: Result<Option<Reply>>,
+    exit: Result<(std::process::ExitStatus, bool)>,
+    stage: &'static str,
+    is_write: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Value>> {
+    // 即使收到回包，缺少正常退出证明时也不能断言写入未生效。只核对原收据，不能重放。
+    let (exit_code, guidance) = if is_write {
+        ("outcomeUnknown", "; inspect original operation receipt")
+    } else {
+        ("storageLocked", "")
+    };
+    let (status, forced) = exit.map_err(|_| {
+        let context = match &response {
+            Ok(Some(_)) => "after reply",
+            Ok(None) => "after timeout",
+            Err(_) => "after channel error",
+        };
+        error(
+            exit_code,
+            format!("credential helper exit could not be verified {context}{guidance}"),
+        )
+    })?;
     match response {
         Ok(Some(reply)) => {
-            // 回复到达后仍按同一 deadline/cancel 等待退出证明；若子进程在回包后挂死则强杀并 wait() 回收。
-            let (exited, killed) = reap_helper_with_deadline(&mut child, deadline, cancel, false)
-                .map_err(|_| {
-                error(
-                    "storageLocked",
-                    "credential helper exit could not be verified",
-                )
-            })?;
-            if killed {
+            if forced {
                 crate::fault_events::record_and_log(
                     if is_write {
                         "credentialWriteExitTimeout"
@@ -456,20 +517,18 @@ pub(crate) fn execute_with_options(
                 };
             }
             ensure!(
-                exited.success(),
-                error("storageLocked", "credential helper exited without a result")
+                status.success(),
+                error(
+                    exit_code,
+                    format!(
+                        "credential helper exited unsuccessfully (stage=exit category=unsuccessful {}){guidance}",
+                        exit_detail(status, false)
+                    )
+                )
             );
             reply_value(reply)
         }
         Ok(None) => {
-            // 超时或关机取消：先强杀自己拉起的 helper 并校验 wait() 退出证明，再返回并释放准入/锁。
-            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
-                .map_err(|_| {
-                    error(
-                        "storageLocked",
-                        "credential helper exit could not be verified after timeout",
-                    )
-                })?;
             crate::fault_events::record_and_log(
                 if is_write {
                     "credentialWriteTimeout"
@@ -481,37 +540,43 @@ pub(crate) fn execute_with_options(
                 "credential-io",
                 false,
             );
+            let category = if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                "cancelled"
+            } else {
+                "timeout"
+            };
+            let detail = format!(
+                "stage={stage} category={category} {}",
+                exit_detail(status, forced)
+            );
             if is_write {
                 // 写入可能已在钥匙串生效：保留 UNKNOWN，绝不伪装为未写入。
                 Err(error(
                     "outcomeUnknown",
-                    "credential write helper timed out or was cancelled; inspect original operation receipt",
+                    format!(
+                        "credential write helper timed out or was cancelled ({detail}); inspect original operation receipt"
+                    ),
                 ))
             } else {
                 Err(error(
                     "storageTimeout",
-                    "credential helper timed out or was cancelled",
+                    format!("credential helper timed out or was cancelled ({detail})"),
                 ))
             }
         }
-        Err(_) => {
-            // 连接异常中断也要强制回收子进程并取得退出证明后再返回，确保继承的 host.lock 已释放。
-            let (_status, _) = reap_helper_with_deadline(&mut child, deadline, cancel, true)
-                .map_err(|_| {
-                    error(
-                        "storageLocked",
-                        "credential helper exit could not be verified after channel error",
-                    )
-                })?;
+        Err(cause) => {
+            let detail = channel_failure(stage, &cause, status, forced);
             if is_write {
                 Err(error(
                     "outcomeUnknown",
-                    "credential write helper channel failed; inspect original operation receipt",
+                    format!(
+                        "credential write helper channel failed ({detail}); inspect original operation receipt"
+                    ),
                 ))
             } else {
                 Err(error(
                     "storageLocked",
-                    "credential helper result is unavailable",
+                    format!("credential helper result is unavailable ({detail})"),
                 ))
             }
         }
@@ -584,7 +649,7 @@ fn reply_value(response: Reply) -> Result<Option<Value>> {
         0 => Ok(response.value),
         -25293 => Err(error(
             "storageAuthorizationRequired",
-            "Keychain authorization does not permit this application identity; authorize access or re-enter the credential",
+            "Keychain authorization does not permit this application identity (OSStatus -25293); authorize access or re-enter the credential",
         )),
         ENVELOPE_INVALID => Err(error(
             "envelopeCorrupted",
@@ -1387,6 +1452,58 @@ mod tests {
     }
 
     #[test]
+    fn unsuccessful_exit_after_reply_keeps_write_outcome_unknown() {
+        for (is_write, code) in [(false, "storageLocked"), (true, "outcomeUnknown")] {
+            let status = std::process::ExitStatus::from_raw(2 << 8);
+            let err = finish_helper(
+                Ok(Some(credential_reply(Ok(None)))),
+                Ok((status, false)),
+                "decode",
+                is_write,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(err.downcast_ref::<crate::wire::Error>().unwrap().code, code);
+            assert!(err.to_string().contains("exit=Some(2)"));
+        }
+    }
+
+    #[test]
+    fn unverifiable_exit_keeps_write_outcome_unknown_for_every_channel_result() {
+        for (is_write, code) in [(false, "storageLocked"), (true, "outcomeUnknown")] {
+            for response in [
+                Ok(Some(credential_reply(Ok(None)))),
+                Ok(None),
+                Err(anyhow::anyhow!("channel detail")),
+            ] {
+                let err = finish_helper(
+                    response,
+                    Err(anyhow::anyhow!("private detail")),
+                    "read-header",
+                    is_write,
+                    None,
+                )
+                .unwrap_err();
+                assert_eq!(err.downcast_ref::<crate::wire::Error>().unwrap().code, code);
+                assert!(!err.to_string().contains("detail"));
+            }
+        }
+    }
+
+    #[test]
+    fn channel_diagnostics_never_copy_error_details_or_misattribute_forced_kill() {
+        let cause = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "secret-payload").into();
+        let killed = std::process::ExitStatus::from_raw(libc::SIGKILL);
+        let detail = channel_failure("read-header", &cause, killed, true);
+        assert!(detail.contains("category=UnexpectedEof"));
+        assert!(detail.contains("preKill=unobserved forced=true"));
+        assert!(detail.contains("signal=Some(9)"));
+        assert!(!detail.contains("secret-payload"));
+        let exited = std::process::ExitStatus::from_raw(2 << 8);
+        assert!(channel_failure("read-body", &cause, exited, false).contains("exit=Some(2)"));
+    }
+
+    #[test]
     fn helper_retains_inherited_owner_until_io_ends() {
         let Fixture {
             root,
@@ -1449,6 +1566,9 @@ mod tests {
             "storageTimeout"
         );
         drop(owner);
+        let message = &err.downcast_ref::<crate::wire::Error>().unwrap().message;
+        assert!(message.contains("category=timeout"));
+        assert!(message.contains("forced=true"));
         // helper 已在返回前完成 kill + wait 回收，继任者必须能拿到 host.lock。
         let contender = areal_local_service::storage::open_private(&path, false).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

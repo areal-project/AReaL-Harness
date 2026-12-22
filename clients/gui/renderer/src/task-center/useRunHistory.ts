@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import type { Data, Action } from "../services.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { TaskTarget } from "./types.js";
@@ -115,7 +116,7 @@ export function useRunHistory({
               !page.nextCursor ||
               (more && (page.nextCursor === cursor || seenCursors.has(page.nextCursor)))))
         )
-          throw new Error("运行记录分页未前进，请重试读取。");
+          throw new UiMessageError({ id: "errors.historyPage" });
         const reset = mode === "refresh" || headRunCount === null;
         const gap =
           !more &&
@@ -135,8 +136,7 @@ export function useRunHistory({
           needsRefresh: reset ? false : previous.needsRefresh || gap,
         }));
       } catch (cause) {
-        // raw-error-ok: 保留此处已有的操作失败提示。
-        if (current()) setHistory((previous) => ({ ...previous, error: (cause as Error).message }));
+        if (current()) setHistory((previous) => ({ ...previous, error: currentErrorText(cause) }));
       } finally {
         loading = false;
         if (current()) setHistory((previous) => ({ ...previous, pending: false }));
@@ -202,7 +202,7 @@ export function useRunHistory({
           selection.current.target !== target
         )
           return;
-        if (run.id !== target.runId) throw new Error("运行记录与通知目标不匹配。");
+        if (run.id !== target.runId) throw new UiMessageError({ id: "errors.historyTarget" });
         setHistory((previous) => ({ ...previous, data: mergeRuns(previous.data, [run]) }));
         setTargetRead({ target, epoch, status: "ready", error: "" });
       })

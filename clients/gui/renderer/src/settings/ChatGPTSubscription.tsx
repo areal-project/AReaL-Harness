@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { FeedbackNotice, Button } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "../i18n/IntlProvider.js";
@@ -94,7 +95,7 @@ export function ChatGPTSubscription({
         });
       await resource.refresh();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setBusy(false);
     }

@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { Button } from "@areal/ui-web";
 import { useRef, useState } from "react";
@@ -28,7 +29,7 @@ export function BrowserDataSettings({
       setMessage(t("settings.browserData.cleared"));
       setConfirmClear(false);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       pending.current = false;
       setBusy(false);

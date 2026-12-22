@@ -1164,3 +1164,14 @@ describe("PR-S3 custom sections, exact dropSidebar payloads, dangling sectionId 
     expect(sanitizeProjectVisibleCounts([10])).toEqual({});
   });
 });
+
+it("counts current and pending rows outside the ordinary page without changing their positions", () => {
+  const owner = makeProject("p", "Project", "/p", {
+    pending: [{ params: { threadId: "pending" } }],
+  });
+  const rows = ["a", "b", "pending", "current"].map((id) => makeSummary(owner, id, id, false));
+  const displayed = selectDisplayedRows(rows, 1, "current", "p");
+  expect(displayed.entries.map((entry) => entry.fullIndex)).toEqual([0, 2, 3]);
+  expect(displayed.hiddenCount).toBe(1);
+  expect(selectDisplayedRows(rows, 1, "current", "other").hiddenCount).toBe(2);
+});

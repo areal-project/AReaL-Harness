@@ -2065,8 +2065,9 @@ try {
       await assert.rejects(readSkill(), "Core must fail to read the injected resource");
       await button("发送").click();
       // 失败走顶部提示，具体原因在“查看详情”里。
+      await page.getByRole("alert").getByText("Skills 读取失败，草稿已保留。").waitFor();
       await page.getByRole("alert").getByRole("button", { name: "查看详情" }).click();
-      await page.getByText("无法读取技能").waitFor();
+      await page.getByText("无法读取 Skills：").waitFor();
       await page.keyboard.press("Escape");
       assert.equal(received.length, requestCount);
       assert.equal(await tags().count(), 1);

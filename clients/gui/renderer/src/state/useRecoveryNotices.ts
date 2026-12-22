@@ -153,7 +153,6 @@ export function useRecoveryNotices(
             await call(services, "reconcile", { ...target, requestId: notice.requestId }).catch(
               () => {},
             );
-            await call(services, "reconcile", target).catch(() => {});
           },
           () => setUnresolved((previous) => new Set(previous).add(id)),
         ),
@@ -169,7 +168,7 @@ export function useRecoveryNotices(
       (notice.viewProjectId ?? notice.projectId) === selection.projectId &&
       notice.threadId === selection.threadId &&
       !dismissedNotices.has(notice.id) &&
-      (notice.kind !== "unconfirmed" || unresolved.has(notice.id)),
+      (notice.kind !== "unconfirmed" || !notice.requestId || unresolved.has(notice.id)),
   );
   const action: Action = useCallback<Action>(
     async (name, params) => {

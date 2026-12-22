@@ -14,9 +14,10 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  assertApplicationStopped,
   cleanupSyntheticHostKeychain,
   closeSmokeApplication,
+  readFixtureHost,
+  settleFixtureHostAfterQuit,
 } from "./application-cleanup.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
@@ -38,6 +39,7 @@ const errors = [],
   modelRequests = [],
   held = new Set();
 const blockedOnce = new Set();
+const firstTurn = Promise.withResolvers();
 const text = (message) =>
   typeof message.content === "string"
     ? message.content
@@ -113,7 +115,7 @@ const model = createServer(async (request, response) => {
     }
     if (goal.objective.includes("READ_RESUME") && !blockedOnce.has(goal.id)) {
       blockedOnce.add(goal.id);
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await firstTurn.promise;
       tool("goal_update", {
         expectedRevision: goalView.revision,
         status: "blocked",
@@ -172,7 +174,7 @@ const model = createServer(async (request, response) => {
 await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
 await writeFile(
   join(userHome, ".areal/config.toml"),
-  `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="YOLO"\nask=["fs_create"]\n`,
+  `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n[permissions]\nmode="YOLO"\nask=["fs_create"]\n`,
 );
 const deployment = join(scratch, "desktop.json");
 await writeFile(
@@ -196,14 +198,10 @@ const env = {
   AREAL_CORE_USER_HOME: userHome,
   AREAL_HARNESS_SERVICE_HOME: join(scratch, "registry"),
   AREAL_CORE_DESKTOP_CONFIG: deployment,
+  AREAL_CORE_CONFIG: join(userHome, ".areal/config.toml"),
   AREAL_CORE_BIN: binary,
 };
-for (const key of [
-  "AREAL_CORE_WORKSPACE",
-  "AREAL_CORE_CONFIG",
-  "AREAL_HARNESS_HOME",
-  "AREAL_HARNESS_CONFIG",
-])
+for (const key of ["AREAL_CORE_WORKSPACE", "AREAL_HARNESS_HOME", "AREAL_HARNESS_CONFIG"])
   delete env[key];
 let app,
   page,
@@ -258,20 +256,18 @@ try {
         ).connected,
       "bootstrap backend ready",
     );
-    const stop = JSON.parse(
-      execFileSync(binary, ["host", "stop", "--cancel", "--json"], {
-        env: { ...env, AREAL_HARNESS_HOME: env.AREAL_HARNESS_SERVICE_HOME },
-        encoding: "utf8",
-      }),
-    );
-    await writeFile(join(scratch, "rust-bootstrap-stop.json"), JSON.stringify(stop, null, 2));
-    assert.equal(stop.state, "completed");
-    assert.ok(stop.projects.every((project) => project.receipt?.state === "completed"));
+    // Electron 仍运行时从 CLI 停 Host 会触发自动重连，必须先由窗口退出流程停止本代。
+    const host = await readFixtureHost(env);
+    assert.ok(host?.pid);
+    const electronPid = app.process().pid;
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = async () => ({ response: 0 });
     });
     await closeSmokeApplication(app);
-    await assertApplicationStopped(binary, env, null);
+    const stop = await settleFixtureHostAfterQuit(binary, env, scratch, { host, pid: electronPid });
+    await writeFile(join(scratch, "rust-bootstrap-stop.json"), JSON.stringify(stop, null, 2));
+    assert.equal(stop.state, "completed");
+    assert.ok(stop.projects.every((project) => project.receipt?.state === "completed"));
     await launch();
     await until(async () => {
       const record = await readFile(
@@ -287,7 +283,8 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     BrowserWindow.getAllWindows()[0].setSize(1440, 960);
   }, workspace);
-  await chooseFixtureProject(page);
+  const added = await chooseFixtureProject(page);
+  await call("connect", { projectId: added });
   pid = (
     await until(
       async () =>
@@ -317,6 +314,54 @@ try {
   assert.equal(schedule.id, scheduleId);
   assert.equal(schedule.objective, "SCHEDULE_FIXTURE_COMPLETE");
   assert.ok(schedule.scheduleV2, "form persists its schedule");
+  // 非整分钟的间隔与锚点不能从分钟精度的表单重建。仅编辑指令后逐字段核对。
+  const anchorAt = Math.floor(Date.now() / 60000) * 60 + 3617;
+  const seeded = {
+    version: 1,
+    rule: { kind: "interval", intervalSeconds: 127, anchorAt },
+    misfire: { kind: "coalesce" },
+    overlap: "skip",
+  };
+  await call("manage", {
+    projectId: pid,
+    operation: "taskUpdate",
+    taskId: scheduleId,
+    expectedRevision: schedule.revision,
+    scheduleV2: seeded,
+  });
+  const beforeEdit = await task(scheduleId);
+  assert.deepEqual(beforeEdit.scheduleV2, seeded);
+  await page.getByLabel("定时任务会话").waitFor();
+  await page.getByRole("button", { name: "任务资源", exact: true }).click();
+  await page.getByLabel("任务资源面板").waitFor();
+  await page.getByLabel("定时任务安排").waitFor();
+  const saveEdit = async (objective) => {
+    await page.locator(`[data-scheduled-task-menu="${scheduleId}"]:visible`).first().click();
+    await page.getByRole("menuitem", { name: "编辑…", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "编辑任务", exact: true });
+    if (objective !== undefined)
+      await edit.getByRole("textbox", { name: "指令", exact: true }).fill(objective);
+    await edit.getByRole("button", { name: "保存", exact: true }).click();
+    await edit.waitFor({ state: "hidden" });
+  };
+  for (const objective of [undefined, `  ${beforeEdit.objective}  `]) {
+    await saveEdit(objective);
+    const unchanged = await task(scheduleId);
+    assert.equal(unchanged.revision, beforeEdit.revision);
+    assert.equal(unchanged.objective, beforeEdit.objective);
+    assert.deepEqual(unchanged.scheduleV2, beforeEdit.scheduleV2);
+    assert.equal(unchanged.nextRunAt, anchorAt);
+  }
+  checks.push("Unchanged and whitespace-only UI saves close without changing the task revision");
+  const editedObjective = "SCHEDULE_FIXTURE_COMPLETE edited";
+  await saveEdit(editedObjective);
+  schedule = await task(scheduleId);
+  assert.equal(schedule.objective, editedObjective);
+  assert.equal(schedule.id, beforeEdit.id);
+  assert.ok(schedule.revision > beforeEdit.revision);
+  assert.deepEqual(schedule.scheduleV2, beforeEdit.scheduleV2);
+  assert.equal(schedule.nextRunAt, anchorAt);
+  checks.push("UI objective edit preserves scheduleV2, exact interval and Unix-second next run");
   schedule = await call("manage", {
     projectId: pid,
     operation: "taskUpdate",
@@ -332,9 +377,6 @@ try {
   assert.equal(schedule.interactionMode, "interactive");
   assert.equal(schedule.schedule.timeZone, "Asia/Shanghai");
   await page.getByLabel("定时任务会话").waitFor();
-  await page.getByRole("button", { name: "任务资源", exact: true }).click();
-  await page.getByLabel("任务资源面板").waitFor();
-  await page.getByLabel("定时任务安排").waitFor();
   assert.equal(await page.getByLabel("任务执行方式").count(), 0);
   const recurring = await until(async () => {
     const value = await task(schedule.id);
@@ -425,6 +467,7 @@ try {
     return value.runs.at(-1)?.threadId && value.runs.at(-1);
   }, "approval run Thread");
   await call("open", { projectId: pid, threadId: approvalRun.threadId });
+  await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
   // 用户明确打开运行会话，审批复用普通 Conversation UI。
   await page
     .getByRole("button", { name: `打开定时任务 ${approval.objective}`, exact: true })
@@ -512,7 +555,13 @@ try {
     const value = await task(multi.id);
     return value.runs[0]?.threadId && value.runs[0];
   }, "multi-Turn Thread");
-  await call("open", { projectId: pid, threadId: multiRun.threadId });
+  // open 只捕获单次快照。用界面保持运行会话订阅，直到第一轮完成。
+  await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
+  await page.getByRole("button", { name: `打开定时任务 ${multi.objective}`, exact: true }).click();
+  const multiRow = page.locator(`[data-task-run-id="${multiRun.id}"]`);
+  await multiRow.getByRole("status").filter({ hasText: "运行中" }).waitFor();
+  await multiRow.getByText("SCHEDULE_FIXTURE_READ_RESUME", { exact: true }).waitFor();
+  firstTurn.resolve();
   await until(
     async () => (await task(multi.id)).runs[0].status === "blocked",
     "earlier Turn blocked",
@@ -558,7 +607,7 @@ try {
   passed = true;
 } catch (error) {
   console.error(error);
-  if (page) {
+  if (page && !page.isClosed()) {
     await writeFile(
       join(scratch, "failure-state.json"),
       JSON.stringify(await snapshot(), null, 2),
@@ -567,6 +616,7 @@ try {
   }
   throw error;
 } finally {
+  firstTurn.resolve();
   for (const response of held) response.destroy();
   if (page && pid) {
     try {

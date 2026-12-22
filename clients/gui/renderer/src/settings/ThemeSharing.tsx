@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import {
   Button,
   Textarea,
@@ -109,7 +110,7 @@ export function ThemeSharing({ mode }: { mode: SharedTheme["variant"] }) {
           ? t("settings.themeSharing.theThemeStringIsIncompleteOrInvalid")
           : cause instanceof UiMessageError
             ? formatUiMessage(t, cause.descriptor)
-            : (cause as Error).message;
+            : currentErrorText(cause);
     }
   }
   const copy = async () => {

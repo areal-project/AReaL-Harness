@@ -1,3 +1,4 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
 import {
   Button,
   Select,
@@ -111,7 +112,7 @@ export function TerminalPane({
               key,
               cleanupConfirmed: process?.cleanupConfirmed,
               partialOutput: services.terminalService.hasPartialOutput(processId),
-              error: (cause as Error).message,
+              error: currentErrorText(cause),
             });
         }
       }
@@ -135,7 +136,7 @@ export function TerminalPane({
       if (await services.terminalService.recover(key)) recordTerminalFailure(owner, id);
       else message = t("terminal.notFound");
     } catch (error) {
-      message = (error as Error).message;
+      message = currentErrorText(error);
     } finally {
       setRecovery((current) => (current.key === key ? { key, busy: false, message } : current));
     }
@@ -156,7 +157,7 @@ export function TerminalPane({
       .restart(lifecycleOwner, async (current) => {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const entry = sidePaneTerminalSessionRegistry.get(`${lifecycleOwner}:${current}`);
-        if (entry?.creating) throw new Error(t("terminal.creating"));
+        if (entry?.creating) throw new UiMessageError({ id: "terminal.creating" });
         if (entry?.terminalId) await services.terminalService.dispose({ id: entry.terminalId });
         if (entry) sidePaneTerminalSessionRegistry.release(entry.key);
         recordTerminalFailure(owner, id);
@@ -172,7 +173,7 @@ export function TerminalPane({
       await closeTerminal(owner, id);
       onClosed?.(id);
     } catch (error) {
-      onError((error as Error).message);
+      onError(currentErrorText(error));
     }
   };
   return (

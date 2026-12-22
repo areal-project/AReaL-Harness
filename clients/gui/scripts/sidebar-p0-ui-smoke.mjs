@@ -324,6 +324,49 @@ try {
     assert.equal(await sidebar.locator(".application-rail").count(), 0);
   }
 
+  // 与真实侧栏共用语言、主题和诊断组件。剪贴板仅在本页拦截，不改系统剪贴板。
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.copiedNotice = text;
+        },
+      },
+    });
+  });
+  const notices = page.getByTestId("notice-matrix");
+  const diagnostic = notices.getByTestId("feedback-notice").nth(1);
+  for (const locale of ["zh-CN", "en"]) {
+    await page.evaluate((l) => window.sidebarP0Fixture.setLocale(l), locale);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((mode) => {
+        const root = document.documentElement;
+        root.classList.toggle("dark", mode === "dark");
+        root.classList.toggle("theme-areal-light", mode === "light");
+        root.classList.toggle("theme-areal-dark", mode === "dark");
+        root.style.colorScheme = mode;
+        window.copiedNotice = null;
+      }, theme);
+      assert.equal(await notices.getByRole("alert").count(), 4);
+      assert.doesNotMatch(
+        await notices.innerText(),
+        /INVALID_PARAMS|COMMAND_FAILED|LIMIT_EXCEEDED|RESOURCE_UNAVAILABLE|fixture-private/,
+      );
+      assert.doesNotMatch(await sidebar.innerText(), /等待审批|Waiting for approval|needsYou/);
+      const trigger = diagnostic.locator("summary[aria-expanded]");
+      await trigger.click();
+      const hidden = locale === "en" ? "Sensitive information hidden" : "已隐藏敏感信息";
+      await diagnostic.getByText(hidden, { exact: true }).waitFor();
+      await diagnostic.locator("button:not([aria-expanded])").click();
+      assert.equal(await page.evaluate(() => window.copiedNotice), hidden);
+      if (process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR)
+        await page.screenshot({
+          animations: "disabled",
+          path: join(process.env.AREAL_SIDEBAR_P0_SCREENSHOT_DIR, `notices-${locale}-${theme}.png`),
+        });
+      await trigger.click();
+    }
+  }
   assert.deepEqual(pageErrors, []);
   console.log(
     JSON.stringify({

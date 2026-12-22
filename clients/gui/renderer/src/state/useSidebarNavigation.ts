@@ -834,7 +834,7 @@ export function useSidebarNavigation(
             threadId,
             pinned: !pinned,
           })
-          .catch(() => {});
+          .catch((cause) => latestRef.current.setError(errorText(latestRef.current.t, cause)));
       },
       archiveThread: (ownerId, threadId) => {
         void (async () => {
@@ -844,7 +844,7 @@ export function useSidebarNavigation(
             threadId,
             operation: "archive",
           });
-        })().catch(() => {});
+        })().catch((cause) => latestRef.current.setError(errorText(latestRef.current.t, cause)));
       },
       unarchiveThread: (ownerId, threadId) => {
         void latestRef.current
@@ -853,7 +853,7 @@ export function useSidebarNavigation(
             threadId,
             operation: "unarchive",
           })
-          .catch(() => {});
+          .catch((cause) => latestRef.current.setError(errorText(latestRef.current.t, cause)));
       },
       toggleReadThread: (ownerId, threadId, unread) => {
         void latestRef.current.organize({

@@ -235,7 +235,7 @@ export function WorkspaceFilePane({
         });
       if (mounted.current) setMessage(automatic ? "" : "文件已保存");
     } catch (e) {
-      failed((e as Error).message);
+      failed(currentErrorText(e));
     } finally {
       const latest = documents.get(key);
       if (latest?.saving === pending) update({ ...latest, saving: undefined });
@@ -256,7 +256,7 @@ export function WorkspaceFilePane({
       update({ ...value, original: value.text, editing: doc?.editing ?? false });
       if (mounted.current) setMessage("");
     } catch (e) {
-      if (mounted.current) setMessage((e as Error).message);
+      if (mounted.current) setMessage(currentErrorText(e));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -277,16 +277,7 @@ export function WorkspaceFilePane({
         setMessage("文件已另存");
     } catch (cause) {
       if (mounted.current) {
-        const message = (cause as Error).message;
-        const detail =
-          operation === "saveAs"
-            ? message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
-            : message;
-        setMessage(
-          operation === "saveAs" && /^[A-Z][A-Z0-9]+:/.test(detail)
-            ? "无法另存文件，请检查来源文件与所选位置后重试"
-            : detail,
-        );
+        setMessage(operation === "saveAs" ? t("errors.fileSaveAs") : currentErrorText(cause));
       }
     } finally {
       opening.current = false;

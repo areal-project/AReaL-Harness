@@ -183,7 +183,11 @@ export function RunHistory({
               className="grid gap-1 rounded-control border border-border p-2"
             >
               <div className="flex flex-wrap justify-between gap-1">
-                <span>{statusLabels[run.status] ? t(statusLabels[run.status]) : run.status}</span>
+                <span>
+                  {statusLabels[run.status]
+                    ? t(statusLabels[run.status])
+                    : t("errors.unknownStatus")}
+                </span>
                 <TitleTooltip title={date(run.startedAt, runZone(run, task))}>
                   <span className="text-foreground-subtle">
                     {run.trigger === "manual" ? t("operations.manual") : t("operations.scheduled")}

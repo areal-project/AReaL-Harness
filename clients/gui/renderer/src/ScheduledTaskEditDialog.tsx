@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   Button,
   Dialog,
@@ -17,6 +19,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import {
+  scheduleChanged,
   scheduleForm,
   scheduleIntent,
   type Repeat,
@@ -59,7 +62,7 @@ const modelKey = (model: { providerId: string | null; modelId: string }) =>
 /** 创建与编辑共用的表单值；model 为 null 表示跟随当前默认模型。 */
 export type ScheduledTaskValues = {
   objective: string;
-  scheduleV2: NonNullable<ReturnType<typeof scheduleIntent>>;
+  scheduleV2?: NonNullable<ReturnType<typeof scheduleIntent>>;
   delivery: "thread" | "newThread";
   model: { providerId: string; modelId: string } | null;
   reasoningEffort: string | null;
@@ -70,6 +73,7 @@ export function ScheduledTaskDialog({
   task,
   project,
   initialObjective = "",
+  initialError,
   action,
   onClose,
   onSubmit,
@@ -77,6 +81,7 @@ export function ScheduledTaskDialog({
   task?: Data;
   project?: Data;
   initialObjective?: string;
+  initialError?: UiMessageError;
   action: Action;
   onClose: () => void;
   onSubmit: (values: ScheduledTaskValues, base: Data | undefined) => Promise<void>;
@@ -88,6 +93,7 @@ export function ScheduledTaskDialog({
       ? scheduleForm(task)
       : { ...scheduleForm({}), objective: initialObjective, repeat: "daily" },
   );
+  const [initialForm] = useState(form);
   const [advanced, setAdvanced] = useState(false);
   const [models, setModels] = useState<CatalogModel[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -95,7 +101,7 @@ export function ScheduledTaskDialog({
   const [effort, setEffort] = useState<string>(task?.parameters?.reasoningEffort ?? "default");
   const [newThread, setNewThread] = useState(editing && task.delivery !== "thread");
   const [saving, setSaving] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(() => (initialError ? currentErrorText(initialError) : ""));
   useEffect(() => {
     let live = true;
     setModels(null);
@@ -143,8 +149,9 @@ export function ScheduledTaskDialog({
   const missingTime = needsTime && !form.time;
   const save = async () => {
     const objective = form.objective.trim();
-    const scheduleV2 = scheduleIntent(form, task ?? {});
-    if (!objective || !scheduleV2) {
+    const scheduleV2 =
+      editing && !scheduleChanged(initialForm, form) ? undefined : scheduleIntent(form, task ?? {});
+    if (!objective || scheduleV2 === null) {
       setError(t("operations.schedules.invalidEdit"));
       return;
     }
@@ -170,7 +177,7 @@ export function ScheduledTaskDialog({
       );
       onClose();
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setSaving(false);
     }
@@ -451,40 +458,45 @@ export function ScheduledTaskEditDialog({
   onClose: () => void;
   onChanged?: (task: Data) => void;
 }) {
-  const { t } = useI18n();
-  const [base, setBase] = useState(task);
+  const [{ base, conflict }, setBase] = useState<{ base: Data; conflict?: UiMessageError }>({
+    base: task,
+  });
   return (
     <ScheduledTaskDialog
       key={base.revision}
       task={base}
+      initialError={conflict}
       project={project}
       action={action}
       onClose={onClose}
       onSubmit={async (values) => {
         const modelChanged =
-          JSON.stringify(values.model) !==
-            JSON.stringify(
-              base.model
-                ? { providerId: base.model.providerId, modelId: base.model.modelId }
-                : null,
-            ) || (values.reasoningEffort ?? null) !== (base.parameters?.reasoningEffort ?? null);
+          values.model?.providerId !== base.model?.providerId ||
+          values.model?.modelId !== base.model?.modelId ||
+          values.reasoningEffort !== (base.parameters?.reasoningEffort ?? null);
+        const changes = {
+          ...(values.objective !== (base.objective ?? "").trim()
+            ? { objective: values.objective }
+            : {}),
+          ...(values.scheduleV2 ? { scheduleV2: values.scheduleV2 } : {}),
+          ...(values.delivery !== (base.delivery ?? "newThread")
+            ? { delivery: values.delivery }
+            : {}),
+          ...(modelChanged && values.model
+            ? {
+                model: values.model,
+                parameters: modelParameters(values.reasoningEffort),
+              }
+            : {}),
+        };
+        if (!Object.keys(changes).length) return;
         try {
           const result = await action("manage", {
             projectId: project.id,
             operation: "taskUpdate",
             taskId: base.id,
             expectedRevision: base.revision,
-            ...(values.objective !== base.objective ? { objective: values.objective } : {}),
-            scheduleV2: values.scheduleV2,
-            ...(values.delivery !== (base.delivery ?? "newThread")
-              ? { delivery: values.delivery }
-              : {}),
-            ...(modelChanged && values.model
-              ? {
-                  model: values.model,
-                  parameters: modelParameters(values.reasoningEffort),
-                }
-              : {}),
+            ...changes,
           });
           if (result && "id" in result && result.id === base.id) onChanged?.(result as Data);
           window.dispatchEvent(
@@ -497,8 +509,10 @@ export function ScheduledTaskEditDialog({
             taskId: base.id,
           }).catch(() => null);
           if (latest && latest.revision !== base.revision) {
-            setBase(latest);
-            throw new Error(t("operations.schedules.conflict"));
+            // 版本变化会重建表单，新表单也需要显示这次冲突。
+            const conflict = new UiMessageError({ id: "operations.schedules.conflict" });
+            setBase({ base: latest, conflict });
+            throw conflict;
           }
           throw cause;
         }

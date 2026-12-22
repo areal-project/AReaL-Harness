@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import importlib.util
@@ -41,7 +42,7 @@ ITEMS = (
         "upgrade-and-recovery",
         "升级与失败恢复验收",
         "packaged-app",
-        "make desktop-lifecycle-smoke && pnpm --dir clients/gui run test:update",
+        "pnpm --dir clients/gui run test:packaged-upgrade --old-app A.app --new-app B.app --evidence NEW_DIR",
     ),
     (
         "isolated-legacy-data",
@@ -82,6 +83,7 @@ class CandidateIdentity:
     version: str
     candidate_revision: str
     artifact_sha: str | None
+    old_artifact_sha: str | None = None
 
 
 def workspace_version(root: Path = ROOT) -> str:
@@ -153,6 +155,193 @@ def _evidence_passed(data: dict[str, Any]) -> bool:
     return False
 
 
+PACKAGE_FRAMES = {
+    "signed-app-lifecycle": ("launch", "reopen"),
+    "upgrade-and-recovery": ("oldBusy", "oldIdle", "newReady", "newLazy", "restart"),
+    "l4-blind-critique": ("light", "dark"),
+}
+
+
+def valid_identity(identity: dict, *, old=False) -> bool:
+    return (
+        isinstance(identity, dict)
+        and identity.get("signing") in (("notarized", "developer-id") if old else ("notarized",))
+        and identity.get("signatureVerified") is True
+        and identity.get("dirty") is False
+        and isinstance(identity.get("candidateRevision"), str)
+        and bool(re.fullmatch("[a-f0-9]{40}", identity["candidateRevision"]))
+        and bool(re.fullmatch("[a-f0-9]{64}", str(identity.get("artifactSha"))))
+        and bool(re.fullmatch("[A-Z0-9]{10}", str(identity.get("teamId"))))
+        and str(identity.get("authority")).startswith("Developer ID Application: ")
+        and isinstance(identity.get("version"), str)
+        and bool(identity["version"].strip())
+        and bool(re.fullmatch(r"/.+\.app/Contents/MacOS/[^/]+", str(identity.get("executable"))))
+    )
+
+
+def frame_exists(folder: Path, frame: Any) -> bool:
+    if (
+        not isinstance(frame, dict)
+        or not isinstance(frame.get("path"), str)
+        or Path(frame["path"]).is_absolute()
+    ):
+        return False
+    try:
+        path = (folder / frame["path"]).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False
+            stream.seek(0)
+            return hashlib.file_digest(stream, "sha256").hexdigest() == frame.get("sha256")
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def upgrade_error(data, candidate):
+    old = data.get("oldIdentity")
+    if (
+        not valid_identity(old, old=True)
+        or old["artifactSha"] != candidate.old_artifact_sha
+        or old["artifactSha"] == candidate.artifact_sha
+    ):
+        return "oldIdentity must match the distinct --old-artifact-sha and verified old package"
+    original = data.get("original")
+    if (
+        not isinstance(original, dict)
+        or original.get("paused") is not True
+        or original.get("taskNotifications") is not False
+        or type(original.get("modelRequests")) is not int
+        or original["modelRequests"] != 1
+        or type(original.get("taskRevision")) is not int
+        or original["taskRevision"] < 1
+        or not all(
+            isinstance(original.get(k), str) and original[k]
+            for k in ("turnId", "threadId", "projectId", "taskProject", "taskId")
+        )
+    ):
+        return "missing original turn, task, notification or request count"
+    stages = ["oldBusy", "oldIdle", "replaced", "newReady", "newLazy", "reconnected", "restart"]
+    timeline = data.get("timeline")
+    if (
+        not isinstance(timeline, list)
+        or len(timeline) != len(stages)
+        or not all(
+            isinstance(x, dict) and type(x.get("ms")) is int and x["ms"] >= 0 for x in timeline
+        )
+        or [x.get("event") for x in timeline] != stages
+        or [x["ms"] for x in timeline] != sorted(x["ms"] for x in timeline)
+    ):
+        return "upgrade timeline missing or out of order"
+    checks = data.get("checks")
+    if not isinstance(checks, dict) or not all(
+        checks.get(key) is True
+        for key in (
+            "originalTurn",
+            "settings",
+            "pausedTask",
+            "samePath",
+            "sameHostOnReopen",
+            "reconnected",
+        )
+    ):
+        return "upgrade checks missing or failed"
+    stops = data.get("stops")
+    if not isinstance(stops, list) or len(stops) != 3:
+        return "expected three original Host stops"
+    for s in stops:
+        if (
+            not isinstance(s, dict)
+            or not all(type(s.get(k)) is int and s[k] > 1 for k in ("pid", "hostPid"))
+            or not all(isinstance(s.get(k), str) and s[k] for k in ("generation", "stopRequestId"))
+            or s.get("lockReleased") is not True
+            or s.get("receipt")
+            != {
+                "generation": s["generation"],
+                "requestId": s["stopRequestId"],
+                "state": "completed",
+            }
+        ):
+            return "unconfirmed original stop or lock"
+    if any(
+        len({s[k] for s in stops}) != 3 for k in ("pid", "hostPid", "generation", "stopRequestId")
+    ):
+        return "reused process, generation or stop request"
+    replacement = data.get("replacement")
+    if (
+        not isinstance(replacement, dict)
+        or replacement.get("originalStopHeld") is not True
+        or replacement.get("appPid") != stops[0]["pid"]
+        or replacement.get("hostPid") != stops[0]["hostPid"]
+        or replacement.get("generation") != stops[0]["generation"]
+        or not all(
+            type(replacement.get(k)) is int and replacement[k] > 0
+            for k in ("oldScripts", "oldStyles")
+        )
+    ):
+        return "original live generation or old assets missing at replacement"
+    documents = data.get("documents")
+    if (
+        not isinstance(documents, list)
+        or len(documents) != 4
+        or not all(
+            isinstance(d, dict)
+            and d.get("main") is True
+            and d.get("errors") == []
+            and d.get("blankFrames") == 0
+            and all(type(d.get(k)) is int and d[k] > 0 for k in ("frames", "chunks"))
+            for d in documents
+        )
+    ):
+        return "missing monitored document or blank/error frames"
+    launches = data.get("launches")
+    if not isinstance(launches, list) or len(launches) != 3:
+        return "expected A, B and restarted B"
+    for launch, stop, identity in zip(
+        launches, stops, [old, data["identity"], data["identity"]], strict=True
+    ):
+        if (
+            not isinstance(launch, dict)
+            or not isinstance(launch.get("path"), str)
+            or not re.fullmatch(r"/.+\.app/Contents/MacOS/[^/]+", launch["path"])
+            or launch["path"] != launches[0]["path"]
+            or launch.get("artifactSha") != identity["artifactSha"]
+            or any(launch.get(key) != stop[key] for key in ("pid", "hostPid", "generation"))
+        ):
+            return "launch identity or installation path differs"
+    return None
+
+
+def package_error(item_id, data, path, candidate):
+    if (
+        data.get("schemaVersion") != 1
+        or data.get("item") != item_id
+        or data.get("passed") is not True
+        or data.get("signed") is not True
+        or data.get("overall", "PASS") not in ("PASS", "passed", "pass")
+    ):
+        return "expected a signed passing report for this item"
+    if not valid_identity(data.get("identity")):
+        return "verified clean notarized Developer ID identity required"
+    if data.get("terminal") != {"state": "completed", "survivors": []}:
+        return "terminal state missing or processes alive before cleanup"
+    frames = data.get("frames")
+    if (
+        not isinstance(frames, dict)
+        or not all(key in frames for key in PACKAGE_FRAMES[item_id])
+        or not all(frame_exists(path.parent, value) for value in frames.values())
+    ):
+        return "required frame missing or attachment SHA256 differs"
+    if len(
+        {(path.parent / frames[key]["path"]).resolve() for key in PACKAGE_FRAMES[item_id]}
+    ) != len(PACKAGE_FRAMES[item_id]):
+        return "required key frames must use separate attachments"
+    if item_id == "upgrade-and-recovery":
+        return upgrade_error(data, candidate)
+    return None
+
+
 def _evaluate_item(
     item_id: str,
     title: str,
@@ -185,15 +374,22 @@ def _evaluate_item(
             "status": "stale",
             "reason": "evidence is missing candidateRevision/sourceRevision",
         }
-    if not (
-        candidate.candidate_revision.startswith(rev) or rev.startswith(candidate.candidate_revision)
-    ):
+    if not re.fullmatch("[a-f0-9]{40}", rev) or candidate.candidate_revision != rev:
         return {
             **base,
             "status": "stale",
             "reason": f"evidence revision {rev[:12]} differs from candidate {candidate.candidate_revision[:12]}",
         }
 
+    if (
+        data.get("skipped")
+        or data.get("skippedChecks")
+        or data.get("firstFailure")
+        or data.get("errors")
+        or data.get("passed") is False
+        or data.get("status", "passed") not in ("passed", "pass", "PASS")
+    ):
+        return {**base, "status": "failed", "reason": "failed or skipped checks"}
     # 按分项补充真实边界校验，避免源码或未签名结果冒充发布项通过。
     if item_id == "linux-web-core-shadow":
         attempts = data.get("attempts")
@@ -220,26 +416,41 @@ def _evaluate_item(
             "reason": f"{passed_runs}/{attempts} first-attempt passes on Linux with 0 blocks",
         }
 
-    if item_id == "signed-app-lifecycle":
-        if not candidate.artifact_sha:
-            return {
-                **base,
-                "status": "unverified",
-                "reason": "candidate --artifact-sha is required to verify a packaged .app",
-            }
-        ev_sha = data.get("artifactSha")
-        if ev_sha != candidate.artifact_sha:
-            return {
-                **base,
-                "status": "stale",
-                "reason": f"artifactSha mismatch (expected {candidate.artifact_sha[:12]}, got {str(ev_sha)[:12]})",
-            }
-        if data.get("signed") is not True:
+    if item_id == "l4-blind-critique":
+        level = str(data.get("level", "")).lower()
+        if level != "release":
             return {
                 **base,
                 "status": "failed",
-                "reason": "packaged app report must confirm signed=true",
+                "reason": f"release acceptance requires L4 level='release' (got {level!r})",
             }
+
+    if item_id in PACKAGE_FRAMES:
+        identity = data.get("identity")
+        if data.get("candidateRevision") != rev:
+            return {**base, "status": "stale", "reason": "missing exact candidateRevision"}
+        if (
+            not candidate.artifact_sha
+            or not re.fullmatch("[a-f0-9]{64}", candidate.artifact_sha)
+            or data.get("artifactSha") != candidate.artifact_sha
+        ):
+            return {
+                **base,
+                "status": "stale",
+                "reason": "artifactSha mismatch or not a full SHA256",
+            }
+        if (
+            not isinstance(identity, dict)
+            or identity.get("candidateRevision") != rev
+            or identity.get("artifactSha") != candidate.artifact_sha
+            or identity.get("version") != candidate.version
+        ):
+            return {**base, "status": "stale", "reason": "packaged identity differs from candidate"}
+        failure = package_error(item_id, data, path, candidate)
+        if failure:
+            return {**base, "status": "failed", "reason": failure}
+
+        base.update(teamId=identity["teamId"], authority=identity["authority"])
 
     if item_id == "isolated-legacy-data" and data.get("isolatedCopy") is not True:
         return {
@@ -254,15 +465,6 @@ def _evaluate_item(
             "status": "failed",
             "reason": "real provider report must confirm sanitized=true",
         }
-
-    if item_id == "l4-blind-critique":
-        level = str(data.get("level", "")).lower()
-        if level != "release":
-            return {
-                **base,
-                "status": "failed",
-                "reason": f"release acceptance requires L4 level='release' (got {level!r})",
-            }
 
     if not _evidence_passed(data):
         return {
@@ -310,11 +512,14 @@ def _package_journey(journey, title, command, path, candidate):
     )
     if not candidate.artifact_sha or not identity.get("artifactSha"):
         return {**item, "reason": "packaged executable SHA256 is required"}
-    if identity["artifactSha"] != candidate.artifact_sha:
-        return {**item, "status": "stale", "reason": "packaged executable SHA256 differs"}
     if (
-        identity.get("candidateRevision")
-        and identity["candidateRevision"] != candidate.candidate_revision
+        not re.fullmatch("[a-f0-9]{64}", candidate.artifact_sha)
+        or identity["artifactSha"] != candidate.artifact_sha
+    ):
+        return {**item, "status": "stale", "reason": "packaged executable SHA256 differs"}
+    if identity.get("candidateRevision") and (
+        identity["candidateRevision"] != candidate.candidate_revision
+        or not re.fullmatch("[a-f0-9]{40}", candidate.candidate_revision)
     ):
         return {**item, "status": "stale", "reason": "packaged GUI revision differs"}
     if failure or data.get("passed") is not True:
@@ -353,6 +558,11 @@ def build_summary(
             )
             for item_id, title, artifact_kind, command_hint in ITEMS
         ]
+        signers = {(item["teamId"], item["authority"]) for item in items if "teamId" in item}
+        if len(signers) > 1:
+            for item in items:
+                if "teamId" in item:
+                    item.update(status="failed", reason="conflicting candidate signing identities")
     counts = {
         "passed": sum(1 for item in items if item["status"] == "passed"),
         "failed": sum(1 for item in items if item["status"] == "failed"),
@@ -374,8 +584,10 @@ def build_summary(
             "version": candidate.version,
             "candidateRevision": candidate.candidate_revision,
             "artifactSha": candidate.artifact_sha,
+            "oldArtifactSha": candidate.old_artifact_sha,
         },
         "overall": overall,
+        "releaseReady": not local_package and overall == "ready",
         "counts": counts,
         "items": items,
         "unverifiedItems": [item["id"] for item in items if item["status"] == "unverified"],
@@ -394,7 +606,8 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"- **Version:** `{cand['version']}`",
         f"- **Candidate Revision:** `{cand['candidateRevision']}`",
         f"- **Packaged Artifact SHA256:** `{cand['artifactSha'] or 'unprovided (packaged items remain unverified)'}`",
-        f"- **Overall Readiness:** **{summary['overall'].upper()}** "
+        f"- **Release ready:** {summary['releaseReady']}",
+        f"- **Scope result:** **{summary['overall'].upper()}** "
         f"(passed={counts['passed']}, failed={counts['failed']}, stale={counts['stale']}, unverified={counts['unverified']})",
         "",
         "## Acceptance Matrix",
@@ -448,12 +661,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--version", default=None, help="Candidate version (default: Cargo.toml workspace version)"
     )
     parser.add_argument(
-        "--artifact-sha", default=None, help="SHA256 of packaged .app/DMG candidate"
+        "--artifact-sha", default=None, help="SHA256 of the signed macOS executable"
     )
     parser.add_argument(
         "--local-package",
         action="store_true",
         help="Summarize packaged interaction and composer journeys only; --artifact-sha identifies the signed macOS executable",
+    )
+    parser.add_argument(
+        "--old-artifact-sha", help="Old signed app executable SHA256 for upgrade evidence"
     )
     parser.add_argument("--interactions", type=Path, help="interaction smoke manifest.json")
     parser.add_argument("--composer", type=Path, help="composer smoke manifest.json")
@@ -485,6 +701,7 @@ def main(argv: list[str] | None = None) -> int:
         version=args.version or workspace_version(ROOT),
         candidate_revision=args.candidate_revision or git_head(ROOT),
         artifact_sha=args.artifact_sha,
+        old_artifact_sha=args.old_artifact_sha,
     )
     evidence_paths = {
         "source-web-core": args.source_web_core,

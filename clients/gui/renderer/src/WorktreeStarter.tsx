@@ -1,3 +1,4 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
   Button,
@@ -74,7 +75,7 @@ export function WorktreeStarter({
           if (active) setResponse({ owner, options });
         },
         (cause) => {
-          if (active) setError((cause as Error).message);
+          if (active) setError(currentErrorText(cause));
         },
       )
       .finally(() => {

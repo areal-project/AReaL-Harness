@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { FeedbackNotice } from "@areal/ui-web";
 import { SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "../i18n/IntlProvider.js";
@@ -38,7 +39,7 @@ export function HostServiceSettings({ action }: { action: Action }) {
         await read();
         if (!signal.aborted) setReadError("");
       } catch (cause) {
-        if (!signal.aborted) setReadError((cause as Error).message);
+        if (!signal.aborted) setReadError(currentErrorText(cause));
       }
     },
     {
@@ -58,7 +59,7 @@ export function HostServiceSettings({ action }: { action: Action }) {
       await inflight.current?.catch(() => {});
       setInstallation(await action("hostInstallation", { operation }));
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);

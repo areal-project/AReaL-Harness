@@ -1,3 +1,4 @@
+import { keepProjectVisible } from "./userStates.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PrepareBrowserDraft } from "../draftComposerTypes.js";
 import { beginSessionLoad } from "@areal/client";
@@ -170,13 +171,13 @@ export function useSessionNavigation(
   const projects = useMemo(
     () =>
       snapshot.projects
-        .filter((p) => !library.projects?.[p.id]?.hidden)
+        .filter((p) => !library.projects?.[p.id]?.hidden || keepProjectVisible(p, projectId))
         .sort((a, b) => {
           const order = library.projectOrder ?? [];
           const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
           return rank(a.id) - rank(b.id);
         }),
-    [snapshot.projects, library],
+    [snapshot.projects, library, projectId],
   );
   const readActivePendingTitle = () =>
     projectId && threadId

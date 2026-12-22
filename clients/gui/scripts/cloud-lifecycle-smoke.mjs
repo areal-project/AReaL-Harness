@@ -22,6 +22,7 @@ const repository = resolve(gui, "../..");
 const binary = resolve(
   process.env.AREAL_CORE_BIN || join(repository, ".local/shared-host-bin/areal"),
 );
+const sourceTargetDebug = process.env.AREAL_CORE_BIN === join(repository, "target/debug/areal");
 const { cleanupSyntheticHostKeychain } = await import(join(gui, "scripts/application-cleanup.mjs"));
 const home = join(root, "host"),
   user = join(root, "user"),
@@ -41,6 +42,7 @@ await writeFile(
 const evidence = {
   root,
   binary,
+  mode: sourceTargetDebug ? "source-target-debug" : "fixed-slot",
   reached: [],
   calls: [],
   cleanup: {},
@@ -52,6 +54,7 @@ let transport,
   socket,
   hostPid,
   release,
+  initialBuild,
   stage = "verification preflight";
 const pending = new Map();
 const pageErrors = [];
@@ -242,11 +245,14 @@ try {
     process.platform !== "darwin" || process.env.AREAL_TEST_HOST_KEYCHAIN === "1",
     "Isolated synthetic Host Keychain authorization required",
   );
+  release = await lockVerificationSlot(binary, { sourceTargetDebug });
   evidence.binarySha256 = createHash("sha256")
     .update(await readFile(binary))
     .digest("hex");
-  release = await lockVerificationSlot(binary);
-  await verificationDoctor({ root: repository, binary, evidence: root });
+  initialBuild = (await verificationDoctor({ root: repository, binary, evidence: root })).build;
+  assert.equal(initialBuild.core.files.areal, evidence.binarySha256);
+  evidence.coreInputHash = initialBuild.core.inputHash;
+  evidence.rendererInputHash = initialBuild.renderer.inputHash;
   evidence.reached.push("verification preflight");
   stage = "host startup";
   await host.connectOrStart(home, binary);
@@ -341,12 +347,27 @@ try {
     .fill(`http://127.0.0.1:${remote.address().port}/app-server/`);
   await page.getByRole("textbox", { name: "Cloud token", exact: true }).fill("fixture-token");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await page.getByText(/配置已保存|credential helper exited without a result/).waitFor();
-  assert.equal(
-    await page.getByText("credential helper exited without a result").count(),
-    0,
-    "credential helper exited without a result",
-  );
+  const failure = page.locator("#cloud-settings-failure");
+  await page.getByText("配置已保存").or(failure).waitFor();
+  if (await failure.count()) {
+    await failure.locator("summary[aria-expanded]").click();
+    const helperFailure = failure.getByText(
+      /credential (?:write )?helper (?:exited unsuccessfully|exit could not be verified|result is unavailable|channel failed|timed out or was cancelled|hung after replying)/,
+    );
+    assert.ok(
+      await helperFailure.count(),
+      "Cloud settings save failed outside the credential helper",
+    );
+    // 只记录已识别的阶段和信号，不复制含凭据的设置页内容。
+    const killed = await helperFailure
+      .filter({ hasText: /stage=read-header .*forced=false .*signal=Some\(9\)/ })
+      .count();
+    throw new Error(
+      killed
+        ? "credential helper unavailable (stage=read-header forced=false signal=9)"
+        : "credential helper unavailable during settings save",
+    );
+  }
   assert.equal(allocations, 0);
   assert.equal(evidence.calls.length, 0);
   await page.screenshot({ path: join(root, "saved-without-connection.png") });
@@ -542,10 +563,26 @@ try {
   try {
     if (evidence.cleanup.hostExited)
       evidence.cleanup.keychain = await cleanupSyntheticHostKeychain(home, root);
-    if (release) await release();
   } catch (error) {
     evidence.cleanup.error = error.message;
     process.exitCode = 1;
+  }
+  try {
+    if (sourceTargetDebug && initialBuild) {
+      const after = await verificationDoctor({ root: repository, binary, evidence: root });
+      // 不只核对源码版本。构建回执包含 Core、Runtime 和渲染器的输入与每个产物的摘要。
+      assert.deepEqual(
+        after.build,
+        initialBuild,
+        "source artifacts changed during Cloud acceptance",
+      );
+      evidence.cleanup.sameBuildVerified = true;
+    }
+  } catch (error) {
+    evidence.cleanup.verificationError = error.message;
+    process.exitCode = 1;
+  } finally {
+    if (release) await release();
   }
   evidence.unreached = [
     "settings saved without remote allocation",

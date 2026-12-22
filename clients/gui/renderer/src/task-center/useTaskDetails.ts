@@ -1,3 +1,5 @@
+import { UiMessageError } from "../i18n/uiMessage.js";
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { useRunHistory } from "./useRunHistory.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type { Data, Action } from "../services.js";
@@ -121,8 +123,7 @@ export function useTaskDetails({
         setChannelError("");
       } catch (cause) {
         if (epoch !== channelEpoch.current || selection.current.selected !== owner) return;
-        // raw-error-ok: 保留此处已有的操作失败提示。
-        setChannelError((cause as Error).message);
+        setChannelError(currentErrorText(cause));
       }
     },
     [action, readMessages],
@@ -167,8 +168,7 @@ export function useTaskDetails({
       setControlView(null);
     } catch (cause) {
       setControlView(null);
-      // raw-error-ok: 保留此处已有的操作失败提示。
-      if (current()) setError((cause as Error).message);
+      if (current()) setError(currentErrorText(cause));
       await action("manage", {
         projectId: project.id,
         executionProjectId,
@@ -218,7 +218,7 @@ export function useTaskDetails({
                 : undefined
             : undefined;
         if (!watchedRecord || watchedRecord.id !== task.id)
-          throw new Error("任务观察结果与所选任务不符");
+          throw new UiMessageError({ id: "errors.taskObservation" });
         setConfirmedWatch({ ...confirmation, task: watchedRecord });
       })
       .catch((cause) => {

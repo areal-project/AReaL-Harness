@@ -1,7 +1,8 @@
 import { Button, Input } from "@areal/ui-web";
 import { SettingsSection, SettingsGroupCard, SettingsRow } from "@areal/harness-ui/compositions";
 import { useEffect, useRef, useState } from "react";
-import { errorText } from "../errors/errorCopy.js";
+import { FeedbackNotice } from "../FeedbackNotice.js";
+import { presentError, type PresentedError } from "../errors/errorCopy.js";
 import { useI18n, formatUiMessage, type UiMessage } from "../i18n/IntlProvider.js";
 import type { Action } from "../services.js";
 
@@ -12,6 +13,7 @@ export function CloudSettings({ action }: { action: Action }) {
   const [configured, setConfigured] = useState(false);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<string | UiMessage>("");
+  const [notice, setFailure] = useState<PresentedError>();
   const request = useRef(action);
   request.current = action;
   useEffect(() => {
@@ -25,7 +27,7 @@ export function CloudSettings({ action }: { action: Action }) {
         }
       })
       .catch((error) => {
-        if (active) setMessage(errorText(t, error));
+        if (active) setFailure(presentError(t, error));
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -37,6 +39,7 @@ export function CloudSettings({ action }: { action: Action }) {
   const save = async () => {
     setBusy(true);
     setMessage("");
+    setFailure(undefined);
     try {
       const value = await request.current("cloud", {
         operation: "save",
@@ -49,7 +52,7 @@ export function CloudSettings({ action }: { action: Action }) {
       window.dispatchEvent(new Event("areal-cloud-config"));
       setMessage({ id: "cloud.settings.saved" });
     } catch (error) {
-      setMessage((error as Error).message);
+      setFailure(presentError(t, error));
     } finally {
       setBusy(false);
     }
@@ -117,6 +120,14 @@ export function CloudSettings({ action }: { action: Action }) {
           {t(busy ? "cloud.settings.saving" : "cloud.settings.save")}
         </Button>
       </div>
+      {notice && (
+        <FeedbackNotice
+          id="cloud-settings-failure"
+          tone="error"
+          message={notice.message}
+          detail={notice.detail}
+        />
+      )}
       {message && (
         <p role="status" className="settings-section-desc">
           {formatUiMessage(t, message)}

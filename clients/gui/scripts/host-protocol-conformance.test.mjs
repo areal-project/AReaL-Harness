@@ -447,7 +447,15 @@ if (!process.env.RC12_TLS_HOME) {
       assert.equal(offset, totalBytes);
       const decoded = JSON.parse(encoded);
       assert.equal(decoded.content.map((part) => part.text ?? "").join(""), text);
+      assert.ok(!remote.active.readMethods?.includes("project.models.page"));
+      const catalog = await remoteConnection(t, fixture, relay, native.alias, [
+        "gui-read-v1",
+        "modelsCatalogV1",
+      ]);
+      assert.deepEqual(catalog.active.negotiatedCapabilities, ["gui-read-v1", "modelsCatalogV1"]);
+      assert.ok(catalog.active.readMethods.includes("project.models.page"));
       const shared = await remoteConnection(t, fixture, relay, native.alias, ["gui-read-v1"]);
+      assert.ok(!shared.active.readMethods.includes("project.models.page"));
       assert.deepEqual(shared.active.negotiatedCapabilities, ["gui-read-v1"]);
       assert.equal(shared.active.authorityHostId, (await fixture.client.status()).hostId);
       const shell = await shared.rpc({ method: "shell.subscribe", params: {} });

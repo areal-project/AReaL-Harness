@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { nativeHostFixture, nativeCoreProject } from "./remote-native-host-fixture.mjs";
 import { pushRelay, phone, until, runWithIsolatedCA } from "./remote-native-push-fixture.mjs";
@@ -42,27 +42,47 @@ if (!process.env.RC12_TLS_HOME) {
       const beforeThreads = await project.core.call("thread/list", { limit: 100 });
       const coreModels = await project.core.call("areal/model/list", {});
       const beforeJournal = await f.client.journal(project.projectId).read();
-      const first = await read();
+      // 冷读与目录变更先返回本地配置，等同一代连接发布 Core 已核验的目录。
+      const verifiedCatalog = (matches) =>
+        until(async () => {
+          const response = await read();
+          assert.ok(response.result, response.error?.code);
+          assert.equal(response.result.serviceGeneration, project.service.generation);
+          assert.equal(response.result.grantRevision, device.active.grantRevision);
+          if (response.result.models.some((row) => row.availability === "checking")) {
+            for (const row of response.result.models.filter(
+              (row) => row.availability === "checking",
+            ))
+              assert.equal(row.available, undefined);
+            return false;
+          }
+          return matches(response.result.models) && response;
+        }, "verified model catalog");
+      const first = await verifiedCatalog(() => true);
       assert.ok(first.result, JSON.stringify(first));
       assert.equal(first.result.serviceGeneration, project.service.generation);
       assert.equal(first.result.projectId, project.alias);
       assert.equal(first.result.gatewayGeneration, device.active.gatewayGeneration);
       assert.equal(first.result.grantRevision, device.active.grantRevision);
       assert.ok(first.result.models.some((model) => model.modelId === "fixture"));
-      const keys = new Set([
-        "providerId",
-        "modelId",
-        "displayName",
-        "reasoningEffortOptions",
-        "available",
-        "unavailableReason",
-      ]);
+      const schema = JSON.parse(
+        await readFile(
+          new URL("../../../schemas/areal-host-protocol-v1.json", import.meta.url),
+          "utf8",
+        ),
+      );
+      const keys = new Set(Object.keys(schema.$defs.RemoteModel.properties));
       for (const model of first.result.models)
         assert.ok(Object.keys(model).every((key) => keys.has(key)));
       assert.deepEqual(
         first.result.models,
         coreModels.data.slice(0, 200).map((model) => ({
-          ...Object.fromEntries(Object.entries(model).filter(([key]) => keys.has(key))),
+          ...Object.fromEntries(
+            Object.entries(model).filter(
+              ([key, value]) =>
+                keys.has(key) && (!["parameters", "capabilities"].includes(key) || value != null),
+            ),
+          ),
           displayName: model.displayName ?? model.modelId,
         })),
       );
@@ -78,7 +98,7 @@ if (!process.env.RC12_TLS_HOME) {
       assert.equal(project.modelRequests.length, 0);
       proof.checks.push(
         "project catalog and configured display names match the real Core projection",
-        "scoped six-field reads do not create threads, write journal, or invoke the model",
+        "scoped RemoteModel reads do not create threads, write journal, or invoke the model",
       );
 
       const created = await project.core.call("areal/thread/start", {
@@ -104,6 +124,9 @@ if (!process.env.RC12_TLS_HOME) {
         },
         expectedRevision: 0,
       });
+      const currentModels = await verifiedCatalog((models) =>
+        models.some((model) => model.providerId === "snapshot-model"),
+      );
       const configured = await project.core.call("areal/thread/configure", {
         threadId,
         expectedRevision: opened.result.snapshot.configRevision,
@@ -118,7 +141,6 @@ if (!process.env.RC12_TLS_HOME) {
       );
       assert.equal(updated.subscriptionId, opened.result.subscriptionId);
       assert.equal(updated.connectionId, opened.result.connectionId);
-      const currentModels = await read();
       assert.deepEqual(updated.snapshot.models, currentModels.result.models);
       assert.ok(updated.snapshot.models.some((model) => model.providerId === "snapshot-model"));
       assert.ok(Buffer.byteLength(JSON.stringify(updated.snapshot)) <= 192 * 1024);
@@ -173,7 +195,9 @@ if (!process.env.RC12_TLS_HOME) {
         staleCore.data.find((model) => model.providerId === "areal_openai").available,
         true,
       );
-      const stale = await read();
+      const stale = await verifiedCatalog((models) =>
+        models.some((model) => model.providerId === "areal_openai"),
+      );
       assert.equal(
         stale.result.models.find((model) => model.providerId === "areal_openai").available,
         false,
@@ -188,7 +212,7 @@ if (!process.env.RC12_TLS_HOME) {
           ),
         );
       }
-      const bounded = await read();
+      const bounded = await verifiedCatalog((models) => models.length === 200);
       assert.equal(bounded.result.models.length, 200);
       assert.ok(!JSON.stringify(bounded.result).includes("private-endpoint"));
       for (const provider of providers) {
@@ -198,7 +222,12 @@ if (!process.env.RC12_TLS_HOME) {
           provider.revision,
         );
       }
-      assert.equal((await read()).error.code, "LIMIT_EXCEEDED");
+      await until(async () => {
+        const result = await read();
+        if (result.result) return false;
+        assert.equal(result.error.code, "LIMIT_EXCEEDED");
+        return true;
+      }, "updated catalog exceeds the response budget");
       proof.checks.push(
         "real Core catalogs enforce 200 items, redaction, and the 128KiB response budget",
       );

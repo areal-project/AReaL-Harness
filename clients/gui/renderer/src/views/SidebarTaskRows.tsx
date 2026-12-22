@@ -212,7 +212,7 @@ export function renderTaskRows(
     limit,
   } = options;
   const librarySlice = { threads: libraryThreads };
-  const { entries } = selectDisplayedRows(rows, limit);
+  const { entries } = selectDisplayedRows(rows, limit, activeThreadId, activeProjectId);
   return entries.map(({ row, fullIndex }) => {
     const ownerId = row.owner.id as string;
     const rowThreadId = row.summary.id as string;

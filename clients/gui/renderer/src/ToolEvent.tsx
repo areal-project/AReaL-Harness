@@ -1,3 +1,4 @@
+import { currentTranslate } from "./errors/currentErrorText.js";
 import {
   DelayedVisible,
   Skeleton,
@@ -144,7 +145,7 @@ function formatEditFilesResult(rawResult: string, running: boolean): string {
       const path = typeof file.path === "string" && file.path ? file.path : `#${file.index ?? "?"}`;
       const status =
         typeof file.status === "string"
-          ? (EDIT_FILE_STATUS_LABEL[file.status] ?? file.status)
+          ? (EDIT_FILE_STATUS_LABEL[file.status] ?? currentTranslate("errors.unknownStatus"))
           : "未知";
       const err = file.receipt?.data?.error;
       // raw-error-ok: 仅用于展开后的工具原始记录面板，呈现逐文件原始失败回执

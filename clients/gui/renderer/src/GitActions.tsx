@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import {
   TitleTooltip,
   Button,
@@ -84,7 +86,7 @@ export function GitActions({
       });
       if (generation !== readGeneration.current) return;
       if (!review.token || current.token !== review.token)
-        throw Error("改动版本已变化，请刷新改动并重新审查。");
+        throw new UiMessageError({ id: "errors.reviewChanged" });
     }
     setStale(false);
     setRemote((old) =>
@@ -109,7 +111,7 @@ export function GitActions({
         !open && !resetDestination && indexReview?.enabled ? indexReview : undefined,
       );
     } catch (cause) {
-      if (generation === readGeneration.current) setError((cause as Error).message);
+      if (generation === readGeneration.current) setError(currentErrorText(cause));
     } finally {
       if (generation === readGeneration.current) setBusy(false);
     }
@@ -160,7 +162,7 @@ export function GitActions({
         setError("操作已完成，但状态刷新失败。请刷新后继续。");
       }
     } catch (cause) {
-      setError(`${(cause as Error).message} 请刷新 Git 状态并核对结果后继续。`);
+      setError(`${currentErrorText(cause)} 请刷新 Git 状态并核对结果后继续。`);
     } finally {
       setBusy(false);
       if (applied) onChanged();

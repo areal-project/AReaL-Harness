@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import type { ManagementResponseMap } from "./services.js";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -150,7 +152,7 @@ export function ExecutionsPane({
         }
       } catch (cause) {
         if (mounted.current && stamp === generation.current)
-          setError(`子任务状态未刷新，当前显示可能已过期。${(cause as Error).message}`);
+          setError(`子任务状态未刷新，当前显示可能已过期。${currentErrorText(cause)}`);
       } finally {
         if (mounted.current && stamp === generation.current) setReading(false);
         inflight.current = null;
@@ -208,7 +210,7 @@ export function ExecutionsPane({
           operation === "executionApply" && result.delivery.status !== "applied"
             ? ["candidate", "requiresActiveTurn"].includes(result.delivery.status)
               ? "改动尚未应用。请继续原任务，让任务承接这份交付。"
-              : `改动尚未完成交付：${deliveryLabels[result.delivery.status] ?? result.delivery.status}。`
+              : `改动尚未完成交付：${deliveryLabels[result.delivery.status] ?? currentTranslate("errors.unknownStatus")}。`
             : result.timedOut
               ? "等待时间已到，请查看子任务的当前状态。"
               : operation === "executionCancel" && !result.settled
@@ -218,7 +220,7 @@ export function ExecutionsPane({
       }
     } catch (cause) {
       if (mounted.current)
-        setNotice(`操作结果待确认，请刷新状态；不会自动重发。${(cause as Error).message}`);
+        setNotice(`操作结果待确认，请刷新状态；不会自动重发。${currentErrorText(cause)}`);
     } finally {
       control.current = false;
       if (mounted.current) {
@@ -264,7 +266,7 @@ export function ExecutionsPane({
           receipt.executionId !== executionId ||
           (receipt.parentThreadId !== undefined && receipt.parentThreadId !== thread.id)
         )
-          throw new Error("子任务回执不匹配，请刷新状态。");
+          throw new UiMessageError({ id: "errors.agentReceipt" });
         generation.current++;
         setExecutions((previous) =>
           previous.map((item) =>
@@ -292,7 +294,7 @@ export function ExecutionsPane({
               previousFile.sha256 !== value.sha256 ||
               previousFile.bytes !== value.bytes))
         )
-          throw new Error("交付版本已变化，请重新读取文件。");
+          throw new UiMessageError({ id: "errors.deliveryVersion" });
         const chunk = Uint8Array.from(atob(value.dataBase64), (char) => char.charCodeAt(0));
         if (
           value.offset !== offset ||
@@ -301,7 +303,7 @@ export function ExecutionsPane({
           value.complete !== (value.nextOffset === value.bytes) ||
           (!value.complete && !chunk.length)
         )
-          throw new Error("文件内容不完整，请重新读取。");
+          throw new UiMessageError({ id: "errors.deliveryIncomplete" });
         const data = [...(more ? previousFile.data : []), ...chunk];
         let text: string | null;
         try {
@@ -322,9 +324,9 @@ export function ExecutionsPane({
           [executionId]: { ...value, data, text },
         }));
       } else {
-        if (path) throw new Error("文件回执不匹配，请重新读取文件。");
+        if (path) throw new UiMessageError({ id: "errors.deliveryMismatch" });
         if (more && artifacts[executionId]?.head !== value.head)
-          throw new Error("交付版本已变化，请重新读取文件列表。");
+          throw new UiMessageError({ id: "errors.deliveryList" });
         setArtifacts((previous) => ({
           ...previous,
           [executionId]: {
@@ -334,7 +336,7 @@ export function ExecutionsPane({
         }));
       }
     } catch (cause) {
-      if (mounted.current) setNotice(`交付文件读取失败。${(cause as Error).message}`);
+      if (mounted.current) setNotice(`交付文件读取失败。${currentErrorText(cause)}`);
     } finally {
       control.current = false;
       if (mounted.current) {
@@ -395,15 +397,18 @@ export function ExecutionsPane({
                 `子任务 ${execution.executionId.slice(0, 8)}`}
             </h3>
             <p role="status">
-              {statusLabels[execution.status] ?? execution.status}
+              {statusLabels[execution.status] ?? currentTranslate("errors.unknownStatus")}
               {!execution.resourcesReleased && execution.settled ? " · 资源仍待清理" : ""}
             </p>
             <p>
               {verificationKinds[execution.verification.kind]
                 ? `${verificationKinds[execution.verification.kind]} · `
                 : ""}
-              {verificationLabels[execution.verification.status] ?? execution.verification.status} ·{" "}
-              {deliveryLabels[execution.delivery.status] ?? execution.delivery.status}
+              {verificationLabels[execution.verification.status] ??
+                currentTranslate("errors.unknownStatus")}{" "}
+              ·{" "}
+              {deliveryLabels[execution.delivery.status] ??
+                currentTranslate("errors.unknownStatus")}
             </p>
             {execution.error && <p className="text-destructive">{execution.error}</p>}
             {execution.text && <p className="whitespace-pre-wrap break-words">{execution.text}</p>}

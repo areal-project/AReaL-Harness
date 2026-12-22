@@ -60,7 +60,10 @@ async fn attach_detail_proxy(
                     if let Message::Text(text) = &message {
                         let value: Value = serde_json::from_str(text).unwrap();
                         forwarded.borrow_mut().push(value.clone());
-                        if observed_tx.is_some() && value["method"] == "areal/interaction/list" && value["params"]["threadId"] == target["threadId"] {
+                        if observed_tx.is_some() && value["method"] == "areal/interaction/read"
+                            && value["params"]["threadId"] == target["threadId"]
+                            && value["params"]["turnId"] == target["turnId"]
+                            && value["params"]["requestId"] == target["interactionId"] {
                             if skip_reads > 0 {
                                 skip_reads -= 1;
                             } else {
@@ -77,8 +80,10 @@ async fn attach_detail_proxy(
                         let value: Value = serde_json::from_str(text).unwrap();
                         if original_request.as_ref().is_some_and(|request| request["id"] == value["id"]) {
                             let request = original_request.take().unwrap();
-                            let items = value["result"]["data"].as_array().expect("real Core success result");
-                            let original = items.iter().find(|item| item["threadId"] == target["threadId"] && item["turnId"] == target["turnId"] && item["requestId"] == target["interactionId"]).expect("original target in real Core result");
+                            let original = &value["result"]["interaction"];
+                            assert_eq!(original["threadId"], target["threadId"]);
+                            assert_eq!(original["turnId"], target["turnId"]);
+                            assert_eq!(original["requestId"], target["interactionId"]);
                             assert_eq!(original["status"], expected_status);
                             let frame = json!({"request":request,"response":value});
                             storage::write(&run.join("detail-held-frame.json"), &frame).unwrap();
@@ -215,13 +220,21 @@ async fn detail_case(mode: &str) {
         .await
         .expect("held response deadline")
         .expect("proxy must hold real success");
-    let held_item = frame["response"]["result"]["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["requestId"] == target["interactionId"])
-        .unwrap();
-    assert_eq!(held_item, &original);
+    // 分页接口把正文移出元数据；预检只读版本，也必须绑定相同正文。
+    let result = &frame["response"]["result"];
+    let mut expected = original.clone();
+    expected["effectiveArguments"] = Value::Null;
+    let permissions = expected["effectivePermissions"].as_object_mut().unwrap();
+    permissions.remove("grant");
+    permissions.remove("runtime");
+    let expected_body = json!({"tool":original["tool"],"generation":original["generation"],
+        "effectiveArguments":original["effectiveArguments"],"effectivePermissions":permissions,
+        "questions":original.get("questions").cloned().unwrap_or(json!([]))});
+    assert_eq!(result["interaction"], expected);
+    assert_eq!(
+        result["bodyVersion"],
+        storage::digest(&serde_json::to_vec(&expected_body).unwrap())
+    );
     let before_grant = observed_grant(&f);
     let before_service = f.host.slots.borrow()["project"].service.clone().unwrap();
     let mut replacement = if mode == "replacement" {
@@ -276,14 +289,8 @@ async fn detail_case(mode: &str) {
         assert_eq!(result.unwrap_err().to_string(), "GRANT_CHANGED");
         assert!(recorded.get("result").is_none());
     } else if mode == "replacement" {
-        assert_eq!(
-            result
-                .unwrap_err()
-                .downcast_ref::<crate::wire::Error>()
-                .unwrap()
-                .code,
-            "scheduleHostUnavailable"
-        );
+        // Session::rpc 在 await 后先核对代际，旧连接的读取不得发布。
+        assert_eq!(result.unwrap_err().to_string(), "RESYNC_REQUIRED");
         assert!(recorded.get("result").is_none());
     } else {
         let detail = result.unwrap();
@@ -295,12 +302,7 @@ async fn detail_case(mode: &str) {
         assert!(detail["reviewToken"].is_string());
         let body: Value =
             serde_json::from_str(detail["review"]["chunk"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            body,
-            json!({"tool":original["tool"],"generation":original["generation"],
-            "effectiveArguments":original["effectiveArguments"],"effectivePermissions":original["effectivePermissions"],
-            "questions":original.get("questions").cloned().unwrap_or(json!([]))})
-        );
+        assert_eq!(body, expected_body);
     }
     assert_eq!(
         f.host.journal.native_snapshot("project").unwrap(),

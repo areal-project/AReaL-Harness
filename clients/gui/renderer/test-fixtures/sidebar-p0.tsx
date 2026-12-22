@@ -1,3 +1,4 @@
+import { FeedbackNotice } from "../src/FeedbackNotice.js";
 import { TooltipProvider } from "@areal/ui-web";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -347,6 +348,20 @@ function SidebarP0Harness() {
           />
           <main style={{ flex: 1, padding: 16 }}>
             {!sidebar && workspaceNavigation}
+            <div data-testid="notice-matrix">
+              {["INVALID_PARAMS", "COMMAND_FAILED", "LIMIT_EXCEEDED", "RESOURCE_UNAVAILABLE"].map(
+                (code) => (
+                  <FeedbackNotice
+                    key={code}
+                    message={code}
+                    tone="error"
+                    detail={
+                      code === "COMMAND_FAILED" ? "Authorization: Bearer fixture-private" : code
+                    }
+                  />
+                ),
+              )}
+            </div>
             <textarea data-testid="editable-probe" aria-label="editable" />
             <div data-terminal-surface="true">
               <div data-testid="terminal-probe" tabIndex={0}>

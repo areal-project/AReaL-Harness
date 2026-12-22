@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { TitleTooltip, FileTrigger, Button } from "@areal/ui-web";
 import { AttachmentCard } from "@areal/harness-ui/compositions";
 import { SnapShotAttachment } from "./snapshots/SnapShotAttachment.js";
@@ -203,7 +205,7 @@ export function ComposerAttachment({
                       ? file.size
                       : new TextEncoder().encode(file.text).byteLength;
                     if (size > 1024 * 1024)
-                      throw new Error("文本超过展开上限 1 MiB，请作为附件发送");
+                      throw new UiMessageError({ id: "errors.attachmentExpandLimit" });
                     const text = isComposerFile(file)
                       ? new TextDecoder("utf-8", {
                           fatal: true,
@@ -215,10 +217,10 @@ export function ComposerAttachment({
                           character.charCodeAt(0) < 32 && !"\t\n\r".includes(character),
                       )
                     )
-                      throw new Error(t("chat.composer.textFileBinaryControls"));
+                      throw new UiMessageError({ id: "chat.composer.textFileBinaryControls" });
                     onExpand(text);
                   } catch (cause) {
-                    setError(`无法展开 ${name}：${(cause as Error).message}`);
+                    setError(`无法展开 ${name}：${currentErrorText(cause)}`);
                   } finally {
                     setReading(false);
                   }

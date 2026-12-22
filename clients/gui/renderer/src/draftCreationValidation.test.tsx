@@ -1,3 +1,5 @@
+import { currentErrorText } from "./errors/currentErrorText.js";
+import { UiMessageError } from "./i18n/uiMessage.js";
 import { createElement, type ComponentProps } from "react";
 import type { ChatPromptEditor } from "./prompt-editor/ChatPromptEditor.js";
 import { attachmentDrafts, sending } from "./composerDraftAttachments.js";
@@ -76,39 +78,55 @@ describe("ComposerPermissionMenu three-state capabilities", () => {
   });
 });
 
+function validationMessage(validate: () => void) {
+  try {
+    validate();
+  } catch (cause) {
+    expect(cause).toBeInstanceOf(UiMessageError);
+    return currentErrorText(cause);
+  }
+  throw new Error("Expected draft validation to fail");
+}
+
 describe("validateDraftCreation", () => {
   it("rejects creation when online capabilities have not synced yet", () => {
-    expect(() => validateDraftCreation({ id: "p1", core: {}, profiles: [] }, "", "ask")).toThrow(
-      /能力信息尚未同步/,
-    );
+    expect(
+      validationMessage(() =>
+        validateDraftCreation({ id: "p1", core: {}, profiles: [] }, "", "ask"),
+      ),
+    ).toMatch(/能力信息尚未同步/);
   });
 
   it("rejects fullAccess when current generation revoked fullAccess", () => {
-    expect(() =>
-      validateDraftCreation(
-        {
-          id: "p1",
-          core: { features: { permissionPresets: true, permissionFullAccess: false } },
-          profiles: [],
-        },
-        "",
-        "fullAccess",
+    expect(
+      validationMessage(() =>
+        validateDraftCreation(
+          {
+            id: "p1",
+            core: { features: { permissionPresets: true, permissionFullAccess: false } },
+            profiles: [],
+          },
+          "",
+          "fullAccess",
+        ),
       ),
-    ).toThrow(/未启用完全访问/);
+    ).toMatch(/未启用完全访问/);
   });
 
   it("rejects creation instead of silently dropping an explicit missing profile revision", () => {
-    expect(() =>
-      validateDraftCreation(
-        {
-          id: "p1",
-          core: { features: { permissionPresets: true, permissionFullAccess: true } },
-          profiles: [{ id: "custom", revision: "rev-2" }],
-        },
-        profileKey({ id: "custom", revision: "rev-1" }),
-        "ask",
+    expect(
+      validationMessage(() =>
+        validateDraftCreation(
+          {
+            id: "p1",
+            core: { features: { permissionPresets: true, permissionFullAccess: true } },
+            profiles: [{ id: "custom", revision: "rev-2" }],
+          },
+          profileKey({ id: "custom", revision: "rev-1" }),
+          "ask",
+        ),
       ),
-    ).toThrow(/任务配置尚未加载或已失效/);
+    ).toMatch(/任务配置尚未加载或已失效/);
   });
 
   it("allows read-only profiles and verified writable permissions", () => {

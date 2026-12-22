@@ -1,3 +1,4 @@
+import { isUnsettledOutcomeKind } from "../services.js";
 import type { MessageId } from "../i18n/messages.js";
 import { UiMessageError, type Translate } from "../i18n/uiMessage.js";
 
@@ -56,7 +57,7 @@ export const ERROR_CODES = {
   PROVIDER_DISCOVERY_INVALID: { action: "none", retryable: false },
   EXECUTION_CONFIGURATION_UNAVAILABLE: { action: "openSettings", retryable: false },
   ENVIRONMENT_PROFILE_REQUIRED: { action: "openSettings", retryable: false },
-  COMMAND_FAILED: { message: "errors.generic", action: "retry", retryable: false },
+  COMMAND_FAILED: { message: "errors.originalResult", action: "refresh", retryable: false },
   INVALID_RESPONSE: { action: "retry", retryable: true },
   LIMIT_EXCEEDED: { action: "none", retryable: false },
   INPUT_LIMIT_EXCEEDED: { action: "none", retryable: false },
@@ -174,7 +175,15 @@ function field(value: unknown, key: string): unknown {
 }
 
 function receiptErrorCode(cause: unknown, commandKind?: unknown) {
-  if (field(cause, "submissionUnknown") === true || commandKind === "unknown")
+  if (
+    commandKind === "unknown" ||
+    [cause, field(cause, "error")].some(
+      (candidate) =>
+        field(candidate, "submissionUnknown") === true ||
+        field(candidate, "code") === "outcomeUnknown" ||
+        isUnsettledOutcomeKind(field(field(candidate, "outcome"), "kind")),
+    )
+  )
     return "SUBMISSION_UNKNOWN";
 }
 
@@ -199,6 +208,43 @@ export function rawText(cause: unknown) {
   if (typeof cause === "string") return cause;
 }
 
+// 不尝试截取凭据值，带认证材料的整段内容都不可进入展示或剪贴板。
+export function safeDiagnostic(text: string) {
+  if (
+    /(?:bearer|basic)\s+\S+|(?:authorization|cookie|password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|session[-_ ]?id|signature|[?&]sig|credential|ticket|密码|令牌|密钥)["']?\s*[:=]\s*\S|[a-z]+:\/\/[^\s/]+@|\b(?:sk-|gh[pousr]_|xox[baprs]-|eyJ)[\w.-]{6,}|-----BEGIN [^\n]*PRIVATE KEY/i.test(
+      text,
+    ) ||
+    /\b(?:auth\.json|vault-sealed|vault-master\.lock|id_rsa|id_ed25519)\b|\.(?:pem|key|netrc)\b|[?&](?:key|auth)=/i.test(
+      text,
+    ) ||
+    /(?:AIza|AKIA)[\w-]+/.test(text)
+  )
+    return undefined;
+  return text;
+}
+
+export function technicalCode(text: string) {
+  const trimmed = text.trim();
+  if (registered(trimmed)) return trimmed;
+  // 普通指引中也可能有环境变量。未知枚举只在独立或明确标为错误码时识别。
+  const known = trimmed
+    .match(/\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b/g)
+    ?.find((code) => registered(code));
+  return (
+    known ??
+    trimmed.match(
+      /^(?:(?:Host|Core|Error|Code|错误码)[:：]\s*)?([A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+)$/,
+    )?.[1]
+  );
+}
+
+/** 混合了界面提示和后台响应的已有文字，只允许安全的人话直接显示。 */
+export function noticeText(t: Translate, text: string) {
+  const code = technicalCode(text);
+  if (code) return presentError(t, { code }).message;
+  return safeDiagnostic(text) ?? t("errors.redacted");
+}
+
 /** 面向“查看详情”的结构化诊断文本：保留错误码、阶段、脱敏详情与诊断编号。 */
 export function diagnosticDetail(cause: unknown): string | undefined {
   const explicitDetail = field(cause, "detail") ?? field(field(cause, "error"), "detail");
@@ -209,15 +255,19 @@ export function diagnosticDetail(cause: unknown): string | undefined {
   const activationId = field(cause, "activationId") ?? field(field(cause, "error"), "activationId");
   const stage = field(cause, "stage") ?? field(field(cause, "error"), "stage");
   const diagnosticId = field(cause, "diagnosticId") ?? field(field(cause, "error"), "diagnosticId");
-  const raw = rawText(cause)?.trim();
-  if (typeof explicitDetail === "string" && explicitDetail.trim()) {
+  const raw = safeDiagnostic(rawText(cause)?.trim() ?? "");
+  if (
+    typeof explicitDetail === "string" &&
+    explicitDetail.trim() &&
+    safeDiagnostic(explicitDetail)
+  ) {
     const parts = [explicitDetail.trim()];
     for (const extra of [causeCode, activationReason, activationId])
       if (typeof extra === "string" && extra.trim() && !explicitDetail.includes(extra.trim()))
         parts.push(extra.trim());
     if (typeof diagnosticId === "string" && diagnosticId && !explicitDetail.includes(diagnosticId))
       parts.push(`#${diagnosticId}`);
-    return [...new Set(parts)].join(" · ");
+    return safeDiagnostic([...new Set(parts)].join(" · "));
   }
   const parts = [
     raw,
@@ -228,7 +278,7 @@ export function diagnosticDetail(cause: unknown): string | undefined {
     typeof stage === "string" ? stage.trim() : undefined,
     typeof diagnosticId === "string" && diagnosticId ? `#${diagnosticId}` : undefined,
   ].filter((part): part is string => typeof part === "string" && part.length > 0);
-  return parts.length ? [...new Set(parts)].join(" · ") : undefined;
+  return parts.length ? safeDiagnostic([...new Set(parts)].join(" · ")) : undefined;
 }
 
 /** 把任意错误变成用户能懂的一句话、一个动作和收起的详情。界面只从这里取错误文字。 */
@@ -236,16 +286,30 @@ export function presentError(t: Translate, cause: unknown): PresentedError {
   if (cause instanceof UiMessageError)
     return {
       message: t(cause.descriptor.id, cause.descriptor.values),
+      ...(cause.detailMessage && {
+        detail: safeDiagnostic(t(cause.detailMessage.id, cause.detailMessage.values)),
+      }),
       action: "none",
       retryable: false,
     };
-  const code = errorCode(cause);
+  const raw = safeDiagnostic(rawText(cause)?.trim() ?? "");
+  const original = errorCode(cause) ?? technicalCode(raw ?? "");
+  const code = receiptErrorCode(cause) ?? original;
   const entry = registered(code);
-  const raw = rawText(cause)?.trim();
-  const detail = [code, raw].filter(Boolean).join(": ") || undefined;
+  const structured = [
+    "diagnosticId",
+    "stage",
+    "causeCode",
+    "activationId",
+    "activationReason",
+    "detail",
+  ].some((key) => field(cause, key) || field(field(cause, "error"), key));
+  const detail = structured
+    ? diagnosticDetail(cause)
+    : safeDiagnostic([...new Set([original, raw].filter(Boolean))].join(": ")) || undefined;
   return {
     message: t(entry ? (entry.message ?? (`errors.${code}` as MessageId)) : "errors.generic"),
-    action: entry?.action ?? "retry",
+    action: entry?.action ?? "refresh",
     retryable: entry?.retryable ?? false,
     detail,
     code,

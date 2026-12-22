@@ -1,7 +1,9 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@areal/ui-web";
 import { WorktreeStatus as StatusView, WorktreeWorkspace } from "@areal/harness-ui/compositions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { errorText } from "./errors/errorCopy.js";
+import { errorText, noticeText } from "./errors/errorCopy.js";
 import { GitBranch, GitFork } from "lucide-react";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { Action, Data } from "./services.js";
@@ -38,7 +40,8 @@ export function WorktreeStatus({
   const setup = latest.setup ?? record.setup;
   const directory = latest.directory ?? record.directory;
   const branch = latest.branch ?? record.branch;
-  const message = latest.message ?? setup?.message;
+  const statusMessage = latest.message ?? setup?.message;
+  const message = statusMessage && noticeText(t, statusMessage);
   const ready = state === "ready";
   const checkoutCreated = ready || ["created", "binding", "settingUp"].includes(state);
   const running = ["creating", "created", "binding", "settingUp", "cancelling"].includes(state);
@@ -145,15 +148,19 @@ export function WorktreeActions({
         worktreeRequestId: record.requestId,
         actionId,
       });
-      if (!result) throw new Error(t("worktree.failed"));
+      if (!result) throw new UiMessageError({ id: "worktree.failed" });
       setOutput(result.output ?? "");
       if (result.status !== "succeeded") {
         const message =
-          result.message || t(result.status === "unknown" ? "worktree.unknown" : "worktree.failed");
+          result.status === "unknown"
+            ? t("worktree.unknown")
+            : result.message
+              ? noticeText(t, result.message)
+              : t("worktree.failed");
         setError(message);
       }
     } catch (cause) {
-      const message = (cause as Error).message;
+      const message = currentErrorText(cause);
       setError(message);
     } finally {
       setBusy(false);

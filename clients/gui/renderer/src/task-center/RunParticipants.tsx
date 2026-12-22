@@ -1,3 +1,4 @@
+import { currentTranslate } from "../errors/currentErrorText.js";
 import { Button } from "@areal/ui-web";
 import type { Data, Action } from "../services.js";
 import type { ComponentType } from "react";
@@ -30,7 +31,7 @@ function workerSettlement(task: Data, run: Data, worker: Data) {
   if (worker.status === "failed") return "失败";
   if (worker.status === "cancelled") return "已取消";
   if (worker.status === "completed") return "成功";
-  return String(worker.status ?? "");
+  return currentTranslate("errors.unknownStatus");
 }
 
 export function WorkerParticipant({
@@ -136,8 +137,8 @@ export function ChannelRecord({
       className="grid gap-1 border-t border-border pt-2"
     >
       <p className="text-foreground-subtle">
-        {channelKind[message.kind] ?? message.kind} ·{" "}
-        {channelStatus[message.status] ?? message.status}
+        {channelKind[message.kind] ?? currentTranslate("errors.unknownStatus")} ·{" "}
+        {channelStatus[message.status] ?? currentTranslate("errors.unknownStatus")}
       </p>
       {message.text && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
       {message.questions?.map((question: Data) => (

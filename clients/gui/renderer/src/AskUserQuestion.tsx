@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { FeedbackNotice, Button, Textarea } from "@areal/ui-web";
 import { QuestionCard, QuestionSummary } from "@areal/harness-ui/compositions";
 import { feedbackProps } from "./i18n/IntlProvider.js";
@@ -67,7 +69,7 @@ export function AskUserQuestion({
           ? (detail.body.questions as Data[])
           : [];
         if (!loaded.length) {
-          throw new Error("Missing question details");
+          throw new UiMessageError({ id: "decision.loadQuestionsFailed" });
         }
         setDetailState({
           key: detailKey,
@@ -219,7 +221,7 @@ export function AskUserQuestion({
       setUnknown(false);
       setError("");
     } catch (cause) {
-      setError(`无法核对问题状态。${(cause as Error).message}`);
+      setError(`无法核对问题状态。${currentErrorText(cause)}`);
     } finally {
       setBusy(false);
     }

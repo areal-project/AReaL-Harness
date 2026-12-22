@@ -59,6 +59,9 @@ fn demo() {
 });
 
 test("collectRawErrorFindings allows inline or preceding-line raw-error-ok with reason and rejects bare annotations", () => {
+  assert.deepEqual(collectRawErrorFindings("setError((cause as Error).message);"), [
+    "(cause as Error).message",
+  ]);
   const sample = [
     "const a = cause.message;",
     "const b = cause.message; // raw-error-ok",

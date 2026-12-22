@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { draftModelSelection } from "./draftModelSelection.js";
+import { composerModelOption, draftModelSelection } from "./draftModelSelection.js";
 
 const model = {
   providerId: "direct",
@@ -142,4 +142,14 @@ it("an unavailable remembered choice returns to the picker with a notice without
     effectiveModel: "",
     notice: "remembered-unavailable",
   });
+});
+
+it("never renders an opaque catalog reason as model guidance", () => {
+  const option = composerModelOption({
+    ...model,
+    available: false,
+    unavailableReason: "RESOURCE_UNAVAILABLE",
+  });
+  expect(option.unavailableReason).toBeTruthy();
+  expect(option.unavailableReason).not.toContain("RESOURCE_UNAVAILABLE");
 });

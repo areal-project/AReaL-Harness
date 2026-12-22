@@ -127,7 +127,11 @@ export {
   readSnapShotSettings,
   snapShotShortcutModifierPair,
 } from "@areal/workbench/desktop-contract/snapshots";
-export { commandResponseError, outcomeUnknown } from "@areal/workbench/desktop-contract/transport";
+export {
+  commandResponseError,
+  outcomeUnknown,
+  isUnsettledOutcomeKind,
+} from "@areal/workbench/desktop-contract/transport";
 export type { WorktreeOptions } from "@areal/workbench/desktop-contract/workspace";
 
 export function initializeDesktopServices(

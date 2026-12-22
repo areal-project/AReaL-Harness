@@ -23,7 +23,9 @@
         "attachmentSubmitted",
         "queuedFollowUp",
         "modelSwitchNextTurn",
-        "cancelAndContinue"
+        "visibleStreaming",
+        "cancelAndContinue",
+        "settingsAndTasks"
       ],
       "checks": [
         "smoke:test:ux-journeys",
@@ -40,6 +42,18 @@
         ".agents/skills/verify-areal-harness/features/conversation-chat.md#chat-reload-archive"
       ],
       "boundaries": ["request-admission", "history-projection", "provider-configuration"]
+    },
+    {
+      "id": "desktop-settings",
+      "title": "桌面设置写入、重读与插件拒绝",
+      "surfaces": ["desktop"],
+      "paths": [
+        "clients/gui/scripts/desktop-settings-smoke.mjs",
+        "clients/gui/scripts/migration-smoke.mjs"
+      ],
+      "authorities": ["host", "core", "electron"],
+      "terminalFacts": ["settingsReadback", "pluginWriteRejected"],
+      "checks": ["smoke:test:desktop-settings"]
     },
     {
       "id": "unknown-receipt-recovery",

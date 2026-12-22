@@ -1,6 +1,6 @@
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
@@ -26,10 +26,25 @@ export async function createLocalTlsFixture(directory) {
   const openssl = (args) =>
     execFileSync("openssl", args, { cwd: directory, stdio: "ignore", timeout: 15000 });
   try {
+    // 部分系统的默认 v3_ca 已声明 basicConstraints，叠加 -addext 会生成重复扩展。
+    await writeFile(
+      join(directory, "root.cnf"),
+      `[req]
+distinguished_name=dn
+x509_extensions=ca
+[dn]
+[ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+`,
+    );
     for (const name of ["root", "unrelated-root"]) {
       openssl([
         "req",
         "-x509",
+        "-config",
+        "root.cnf",
         "-newkey",
         "rsa:2048",
         "-nodes",
@@ -41,11 +56,9 @@ export async function createLocalTlsFixture(directory) {
         "1",
         "-subj",
         `/CN=AReaL synthetic ${name}`,
-        "-addext",
-        "basicConstraints=critical,CA:TRUE",
-        "-addext",
-        "keyUsage=critical,keyCertSign,cRLSign",
       ]);
+      const ca = new X509Certificate(await readFile(join(directory, `${name}.pem`)));
+      assert.ok(ca.ca && ca.verify(ca.publicKey), `${name}.pem must be a valid self-signed CA`);
     }
     const cases = [
       { name: "valid", ca: "root", host: "localhost", days: "1", accepted: true },

@@ -55,6 +55,7 @@ export function detectCapabilities({ env = process.env } = {}) {
     ...(isSignedPackage(env.AREAL_TEST_PACKAGE) ? ["signed-gui-package"] : []),
     ...(isSignedPackage(env.AREAL_TEST_PREVIOUS_PACKAGE) ? ["previous-signed-gui-package"] : []),
     ...(nativeRuntime() ? ["native-runtime"] : []),
+    ...(runs("/usr/bin/curl", ["-q", "--version"]) ? ["curl"] : []),
     ...(typeof electron === "string" && existsSync(electron) && display ? ["electron"] : []),
     ...(chromium && existsSync(chromium) ? ["browser"] : []),
     `node-${process.versions.node}`,

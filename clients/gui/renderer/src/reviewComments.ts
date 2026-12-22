@@ -1,3 +1,5 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
+import { currentErrorText } from "./errors/currentErrorText.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { useEffect, useState } from "react";
@@ -54,7 +56,13 @@ const validComment = (value: unknown): value is ReviewComment => {
   );
 };
 export function readReviewComments(key: string): ReviewCommentDraft {
-  const value = JSON.parse(composerDraftStorage.getItem(key) ?? '{"comments":[]}');
+  const raw = composerDraftStorage.getItem(key) ?? '{"comments":[]}';
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new UiMessageError({ id: "errors.reviewDraft" });
+  }
   if (
     !value ||
     !Array.isArray(value.comments) ||
@@ -71,7 +79,7 @@ export function readReviewComments(key: string): ReviewCommentDraft {
         !Array.isArray(value.submission.comments) ||
         !value.submission.comments.every(validComment)))
   )
-    throw new Error("评论草稿无法读取，原记录已保留。");
+    throw new UiMessageError({ id: "errors.reviewDraft" });
   return value;
 }
 export function writeReviewComments(key: string, draft: ReviewCommentDraft) {
@@ -83,7 +91,7 @@ export function useReviewComments(key: string) {
     try {
       return { draft: readReviewComments(key), error: "" };
     } catch (cause) {
-      return { draft: { comments: [] } as ReviewCommentDraft, error: (cause as Error).message };
+      return { draft: { comments: [] } as ReviewCommentDraft, error: currentErrorText(cause) };
     }
   };
   const [state, setState] = useState(read);
@@ -142,7 +150,7 @@ export function transferNewReviewComments(projectId: string, threadId: string) {
   const source = readReviewComments(sourceKey),
     target = readReviewComments(targetKey);
   if (target.editing && source.editing && target.editing.id !== source.editing.id)
-    throw new Error("目标任务已有评论草稿，原评论已保留。");
+    throw new UiMessageError({ id: "errors.reviewConflict" });
   const comments = new Map(target.comments.map((comment) => [comment.id, comment]));
   for (const comment of source.comments)
     if (!comments.has(comment.id)) comments.set(comment.id, comment);
@@ -162,11 +170,12 @@ export function captureReviewComment(
   historicalText?: string,
 ): ReviewComment {
   const side = range.side ?? "additions";
-  if (range.endSide && range.endSide !== side) throw new Error("请在同一版本中选择评论行。");
+  if (range.endSide && range.endSide !== side)
+    throw new UiMessageError({ id: "errors.reviewSide" });
   const start = Math.min(range.start, range.end),
     end = Math.max(range.start, range.end);
   if (!Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(end) || end - start > 999)
-    throw new Error("请选择 1–1000 行代码。");
+    throw new UiMessageError({ id: "errors.reviewRange" });
   let oldLine = 0,
     newLine = 0,
     inHunk = false;
@@ -193,8 +202,7 @@ export function captureReviewComment(
       if (line[0] !== "+") oldLine++;
       if (line[0] !== "-") newLine++;
     }
-  if (selected.length !== end - start + 1)
-    throw new Error("所选范围包含未显示的代码，请在当前差异中重新选择。");
+  if (selected.length !== end - start + 1) throw new UiMessageError({ id: "errors.reviewHidden" });
   return {
     ...version,
     id: crypto.randomUUID(),

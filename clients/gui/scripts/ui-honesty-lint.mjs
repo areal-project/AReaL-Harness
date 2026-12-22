@@ -37,7 +37,7 @@ const INTERNAL_STATE =
   /\b(?:hostState|summariesLoaded|summariesFreshness)\b|\bstate\??\.connected\b/g;
 // R-COPY-002 错误对象的原始文字只能经 renderer/src/errors/errorCopy.ts 进“查看详情”。
 const RAW_ERROR =
-  /\b\w*(?:[eE]rror|[cC]ause|[fF]ailure)\??\.message\b|\b(?:err|e)\.message\b|\bString\(\s*(?:\w*[eE]rror|\w*[cC]ause|err|e|reason)\s*\)|\bJSON\.stringify\(\s*[\w.?]*(?:[eE]rror|[cC]ause)\b/g;
+  /\(\w+\s+as\s+Error\)\??\.message\b|\b\w*(?:[eE]rror|[cC]ause|[fF]ailure)\??\.message\b|\b(?:err|e)\.message\b|\bString\(\s*(?:\w*[eE]rror|\w*[cC]ause|err|e|reason)\s*\)|\bJSON\.stringify\(\s*[\w.?]*(?:[eE]rror|[cC]ause)\b/g;
 const RAW_ERROR_OK = /\braw-error-ok\s*:\s*\S/;
 // Host 源码里作为错误抛出或返回的码（含 wire::error、结构化 failure helper 与 CODES 常量表）。
 const HOST_CODE =

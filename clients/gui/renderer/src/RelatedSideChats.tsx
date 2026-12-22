@@ -93,7 +93,7 @@ export function RelatedSideChats({
         setCursor(page.nextCursor ?? undefined);
       }
     } catch (cause) {
-      if (generation.current === requestGeneration) setError((cause as Error).message);
+      if (generation.current === requestGeneration) setError(currentErrorText(cause));
     } finally {
       if (generation.current === requestGeneration) setBusy(false);
     }
@@ -110,7 +110,7 @@ export function RelatedSideChats({
       });
       setRevision((value) => value + 1);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setBusy(false);
     }

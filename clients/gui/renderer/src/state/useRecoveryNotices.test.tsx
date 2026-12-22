@@ -175,6 +175,7 @@ it("routes projectless draft failures to the empty view while keeping the real p
     }),
   );
   view = harness.render();
+  expect(calls.filter(({ name }) => name === "reconcile")).toHaveLength(1);
   const unknown = view.operationNotices.find((notice) => notice.requestId === unknownRequestId);
   expect(unknown).toMatchObject({
     kind: "unconfirmed",

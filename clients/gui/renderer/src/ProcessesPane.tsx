@@ -1,3 +1,4 @@
+import { UiMessageError } from "./i18n/uiMessage.js";
 import {
   ConfirmDialog,
   DelayedVisible,
@@ -17,7 +18,7 @@ import {
   DialogTitle,
 } from "@areal/ui-web";
 import { Terminal } from "lucide-react";
-import { currentErrorText } from "./errors/currentErrorText.js";
+import { currentTranslate, currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import type { ManagementResponseMap } from "./services.js";
@@ -121,7 +122,7 @@ export function ProcessesPane({
       );
     } catch (cause) {
       if (sequence.current === ticket)
-        setError(`列表刷新失败，显示的是上次结果。${(cause as Error).message}`);
+        setError(`列表刷新失败，显示的是上次结果。${currentErrorText(cause)}`);
     } finally {
       if (sequence.current === ticket) setLoading(false);
     }
@@ -203,7 +204,7 @@ export function ProcessesPane({
       } catch (cause) {
         if (live) {
           setRuntime(null);
-          setDetailError(`状态或输出暂不可用。${(cause as Error).message}`);
+          setDetailError(`状态或输出暂不可用。${currentErrorText(cause)}`);
         }
       }
       if (live) timer = setTimeout(poll, 1000);
@@ -232,14 +233,14 @@ export function ProcessesPane({
     try {
       let id: string;
       if (recover) {
-        if (!requestId) throw new Error("原创建标识不可用，请从进程列表核对。");
+        if (!requestId) throw new UiMessageError({ id: "errors.processIdentity" });
         const receipt = await action("manage", {
           projectId: project.id,
           threadId: thread.id,
           operation: "processSubmission",
           requestId,
         });
-        if (!receipt.confirmed) throw new Error("尚未找到原创建结果；不会再次创建，请稍后核对。");
+        if (!receipt.confirmed) throw new UiMessageError({ id: "errors.processMissing" });
         id = receipt.result.id;
       } else {
         if (requestId) {
@@ -299,7 +300,7 @@ export function ProcessesPane({
       if (generation === detailSequence.current && operation === "processWrite") setInput("");
       await read();
     } catch (cause) {
-      if (generation === detailSequence.current) setControlError((cause as Error).message);
+      if (generation === detailSequence.current) setControlError(currentErrorText(cause));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -325,7 +326,7 @@ export function ProcessesPane({
         setWaitNotice("进程已退出；资源清理状态单独核对。");
       }
     } catch (cause) {
-      if (generation === detailSequence.current) setWaitNotice((cause as Error).message);
+      if (generation === detailSequence.current) setWaitNotice(currentErrorText(cause));
     } finally {
       if (generation === detailSequence.current) setWaiting(false);
     }
@@ -355,12 +356,12 @@ export function ProcessesPane({
         operation: "processes",
       });
       if (!result.data.some((p: Process) => p.id === target.id && p.cleanupConfirmed))
-        throw new Error("停止请求已返回，但资源清理尚未确认，请刷新后核对。");
+        throw new UiMessageError({ id: "errors.processCleanup" });
       sequence.current++; // An earlier background read must not replace confirmed cleanup.
       setItems(result.data);
       setConfirm(null);
     } catch (cause) {
-      setStopError((cause as Error).message);
+      setStopError(currentErrorText(cause));
       await read();
     } finally {
       locked.current = false;
@@ -390,7 +391,7 @@ export function ProcessesPane({
         });
         acknowledged = true;
         if (result.cleanupConfirmed !== true)
-          throw Object.assign(new Error("Core 尚未确认会话资源清理。"), {
+          throw Object.assign(new UiMessageError({ id: "errors.processSession" }), {
             submissionUnknown: true,
           });
       }
@@ -409,7 +410,7 @@ export function ProcessesPane({
         ) ||
         result.data.some((p: Process) => !p.cleanupConfirmed)
       ) {
-        throw Object.assign(new Error("仍有资源未确认清理，请在高级诊断中核查旧资源。"), {
+        throw Object.assign(new UiMessageError({ id: "errors.processRemaining" }), {
           submissionUnknown: true,
         });
       }
@@ -558,8 +559,10 @@ export function ProcessesPane({
               <span className="flex min-w-0 flex-col">
                 <span className="block break-all font-mono">{p.argv.join(" ")}</span>
                 <span className="text-foreground-subtle">
-                  {p.cleanupConfirmed ? "已清理" : (records[p.state] ?? p.state)} ·{" "}
-                  {p.lifetime === "turn" ? "随本轮执行" : "随会话保留"}
+                  {p.cleanupConfirmed
+                    ? "已清理"
+                    : (records[p.state] ?? currentTranslate("errors.unknownStatus"))}{" "}
+                  · {p.lifetime === "turn" ? "随本轮执行" : "随会话保留"}
                 </span>
               </span>
             </Button>
@@ -570,7 +573,7 @@ export function ProcessesPane({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span role="status">
                 {runtime
-                  ? `${states[runtime.state] ?? runtime.state}${runtime.exitCode !== null ? ` · 退出码 ${runtime.exitCode}` : ""}${runtime.signal ? ` · 信号 ${runtime.signal}` : ""}`
+                  ? `${states[runtime.state] ?? currentTranslate("errors.unknownStatus")}${runtime.exitCode !== null ? ` · 退出码 ${runtime.exitCode}` : ""}${runtime.signal ? ` · 信号 ${runtime.signal}` : ""}`
                   : "实际运行状态暂不可用"}
               </span>
               <Button

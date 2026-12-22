@@ -1,7 +1,14 @@
 import { currentTranslate } from "./errors/currentErrorText.js";
 import type { DesktopError } from "./services.js";
 import type { Data } from "./services.js";
-import { ERROR_CODES, errorCode, errorText, rawText } from "./errors/errorCopy.js";
+import {
+  ERROR_CODES,
+  errorCode,
+  errorText,
+  rawText,
+  safeDiagnostic,
+  technicalCode,
+} from "./errors/errorCopy.js";
 import { UiMessageError, type Translate } from "./i18n/uiMessage.js";
 
 export type RecoveryFailure = DesktopError & {
@@ -149,6 +156,7 @@ export function recoveryMessage(
   context: "operation" | "view" = "operation",
   t?: Translate,
 ) {
+  const translate = t ?? currentTranslate;
   if (
     (context === "operation" ||
       failure.code === "ACTIVATION_BLOCKED" ||
@@ -158,18 +166,16 @@ export function recoveryMessage(
       failure.outcome?.kind === "admitted" ||
       failure.outcome?.kind === "unconfirmed")
   )
-    return (t ?? currentTranslate)("recovery.operationUnconfirmed");
+    return translate("recovery.operationUnconfirmed");
   if (["migrationBlocked", "MIGRATION_PENDING"].includes(String(failure.code)))
-    return "旧运行状态尚未确认，暂时无法打开项目。历史和草稿已保留，请先检查原任务的停止结果。";
+    return translate("errors.previousRun");
   if (
     failure.code === "CORE_BINARY_UPDATE_REQUIRED" ||
     (rawText(failure) ?? "").startsWith("service configuration conflict (binaries)")
   )
-    return "服务需要更新才能继续打开对话。历史和草稿已保留，请重新连接以完成更新。";
-  if (failure.code === "LIFECYCLE_INCOMPLETE")
-    return "连接恢复尚未完成，历史和草稿已保留。请查看连接详情，确认恢复进度。";
-  if (failure.code === "workspaceMissing")
-    return (t ?? currentTranslate)("recovery.workspaceMissing");
+    return translate("errors.updateRequired");
+  if (failure.code === "LIFECYCLE_INCOMPLETE") return translate("errors.restoring");
+  if (failure.code === "workspaceMissing") return translate("recovery.workspaceMissing");
   if (failure.code === "ACTIVATION_BLOCKED")
     return blockedActivationMessage(
       failure.causeCode,
@@ -178,9 +184,9 @@ export function recoveryMessage(
     );
   if (failure.code === "ACTIVATION_PENDING")
     return context === "view"
-      ? "项目仍在启动中，请稍后重试加载。"
-      : "项目启动尚未完成，消息尚未提交，草稿已保留。";
-  if (t && failure instanceof UiMessageError) return errorText(t, failure);
+      ? translate("errors.projectStarting")
+      : translate("errors.draftWaiting");
+  if (failure instanceof UiMessageError) return errorText(translate, failure);
   const rawCode = errorCode(failure);
   const coreReason =
     failure.coreError &&
@@ -213,10 +219,10 @@ export function recoveryMessage(
       structuredReadCode === "HISTORY_BUDGET_TOO_SMALL" ||
       structuredReadCode === "RESPONSE_TOO_LARGE"
     )
-      return "对话内容超过当前加载范围，暂时无法完整显示。请重试或查看详情。";
+      return translate("errors.historyRange");
     if (structuredReadCode === "HISTORY_ITEM_CHANGED")
-      return "这条记录刚刚更新，请重新加载该条内容。";
-    return "历史位置已变化，请刷新这段对话。草稿已保留。";
+      return translate("errors.HISTORY_ITEM_CHANGED");
+    return translate("errors.HISTORY_CURSOR_STALE");
   }
   const code = rawCode;
   if (t && code === "stopInProgress") return errorText(t, failure);
@@ -248,11 +254,10 @@ export function recoveryMessage(
   )
     return errorText(t, failure);
   if (/auth|credential|api.?key|unauthorized|鉴权|凭据/i.test(reasonAndCode(failure)))
-    return "无法完成操作，请检查模型服务的登录或凭据设置后重试。";
+    return translate("errors.checkCredentials");
   if (failure.code === -32003 || /permission|forbidden|权限|denied/i.test(reasonAndCode(failure)))
-    return "当前权限不允许此操作，请检查权限设置后重试。";
-  if (/config|配置/i.test(reasonAndCode(failure)))
-    return "当前配置不可用，请检查会话或模型配置后重试。";
+    return translate("errors.checkPermissions");
+  if (/config|配置/i.test(reasonAndCode(failure))) return translate("errors.checkConfiguration");
   if (
     context === "view" &&
     (failure.recovery?.kind === "retryRead" ||
@@ -260,12 +265,10 @@ export function recoveryMessage(
         `${rawText(failure)} ${failure.code ?? ""}`,
       ))
   )
-    return "暂时无法加载对话。连接恢复后可重新加载，历史和草稿已保留。";
+    return translate("errors.reloadConnected");
   if (failure.recovery?.kind === "needsUser")
-    return context === "view"
-      ? "加载对话需要处理，请检查相关设置或查看详情。"
-      : "此操作需要处理，请检查相关设置或操作结果后重试。";
-  if (context === "view") return "暂时无法加载这段对话，请查看详情。";
+    return context === "view" ? translate("errors.loadSettings") : translate("errors.checkResult");
+  if (context === "view") return translate("errors.loadDetails");
   if (
     context === "operation" &&
     /disconnect|timeout|connection|transport|RESPONSE_UNKNOWN/i.test(
@@ -273,10 +276,15 @@ export function recoveryMessage(
     )
   )
     return failure.outcome?.kind === "rejected" || failure.outcome?.kind === "noMutation"
-      ? "操作尚未受理，输入已保留，请在连接恢复后重试。"
-      : "暂时无法完成操作，请检查原操作结果后继续。";
-  if (t) return t("errors.generic");
-  return failure.message || "操作未完成，请重试。"; // raw-error-ok: 未传 t 的旧调用
+      ? translate("errors.inputSaved")
+      : translate("errors.originalResult");
+  if (t) return code === "COMMAND_FAILED" ? errorText(t, failure) : t("errors.generic");
+  // 已确认的结构化回执保留经检查的说明，普通异常不能把底层原文带到界面。
+  if (failure instanceof Error) return errorText(translate, failure);
+  const message = rawText(failure);
+  return !code && message && !isTechnicalErrorMessage(message) && safeDiagnostic(message)
+    ? message
+    : errorText(currentTranslate, failure);
 }
 
 export function recoverySettings(failure: RecoveryFailure): RecoveryNotice["settings"] {
@@ -294,7 +302,10 @@ export function recoverySettings(failure: RecoveryFailure): RecoveryNotice["sett
 }
 
 export function isTechnicalErrorMessage(message: string) {
-  return /Error invoking remote method|\bIPC\b|\b(?:ENOENT|ECONNREFUSED|ECONNRESET|EACCES)\b|control\.sock|service socket path|service requires explicit lifecycle restart|Host disconnected|Project Core unavailable|\n\s*at /i.test(
-    message,
+  return (
+    !!technicalCode(message) ||
+    /Error invoking remote method|\bIPC\b|\b(?:ENOENT|ECONNREFUSED|ECONNRESET|EACCES)\b|control\.sock|service socket path|service requires explicit lifecycle restart|Host disconnected|Project Core unavailable|\n\s*at /i.test(
+      message,
+    )
   );
 }

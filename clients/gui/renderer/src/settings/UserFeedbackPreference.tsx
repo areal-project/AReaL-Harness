@@ -1,3 +1,4 @@
+import { currentErrorText } from "../errors/currentErrorText.js";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { Switch } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
@@ -24,7 +25,7 @@ export function UserFeedbackPreference({
       await action("feedback", { operation: "preference", enabled });
       await refreshFeedbackAvailability(action);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
     } finally {
       setBusy(false);
     }

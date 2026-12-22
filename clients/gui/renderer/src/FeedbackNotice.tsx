@@ -1,13 +1,15 @@
 import {
   FeedbackNotice as View,
   Button,
+  CopyButton,
   Popover,
   PopoverContent,
   PopoverTitle,
   PopoverTrigger,
 } from "@areal/ui-web";
-import { useEffect, useId, useRef, type ComponentProps } from "react";
+import { useEffect, useId, useMemo, useRef, type ComponentProps } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
+import { safeDiagnostic, technicalCode, noticeText } from "./errors/errorCopy.js";
 import { dismissToast, toast } from "./state/toastBus.js";
 
 export function FeedbackNotice({
@@ -17,17 +19,35 @@ export function FeedbackNotice({
 }: ComponentProps<typeof View> & { transient?: boolean; requestId?: string }) {
   const { t } = useI18n();
   const instance = useId();
+  const message = noticeText(t, props.message);
+  const original = props.detail ?? (technicalCode(props.message) ? props.message : undefined);
+  const detail =
+    typeof original === "string" ? (safeDiagnostic(original) ?? t("errors.redacted")) : original;
+  const copy = useMemo(
+    () =>
+      typeof detail === "string" && (transient || !props.layout) ? (
+        <CopyButton
+          text={detail}
+          labels={{
+            copy: t("recovery.copy"),
+            copied: t("recovery.copied"),
+            failed: t("recovery.manualCopy"),
+          }}
+        />
+      ) : null,
+    [detail, transient, props.layout, t],
+  );
   const key = requestId
     ? `request:${requestId}:${props.tone}`
-    : `${props.id ?? instance}:${props.tone}:${props.message}`;
+    : `${props.id ?? instance}:${props.tone}:${message}`;
   const dismiss = useRef(props.onDismiss);
   dismiss.current = props.onDismiss;
   useEffect(() => {
-    if (!transient || !props.message) return;
-    toast(props.message, props.tone, {
+    if (!transient || !message) return;
+    toast(message, props.tone, {
       key,
       requestId: requestId,
-      actions: props.detail ? (
+      actions: detail ? (
         <>
           {props.actions}
           <Popover>
@@ -37,7 +57,8 @@ export function FeedbackNotice({
             <PopoverContent align="end">
               <PopoverTitle>{t("recovery.details")}</PopoverTitle>
               <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words">
-                {props.detail}
+                {detail}
+                {copy}
               </div>
             </PopoverContent>
           </Popover>
@@ -47,7 +68,7 @@ export function FeedbackNotice({
       ),
       onDismiss: () => dismiss.current?.(),
     });
-  }, [transient, key, props.message, props.tone, props.actions, props.detail, t]);
+  }, [transient, key, message, props.tone, props.actions, detail, copy, t]);
   useEffect(
     () => () => {
       if (transient) dismissToast(key);
@@ -66,6 +87,17 @@ export function FeedbackNotice({
       expandLabel={t("settings.settingsDisclosure.expand")}
       collapseLabel={t("settings.settingsDisclosure.collapse")}
       {...props}
+      message={message}
+      detail={
+        copy ? (
+          <>
+            <span>{detail}</span>
+            {copy}
+          </>
+        ) : (
+          detail
+        )
+      }
     />
   );
 }

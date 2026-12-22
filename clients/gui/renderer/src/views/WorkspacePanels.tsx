@@ -126,7 +126,7 @@ function usePanelTabLifecycle(props: WorkspacePanelsProps) {
       for (const name of names.filter(isTerminalTab))
         await closeTerminal(terminalOwner(project.id, threadId), name);
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(currentErrorText(cause));
       return false;
     }
     documents.forgetClosed(project.id, project.root, paths);

@@ -1,3 +1,4 @@
+import { currentTranslate } from "./errors/currentErrorText.js";
 import { DelayedVisible, TitleTooltip, Button } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { describeMoment } from "./scheduleText.js";
@@ -114,6 +115,16 @@ export function TaskRunConversations({
   latest.current = { scope, threadIds };
   const key = (threadId: string) => JSON.stringify([scope, threadId]);
 
+  // 首次读取可能还没有最终回复。实时订阅结束时让历史页重读本轮，包括同一 Run 恢复后的再次结算。
+  useEffect(() => {
+    if (!liveThreadId) return;
+    const id = JSON.stringify([scope, liveThreadId]);
+    const attempts = attempted.current;
+    return () => {
+      attempts.delete(id);
+    };
+  }, [scope, liveThreadId]);
+
   useEffect(() => {
     if (!readable) return;
     let live = true;
@@ -157,7 +168,7 @@ export function TaskRunConversations({
       }
     };
     void hydrate();
-    // 仅扫描新出现的 threadId；每个连接代际只读一次，失败由用户重试。
+    // 仅扫描未读或刚结束实时订阅的会话，失败由用户重试。
     const timer = window.setInterval(() => void hydrate(), 500);
     return () => {
       live = false;
@@ -230,7 +241,9 @@ export function TaskRunConversations({
                     ? "—"
                     : describeMoment(run.scheduledAt, t, runZone(run, task))}
                 </h4>
-                <span role="status">{statuses[run.status] ?? run.status}</span>
+                <span role="status">
+                  {statuses[run.status] ?? currentTranslate("errors.unknownStatus")}
+                </span>
               </header>
             </TitleTooltip>
             <p className="text-foreground-subtle" data-run-trigger={run.trigger ?? "scheduled"}>

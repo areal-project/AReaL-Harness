@@ -5,6 +5,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLocalTlsFixture } from "./desktop-network-smoke.mjs";
 import { readFixtureHost } from "./application-cleanup.mjs";
+import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { readCoreThread } from "./support/core-observation.mjs";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 
@@ -73,6 +74,12 @@ export function desktopSettingsSmoke(scratch, workspace) {
         const host = await readFixtureHost(env);
         assert.ok(host?.pid > 1, "fixture Host discovery is available");
         process.kill(host.pid, 0);
+        // 只把身份带出隔离世界，票据留在窗口内。共享写入使用工作台由 preload 引导的连接。
+        const owner = await getPage().evaluate(async () => {
+          const { hostId, generation } = await window.arealDesktop.getHostTicket();
+          return { hostId, generation };
+        });
+        assert.deepEqual(owner, { hostId: host.hostId, generation: host.generation });
         const native = await getPage().evaluate(() => window.arealDesktop.nativeState());
         assert.equal(native.connection.state, "ready");
         assert.deepEqual(native.projects, [], "Main does not own the project projection");
@@ -127,10 +134,13 @@ export function desktopSettingsSmoke(scratch, workspace) {
         const control = page.getByRole("switch", { name: label, exact: true });
         if (((await control.getAttribute("aria-checked")) === "true") !== value)
           await control.click();
-        await until(
-          async () => ((await persisted())[key] !== false) === value,
-          `Host saves ${key}`,
-        );
+        await until(async () => {
+          const settings = await persisted().catch((error) => {
+            if (error.code !== "ENOENT") throw error;
+            return null;
+          });
+          return settings && (settings[key] !== false) === value;
+        }, `Host saves ${key}`);
         await page.waitForFunction(
           ({ label, value }) =>
             [...document.querySelectorAll('[role="switch"]')].some(
@@ -148,22 +158,18 @@ export function desktopSettingsSmoke(scratch, workspace) {
         await button("常规").click();
       };
       const newTerminal = async () => {
-        const previous = await page
-          .locator(".terminal-pane")
-          .evaluate(
-            (element) =>
-              element.querySelector("[data-terminal-id]")?.getAttribute("data-terminal-id") ?? null,
-          );
+        const active = page.locator(".bottom-terminal .terminal-pane [data-terminal-id]");
+        const previous = await active.getAttribute("data-terminal-id");
+        assert.ok(previous, "bottom terminal has an attached Runtime process");
+        terminalIds.add(previous);
         await button("新建终端").click();
         await page.waitForFunction((previous) => {
           const current = document
-            .querySelector(".terminal-pane [data-terminal-id]")
+            .querySelector(".bottom-terminal .terminal-pane [data-terminal-id]")
             ?.getAttribute("data-terminal-id");
           return current && current !== previous;
         }, previous);
-        terminalIds.add(
-          await page.locator(".terminal-pane [data-terminal-id]").getAttribute("data-terminal-id"),
-        );
+        terminalIds.add(await active.getAttribute("data-terminal-id"));
       };
       const selectedThread = async () => {
         const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
@@ -172,6 +178,107 @@ export function desktopSettingsSmoke(scratch, workspace) {
       };
       const readThread = (threadId) => readCoreThread({ binary, env, gui, workspace, threadId });
       const nativeNotices = () => app().evaluate(() => globalThis.__settingsNativeNotices);
+      const verifySettings = async () => {
+        const projectId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
+        const threadId = await selectedThread();
+        const inspect = async () =>
+          (await call("manage", { operation: "inspect", projectId, threadId })).configuration;
+        const before = await inspect();
+        const appendInstructions = "Desktop settings fixture";
+        await call("configure", {
+          projectId,
+          threadId,
+          expectedRevision: before.revision,
+          options: { ...before.options, appendInstructions },
+        });
+        const after = await inspect();
+        assert.ok(after.revision > before.revision);
+        assert.equal(after.options.appendInstructions, appendInstructions);
+
+        const list = () => call("workspace", { operation: "worktreeList", projectId });
+        const tree = await list();
+        await call("workspace", {
+          operation: "worktreeSettings",
+          projectId,
+          ...tree.settings,
+          branchPrefix: "fixture",
+          expectedRevision: tree.revision,
+        });
+        const savedTree = await list();
+        assert.ok(savedTree.revision > tree.revision);
+        assert.equal(savedTree.settings.branchPrefix, "fixture");
+
+        const providers = () => call("providers", { operation: "list" });
+        const catalog = await providers();
+        const { id, baseUrl, protocol, enabled, models, parameters } = catalog.data.find(
+          (p) => p.id === "fixture",
+        );
+        const name = "Desktop fixture";
+        await call("providers", {
+          operation: "save",
+          expectedRevision: catalog.revision,
+          provider: { id, name, baseUrl, protocol, enabled, models, parameters },
+          authentication: "none",
+        });
+        const saved = await providers();
+        assert.notEqual(saved.revision, catalog.revision);
+        assert.equal(saved.data.find((p) => p.id === id).name, name);
+
+        const mcp = () => call("manage", { operation: "mcp" });
+        const initial = await mcp();
+        const server = { command: "/usr/bin/true", args: [] };
+        await call("manage", {
+          operation: "mcpSave",
+          name: "fixture",
+          server,
+          expectedRevision: initial.revision,
+        });
+        const installed = await mcp();
+        assert.ok(installed.revision > initial.revision);
+        const entry = installed.data.find((item) => item.name === "fixture");
+        assert.deepEqual(entry.server, server);
+        // 项目目录和用户插件库可能不同。按这次用户级写入的实际所有者核对启用状态。
+        const userPlugin = async () => {
+          const store = JSON.parse(
+            await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "plugins/state.json"), "utf8"),
+          );
+          return { revision: store.revision, enabled: store.user[entry.id] };
+        };
+        assert.deepEqual(await userPlugin(), { revision: installed.revision, enabled: true });
+        await call("manage", {
+          operation: "pluginConfigure",
+          projectId,
+          id: entry.id,
+          scope: "user",
+          enabled: false,
+          expectedRevision: installed.revision,
+        });
+        const disabled = await userPlugin();
+        assert.ok(disabled.revision > installed.revision);
+        assert.equal(disabled.enabled, false);
+        // 非空但超出 Host 文本长度上限，必须由插件命令明确拒绝，不能误把失联当成拒绝。
+        const rejected = await hostCommandResult(page, "manage", {
+          operation: "pluginConfigure",
+          id: "x".repeat(4097),
+          enabled: true,
+          scope: "user",
+          projectId,
+          expectedRevision: disabled.revision,
+        });
+        assert.equal(rejected.ok, false);
+        assert.equal(rejected.error.code, "INVALID_PARAMS");
+        assert.deepEqual(await userPlugin(), disabled);
+        assert.equal((await mcp()).revision, disabled.revision);
+        await call("manage", {
+          operation: "mcpRemove",
+          name: "fixture",
+          expectedRevision: disabled.revision,
+        });
+        assert.deepEqual((await mcp()).data, initial.data);
+        checks.push(
+          "Desktop preload Host: session, worktree, provider and MCP writes reread, invalid plugin id rejected",
+        );
+      };
       const closeTerminals = async (label) => {
         if (!(await page.locator(".terminal-pane").isVisible()))
           await page.keyboard.press("Control+Backquote");
@@ -273,7 +380,6 @@ export function desktopSettingsSmoke(scratch, workspace) {
           };
         });
         await general();
-        const permissionBefore = (await persisted()).permissionNotifications;
         await page.getByRole("switch", { name: "继承系统终端 Profile", exact: true }).waitFor();
         assert.equal(
           await page
@@ -300,6 +406,7 @@ export function desktopSettingsSmoke(scratch, workspace) {
           accelerationBefore,
           "GPU setting takes effect on next application launch",
         );
+        const permissionBefore = (await persisted()).permissionNotifications;
         await toggle("任务通知", "taskNotifications", false);
         assert.equal(
           (await persisted()).permissionNotifications,
@@ -330,6 +437,24 @@ export function desktopSettingsSmoke(scratch, workspace) {
             JSON.parse(localStorage.getItem("areal-gui:application-preferences") ?? "{}")
               .followUp === "steer",
         );
+        await button("外观").click();
+        await page
+          .getByRole("radiogroup", { name: "界面主题", exact: true })
+          .getByRole("radio", { name: "浅色", exact: true })
+          .click();
+        await until(
+          async () => (await page.evaluate(() => window.arealDesktop.theme())).id === "soft-glass",
+          "preload theme readback",
+        );
+        await button("浏览器").click();
+        const fullAddress = page.getByRole("switch", { name: "显示完整网址", exact: true });
+        assert.equal(await fullAddress.getAttribute("aria-checked"), "false");
+        await fullAddress.click();
+        await until(
+          async () => (await persisted()).browserFullAddress === true,
+          "browser preference persisted",
+        );
+        await button("常规").click();
         await capture("desktop-settings-saved");
         await button("返回应用").click();
         const muted = await sendCompleted("验证终端设置");
@@ -414,6 +539,7 @@ export function desktopSettingsSmoke(scratch, workspace) {
         const requestsBefore = received.length;
         await closeTerminals("before-restart");
         await general();
+        await button("自定义代理").click();
         await save("HTTP 代理", "httpProxy", "  http://127.0.0.1:9  ");
         await save(
           "不使用代理的地址",
@@ -441,7 +567,11 @@ export function desktopSettingsSmoke(scratch, workspace) {
         );
         await save("自定义证书", "httpProxyCaCertPath", "");
         await save("自定义证书", "httpProxyCaCertPath", caPath);
-        await save("HTTP 代理", "httpProxy", "");
+        await button("系统代理").click();
+        await until(
+          async () => (await persisted()).httpProxy === "",
+          "system proxy clears custom address",
+        );
         await save("不使用代理的地址", "httpProxyNoProxy", "");
         await button("返回应用").click();
         await doctor("before-close");
@@ -482,6 +612,12 @@ export function desktopSettingsSmoke(scratch, workspace) {
               join(scratch, "desktop-settings-chromium-tls.json"),
               JSON.stringify(chromium, null, 2),
             );
+            // 浏览器已由 Host 托管。旧分区不再受桌面网络策略管理，不得继承自定义根证书。
+            if (partition !== "default") {
+              assert.equal(result.accepted, false);
+              assert.equal(result.error, "net::ERR_CERT_AUTHORITY_INVALID");
+              continue;
+            }
             assert.equal(
               result.accepted,
               test.accepted,
@@ -515,7 +651,9 @@ export function desktopSettingsSmoke(scratch, workspace) {
           );
         }
         assert.equal(await textbox("终端字体").inputValue(), "Courier New");
-        for (const label of ["HTTP 代理", "不使用代理的地址"])
+        assert.equal(await button("系统代理").getAttribute("aria-pressed"), "true");
+        assert.equal(await textbox("HTTP 代理").count(), 0);
+        for (const label of ["不使用代理的地址"])
           assert.equal(
             await textbox(label).inputValue(),
             "",
@@ -542,9 +680,18 @@ export function desktopSettingsSmoke(scratch, workspace) {
         await button("返回应用").click();
         const terminalThread = await selectedThread();
         const projectId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
-        const activation = await call("connect", { projectId, threadId: terminalThread });
-        assert.equal(activation.state, "ready", "explicitly activate the persisted Thread's Core");
-        assert.ok(activation.serviceGeneration);
+        await call("connect", { projectId, threadId: terminalThread });
+        await until(
+          (snapshot) =>
+            snapshot.projects.some(
+              (project) =>
+                project.id === projectId &&
+                project.state?.connected &&
+                project.core?.serviceGeneration,
+            ),
+          "persisted Thread's Core is connected with a service generation",
+        );
+        assert.equal(await selectedThread(), terminalThread);
         assert.equal(received.length, requestsBefore, "Core activation does not submit a Turn");
         await button(/^更改权限/).click();
         await page.getByRole("menuitemradio", { name: /^完全访问/ }).click();
@@ -552,7 +699,16 @@ export function desktopSettingsSmoke(scratch, workspace) {
           const thread = await readThread(terminalThread);
           return thread.desktop?.configuration?.permissions?.resources === "deployment";
         }, "isolated Runtime curl fixture receives supported network permission");
-        await page.keyboard.press("Control+Backquote");
+        // Core 落盘不代表权限菜单已关闭。等同一会话的控件回显后，明确从按钮发出快捷键。
+        const fullAccess = page.getByRole("button", {
+          name: "更改权限 · 完全访问",
+          exact: true,
+          expanded: false,
+          disabled: false,
+        });
+        await fullAccess.waitFor();
+        assert.equal(await selectedThread(), terminalThread);
+        await fullAccess.press("Control+Backquote");
         await newTerminal();
         const terminalInput = page.locator(".terminal-pane .xterm-helper-textarea");
         await terminalInput.focus();
@@ -580,6 +736,9 @@ export function desktopSettingsSmoke(scratch, workspace) {
           JSON.stringify(tlsFixture.requests, null, 2),
         );
         await closeTerminals("after-restart");
+        assert.equal((await page.evaluate(() => window.arealDesktop.theme())).id, "soft-glass");
+        assert.equal((await persisted()).browserFullAddress, true);
+        await verifySettings();
         checks.push(
           "desktop settings: UI/Core save, trim/clear, invalid proxy/CA preserve saved state, actual completion notification routing enabled/disabled, preserved suboptions, rendered terminal custom/inherited/fallback font, GPU next-launch effect, cold persistence, Chromium TLS policy, Runtime curl custom CA, no replay",
         );

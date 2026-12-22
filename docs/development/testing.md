@@ -219,6 +219,8 @@ make gui-build
 python3 scripts/verification.py doctor --core "$PWD/.local/dev-bin/verification/areal" --report "$PWD/.scratch/verification/startup-1.json"
 ```
 
+Cloud 生命周期测试默认使用已部署的固定槽。仅从仓库根显式运行 `AREAL_CORE_BIN="$PWD/target/debug/areal" pnpm --dir clients/gui run test:cloud-lifecycle` 才启用 `source-target-debug`。该模式持有同一目录互斥锁，在运行前后分别执行 doctor，核对 Core、Runtime 和渲染器的输入与产物哈希。请勿在验收期间重新构建。源码结果只证明该构建路径的行为，固定槽失败不会自动切换模式。
+
 部署复用现有进程/打开文件检查，拒绝占用中、缺组件或构建后被改写的产物。验证助手在整轮测试期间持有同槽 `.verification-lock`，部署也使用此锁；锁不自动过期。异常退出后先读取 `owner.json`、确认进程和本轮服务已停止，再处理残留锁。原本机固定路径部署与 doctor 入口调用这些受控实现，不能以测试目录隔离代替构建身份核验。直接 `cargo build` 不产生同批回执，应使用 `make build`。
 
 macOS 固定产物还包含 `shells/bash`、`shells/sh`、构建元数据、GPL 许可与对应源码包。构建回执沿发行打包校验私有 shell 来源并记录全部文件的 SHA256；部署在同一槽锁内复制，doctor 核对文件完整性。缺少或篡改这些文件会拒绝验证，Runtime 不回退到系统 Bash。Linux 保持原有 Runtime 与 reaper 闭包。
@@ -255,6 +257,12 @@ CI smoke 执行器与共享源码 Electron fixture 在产品场景启动前自�
 证据目录的 `folder-vision-evidence.json` 按阶段记录目录接收、Runtime 读取、模型载荷和 `visualRecognition: not_run`；同目录保留 `manifest.json`、`model-requests.json`、`authoritative-history.json` 与审批截图。`test:composer-folder-vision-contract` 检查证据断言会拒绝缺图、重复图、失败工具和扩大权限。这些通过结果只证明目录到模型输入的链路；真实视觉识别仍须按上述完整成功条件，以已授权的视觉模型逐张核对最终回答，不能把确定性模型输出计为识别通过。
 
 工具契约回归为 `cargo test -p areal-engine --lib read_tools_request_only_additional_read_roots` 和 `cargo test -p areal-engine --lib read_permission_admission_rejects_write_and_network_fields`。零写/禁网下真实文本读取和搜索回归为 `AREAL_TEST_BIN_DIR=/absolute/verified/bundle cargo test -p areal-engine --features native-tests --lib read_helpers_work_without_write_or_network_permissions`。这些回归不替代真实桌面媒体链和真实视觉模型验收；保存源码与产物身份、审批 Scope、工具媒体摘要、模型图片摘要及最终回答，凭据不进入证据。
+
+## macOS 实包原地升级手工验收
+
+准备两个不同的已签名应用包和全新的证据目录，运行 `pnpm --dir clients/gui run test:packaged-upgrade --old-app "$OLD_APP" --new-app "$APP" --evidence "$E/upgrade"`。驱动把两个输入复制到 `target/` 下的临时安装位，等待原对话完成后在同一路径交换包，确认 B 首启和重启都产生新进程与 Host 代际，重读原对话、通知偏好与暂停任务。逐次记录原停止请求、完成回执、锁释放及清理前存活进程。使用隔离合成数据、本地模型和浏览器模拟钥匙串，不验 Remote 真实凭据，不进入 CI 必需冒烟。
+
+正式八项 `scripts/release-acceptance-summary.py --strict` 传完整 40 位 `--candidate-revision`、版本与签名后可执行文件的 SHA-256（`--artifact-sha`）。用 `--old-artifact-sha` 单独固定 A，`--upgrade-and-recovery` 指向升级 `manifest.json`。生命周期、升级和 `l4-blind-critique` 使用版本 1 的报告，分项、修订号、文件哈希必须对应，签名和通过标志为真。B 身份须包含版本、可执行路径、已验证签名、签发者和团队，源码干净且已公证。A 需已验证的 Developer ID 签名或公证。终态须完成且无残留进程。每个关键帧使用报告目录内独立 PNG 相对路径和 SHA-256。三项依次要求 `launch/reopen`、`oldBusy/oldIdle/newReady/newLazy/restart`、`light/dark`。视觉盲审要求 `level=release`。ad-hoc 演练和 `--local-package` 都不能证明正式发布就绪。
 
 ## GUI 测试清单与平台资格
 
