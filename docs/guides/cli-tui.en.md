@@ -236,10 +236,12 @@ areal exec --resume SESSION_ID 'Continue the previous analysis'
 | `areal: command not found` | Check PATH with `command -v areal`. Add `~/.local/bin` for standalone installation, or follow Homebrew shell setup instructions. |
 | Old version after upgrading | Check `command -v areal` and `areal --version`. Run `hash -r` in Bash/Zsh and check whether another installation shadows the new entry point. |
 | `MODEL_NOT_CONFIGURED` | Check the default provider and model. Use `--model 'PROVIDER_ID:MODEL_ID'` to select an API model configured in the current Core. |
-| `CREDENTIAL_UNAVAILABLE` | Set the variable named by `api_key_env` in the terminal that starts Core. Independent CLI startup does not automatically read GUI-encrypted credentials. Do not treat encrypted files as plaintext keys. |
+| `CREDENTIAL_UNAVAILABLE` | Export the variable named by `api_key_env` before launch or unlock and authorize Keychain in the desktop app. Use `--model` to choose another provider. |
 | `401` / `403` | Check key validity, service URL, and access to the model. Never include keys in issue reports. |
 | Failure after changing a terminal key | A new owned `areal exec` uses the new environment. Explicitly restart a shared service after tasks finish. `Ctrl-R` only reconnects; it does not update the service environment. |
 | Tools wait for approval or are denied | Use the TUI for human approvals. A non-interactive CLI without an answer channel cannot approve tools. |
 | Disconnection or unknown submission outcome | Reconnect and inspect the original session. Do not immediately resubmit a task that changes files. |
+
+`areal models --json` reports offline evidence in `credentialBinding`. The existing `available` flag includes `vault_bound_unverified`. This means a local binding exists, while execution still requires a successful Host read. Validation and setup use the same check without launching Host or decrypting secrets. External configurations and separate service homes require their own environment variables. A valid environment value takes priority over a Vault binding.
 
 `areal config validate` checks configuration format and constraints, not model connectivity. Use the first read-only task to check a real model call. Preserve exit codes and stderr when reporting failures, and remove credentials. Run `areal --help`, `areal exec --help`, or `areal service --help` for more options.

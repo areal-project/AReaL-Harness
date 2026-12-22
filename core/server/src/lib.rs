@@ -142,13 +142,24 @@ pub struct ConfigCli {
     command: ConfigCommand,
 }
 
+type BindingCheck = fn(&ConfigInputs, &ResolvedCoreConfig) -> Result<Option<&'static str>>;
+
 pub async fn diagnose(args: ConfigCli) -> Result<()> {
+    diagnose_with_binding(args, |inputs, config| {
+        config.credential(inputs)?;
+        Ok(None)
+    })
+    .await
+}
+
+pub async fn diagnose_with_binding(args: ConfigCli, check: BindingCheck) -> Result<()> {
     run_configured(
         Args {
             config: args.config,
             ..Args::default()
         },
         Some(args.command),
+        Some(check),
     )
     .await
 }
@@ -205,10 +216,14 @@ pub struct Args {
 }
 
 pub async fn run(args: Args) -> Result<()> {
-    run_configured(args, None).await
+    run_configured(args, None, None).await
 }
 
-async fn run_configured(mut args: Args, diagnostic: Option<ConfigCommand>) -> Result<()> {
+async fn run_configured(
+    mut args: Args,
+    diagnostic: Option<ConfigCommand>,
+    check: Option<BindingCheck>,
+) -> Result<()> {
     let cli = std::mem::take(&mut args.config);
     let management = cli.management;
     let no_deployment_mcp = cli.no_deployment_mcp;
@@ -263,6 +278,7 @@ async fn run_configured(mut args: Args, diagnostic: Option<ConfigCommand>) -> Re
         }
         other => other,
     };
+    let mut binding = None;
     let (mut resolved, model_document, mut execution_error) = if cli.history_only {
         anyhow::ensure!(
             args.service_info.is_some(),
@@ -286,6 +302,12 @@ async fn run_configured(mut args: Args, diagnostic: Option<ConfigCommand>) -> Re
         (
             if management {
                 areal_config::load_management_config(&inputs)?
+            } else if matches!(diagnostic, Some(ConfigCommand::Validate))
+                && let Some(check) = check
+            {
+                let config = areal_config::load_config_structure(&inputs)?;
+                binding = check(&inputs, &config)?;
+                config
             } else {
                 load_config(&inputs)?
             },
@@ -335,7 +357,9 @@ async fn run_configured(mut args: Args, diagnostic: Option<ConfigCommand>) -> Re
         );
         match command {
             ConfigCommand::Models { .. } => unreachable!(),
-            ConfigCommand::Validate => println!("Configuration is valid"),
+            ConfigCommand::Validate => {
+                println!("Configuration is valid{}", binding.unwrap_or_default())
+            }
             ConfigCommand::Show { sources } => println!(
                 "{}",
                 serde_json::to_string_pretty(&config.diagnostic(sources))?

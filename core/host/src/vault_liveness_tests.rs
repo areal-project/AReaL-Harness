@@ -387,6 +387,60 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
             .await
             .unwrap();
     }
+    // A 的非交互成功读可复用，B 首读逐项注入失败。选择 B 也必须到达历史启动边界。
+    let b = deferred[0];
+    let a = "AREAL_CREDENTIAL_arena";
+    for code in [
+        "storageAuthorizationRequired",
+        "storageLocked",
+        "storageMissing",
+        "credentialHostRestartRequired",
+        "envelopeCorrupted",
+        "storageBusy",
+        "storageTimeout",
+    ] {
+        host.migration.vault.read_failure.set(Some(code));
+        for selected in [a, b] {
+            let mut launch = arena.clone();
+            let inputs = launch.launch_inputs.as_mut().unwrap();
+            inputs.options.api_key_env = Some(selected.into());
+            inputs.credential_names.retain(|n| n != deferred[1]);
+            launch.credentials.insert(b.into(), String::new());
+            let before = host.migration.vault.backend_read_count();
+            let failure = host.ensure_inner(&launch).await.unwrap_err();
+            assert!(
+                failure.to_string().contains("missing activation receipt"),
+                "{failure:#}"
+            );
+            assert_eq!(host.migration.vault.backend_read_count(), before + 1);
+            let slots = host.slots.borrow();
+            let slot = &slots["project"];
+            assert_eq!(slot.credentials[a], "synthetic-arena");
+            assert!(!slot.credentials.contains_key(b));
+            assert_eq!(slot.last_credential_issues[b], code);
+        }
+        let mut launch = arena.clone();
+        launch
+            .launch_inputs
+            .as_mut()
+            .unwrap()
+            .credential_names
+            .retain(|n| n != deferred[1]);
+        launch
+            .credentials
+            .insert(b.into(), "synthetic-override".into());
+        let before = host.migration.vault.backend_read_count();
+        let failure = host.ensure_inner(&launch).await.unwrap_err();
+        assert!(
+            failure.to_string().contains("missing activation receipt"),
+            "{failure:#}"
+        );
+        assert_eq!(host.migration.vault.backend_read_count(), before);
+        let slots = host.slots.borrow();
+        assert!(slots["project"].last_credential_issues.is_empty());
+        assert!(!slots["project"].credentials.contains_key(b));
+    }
+    host.migration.vault.read_failure.set(None);
     for selected in deferred {
         let mut explicit = arena.clone();
         explicit.launch_inputs.as_mut().unwrap().options.api_key_env = Some(selected.into());

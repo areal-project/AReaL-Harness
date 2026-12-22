@@ -652,6 +652,47 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         host.slots.borrow()[&project].credentials[reference],
         "vault-secret"
     );
+    // 绑定槽在途时保留旧缓存，调用方的非空覆盖仍可用于本次启动。
+    host.migration
+        .vault
+        .set_flight_for_test("bound-write", Some(json!({"slot":credential_slot})));
+    let pending = host.ensure_inner(&input).await.unwrap_err();
+    host.migration
+        .vault
+        .set_flight_for_test("bound-write", None);
+    assert!(pending.to_string().contains("missing activation receipt"));
+    {
+        let slots = host.slots.borrow();
+        let slot = &slots[&project];
+        assert_eq!(slot.credentials[reference], "vault-secret");
+        assert!(!slot.last_credential_issues.contains_key(reference));
+        assert!(
+            slot.last_prepared_inputs
+                .as_ref()
+                .unwrap()
+                .credential_names
+                .iter()
+                .any(|name| name == reference)
+        );
+    }
+    // 即使已有项目绑定，外部配置也不能复用该槽。
+    let mut external = input.clone();
+    external.credentials.clear();
+    let launch = external.launch_inputs.as_mut().unwrap();
+    launch.config_path = saved.config_path.clone();
+    launch.options.config = saved.options.config.clone();
+    let failure = host.ensure_inner(&external).await.unwrap_err();
+    assert!(failure.to_string().contains("missing activation receipt"));
+    assert!(
+        !host.slots.borrow()[&project]
+            .credentials
+            .contains_key(reference)
+    );
+    let _ = host.ensure_inner(&input).await.unwrap_err();
+    assert_eq!(
+        host.slots.borrow()[&project].credentials[reference],
+        "vault-secret"
+    );
     let gui_input = Ensure {
         project_id: gui_registration.project_id.clone(),
         ..input.clone()

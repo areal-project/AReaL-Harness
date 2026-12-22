@@ -450,7 +450,7 @@ where
                                 .is_some_and(|v| v.is_object() || v == &Value::Bool(true));
                             let _ = out_tx.send(protocol::jsonrpc_result(
                                 id,
-                                protocol::initialize_result(&params["clientCapabilities"], backend.options.config.as_deref()),
+                                protocol::initialize_result(&params["clientCapabilities"], backend.options.config.as_deref(),backend.service_home_override().as_deref()),
                             ));
                         }
                     }

@@ -307,6 +307,8 @@ struct Slot {
     migration: Option<Value>,
     credentials: BTreeMap<String, String>,
     imported_credentials: BTreeSet<String>,
+    // 仅保留本代覆盖值的摘要来判断复用，下一代必须重新提供凭据。
+    active_overrides: BTreeMap<String, String>,
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
     probe_failures: u8,
@@ -315,6 +317,8 @@ struct Slot {
     /// 供单测观察 `prepare_activation` 产出的投影启动输入（未进入 `before_launch` 前不会提前写盘 `inputs.json`）。
     #[cfg(test)]
     last_prepared_inputs: Option<LaunchInputs>,
+    #[cfg(test)]
+    last_credential_issues: BTreeMap<String, &'static str>,
 }
 #[derive(Default)]
 struct StopAdmission {
@@ -375,12 +379,15 @@ impl Slot {
             migration: None,
             credentials: BTreeMap::new(),
             imported_credentials: BTreeSet::new(),
+            active_overrides: BTreeMap::new(),
             live_ensure: None,
             live_idle_stop: None,
             probe_failures: 0,
             last_activity_unavailable: None,
             #[cfg(test)]
             last_prepared_inputs: None,
+            #[cfg(test)]
+            last_credential_issues: BTreeMap::new(),
         }
     }
 }
@@ -2177,10 +2184,12 @@ impl Host {
         result
     }
     fn uses_shared_host_config(&self, inputs: &LaunchInputs) -> bool {
-        let shared = self.home.join("config.toml");
-        inputs.config_home == self.home
-            && inputs.config_path.as_deref().is_none_or(|p| p == shared)
-            && inputs.options.config.as_deref().is_none_or(|p| p == shared)
+        [
+            inputs.config_path.as_deref(),
+            inputs.options.config.as_deref(),
+        ]
+        .into_iter()
+        .all(|path| crate::migration::shared_config(&self.home, &inputs.config_home, path))
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -3392,12 +3401,17 @@ impl Host {
     }
     async fn finish_ensure(&self, input: &Ensure, scheduled: bool, digest: &str) -> Result<Value> {
         let result = self.ensure_inner(input).await;
-        if result.is_err() {
-            self.slots
-                .borrow_mut()
-                .get_mut(&input.project_id)
-                .unwrap()
-                .state = "unavailable".into();
+        if let Err(cause) = &result {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(&input.project_id).unwrap();
+            let refused_reuse = slot.state == "ready"
+                && slot.service.is_some()
+                && cause
+                    .downcast_ref::<wire::Error>()
+                    .is_some_and(|e| e.code == "configurationConflict");
+            if !refused_reuse {
+                slot.state = "unavailable".into();
+            }
         }
         let result = self.finish_mutation(&input.request_id, digest, result);
         if !scheduled && input.launch_inputs.is_some() {
@@ -3445,6 +3459,67 @@ impl Host {
         }
         let registration = self.slots.borrow()[&input.project_id].registration.clone();
         crate::space::validate_workspace(&self.home, &registration.workspace)?;
+        // 在读取任何槽或更新项目缓存前拒绝冲突，保留运行实例的完整凭据视图。
+        let overrides: BTreeMap<_, _> = input
+            .credentials
+            .iter()
+            .filter(|(name, value)| {
+                name.starts_with("AREAL_CREDENTIAL_")
+                    && !value.trim().is_empty()
+                    && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            })
+            .map(|(name, value)| (name.clone(), storage::digest(value.as_bytes())))
+            .collect();
+        let service_id = Self::service_id(&registration);
+        let directory = storage::registry(&self.home, &service_id)?;
+        let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
+        let current = if let Some(previous) = &previous {
+            ensure!(
+                previous.identity.data_dir == registration.data_dir
+                    && previous.identity.workspace == registration.workspace
+                    && previous.identity.service_id == service_id,
+                error(
+                    "migrationBlocked",
+                    "service identity differs from registered project"
+                )
+            );
+            if let Some(Owner::Host {
+                host_id,
+                generation,
+            }) = &previous.owner
+            {
+                ensure!(
+                    host_id == &self.identity.host_id && uuid::Uuid::parse_str(generation).is_ok(),
+                    error(
+                        "migrationBlocked",
+                        "service belongs to another Host identity"
+                    )
+                );
+            }
+            Some(
+                areal_local_service::activation_status(&self.home, previous, &self.owner())
+                    .await
+                    .map_err(|cause| {
+                        error(
+                            "migrationBlocked",
+                            format!("cannot inspect existing service {service_id}: {cause:#}"),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        if current.as_ref().is_some_and(|s| s.state == State::Ready)
+            && self.slots.borrow()[&input.project_id].active_overrides != overrides
+        {
+            return Err(error(
+                "configurationConflict",
+                format!(
+                    "{}: credential override changed. Restart the idle service or use a separate data directory.",
+                    areal_local_service::CONFIGURATION_CONFLICT
+                ),
+            ));
+        }
         let saved_path = self
             .home
             .join("host/launch")
@@ -3501,9 +3576,22 @@ impl Host {
                 }
             }
         }
-        let credential_source = self
-            .migration
-            .shared_credential_source(&registration, uses_shared_host_config)?;
+        // 外部配置不借用项目凭据。未指定配置文件时，已发布的项目绑定独立于默认配置目录。
+        let external_config = !uses_shared_host_config
+            && (inputs.config_path.is_some() || inputs.options.config.is_some());
+        let bound_source =
+            if external_config && matches!(registration.source, crate::ProjectSource::Cli) {
+                None
+            } else {
+                self.migration.credential_source(&registration)?
+            };
+        let project_bound = bound_source.is_some();
+        let credential_source = match bound_source {
+            Some(source) => Some(source),
+            None => self
+                .migration
+                .fallback_credential_source(&registration, uses_shared_host_config)?,
+        };
         if let crate::ProjectSource::Gui { .. } = registration.source
             && let Some(source) = &credential_source
         {
@@ -3535,6 +3623,7 @@ impl Host {
             "invalidRequest: credentials must be named by launch inputs"
         );
 
+        let mut issues = BTreeMap::new();
         let mut deferred_credentials = BTreeSet::new();
         let mut imported_credentials = BTreeMap::new();
         let mut pending_credentials = Vec::new();
@@ -3542,17 +3631,13 @@ impl Host {
             if let Some(source) = &credential_source
                 && name.starts_with("AREAL_CREDENTIAL_")
             {
-                let credential_slot = if name == "AREAL_CREDENTIAL_areal_openai" {
-                    crate::vault::Slot::SubscriptionTransport {
-                        source_id: source.clone(),
-                    }
-                } else {
-                    crate::vault::Slot::ProviderCredential {
-                        source_id: source.clone(),
-                        reference: name.clone(),
-                    }
-                };
+                // 项目绑定的缓存仍须跟踪 Vault 更新和撤销，调用方覆盖值仅用于本次启动。
+                if !project_bound && overrides.contains_key(name) {
+                    continue;
+                }
+                let credential_slot = crate::vault::Slot::model(source, name);
                 if self.migration.vault.slot_in_flight(&credential_slot) {
+                    issues.insert(name.clone(), "storageBusy");
                     deferred_credentials.insert(name.clone());
                     continue;
                 }
@@ -3574,33 +3659,24 @@ impl Host {
         for (name, outcome) in credential_results {
             let credential = match outcome {
                 Ok(value) => value,
-                Err(cause)
-                    if cause
+                Err(cause) => {
+                    let code = cause
                         .downcast_ref::<wire::Error>()
-                        .is_some_and(|error| error.code == "migrationPending") =>
-                {
-                    deferred_credentials.insert(name);
-                    continue;
-                }
-                Err(cause)
-                    if cause.downcast_ref::<wire::Error>().is_some_and(|error| {
-                        matches!(
-                            error.code,
-                            "storageLocked" | "storageMissing" | "storageAuthorizationRequired"
-                        )
-                    }) =>
-                {
-                    eprintln!("Host project credential unavailable: {cause}");
+                        .map_or("unknown", |e| e.code);
+                    issues.insert(name.clone(), code);
+                    if code == "migrationPending" {
+                        deferred_credentials.insert(name);
+                        continue;
+                    }
                     None
                 }
-                Err(cause) => return Err(cause),
             };
             imported_credentials.insert(name, credential);
         }
         for (name, value) in environment_credentials {
             imported_credentials.insert(name, Some(value));
         }
-        let credentials = {
+        let mut credentials: BTreeMap<_, _> = {
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
             for name in std::mem::take(&mut slot.imported_credentials) {
@@ -3614,7 +3690,7 @@ impl Host {
                 input
                     .credentials
                     .iter()
-                    .filter(|(name, _)| !deferred_credentials.contains(*name))
+                    .filter(|(name, _)| !name.starts_with("AREAL_CREDENTIAL_"))
                     .map(|(name, value)| (name.clone(), value.clone())),
             );
             for (name, value) in imported_credentials {
@@ -3631,49 +3707,14 @@ impl Host {
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect()
         };
+        for name in overrides.keys() {
+            issues.remove(name);
+            credentials.insert(name.clone(), input.credentials[name].clone());
+        }
         // 在途或迁移中凭据只从本次启动投影暂缓，历史启动不清除缓存或改写原回执。
         inputs
             .credential_names
-            .retain(|name| !deferred_credentials.contains(name));
-        let service_id = Self::service_id(&registration);
-        let directory = storage::registry(&self.home, &service_id)?;
-        let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
-        let current = if let Some(previous) = &previous {
-            ensure!(
-                previous.identity.data_dir == registration.data_dir
-                    && previous.identity.workspace == registration.workspace
-                    && previous.identity.service_id == service_id,
-                error(
-                    "migrationBlocked",
-                    "service identity differs from registered project"
-                )
-            );
-            if let Some(Owner::Host {
-                host_id,
-                generation,
-            }) = &previous.owner
-            {
-                ensure!(
-                    host_id == &self.identity.host_id && uuid::Uuid::parse_str(generation).is_ok(),
-                    error(
-                        "migrationBlocked",
-                        "service belongs to another Host identity"
-                    )
-                );
-            }
-            Some(
-                areal_local_service::activation_status(&self.home, previous, &self.owner())
-                    .await
-                    .map_err(|cause| {
-                        error(
-                            "migrationBlocked",
-                            format!("cannot inspect existing service {service_id}: {cause:#}"),
-                        )
-                    })?,
-            )
-        } else {
-            None
-        };
+            .retain(|name| !deferred_credentials.contains(name) || overrides.contains_key(name));
         if using_saved_inputs
             && current
                 .as_ref()
@@ -3691,6 +3732,15 @@ impl Host {
         #[cfg(test)]
         if let Some(slot) = self.slots.borrow_mut().get_mut(&input.project_id) {
             slot.last_prepared_inputs = Some(prepared.saved.clone());
+            slot.last_credential_issues = issues.clone();
+        }
+        if let Some(context) = prepared.spec.context.as_mut() {
+            for (name, code) in issues {
+                context.environment.insert(
+                    areal_engine::model::credential_issue_key(&name).into(),
+                    code.into(),
+                );
+            }
         }
         prepared.spec.owner = Some(self.owner());
         let launch_generation = uuid::Uuid::new_v4().to_string();
@@ -3832,6 +3882,11 @@ impl Host {
             self.launch_handoff(&input.request_id, &launch_generation, false)?;
             prepared.commit_inputs()?;
             self.launch_handoff(&input.request_id, &launch_generation, true)?;
+            self.slots
+                .borrow_mut()
+                .get_mut(&input.project_id)
+                .unwrap()
+                .active_overrides = overrides.clone();
             inputs_committed.set(true);
             activation_checked.set(true);
             Ok(())
@@ -4327,6 +4382,7 @@ impl Host {
             slot.lifetime = None;
             slot.state = "stopped".into();
             slot.service = None;
+            slot.active_overrides.clear();
         }
         self.changed();
         self.schedules.connections.changed.notify_waiters();
@@ -4385,6 +4441,7 @@ impl Host {
             slot.writer = None;
             slot.lifetime = None;
             slot.service = None;
+            slot.active_overrides.clear();
             slot.state = "stopped".into();
             json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"completed"})
         } else {

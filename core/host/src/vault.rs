@@ -97,6 +97,19 @@ struct Replace {
 }
 
 impl Slot {
+    pub(crate) fn model(source: &str, name: &str) -> Self {
+        if name == "AREAL_CREDENTIAL_areal_openai" {
+            Self::SubscriptionTransport {
+                source_id: source.into(),
+            }
+        } else {
+            Self::ProviderCredential {
+                source_id: source.into(),
+                reference: name.into(),
+            }
+        }
+    }
+
     pub fn source_id(&self) -> Result<&str> {
         let source = match self {
             Self::ProviderCredential {
@@ -848,7 +861,7 @@ impl Vault {
         self.idle()?;
         self.state_seed(slot, migration.vault_seed(slot)?)
     }
-    fn state_seed(&self, slot: &Slot, seed: Option<Receipt>) -> Result<SlotState> {
+    fn stored_state(&self, slot: &Slot) -> Result<Option<SlotState>> {
         if let Some(state) = storage::read_json::<SlotState>(&self.state_path(slot)?)
             .map_err(Self::stored_read_error)?
         {
@@ -860,6 +873,19 @@ impl Vault {
                         .is_none_or(|id| wire::request_id(id).is_ok()),
                 error("envelopeCorrupted", "invalid vault slot metadata")
             );
+            return Ok(Some(state));
+        }
+        Ok(None)
+    }
+    pub(crate) fn bound_offline(&self, slot: &Slot, seed: Option<Receipt>) -> Result<bool> {
+        // 已落盘的撤销优先于迁移回执，离线查询不能触发惰性物化。
+        if let Some(state) = self.stored_state(slot)? {
+            return Ok(state.revision > 0 && state.entry_id.is_some());
+        }
+        Ok(seed.is_some_and(|r| r.revision > 0 && wire::request_id(&r.entry_id).is_ok()))
+    }
+    fn state_seed(&self, slot: &Slot, seed: Option<Receipt>) -> Result<SlotState> {
+        if let Some(state) = self.stored_state(slot)? {
             return Ok(state);
         }
         let state = SlotState {

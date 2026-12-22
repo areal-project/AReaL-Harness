@@ -1,13 +1,10 @@
 //! 快速只读模型目录查询：直接读取 `config.toml` 与符合 Host 来源边界的凭据槽位元数据，不启动服务或写入状态目录。
 use anyhow::Result;
-use areal_config::{
-    ConfigInputs, ConfigOverrides,
-    models::{self, CredentialState},
-};
+use areal_config::{ConfigInputs, ConfigOverrides, models};
+use areal_host::{CredentialBinding, OfflineBindings};
 use serde::Serialize;
-use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     io::Write,
     path::{Path, PathBuf},
@@ -35,6 +32,7 @@ pub struct ModelEntry {
     pub name: String,
     pub reasoning_efforts: Vec<String>,
     pub available: bool,
+    pub credential_binding: CredentialBinding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -85,32 +83,20 @@ pub fn collect_models_with_service_home(
         config_file,
         overrides: ConfigOverrides::default(),
     };
-    let selected_config = models::config_path(&inputs)?;
-    let service_home = override_service_home
-        .map(Path::to_path_buf)
-        .or_else(|| resolve_service_home(homedir, env));
-    let stored_refs =
-        read_eligible_vault_credential_references(service_home.as_deref(), &selected_config);
-    let stored_list: Vec<String> = stored_refs.iter().cloned().collect();
-    let (catalog, resolved) = models::read_resolved(&inputs, &stored_list)?;
-
+    let (catalog, resolved) = models::read_resolved(&inputs, &[])?;
+    let bindings = OfflineBindings::new(&inputs, &resolved, override_service_home);
     let mut entries = Vec::new();
     for provider in &catalog.data {
         if !provider.enabled {
             continue;
         }
-        let cred_state = catalog.credential_states.get(&provider.id);
         let api_key_env =
             if resolved.model.provider == provider.id && !resolved.model.name.is_empty() {
                 resolved.model.api_key_env.as_deref()
             } else {
                 provider.api_key_env.as_deref()
             };
-        let provider_available = matches!(
-            cred_state,
-            Some(CredentialState::NotRequired | CredentialState::Available)
-        ) || api_key_env.is_some_and(|name| stored_refs.contains(name));
-
+        let credential_binding = bindings.resolve(&inputs, api_key_env);
         for model in &provider.models {
             if !model.enabled {
                 continue;
@@ -125,7 +111,8 @@ pub fn collect_models_with_service_home(
                 provider_id: provider.id.clone(),
                 name,
                 reasoning_efforts,
-                available: provider_available,
+                available: credential_binding.bound(),
+                credential_binding,
             });
         }
     }
@@ -138,18 +125,14 @@ pub fn collect_models_with_service_home(
         } else {
             resolved.model.provider.clone()
         };
-        let available = match resolved.model.api_key_env.as_deref() {
-            None => true,
-            Some(name) => {
-                areal_config::credential_value(env, name).is_some() || stored_refs.contains(name)
-            }
-        };
+        let credential_binding = bindings.resolve(&inputs, resolved.model.api_key_env.as_deref());
         entries.push(ModelEntry {
             id: format!("{provider_id}:{}", resolved.model.name),
             provider_id,
             name: resolved.model.name.clone(),
             reasoning_efforts: default_reasoning_efforts(),
-            available,
+            available: credential_binding.bound(),
+            credential_binding,
         });
     }
 
@@ -214,130 +197,23 @@ fn model_reasoning_efforts(capabilities: Option<&models::ModelCapabilities>) -> 
     }
 }
 
-fn resolve_service_home(
-    homedir: Option<&Path>,
-    env: &BTreeMap<OsString, OsString>,
-) -> Option<PathBuf> {
-    if let Some(value) = env.get(std::ffi::OsStr::new("AREAL_HARNESS_SERVICE_HOME"))
-        && !value.is_empty()
-    {
-        return Some(PathBuf::from(value));
-    }
-    if let Some(value) = env.get(std::ffi::OsStr::new("AREAL_HARNESS_HOME"))
-        && !value.is_empty()
-    {
-        return Some(PathBuf::from(value));
-    }
-    homedir.map(|dir| dir.join(".areal"))
-}
+pub const VAULT_NOTE: &str =
+    "; credential bound in local Host Vault (runtime availability verified on connect)";
 
-fn paths_match(a: &Path, b: &Path) -> bool {
-    let ca = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
-    let cb = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
-    ca == cb
-}
-
-/// 按 Host `uses_shared_host_config`、`shared_credential_source` 与 `subscription_owner` 规则做只读来源判定：
-/// 仅当所选配置就是 `<service_home>/config.toml` 且 `<service_home>/host/imports` 下恰好存在
-/// 唯一就绪来源时，才承认该来源对应的 `providerCredential` 与已登记订阅主体的 `subscriptionTransport` 槽位；
-/// 外部配置、隔离宿主或多来源歧义一律保守视为不可用。
-fn read_eligible_vault_credential_references(
-    service_home: Option<&Path>,
-    selected_config: &Path,
-) -> BTreeSet<String> {
-    let mut refs = BTreeSet::new();
-    let Some(home) = service_home else {
-        return refs;
+pub fn validate_binding(
+    inputs: &ConfigInputs,
+    config: &areal_config::ResolvedCoreConfig,
+) -> Result<Option<&'static str>> {
+    let Some(name) = config.model.api_key_env.as_deref() else {
+        return Ok(None);
     };
-    let shared_config = home.join("config.toml");
-    if !paths_match(selected_config, &shared_config) {
-        return refs;
-    }
-    let Some(sole_source) = sole_ready_credential_source(home) else {
-        return refs;
-    };
-    let has_subscription_owner = std::fs::read(
-        home.join("host/subscription-owners")
-            .join(format!("{sole_source}.json")),
-    )
-    .ok()
-    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    .is_some_and(|v| v.is_object());
-    let slots_dir = home.join("host/vault-slots");
-    let Ok(entries) = std::fs::read_dir(&slots_dir) else {
-        return refs;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let has_entry = value
-            .get("entryId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.is_empty());
-        if !has_entry {
-            continue;
-        }
-        let slot = &value["slot"];
-        if slot["kind"] == "providerCredential"
-            && slot["sourceId"].as_str() == Some(sole_source.as_str())
-            && let Some(reference) = slot["reference"].as_str()
-            && !reference.is_empty()
-        {
-            refs.insert(reference.to_owned());
-        } else if slot["kind"] == "subscriptionTransport"
-            && slot["sourceId"].as_str() == Some(sole_source.as_str())
-            && has_subscription_owner
-        {
-            refs.insert("AREAL_CREDENTIAL_areal_openai".to_owned());
-        }
-    }
-    refs
-}
-
-fn sole_ready_credential_source(home: &Path) -> Option<String> {
-    let imports_dir = home.join("host/imports");
-    let Ok(entries) = std::fs::read_dir(&imports_dir) else {
-        return None;
-    };
-    let mut ready_sources = BTreeSet::new();
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(dir.join("record.json")) else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let Some(source_id) = record["sourceId"].as_str().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let phase_registered = record["phase"].as_str() == Some("registered");
-        let has_committed = dir.join("committed.json").is_file();
-        let has_source_published = std::fs::read(dir.join("source-published.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .is_some_and(|pub_doc| {
-                pub_doc["version"] == 1 && pub_doc.get("projectId").is_none_or(Value::is_null)
-            });
-        if phase_registered || has_committed || has_source_published {
-            ready_sources.insert(source_id.to_owned());
-        }
-    }
-    if ready_sources.len() == 1 {
-        ready_sources.into_iter().next()
-    } else {
-        None
+    match OfflineBindings::new(inputs, config, None).resolve(inputs, Some(name)) {
+        CredentialBinding::VaultBoundUnverified => Ok(Some(VAULT_NOTE)),
+        CredentialBinding::Env | CredentialBinding::NotRequired => Ok(None),
+        state => anyhow::bail!(
+            "{}: export {name} before starting the CLI, TUI or ACP client, or select another model",
+            state.label()
+        ),
     }
 }
 
@@ -348,19 +224,26 @@ fn write_table(out: &mut impl Write, output: &ModelListOutput) -> Result<()> {
     }
     writeln!(
         out,
-        "{:<36} {:<16} {:<24} {:<10} DEFAULT",
+        "{:<36} {:<16} {:<24} {:<10} DEFAULT BINDING",
         "ID", "PROVIDER", "NAME", "AVAILABLE"
     )?;
     for entry in &output.models {
         let is_default = output.default_model.as_deref() == Some(entry.id.as_str());
         writeln!(
             out,
-            "{:<36} {:<16} {:<24} {:<10} {}",
+            "{:<36} {:<16} {:<24} {:<10} {} {}",
             entry.id,
             entry.provider_id,
             entry.name,
-            if entry.available { "yes" } else { "no" },
-            if is_default { "*" } else { "" }
+            if entry.credential_binding == CredentialBinding::VaultBoundUnverified {
+                "unverified"
+            } else if entry.available {
+                "yes"
+            } else {
+                "no"
+            },
+            if is_default { "*" } else { " " },
+            entry.credential_binding.label()
         )?;
     }
     Ok(())
@@ -371,37 +254,33 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn write_ready_import(home: &Path, request_id: &str, source_id: &str) {
-        let dir = home.join("host/imports").join(request_id);
+    fn write_ready_import(home: &Path) -> String {
+        let request = uuid::Uuid::new_v4().to_string();
+        let source = uuid::Uuid::new_v4().to_string();
+        let dir = home.join("host/imports").join(&request);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("record.json"),
-            serde_json::to_vec(&json!({
-                "requestId": request_id,
-                "sourceId": source_id,
-                "phase": "registered"
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        // 过渡：到 0.2.0 删，旧服务目录字段随 Host 导入窗口结束移除。
+        std::fs::write(dir.join("record.json"),json!({"requestId":request,"sourceId":source,"phase":"registered","source":{"profile":"/profile","coreHome":"/core","legacyServiceHome":"/legacy"},"manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]}).to_string()).unwrap();
+        source
     }
 
-    fn write_vault_slot(home: &Path, file_name: &str, source_id: &str, reference: &str) {
+    fn write_vault_slot(home: &Path, source: &str, reference: &str) {
         let slots = home.join("host/vault-slots");
         std::fs::create_dir_all(&slots).unwrap();
+        let slot = if reference == "AREAL_CREDENTIAL_areal_openai" {
+            format!(r#"{{"kind":"subscriptionTransport","sourceId":"{source}"}}"#)
+        } else {
+            format!(
+                r#"{{"kind":"providerCredential","sourceId":"{source}","reference":"{reference}"}}"#
+            )
+        };
+        let digest = areal_local_service::storage::digest(slot.as_bytes());
         std::fs::write(
-            slots.join(file_name),
-            serde_json::to_vec(&json!({
-                "slot": {
-                    "kind": "providerCredential",
-                    "sourceId": source_id,
-                    "reference": reference
-                },
-                "revision": 1,
-                "entryId": "entry-1",
-                "receipt": null
-            }))
-            .unwrap(),
+            slots.join(format!("{digest}.json")),
+            format!(
+                r#"{{"slot":{slot},"revision":1,"entryId":"{}"}}"#,
+                uuid::Uuid::new_v4()
+            ),
         )
         .unwrap();
     }
@@ -447,14 +326,11 @@ models = [
 "#,
         )
         .unwrap();
-        write_ready_import(&home, "req-1", "source-a");
         write_vault_slot(
             &home,
-            "slot1.json",
-            "source-a",
+            &write_ready_import(&home),
             "AREAL_CREDENTIAL_LOCAL_KEY",
         );
-
         let mut env = BTreeMap::new();
         env.insert(
             OsString::from("AREAL_HARNESS_HOME"),
@@ -497,9 +373,7 @@ models = [{ id = "alpha" }]
         let external_cfg = root.path().join("external.toml");
         std::fs::write(&external_cfg, cfg).unwrap();
 
-        write_ready_import(&home, "req-1", "source-a");
-        write_vault_slot(&home, "slot-a.json", "source-a", "AREAL_CREDENTIAL_SHARED");
-
+        write_vault_slot(&home, &write_ready_import(&home), "AREAL_CREDENTIAL_SHARED");
         let mut env = BTreeMap::new();
         env.insert(
             OsString::from("AREAL_HARNESS_HOME"),
@@ -526,7 +400,7 @@ models = [{ id = "alpha" }]
         assert!(!isolated.models[0].available);
 
         // 3. 多个就绪来源对未绑定 CLI 项目存在歧义，保守视为不可用。
-        write_ready_import(&home, "req-2", "source-b");
+        write_ready_import(&home);
         let multi = collect_models(root.path(), Some(root.path()), &env, None).unwrap();
         assert!(
             !multi.models[0].available,
@@ -557,24 +431,8 @@ models = [{ id = "gpt-5" }]
 "#,
         )
         .unwrap();
-        write_ready_import(&home, "req-sub", "source-sub");
-        let slots = home.join("host/vault-slots");
-        std::fs::create_dir_all(&slots).unwrap();
-        std::fs::write(
-            slots.join("sub.json"),
-            serde_json::to_vec(&json!({
-                "slot": {
-                    "kind": "subscriptionTransport",
-                    "sourceId": "source-sub"
-                },
-                "revision": 1,
-                "entryId": "sub-entry-1",
-                "receipt": null
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
+        let source = write_ready_import(&home);
+        write_vault_slot(&home, &source, "AREAL_CREDENTIAL_areal_openai");
         let mut env = BTreeMap::new();
         env.insert(
             OsString::from("AREAL_HARNESS_HOME"),
@@ -589,7 +447,11 @@ models = [{ id = "gpt-5" }]
         // 存在有效订阅主体与唯一来源时，识别 AREAL_CREDENTIAL_areal_openai 为可用。
         let owners = home.join("host/subscription-owners");
         std::fs::create_dir_all(&owners).unwrap();
-        std::fs::write(owners.join("source-sub.json"), r#"{"owner":"nativeV1"}"#).unwrap();
+        std::fs::write(
+            owners.join(format!("{source}.json")),
+            r#"{"owner":"nativeV1"}"#,
+        )
+        .unwrap();
         let with_owner = collect_models(root.path(), Some(root.path()), &env, None).unwrap();
         assert_eq!(with_owner.models.len(), 1);
         assert!(with_owner.models[0].available);
