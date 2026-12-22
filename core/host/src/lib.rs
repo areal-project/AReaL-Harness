@@ -31,6 +31,7 @@ mod local_relay;
 mod migration;
 pub use migration::{CredentialBinding, OfflineBindings};
 mod network;
+mod publication;
 mod read_errors;
 mod remote_state;
 mod schedule_admission;
@@ -44,6 +45,8 @@ pub use space::{
     SpaceSource, activate_space, active_space, inspect_space, preflight_space, prepare_space,
     resolve_space,
 };
+mod staged_runtime;
+pub use staged_runtime::{prepare_staged_runtime, runtime_gc_preview, stage_host_launch};
 mod subscription;
 mod vault;
 mod wire;

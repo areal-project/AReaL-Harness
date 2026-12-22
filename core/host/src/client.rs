@@ -605,6 +605,9 @@ fn host_spawn_environment(
         "LOGNAME",
         "SSH_AUTH_SOCK",
         "AREAL_HOST_WEBSOCKET",
+        "AREAL_STAGED_RUNTIME_CACHE",
+        "AREAL_STAGED_RUNTIME_CHANNEL",
+        "AREAL_STAGED_RUNTIME_SHA256",
         "AREAL_SPACES_TEST_ROOT",
     ];
     let mut env = BTreeMap::new();

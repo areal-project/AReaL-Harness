@@ -19,6 +19,8 @@ areal-local-service.workspace = true
 areal-protocol.workspace = true
 areal-runtime-host-tools.workspace = true
 fs2.workspace = true
+rustix.workspace = true
+semver = "1.0.27"
 hmac = "=0.12.1"
 ring = "=0.17.14"
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }

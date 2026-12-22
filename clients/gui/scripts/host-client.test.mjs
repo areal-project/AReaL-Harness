@@ -2666,10 +2666,14 @@ test("hostEnvironment forwards non-secret shell, SSH agent and unrestricted runt
     GITHUB_TOKEN: "ghp_secret",
     AREAL_HARNESS_CONFIG: "/tmp/override.toml",
     AREAL_HARNESS_HOME: "/tmp/ignored-home",
+    AREAL_STAGED_RUNTIME_CACHE: "/tmp/runtime",
+    AREAL_STAGED_RUNTIME_CHANNEL: "beta",
     AREAL_HARNESS_SERVICE_HOME: "/tmp/ignored-service-home",
   };
   const env = hostEnvironment("/home/dev/.areal", sourceEnv);
 
+  assert.equal(env.AREAL_STAGED_RUNTIME_CHANNEL, "beta");
+  assert.equal(env.AREAL_STAGED_RUNTIME_CACHE, "/tmp/runtime");
   assert.equal(env.AREAL_HARNESS_HOME, "/home/dev/.areal");
   assert.equal(env.AREAL_HARNESS_SERVICE_HOME, "/home/dev/.areal");
   assert.equal(env.SSH_AUTH_SOCK, "/tmp/fixture-ssh-agent.sock");
@@ -2737,4 +2741,38 @@ test("desktop browser close preserves the busy reason and diagnostic reference",
       return true;
     },
   );
+});
+
+test("staged desktop owner rejects missing negotiation and mismatched executable evidence", () => {
+  const { DesktopHostOwner } = appRequire("@areal/client/node");
+  const owner = new DesktopHostOwner();
+  const previous = process.env.AREAL_STAGED_RUNTIME_CACHE;
+  try {
+    owner.child = { pid: 42, exitCode: null, signalCode: null };
+    owner.generation = "generation";
+    const hello = { pid: 42, appRunId: owner.appRunId, capabilities: [] };
+    const client = {
+      hello,
+      generation: "generation",
+      identity: { executableDigest: "a".repeat(64) },
+    };
+    delete process.env.AREAL_STAGED_RUNTIME_CACHE;
+    owner.assertOwned(client);
+    process.env.AREAL_STAGED_RUNTIME_CACHE = "/tmp/staged";
+    assert.throws(() => owner.assertOwned(client), { code: "HOST_IDENTITY_CHANGED" });
+    Object.assign(hello, {
+      capabilities: ["runtimeMetadataV1"],
+      stagedRuntime: true,
+      bundleDigest: "b".repeat(64),
+      executableDigest: "c".repeat(64),
+      executableVersion: "0.1.35",
+      runtimeVersion: "0.1.35",
+    });
+    assert.throws(() => owner.assertOwned(client), { code: "HOST_IDENTITY_CHANGED" });
+    hello.executableDigest = client.identity.executableDigest;
+    owner.assertOwned(client);
+  } finally {
+    if (previous === undefined) delete process.env.AREAL_STAGED_RUNTIME_CACHE;
+    else process.env.AREAL_STAGED_RUNTIME_CACHE = previous;
+  }
 });

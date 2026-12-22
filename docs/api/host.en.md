@@ -40,6 +40,16 @@ The local transport is a Unix domain socket with newline-delimited UTF-8 JSON, o
 
 Normal stop removes the current generation’s `host/host.json` discovery descriptor and socket before releasing `host.lock`. Stable `host/identity.json` and original operation receipts remain.
 
+With the original home lock held, Host may recover a same-user mode-0600 socket only after two refused connections and an unchanged inode. The temporary name and destination share a directory and each path takes fewer than 104 bytes. Host sets permissions before publishing the socket, rotates authentication and publishes discovery last. Cleanup and clean exit receipts require the original home, publication directory and lock identities.
+
+### Optional staged launch
+
+Set `AREAL_STAGED_RUNTIME_CACHE` to an absolute private cache path to opt the existing desktop owner or `host run` into content-addressed launch. A full desktop package supplies Core, Runtime, browser and Node, Relay, Web and Remote assets. Registration requires signature verification on macOS or a trusted `AREAL_STAGED_RUNTIME_SHA256` on other platforms. Incomplete packages fail registration. Standalone CLI callers can use a previously registered runtime. Installed services take precedence and pending updates block staged launch. Unset the variable to resume the original launcher at next start. Desktop exit and data versions are unchanged.
+
+Each service home stores independent stable (default), beta and dev selections in `runtime-selector.json` according to `AREAL_STAGED_RUNTIME_CHANNEL`. Only a higher version replaces the first registered digest. A cache marker at `revoked/<digest>` blocks subsequent launch. Persistent references in `leases/<digest>/<home-hash>.lease` protect each home. No automatic garbage collection runs.
+
+Only authenticated local clients offering `runtimeMetadataV1` in `hello` receive that capability, `runtimeVersion` and `stagedRuntime` from supporting Hosts. Staged Hosts also return the manifest SHA-256 as `bundleDigest`. The existing `executableDigest` identifies the executable alone. Discovery and unnegotiated v1 responses retain their original shape.
+
 ## Loopback WebSocket and shared reads
 
 Host listens on `127.0.0.1` by default; `AREAL_HOST_WEBSOCKET=0` disables it. The first port is random. Private `host/web-bind.json` preserves this Host's port so the browser origin survives a normal restart; a port collision selects another port. `host/endpoint.json` contains the current `{version,hostId,generation,origin,websocketUrl}` and is removed on normal exit. Renderer builds contain no runtime address.

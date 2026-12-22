@@ -1586,7 +1586,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access."
+          "description": "Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access."
         },
         "authToken": {
           "type": "string"
@@ -1618,6 +1618,17 @@
         "executableDigest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "bundleDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 of the staged runtime manifest, only with runtimeMetadataV1."
+        },
+        "runtimeVersion": {
+          "type": "string"
+        },
+        "stagedRuntime": {
+          "type": "boolean"
         },
         "capabilities": {
           "type": "array",

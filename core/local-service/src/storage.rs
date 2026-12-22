@@ -757,6 +757,17 @@ pub fn registry(root: &Path, id: &str) -> Result<PathBuf> {
     Ok(root.join("services").join(id))
 }
 
+/// 临时名不长于 control.sock，连同结尾 NUL 也能装入 Darwin sun_path。
+pub fn private_socket_name(socket: &Path) -> Result<PathBuf> {
+    let name = format!(".{:011x}", uuid::Uuid::new_v4().as_u128() & 0xfff_ffff_ffff);
+    let path = socket.with_file_name(name);
+    ensure!(
+        path.as_os_str().as_encoded_bytes().len() < 104,
+        "temporary socket path too long"
+    );
+    Ok(path)
+}
+
 pub fn control_socket(directory: &Path) -> Result<PathBuf> {
     let inline = directory.join("control.sock");
     if inline.as_os_str().as_encoded_bytes().len() < 104 {
@@ -798,6 +809,21 @@ pub fn rotation_path(directory: &Path, request_id: &str) -> PathBuf {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn both_socket_names_fit_darwin_and_share_parent() {
+        for n in [90, 103, 104, 300] {
+            let dir = PathBuf::from("/").join("a".repeat(n - 14));
+            let socket = control_socket(&dir).unwrap();
+            assert_eq!(socket.starts_with("/tmp"), n >= 104);
+            if n < 104 {
+                assert_eq!(socket.as_os_str().len(), n);
+            }
+            let temp = private_socket_name(&socket).unwrap();
+            assert_eq!(temp.parent(), socket.parent());
+            assert!(temp.as_os_str().len() < 104);
+        }
+    }
 
     #[test]
     fn availability_observers_share_reads_but_reject_live_owners() {

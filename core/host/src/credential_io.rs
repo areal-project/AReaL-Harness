@@ -418,13 +418,14 @@ pub(crate) fn execute_with_options(
     })?;
     let is_write = matches!(request, Request::Write { .. });
     // 覆盖安装后旧 Host 不再派生新版凭据助手，包括等待用户确认重启期间。
-    if !authority
-        .executable
-        .as_ref()
-        .is_some_and(|(path, dev, ino)| {
-            path.metadata()
-                .is_ok_and(|s| (s.dev(), s.ino()) == (*dev, *ino))
-        })
+    if crate::staged_runtime::verify_group("areal-core/bin/areal").is_err()
+        || !authority
+            .executable
+            .as_ref()
+            .is_some_and(|(path, dev, ino)| {
+                path.metadata()
+                    .is_ok_and(|s| (s.dev(), s.ino()) == (*dev, *ino))
+            })
         || authority
             .build
             .as_ref()

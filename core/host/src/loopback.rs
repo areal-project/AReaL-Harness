@@ -137,6 +137,9 @@ struct BrowserBinding {
 }
 
 pub(super) fn ui_root(bin: &Path) -> Option<PathBuf> {
+    if let Some(resources) = crate::staged_runtime::resources() {
+        return Some(resources.join("areal-gui"));
+    }
     let configured = std::env::var_os("AREAL_WEB_UI_ROOT").map(PathBuf::from);
     #[cfg(debug_assertions)]
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);

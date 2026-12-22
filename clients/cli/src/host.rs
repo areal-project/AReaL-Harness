@@ -69,6 +69,8 @@ pub enum HostCommand {
         #[command(subcommand)]
         action: WebCommand,
     },
+    #[command(hide = true)]
+    StageRuntime,
     Run {
         #[arg(long)]
         managed: bool,
@@ -162,6 +164,13 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         HostCommand::Web {
             action: WebCommand::Revoke { device_id },
         } => serde_json::to_value(Client::connect().await?.revoke_browser(&device_id).await?)?,
+        HostCommand::StageRuntime => {
+            let options = areal_host::RunOptions::current()?;
+            let digest = areal_host::prepare_staged_runtime(&options, true)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("staged runtime not configured"))?;
+            serde_json::json!({"bundleDigest":digest})
+        }
         HostCommand::Run {
             managed,
             desktop_owner,
@@ -173,6 +182,9 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 && areal_host::ServiceInstallation::start_installed(&options.home).await?
             {
                 return Ok(());
+            }
+            if !managed {
+                areal_host::stage_host_launch(&options, desktop_owner.is_some()).await?;
             }
             let exit = if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
                 areal_host::run_desktop(options, owner, generation).await?

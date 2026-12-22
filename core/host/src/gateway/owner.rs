@@ -604,6 +604,10 @@ async fn prepare_direct(
     })
 }
 fn asset_root(host: &Host) -> Result<PathBuf> {
+    if let Some(resources) = crate::staged_runtime::resources() {
+        crate::staged_runtime::verify_group("areal-gui")?;
+        return Ok(resources.join("areal-gui"));
+    }
     if host.stop_admission.app_run_id.is_some()
         && host.bin.ends_with("Contents/Resources/areal-core/bin")
     {

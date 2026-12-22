@@ -40,6 +40,16 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 
 正常停止在释放 `host.lock` 前移除本代运行描述 `host/host.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
 
+Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均被拒绝且 inode 不变的旧 socket 可回收。短临时名和终点在同一目录，编码长度均小于 104 字节。先设置权限再发布 socket，轮换认证文件，最后发布发现描述。清理和写入干净退出证明前重新核对 home、发布目录与锁的文件身份。目录被替换时，原代不得清理新代。
+
+### 可选的运行包试运行
+
+将 `AREAL_STAGED_RUNTIME_CACHE` 设为用户私有缓存的绝对路径，可让现有桌面 owner 或 `host run` 通过内容摘要选择运行包。完整桌面包提供 Core、Runtime、浏览器与 Node、Relay、Web 和 Remote 资源。macOS 要求签名验证，其他平台登记候选需要可信的 `AREAL_STAGED_RUNTIME_SHA256`。资源不齐时拒绝登记。仅有 CLI 时可使用已登记的包。已安装服务优先，待处理的更新阻止试运行。关闭该环境变量后下次恢复原入口，不改变桌面退出或数据版本。
+
+每个服务 home 的 `runtime-selector.json` 分别保存 `AREAL_STAGED_RUNTIME_CHANNEL` 指定的 stable（默认）、beta 或 dev 选择。仅更高版本可替换，同版本保留首个登记的摘要。缓存中 `revoked/<digest>` 阻止后续启动。各 home 在 `leases/<digest>/<home-hash>.lease` 保留引用，不自动回收。
+
+仅当已认证的本地 `hello` 提供 `runtimeMetadataV1` 时，支持该能力的 Host 才回送能力名、`runtimeVersion` 和 `stagedRuntime`。暂存运行时还返回清单的 SHA-256 `bundleDigest`。`executableDigest` 仍只标识可执行文件。发现描述和未协商的 v1 响应保持原有形状。
+
 ## 回环 WebSocket 与共享读路径
 
 Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选择随机端口，私有 `host/web-bind.json` 保留本 Host 的端口以维持浏览器 origin；端口被占用时重新选择。`host/endpoint.json` 保存本代 `{version,hostId,generation,origin,websocketUrl}`，正常退出移除。地址来自运行时发现，不写入 Renderer 构建。

@@ -124,7 +124,11 @@ pub(crate) struct ServiceRunSnapshot {
     pub last_exit_at_ms: Option<u64>,
 }
 impl ServiceRun {
-    pub(crate) fn prepare(home: &Path, managed: bool) -> Result<Option<Duration>> {
+    pub(crate) fn prepare(
+        home: &Path,
+        managed: bool,
+        publication: &crate::publication::Publication,
+    ) -> Result<Option<Duration>> {
         let path = home.join("host/service-run.json");
         let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
         let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
@@ -142,7 +146,7 @@ impl ServiceRun {
             state.managed = managed;
             state.pid = std::process::id();
         }
-        storage::write(&path, &state)?;
+        publication.write("service-run.json", &state)?;
         Ok(delay)
     }
     fn begin(
@@ -216,9 +220,19 @@ impl ServiceRun {
                 .is_some_and(|state| state.active && state.managed && state.pid == pid),
         )
     }
-    pub(crate) fn finish(home: &Path, host_id: &str, generation: &str) -> Result<()> {
+    pub(crate) fn finish(
+        publication: &crate::publication::Publication,
+        home: &Path,
+        host_id: &str,
+        generation: &str,
+    ) -> Result<()> {
         let path = home.join("host/service-run.json");
         let mut state: Self = storage::read(&path)?;
+        publication.check()?;
+        ensure!(
+            state.active && state.pid == std::process::id(),
+            "Host run changed"
+        );
         state.active = false;
         state.last_exit_kind = Some(LastExitKind::Clean);
         state.last_clean_exit_host_id = Some(host_id.to_owned());
@@ -227,7 +241,8 @@ impl ServiceRun {
             .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|d| u64::try_from(d.as_millis()).ok());
-        storage::write(&path, &state)
+        publication.write("service-run.json", &state)?;
+        Ok(())
     }
     pub(crate) fn acknowledge_controlled_stop(home: &Path, id: &str) -> Result<Option<String>> {
         let stop: Value = storage::read(&home.join("host/stop.json"))?;
@@ -296,6 +311,7 @@ pub(crate) fn socket_identity(path: &Path) -> std::io::Result<(u64, u64)> {
     Ok((metadata.dev(), metadata.ino()))
 }
 /// 数据目录删除后在原路径重建时，同一路径上已是继任 Host 的套接字；只撤自己绑定的那一个。
+#[cfg(test)]
 pub(crate) fn remove_own_socket(path: &Path, bound: (u64, u64)) {
     if socket_identity(path).is_ok_and(|current| current == bound) {
         let _ = std::fs::remove_file(path);
@@ -411,7 +427,10 @@ mod tests {
             ..Default::default()
         };
         storage::write(&root.path().join("host/service-run.json"), &initial).unwrap();
-        ServiceRun::finish(root.path(), "host-1", "gen-1").unwrap();
+        let lock = storage::open_private(&root.path().join("host.lock"), true).unwrap();
+        lock.try_lock_exclusive().unwrap();
+        let publication = crate::publication::Publication::new(root.path(), &lock).unwrap();
+        ServiceRun::finish(&publication, root.path(), "host-1", "gen-1").unwrap();
         let finished: ServiceRun =
             storage::read(&root.path().join("host/service-run.json")).unwrap();
         assert!(!finished.active);

@@ -367,6 +367,7 @@ pub(crate) fn prepare_activation(
     inputs: &LaunchInputs,
     credentials: &BTreeMap<String, String>,
 ) -> Result<PreparedLaunch> {
+    crate::staged_runtime::verify_group("areal-core")?;
     validate(inputs, registration)?;
     // 撤销仅准备证明必须先落盘，不能在启动受理后因Host重启重新宣称从未尝试启动。
     let marker = initial_marker(home, registration);

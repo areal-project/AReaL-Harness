@@ -55,6 +55,7 @@ impl Bundled {
         bundle: PathBuf,
         mut lease: Option<runtime_store::Lease>,
     ) -> Result<(Self, PathBuf, Uuid)> {
+        crate::staged_runtime::verify_group("areal-browser")?;
         ensure!(bundle.canonicalize()? == bundle, "FORBIDDEN");
         let mut manifest: Value = serde_json::from_slice(&runtime_store::tree::read(
             &bundle.join("manifest.json"),

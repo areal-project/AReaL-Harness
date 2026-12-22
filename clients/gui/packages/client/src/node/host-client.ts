@@ -131,6 +131,9 @@ const HOST_PASSTHROUGH_ENV_KEYS = [
   "PYENV_VERSION",
   "RBENV_VERSION",
   "AREAL_HOST_WEBSOCKET",
+  "AREAL_STAGED_RUNTIME_CACHE",
+  "AREAL_STAGED_RUNTIME_CHANNEL",
+  "AREAL_STAGED_RUNTIME_SHA256",
   "AREAL_SPACES_TEST_ROOT",
 ] as const;
 
@@ -209,7 +212,7 @@ export class HostClient {
   hostId = "";
   capabilities: string[] = [];
   home = "";
-  identity?: { pid: number };
+  identity?: { pid: number; executableDigest?: string };
   hello?: LocalHelloResult;
   desktopCoreEvent: ((event: unknown) => void) | null = null;
   desktopCoreClosed: (() => void) | null = null;
@@ -265,6 +268,7 @@ export class HostClient {
     const hello = await this.request("hello", {
       protocolVersions: [1],
       capabilities: [
+        ...(process.env.AREAL_STAGED_RUNTIME_CACHE ? ["runtimeMetadataV1"] : []),
         ...(this.desktopCore ? ["desktopCore"] : []),
         ...(this.stopBlockers ? ["stopBlockersV1"] : []),
       ],
@@ -736,6 +740,13 @@ export class DesktopHostOwner {
       !this.running ||
       client.hello?.appRunId !== this.appRunId ||
       client.hello.pid !== this.child?.pid ||
+      (process.env.AREAL_STAGED_RUNTIME_CACHE &&
+        (!client.hello.capabilities.includes("runtimeMetadataV1") ||
+          client.hello.stagedRuntime !== true ||
+          !/^[a-f0-9]{64}$/.test(client.hello.bundleDigest ?? "") ||
+          !client.hello.executableDigest ||
+          client.hello.executableDigest !== client.identity?.executableDigest ||
+          client.hello.runtimeVersion !== client.hello.executableVersion)) ||
       client.generation !== this.generation
     )
       throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
@@ -773,6 +784,15 @@ export class DesktopHostOwner {
     allowTakeover = true,
   ) {
     await prepareHostHome(home);
+    const cache = process.env.AREAL_STAGED_RUNTIME_CACHE;
+    if (cache) {
+      try {
+        await lstat(join(home, "host", "service-install.json"));
+        throw new Error("Installed service owns this Host");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
     let deadline = Date.now() + 20000;
     let started = false;
     try {
@@ -781,7 +801,23 @@ export class DesktopHostOwner {
         if (!(await discover(client, home))) {
           if (!this.running) {
             if (started) throw new Error("Desktop Host exited during startup");
-            await this.spawn(home, binary);
+            let executable = binary;
+            if (cache) {
+              // 准备大体积浏览器资产独立于启动握手。只接受摘要，本地重建固定入口。
+              const { stdout } = await executeHost(binary, ["host", "stage-runtime"], {
+                env: hostEnvironment(home),
+              });
+              const digest: unknown = JSON.parse(stdout).bundleDigest;
+              if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))
+                throw new Error("Invalid staged runtime digest");
+              executable = join(
+                await realpath(cache),
+                digest,
+                "Contents/Resources/areal-core/bin/areal",
+              );
+              deadline = Date.now() + 20000;
+            }
+            await this.spawn(home, executable);
             started = true;
           }
           await pause();
@@ -789,6 +825,23 @@ export class DesktopHostOwner {
         }
         if (client.hello?.appRunId) {
           this.assertOwned(client);
+          if (cache) {
+            const channel = process.env.AREAL_STAGED_RUNTIME_CHANNEL ?? "stable";
+            const selected = (await privateJson(join(client.home, "runtime-selector.json")))[
+              channel
+            ];
+            const homeKey = createHash("sha256").update(client.home).digest("hex");
+            const digest = client.hello.bundleDigest!;
+            const lease = await privateJson(join(cache, "leases", digest, `${homeKey}.lease`));
+            if (
+              selected?.digest !== digest ||
+              lease.digest !== digest ||
+              selected.version !== client.hello.runtimeVersion ||
+              lease.version !== selected.version
+            )
+              throw new Error("Staged Host identity changed");
+            this.assertOwned(client);
+          }
           this.target = { home: client.home, hostId: client.hostId, generation: client.generation };
           return;
         }
@@ -1011,9 +1064,14 @@ export function executeHost(
     !(
       (args.length === 1 && args[0] === "--version") ||
       (args[0] === "host" &&
-        ["install", "uninstall", "service-status", "operation", "wait-released"].includes(
-          args[1] ?? "",
-        ))
+        [
+          "install",
+          "uninstall",
+          "service-status",
+          "operation",
+          "wait-released",
+          "stage-runtime",
+        ].includes(args[1] ?? ""))
     ) ||
     !isAbsolute(binary)
   )
