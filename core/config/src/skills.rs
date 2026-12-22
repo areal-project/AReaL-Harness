@@ -41,7 +41,7 @@ pub struct SkillDiscovery {
 }
 
 /// 单次遍历并校验技能目录，Host 打包和自动发现共用这一安全边界。
-/// 回调只接收常规文件及其解析后的目标。目录深度和条目总数均有上限，避免
+/// 回调接收相对于技能根的路径、常规文件解析后的目标及元数据。目录深度和条目总数均有上限，避免
 /// 自动发现被异常大的技能目录长期阻塞。
 pub fn visit_skill_tree(
     source: &Path,
@@ -82,7 +82,10 @@ pub fn visit_skill_tree(
                 pending.push((path, depth + 1));
             } else {
                 ensure!(resolved.is_file(), "skill resources must be regular files");
-                visitor(&path, &resolved, &metadata)?;
+                let relative = path
+                    .strip_prefix(&canonical)
+                    .context("skill path escaped its canonical root")?;
+                visitor(relative, &resolved, &metadata)?;
             }
         }
     }

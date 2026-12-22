@@ -44,6 +44,21 @@ fn remove_startup_cleanup(directory: &std::path::Path) -> Result<()> {
     }
 }
 
+/// 仅在当前代尚未发布描述符时接受启动清理证明。旧代描述符可保留，
+/// 但必须是已停止状态，避免把 Ready 或损坏的描述符误判为可恢复。
+fn startup_cleanup_generation_unpublished(
+    directory: &std::path::Path,
+    identity: &Identity,
+) -> bool {
+    match storage::read_optional::<Service>(&directory.join("service.json")) {
+        Ok(None) => true,
+        Ok(Some(previous)) => {
+            previous.identity.generation != identity.generation && previous.state == State::Stopped
+        }
+        Err(_) => false,
+    }
+}
+
 pub async fn run() -> Result<()> {
     let lifetime = OwnerLifetime::from_env()?;
     if let Some(lifetime) = &lifetime {
@@ -251,7 +266,7 @@ async fn run_host(
                     && proof.identity == identity
                     && proof.child_exit_confirmed
                     && proof.runtime_cleanup_confirmed
-                    && !directory.join("service.json").try_exists().unwrap_or(true)
+                    && startup_cleanup_generation_unpublished(&directory, &identity)
             })
     } else {
         None
@@ -939,5 +954,46 @@ mod tests {
         .unwrap();
         assert_eq!(drop_calls.load(Ordering::SeqCst), 1);
         assert_eq!(drop_op.state, StopOperationState::AdmissionUnknown);
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_accepts_only_absent_or_stopped_prior_generation_descriptor() {
+        let (service, _, directory) = mock_core(Value::Null).await;
+        assert!(startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        let mut previous = service.clone();
+        previous.identity.generation = uuid::Uuid::new_v4().to_string();
+        previous.state = State::Stopped;
+        storage::write(&directory.path().join("service.json"), &previous).unwrap();
+        assert!(startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        for state in [State::Ready, State::Stopping, State::Unavailable] {
+            previous.state = state;
+            storage::write(&directory.path().join("service.json"), &previous).unwrap();
+            assert!(!startup_cleanup_generation_unpublished(
+                directory.path(),
+                &service.identity
+            ));
+        }
+
+        previous.state = State::Stopped;
+        previous.identity.generation = service.identity.generation.clone();
+        storage::write(&directory.path().join("service.json"), &previous).unwrap();
+        assert!(!startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        std::fs::write(directory.path().join("service.json"), b"{").unwrap();
+        assert!(!startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
     }
 }

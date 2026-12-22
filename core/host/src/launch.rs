@@ -591,10 +591,9 @@ pub(crate) struct SkillTreeSnapshot {
 /// 扫描、刷新与启动打包共用同一套技能目录树校验与内容摘要（覆盖相对路径、文件内容与可执行位）。
 pub(crate) fn inspect_skill_tree(source: &Path) -> Result<SkillTreeSnapshot> {
     let mut entries = Vec::new();
-    let canonical = source.canonicalize()?;
-    areal_config::skills::visit_skill_tree(source, |path, resolved, _| {
+    areal_config::skills::visit_skill_tree(source, |relative, resolved, _| {
         entries.push((
-            path.strip_prefix(&canonical)?.to_path_buf(),
+            relative.to_path_buf(),
             storage::file_digest(resolved)?,
             resolved.metadata()?.permissions().mode() & 0o111,
         ));

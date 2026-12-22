@@ -2983,7 +2983,9 @@ impl Host {
                 } else {
                     "blocked"
                 });
-                receipt["error"] = json!({"code":e.downcast_ref::<wire::Error>().map(|e|e.code).unwrap_or("internalError"),"message":format!("{e:#}")});
+                if !verified_startup_cleanup {
+                    receipt["error"] = json!({"code":e.downcast_ref::<wire::Error>().map(|e|e.code).unwrap_or("internalError"),"message":format!("{e:#}")});
+                }
                 self.save(id, digest, &receipt)?;
                 self.changed();
                 Err(e)
@@ -4396,7 +4398,9 @@ impl Host {
             if target == project_id || wire::operation_path(&self.home, &id) != path {
                 continue;
             }
-            let gate = self.gate(&target)?;
+            let Ok(gate) = self.gate(&target) else {
+                continue;
+            };
             let Ok(_guard) = gate.try_write_owned() else {
                 continue;
             };
