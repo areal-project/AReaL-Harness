@@ -259,6 +259,7 @@ mod tests {
         let source = uuid::Uuid::new_v4().to_string();
         let dir = home.join("host/imports").join(&request);
         std::fs::create_dir_all(&dir).unwrap();
+        // 过渡：到 0.2.0 删，旧服务目录字段随 Host 导入窗口结束移除。
         std::fs::write(dir.join("record.json"),json!({"requestId":request,"sourceId":source,"phase":"registered","source":{"profile":"/profile","coreHome":"/core","legacyServiceHome":"/legacy"},"manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]}).to_string()).unwrap();
         source
     }
