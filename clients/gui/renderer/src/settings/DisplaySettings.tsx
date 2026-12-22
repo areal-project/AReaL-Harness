@@ -352,7 +352,7 @@ export function GeneralSettings({
       <NotificationSettings settings={settings} action={action} connected={connected} />
       {updates && (
         <BetaUpdateSetting
-          details={updateDetails}
+          details={updateDetails && <SettingsGroupCard>{updateDetails}</SettingsGroupCard>}
           enabled={settings.betaUpdates === true}
           action={action}
           connected={connected}

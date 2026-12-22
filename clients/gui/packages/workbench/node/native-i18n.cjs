@@ -10,10 +10,6 @@ const nativeMessages = {
     "zh-CN": "还有任务或操作在进行，请在完成后重启安装。",
     en: "Work is in progress. Restart to install once it finishes.",
   },
-  "update.installFailed": {
-    "zh-CN": "安装出错，请核对应用版本。",
-    en: "Installation encountered an error. Check the app version.",
-  },
   "update.blocked": {
     "zh-CN": "请核对当前任务和安装状态，再重试安装。",
     en: "Check your tasks and installation status before retrying.",
@@ -23,13 +19,22 @@ const nativeMessages = {
     en: "It’s unclear whether work stopped. Check the original action in Advanced diagnostics before reopening the app.",
   },
   "update.stageFailed": {
-    "zh-CN": "已停止当前工作，安装结果待确认。请退出并重新打开应用，或恢复应用连接后检查版本。",
-    en: "Work has stopped. The installation result is unconfirmed. Reopen the app or restore its connection, then check the version.",
+    "zh-CN":
+      "已停止当前工作，安装结果待确认。请退出并重新打开应用检查版本。如果应用自动重启，请勿重复打开。",
+    en: "Work has stopped. The installation result is unconfirmed. Quit and check the version when the app reopens. Open it manually only if it does not restart.",
   },
+  "update.diskVersion": {
+    "zh-CN": ({ value }) => `当前磁盘版本为 ${value}。`,
+    en: ({ value }) => `Installed version: ${value}.`,
+  },
+  "update.prepareTimeout": {
+    "zh-CN": "原生更新准备超时，安装可能仍在进行。",
+    en: "Update preparation timed out. Installation may still be in progress.",
+  },
+  "update.exitTimeout": { "zh-CN": "应用未能按时退出。", en: "The app did not quit in time." },
   "update.incomplete": { "zh-CN": "更新安装尚未完成", en: "Update installation is incomplete" },
   "update.later": { "zh-CN": "稍后", en: "Later" },
   "update.reopenLater": { "zh-CN": "稍后重开", en: "Reopen later" },
-  "update.reconnect": { "zh-CN": "恢复应用连接", en: "Restore app connection" },
   "update.blockedTitle": { "zh-CN": "暂时无法继续安装", en: "Installation is on hold" },
   "update.reviewInstall": { "zh-CN": "查看安装选项", en: "Review install options" },
   "host.keepRunningAndReturn": { "zh-CN": "暂不停止，返回应用", en: "Keep running" },

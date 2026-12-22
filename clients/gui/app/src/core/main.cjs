@@ -14,7 +14,6 @@ const {
   shell,
   Notification,
   crashReporter,
-  session,
   systemPreferences,
 } = require("electron");
 const { join, resolve } = require("node:path");
@@ -27,7 +26,7 @@ const {
   registerDesktopShell,
 } = require("./desktop-ipc.cjs");
 const { createOwner } = require("@areal/workbench/node/application-owner");
-const { setupUpdater } = require("../update/electron.cjs");
+const { setupUpdater, desktopNetworkSessions } = require("../update/electron.cjs");
 const {
   showCoreNotification,
   readNotificationTarget,
@@ -283,9 +282,11 @@ function startDesktop() {
   }
 
   let diagnosticTopology = "";
+  /** @type {Promise<unknown>|undefined} */
+  let networkRefresh;
   let appliedNetworkPolicyKey = "";
   const networkPolicyCoordinator = createDesktopNetworkPolicyCoordinator(
-    () => [{ session: session.defaultSession }],
+    desktopNetworkSessions,
     (status) => {
       if (status.blocked && status.code) {
         console.error("Desktop network policy degraded; external network blocked", status.code);
@@ -304,7 +305,9 @@ function startDesktop() {
    * @param {{configUnreadable?: boolean, unreadableMessage?: string}} [meta]
    */
   async function syncDesktopNetworkPolicies(nextSettings, meta) {
-    return networkPolicyCoordinator.apply(nextSettings ?? {}, meta);
+    const pending = networkPolicyCoordinator.apply(nextSettings ?? {}, meta);
+    networkRefresh = pending;
+    return pending;
   }
   async function retryDesktopNetworkPolicies() {
     // 优先直接重读磁盘上的 library.json（支持用户就地修复配置文件或 CA 证书后立刻生效），
@@ -367,7 +370,6 @@ function startDesktop() {
     // A temporary disconnect must not reset the native preference.
     if (state.connection?.state === "ready" && state.library && !quitCoordinator.isQuitting()) {
       menuBar?.sync(state.library.settings?.showInMenuBar !== false);
-      void updates?.setChannel(state.library.settings?.betaUpdates === true);
       void Promise.resolve()
         .then(() => snapShots?.configure(state.library.settings?.snapShot))
         .catch((error) => {
@@ -395,6 +397,7 @@ function startDesktop() {
           );
         }
       }
+      void updates?.setChannel(state.library.settings?.betaUpdates === true);
     }
     return {
       ...state,
@@ -562,22 +565,15 @@ function startDesktop() {
                 void updates.install();
             }
           };
-          // 原生安装准备失败时后端已经过安全停止并置位 exitReady：
-          // 显式撤销退出态覆盖页并重拉应用（或重连未销毁后端），绝不再次打开停止确认框。
-          const recoverAfterInstallFailure = async () => {
-            quitCoordinator.recoverFromInstallFailure();
-            if (serviceBackend.disposed) {
-              app.relaunch();
-              app.exit(0);
-              return;
-            }
-            await serviceBackend.init();
-            publish();
-            windowController.revealWindow({ checkBundle: false });
-          };
           const updater = (updates = setupUpdater({
             recoverInstall,
-            recoverAfterInstallFailure,
+            // 停服与包占用检查已经完成。原生交接结果不明时只退出，不与 Squirrel 争抢重启。
+            recoverAfterInstallFailure: async () => {
+              if (quitCoordinator.isExitReady()) app.quit();
+            },
+            waitForNetwork: async () => {
+              await networkRefresh;
+            },
             hasWork: hasUpdateWork,
             onState: (state) => {
               if (state?.status === "error") {
@@ -593,12 +589,12 @@ function startDesktop() {
                 sendDesktopEvent(window.webContents, "areal-core:update-changed", state);
             },
             prepareInstall: async () => {
-              if (quitCoordinator.isQuitting() || (await hasUpdateWork()))
+              if (quitCoordinator.isBusy() || (await hasUpdateWork()))
                 throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
                   code: "LIFECYCLE_BLOCKED",
                 });
               const result = await quitCoordinator.requestQuit("install");
-              if (!("stopped" in result) || result.stopped !== true)
+              if (!("installPrepared" in result) || !result.installPrepared || !result.stopped)
                 throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
                   code: "LIFECYCLE_BLOCKED",
                 });

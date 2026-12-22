@@ -373,3 +373,163 @@ test("native staging readiness, rejection, and timeout release every owned liste
     assert.deepEqual(native.eventNames(), []);
   }
 });
+
+test("manual checks replace or recall offers and never download a stale target", async () => {
+  const { controller, updater, calls } = fixture();
+  await controller.check();
+  updater.checkForUpdates = async () => ({ updateInfo: offer("0.1.13") });
+  assert.equal((await controller.check()).version, "0.1.12");
+  const refreshed = await controller.check(true);
+  assert.equal(refreshed.version, "0.1.13");
+  assert.ok(refreshed.lastCheckedAt > 0);
+  updater.checkForUpdates = async () => ({ updateInfo: offer("0.1.11") });
+  assert.equal((await controller.check(true)).version, undefined);
+  await controller.download();
+  assert.deepEqual(calls.slice(1), []);
+  updater.checkForUpdates = async () => ({ updateInfo: offer("0.1.14") });
+  await controller.check(true);
+  updater.checkForUpdates = async () => ({ updateInfo: { ...offer("0.1.15"), files: [] } });
+  assert.equal((await controller.check(true)).status, "error");
+  await controller.download();
+  assert.deepEqual(calls.slice(1), []);
+});
+
+for (const failure of ["async error", "non-exit", "late native success"]) {
+  test(`native handoff: ${failure} offers one safe exit without replay`, async () => {
+    const native = new EventEmitter();
+    native.checkForUpdates = () => {};
+    const notices = [];
+    const recovered = [];
+    const { controller, updater, calls } = fixture({
+      exitTimeoutMs: 10,
+      ...(failure === "late native success"
+        ? { prepareNativeInstall: () => prepareNativeInstall(native, 5) }
+        : {}),
+      notify: async (options) => {
+        notices.push(options);
+        native.emit("update-downloaded");
+        return { response: 1 };
+      },
+      recoverAfterInstallFailure: async () => recovered.push("exit"),
+    });
+    await controller.check();
+    await downloadAndRestart(controller);
+    if (failure === "async error") updater.emit("error", new Error("Squirrel failed"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(controller.state().installing, false);
+    assert.equal(controller.state().status, "error");
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].buttons[1], /退出/);
+    if (failure === "async error") assert.match(notices[0].detail, /Squirrel failed/);
+    assert.deepEqual(recovered, ["exit"]);
+    await controller.install();
+    assert.equal(
+      calls.filter((c) => c === "install").length,
+      failure === "late native success" ? 0 : 1,
+    );
+  });
+}
+
+test("publishing only bootstraps explicit missing releases or assets", async () => {
+  const { readChannel, channelsFor } = await import("./release-channels.mjs");
+  const [channel] = channelsFor("0.2.1-beta.1");
+  for (const failure of ["timeout", "HTTP 500", "404 proxy error"]) {
+    assert.throws(
+      () =>
+        readChannel(channel, () => {
+          throw new Error(failure);
+        }),
+      new RegExp(failure),
+    );
+  }
+  const missing = () => {
+    throw Object.assign(new Error("gh"), {
+      stderr: "gh: Not Found (HTTP 404)\n",
+      stdout: '{"message":"Not Found","status":"404"}',
+    });
+  };
+  assert.deepEqual(readChannel(channel, missing), { exists: false });
+  assert.deepEqual(
+    readChannel(channel, () => JSON.stringify({ assets: [] })),
+    { exists: true },
+  );
+  const read = (body) =>
+    readChannel(channel, (path) =>
+      path.endsWith("/assets/42")
+        ? body
+        : JSON.stringify({ assets: [{ name: "latest-mac.yml", id: 42, state: "uploaded" }] }),
+    );
+  for (const bad of ["version: [", "{}", "version: 0.1.10"]) assert.throws(() => read(bad));
+  const current = read(JSON.stringify(offer("0.3.0-beta.2")));
+  assert.equal(current.version, "0.3.0-beta.2");
+  const { channelStep } = await import("./release-channels.mjs");
+  assert.throws(() => channelStep("0.2.1-beta.1", current.version), /refusing/);
+});
+
+test("stale reminder clicks cannot install or download a different offer", async () => {
+  const { controller, calls } = fixture();
+  await controller.perform("check");
+  await controller.perform("download", "0.1.10");
+  assert.deepEqual(calls.slice(1), []);
+  await controller.perform("download", "0.1.12");
+  await controller.perform("download", "0.1.12");
+  await controller.perform("install", "0.1.10");
+  assert.deepEqual(calls.slice(1), ["download"]);
+  await controller.perform("install", "0.1.12");
+  assert.deepEqual(calls.slice(1), ["download", "stop-core", "native-ready", "install"]);
+});
+
+test("channel preflight and final read preserve newer beta and reject unstable reads before upload", async () => {
+  const { advanceChannels } = await import("./release-channels.mjs");
+  const writes = [];
+  const publish = (read) =>
+    advanceChannels(offer("0.2.1"), "manifest", true, read, (...args) => writes.push(args));
+  assert.throws(
+    () =>
+      publish(({ tag }) => {
+        if (tag === "gui-beta-channel") throw new Error("beta timeout");
+        return { exists: true };
+      }),
+    /beta timeout/,
+  );
+  assert.deepEqual(writes, []);
+  let reads = 0;
+  assert.throws(
+    () => publish(() => ({ exists: true, version: ++reads < 3 ? "0.2.0" : "0.2.2" })),
+    /refusing/,
+  );
+  assert.deepEqual(writes, []);
+  publish(({ tag }) => ({
+    exists: true,
+    version: tag === "gui-beta-channel" ? "0.3.0-beta.1" : "0.2.0",
+  }));
+  assert.deepEqual(writes, [["release", "upload", "gui-update-channel", "manifest", "--clobber"]]);
+});
+
+test("a confirmed quit disarms recovery and a declined recovery stays available from the menu", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const notices = [];
+  const options = {
+    installedVersion: () => "0.1.12",
+    notify: async (notice) => {
+      notices.push(notice);
+      return { response: 0 };
+    },
+  };
+  const normal = fixture(options);
+  await normal.controller.check();
+  await downloadAndRestart(normal.controller);
+  normal.controller.stopObservingExit();
+  t.mock.timers.tick(30000);
+  assert.equal(notices.length, 0);
+  const failed = fixture(options);
+  await failed.controller.check();
+  await downloadAndRestart(failed.controller);
+  t.mock.timers.tick(30000);
+  await new Promise(setImmediate);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].detail, /0\.1\.12/);
+  await failed.controller.check(true);
+  assert.equal(notices[1].message, notices[0].message);
+  assert.equal(failed.calls.filter((call) => call === "install").length, 1);
+});

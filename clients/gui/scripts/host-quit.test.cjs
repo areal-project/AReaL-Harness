@@ -81,6 +81,7 @@ function quitFixture(overrides = {}) {
     ? [...overrides.dialogResponses]
     : null;
   const coordinator = createQuitCoordinator({
+    releasePackageForInstall: overrides.releasePackageForInstall,
     app: {
       isPackaged: false,
       getPath: () => "/tmp/areal-quit-test",
@@ -934,4 +935,27 @@ test("takeover beginning during startup cancels a queued quit even if the owner 
   assert.deepEqual(await result, { canceled: true });
   assert.ok(!f.events.some((e) => e.value?.state === "quitting"));
   assert.equal(f.counts().shutdownCalls, 0);
+});
+
+test("install cannot borrow a regular quit while renderer approval is pending", async () => {
+  const f = quitFixture({ activity: idle, immediateReady: true });
+  const quit = f.coordinator.requestQuit();
+  const install = f.coordinator.requestQuit("install");
+  assert.deepEqual(await install, { canceled: true });
+  assert.deepEqual(await quit, { stopped: true, quitting: true });
+  assert.equal(f.counts().shutdownCalls, 1);
+});
+
+test("only install reports preparation after package users are released", async () => {
+  let released = false;
+  const f = quitFixture({
+    activity: idle,
+    immediateReady: true,
+    releasePackageForInstall: async () => {
+      released = true;
+    },
+  });
+  const result = await f.coordinator.requestQuit("install");
+  assert.equal(released, true);
+  assert.equal(result.installPrepared, true);
 });

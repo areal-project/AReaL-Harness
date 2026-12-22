@@ -697,6 +697,7 @@ function AppContent({ services }: { services: PlatformServices }) {
           />
         ) : (
           <>
+            <UpdateIndicator services={services} reminder={settingsOpen ? "hidden" : "visible"} />
             {!sidebar && !settingsOpen && !botsOpen && (
               <div className="areal-update-floating">
                 <UpdateIndicator services={services} />

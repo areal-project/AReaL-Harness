@@ -169,6 +169,16 @@ export const commonMessages = {
     "zh-CN": "执行依赖等集成完成后启动；集成依赖可提前执行。",
     en: "Execution dependencies start after integration; integration dependencies may run early.",
   },
+  "common.update.settingsRetry": {
+    "zh-CN": "当前工作可以继续。请检查网络后重试。",
+    en: "You can keep working. Check your connection and try again.",
+  },
+  "common.update.check": { "zh-CN": "检查更新", en: "Check for updates" },
+  "common.update.checking": { "zh-CN": "正在检查更新…", en: "Checking for updates…" },
+  "common.update.checked": { "zh-CN": "上次检查 {time}", en: "Last checked {time}" },
+  "common.update.current": { "zh-CN": "已是最新版本", en: "Up to date" },
+  "common.update.checkFailed": { "zh-CN": "检查失败", en: "Check failed" },
+  "common.update.notes": { "zh-CN": "发行说明", en: "Release notes" },
   "common.update.panel": { "zh-CN": "应用更新", en: "App update" },
   "common.update.open": { "zh-CN": "应用更新：{state}", en: "App update: {state}" },
   "common.update.installedVersion": {

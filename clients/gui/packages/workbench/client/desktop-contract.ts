@@ -59,7 +59,7 @@ export type DesktopInvokeArguments = {
   "areal-core:snap-shot-dismiss": [id: unknown];
   "areal-core:snap-shot-acknowledge": [id: unknown];
   "areal-core:theme": [id?: unknown];
-  "areal-core:update-download": [];
+  "areal-core:update-download": [action: unknown, target?: unknown];
   "areal-core:update-recover-resources": [];
   "areal-core:update-state": [];
 };

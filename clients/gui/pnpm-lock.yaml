@@ -48,7 +48,7 @@ patchedDependencies:
   '@pierre/diffs@1.4.3': a590d3e3f3235fceb199592460197a66cef75259193e33960c5a684f2c175b7a
   app-builder-lib@26.15.3: 5a5d9484824c78b1949e9c9e9c8129515a84416daa6a992e70fe042520ec8c12
   dir-compare@4.2.0: b273e70a8999f3344e54e3c0f4cd99f1d2b74e8e7f1cdacd803d30f662984c1e
-  electron-updater@6.8.9: a9461757ba817cd32de6e6c8e3e2204cef79abca0e02c0cdd6a9073752489707
+  electron-updater@6.8.9: 69df366a48f5dc390ff9c885aebbd7d401742c12d01edd1ff1560e912b7cb0be
   fetch-blob@3.2.0: a66ca678202ce91421b3e37171f574c2e398b7de1084339353bdba02a349b7e6
 
 importers:
@@ -128,7 +128,7 @@ importers:
         version: 0.13.0
       electron-updater:
         specifier: 6.8.9
-        version: 6.8.9(patch_hash=a9461757ba817cd32de6e6c8e3e2204cef79abca0e02c0cdd6a9073752489707)
+        version: 6.8.9(patch_hash=69df366a48f5dc390ff9c885aebbd7d401742c12d01edd1ff1560e912b7cb0be)
       ws:
         specifier: 8.23.1
         version: 8.23.1
@@ -9356,7 +9356,7 @@ snapshots:
 
   electron-to-chromium@1.5.451: {}
 
-  electron-updater@6.8.9(patch_hash=a9461757ba817cd32de6e6c8e3e2204cef79abca0e02c0cdd6a9073752489707):
+  electron-updater@6.8.9(patch_hash=69df366a48f5dc390ff9c885aebbd7d401742c12d01edd1ff1560e912b7cb0be):
     dependencies:
       builder-util-runtime: 9.7.0
       fs-extra: 10.1.0

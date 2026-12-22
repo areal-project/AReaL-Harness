@@ -263,17 +263,32 @@ async function verifyAdditionalCertificate(request, roots) {
   return true;
 }
 /** @param {import('electron').Session} session @param {DesktopNetworkSettings} [settings]
- * @param {{fallbackProxyMode?:'direct'|'auto_detect'|'pac_script'|'fixed_servers'|'system'}} [options] */
+ * @param {ManagedNetworkSession["options"]} [options] */
 async function applyDesktopSessionNetworkPolicy(
   session,
   settings = {},
-  { fallbackProxyMode = "system" } = {},
+  { fallbackProxyMode = "system", sessionForTrust } = {},
 ) {
   const configured = proxySetting(settings.httpProxy);
   const direct = configured === "direct";
   const proxy = direct ? "" : configured;
   const bypass = bypassSetting(settings.httpProxyNoProxy);
   const caPath = normalizeNetworkSetting("httpProxyCaCertPath", settings.httpProxyCaCertPath);
+  const roots = caPath ? readCaBundle(caPath) : [];
+  if (sessionForTrust) {
+    const next = sessionForTrust(
+      roots
+        .map((cert) => cert.fingerprint256)
+        .sort()
+        .join(","),
+    );
+    if (next !== session) {
+      // 旧分区已被协调器阻断。新分区必须在首次异步等待前同步收紧，直到全组成功。
+      setSessionExternalBlocked(next, true);
+      await session.closeAllConnections();
+      session = next;
+    }
+  }
   if (proxy) {
     const entries = [...new Set([...bypass.split(",").filter(Boolean), ...LOOPBACK_BYPASS])];
     const chromiumBypass = entries.flatMap((entry) => {
@@ -293,7 +308,6 @@ async function applyDesktopSessionNetworkPolicy(
     session.setCertificateVerifyProc(null);
     return;
   }
-  const roots = readCaBundle(caPath);
   session.setCertificateVerifyProc((request, callback) => {
     // Preserve Chromium's public roots and non-authority failures, including revocation.
     if (
@@ -361,6 +375,7 @@ function setSessionExternalBlocked(session, blocked, options = {}) {
  * @typedef {{
  *   session: import('electron').Session;
  *   options?: {
+ *     sessionForTrust?: (fingerprints: string) => import("electron").Session;
  *     fallbackProxyMode?: 'direct'|'auto_detect'|'pac_script'|'fixed_servers'|'system';
  *     onExternalBlockChange?: (blocked: boolean) => void;
  *   };

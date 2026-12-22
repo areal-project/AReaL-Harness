@@ -88,6 +88,7 @@ for (const entry of (await readdir(join(gui, "renderer/src/i18n/messages"))).sor
 
 const { nativeMessages } = require(join(gui, "packages/workbench/node/native-i18n.cjs"));
 const nativeExamples = {
+  "update.diskVersion": { value: "0.1.12-beta.1" },
   "browser.frameQuestion": { origin: "https://example.test:4317" },
   "browser.developmentQuestion": { origin: "http://localhost:4317" },
   "lifecycle.mobileConnections": { count: 7 },

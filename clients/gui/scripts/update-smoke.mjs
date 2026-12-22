@@ -1,8 +1,9 @@
+import { createLocalTlsFixture } from "./desktop-network-smoke.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -80,6 +81,100 @@ try {
   instance = await launch(process.env.AREAL_GUI_EXECUTABLE, "feedback");
   const { app, page } = instance;
   await page.getByTestId("areal-workbench").waitFor();
+  if (!process.env.AREAL_GUI_EXECUTABLE) {
+    const directory = join(scratch, "tls");
+    const tls = await createLocalTlsFixture(directory);
+    try {
+      await app.evaluate(
+        async ({ app, session }, { caPath, cases }) => {
+          const read = process
+            .getBuiltinModule("module")
+            .createRequire(app.getAppPath() + "/package.json");
+          const assert = read("node:assert/strict");
+          const { desktopNetworkSessions } = read("./src/update/electron.cjs");
+          const { createDesktopNetworkPolicyCoordinator } = read(
+            "@areal/workbench/node/desktop-network",
+          );
+          const { autoUpdater } = read("electron-updater");
+          const updater = () => autoUpdater.netSession;
+          assert.notEqual(updater(), session.defaultSession);
+          assert.ok(desktopNetworkSessions().some((target) => target.session === updater()));
+          const coordinator = createDesktopNetworkPolicyCoordinator(desktopNetworkSessions);
+          const requests = [];
+          const proxy = read("node:http").createServer((request, response) => {
+            requests.push(request.url);
+            if (request.url.endsWith(".yml"))
+              response.writeHead(302, { location: "http://assets.invalid/update.zip" });
+            response.end("fixture");
+          });
+          await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+          try {
+            const httpProxy = "http://127.0.0.1:" + proxy.address().port;
+            assert.ok((await coordinator.apply({ httpProxy, httpProxyCaCertPath: caPath })).ok);
+            const trusted = updater();
+            assert.equal(autoUpdater.httpExecutor.cachedSession, trusted);
+            for (const fixture of cases) {
+              const request = updater().fetch(fixture.url);
+              if (fixture.accepted) assert.equal(await (await request).text(), "tls-valid");
+              else await assert.rejects(request, /ERR_CERT/, fixture.name);
+            }
+            const manifest = "http://feed.invalid/latest-mac.yml";
+            const fetchManifest = () =>
+              autoUpdater.httpExecutor.request({
+                protocol: "http:",
+                hostname: "feed.invalid",
+                path: "/latest-mac.yml",
+                redirect: "manual",
+              });
+            assert.equal(await fetchManifest(), "fixture");
+            assert.deepEqual(requests, [manifest, "http://assets.invalid/update.zip"]);
+            assert.ok(
+              (await coordinator.apply({ httpProxy, httpProxyNoProxy: "assets.invalid" })).ok,
+            );
+            assert.notEqual(updater(), trusted);
+            assert.equal(autoUpdater.httpExecutor.cachedSession, updater());
+            await assert.rejects(trusted.fetch(manifest), /ERR_BLOCKED_BY_CLIENT/);
+            await assert.rejects(
+              updater().fetch(cases.find((item) => item.accepted).url),
+              /ERR_CERT_AUTHORITY_INVALID/,
+              "removed CA",
+            );
+            assert.equal(
+              await updater().resolveProxy("https://assets.invalid/update.zip"),
+              "DIRECT",
+            );
+            assert.match(await updater().resolveProxy(manifest), /^PROXY /);
+            assert.equal((await coordinator.apply({ httpProxy: "broken" })).ok, false);
+            await assert.rejects(fetchManifest(), /ERR_BLOCKED_BY_CLIENT/);
+            assert.equal(requests.length, 2);
+          } finally {
+            proxy.close();
+            await coordinator.apply({});
+          }
+        },
+        { caPath: tls.caPath, cases: tls.cases },
+      );
+    } finally {
+      await tls.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+    checks.push(
+      "updater partition uses the desktop proxy on redirects, honors live bypass and CA changes and blocks invalid settings",
+    );
+  }
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send("areal-core:update-changed", {
+      enabled: true,
+      status: "available",
+      version: "0.1.10",
+    }),
+  );
+  await page.getByTestId("areal-update-trigger").waitFor();
+  const reminder = page.getByTestId("areal-update-reminder");
+  assert.equal(await reminder.isVisible(), true);
+  await reminder.getByRole("button", { name: "关闭提示" }).click();
+  await reminder.waitFor({ state: "hidden" });
+  await page.getByTestId("areal-update-trigger").waitFor();
   for (const targetVersion of ["0.1.12", "0.1.11"]) {
     await app.evaluate(async ({ app, ipcMain, BrowserWindow }, targetVersion) => {
       const read = process
@@ -130,8 +225,8 @@ try {
       });
       globalThis.updateRetrySmoke = probe;
       ipcMain.removeHandler("areal-core:update-download");
-      ipcMain.handle("areal-core:update-download", () => {
-        void controller.download();
+      ipcMain.handle("areal-core:update-download", (_event, action, target) => {
+        void controller.perform(action, target);
         return controller.state();
       });
       ipcMain.removeHandler("areal-core:update-recover-resources");
@@ -408,6 +503,68 @@ try {
   await page.evaluate(() => document.documentElement.style.removeProperty("--ui-font-size"));
   await page.screenshot({ path: join(scratch, "update-user-1952.png"), animations: "disabled" });
   checks.push("English update copy renders at narrow and user screenshot window sizes");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    const state = {
+      enabled: true,
+      currentVersion: "0.1.11",
+      status: "available",
+      version: "0.1.17",
+      lastCheckedAt: Date.now(),
+    };
+    const publish = () =>
+      BrowserWindow.getAllWindows()[0].webContents.send("areal-core:update-changed", state);
+    globalThis.reminderActions = [];
+    ipcMain.removeHandler("areal-core:update-download");
+    ipcMain.handle("areal-core:update-download", (_event, action, target) => {
+      globalThis.reminderActions.push([action, target]);
+      if (action === "download") Object.assign(state, { status: "ready", downloaded: target });
+      if (action === "install")
+        Object.assign(state, {
+          status: "idle",
+          checkFailed: true,
+          downloaded: undefined,
+          version: undefined,
+        });
+      if (action === "check") state.checkFailed = false;
+      publish();
+      return state;
+    });
+    ipcMain.removeHandler("areal-core:update-state");
+    ipcMain.handle("areal-core:update-state", () => state);
+    ipcMain.removeHandler("areal-core:open-external");
+    ipcMain.handle("areal-core:open-external", (_event, url) => {
+      globalThis.releaseUrl = url;
+    });
+    publish();
+  });
+  await reminder.getByRole("button", { name: "Download update" }).click();
+  await reminder.getByRole("button", { name: "Restart and install" }).waitFor();
+  await page.screenshot({ path: join(scratch, "reminder-ready-en.png") });
+  await reminder.getByRole("button", { name: "Restart and install" }).click();
+  await reminder.waitFor({ state: "hidden" });
+  await page.getByTestId("areal-update-status").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await page.getByRole("heading", { name: "General", exact: true }).waitFor();
+  await page.getByText(/Last checked .*Check failed/).waitFor();
+  await page.getByRole("button", { name: "Check for updates again" }).click();
+  await page.getByText(/Last checked .*Up to date/).waitFor();
+  await page.getByRole("button", { name: "Release notes", exact: true }).click();
+  await page.screenshot({ path: join(scratch, "settings-update-en.png") });
+  assert.deepEqual(await app.evaluate(() => globalThis.reminderActions), [
+    ["download", "0.1.17"],
+    ["install", "0.1.17"],
+    ["check", undefined],
+  ]);
+  assert.equal(
+    await app.evaluate(() => globalThis.releaseUrl),
+    "https://github.com/areal-project/AReaL-Harness/releases/tag/gui-v0.1.11",
+  );
+  checks.push(
+    "dismissal, version-specific reminder actions, clean idle state, Settings retry, last result and release link",
+  );
   await close(instance);
   instance = null;
 

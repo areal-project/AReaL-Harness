@@ -655,7 +655,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["updates"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["electron", "core-binary", "git", "gui-build", "openssl"]
   },
   {
     "script": "test:core-process",
