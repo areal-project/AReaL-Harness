@@ -31,3 +31,27 @@ diff --git a/package.json b/package.json
      "semver": "~7.7.3",
      "tiny-typed-emitter": "^2.1.0",
      "builder-util-runtime": "9.7.0"
+diff --git a/out/AppUpdater.js b/out/AppUpdater.js
+--- a/out/AppUpdater.js
++++ b/out/AppUpdater.js
+@@ -54,6 +54,9 @@
+     // noinspection JSMethodCanBeStatic,JSUnusedGlobalSymbols
+     get netSession() {
+-        return (0, electronHttpExecutor_1.getNetSession)();
++        return this.httpExecutor.cachedSession ?? (0, electronHttpExecutor_1.getNetSession)();
++    }
++    set netSession(session) {
++        this.httpExecutor.cachedSession = session;
+     }
+     /**
+      * The logger. You can pass [electron-log](https://github.com/megahertz/electron-log), [winston](https://github.com/winstonjs/winston) or another logger with the following interface: `{ info(), warn(), error() }`.
+diff --git a/out/AppUpdater.d.ts b/out/AppUpdater.d.ts
+--- a/out/AppUpdater.d.ts
++++ b/out/AppUpdater.d.ts
+@@ -118,5 +118,6 @@
+     addAuthHeader(token: string): void;
+     protected _logger: Logger;
+     get netSession(): Session;
++    set netSession(session: Session);
+     /**
+      * The logger. You can pass [electron-log](https://github.com/megahertz/electron-log), [winston](https://github.com/winstonjs/winston) or another logger with the following interface: `{ info(), warn(), error() }`.

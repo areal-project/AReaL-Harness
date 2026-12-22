@@ -330,9 +330,9 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
     return updater.state();
   });
 
-  handleDesktopIpc("areal-core:update-download", (event) => {
+  handleDesktopIpc("areal-core:update-download", (event, action, target) => {
     trusted(event);
-    void updater.download();
+    void updater.perform(action, target);
     return updater.state();
   });
 
