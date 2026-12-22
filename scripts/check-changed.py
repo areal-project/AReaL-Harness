@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ def load(name):
 
 
 ci_scope = load("ci-scope")
+rust_lexer = load("check-fault-isolation-gates")
 preflight = load("ci-preflight")
 changed_paths = ci_scope.changed_paths
 input_key = ci_scope.input_key
@@ -99,8 +101,90 @@ def failure_checks(plan, root, extra_reports=(), platform=None):
     return failures
 
 
+PUSH_CRATES = {
+    "core/engine": "areal-engine",
+    "core/host": "areal-host",
+    "core/local-service": "areal-local-service",
+    "clients/cli": "areal-cli",
+    "clients/tui": "areal-tui",
+}
+
+
+def rust_code(source):
+    # 按完整源码跳过注释，保留字符串、原始字符串和字符中的 // 与 /*。
+    advance = rust_lexer._advance_rust_non_code
+    parts = []
+    i = 0
+    while i < len(source):
+        end = advance(source, i)
+        if end is None:
+            if not source[i].isspace():
+                parts.append(source[i])
+            elif parts and parts[-1] != " ":
+                parts.append(" ")
+            i += 1
+        else:
+            token = source[i:end]
+            if not token.startswith("/"):
+                parts.append(token)
+            elif parts and parts[-1] != " ":
+                parts.append(" ")
+            i = end
+    return "".join(parts).strip()
+
+
+def rust_input_changed(root, base, path):
+    if not path.endswith(".rs") or not (root / path).is_file():
+        return True
+    try:
+        previous = ci_scope.git(root, "show", f"{base}:{path}").decode()
+    except subprocess.CalledProcessError:
+        return True
+    return rust_code(previous) != rust_code((root / path).read_text())
+
+
+def add_push_tests(root, plan):
+    paths = [
+        path
+        for path in plan["paths"]
+        if path.startswith(tuple(directory + "/" for directory in PUSH_CRATES))
+        and (path.endswith(".rs") or path.endswith("/Cargo.toml"))
+        and rust_input_changed(root, plan["source"]["baseRevision"], path)
+    ]
+    if not paths:
+        return
+    # 仅本地 push 追加独立检查，保持 CI 分片及其执行证据不变。
+    affected = ci_scope.rust_reverse_dependencies(root, paths)
+    packages = set(PUSH_CRATES.values())
+    if affected is not None:
+        packages &= affected
+    nextest = shutil.which("cargo-nextest")
+    # --phase push 固定 --test-threads=2，避免 pre-push 受本机环境变量影响而无界并发。
+    for package in sorted(packages):
+        command = (
+            ["cargo", "nextest", "run", "--locked", "-p", package, "--test-threads=2"]
+            if nextest
+            else ["cargo", "test", "--locked", "-p", package, "--", "--test-threads=2"]
+        )
+        plan["items"].append(
+            {
+                "id": f"push-test:{package}",
+                "command": command,
+                "phase": "push",
+                "group": "local",
+                "dependsOn": [],
+                "requires": [],
+                "platforms": ["darwin", "linux"],
+                "reasons": paths,
+            }
+        )
+    plan["planHash"] = ci_scope.canonical_plan_hash(plan)
+
+
 def select_checks(plan, phase, failures):
     push_checks = {
+        "desktop-ipc-freeze",
+        "host-protocol",
         "format",
         "workflow",
         "docs",
@@ -121,7 +205,7 @@ def select_checks(plan, phase, failures):
         for item in plan["items"]
         if phase == "full"
         or (phase == "commit" and item["phase"] == "commit")
-        or (phase == "push" and item["id"] in push_checks)
+        or (phase == "push" and (item["id"] in push_checks or item["id"].startswith("push-test:")))
     }
     if phase != "push":
         names.update(failures)
@@ -145,8 +229,13 @@ def main(argv=None):
     parser.add_argument("--failure-report", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
     plan = ci_scope.repository_plan(ROOT, args.base)
+    if args.phase == "push":
+        add_push_tests(ROOT, plan)
     failures = failure_checks(plan, ROOT, args.failure_report)
     selected = select_checks(plan, args.phase, failures)
+    if args.phase == "push":
+        # 冻结检查没有前置依赖，先于 GUI 构建给出结果。
+        selected.sort(key=lambda item: item["id"] != "desktop-ipc-freeze")
     print(
         json.dumps(
             {

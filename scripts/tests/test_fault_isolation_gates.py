@@ -1,6 +1,7 @@
 """Exercise script isolation checks without executing any fixture."""
 
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -98,5 +99,9 @@ spawn("echo", ["pkill"]);
         ]:
             self.check(suffix, source)
 
-    def test_repository_scripts(self):
-        self.assertEqual(gates.check_script_isolation(SCRIPT.parents[1]), [])
+    def test_all_repository_gates(self):
+        baseline = json.loads(gates.BASELINE_PATH.read_text())["rendererRawLocalStorage"]
+        self.assertEqual(gates.run_checks(gates.ROOT, baseline), [])
+
+    def test_each_violation_is_detected(self):
+        gates.self_test()
