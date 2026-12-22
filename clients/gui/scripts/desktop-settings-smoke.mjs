@@ -158,22 +158,18 @@ export function desktopSettingsSmoke(scratch, workspace) {
         await button("常规").click();
       };
       const newTerminal = async () => {
-        const previous = await page
-          .locator(".terminal-pane")
-          .evaluate(
-            (element) =>
-              element.querySelector("[data-terminal-id]")?.getAttribute("data-terminal-id") ?? null,
-          );
+        const active = page.locator(".bottom-terminal .terminal-pane [data-terminal-id]");
+        const previous = await active.getAttribute("data-terminal-id");
+        assert.ok(previous, "bottom terminal has an attached Runtime process");
+        terminalIds.add(previous);
         await button("新建终端").click();
         await page.waitForFunction((previous) => {
           const current = document
-            .querySelector(".terminal-pane [data-terminal-id]")
+            .querySelector(".bottom-terminal .terminal-pane [data-terminal-id]")
             ?.getAttribute("data-terminal-id");
           return current && current !== previous;
         }, previous);
-        terminalIds.add(
-          await page.locator(".terminal-pane [data-terminal-id]").getAttribute("data-terminal-id"),
-        );
+        terminalIds.add(await active.getAttribute("data-terminal-id"));
       };
       const selectedThread = async () => {
         const threadId = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
@@ -703,7 +699,16 @@ export function desktopSettingsSmoke(scratch, workspace) {
           const thread = await readThread(terminalThread);
           return thread.desktop?.configuration?.permissions?.resources === "deployment";
         }, "isolated Runtime curl fixture receives supported network permission");
-        await page.keyboard.press("Control+Backquote");
+        // Core 落盘不代表权限菜单已关闭。等同一会话的控件回显后，明确从按钮发出快捷键。
+        const fullAccess = page.getByRole("button", {
+          name: "更改权限 · 完全访问",
+          exact: true,
+          expanded: false,
+          disabled: false,
+        });
+        await fullAccess.waitFor();
+        assert.equal(await selectedThread(), terminalThread);
+        await fullAccess.press("Control+Backquote");
         await newTerminal();
         const terminalInput = page.locator(".terminal-pane .xterm-helper-textarea");
         await terminalInput.focus();
