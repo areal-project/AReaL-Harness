@@ -625,6 +625,8 @@ def capabilities(root, env):
         except OSError:
             return False
 
+    if succeeds(["/usr/bin/curl", "-q", "--version"]):
+        found.add("curl")
     relay = env.get("AREAL_RELAY_NODE")
     if relay and succeeds(
         [relay, "-e", "process.exit(process.versions.node === '24.2.0' ? 0 : 1)"]

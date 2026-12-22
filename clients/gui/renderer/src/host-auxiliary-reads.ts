@@ -247,6 +247,8 @@ export function refreshModelCatalogs(
       .finally(() => {
         if (usesPrioritySlot) flights.priorityActive = false;
         else flights.count--;
+        // 退避从请求结束算起，等下次合并刷新再计时会额外延迟重试。
+        if ((entry.failed || entry.unavailable) && current()) scheduleRetry(project, entry);
         if (catalogFlights.get(client) === flights) publish();
       });
   }

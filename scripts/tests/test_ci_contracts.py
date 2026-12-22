@@ -830,6 +830,24 @@ class CiContracts(unittest.TestCase):
         for journey in registry["journeys"]:
             self.assertFalse(local.intersection(journey["checks"]), journey["id"])
 
+    def test_desktop_settings_requires_the_runtime_curl_executable(self):
+        plan, _ = self.gate_fixture(("clients/gui/scripts/desktop-settings-smoke.mjs",))
+        smoke = next(item for item in plan["items"] if item["id"] == "smoke:test:desktop-settings")
+        self.assertIn("curl", smoke["requires"])
+
+        for available in (False, True):
+
+            def run(command, **kwargs):
+                if command[0] != "/usr/bin/curl" or not available:
+                    raise FileNotFoundError(command[0])
+                return subprocess.CompletedProcess(command, 0)
+
+            with (
+                self.subTest(available=available),
+                patch.object(subprocess, "run", side_effect=run),
+            ):
+                self.assertEqual("curl" in preflight.capabilities(ROOT, {"PATH": ""}), available)
+
     def test_scheduling_experiment_cannot_raise_pr_or_main_parallelism(self):
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
         step = workflow.split("- name: Select measured smoke scheduling limit", 1)[1].split(
