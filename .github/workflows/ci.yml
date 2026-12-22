@@ -25,10 +25,10 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
 
-# 每个 PR 和 main 推送各保留最新运行。合并候选、手动运行等按 run ID 隔离。
+# 仅取消同一 PR 的旧运行。其他事件按 run ID 隔离，避免后续推送中断主干验证。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'push-main' || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
@@ -1029,7 +1029,8 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
-      - uses: ./.github/actions/shared-cache
+      - &container-npm-cache
+        uses: ./.github/actions/shared-cache
         with:
           path: ~/.npm/_cacache
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
@@ -1152,6 +1153,7 @@ jobs:
       - *container-checkout
       - *container-python
       - *container-node
+      - *container-npm-cache
       - *container-directory
       - *container-prerequisites
       - *container-buildx
@@ -1245,6 +1247,7 @@ jobs:
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs
 
   pr-advisories:
+    name: PR dependency advisories (non-blocking)
     needs: plan
     if: github.event_name == 'pull_request' && needs.plan.outputs.pr_audit == 'true'
     uses: ./.github/workflows/dependency-audit.yml

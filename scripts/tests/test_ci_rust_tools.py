@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -612,6 +613,27 @@ class CachePruningTests(unittest.TestCase):
 
 
 class NextestPartitionVerificationTests(unittest.TestCase):
+    def test_offline_workspace_graph_matches_locked_cargo_metadata(self):
+        scope = runpy.run_path(str(ROOT / "scripts/ci-scope.py"))
+        owners, reverse = scope["rust_workspace_graph"](ROOT)
+        metadata = json.loads(
+            subprocess.check_output(
+                ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], cwd=ROOT
+            )
+        )
+        members = metadata["packages"]
+        self.assertEqual({pkg["id"] for pkg in members}, set(metadata["workspace_members"]))
+        self.assertEqual(
+            owners,
+            {Path(pkg["manifest_path"]).parent.relative_to(ROOT): pkg["name"] for pkg in members},
+        )
+        expected = {pkg["name"]: set() for pkg in members}
+        for pkg in members:
+            for dep in pkg["dependencies"]:
+                if dep["name"] in expected:
+                    expected[dep["name"]].add(pkg["name"])
+        self.assertEqual(reverse, expected)
+
     @staticmethod
     def _nextest_payload(cases: dict[str, dict[str, dict[str, object]]]) -> dict[str, object]:
         return {

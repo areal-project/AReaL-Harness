@@ -96,13 +96,13 @@ pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
 
-PR 工作流按 PR 编号取消旧运行。Verify 和 GUI checks 各自使用 `push-main` 组，让新的 `main` 推送取消同一工作流的旧推送。合并组、手动运行和其他事件按 run ID 隔离。强制合并队列（规则集 #29554267）在合入前验证每个候选 SHA。后续纯文档推送可能中断上一次原生构建的缓存预热。Track red main 只处理成功或失败的推送，忽略取消的运行。
+Verify、GUI checks 和 NSH 只按 PR 编号取消旧运行。其他事件按 run ID 隔离，后续纯文档推送不会中断前一次原生构建或审计。Track red main 分别跟踪主干推送与定时运行的成功和失败结果。
 
 纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
 浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
 
-**每日原生检查。** Verify 和 GUI checks 的规划与门禁独立复算均使用 `--daily-macos`。普通 PR（含草稿）走 `pr-linux`，加上 `run-macos` 标签后须通过原生检查。主干推送、合并候选、每日和手动运行也要求原生结果。NSH 保留 PR 路径过滤，另加每日运行。每日策略优先于下述可选合并队列模式。
+**每日原生检查。** Verify 和 GUI checks 的规划与门禁独立复算均使用 `--daily-macos`。普通 PR（含草稿）走 `pr-linux`，加上 `run-macos` 标签后须通过原生检查。主干推送、合并候选和指定比较基线的手动运行按差异选择并验证适用的原生检查。每日和手动全量运行要求完整原生覆盖。NSH 保留 PR 路径过滤，另加每日运行。每日策略优先于下述可选合并队列模式。
 
 两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，main 再次前进也不改变本次差异。`paths` 保留改名前后路径。发生偏移时，`safetyPaths` 取新旧差异并集选择检查，保留依赖审计和容器等覆盖。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
 
@@ -110,7 +110,7 @@ PR 工作流按 PR 编号取消旧运行。Verify 和 GUI checks 各自使用 `p
 
 `merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算所有适用的 Linux 和 macOS 检查，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
 
-可信 PR 只改工作区 crate 时，根据 Cargo 元数据选择改动包及所有反向依赖，其他 Rust 运行保留六片。nextest 使用 `ci` 配置，允许一次延迟重试，JUnit 报告保留重试记录。共享缓存只由 main 写入。
+可信 PR 只改工作区 crate 时，规划器离线解析工作区和成员的 Cargo 清单，选取改动包及所有反向依赖。测试使用锁定的 Cargo 元数据核对依赖图，其他 Rust 运行保留六片。nextest 使用 `ci` 配置，允许一次延迟重试，JUnit 报告保留重试记录。共享缓存只由 main 写入。
 
 GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。每个 macOS 消费分片只安装一次锁定依赖，分别校验一次 portable JS 与 macOS Core 清单。计划取 30 个 PR 首轮成功脚本的中位时长，按耗时从长到短分给当前最轻的分片。原生合同合计按 53 秒分配到同一片。仅有合同时也生成一片。Ubuntu 上的 `macOS Core contracts` 汇总要求共享矩阵成功。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。零 Electron 的 Web+Core 套件在 `main` 完成 10/10 准入后才能迁入 Linux `gui-web-core` 必选门禁。取得资格前，命中的 `test:conversation-continue` 仍在 macOS 执行。
 

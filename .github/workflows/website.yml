@@ -48,8 +48,11 @@ jobs:
             - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
               with:
                   node-version: "24.22.1"
-                  cache: npm
-                  cache-dependency-path: website/package-lock.json
+                  package-manager-cache: false
+            - uses: ./.github/actions/shared-cache
+              with:
+                  path: ~/.npm/_cacache
+                  key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('website/package-lock.json') }}
             - run: npm ci
             - run: npm run build
             - run: npm run check
@@ -98,8 +101,11 @@ jobs:
             - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
               with:
                   node-version: "24.22.1"
-                  cache: npm
-                  cache-dependency-path: website/package-lock.json
+                  package-manager-cache: false
+            - uses: ./.github/actions/shared-cache
+              with:
+                  path: ~/.npm/_cacache
+                  key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('website/package-lock.json') }}
             - run: npm ci
             - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b
               with:

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 JOURNEY_MANIFEST = ROOT / "clients/gui/scripts/journey-manifest.json"
@@ -933,25 +934,47 @@ def eligible_for_all_macos(paths, affected):
     return macos_blocker(paths, affected) is None
 
 
+def rust_workspace_graph(root):
+    """计划和门禁直接读取同一检出的清单，避免 rustup 下载或超时影响计划哈希。"""
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    shared = workspace.get("dependencies", {})
+    owners = {}
+    dependencies = {}
+    for pattern in workspace["members"]:
+        if ".." in Path(pattern).parts or Path(pattern).is_absolute():
+            raise ValueError("workspace member outside repository")
+        directories = root.glob(pattern) if any(c in pattern for c in "*?[") else [root / pattern]
+        for directory in directories:
+            relative = directory.relative_to(root)
+            if relative in owners:
+                continue
+            manifest = tomllib.loads((directory / "Cargo.toml").read_text(encoding="utf-8"))
+            name = manifest["package"]["name"]
+            if name in dependencies:
+                raise ValueError("duplicate workspace package")
+            owners[relative] = name
+            dependencies[name] = set()
+            # 所有目标及可选依赖都计入，避免在规划机上按当前平台漏选测试。
+            for table in (manifest, *manifest.get("target", {}).values()):
+                for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                    for alias, spec in table.get(kind, {}).items():
+                        if isinstance(spec, dict) and spec.get("workspace"):
+                            spec = shared[alias]
+                        dependency = spec.get("package", alias) if isinstance(spec, dict) else alias
+                        dependencies[name].add(dependency)
+    reverse = {name: set() for name in dependencies}
+    for name, required in dependencies.items():
+        for dependency in required & reverse.keys():
+            reverse[dependency].add(name)
+    return owners, reverse
+
+
 def rust_reverse_dependencies(root, paths):
     """只有所有输入都能归属已分片的工作区成员时，才缩小测试范围。"""
     if not paths or any(not p.startswith(("core/", "runtime/", "clients/")) for p in paths):
         return None
     try:
-        metadata = json.loads(
-            subprocess.check_output(
-                ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
-                cwd=root,
-                timeout=60,
-            )
-        )
-        members = metadata["packages"]
-        if {p["id"] for p in members} != set(metadata["workspace_members"]):
-            return None
-        owners = {
-            Path(p["manifest_path"]).parent.relative_to(Path(root).resolve()): p["name"]
-            for p in members
-        }
+        owners, reverse = rust_workspace_graph(root)
         portable = {name for shard in RUST_TEST_SHARDS for name in shard["packages"]}
         if set(owners.values()) != portable | {"areal-runtime-exec-native"}:
             return None
@@ -963,19 +986,13 @@ def rust_reverse_dependencies(root, paths):
             if len(matches) != 1 or ".." in Path(path).parts or matches[0] not in portable:
                 return None
             selected.add(matches[0])
-        # metadata 的 name 始终是原始包名，包含重命名、可选、构建和测试依赖。
-        reverse = {name: set() for name in owners.values()}
-        for package in members:
-            for dep in package["dependencies"]:
-                if dep["name"] in reverse:
-                    reverse[dep["name"]].add(package["name"])
         pending = list(selected)
         while pending:
             for dependent in reverse[pending.pop()] - selected:
                 selected.add(dependent)
                 pending.append(dependent)
         return selected & portable
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -1144,7 +1161,10 @@ def repository_plan(
         else None,
         require_native=daily_macos
         and not routine_pr
-        and event_name in {"push", "schedule", "workflow_dispatch", "pull_request", "merge_group"},
+        and (
+            event_name == "pull_request"
+            or (event_name in {"schedule", "workflow_dispatch"} and selection_mode != "diff")
+        ),
         safety_paths=safety_paths,
     )
     if pr_info and not daily_macos:
