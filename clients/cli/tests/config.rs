@@ -578,6 +578,16 @@ fn offline_binding_is_evidence_not_a_live_credential() {
         &[],
     );
     check("missing_env", &["--config", "external.toml"], &[]);
+    std::os::unix::fs::symlink(&home, root.path().join("alias")).unwrap();
+    check(
+        "vault_bound_unverified",
+        &["--config", "alias/config.toml"],
+        &[],
+    );
+    let external = root.path().join("external");
+    fs::create_dir(&external).unwrap();
+    std::os::unix::fs::symlink(home.join("config.toml"), external.join("config.toml")).unwrap();
+    check("missing_env", &["--config", "external/config.toml"], &[]);
     let isolated = invoke(
         root.path(),
         &["acp", "--setup", "--data-dir", "isolated"],

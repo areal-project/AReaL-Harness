@@ -92,6 +92,12 @@ try {
   );
   await writeFile(config, base + provider("b"));
   await checkFailure(/AREAL_CREDENTIAL_b .*missing.*Export .*--model/);
+  const live = JSON.parse((await run(["host", "status", "--json"])).stdout);
+  const bound = { AREAL_CREDENTIAL_b: "synthetic-b" };
+  const catalog = JSON.parse((await run(["models", "--json"], bound)).stdout);
+  assert.equal(catalog.models[0].credentialBinding, "env");
+  await run(["config", "validate"], bound);
+  await run(["setup"], bound);
   const slot = { kind: "providerCredential", sourceId, reference: "AREAL_CREDENTIAL_b" };
   const digest = createHash("sha256").update(JSON.stringify(slot)).digest("hex");
   await writeFile(join(home, "host/vault-slots", digest + ".json"), "{", { mode: 0o600 });
@@ -102,17 +108,26 @@ try {
   await checkFailure(/AREAL_CREDENTIAL_b .*envelopeCorrupted/, shell, ["--model", "b:alpha"]);
   await checkFailure(/AREAL_CREDENTIAL_a .*missing/, {}, ["--model", "a:alpha"]);
   const status = JSON.parse((await run(["host", "status", "--json"])).stdout);
+  assert.ok(live.generation);
+  assert.equal(status.generation, live.generation);
   assert.equal(status.projects.length, 4);
+  let archived = 0;
   for (const { service } of status.projects) {
     const client = await connect(service.endpoint, service.authFile);
     try {
       const ready = await client.call("areal/server/status", {});
       assert.equal(ready.readReady, true);
       assert.equal(ready.executionReady, true);
+      const history = await client.call("thread/list", { limit: 10 });
+      for (const { id } of history.data) {
+        await client.call("thread/read", { threadId: id, includeTurns: true });
+        archived++;
+      }
     } finally {
       await client.close();
     }
   }
+  assert.ok(archived > 0);
   await writeFile(config, base + provider("b") + "bad_field=true\n");
   await checkFailure(/config validate.*bad_field/);
   assert.deepEqual(requests, [true]);
