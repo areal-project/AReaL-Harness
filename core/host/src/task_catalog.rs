@@ -53,19 +53,34 @@ struct Owner {
     execution: Option<String>,
     name: String,
     independent: bool,
+    published_only: bool,
 }
 struct CatalogOwners {
     available: Vec<Owner>,
     unavailable: Vec<String>,
 }
-async fn owners(host: &Host, params: &Value, include_cloud: bool) -> Result<CatalogOwners> {
+async fn owners(
+    host: &Host,
+    params: &Value,
+    include_cloud: bool,
+    desktop_directory: bool,
+) -> Result<CatalogOwners> {
     let view = host.read_models.shell(host).await?;
     let native_projects =
         super::worktree_catalog::saved_projects(&host.home.join("workbench/native"))?;
     let source = params["sourceId"]
         .as_str()
         .filter(|source| *source != "host");
+    let navigation = view
+        .navigation
+        .iter()
+        .find(|nav| Some(nav.source_id.as_str()) == source);
+    let binding =
+        |id: &str| navigation.and_then(|nav| nav.bindings.iter().find(|b| b.project_id == id));
     let public_id = |project: &crate::shell::ShellProject| {
+        if desktop_directory && let Some(b) = binding(&project.project_id) {
+            return b.alias.clone();
+        }
         project
             .alias
             .as_ref()
@@ -73,10 +88,6 @@ async fn owners(host: &Host, params: &Value, include_cloud: bool) -> Result<Cata
             .map(|alias| alias.project_id.clone())
             .unwrap_or_else(|| project.project_id.clone())
     };
-    let navigation = view
-        .navigation
-        .iter()
-        .find(|nav| Some(nav.source_id.as_str()) == source);
     let mut result = Vec::new();
     let mut unavailable = Vec::new();
     for project in &view.projects {
@@ -87,17 +98,15 @@ async fn owners(host: &Host, params: &Value, include_cloud: bool) -> Result<Cata
         {
             continue;
         }
-        if source.is_some()
+        // 其他资料库的 GUI 项目只在主窗口按当前 Shell 别名展示已发布快照，不能由此获取执行权限。
+        let current_binding = binding(&project.project_id);
+        let published_only = source.is_some()
             && project
                 .alias
                 .as_ref()
                 .is_none_or(|alias| Some(alias.source_id.as_str()) != source)
-            && !navigation.is_some_and(|nav| {
-                nav.bindings.iter().any(|binding| {
-                    binding.project_id == project.project_id && binding.alias == project.project_id
-                })
-            })
-        {
+            && current_binding.is_none_or(|b| b.alias != b.project_id);
+        if published_only && (!desktop_directory || current_binding.is_none()) {
             continue;
         }
         let logical_id = project
@@ -142,6 +151,7 @@ async fn owners(host: &Host, params: &Value, include_cloud: bool) -> Result<Cata
                 .and_then(|meta| meta.title.clone())
         });
         result.push(Owner {
+            published_only,
             id: project.project_id.clone(),
             public,
             execution,
@@ -187,7 +197,7 @@ async fn resolve_project_with_cloud(
         .as_str()
         .or_else(|| params["projectId"].as_str())
         .context("INVALID_PARAMS")?;
-    let candidates = owners(host, params, include_cloud).await?.available;
+    let candidates = owners(host, params, include_cloud, false).await?.available;
     let selected: Vec<_> = candidates
         .iter()
         .filter(|owner| {
@@ -377,6 +387,15 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
     if !matches!(operation, "list" | "preview" | "observe" | "inbox") {
         return manage_read(host, params).await;
     }
+    read_directory(host, params, false).await
+}
+
+pub(super) async fn read_directory(
+    host: &Rc<Host>,
+    params: &Value,
+    desktop_directory: bool,
+) -> Result<Value> {
+    let operation = params["operation"].as_str().unwrap_or("list");
     let limit = params["limit"].as_u64().unwrap_or(30) as usize;
     ensure!((1..=1024).contains(&limit), "INVALID_PARAMS");
     let source_thread = params["sourceThreadId"].as_str();
@@ -385,7 +404,7 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
     let mut owner_states = BTreeMap::<String, Value>::new();
     let mut has_more = false;
     // 多项目/多工作树并发读取目录并保持输入顺序，避免按项目串行叠加延迟。
-    let catalog = owners(host, params, false).await?;
+    let catalog = owners(host, params, false, desktop_directory).await?;
     for id in catalog.unavailable {
         owner_states.insert(id.clone(), json!({"projectId":id,"status":"error"}));
         errors.push(
@@ -395,7 +414,7 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
     let results = futures_util::future::join_all(catalog.available.into_iter().map(
         |owner| async move {
             let result: Result<(Vec<Value>, bool, Value)> = async {
-                let live = operation != "preview"
+                let live = !owner.published_only && operation != "preview"
                     && host.schedules.connections.shared_identity(host, &owner.id).is_ok();
                 if live {
                     if operation == "observe" {
@@ -464,7 +483,8 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
     for (owner, result) in results {
         match result {
             Ok((rows, more, state)) => {
-                if operation != "inbox"
+                if !owner.published_only
+                    && operation != "inbox"
                     && let Some(slot) = host.slots.borrow().get(&owner.id)
                 {
                     host.schedules
@@ -482,7 +502,7 @@ pub(super) async fn read(host: &Rc<Host>, principal: &str, params: &Value) -> Re
                 }
             }
             Err(error) => {
-                if operation != "inbox" {
+                if !owner.published_only && operation != "inbox" {
                     let cached = host.schedules.task_rows.borrow().get(&owner.id).cloned();
                     if let Some((registration, rows)) = cached
                         && host
@@ -1216,7 +1236,7 @@ pub(super) fn accept_event(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     #[test]
     fn task_rejection_requires_explicit_no_mutation_and_safe_code() {
@@ -1390,15 +1410,8 @@ mod tests {
                 .exists()
         );
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn blocked_project_reads_published_schedule_despite_unrelated_orphan() {
+    pub(in crate::server) async fn publish_daily(data: &std::path::Path) {
         use areal_engine::{Engine, Limits, model::ChatModel};
-        let root = tempfile::tempdir().unwrap();
-        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
-        let registration = host.slots.borrow()["project"].registration.clone();
-        let data = &registration.data_dir;
-        storage::private_dir(data).unwrap();
-        storage::write(&data.join("service-workspace"), &registration.workspace).unwrap();
         // 先用真正的引擎发布目录，再完全关闭引擎，模拟冷启动时只有磁盘记录。
         storage::private_dir(&data.join("desktop")).unwrap();
         storage::write(
@@ -1417,6 +1430,17 @@ mod tests {
         let engine = Engine::open(data, std::sync::Arc::new(model), Limits::default()).unwrap();
         engine.shutdown().await;
         drop(engine);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_project_reads_published_schedule_despite_unrelated_orphan() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+        let registration = host.slots.borrow()["project"].registration.clone();
+        let data = &registration.data_dir;
+        storage::private_dir(data).unwrap();
+        storage::write(&data.join("service-workspace"), &registration.workspace).unwrap();
+        publish_daily(data).await;
         host.slots.borrow_mut().get_mut("project").unwrap().state = "failed".into();
         let mut other = registration.clone();
         other.project_id = "orphan".into();

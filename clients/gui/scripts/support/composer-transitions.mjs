@@ -336,6 +336,10 @@ export async function checkComposerBoundaries(browser, url, evidence) {
     "browser-file",
     "sidebar-filter",
     "rapid-switch",
+    "cold-import",
+    "cold-same",
+    "press-only",
+    "imported-catalog",
     "credential-history",
     "blocked-history",
     "offline-catalog",
@@ -477,6 +481,74 @@ export async function checkComposerBoundaries(browser, url, evidence) {
           [JSON.stringify(active[0]), JSON.stringify([active[0][0], 0, ...active[0].slice(2)])],
         );
         assert.deepEqual(restored, active);
+      } else if (mode === "cold-import" || mode === "cold-same") {
+        const row = (id) => page.getByTestId("task-item-" + id).first();
+        await page.evaluate(() => localStorage.setItem("areal-gui:thread:imported", "A"));
+        await row("N").click();
+        await release("config");
+        await row("A").click();
+        await page.waitForFunction(() => window.composerProbe.waiting("late-history"));
+        await row("B").click();
+        await page.locator('[data-view="workspace"][data-thread-id="B"]').waitFor();
+        await release("late-history");
+        const selections = await page.evaluate(async () => {
+          const seen = new Set();
+          let settled = 0;
+          const deadline = performance.now() + 5000;
+          while (settled < 12 && performance.now() < deadline) {
+            await new Promise(requestAnimationFrame);
+            const main = document.querySelector('[data-view="workspace"]');
+            const current = document.querySelector('.navigation-task-row[aria-current="page"]');
+            seen.add([main?.dataset.threadId, current?.dataset.threadId].join("/"));
+            if (window.composerProbe.events.includes("late-history")) settled++;
+          }
+          if (settled < 12) throw new Error("Cold history did not settle");
+          return [...seen];
+        });
+        assert.deepEqual(selections, ["B/B"]);
+        const pid = mode === "cold-import" ? "imported" : "p0";
+        await page.getByText("History B", { exact: true }).first().waitFor();
+        await page
+          .locator(`[data-view="workspace"][data-project-id="${pid}"][data-thread-id="B"]`)
+          .waitFor();
+        await page
+          .locator(".workspace-header:visible")
+          .getByText("Session B", { exact: true })
+          .waitFor();
+      } else if (mode === "press-only") {
+        const row = page.getByTestId("task-item-B").first();
+        await row.evaluate(async (el) => {
+          const pointer = (type, x) =>
+            el.dispatchEvent(
+              new PointerEvent(type, {
+                isPrimary: true,
+                bubbles: true,
+                button: 0,
+                buttons: 0,
+                pointerType: "mouse",
+                clientX: x,
+                clientY: 80,
+              }),
+            );
+          pointer("pointerdown", 0);
+          pointer("pointermove", 40);
+          await new Promise(requestAnimationFrame);
+          pointer("pointerup", 40);
+          el.click();
+        });
+        await row.press("Enter");
+        await page.locator('[data-view="workspace"][data-thread-id="B"]').waitFor();
+        assert.doesNotMatch(
+          await page.locator("body").textContent(),
+          /Draggable item .* was dropped/,
+        );
+        assert.ok(!(await events()).includes("dropSidebar"));
+      } else if (mode === "imported-catalog") {
+        await button("定时任务").click();
+        const list = page.getByTestId("task-center-list");
+        await list.locator('[data-task-id="daily"]').waitFor();
+        assert.match(await list.innerText(), /Daily review/);
+        assert.equal(await page.evaluate(() => window.composerProbe.waiting("wake")), false);
       } else if (mode === "rapid-switch") {
         // 模拟另一窗口留下的旧偏好以及本窗口配额耗尽，当前用户点击必须仍为准。
         await page.evaluate(() => {

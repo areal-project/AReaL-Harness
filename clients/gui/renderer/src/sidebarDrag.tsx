@@ -309,6 +309,8 @@ export function SidebarDragSurface({
           onPointerDown?.(event);
           if (
             !event.defaultPrevented &&
+            // 无障碍合成按压可能没有主键按住，却伴随指针位置跳变。
+            (event.buttons & 1) !== 0 &&
             !(
               event.target instanceof Element &&
               event.target.closest("[data-sidebar-drag-handle], [aria-haspopup]")

@@ -109,3 +109,28 @@ it("keeps published rows in a cold failed project when individual reads are unav
     limit: 1024,
   });
 });
+
+it("rereads a sleeping import when the navigation binding changes during a cold read", async () => {
+  const state: TaskDirectoryState = { tasks: new Map(), reads: new Map() };
+  const ids = new Map([["canonical", "old"]]);
+  const projects = [{ projectId: "canonical", state: "failed" }] as ShellProject[];
+  let finish!: () => void;
+  const workbench = vi.fn(async () => {
+    const alias = ids.get("canonical");
+    if (alias === "old") await new Promise<void>((resolve) => (finish = resolve));
+    return {
+      data: [{ projectId: alias, id: "daily", mode: "scheduled", paused: true }],
+      errors: [],
+    };
+  });
+  const refresh = () =>
+    refreshTaskDirectory({ workbench } as unknown as HostClient, projects, ids, state, refresh);
+  refresh();
+  ids.set("canonical", "imported");
+  refresh();
+  finish();
+  await vi.waitFor(() =>
+    expect(state.tasks.get("canonical")?.daily).toMatchObject({ projectId: "imported" }),
+  );
+  expect(workbench).toHaveBeenCalledTimes(2);
+});

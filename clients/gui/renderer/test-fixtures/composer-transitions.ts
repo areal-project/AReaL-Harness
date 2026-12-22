@@ -67,11 +67,13 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
   const empty =
     projectless || mode === "empty-project" || mode === "no-model" || mode === "schedule-empty";
   if (projectless) localStorage.removeItem("areal-gui:project");
-  const switching = mode === "sidebar-switch";
+  const coldImport = mode === "cold-import" || mode === "cold-same";
+  const switching = mode === "sidebar-switch" || mode === "press-only";
   const locked = mode === "credential-recovery";
   const projects = [["A", "B", "N"], ["C", "D"], ["H"]].map((ids, index) => ({
     id: "p" + index,
     root: "/fixture/p" + index,
+    ...(coldImport && index === 0 ? { hostProjectId: "host-p0" } : {}),
     projectless,
     modelCatalogReady: mode !== "empty-project",
     state: {
@@ -184,7 +186,7 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
                               ? `Session ${id} paragraph ${i + 1}. A short reading landmark.`
                               : `Session ${id} paragraph ${i + 1}. Reading continuity verifies that layout locks, width changes, and streaming updates keep the visible reading anchor steady across breakpoints.`,
                           ).join("\n\n")
-                        : mode === "history"
+                        : mode === "history" || coldImport
                           ? "History " + id
                           : "History",
                   },
@@ -314,6 +316,23 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       if (!target) return;
       const { threadId: id, persisted } = target;
       if (active === id && cache.has(id)) return;
+      if (coldImport && id === "A" && !cache.has(id)) {
+        await hold("late-history");
+        await delay(900);
+        cache.add(id);
+        // 旧会话完成时刷新 Shell，原 Host 项目由暂用 ID 切换到资料库的绑定别名。
+        const nextId = mode === "cold-import" ? "imported" : "p0";
+        projects[0] = { ...projects[0], id: nextId };
+        snapshot = {
+          ...snapshot,
+          library: { ...snapshot.library!, projectOrder: [nextId, "p1", "p2"] },
+          revision: snapshot.revision! + 1,
+          projects: snapshot.projects.map((p) => (p.id === "p0" ? { ...p, id: nextId } : p)),
+        };
+        for (const listener of listeners) listener(snapshot);
+        events.push("late-history");
+        return;
+      }
       if (id === "A" && !cache.has(id) && !mode?.startsWith("browser-")) await hold("open");
       if (id === "N") {
         publish(id, "missing");
@@ -410,14 +429,14 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         return { ok: true, value: snapshot };
       }
       if (
-        mode === "offline-catalog" &&
+        (mode === "offline-catalog" || mode === "imported-catalog") &&
         name === "tasks" &&
         "projectId" in params &&
         params.projectId === "p2" &&
         "requestId" in params &&
         "viewEpoch" in params
       ) {
-        if (!events.includes("catalog-failed")) {
+        if (mode === "offline-catalog" && !events.includes("catalog-failed")) {
           await hold("catalog-read");
           events.push("catalog-failed");
           return { ok: false, error: { code: "RESOURCE_UNAVAILABLE", message: "unavailable" } };

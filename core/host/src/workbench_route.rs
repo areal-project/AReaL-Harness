@@ -1090,6 +1090,15 @@ pub(super) async fn backend_read(
     principal: &str,
     request: &Value,
 ) -> Result<Value> {
+    backend_read_with_scope(host, principal, request, false).await
+}
+
+pub(super) async fn backend_read_with_scope(
+    host: &Rc<Host>,
+    principal: &str,
+    request: &Value,
+    desktop_directory: bool,
+) -> Result<Value> {
     let method = request["method"].as_str().context("INVALID_PARAMS")?;
     let mut params = match method {
         "worktree.read" => serde_json::to_value(
@@ -1140,6 +1149,9 @@ pub(super) async fn backend_read(
         .context("INVALID_PARAMS")?
         .to_owned();
     if method == "tasks.read" && host.gateway.workbench.backend_has_source(&source) {
+        if desktop_directory {
+            return super::task_catalog::read_directory(host, &params, true).await;
+        }
         return super::task_catalog::read(host, principal, &params).await;
     }
     if method == "providers.read" {

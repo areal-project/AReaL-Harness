@@ -3,6 +3,7 @@ import type { HostClient, ShellProject } from "@areal/client";
 export type TaskDirectoryState = {
   tasks: Map<string, Record<string, unknown>>;
   reads: Map<string, string>;
+  bindings?: ReadonlyMap<string, string>;
   /** 读失败后的退避截止时间；界面每次重绘都会走到这里，不能失败一次就立刻再读。 */
   retryAt?: number;
 };
@@ -60,17 +61,22 @@ export function refreshTaskDirectory(
   const changed = projects.filter(
     (project) =>
       revisions.has(project.projectId) &&
-      taskReads.get(project.projectId) !== revisions.get(project.projectId),
+      (taskReads.get(project.projectId) !== revisions.get(project.projectId) ||
+        state.bindings?.get(project.projectId) !== ids.get(project.projectId)),
   );
   if (!changed.length && revisions.size === taskReads.size) return;
+  // Shell 的别名表会原地重建，旧请求不能按新来源映射、覆盖当前目录。
+  const bindings = new Map(ids);
+  state.bindings = bindings;
   const previous = new Map(taskReads);
   taskReads.clear();
   for (const [projectId, revision] of revisions) taskReads.set(projectId, revision);
   const current = () =>
+    state.bindings === bindings &&
     taskReads.size === revisions.size &&
     [...revisions].every(([projectId, revision]) => taskReads.get(projectId) === revision);
   if (!revisions.size) return;
-  const hostIds = new Map([...ids].map(([hostId, alias]) => [alias, hostId]));
+  const hostIds = new Map([...bindings].map(([hostId, alias]) => [alias, hostId]));
   void client
     .workbench("tasks.read", {
       operation: "observe",
@@ -99,7 +105,7 @@ export function refreshTaskDirectory(
         const directory = taskDirectory(rows.get(projectId) ?? []);
         // 失败、未覆盖和截断均不能证明旧行已删除。
         if (
-          failed.has(ids.get(owner) ?? owner) ||
+          failed.has(bindings.get(owner) ?? owner) ||
           value.hasMore ||
           revisions.get(projectId) === "published"
         ) {
@@ -115,7 +121,9 @@ export function refreshTaskDirectory(
       );
       for (const owner of changedOwners)
         window.dispatchEvent(
-          new CustomEvent("areal-scheduled-tasks-changed", { detail: ids.get(owner) ?? owner }),
+          new CustomEvent("areal-scheduled-tasks-changed", {
+            detail: bindings.get(owner) ?? owner,
+          }),
         );
     })
     .catch(() => {

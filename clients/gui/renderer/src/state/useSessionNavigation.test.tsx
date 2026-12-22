@@ -1248,3 +1248,25 @@ it.each(["hidden", "missing", "unavailable"])(
     });
   },
 );
+
+it("rejects a stale restoration callback before it can reselect a cold same-project thread", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture(false, async () => {}, false, true, "thread-3");
+    const cold = f.navigation.restorationOwner;
+    f.selectSession.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(resolve, 900)),
+    );
+    const opening = f.navigation.selectConversation(owner.projectId, "thread-3");
+    await f.navigation.selectConversation(owner.projectId, "thread-4");
+    await vi.advanceTimersByTimeAsync(900);
+    await opening;
+    await f.navigation.restoreConversation(cold, "connect");
+    expect(f.selectSession.mock.calls.map(([target]) => target?.threadId)).toEqual([
+      "thread-3",
+      "thread-4",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
