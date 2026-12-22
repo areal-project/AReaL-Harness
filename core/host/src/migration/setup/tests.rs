@@ -38,6 +38,7 @@ pub(crate) fn source(m: &Migration) -> String {
         Source {
             profile: root.join("profile"),
             core_home: root.join("core"),
+            // 过渡：到 0.2.0 删；迁移夹具沿用旧服务目录字段。
             legacy_service_home: root.join("old"),
         },
         Phase::Registered,
