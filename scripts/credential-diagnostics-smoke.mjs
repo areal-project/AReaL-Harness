@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { connect } from "../examples/desktop-api/client.mjs";
@@ -163,10 +164,24 @@ try {
   await writeFile(config, base + provider("b") + "bad_field=true\n");
   await checkFailure(/config validate.*bad_field/);
   assert.deepEqual(requests, [true]);
-  console.log("PASS isolated credential diagnostics");
 } finally {
   model.closeAllConnections();
   model.close();
-  await run(["host", "stop", "--cancel", "--json"]);
+  // 停止回执早于 Host 写完退出记录，须等隔离目录对应的进程退出后再删除。
+  const { pid, generation } = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  await run(["host", "stop", "--expected-generation", generation, "--cancel", "--json"]);
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") break;
+      throw error;
+    }
+    assert.ok(Date.now() < deadline, `Host ${pid} did not exit`);
+    await delay(50);
+  }
   await rm(root, { recursive: true, force: true });
 }
+console.log("PASS isolated credential diagnostics");

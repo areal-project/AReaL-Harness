@@ -3576,13 +3576,21 @@ impl Host {
                 }
             }
         }
-        let credential_source = if !uses_shared_host_config
-            && matches!(registration.source, crate::ProjectSource::Cli)
-        {
-            None
-        } else {
-            self.migration
-                .shared_credential_source(&registration, uses_shared_host_config)?
+        // 外部配置不借用项目凭据。未指定配置文件时，已发布的项目绑定独立于默认配置目录。
+        let external_config = !uses_shared_host_config
+            && (inputs.config_path.is_some() || inputs.options.config.is_some());
+        let bound_source =
+            if external_config && matches!(registration.source, crate::ProjectSource::Cli) {
+                None
+            } else {
+                self.migration.credential_source(&registration)?
+            };
+        let project_bound = bound_source.is_some();
+        let credential_source = match bound_source {
+            Some(source) => Some(source),
+            None => self
+                .migration
+                .fallback_credential_source(&registration, uses_shared_host_config)?,
         };
         if let crate::ProjectSource::Gui { .. } = registration.source
             && let Some(source) = &credential_source
@@ -3623,7 +3631,8 @@ impl Host {
             if let Some(source) = &credential_source
                 && name.starts_with("AREAL_CREDENTIAL_")
             {
-                if overrides.contains_key(name) {
+                // 项目绑定的缓存仍须跟踪 Vault 更新和撤销，调用方覆盖值仅用于本次启动。
+                if !project_bound && overrides.contains_key(name) {
                     continue;
                 }
                 let credential_slot = crate::vault::Slot::model(source, name);
@@ -3699,12 +3708,13 @@ impl Host {
                 .collect()
         };
         for name in overrides.keys() {
+            issues.remove(name);
             credentials.insert(name.clone(), input.credentials[name].clone());
         }
         // 在途或迁移中凭据只从本次启动投影暂缓，历史启动不清除缓存或改写原回执。
         inputs
             .credential_names
-            .retain(|name| !deferred_credentials.contains(name));
+            .retain(|name| !deferred_credentials.contains(name) || overrides.contains_key(name));
         if using_saved_inputs
             && current
                 .as_ref()

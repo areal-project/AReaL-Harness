@@ -2010,6 +2010,13 @@ impl Migration {
         if let Some(source) = self.credential_source(project)? {
             return Ok(Some(source));
         }
+        self.fallback_credential_source(project, shared)
+    }
+    pub(crate) fn fallback_credential_source(
+        &self,
+        project: &ProjectRegistration,
+        shared: bool,
+    ) -> Result<Option<String>> {
         if !shared || !matches!(project.source, ProjectSource::Cli) {
             return Ok(None);
         }
