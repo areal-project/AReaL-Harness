@@ -1085,6 +1085,8 @@ async fn attachment_inventory_command(
     .await
 }
 
+// 直接调用后端的测试只模拟固定来源，主窗口跨资料库读取由真实网关入口测试。
+#[cfg(test)]
 pub(super) async fn backend_read(
     host: &Rc<Host>,
     principal: &str,
