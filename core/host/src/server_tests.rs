@@ -3773,6 +3773,23 @@ async fn isolated_provider_setup_host() {
         };
         let revision = areal_config::models::read(&inputs, &[]).unwrap().revision;
         let params = json!({"expectedGeneration":generation,"expectedConfigRevision":revision,"expectedSlotRevision":0,"providerId":"fixture","endpoint":"https://example.org/v1/chat/completions","modelId":"sample","requestId":id,"apiKey":"synthetic"});
+        let mut malformed = params.clone();
+        malformed["requestId"] = json!("bad");
+        for (method, request) in [
+            ("setup.commit", malformed.clone()),
+            ("setup.receipt", json!({"requestId":"bad"})),
+        ] {
+            let error = connection.call::<Value>(method, request).await.unwrap_err();
+            assert!(error.to_string().contains("invalidRequest"), "{error:#}");
+        }
+        let error = connection
+            .commit_setup(serde_json::from_value(malformed).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<wire::Error>().unwrap().code,
+            "invalidRequest"
+        );
         let mut stale = params.clone();
         stale["expectedGeneration"] = json!("retired");
         assert!(
@@ -3863,5 +3880,87 @@ async fn isolated_provider_setup_host() {
     } else {
         let (result, ()) = tokio::join!(server, client);
         result.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_launch_reports_changed_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = schedules::tests::fixture(dir.path());
+    Rc::get_mut(&mut host.migration).unwrap().vault =
+        crate::vault::Vault::isolated_files(&host.home);
+    storage::private_dir(&host.bin).unwrap();
+    for name in [
+        "areal",
+        "areal-runtime",
+        "areal-runtime-fs",
+        "areal-runtime-reaper",
+    ] {
+        std::fs::write(host.bin.join(name), "fixture").unwrap();
+    }
+    let op = crate::migration::setup::tests::commit(&host.migration);
+    let path = host
+        .home
+        .join("host/provider-setups")
+        .join(format!("{}.json", op.request_id));
+    host.migration.commit_setup(op).await.unwrap();
+    let record: Value = storage::read(&path).unwrap();
+    let name = record["reference"].as_str().unwrap().to_owned();
+    let workspace = host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let input = Ensure {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        project_id: "project".into(),
+        no_auto_restart: false,
+        resume_scheduling: false,
+        credentials: Default::default(),
+        launch_inputs: Some(LaunchInputs {
+            workspace: workspace.clone(),
+            cwd: workspace,
+            config_home: host.home.clone(),
+            homedir: host.home.parent().map(std::path::Path::to_path_buf),
+            config_path: None,
+            deployment_path: None,
+            schedule_preparation: None,
+            environment: Default::default(),
+            credential_names: vec![name.clone()],
+            options: areal_local_service::LocalArgs {
+                model_endpoint: Some("https://example.org/changed/chat/completions".into()),
+                ..Default::default()
+            },
+        }),
+    };
+    for expected in [
+        "targetChanged",
+        "multiSourceConflict",
+        "migrationPending",
+        "invalidMetadata",
+    ] {
+        let mut data = record.clone();
+        match expected {
+            "multiSourceConflict" => {
+                crate::migration::setup::tests::source(&host.migration);
+                crate::migration::setup::tests::source(&host.migration);
+            }
+            "migrationPending" => data["state"] = json!("preparing"),
+            "invalidMetadata" => data["configId"] = json!("another config"),
+            _ => {}
+        }
+        storage::write(&path, &data).unwrap();
+        let request = Ensure {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            ..input.clone()
+        };
+        let err = host.ensure_inner(&request).await.unwrap_err();
+        assert_eq!(
+            host.slots.borrow()["project"]
+                .last_credential_issues
+                .get(&name),
+            Some(&expected),
+            "{err:#}"
+        );
     }
 }

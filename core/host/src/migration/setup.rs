@@ -7,7 +7,8 @@ use uuid::Uuid;
 const PREFIX: &str = "AREAL_CREDENTIAL_SETUP_";
 
 fn reference(id: &str) -> Result<String> {
-    let uuid = Uuid::parse_str(id)?;
+    let uuid = Uuid::parse_str(id)
+        .map_err(|_| error("invalidRequest", "canonical request UUID required"))?;
     ensure!(
         uuid.to_string() == id,
         error("invalidRequest", "canonical request UUID required")
@@ -67,6 +68,8 @@ enum State {
     Preparing,
     Prepared,
     Completed,
+    // 原操作已完成，保留回执和轮换版本，但该条目已被凭据重置撤销。
+    Reset,
     Rejected(String),
 }
 
@@ -99,9 +102,16 @@ impl Binding {
     fn save(&self, home: &Path) -> Result<()> {
         storage::write(&path(home, &self.request_id)?, self)
     }
-    fn published(&self, revision: &str) -> bool {
-        self.state == State::Completed
-            || (self.state == State::Prepared && self.config_revision == revision)
+    fn published(&self, doc: &models::ModelConfiguration) -> bool {
+        // 后续编辑可能推进版本。只有本次请求独有的引用仍属于原供应商时才能补证发布。
+        matches!(self.state, State::Completed | State::Reset)
+            || (self.state == State::Prepared
+                && (self.config_revision == doc.revision
+                    || (self.entry_id.is_some()
+                        && doc.data.iter().any(|p| {
+                            p.id == self.provider_id
+                                && p.api_key_env.as_deref() == Some(&self.reference)
+                        }))))
     }
     fn receipt(&self, home: &Path) -> Value {
         let mut reply =
@@ -109,10 +119,9 @@ impl Binding {
         if let State::Rejected(code) = &self.state {
             reply["state"] = json!("rejected");
             reply["code"] = json!(code);
-        } else if self.state == State::Completed
+        } else if matches!(self.state, State::Completed | State::Reset)
             || (self.state == State::Prepared
-                && models::read(&inputs(home), &[])
-                    .is_ok_and(|v| v.revision == self.config_revision))
+                && models::read(&inputs(home), &[]).is_ok_and(|v| self.published(&v)))
         {
             reply["state"] = json!("completed");
             reply["configRevision"] = json!(self.config_revision);
@@ -128,12 +137,26 @@ impl Binding {
         self.save(home)?;
         Ok(self.receipt(home))
     }
+    pub(crate) fn entry(&self) -> Option<&str> {
+        self.entry_id.as_deref()
+    }
     pub(crate) async fn read(&self, vault: &vault::Vault) -> Result<Value> {
+        self.read_with_interaction(vault, false).await
+    }
+    pub(crate) async fn read_with_interaction(
+        &self,
+        vault: &vault::Vault,
+        interaction_allowed: bool,
+    ) -> Result<Value> {
         let entry = self.entry_id.clone().context("no provider slot")?;
         vault
             .run(json!({"entryId":entry}), move |worker| {
-                worker
-                    .read_without_interaction(&entry)?
+                let value = if interaction_allowed {
+                    worker.read(&entry)?
+                } else {
+                    worker.read_without_interaction(&entry)?
+                };
+                value
                     .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
                     .ok_or_else(|| error("storageMissing", "provider credential is missing"))
             })
@@ -150,8 +173,44 @@ fn entry_id(home: &Path, id: &str) -> String {
 #[cfg(target_os = "macos")]
 pub(crate) fn setup_owns_entry(home: &Path, id: &str, entry: &str) -> bool {
     Binding::load(home, id).ok().flatten().is_some_and(|r| {
-        r.entry_id.as_deref() == Some(entry) && !matches!(r.state, State::Rejected(_))
+        r.entry_id.as_deref() == Some(entry)
+            && !matches!(r.state, State::Rejected(_) | State::Reset)
     })
+}
+
+// 调用方已取得 Vault 重置独占权。只接纳可按请求和 home 复核的发布记录。
+pub(crate) fn reset_candidates(home: &Path) -> Result<BTreeMap<String, String>> {
+    let mut candidates = BTreeMap::new();
+    for file in storage::json_records(&directory(home), false)? {
+        let id = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("invalid setup record")?;
+        let record = Binding::load(home, id)?.context("missing setup record")?;
+        ensure!(
+            !matches!(record.state, State::Preparing | State::Prepared),
+            error("operationPending", "provider setup pending")
+        );
+        if record.state == State::Completed
+            && let Some(entry) = record.entry_id
+        {
+            candidates.insert(record.request_id, entry);
+        }
+    }
+    Ok(candidates)
+}
+
+pub(crate) fn revoke_for_reset(home: &Path, id: &str, entry: &str) -> Result<()> {
+    let mut record = Binding::load(home, id)?.context("missing setup record")?;
+    ensure!(
+        record.entry() == Some(entry) && matches!(record.state, State::Completed | State::Reset),
+        "reset setup changed"
+    );
+    if record.state == State::Completed {
+        record.state = State::Reset;
+        record.save(home)?;
+    }
+    Ok(())
 }
 
 fn conflict() -> anyhow::Error {
@@ -173,10 +232,18 @@ fn provider_revision(home: &Path, doc: &models::ModelConfiguration, provider: &s
     };
     let record = Binding::load(home, &id)?.ok_or_else(conflict)?;
     ensure!(
-        record.published(&doc.revision) && record.provider_id == provider,
+        record.published(doc) && record.provider_id == provider,
         conflict()
     );
     Ok(record.slot_revision)
+}
+
+pub fn setup_shared_config(home: &Path, config: &areal_config::ResolvedCoreConfig) -> Result<bool> {
+    Ok(shared_config(
+        &storage::canonical_pending(home)?,
+        &storage::canonical_pending(&config.home)?,
+        config.config_file.as_deref(),
+    ))
 }
 
 /// 只读捕获用户确认时的两个版本。按规范路径计算配置 revision。
@@ -187,11 +254,7 @@ pub fn setup_versions(
 ) -> Result<(String, u64)> {
     let home = storage::canonical_pending(home)?;
     ensure!(
-        shared_config(
-            &home,
-            &storage::canonical_pending(&config.home)?,
-            config.config_file.as_deref()
-        ),
+        setup_shared_config(&home, config)?,
         "setup requires the selected service home's shared config.toml"
     );
     let document = models::read(&inputs(&home), &[])?;
@@ -250,7 +313,10 @@ impl Migration {
         let home = &self.home;
         let id = &input.request_id;
         let name = reference(id)?;
-        vault.check_setup_owner(&input.expected_generation)?;
+        ensure!(
+            vault.check_setup_owner(&input.expected_generation)?,
+            error("hostStopping", "Host is stopping")
+        );
         ensure!(
             Binding::load(home, id)?.is_none(),
             error(
@@ -276,7 +342,7 @@ impl Migration {
             None
         };
         let config = inputs(home);
-        let mut document = models::read(&config, &[])?;
+        let document = models::read(&config, &[])?;
         // 引用已被其他条目使用时不能把新密钥发布到它们的授权范围。
         ensure!(
             !document
@@ -296,48 +362,16 @@ impl Migration {
             .as_ref()
             .map(|_| name.clone())
             .or(input.api_key_env);
-        let model = models::ModelConfig {
-            id: input.model_id.clone(),
-            display_name: None,
-            enabled: true,
-            parameters: Default::default(),
-            capabilities: None,
-            reported_context_window_tokens: None,
-        };
-        if let Some(provider) = document.data.iter_mut().find(|p| p.id == input.provider_id) {
-            ensure!(
-                input.api_key.is_some(),
-                error("invalidRequest", "provider already exists")
-            );
-            provider.endpoint = input.endpoint.clone();
-            provider.protocol = ModelProtocolConfig::ChatCompletions;
-            provider.api_key_env = key;
-            provider.enabled = true;
-            if let Some(existing) = provider.models.iter_mut().find(|m| m.id == input.model_id) {
-                existing.enabled = true;
-            } else {
-                provider.models.push(model);
-            }
-        } else {
-            document.data.push(models::ProviderConfig {
-                id: input.provider_id.clone(),
-                name: input.provider_id.clone(),
-                endpoint: input.endpoint.clone(),
-                protocol: ModelProtocolConfig::ChatCompletions,
-                enabled: true,
-                api_key_env: key,
-                parameters: Default::default(),
-                models: vec![model],
-            });
-        }
-        let update = models::ModelConfigurationUpdate {
-            expected_revision: document.revision.clone(),
-            data: document.data,
-            default_model: Some(models::ModelRef {
-                provider_id: input.provider_id.clone(),
-                model_id: input.model_id,
-            }),
-        };
+        ensure!(
+            input.api_key.is_some() || !document.data.iter().any(|p| p.id == input.provider_id),
+            error("invalidRequest", "provider already exists")
+        );
+        let update = document.setup_update(
+            input.provider_id.clone(),
+            input.endpoint.clone(),
+            input.model_id,
+            key,
+        );
         let draft = models::prepare_write(&config, update, &[]).map_err(|e| {
             if e.kind == areal_config::ConfigErrorKind::Conflict {
                 conflict()
@@ -363,7 +397,7 @@ impl Migration {
                 0
             },
             entry_id: entry.clone(),
-            previous_revision: document.revision,
+            previous_revision: input.expected_config_revision,
             config_revision: draft.revision().to_owned(),
             state: State::Preparing,
         };
@@ -377,25 +411,33 @@ impl Migration {
         }
         record.save(home)?;
         checkpoint("admitted")?;
+        if !vault.check_setup_owner(&record.generation)? {
+            return record.reject(home, vault, "hostStopping");
+        }
         if let (Some(entry), Some(secret)) = (entry, input.api_key)
             && let Err(cause) = vault.write(&entry, &Value::String(secret))
         {
+            let active = vault.check_setup_owner(&record.generation)?;
             let code = cause
                 .downcast_ref::<wire::Error>()
                 .map_or("storageLocked", |e| e.code);
             if code == "outcomeUnknown" {
                 return Ok(record.receipt(home));
             }
-            return record.reject(home, vault, code);
+            return record.reject(home, vault, if active { code } else { "hostStopping" });
         }
         checkpoint("written")?;
-        vault.check_setup_owner(&record.generation)?;
+        if !vault.check_setup_owner(&record.generation)? {
+            return record.reject(home, vault, "hostStopping");
+        }
         record.state = State::Prepared;
         if record.save(home).is_err() {
             return record.reject(home, vault, "storageUnavailable");
         }
         checkpoint("prepared")?;
-        vault.check_setup_owner(&record.generation)?;
+        if !vault.check_setup_owner(&record.generation)? {
+            return record.reject(home, vault, "hostStopping");
+        }
         if record.entry_id.is_some()
             && self.setup_scope(input.source_id.as_deref()).ok() != Some(record.source_id.clone())
         {
@@ -410,18 +452,23 @@ impl Migration {
         if !unchanged {
             return record.reject(home, vault, "revisionConflict");
         }
-        if let Err(cause) = draft.commit() {
-            if cause.kind == areal_config::ConfigErrorKind::Conflict {
-                return record.reject(home, vault, "revisionConflict");
+        let (_, _config_lock) = match draft.commit_keeping_lock() {
+            Ok(committed) => committed,
+            Err(cause) => {
+                if cause.kind == areal_config::ConfigErrorKind::Conflict {
+                    return record.reject(home, vault, "revisionConflict");
+                }
+                if models::read(&config, &[])
+                    .is_ok_and(|current| current.revision == record.previous_revision)
+                {
+                    return record.reject(home, vault, "storageUnavailable");
+                }
+                return Ok(record.receipt(home));
             }
-            if models::read(&config, &[])
-                .is_ok_and(|current| current.revision == record.previous_revision)
-            {
-                return record.reject(home, vault, "storageUnavailable");
-            }
-            return Ok(record.receipt(home));
-        }
+        };
         checkpoint("committed")?;
+        // 已发布后停机也要完成原回执，只有所有权丢失才交给下一代恢复。
+        vault.check_setup_owner(&record.generation)?;
         record.state = State::Completed;
         record.save(home)?;
         Ok(record.receipt(home))
@@ -447,7 +494,7 @@ impl Migration {
             let Ok(current) = models::read(&inputs(&self.home), &[]) else {
                 continue;
             };
-            if record.published(&current.revision) {
+            if record.published(&current) {
                 record.state = State::Completed;
                 record.save(&self.home)?;
             } else if current.revision == record.previous_revision {
@@ -500,7 +547,7 @@ impl Migration {
             return Ok(Default::default());
         }
         let mut view = ProviderBindings {
-            revision: doc.revision,
+            revision: doc.revision.clone(),
             ..Default::default()
         };
         for provider in &doc.data {
@@ -517,7 +564,7 @@ impl Migration {
                     continue;
                 }
             };
-            let state = self.check_provider(&record, &doc.data, &resolved, source, &view.revision);
+            let state = self.check_provider(&record, &doc, &resolved, source);
             match state {
                 Ok(()) => {
                     view.slots.insert(name.clone(), record);
@@ -533,14 +580,17 @@ impl Migration {
     fn check_provider(
         &self,
         record: &Binding,
-        providers: &[models::ProviderConfig],
+        doc: &models::ModelConfiguration,
         resolved: &areal_config::ResolvedCoreConfig,
         source: Option<&str>,
-        revision: &str,
     ) -> Result<(), CredentialBinding> {
         use CredentialBinding::*;
         let name = record.reference.as_str();
-        if !record.published(revision) || record.entry_id.is_none() {
+        if record.state == State::Reset {
+            return Err(MissingEnv);
+        }
+        let providers = &doc.data;
+        if !record.published(doc) || record.entry_id.is_none() {
             return Err(MigrationPending);
         }
         let ids = self.ready_sources().map_err(|_| InvalidMetadata)?;
@@ -573,4 +623,4 @@ impl Migration {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

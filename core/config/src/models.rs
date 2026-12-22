@@ -161,6 +161,56 @@ pub struct ModelConfigurationUpdate {
     pub default_model: Option<ModelRef>,
 }
 
+impl ModelConfiguration {
+    /// 共享配置与独立配置使用同一份非敏感草案。调用者负责确认是否允许轮换已有供应商。
+    pub fn setup_update(
+        mut self,
+        provider_id: String,
+        endpoint: String,
+        model_id: String,
+        api_key_env: Option<String>,
+    ) -> ModelConfigurationUpdate {
+        let model = ModelConfig {
+            id: model_id.clone(),
+            display_name: None,
+            enabled: true,
+            parameters: Default::default(),
+            capabilities: None,
+            reported_context_window_tokens: None,
+        };
+        if let Some(provider) = self.data.iter_mut().find(|p| p.id == provider_id) {
+            provider.endpoint = endpoint;
+            provider.protocol = ModelProtocolConfig::ChatCompletions;
+            provider.api_key_env = api_key_env;
+            provider.enabled = true;
+            if let Some(existing) = provider.models.iter_mut().find(|m| m.id == model_id) {
+                existing.enabled = true;
+            } else {
+                provider.models.push(model);
+            }
+        } else {
+            self.data.push(ProviderConfig {
+                id: provider_id.clone(),
+                name: provider_id.clone(),
+                endpoint,
+                protocol: ModelProtocolConfig::ChatCompletions,
+                enabled: true,
+                api_key_env,
+                parameters: Default::default(),
+                models: vec![model],
+            });
+        }
+        ModelConfigurationUpdate {
+            expected_revision: self.revision,
+            data: self.data,
+            default_model: Some(ModelRef {
+                provider_id,
+                model_id,
+            }),
+        }
+    }
+}
+
 fn invalid(at: &ConfigSource, message: &'static str) -> crate::ConfigError {
     error(Kind::InvalidValue, "model.providers", at, message)
 }
@@ -687,6 +737,10 @@ impl PreparedWrite {
         &self.result.revision
     }
     pub fn commit(self) -> Result<ModelConfiguration> {
+        self.commit_keeping_lock().map(|(document, _)| document)
+    }
+    /// Host 在发布配置后仍需持锁写入原请求的终态回执。
+    pub fn commit_keeping_lock(self) -> Result<(ModelConfiguration, fs::File)> {
         let path = &self.result.path;
         let at = file::source(path, "", 0);
         let io_error = || {
@@ -711,6 +765,6 @@ impl PreparedWrite {
         fs::File::open(parent)
             .and_then(|file| file.sync_all())
             .map_err(|_| io_error())?;
-        Ok(self.result)
+        Ok((self.result, self._lock))
     }
 }

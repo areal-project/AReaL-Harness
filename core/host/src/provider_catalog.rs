@@ -46,6 +46,33 @@ struct Target {
     running: bool,
     identity: Option<(String, String, String)>,
 }
+// 默认域的条目由发布记录授权。即使引用失效也不能将它回退成 GUI 的旧槽。
+fn storage_targets(
+    host: &Host,
+    source: &str,
+    options: &Value,
+    catalog: &Value,
+) -> Result<crate::vault::ProviderStorage> {
+    let inputs = workbench_utility::inputs(options)?;
+    let bindings = host.migration.provider_bindings(&inputs, Some(source))?;
+    let mut selected = crate::vault::ProviderStorage::default();
+    for name in catalog["data"]
+        .as_array()
+        .context("INVALID_RESPONSE")?
+        .iter()
+        .filter_map(|p| p["apiKeyEnv"].as_str())
+    {
+        if crate::migration::setup::setup_id(name).is_some() {
+            if let Some(entry) = bindings.slots.get(name).and_then(|b| b.entry()) {
+                selected.setup_entries.insert(entry.to_owned());
+            }
+        } else if name.starts_with("AREAL_CREDENTIAL_") {
+            selected.references.insert(name.to_owned());
+        }
+    }
+    Ok(selected)
+}
+
 fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     let home = super::library_store::source_home(host, source)?;
 
@@ -315,19 +342,10 @@ impl Providers {
         let options = host.gateway.workbench.utility_options(source)?;
         super::provider_config::import_saved_configuration(host, source, &options)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
-        let references: Vec<String> = catalog["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|provider| provider["apiKeyEnv"].as_str())
-            .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let targets = storage_targets(host, source, &options, &catalog)?;
         host.migration
             .vault
-            .authorize_provider_storage(source, &references, &host.migration)
+            .authorize_provider_storage(source, targets, &host.migration)
             .await
             .map_err(super::provider_probe::storage_failure)?;
         *self.checked.borrow_mut() = None;
@@ -348,27 +366,18 @@ impl Providers {
             .reset_plan_path(scope, command)
             .try_exists()
             .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
-        let references = if replay {
-            vec![]
+        let targets = if replay {
+            Default::default()
         } else {
             host.admission()?;
             let options = host.gateway.workbench.utility_options(source)?;
             super::provider_config::import_saved_configuration(host, source, &options)?;
             let catalog = workbench_utility::models_catalog(host, source, &options)?;
             ensure!(catalog["revision"] == expected_revision, "TARGET_CHANGED");
-            catalog["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|provider| provider["apiKeyEnv"].as_str())
-                .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
-                .map(str::to_owned)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
+            storage_targets(host, source, &options, &catalog)?
         };
         vault
-            .reset_provider_storage(source, &references, scope, command, &host.migration)
+            .reset_provider_storage(source, targets, scope, command, &host.migration)
             .await
             .map_err(|cause| {
                 if replay
@@ -381,7 +390,7 @@ impl Providers {
                     anyhow::anyhow!("SUBMISSION_UNKNOWN")
                 } else if cause
                     .downcast_ref::<crate::wire::Error>()
-                    .is_some_and(|e| e.code == "storageBusy")
+                    .is_some_and(|e| matches!(e.code, "storageBusy" | "operationPending"))
                 {
                     super::provider_probe::failure(
                         "RESOURCE_BUSY",

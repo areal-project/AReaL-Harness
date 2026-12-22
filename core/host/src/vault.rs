@@ -7,7 +7,7 @@ use areal_local_service::storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -180,6 +180,10 @@ pub(crate) struct Vault {
     pub(crate) before_write: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     backend_reads: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub(crate) interactive_reads: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    pub(crate) authorized: Arc<Mutex<Vec<String>>>,
 }
 struct ProviderRead {
     generation: String,
@@ -198,6 +202,12 @@ impl Drop for FlightGuard {
         self.flight.lock().unwrap().remove(&self.id);
         self.notice.notify_one();
     }
+}
+
+#[derive(Default)]
+pub(crate) struct ProviderStorage {
+    pub(crate) references: BTreeSet<String>,
+    pub(crate) setup_entries: BTreeSet<String>,
 }
 
 #[path = "vault_reset.rs"]
@@ -245,11 +255,12 @@ impl Vault {
             }
         }
     }
-    pub(crate) fn check_setup_owner(&self, generation: &str) -> Result<()> {
+    // 只有仍持有本代命名锁的停机线程能清理候选条目。失去所有权后禁止落盘。
+    pub(crate) fn check_setup_owner(&self, generation: &str) -> Result<bool> {
         self.require_no_unfinished_reset()?;
         #[cfg(test)]
         if self.isolated_files && self.owner.lock().unwrap().is_none() {
-            return Ok(());
+            return Ok(!self.closing.load(Ordering::Acquire));
         }
         let owner = self
             .owner
@@ -257,15 +268,16 @@ impl Vault {
             .unwrap()
             .clone()
             .ok_or_else(|| error("generationMismatch", "Host owner is missing"))?;
-        storage::check_lock_identity(&owner, &self.home.join("host.lock"))?;
-        let identity: crate::HostIdentity = storage::read(&self.home.join("host/host.json"))?;
+        let mismatch = || error("generationMismatch", "setup owner changed");
+        storage::check_lock_identity(&owner, &self.home.join("host.lock"))
+            .map_err(|_| mismatch())?;
+        let identity: crate::HostIdentity =
+            storage::read(&self.home.join("host/host.json")).map_err(|_| mismatch())?;
         ensure!(
-            !self.closing.load(Ordering::Acquire)
-                && identity.pid == std::process::id()
-                && identity.generation == generation,
-            error("generationMismatch", "setup owner changed")
+            identity.pid == std::process::id() && identity.generation == generation,
+            mismatch()
         );
-        Ok(())
+        Ok(!self.closing.load(Ordering::Acquire))
     }
 
     pub(crate) fn setup_entry_exists(&self, entry: &str) -> Result<bool> {
@@ -778,16 +790,16 @@ impl Vault {
     pub(crate) async fn authorize_provider_storage(
         &self,
         source: &str,
-        references: &[String],
+        targets: ProviderStorage,
         migration: &Migration,
     ) -> Result<()> {
         wire::request_id(source)?;
-        let mut slots = Vec::with_capacity(references.len());
-        let mut seeds = Vec::with_capacity(references.len());
-        for reference in references {
+        let mut slots = Vec::with_capacity(targets.references.len());
+        let mut seeds = Vec::with_capacity(targets.references.len());
+        for reference in targets.references {
             let slot = Slot::ProviderCredential {
                 source_id: source.to_owned(),
-                reference: reference.clone(),
+                reference,
             };
             let _ = slot.source_id()?;
             seeds.push(migration.vault_seed(&slot)?);
@@ -795,7 +807,7 @@ impl Vault {
         }
         let intent_slots = slots.clone();
         self.run(json!({"slots": intent_slots}), move |worker| {
-            let mut entries = Vec::new();
+            let mut entries: Vec<_> = targets.setup_entries.into_iter().collect();
             for (slot, seed) in slots.into_iter().zip(seeds) {
                 let mut state = worker.state_seed(&slot, seed)?;
                 worker.recover(&mut state)?;
@@ -1530,6 +1542,10 @@ impl Vault {
             before_write: None,
             #[cfg(test)]
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            interactive_reads: Default::default(),
+            #[cfg(test)]
+            authorized: Default::default(),
         }
     }
     #[cfg(test)]
@@ -1562,6 +1578,10 @@ impl Vault {
             #[cfg(test)]
             before_write: None,
             backend_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            interactive_reads: Default::default(),
+            #[cfg(test)]
+            authorized: Default::default(),
         }
     }
     pub fn write(&self, entry: &str, value: &Value) -> Result<()> {
@@ -1643,6 +1663,9 @@ impl Vault {
         }
         #[cfg(test)]
         if self.isolated_files {
+            if self.interaction_allowed {
+                self.interactive_reads.fetch_add(1, Ordering::Relaxed);
+            }
             return self.read_file(entry);
         }
         #[cfg(target_os = "macos")]
@@ -1713,6 +1736,7 @@ impl Vault {
         }
         #[cfg(test)]
         if self.isolated_files {
+            *self.authorized.lock().unwrap() = entries.to_vec();
             if self.locked.get() {
                 return Err(error("storageLocked", "isolated vault is locked"));
             }
@@ -1905,6 +1929,13 @@ mod tests {
         }
     }
 
+    fn provider_targets(references: &[String]) -> ProviderStorage {
+        ProviderStorage {
+            references: references.iter().cloned().collect(),
+            ..Default::default()
+        }
+    }
+
     #[tokio::test]
     async fn provider_storage_recovery_preserves_other_slots_and_declines_temporary_failures() {
         let fixture = Fixture::new();
@@ -1922,7 +1953,13 @@ mod tests {
         let command = uuid::Uuid::new_v4().to_string();
         assert_eq!(
             vault
-                .reset_provider_storage(source, &[], "local", &command, &fixture.migration)
+                .reset_provider_storage(
+                    source,
+                    Default::default(),
+                    "local",
+                    &command,
+                    &fixture.migration
+                )
                 .await
                 .unwrap(),
             0
@@ -1954,7 +1991,7 @@ mod tests {
             let cause = vault
                 .reset_provider_storage(
                     source,
-                    std::slice::from_ref(&reference),
+                    provider_targets(std::slice::from_ref(&reference)),
                     "local",
                     &command,
                     &fixture.migration,
@@ -1968,7 +2005,13 @@ mod tests {
         let pending = json!({"state":"acceptedPending","requestId":uuid::Uuid::new_v4().to_string(),"slot":slot,"previousRevision":1,"entryId":uuid::Uuid::new_v4().to_string()});
         vault.save_operation(&pending).unwrap();
         let cause = vault
-            .reset_provider_storage(source, &[reference], "local", &command, &fixture.migration)
+            .reset_provider_storage(
+                source,
+                provider_targets(&[reference]),
+                "local",
+                &command,
+                &fixture.migration,
+            )
             .await
             .unwrap_err();
         assert_eq!(
@@ -2025,7 +2068,13 @@ mod tests {
         let conflict = archive.join(format!("{}.json", ids[1]));
         storage::private_dir(&conflict).unwrap();
         let failure = vault
-            .reset_provider_storage(source, &references, "local", &command, &f.migration)
+            .reset_provider_storage(
+                source,
+                provider_targets(&references),
+                "local",
+                &command,
+                &f.migration,
+            )
             .await
             .unwrap_err();
         assert_eq!(failure.to_string(), "SUBMISSION_UNKNOWN");
@@ -2035,7 +2084,13 @@ mod tests {
         let competing = uuid::Uuid::new_v4().to_string();
         for scope in ["local", "another-principal"] {
             let error = vault
-                .reset_provider_storage(source, &references, scope, &competing, &f.migration)
+                .reset_provider_storage(
+                    source,
+                    provider_targets(&references),
+                    scope,
+                    &competing,
+                    &f.migration,
+                )
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -2067,7 +2122,13 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(
                 restarted
-                    .reset_provider_storage(source, &[], "local", &command, &f.migration)
+                    .reset_provider_storage(
+                        source,
+                        Default::default(),
+                        "local",
+                        &command,
+                        &f.migration
+                    )
                     .await
                     .unwrap(),
                 2
@@ -2084,7 +2145,13 @@ mod tests {
         }
         assert_eq!(
             restarted
-                .reset_provider_storage(source, &references, "local", &competing, &f.migration)
+                .reset_provider_storage(
+                    source,
+                    provider_targets(&references),
+                    "local",
+                    &competing,
+                    &f.migration
+                )
                 .await
                 .unwrap(),
             0

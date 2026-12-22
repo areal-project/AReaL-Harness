@@ -239,6 +239,7 @@ impl Client {
         input: areal_protocol::host::LocalSetupCommitParams,
     ) -> Result<Value> {
         let id = input.request_id.clone();
+        wire::request_id(&id)?;
         let params = serde_json::to_value(input)?;
         let result = tokio::time::timeout(
             Duration::from_secs(120),

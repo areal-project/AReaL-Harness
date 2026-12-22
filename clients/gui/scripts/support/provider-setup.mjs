@@ -13,6 +13,37 @@ import { applicationFixture } from "../application-fixture.mjs";
 import { testBrowserArgs } from "./test-browser-args.mts";
 import { readHostSnapshot } from "./host-observation.mts";
 
+// 专用入口必须运行共存断言。按 Cargo 返回的本次产物定位夹具，禁止猜测旧哈希路径。
+async function buildTestHost(gui) {
+  const { stdout } = await promisify(execFile)(
+    "cargo",
+    [
+      "test",
+      "-p",
+      "areal-host",
+      "--lib",
+      "--no-run",
+      "--message-format=json-render-diagnostics",
+      "--",
+      "--test-threads=2",
+    ],
+    { cwd: resolve(gui, "../.."), maxBuffer: 16 * 1024 * 1024 },
+  );
+  const artifact = stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find(
+      (row) =>
+        row.reason === "compiler-artifact" &&
+        row.target.name === "areal_host" &&
+        row.profile.test &&
+        row.executable,
+    );
+  assert.ok(artifact, "Cargo did not return the isolated Host test binary");
+  return artifact.executable;
+}
+
 export async function setupHost(testBinary, binary, root, host) {
   const gui = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
   const require = createRequire(join(gui, "app/package.json"));
@@ -30,7 +61,7 @@ export async function setupHost(testBinary, binary, root, host) {
   });
   await mkdir(env.AREAL_GUI_USER_DATA, { mode: 0o700 });
   const child = spawn(
-    testBinary,
+    testBinary || (await buildTestHost(gui)),
     ["--exact", "server::tests::isolated_provider_setup_host", "--nocapture", "--test-threads=2"],
     {
       env: { ...env, AREAL_SETUP_TEST_BIN_DIR: dirname(binary) },

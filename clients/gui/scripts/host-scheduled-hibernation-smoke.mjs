@@ -104,7 +104,7 @@ async function waitExit(pid) {
 await new Promise((done) => model.listen(0, "127.0.0.1", done));
 try {
   let config = join(user, "config.toml");
-  if (process.env.AREAL_SETUP_TEST_HOST) {
+  if (process.argv.includes("--setup") || process.env.AREAL_SETUP_TEST_HOST) {
     const { setupHost } = await import("./support/provider-setup.mjs");
     setup = await setupHost(process.env.AREAL_SETUP_TEST_HOST, binary, root, host);
     home = setup.home;

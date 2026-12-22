@@ -253,7 +253,7 @@ areal-harness models --json
 areal-harness config validate
 ```
 
-Saving targets the shared `config.toml`. With multiple ready GUI sources, select one with `--source-id <UUID>`. Supply the key again when changing the target. Interactive `setup` can also create a provider that references just an environment variable name. Subsequent clients need that variable. External `--config` files and a separate ACP `--data-dir` cannot borrow the shared Vault.
+Saving a key targets the shared `config.toml`. With multiple ready GUI sources, select one with `--source-id <UUID>`. Supply the key again when changing the target. Interactive `setup` can create a provider referencing an environment variable name. Subsequent clients need that variable. With an external `--config` or `acp --data-dir <directory> --setup`, the CLI saves the model and variable name locally without starting the Host or accessing the shared Vault. Only the shared configuration supports `--save-key-env`.
 
 For an unconfirmed save, keep the printed request ID and run `areal-harness setup --receipt <UUID>` while the Host is running. Do not resubmit an `unknown` outcome. On a definite revision conflict, refresh the configuration and check the target first. See [ADR 0018](../adr/0018-detached-host-and-unified-vault.en.md).
 

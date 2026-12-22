@@ -1,6 +1,6 @@
 use super::*;
+use crate::migration::setup;
 use anyhow::Context;
-use std::collections::BTreeSet;
 use std::fs::File;
 
 #[derive(Serialize, Deserialize)]
@@ -10,6 +10,8 @@ struct ResetPlan {
     missing_master: bool,
     entries: BTreeSet<String>,
     slots: Vec<ResetSlot>,
+    #[serde(default)]
+    setups: BTreeMap<String, String>,
 }
 #[derive(Serialize, Deserialize)]
 struct ResetSlot {
@@ -69,16 +71,19 @@ impl Vault {
         Ok(false)
     }
 
-    fn plan_reset(&self, owners: Vec<(Slot, Option<Receipt>)>, global: bool) -> Result<ResetPlan> {
+    fn plan_reset(
+        &self,
+        owners: Vec<(Slot, Option<Receipt>)>,
+        selected: BTreeSet<String>,
+        global: bool,
+    ) -> Result<ResetPlan> {
         let mut plan = ResetPlan {
             completed: false,
             missing_master: global,
             entries: BTreeSet::new(),
             slots: vec![],
+            setups: Default::default(),
         };
-        if owners.is_empty() && !global {
-            return Ok(plan);
-        }
         let mut slots = BTreeMap::new();
         for (slot, seed) in owners {
             slots.insert(self.state_path(&slot)?, (slot, seed));
@@ -133,7 +138,7 @@ impl Vault {
                 slots.entry(path).or_insert((state.slot, None));
             }
         }
-        self.check_reset_pending(&slots.keys().cloned().collect(), global)?;
+        let setups = self.check_reset_pending(&slots.keys().cloned().collect(), global)?;
         let mut states = Vec::new();
         for (path, (slot, seed)) in slots {
             // 空槽不需要为只读检查创建文件。
@@ -159,6 +164,12 @@ impl Vault {
             .iter()
             .filter(|s| !plan.entries.contains(&s.entry))
             .map(|s| s.entry.clone())
+            .chain(
+                setups
+                    .values()
+                    .filter(|entry| !global && selected.contains(*entry))
+                    .cloned(),
+            )
             .collect();
         let mut clear = plan.entries.clone();
         if !ids.is_empty() {
@@ -189,6 +200,11 @@ impl Vault {
                 clear.insert(entry);
             }
         }
+        // 主密钥缺失会使全库失效，定向恢复只撤销本来源已核验且缺失或损坏的条目。
+        plan.setups = setups
+            .into_iter()
+            .filter(|(_, entry)| global || (selected.contains(entry) && clear.contains(entry)))
+            .collect();
         plan.slots = states
             .into_iter()
             .filter(|s| clear.contains(&s.entry))
@@ -218,7 +234,11 @@ impl Vault {
         Ok(())
     }
 
-    fn check_reset_pending(&self, slots: &BTreeSet<PathBuf>, global: bool) -> Result<()> {
+    fn check_reset_pending(
+        &self,
+        slots: &BTreeSet<PathBuf>,
+        global: bool,
+    ) -> Result<BTreeMap<String, String>> {
         for path in storage::json_records(&self.home.join("host/vault-operations"), false)? {
             let op: Value = storage::read(&path)?;
             if op["state"] == "acceptedPending" {
@@ -229,7 +249,7 @@ impl Vault {
                 );
             }
         }
-        Ok(())
+        setup::reset_candidates(&self.home)
     }
 
     fn finish_reset(&self, plan: &ResetPlan, scope: &str, command: &str) -> Result<usize> {
@@ -240,13 +260,13 @@ impl Vault {
             .join(format!("{dir}-archived"))
             .join(scope)
             .join(command);
-        self.check_reset_pending(
+        let setups = self.check_reset_pending(
             &plan
                 .slots
                 .iter()
                 .map(|t| self.state_path(&t.slot))
                 .collect::<Result<_>>()?,
-            false,
+            plan.missing_master,
         )?;
         let mut states = Vec::new();
         for target in &plan.slots {
@@ -279,6 +299,15 @@ impl Vault {
                 );
             }
         }
+        // 清单已持久化。先撤销离线绑定再归档，中断续跑仍按原请求/条目核验。
+        for (id, entry) in &plan.setups {
+            setup::revoke_for_reset(&self.home, id, entry)?;
+        }
+        for (id, entry) in setups {
+            if !plan.setups.contains_key(&id) && plan.entries.contains(&entry) {
+                setup::revoke_for_reset(&self.home, &id, &entry)?;
+            }
+        }
         if !plan.entries.is_empty() {
             durable_directory(&host, &archive)?;
             for entry in &plan.entries {
@@ -308,7 +337,7 @@ impl Vault {
     pub(crate) async fn reset_provider_storage(
         &self,
         source: &str,
-        references: &[String],
+        targets: ProviderStorage,
         scope: &str,
         command: &str,
         migration: &Migration,
@@ -318,10 +347,10 @@ impl Vault {
         let path = self.reset_plan_path(scope, command);
         let mut owners = vec![];
         if !path.try_exists()? {
-            for reference in references {
+            for reference in targets.references {
                 let slot = Slot::ProviderCredential {
                     source_id: source.into(),
-                    reference: reference.clone(),
+                    reference,
                 };
                 let seed = migration.vault_seed(&slot)?;
                 owners.push((slot, seed));
@@ -356,8 +385,12 @@ impl Vault {
                 }
                 None => {
                     worker.require_no_unfinished_reset()?;
-                    let plan = worker.plan_reset(owners, worker.missing_master()?)?;
-                    if plan.slots.is_empty() && plan.entries.is_empty() {
+                    let plan = worker.plan_reset(
+                        owners,
+                        targets.setup_entries,
+                        worker.missing_master()?,
+                    )?;
+                    if plan.slots.is_empty() && plan.entries.is_empty() && plan.setups.is_empty() {
                         return Ok(0);
                     }
                     // 归档在清单写入之后才开始。调用方按清单是否落盘区分确定失败与待续跑。
@@ -392,6 +425,61 @@ fn durable_directory(host: &Path, directory: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn setup_r1_pending_blocks_reset_and_archive_revokes_offline_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().canonicalize().unwrap();
+        let mut m = Migration::new(&home).unwrap();
+        m.vault = Vault::isolated_files(&home);
+        let op = crate::migration::setup::tests::commit(&m);
+        let id = op.request_id.clone();
+        let receipt = m.commit_setup(op).await.unwrap();
+        let path = home.join("host/provider-setups").join(format!("{id}.json"));
+        let mut record: Value = storage::read(&path).unwrap();
+        for state in ["preparing", "prepared"] {
+            record["state"] = json!(state);
+            storage::write(&path, &record).unwrap();
+            let err = m
+                .vault
+                .plan_reset(vec![], Default::default(), true)
+                .err()
+                .expect("pending setup must block reset");
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "operationPending"
+            );
+        }
+        record["state"] = json!("completed");
+        storage::write(&path, &record).unwrap();
+        let plan = m
+            .vault
+            .plan_reset(vec![], Default::default(), true)
+            .unwrap();
+        let command = uuid::Uuid::new_v4().to_string();
+        for _ in 0..2 {
+            assert_eq!(m.vault.finish_reset(&plan, "local", &command).unwrap(), 1);
+        }
+        let inputs = areal_config::ConfigInputs {
+            cwd: home.clone(),
+            homedir: home.parent().map(Path::to_path_buf),
+            env: [("AREAL_HARNESS_HOME".into(), home.as_os_str().into())].into(),
+            ..Default::default()
+        };
+        let (_, resolved) = areal_config::models::read_resolved(&inputs, &[]).unwrap();
+        let offline = crate::OfflineBindings::new(&inputs, &resolved, None);
+        assert_eq!(
+            offline.resolve(&inputs, record["reference"].as_str()),
+            crate::CredentialBinding::MissingEnv
+        );
+        assert_eq!(m.setup_receipt(&id).unwrap(), receipt);
+        assert_eq!(
+            m.commit_setup(crate::migration::setup::tests::commit(&m))
+                .await
+                .unwrap()["slotRevision"],
+            2
+        );
+    }
+
     #[test]
     fn provider_storage_recovery_missing_master_plan_accounts_for_all_owned_slots_and_orphans() {
         let dir = tempfile::tempdir().unwrap();
@@ -413,11 +501,11 @@ mod tests {
             })
             .unwrap();
         let empty = vault
-            .plan_reset(vec![], vault.missing_master().unwrap())
+            .plan_reset(vec![], Default::default(), vault.missing_master().unwrap())
             .unwrap();
         assert!(empty.entries.is_empty() && empty.slots.is_empty());
         let command = uuid::Uuid::new_v4().to_string();
-        let plan = vault.plan_reset(vec![], true).unwrap();
+        let plan = vault.plan_reset(vec![], Default::default(), true).unwrap();
         assert_eq!(plan.entries, BTreeSet::from([owned, orphan]));
         assert_eq!(vault.finish_reset(&plan, "local", &command).unwrap(), 2);
         let saved: SlotState = storage::read(&migration.vault.state_path(&slot).unwrap()).unwrap();

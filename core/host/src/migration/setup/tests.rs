@@ -10,7 +10,7 @@ fn fixture() -> (tempfile::TempDir, Migration) {
     (root, migration)
 }
 
-fn commit(m: &Migration) -> Commit {
+pub(crate) fn commit(m: &Migration) -> Commit {
     let doc = models::read(&inputs(&m.home), &[]).unwrap();
     Commit {
         request_id: Uuid::new_v4().to_string(),
@@ -30,7 +30,7 @@ fn entries(m: &Migration) -> usize {
         .unwrap()
         .len()
 }
-fn source(m: &Migration) -> String {
+pub(crate) fn source(m: &Migration) -> String {
     let id = Uuid::new_v4().to_string();
     let root = m.home.join(&id);
     let record = Record::new(
@@ -313,4 +313,175 @@ async fn copied_publication_and_changed_metadata_are_not_authority() {
     assert_eq!(binding(&m), CredentialBinding::InvalidMetadata);
     assert_eq!(entries(&m), 1);
     assert_eq!(entries(&other), 0);
+}
+
+#[test]
+fn setup_r1_lock_owned_through_completion() {
+    let (_temp, m) = fixture();
+    let lock_path = m.home.join(".config.toml.lock");
+    let result = m
+        .save_setup(&m.vault, commit(&m), |at| {
+            if at == "committed" {
+                ensure!(!storage::available(&lock_path)?, "lock already released");
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(result["state"], "completed");
+    assert!(storage::available(&lock_path).unwrap());
+}
+
+#[tokio::test]
+async fn setup_r1_recover_after_later_config_edit() {
+    let (_temp, m) = fixture();
+    let op = commit(&m);
+    let id = op.request_id.clone();
+    m.save_setup(&m.vault, op, |at| {
+        ensure!(at != "committed", "interrupted");
+        Ok(())
+    })
+    .unwrap_err();
+    let file = m.home.join("config.toml");
+    let revision = models::read(&inputs(&m.home), &[]).unwrap().revision;
+    fs::write(
+        &file,
+        format!("{}\n# later edit", fs::read_to_string(&file).unwrap()),
+    )
+    .unwrap();
+    assert_ne!(
+        models::read(&inputs(&m.home), &[]).unwrap().revision,
+        revision
+    );
+    assert_eq!(m.setup_receipt(&id).unwrap()["state"], "completed");
+    let mut restarted = Migration::new(&m.home).unwrap();
+    restarted.vault = vault::Vault::isolated_files(&m.home);
+    restarted.recover_setups().unwrap();
+    let receipt = restarted.setup_receipt(&id).unwrap();
+    assert_eq!(receipt["state"], "completed");
+    assert_eq!(receipt["configRevision"], revision);
+    assert_eq!(
+        Binding::load(&m.home, &id).unwrap().unwrap().state,
+        State::Completed
+    );
+    assert_eq!(
+        restarted
+            .provider_bindings(&inputs(&m.home), None)
+            .unwrap()
+            .slots
+            .len(),
+        1
+    );
+    assert_eq!(
+        restarted.commit_setup(commit(&restarted)).await.unwrap()["slotRevision"],
+        2
+    );
+}
+
+fn install_owner(m: &mut Migration, generation: &str) {
+    let lock = storage::open_private(&m.home.join("host.lock"), true).unwrap();
+    fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+    let identity = crate::HostIdentity {
+        version: 1,
+        host_id: Uuid::new_v4().to_string(),
+        generation: generation.into(),
+        pid: std::process::id(),
+        socket_path: m.home.join("socket"),
+        auth_file: m.home.join("host/auth.json"),
+        executable_version: "fixture".into(),
+        executable_digest: None,
+    };
+    storage::write(&m.home.join("host/host.json"), &identity).unwrap();
+    m.vault
+        .hold_owner(std::sync::Arc::new(lock), &identity, "fixture");
+}
+
+#[tokio::test]
+async fn setup_r1_graceful_drain_cleans_candidate() {
+    for stop_at in ["admitted", "written", "prepared", "committed"] {
+        let (_temp, mut m) = fixture();
+        let op = commit(&m);
+        let id = op.request_id.clone();
+        install_owner(&mut m, &op.expected_generation);
+        let home = m.home.clone();
+        let (entered, wait) = tokio::sync::oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let work = m.vault.run(json!({"requestId":id}), move |vault| {
+            let entered = std::cell::RefCell::new(Some(entered));
+            Migration::reader(&home).save_setup(&vault, op, |stage| {
+                if stage == stop_at {
+                    entered.borrow_mut().take().unwrap().send(()).unwrap();
+                    resume.recv_timeout(std::time::Duration::from_secs(5))?;
+                }
+                Ok(())
+            })
+        });
+        let drain = async {
+            wait.await.unwrap();
+            tokio::join!(biased; m.vault.close(),async{release.send(()).unwrap()});
+            assert_eq!(entries(&m), usize::from(stop_at == "committed"));
+        };
+        let (result, ()) = tokio::join!(work, drain);
+        let result = result.unwrap();
+        if stop_at == "committed" {
+            assert_eq!(result["state"], "completed");
+        } else {
+            assert_eq!(result["state"], "rejected");
+            assert_eq!(result["code"], "hostStopping");
+        }
+        assert_eq!(m.setup_receipt(&id).unwrap(), result);
+        assert_eq!(m.home.join("config.toml").exists(), stop_at == "committed");
+    }
+}
+
+#[test]
+fn setup_r1_replaced_owner_does_not_clean_successor_state() {
+    for fault in ["lock", "pid", "generation"] {
+        let (_temp, mut m) = fixture();
+        let op = commit(&m);
+        let id = op.request_id.clone();
+        install_owner(&mut m, &op.expected_generation);
+        let err = m
+            .save_setup(&m.vault, op, |stage| {
+                if stage != "written" {
+                    return Ok(());
+                }
+                if fault == "lock" {
+                    fs::rename(m.home.join("host.lock"), m.home.join("retired"))?;
+                    storage::open_private(&m.home.join("host.lock"), true)?;
+                } else {
+                    let path = m.home.join("host/host.json");
+                    let mut identity: crate::HostIdentity = storage::read(&path)?;
+                    if fault == "generation" {
+                        identity.generation = Uuid::new_v4().to_string();
+                    } else {
+                        identity.pid += 1;
+                    }
+                    storage::write(&path, &identity)?;
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<wire::Error>().map(|e| e.code),
+            Some("generationMismatch")
+        );
+        assert_eq!(entries(&m), 1);
+        assert_eq!(m.setup_receipt(&id).unwrap()["state"], "unknown");
+    }
+}
+
+#[tokio::test]
+async fn setup_r1_invalid_request_id_is_definitive() {
+    let (_temp, m) = fixture();
+    let mut op = commit(&m);
+    op.request_id = "bad".into();
+    for err in [
+        m.setup_receipt("bad").unwrap_err(),
+        m.commit_setup(op).await.unwrap_err(),
+    ] {
+        assert_eq!(
+            err.downcast_ref::<wire::Error>().map(|e| e.code),
+            Some("invalidRequest")
+        );
+    }
 }

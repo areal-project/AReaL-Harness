@@ -253,7 +253,7 @@ areal-harness models --json
 areal-harness config validate
 ```
 
-保存到共享 `config.toml`。多个已就绪的 GUI 来源需要附加 `--source-id <UUID>` 明确选择。更换目标时重新提供密钥。交互式 `setup` 可新建只引用环境变量名的供应商，之后的客户端需要保留该环境变量。外部 `--config` 和 ACP 的独立 `--data-dir` 不借用共享 Vault。
+密钥绑定保存在共享 `config.toml`。多个已就绪的 GUI 来源需要附加 `--source-id <UUID>` 明确选择。更换目标时重新提供密钥。交互式 `setup` 可新建只引用环境变量名的供应商，后续客户端需要保留该变量。使用外部 `--config` 或 `acp --data-dir <目录> --setup` 时，只在所选配置文件中保存模型和变量名，不启动 Host，也不访问共享 Vault。`--save-key-env` 仅支持共享配置。
 
 若保存未确认，保留终端显示的请求 ID，在 Host 运行时执行 `areal-harness setup --receipt <UUID>`。返回 `unknown` 时不要重发。明确版本冲突时，先重新读取配置并核对目标。详见 [ADR 0018](../adr/0018-detached-host-and-unified-vault.md)。
 

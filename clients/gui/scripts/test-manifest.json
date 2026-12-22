@@ -1281,8 +1281,17 @@
     "notes": "Host-native cold activation without Workbench, ready-generation reuse, explicit-stop preservation and Host cleanup."
   },
   {
-    "script": "test:host-scheduled-hibernation",
+    "script": "test:host-setup-coexistence",
     "testFiles": ["scripts/support/provider-setup.mjs"],
+    "layer": "e2e",
+    "platforms": ["darwin"],
+    "platformReason": "Runs Electron, Core and the isolated Rust test Host on macOS.",
+    "areas": ["lifecycle", "tasks"],
+    "requires": ["core-binary", "native-runtime", "gui-build"],
+    "notes": "CLI setup, Electron and a scheduled run share one detached Host. Builds the isolated Host fixture unless AREAL_SETUP_TEST_HOST selects the test executable."
+  },
+  {
+    "script": "test:host-scheduled-hibernation",
     "layer": "e2e",
     "platforms": ["darwin"],
     "platformReason": "Uses isolated real Core and Runtime with macOS permission presets.",

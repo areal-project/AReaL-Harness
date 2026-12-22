@@ -125,7 +125,7 @@ pub(super) async fn saved_key(
                 "TARGET_CHANGED"
             );
             let value = slot
-                .read(&host.migration.vault)
+                .read_with_interaction(&host.migration.vault, interaction_allowed)
                 .await
                 .map_err(storage_failure)?;
             ensure!(

@@ -36,10 +36,11 @@ pub struct Options {
 
 pub async fn run(options: Options, service_home: Option<PathBuf>) -> Result<()> {
     if let Some(id) = options.receipt {
-        let receipt = areal_host::Client::connect()
-            .await?
-            .setup_receipt(&id)
-            .await?;
+        let client = match service_home {
+            Some(home) => areal_host::Client::connect_at(home).await?,
+            None => areal_host::Client::connect().await?,
+        };
+        let receipt = client.setup_receipt(&id).await?;
         println!("{receipt}");
         return Ok(());
     }
@@ -114,16 +115,23 @@ pub async fn run(options: Options, service_home: Option<PathBuf>) -> Result<()> 
             }
         }
     }
-    let home = service_home
-        .clone()
-        .unwrap_or(areal_local_service::raw_home()?);
+    let home = match service_home.as_ref() {
+        Some(path) => path.clone(),
+        None => areal_local_service::raw_home()?,
+    };
+    let shared = areal_host::setup_shared_config(&home, &resolved)?;
+    ensure!(
+        shared || options.save_key_env.is_none(),
+        "setup requires the selected service home's shared config.toml"
+    );
     let provider_id = match options.provider {
         Some(name) => name,
         None => prompt("New provider ID (blank to cancel):")?,
     };
     ensure!(!provider_id.is_empty(), "Setup cancelled");
-    let (expected_config_revision, expected_slot_revision) =
-        areal_host::setup_versions(&home, &resolved, &provider_id)?;
+    let versions = shared
+        .then(|| areal_host::setup_versions(&home, &resolved, &provider_id))
+        .transpose()?;
     let (endpoint, model_id, api_key, api_key_env) = if let Some(name) = options.save_key_env {
         let key = areal_config::credential_value(&inputs.env, &name)
             .ok_or_else(|| anyhow::anyhow!("Export the specified key before saving"))?;
@@ -142,6 +150,30 @@ pub async fn run(options: Options, service_home: Option<PathBuf>) -> Result<()> 
             "Export the key before running setup and launching the CLI, TUI or ACP client"
         );
         (endpoint, model, None, (!name.is_empty()).then_some(name))
+    };
+    let Some((expected_config_revision, expected_slot_revision)) = versions else {
+        // 独立配置只写环境变量名，不把密钥或配置路径发送给服务。
+        ensure!(
+            !catalog.data.iter().any(|p| p.id == provider_id),
+            "provider already exists"
+        );
+        ensure!(
+            api_key_env
+                .as_ref()
+                .is_none_or(|name| !name.starts_with("AREAL_CREDENTIAL_")),
+            "reserved Vault reference"
+        );
+        models::write(
+            &inputs,
+            catalog.setup_update(provider_id, endpoint, model_id, api_key_env),
+            &[],
+        )?;
+        ensure!(
+            available()?.is_some(),
+            "Check model configuration and credentials"
+        );
+        eprintln!("Model configured. Restart the CLI, TUI or ACP client.");
+        return Ok(());
     };
     let host = areal_host::Client::connect_or_start_at(home).await?;
     let request_id = uuid::Uuid::new_v4().to_string();
@@ -168,4 +200,45 @@ pub async fn run(options: Options, service_home: Option<PathBuf>) -> Result<()> 
         _ => anyhow::bail!("UNKNOWN. Check setup --receipt {request_id} before saving again."),
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn setup_r1_receipt_uses_supplied_service_home() {
+    // 用隔离子进程区分显式目录与默认目录，避免修改并发测试的全局环境。
+    if let Some(path) = std::env::var_os("AREAL_SETUP_RECEIPT_TEST_HOME") {
+        let result = run(
+            Options {
+                receipt: Some(uuid::Uuid::new_v4().to_string()),
+                ..Default::default()
+            },
+            Some(path.into()),
+        )
+        .await;
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("must not be a symbolic link")
+        );
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let link = root.path().join("selected");
+    std::os::unix::fs::symlink(root.path(), &link).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "acp::setup::setup_r1_receipt_uses_supplied_service_home",
+            "--test-threads=2",
+        ])
+        .env("AREAL_HARNESS_SERVICE_HOME", root.path().join("absent"))
+        .env("AREAL_SETUP_RECEIPT_TEST_HOME", link)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }

@@ -3707,8 +3707,17 @@ impl Host {
                 }
                 continue;
             }
-            if providers.unavailable.contains_key(name) {
-                issues.insert(name.clone(), "storageMissing");
+            if let Some(reason) = providers.unavailable.get(name) {
+                use crate::CredentialBinding::*;
+                let code = match reason {
+                    TargetChanged => "targetChanged",
+                    MultiSourceConflict => "multiSourceConflict",
+                    MigrationPending => "migrationPending",
+                    InvalidMetadata => "invalidMetadata",
+                    MissingEnv => "credentialMissing",
+                    NotRequired | Env | VaultBoundUnverified => "unknown",
+                };
+                issues.insert(name.clone(), code);
                 continue;
             }
             if let Some(source) = &credential_source
