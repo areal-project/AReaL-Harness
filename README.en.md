@@ -1,6 +1,7 @@
 [中文](README.md) | **English**
 
 # AReaL-Harness
+<strong>A modular framework for tool execution and multi-agent collaboration</strong>
 
 AReaL-Harness runs tool-using agents in a local workspace and keeps their conversation history across sessions. The [project README](.github/README.md) introduces the harness, shows [how the components fit together](.github/README.md#architecture), and reports [task outcomes, token use, and time against Codex](.github/README.md#benchmark-results).
 
