@@ -123,7 +123,7 @@ pub fn jsonrpc_request(id: Value, method: &str, params: Value) -> Value {
 }
 
 pub const AUTH_GUIDANCE: &str =
-    "Authentication required. Run areal acp --setup in a terminal and reconnect.";
+    "Authentication required. Run areal-harness acp --setup in a terminal and reconnect.";
 pub const SETUP_METHOD: &str = "model-setup";
 
 pub fn auth_required_data() -> Value {

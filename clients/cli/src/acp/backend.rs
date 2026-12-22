@@ -675,7 +675,7 @@ impl HostConnector {
                 .open(&lease_path)?;
             lease.try_lock_exclusive().with_context(|| {
                 format!(
-                    "data-dir is already owned by another active areal acp process: {}",
+                    "data-dir is already owned by another active areal-harness acp process: {}",
                     data_dir.display()
                 )
             })?;

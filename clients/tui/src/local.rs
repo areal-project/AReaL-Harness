@@ -25,7 +25,7 @@ impl HostProject {
         let host = &client.identity().executable_version;
         if state["restartPending"] == true {
             let mut notice = format!(
-                "Host {host} · update {} pending · apply explicitly with areal host update apply",
+                "Host {host} · update {} pending · apply explicitly with areal-harness host update apply",
                 state["targetVersion"].as_str().unwrap_or("unknown")
             );
             if let Some(version_notice) = version_notice {

@@ -15,9 +15,14 @@ def install(prefix, destdir):
     if not prefix.is_absolute():
         raise ValueError("PREFIX must be absolute")
     destination = Path(destdir) / prefix.relative_to("/") if destdir else prefix
+    entry = destination / "bin/areal-harness"
+    if os.path.lexists(entry) and (
+        not entry.is_symlink() or os.readlink(entry) != "../libexec/areal/areal"
+    ):
+        raise ValueError(f"refusing to replace an unmanaged {entry}")
     source = ROOT / "target/release"
     files = {
-        "bin/areal": source / "areal",
+        "libexec/areal/areal": source / "areal",
         "libexec/areal/areal-runtime": source / "areal-runtime",
         "libexec/areal/areal-runtime-fs": source / "areal-runtime-fs",
         "share/licenses/areal/LICENSE": ROOT / "LICENSE",
@@ -39,7 +44,13 @@ def install(prefix, destdir):
             os.replace(staged, target)
         finally:
             staged.unlink(missing_ok=True)
-    print(f"Installed {destination / 'bin/areal'} and Runtime components")
+    # 后台进程按真实可执行目录查找 areal 和 Runtime，不能误用 PATH 下的同名程序。
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=entry.parent) as temporary:
+        staged = Path(temporary) / entry.name
+        staged.symlink_to("../libexec/areal/areal")
+        os.replace(staged, entry)
+    print(f"Installed {entry} and Runtime components")
 
 
 def main():

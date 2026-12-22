@@ -61127,7 +61127,8 @@
             "command": {
               "type": "string",
               "enum": [
-                "areal browser runtime install"
+                "areal browser runtime install",
+                "areal-harness browser runtime install"
               ]
             }
           },

@@ -4,6 +4,12 @@
 
 安装包发布到 GitHub Release 后，使用本页命令。发布前应在本地构建并验收候选产物，不能把尚未发布的版本或 tap 当作可用安装源。
 
+> **从 v0.1.32 或更早版本升级**时，请把日常命令和脚本改为 `areal-harness`（自 v0.1.33 起）。<br>
+> 即使旧 CLI 已更新安装包，也请再运行新版安装器。Homebrew 用户执行 `brew upgrade --formula areal-project/tap/areal`。<br>
+> 用 `command -v areal-harness` 确认入口。版本输出仍为 `areal <版本>`，数据仍在 `~/.areal`。
+
+如果用旧入口注册过 launchd 或 systemd Host，请在空闲时先卸载该服务，升级后执行 `areal-harness host install`。独立安装若需沿用旧服务路径，每次升级都应运行 `python3 install.py --version <版本> --keep-legacy-areal`。`areal-harness upgrade` 会移除受管的旧链接 `bin/areal`，保留其他程序的 `areal` 命令。
+
 ## 平台与组成
 
 | 平台         | 分发方式                                                               | 前置条件                                                                                       |
@@ -27,36 +33,36 @@ macOS CLI 可使用 Developer ID 签名或保留构建签名，详见包内 `man
 brew tap areal-project/tap
 brew install areal-project/tap/areal
 brew test areal-project/tap/areal
-areal --version
+areal-harness --version
 # 可选 Beta：用绝对入口启动，不强制 link
 brew install areal-project/tap/areal-beta
 brew test areal-project/tap/areal-beta
-"$(brew --prefix areal-project/tap/areal-beta)/bin/areal" --version
+"$(brew --prefix areal-project/tap/areal-beta)/bin/areal-harness" --version
 ```
 
 Linux formula 仅支持 x86_64、宿主 glibc ≥ 2.35，需系统安装 `/usr/bin/bwrap`（Ubuntu: `sudo apt-get install bubblewrap`）；Homebrew 自身的系统依赖与支持范围见[官方 Linux 指南](https://docs.brew.sh/Homebrew-on-Linux)。这不新增 Linux arm64 或 musl 支持。 产品完整包与独立安装器保持 glibc 2.35 基线；原生 Linuxbrew 验收使用 Ubuntu 24.04 / glibc 2.39。较旧 glibc 主机上，Homebrew 可能额外安装自身 glibc/GCC；本次验收不证明所有旧系统与自定义 prefix 的组合，必要时使用独立安装器。
 
-后续升级先完成任务并安全停止共享服务（`areal service list`；各工作区用 `areal service stop --workspace /absolute/workspace`，保留原配置参数，不加取消选项），然后：
+后续升级先完成任务并安全停止共享服务（`areal-harness service list`；各工作区用 `areal-harness service stop --workspace /absolute/workspace`，保留原配置参数，不加取消选项），然后：
 
 ```sh
 brew update
 brew upgrade --formula areal-project/tap/areal
 brew test areal-project/tap/areal
-areal --version
+areal-harness --version
 # Beta 仅升级自身
 brew upgrade --formula areal-project/tap/areal-beta
 brew test areal-project/tap/areal-beta
-"$(brew --prefix areal-project/tap/areal-beta)/bin/areal" --version
+"$(brew --prefix areal-project/tap/areal-beta)/bin/areal-harness" --version
 ```
 
-新版 `areal upgrade --check` 只读取本机 tap 中同一 formula 的版本，不刷新 tap；先 `brew update` 可取得新定义。`areal upgrade` 先确认服务全为 Stopped，再更新 tap、升级安装收据所记的实际 formula，并验证入口版本。使用拥有此 Cellar 的 Homebrew，不从 PATH 猜另一个实例；收据缺失、来源不明或频道改变时拒绝操作。稳定安装不会自动进入 beta；beta 不自动转稳定。旧 CLI 内嵌的硬编码升级逻辑不会自动修复，首次过渡使用上述精确 `brew upgrade --formula <实际tap/formula>`。不要用 Python 安装器覆盖 Cellar。Homebrew 可能清理旧 keg，因此此路径仍需先停服；命令不替用户停止或取消任务。
+新版 `areal-harness upgrade --check` 只读取本机 tap 中同一 formula 的版本，不刷新 tap；先 `brew update` 可取得新定义。`areal-harness upgrade` 先确认服务全为 Stopped，再更新 tap、升级安装收据所记的实际 formula，并验证入口版本。使用拥有此 Cellar 的 Homebrew，不从 PATH 猜另一个实例；收据缺失、来源不明或频道改变时拒绝操作。稳定安装不会自动进入 beta；beta 不自动转稳定。旧 CLI 内嵌的硬编码升级逻辑不会自动修复，首次过渡使用上述精确 `brew upgrade --formula <实际tap/formula>`。不要用 Python 安装器覆盖 Cellar。Homebrew 可能清理旧 keg，因此此路径仍需先停服；命令不替用户停止或取消任务。
 
 ## 独立安装（macOS / Linux）
 
 从同一 Release 下载安装器和清单，校验后执行。固定版本避免在未知版本之间静默升级：
 
 ```sh
-version=0.1.8
+version=0.1.33
 base="https://github.com/areal-project/AReaL-Harness/releases/download/v${version}"
 curl -fL "$base/install.py" -o install.py
 curl -fL "$base/SHA256SUMS" -o SHA256SUMS
@@ -69,22 +75,22 @@ assert len(expected) == 1 and hashlib.sha256(Path('install.py').read_bytes()).he
 PY
 python3 install.py --version "$version"
 export PATH="$HOME/.local/bin:$PATH"
-command -v areal
-areal --version
-areal build-info
+command -v areal-harness
+areal-harness --version
+areal-harness build-info
 ```
 
-默认安装到 `~/.local/lib/areal/<version>-macos-arm64` 或 `<version>-linux-x86_64`，入口为 `~/.local/bin/areal` 符号链接。`--prefix /absolute/path` 可选择有写权限的其他目录；不会自动 sudo 或修改 shell 配置。指定目录中已有非安装器管理的 `bin/areal` 时拒绝覆盖，同版本目录存在时拒绝覆盖。
+默认安装到 `~/.local/lib/areal/<version>-macos-arm64` 或 `<version>-linux-x86_64`，入口为 `~/.local/bin/areal-harness` 符号链接。`--prefix /absolute/path` 可选择有写权限的其他目录；不会自动 sudo 或修改 shell 配置。指定目录中已有非安装器管理的 `bin/areal-harness` 时拒绝覆盖，同版本目录存在时拒绝覆盖。
 
 离线安装先下载平台 tar.gz 与同一 Release 的 SHA256SUMS：
 
 ```sh
-python3 install.py --version 0.1.8 --prefix "$HOME/.local" \
-  --archive areal-harness-v0.1.8-x86_64-unknown-linux-gnu.tar.gz \
+python3 install.py --version 0.1.33 --prefix "$HOME/.local" \
+  --archive areal-harness-v0.1.33-x86_64-unknown-linux-gnu.tar.gz \
   --checksums SHA256SUMS
 ```
 
-macOS 离线安装将归档名改为 `areal-harness-v0.1.8-aarch64-apple-darwin.tar.gz`。`python3 install.py --version latest --check` 仅查询最新已公开 Release，不安装；`--version latest` 可在明确选择时安装最新版。
+macOS 离线安装将归档名改为 `areal-harness-v0.1.33-aarch64-apple-darwin.tar.gz`。`python3 install.py --version latest --check` 仅查询最新已公开 Release，不安装；`--version latest` 可在明确选择时安装最新版。
 
 安装器在执行任何包内程序前校验归档和全部文件，拒绝链接、设备和路径逃逸归档。SHA256 校验提供与发布清单的一致性，不替代发布源的身份验证。
 
@@ -93,16 +99,16 @@ macOS 离线安装将归档名改为 `areal-harness-v0.1.8-aarch64-apple-darwin.
 先备份配置与历史（默认 `~/.areal`；自定义数据目录也需备份）。安装器管理的完整包可在后台继续运行时更新入口：
 
 ```sh
-areal upgrade --check
-areal upgrade
-command -v areal
-areal --version
-areal build-info
+areal-harness upgrade --check
+areal-harness upgrade
+command -v areal-harness
+areal-harness --version
+areal-harness build-info
 ```
 
-`command -v areal` 应指向所选安装的入口；多个前缀并存时检查 PATH，必要时运行 `hash -r`。`build-info` 给出源码提交；完整包 `manifest.json` 给出平台和逐文件 SHA-256，与同一 Release 的 `SHA256SUMS` 一起保留。
+`command -v areal-harness` 应指向所选安装的入口；多个前缀并存时检查 PATH，必要时运行 `hash -r`。`build-info` 给出源码提交；完整包 `manifest.json` 给出平台和逐文件 SHA-256，与同一 Release 的 `SHA256SUMS` 一起保留。
 
-当前源码将入口更新与后台换代分开：安装器只校验完整新包并原子切换入口，不停止后台，不修改配置/历史，也不删除旧版本。服务在下载或切换期间启动仍可使用其已解析的完整旧包；不同工作区与 GUI 实例不因安装被停止。安装器拒绝同一前缀并发安装。已发布 0.1.6 的 `areal upgrade` 内嵌旧的停服前置检查，无法因目标版本更新而自动获得新入口行为；可使用目标 Release 已校验的安装器更新，无需强制冷迁移。
+当前源码将入口更新与后台换代分开：安装器只校验完整新包并原子切换入口，不停止后台，不修改配置/历史，也不删除旧版本。服务在下载或切换期间启动仍可使用其已解析的完整旧包；不同工作区与 GUI 实例不因安装被停止。安装器拒绝同一前缀并发安装。已发布 0.1.6 的升级命令内嵌旧的停服前置检查，无法因目标版本更新而自动获得新入口行为；可使用目标 Release 已校验的安装器更新，无需强制冷迁移。
 
 新客户端遇到不兼容后台时清楚提示，不能隐式停止、降级或抢占旧后台。待任务空闲后，通过原客户端的显式更新/重启流程交接；受理结果未知时只检查原请求，不重发停止。保留旧包不等于备份数据格式，切换后先核对活动入口和后台各自版本。
 
@@ -110,14 +116,14 @@ areal build-info
 
 ## 配置、升级与卸载
 
-按[配置指南](configuration.md)在 `~/.areal/config.toml` 配置模型，然后在工作区启动 `areal`。旧配置必须删除已移除的 `limits.turn_timeout_seconds` 和 `AREAL_HARNESS_TURN_TIMEOUT_SECONDS`。`areal config validate` 可检查配置。旧 `~/.areal-harness` 不会自动迁移。
+按[配置指南](configuration.md)在 `~/.areal/config.toml` 配置模型，然后在工作区启动 `areal-harness`。旧配置必须删除已移除的 `limits.turn_timeout_seconds` 和 `AREAL_HARNESS_TURN_TIMEOUT_SECONDS`。`areal-harness config validate` 可检查配置。旧 `~/.areal-harness` 不会自动迁移。
 
-`areal version` 与 `areal --version` 等价。`areal upgrade --check` 查询原安装渠道版本，不安装（独立安装的正式版查询最新正式 CLI，Beta 版查询最新 Beta 与正式版中较高者；Homebrew 查询原 formula）。交互式 TUI 启动时也会在后台按同样渠道检查，24 小时内最多联网一次，有新版本时在页眉第二行提示运行 `areal upgrade`，从不自动安装；设置 `AREAL_NO_UPDATE_CHECK=1` 可关闭，源码构建不检查。TUI 连到比自身旧的后台时同样提示：任务空闲后运行 `areal host stop`，再重开即由新版本拉起后台。`areal upgrade` 按原安装来源执行；源码构建或非安装器管理的复制品拒绝自升级。
+`areal-harness version` 与 `areal-harness --version` 等价。`areal-harness upgrade --check` 查询原安装渠道版本，不安装（独立安装的正式版查询最新正式 CLI，Beta 版查询最新 Beta 与正式版中较高者；Homebrew 查询原 formula）。交互式 TUI 启动时也会在后台按同样渠道检查，24 小时内最多联网一次，有新版本时在页眉第二行提示运行 `areal-harness upgrade`，从不自动安装；设置 `AREAL_NO_UPDATE_CHECK=1` 可关闭，源码构建不检查。TUI 连到比自身旧的后台时同样提示：任务空闲后运行 `areal-harness host stop`，再重开即由新版本拉起后台。`areal-harness upgrade` 按原安装来源执行；源码构建或非安装器管理的复制品拒绝自升级。
 
 - **独立安装**先校验完整新包，再原子切换命令入口，不要求停止共享服务。升级命令不停止或重启后台，也不迁移运行中的会话。旧版本目录保持不变，供原有进程及其 Runtime 继续使用；新命令入口指向新版本。不应手动删除仍被运行中进程使用的版本目录。
-- **Homebrew 安装**使用 formula 并核对安装版本，tap 尚未更新会报错。此渠道仍要求所有共享服务停止后才能执行 `areal upgrade`，因为该命令不控制 Homebrew 对旧版本目录的清理。先用 `areal service list` 检查服务，再在各工作区执行 `areal service stop --workspace /absolute/workspace`。忙碌任务默认拒绝停止，应先完成或显式暂停任务，不要为了升级强制取消任务。
+- **Homebrew 安装**使用 formula 并核对安装版本，tap 尚未更新会报错。此渠道仍要求所有共享服务停止后才能执行 `areal-harness upgrade`，因为该命令不控制 Homebrew 对旧版本目录的清理。先用 `areal-harness service list` 检查服务，再在各工作区执行 `areal-harness service stop --workspace /absolute/workspace`。忙碌任务默认拒绝停止，应先完成或显式暂停任务，不要为了升级强制取消任务。
 
-安装新版本不等于后台已切换到新版本。TUI 启动、重连和 `areal service ensure` 不隐式切换二进制版本；需要更新后台时，先完成或暂停其任务，再用新版入口执行 `areal service restart --workspace /absolute/workspace`，或通过 GUI 的显式后台更新入口操作。换代后，旧 TUI 的自动重连不会停止新版后台；要继续使用，请从新版入口重开 TUI。不要直接覆盖运行中的二进制。独立安装保留旧版本目录，可在停止服务后手动切回旧入口；数据格式升级后不能保证旧版本可读取新状态，升级前备份 `~/.areal`。
+安装新版本不等于后台已切换到新版本。TUI 启动、重连和 `areal-harness service ensure` 不隐式切换二进制版本；需要更新后台时，先完成或暂停其任务，再用新版入口执行 `areal-harness service restart --workspace /absolute/workspace`，或通过 GUI 的显式后台更新入口操作。换代后，旧 TUI 的自动重连不会停止新版后台；要继续使用，请从新版入口重开 TUI。不要直接覆盖运行中的二进制。独立安装保留旧版本目录，可在停止服务后手动切回旧入口；数据格式升级后不能保证旧版本可读取新状态，升级前备份 `~/.areal`。
 
 新版 CLI 使用持久停止回执管理后台，兼容 0.1.5 Host。0.1.4 等旧 Host 不支持这项能力时，先用原版本 CLI 显式停止，再启动新版；新版不会尝试旧式停止来探测兼容性。
 

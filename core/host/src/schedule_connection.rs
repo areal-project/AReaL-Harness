@@ -28,13 +28,13 @@ impl std::error::Error for RpcFailure {}
 struct MissingBrowser;
 impl std::fmt::Display for MissingBrowser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Browser runtime missing. Run areal browser runtime install locally.")
+        f.write_str("Browser runtime missing. Run areal-harness browser runtime install locally.")
     }
 }
 impl std::error::Error for MissingBrowser {}
 fn callback_error(error: &anyhow::Error) -> Value {
     if error.is::<MissingBrowser>() {
-        json!({"code":-32001,"message":MissingBrowser.to_string(),"data":{"code":"dependency_missing","dependency":"browser","action":"prefetch","command":"areal browser runtime install"}})
+        json!({"code":-32001,"message":MissingBrowser.to_string(),"data":{"code":"dependency_missing","dependency":"browser","action":"prefetch","command":"areal-harness browser runtime install"}})
     } else {
         json!({"code":-32001,"message":"Host scheduled preparation or desktop tool unavailable"})
     }
@@ -42,7 +42,10 @@ fn callback_error(error: &anyhow::Error) -> Value {
 #[test]
 fn schedule_browser_prefetch_does_not_expose_other_errors() {
     let missing = callback_error(&MissingBrowser.into());
-    assert_eq!(missing["data"]["command"], "areal browser runtime install");
+    assert_eq!(
+        missing["data"]["command"],
+        "areal-harness browser runtime install"
+    );
     assert_eq!(missing["data"]["code"], "dependency_missing");
     assert!(
         !callback_error(&anyhow::anyhow!("secret"))

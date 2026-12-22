@@ -530,7 +530,7 @@ impl Client {
 fn version_notice(host: &str, client: &str) -> Option<String> {
     match crate::server::updates::compare_versions(host, client).ok()? {
         std::cmp::Ordering::Less => Some(format!(
-            "Host {host} is older than CLI/TUI {client}; upgrade restart pending. Active tasks are preserved. When idle, run areal host stop, then reopen with the newer CLI or desktop application."
+            "Host {host} is older than CLI/TUI {client}; upgrade restart pending. Active tasks are preserved. When idle, run areal-harness host stop, then reopen with the newer CLI or desktop application."
         )),
         std::cmp::Ordering::Greater => Some(format!(
             "Connected to newer Host {host} with CLI/TUI {client}; the newer Host is retained without downgrade. Upgrade your CLI/TUI."

@@ -158,7 +158,7 @@ async fn ensure_inner(
         let record: Service = storage::read(&directory.join("service.json"))?;
         ensure!(
             record.state == State::Ready,
-            "service was explicitly stopped; open a new client or run areal service ensure to restart it"
+            "service was explicitly stopped; open a new client or run areal-harness service ensure to restart it"
         );
     }
     let data = spec.args.data_dir.as_ref().unwrap();
@@ -647,7 +647,7 @@ pub async fn select(
         .collect();
     ensure!(
         !matches.is_empty(),
-        "no service for this workspace; run `areal service ensure` first"
+        "no service for this workspace; run `areal-harness service ensure` first"
     );
     ensure!(
         matches.len() == 1,

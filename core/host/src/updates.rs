@@ -335,12 +335,9 @@ fn layout(executable: &Path, version: &str) -> Result<Target> {
         "source builds have no installed update target"
     );
     let current = bin.parent().context("missing bundle directory")?;
-    let (installation, entry, bundle, homebrew) = if current
-        .parent()
-        .and_then(Path::parent)
-        .is_some_and(|p| p.file_name().is_some_and(|n| n == "Cellar"))
-    {
-        let formula = current.parent().unwrap();
+    let brew = areal_local_service::homebrew_keg(current);
+    let (installation, entry, bundle, homebrew) = if let Some(keg) = brew {
+        let formula = keg.parent().unwrap();
         let name = formula
             .file_name()
             .and_then(|v| v.to_str())
@@ -354,15 +351,20 @@ fn layout(executable: &Path, version: &str) -> Result<Target> {
             .unwrap()
             .parent()
             .context("missing brew prefix")?;
-        let entry = prefix.join("opt").join(name).join("bin/areal");
+        let entry = areal_local_service::cli_entries(&prefix.join("opt").join(name))
+            .into_iter()
+            .find(|path| path.is_file())
+            .context("missing Homebrew CLI entry")?;
         let resolved = entry.canonicalize()?;
         let bundle = resolved
             .parent()
             .and_then(Path::parent)
             .context("missing target keg")?
             .to_owned();
+        let target_keg =
+            areal_local_service::homebrew_keg(&bundle).context("invalid target keg")?;
         ensure!(
-            bundle.parent() == Some(formula) && resolved == bundle.join("bin/areal"),
+            target_keg.parent() == Some(formula) && resolved == bundle.join("bin/areal"),
             "entry changed installation"
         );
         let receipt = |root: &Path| -> Result<Value> {
@@ -370,8 +372,8 @@ fn layout(executable: &Path, version: &str) -> Result<Target> {
                 root.join("INSTALL_RECEIPT.json"),
             )?)?)
         };
-        let old = receipt(current)?;
-        let new = receipt(&bundle)?;
+        let old = receipt(keg)?;
+        let new = receipt(target_keg)?;
         ensure!(
             old["source"]["tap"].as_str().is_some_and(|v| !v.is_empty())
                 && old["source"]["tap"] == new["source"]["tap"],
@@ -407,12 +409,17 @@ fn layout(executable: &Path, version: &str) -> Result<Target> {
                 .is_some_and(|v| v == format!("{}-{suffix}", env!("CARGO_PKG_VERSION")).as_str()),
             "unmanaged version directory"
         );
-        (
-            prefix.to_owned(),
-            prefix.join("bin/areal"),
-            versions.join(format!("{version}-{suffix}")),
-            false,
-        )
+        let bundle = versions.join(format!("{version}-{suffix}"));
+        let entry = areal_local_service::cli_entries(prefix)
+            .into_iter()
+            .find(|entry| {
+                entry.is_symlink()
+                    && entry
+                        .canonicalize()
+                        .is_ok_and(|path| path == bundle.join("bin/areal"))
+            })
+            .context("stable entry must already point to the requested installed target")?;
+        (prefix.to_owned(), entry, bundle, false)
     };
     ensure!(
         (homebrew || entry.is_symlink()) && entry.canonicalize()? == bundle.join("bin/areal"),
@@ -527,8 +534,8 @@ impl Target {
         let output = command.output(Duration::from_secs(30)).await?;
         ensure!(
             output.status.success()
-                && String::from_utf8_lossy(&output.stdout).trim()
-                    == format!("areal {}", self.version),
+                && areal_local_service::cli_version(std::str::from_utf8(&output.stdout)?.trim())
+                    == Some(self.version.as_str()),
             "installed executable version mismatch"
         );
         self.verify()
@@ -1269,19 +1276,7 @@ mod tests {
         assert!(restart_pending(root.path()).unwrap());
     }
 
-    #[test]
-    fn prepared_inventory_rejects_entry_switch_and_changed_runtime() {
-        let root = tempfile::tempdir().unwrap();
-        let prefix = root.path().canonicalize().unwrap();
-        let suffix = if cfg!(target_os = "macos") {
-            "macos-arm64"
-        } else {
-            "linux-x86_64"
-        };
-        let current = prefix.join(format!("lib/areal/{}-{suffix}", env!("CARGO_PKG_VERSION")));
-        let bundle = prefix.join(format!("lib/areal/9.0.0-{suffix}"));
-        std::fs::create_dir_all(current.join("bin")).unwrap();
-        std::fs::write(current.join("bin/areal"), "old-fixture").unwrap();
+    fn write_target_bundle(bundle: &Path) {
         let mut names = vec![
             "bin/areal",
             "libexec/areal/areal-runtime",
@@ -1299,9 +1294,61 @@ mod tests {
             files.insert(name.into(), json!(storage::digest(name.as_bytes())));
         }
         std::fs::write(bundle.join("manifest.json"), serde_json::to_vec(&json!({"manifestVersion":1,"productVersion":"areal 9.0.0","platform":if cfg!(target_os="macos") {"darwin/arm64"} else {"linux/x86_64"},"files":files})).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn homebrew_upgrade_keeps_receipts_at_keg_root_and_verifies_private_bundle() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().canonicalize().unwrap();
+        let current = prefix.join("Cellar/areal/1.0.0");
+        let keg = prefix.join("Cellar/areal/9.0.0");
+        let bundle = keg.join("libexec");
+        let exe = current.join("bin/areal");
+        std::fs::create_dir_all(current.join("bin")).unwrap();
+        std::fs::write(&exe, "old").unwrap();
+        write_target_bundle(&bundle);
+        std::fs::create_dir(keg.join("bin")).unwrap();
+        symlink(bundle.join("bin/areal"), keg.join("bin/areal-harness")).unwrap();
+        std::fs::create_dir(prefix.join("opt")).unwrap();
+        symlink(&keg, prefix.join("opt/areal")).unwrap();
+        let receipt =
+            |tap: &str| json!({"source":{"tap":tap,"versions":{"stable":"9.0.0"}}}).to_string();
+        std::fs::write(
+            current.join("INSTALL_RECEIPT.json"),
+            receipt("custom/release"),
+        )
+        .unwrap();
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt("custom/release")).unwrap();
+        let target = layout(&exe, "9.0.0").unwrap();
+        assert_eq!(target.entry, prefix.join("opt/areal/bin/areal-harness"));
+        assert_eq!(target.bundle, bundle);
+        std::fs::write(keg.join("INSTALL_RECEIPT.json"), receipt("other/tap")).unwrap();
+        assert!(layout(&exe, "9.0.0").is_err());
+    }
+
+    #[test]
+    fn prepared_inventory_rejects_entry_switch_and_changed_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().canonicalize().unwrap();
+        let suffix = if cfg!(target_os = "macos") {
+            "macos-arm64"
+        } else {
+            "linux-x86_64"
+        };
+        let current = prefix.join(format!("lib/areal/{}-{suffix}", env!("CARGO_PKG_VERSION")));
+        let bundle = prefix.join(format!("lib/areal/9.0.0-{suffix}"));
+        std::fs::create_dir_all(current.join("bin")).unwrap();
+        std::fs::write(current.join("bin/areal"), "old-fixture").unwrap();
+        write_target_bundle(&bundle);
         std::fs::create_dir(prefix.join("bin")).unwrap();
-        let entry = prefix.join("bin/areal");
-        symlink(bundle.join("bin/areal"), &entry).unwrap();
+        let old = prefix.join("bin/areal");
+        symlink(bundle.join("bin/areal"), &old).unwrap();
+        assert_eq!(
+            layout(&current.join("bin/areal"), "9.0.0").unwrap().entry,
+            old
+        );
+        let entry = prefix.join("bin/areal-harness");
+        std::fs::rename(&old, &entry).unwrap();
         let target = layout(&current.join("bin/areal"), "9.0.0").unwrap();
         target.verify().unwrap();
         std::fs::remove_file(&entry).unwrap();

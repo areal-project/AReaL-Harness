@@ -177,7 +177,8 @@ jobs:
           python3 scripts/install.py --version "$RELEASE_VERSION" --prefix "$prefix" \
             --archive ${{ runner.temp }}/areal-release-assets/areal-harness-v${RELEASE_VERSION}-${{ matrix.target }}.tar.gz \
             --checksums ${{ runner.temp }}/areal-release-assets/SHA256SUMS
-          python3 scripts/release-smoke.py --bundle "$prefix/lib/areal/${RELEASE_VERSION}-linux-x86_64" --executable "$prefix/bin/areal"
+          "$prefix/bin/areal-harness" --version
+          python3 scripts/release-smoke.py --bundle "$prefix/lib/areal/${RELEASE_VERSION}-linux-x86_64" --executable "$prefix/bin/areal-harness"
           python3 scripts/native-tools-smoke.py --bin-dir target/release
           rm ${{ runner.temp }}/areal-release-assets/SHA256SUMS
       - name: Verify Homebrew installation and packaged lifecycle
@@ -190,7 +191,8 @@ jobs:
           prefix="$RUNNER_TEMP/areal standalone"
           python3 scripts/install.py --version "$RELEASE_VERSION" --prefix "$prefix" \
             --archive "$archive" --checksums ${{ runner.temp }}/areal-release-assets/SHA256SUMS
-          python3 scripts/release-smoke.py --bundle "$prefix/lib/areal/${RELEASE_VERSION}-macos-arm64" --executable "$prefix/bin/areal"
+          "$prefix/bin/areal-harness" --version
+          python3 scripts/release-smoke.py --bundle "$prefix/lib/areal/${RELEASE_VERSION}-macos-arm64" --executable "$prefix/bin/areal-harness"
           rm ${{ runner.temp }}/areal-release-assets/SHA256SUMS
           AREAL_PACKAGE_PROFILE=release node examples/desktop-api/soak.mjs
       - name: Verify isolated Homebrew stable and beta channels

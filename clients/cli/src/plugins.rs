@@ -200,7 +200,7 @@ pub async fn run(options: Options) -> Result<()> {
         options.data_dir.as_deref(),
     )
     .await
-    .context("connect the workspace first with areal service ensure")?;
+    .context("connect the workspace first with areal-harness service ensure")?;
     let service = areal_local_service::status(&root, &service_id).await?;
     ensure!(
         options.config.is_none(),
@@ -345,7 +345,7 @@ pub async fn run(options: Options) -> Result<()> {
         params["requestId"] = json!(request_id);
     }
     let result: Value = areal_local_service::rpc(&service, method, params).await
-        .with_context(|| if mutation { format!("plugin request {request_id}; if acceptance is unknown, inspect with areal plugin submission {request_id}; no replay was attempted") } else if method == "areal/plugin/auth" { "plugin authentication operation failed; inspect auth status before retrying; no replay was attempted".into() } else { "plugin read failed".into() })?;
+        .with_context(|| if mutation { format!("plugin request {request_id}; if acceptance is unknown, inspect with areal-harness plugin submission {request_id}; no replay was attempted") } else if method == "areal/plugin/auth" { "plugin authentication operation failed; inspect auth status before retrying; no replay was attempted".into() } else { "plugin read failed".into() })?;
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
 }
@@ -410,7 +410,7 @@ fn store_command(command: &Command, workspace: Option<&std::path::Path>) -> Resu
             let selected = store.read(id)?;
             ensure!(
                 !selected.source_digest.is_empty(),
-                "plugin source is unresolved; run areal plugin resolve {id}, inspect it with areal plugin read {id}, then run areal plugin install {id}"
+                "plugin source is unresolved; run areal-harness plugin resolve {id}, inspect it with areal-harness plugin read {id}, then run areal-harness plugin install {id}"
             );
             serde_json::to_value(store.install(
                 id,

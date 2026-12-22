@@ -122,19 +122,25 @@ def check_program(binary, version):
         raise ValueError("installed program version does not match release")
 
 
-def managed_link(link, versions):
-    if not (link.exists() or link.is_symlink()):
+def managed_target(link, versions):
+    if not link.is_symlink():
         return None
-    resolved = link.resolve()
-    if (
-        not link.is_symlink()
-        or resolved.parent.name != "bin"
-        or resolved.parent.parent.parent != versions
-    ):
+    try:
+        resolved = link.resolve()
+    except (RuntimeError, OSError):
+        return None
+    if resolved.parts[-2:] == ("bin", "areal") and resolved.parent.parent.parent == versions:
+        return resolved
+    return None
+
+
+def managed_link(link, versions):
+    target = managed_target(link, versions)
+    if target is None and (link.is_symlink() or link.exists()):
         raise ValueError(
-            "refusing to replace an unmanaged bin/areal; Homebrew owns its installations"
+            f"refusing to replace an unmanaged bin/{link.name}; Homebrew owns its installations"
         )
-    return resolved
+    return target
 
 
 def install(args, version, target):
@@ -142,7 +148,8 @@ def install(args, version, target):
     prefix = args.prefix.expanduser().resolve()
     versions = prefix / "lib/areal"
     final = versions / (version + "-" + install_target)
-    link = prefix / "bin/areal"
+    link = prefix / "bin/areal-harness"
+    old = prefix / "bin/areal"
     versions.mkdir(parents=True, exist_ok=True)
     # flock 在异常/进程退出后由内核释放；锁文件保留，避免 unlink 导致双锁。
     with (versions / ".install.lock").open("a") as lock:
@@ -151,7 +158,10 @@ def install(args, version, target):
         except BlockingIOError as error:
             raise ValueError("another installation is in progress for this prefix") from error
         previous = managed_link(link, versions)
-        if final.exists() or final.is_symlink():
+        old_target = managed_target(old, versions)
+        # 旧 CLI 内嵌安装器只更新旧入口。允许同版补建新入口，绝不覆盖已有版本目录。
+        migrate = previous is None and old_target == final / "bin/areal" and final.is_dir()
+        if final.is_symlink() or (final.exists() and not migrate):
             raise ValueError(
                 "version directory already exists; retain it for rollback or choose a new version"
             )
@@ -166,23 +176,40 @@ def install(args, version, target):
                 download(base + "SHA256SUMS", checksums)
             verify_archive(archive, checksums, filename)
             bundle = extract_bundle(archive, staging / "unpack")
-            verify_bundle(bundle, version, target_platform)
+            manifest = verify_bundle(bundle, version, target_platform)
+            if migrate:
+                if (
+                    any(p.is_symlink() for p in final.rglob("*"))
+                    or verify_bundle(final, version, target_platform) != manifest
+                ):
+                    raise ValueError("installed bundle differs from release")
+                bundle = final
             check_program(bundle / "bin/areal", version)
             if managed_link(link, versions) != previous:
                 raise ValueError("installation entry changed while preparing the update")
             link.parent.mkdir(parents=True, exist_ok=True)
             temporary_link = staging / "areal-link"
             temporary_link.symlink_to(final / "bin/areal")
-            bundle.rename(final)
+            if not migrate:
+                bundle.rename(final)
             try:
                 os.replace(temporary_link, link)
             except BaseException:
                 # 系统调用成功后仍可能收到中断；入口已指向候选时不能删除活动版本。
-                if not link.is_symlink() or link.resolve() != final / "bin/areal":
+                if not migrate and (not link.is_symlink() or link.resolve() != final / "bin/areal"):
                     shutil.rmtree(final)
                 raise
+            if old_target is not None and managed_target(old, versions) == old_target:
+                if getattr(args, "keep_legacy_areal", False):
+                    temporary_link.symlink_to(final / "bin/areal")
+                    os.replace(temporary_link, old)
+                else:
+                    old.unlink()
+                print(
+                    "The Harness command is now areal-harness. Update scripts and service entries."
+                )
     print("Installed " + str(link))
-    selected = shutil.which("areal")
+    selected = shutil.which("areal-harness")
     if selected and Path(selected).resolve() != link.resolve():
         print("PATH selects another installation: " + selected)
     print("Add " + str(link.parent) + " to PATH; verify with: " + str(link) + " --version")
@@ -236,6 +263,11 @@ def main():
         parser.error("Python 3.9+ required for the installer")
     parser.add_argument("--version", required=True, help="release version, latest, or latest-beta")
     parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+    parser.add_argument(
+        "--keep-legacy-areal",
+        action="store_true",
+        help="also update an existing installer-managed areal symlink for older service definitions",
+    )
     parser.add_argument("--archive", type=Path, help="offline release archive")
     parser.add_argument("--checksums", type=Path, help="matching release SHA256SUMS")
     parser.add_argument("--check", action="store_true", help="print the latest published version")

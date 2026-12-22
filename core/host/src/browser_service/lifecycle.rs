@@ -253,7 +253,7 @@ impl BrowserService {
             value["operationId"] = json!(op.id);
         }
         if value.get("dependency").is_some() {
-            value["dependency"]["command"] = json!("areal browser runtime install");
+            value["dependency"]["command"] = json!("areal-harness browser runtime install");
         }
         // 和 provision 的安装条件一致。损坏或不合法的随包目录同样不能回退到外部安装。
         let missing = state.phase == Phase::Missing;
