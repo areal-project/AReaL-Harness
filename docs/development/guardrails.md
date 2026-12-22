@@ -8,6 +8,7 @@
 | --- | --- |
 | 公开仓卫生（无内部术语、本机路径、高置信密钥） | `make check-public-hygiene`（`pre-commit` / CI） |
 | Verify 和 GUI checks 仅按 PR 编号或 `main` 推送取消旧运行，合并组和手动运行独立。 | `python3 -m unittest scripts.tests.test_ci_contracts` |
+| 常规 PR 只跑 Linux，标签 `run-macos`、主干推送、每日、手动和合并候选要求原生结果。PR 依赖审计仅提示，定时和发布审计阻断失败。仅可信的工作区 crate 差异按反向依赖选 nextest 分片，缓存只在 main 写入。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | macOS 消费矩阵逐项恰好执行一次，同片报告须来自同次执行。适用容器分支二选一。PR 与合并组分别计时。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/ci-timing.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | 仅改 CLI（可含 `docs/`）时保留 Verify、真实 `areal` 消费者及其构建依赖。混合代码、依赖清单、旅程命中和回退计划保留完整 GUI 检查。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` · `python3 -m unittest scripts.tests.test_ci_contracts -k test_cli_` |
 | 两种 macOS 分层都须验证 PR 比较基线及精确匹配 main 的强制队列，绕过名单须可见且为空，延期 ID 逐项显式记录，合并候选适用检查零延期 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/verification-evidence.py` · `python3 -m unittest scripts.tests.test_ci_contracts scripts.tests.test_verification` |

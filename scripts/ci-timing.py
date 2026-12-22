@@ -150,7 +150,8 @@ def planned_tier(jobs):
             continue
         for step in job.get("steps", []):
             match = re.fullmatch(
-                r"Require every .+ \((full-native|pr-fast-renderer|pr-all-macos)\)", step["name"]
+                r"Require every .+ \((full-native|pr-fast-renderer|pr-all-macos|pr-linux)\)",
+                step["name"],
             )
             if match:
                 return match.group(1)

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -47,6 +48,7 @@ jobs:
       container: ${{ steps.plan.outputs.container }}
       container_full: ${{ steps.plan.outputs.container_full }}
       audit: ${{ steps.plan.outputs.audit }}
+      pr_audit: ${{ steps.plan.outputs.pr_audit }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
       input_hash: ${{ steps.plan.outputs.input_hash }}
       comparison_base: ${{ steps.plan.outputs.comparison_base }}
@@ -103,7 +105,7 @@ jobs:
           elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-scope.py "${args[@]}"
+          python3 scripts/ci-scope.py --daily-macos "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -115,7 +117,7 @@ jobs:
   host-protocol:
     name: Host protocol and desktop boundaries
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.host_protocol == 'true' }}
+    if: ${{ needs.plan.outputs.host_protocol == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -132,8 +134,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked Node and GUI dependencies
         run: |
           npm ci --ignore-scripts
@@ -157,7 +162,6 @@ jobs:
   host:
     name: ${{ matrix.name }}
     needs: plan
-    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.host_matrix) }}
@@ -172,16 +176,16 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.1'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            runtime/sdk-typescript/package-lock.json
-            core/sdk-typescript/package-lock.json
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'runtime/sdk-typescript/package-lock.json', 'core/sdk-typescript/package-lock.json') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
       - if: matrix.setup != 'setup-node'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: ./.github/actions/shared-cache
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
@@ -277,7 +281,7 @@ jobs:
   linux-rust-build:
     name: Linux Core build (v2 mold)
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_build == 'true' }}
+    if: ${{ needs.plan.outputs.verify_build == 'true' }}
     outputs:
       build_ready: ${{ steps.core-artifact.outputs.artifact-id != '' && steps.finalize-linux-core.outputs.manifest_sha256 != '' }}
       linux_core_manifest_sha256: ${{ steps.finalize-linux-core.outputs.manifest_sha256 }}
@@ -293,7 +297,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Restore or cache pinned CI Rust tools
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/ci-rust-tools
           key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
@@ -375,7 +379,7 @@ jobs:
           retention-days: 7
       - name: Save prebuilt Linux Core v2 cache on main
         id: core-cache-save
-        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.finalize-linux-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: target/ci/core-prebuilt
@@ -396,7 +400,7 @@ jobs:
   linux-nextest-build:
     name: Linux nextest test archives
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' }}
+    if: ${{ needs.plan.outputs.verify_tests == 'true' }}
     outputs:
       nextest_ready: ${{ steps.nextest-engine-artifact.outputs.artifact-id != '' && steps.nextest-host-artifact.outputs.artifact-id != '' && steps.nextest-runtime-artifact.outputs.artifact-id != '' && steps.nextest-archive.outputs.engine_archive_sha256 != '' && steps.nextest-archive.outputs.host_archive_sha256 != '' && steps.nextest-archive.outputs.runtime_archive_sha256 != '' }}
       nextest_engine_sha256: ${{ steps.nextest-archive.outputs.engine_archive_sha256 }}
@@ -542,7 +546,7 @@ jobs:
           retention-days: 7
       - name: Save Linux sccache on main
         id: sccache-save
-        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ runner.temp }}/sccache
@@ -556,7 +560,7 @@ jobs:
   linux-native-schema-build:
     name: Linux schema, doc-tests and native test binaries
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.verify_native_schema == 'true' }}
+    if: ${{ needs.plan.outputs.verify_native_schema == 'true' }}
     outputs:
       native_tests_ready: ${{ steps.native-tests-artifact.outputs.artifact-id != '' && steps.stage-native-tests.outputs.manifest_sha256 != '' }}
       native_tests_manifest_sha256: ${{ steps.stage-native-tests.outputs.manifest_sha256 }}
@@ -654,7 +658,7 @@ jobs:
   rust-tests:
     name: Linux Rust tests (${{ matrix.shard }})
     needs: [plan, linux-rust-build, linux-nextest-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_tests == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-nextest-build.outputs.nextest_ready == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.outputs.verify_tests == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-nextest-build.outputs.nextest_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -725,7 +729,9 @@ jobs:
         if: always()
         with:
           name: ci-checks-${{ github.run_id }}-${{ github.run_attempt }}-rust-tests-${{ matrix.shard }}
-          path: target/ci/checks/rust-tests-${{ matrix.shard }}/
+          path: |
+            target/ci/checks/rust-tests-${{ matrix.shard }}/
+            target/nextest/ci/junit.xml
           if-no-files-found: warn
           retention-days: 7
 
@@ -733,7 +739,7 @@ jobs:
   linux-integration-extended:
     name: Linux Harness integration (extended)
     needs: [plan, linux-rust-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -744,13 +750,13 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            runtime/sdk-typescript/package-lock.json
-            core/sdk-typescript/package-lock.json
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'runtime/sdk-typescript/package-lock.json', 'core/sdk-typescript/package-lock.json') }}
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
@@ -799,7 +805,7 @@ jobs:
   linux-integration:
     name: Linux Harness integration (${{ matrix.shard }})
     needs: [plan, linux-rust-build, linux-native-schema-build]
-    if: ${{ always() && !cancelled() && github.event_name != 'schedule' && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-native-schema-build.outputs.native_tests_ready == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.outputs.verify_integration == 'true' && needs.linux-rust-build.outputs.build_ready == 'true' && needs.linux-native-schema-build.outputs.native_tests_ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -813,14 +819,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            runtime/sdk-typescript/package-lock.json
-            core/sdk-typescript/package-lock.json
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'runtime/sdk-typescript/package-lock.json', 'core/sdk-typescript/package-lock.json') }}
       # 保持系统 /usr/bin/python3 在 PATH 首位，避免 Bubblewrap 只挂载 /usr 时无法 exec /opt/hostedtoolcache Python。
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
@@ -890,7 +896,7 @@ jobs:
   native-macos:
     name: macOS native Harness
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.native == 'true' }}
+    if: ${{ needs.plan.outputs.native == 'true' }}
     outputs:
       cache_saved: ${{ steps.sccache-save.outcome == 'success' }}
     runs-on: macos-15
@@ -903,12 +909,16 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24.22.1'
-          cache: npm
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
       - name: Restore or cache pinned CI Rust tools
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/ci-rust-tools
           key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
@@ -945,7 +955,7 @@ jobs:
           test -n "$key"
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Restore verified private Bash build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
@@ -974,7 +984,7 @@ jobs:
           echo "canary: macos-codesign-verify elapsed=$(( $(date +%s) - t0 ))s"
       - name: Save macOS sccache on main
         id: sccache-save
-        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.sccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ runner.temp }}/sccache
@@ -1018,7 +1028,11 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: npm
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - &container-directory
         run: mkdir -p target/ci
       - &container-prerequisites
@@ -1184,7 +1198,7 @@ jobs:
   linux:
     name: Linux checks and container Runtime
     needs: [plan, host-protocol, host, linux-rust-build, linux-nextest-build, linux-native-schema-build, rust-tests, linux-integration, linux-integration-extended, native-macos, container, container-full, dependencies]
-    if: always() && github.event_name != 'schedule'
+    if: always()
     permissions:
       contents: read
       actions: write
@@ -1223,17 +1237,22 @@ jobs:
           elif [ "$TIERING_ENABLED" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-gate.py --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
+          python3 scripts/ci-gate.py --daily-macos --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs
 
+  pr-advisories:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.pr_audit == 'true'
+    uses: ./.github/workflows/dependency-audit.yml
+
   dependencies:
     name: Dependency advisories
     needs: plan
-    if: ${{ github.event_name != 'schedule' && needs.plan.outputs.audit == 'true' }}
+    if: ${{ needs.plan.outputs.audit == 'true' }}
     uses: ./.github/workflows/dependency-audit.yml
     with:
       plan_artifact: ci-plan-${{ github.run_id }}

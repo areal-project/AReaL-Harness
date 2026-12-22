@@ -1,6 +1,8 @@
 name: GUI checks
 
 on:
+  schedule:
+    - cron: '45 18 * * *'
   workflow_dispatch:
     inputs:
       comparison_base:
@@ -20,6 +22,7 @@ on:
         options: ['3', '4', '5']
         default: '3'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -128,7 +131,7 @@ jobs:
           elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-scope.py "${args[@]}"
+          python3 scripts/ci-scope.py --daily-macos "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -154,6 +157,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - id: tests
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -188,8 +192,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install pinned health dependencies
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -237,8 +244,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked GUI dependencies without Electron binary
         id: tools
         run: |
@@ -261,7 +271,7 @@ jobs:
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --groups gui-portable-build --output target/ci/checks/gui-linux-build
       - name: Save Vite+ task cache on main
         id: vite-cache-save
-        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.build.outputs.portable_ready == 'true' && steps.vite-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: clients/gui/node_modules/.vite/task-cache
@@ -314,8 +324,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked GUI dependencies without Electron binary
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -377,8 +390,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked GUI dependencies without Electron binary
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -428,8 +444,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked GUI dependencies without Electron binary
         run: |
           mkdir -p "$TMPDIR"
@@ -645,10 +664,13 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
@@ -736,10 +758,13 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
@@ -829,6 +854,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.2.0'
+          package-manager-cache: false
       - name: Retain Relay runtime and install its locked dependencies
         run: |
           echo "AREAL_RELAY_NODE=$(command -v node)" >> "$GITHUB_ENV"
@@ -839,10 +865,13 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1
@@ -911,8 +940,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Install locked GUI dependencies without Electron binary
         run: pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -935,8 +967,11 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           node-version: '24.2.0'
-          cache: npm
-          cache-dependency-path: services/remote-relay/package-lock.json
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/remote-relay/package-lock.json') }}
       - name: Verify Relay contracts with their required runtime
         if: ${{ !cancelled() }}
         env:
@@ -1034,7 +1069,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Restore verified private Bash build
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
@@ -1066,7 +1101,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
       - name: Save prebuilt macOS Core cache on main
         id: core-cache-save
-        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.finalize-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.finalize-core.outputs.packed_ready == 'true' && steps.core-cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: target/ci/core-prebuilt
@@ -1147,10 +1182,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - name: Locate GUI dependency cache
         id: tools
         run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      - uses: ./.github/actions/shared-cache
         with:
           path: |
             ${{ steps.tools.outputs.store }}
@@ -1173,7 +1209,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium headless shell and FFmpeg
         if: steps.playwright.outcome == 'success'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ~/Library/Caches/ms-playwright
           key: gui-playwright-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-v1
@@ -1288,6 +1324,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - name: Restore pinned CI Rust tools
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -1376,6 +1413,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - name: Prepare locked GUI dependencies
         run: |
           # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
@@ -1459,9 +1497,9 @@ jobs:
           elif [ "$TIERING_ENABLED" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-gate.py --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
+          python3 scripts/ci-gate.py --daily-macos --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
-        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
+        if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-rust-tools.py prune-caches --max-bytes 8000000000 --include-closed-prs

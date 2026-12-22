@@ -102,7 +102,7 @@ PR 工作流按 PR 编号取消旧运行。Verify 和 GUI checks 各自使用 `p
 
 浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
 
-**合并队列与原生门禁。** 默认使用 `full-native`。保留 `ENABLE_MERGE_QUEUE_TIERING=true` 的 `pr-fast-renderer` 白名单。扩展开关 `ENABLE_MERGE_QUEUE_ALL_MACOS=true` 独立生效，两者同时开启时优先按扩展策略判定。只有目标为 `main` 且符合条件的 `pull_request` 才由 Verify 和 GUI 推迟 `native`、`gui-build`、`core-contracts`、`gui-native-checks` 和 `smoke`。适用的 Linux 检查含选中的容器分支仍须全部通过。PR 门禁可以在明确延期后通过。摘要与验证证据逐 ID 标记 `deferred-to-merge-queue`，原生结果由合并候选补齐。
+**每日原生检查。** Verify 和 GUI checks 的规划与门禁独立复算均使用 `--daily-macos`。普通 PR（含草稿）走 `pr-linux`，加上 `run-macos` 标签后须通过原生检查。主干推送、合并候选、每日和手动运行也要求原生结果。NSH 保留 PR 路径过滤，另加每日运行。每日策略优先于下述可选合并队列模式。
 
 两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，main 再次前进也不改变本次差异。`paths` 保留改名前后路径。发生偏移时，`safetyPaths` 取新旧差异并集选择检查，保留依赖审计和容器等覆盖。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
 
@@ -110,11 +110,11 @@ PR 工作流按 PR 编号取消旧运行。Verify 和 GUI checks 各自使用 `p
 
 `merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算所有适用的 Linux 和 macOS 检查，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
 
-分三步上线。第一步保持两个开关关闭，合并工作流改动。第二步启用精确匹配 `main` 的规则集，由管理员核实无绕过者，用一个完整 PR 通过合并队列，确认候选 SHA 的四个检查、原生证据和清理结果。第三步仅在两套计划与门禁均能核实[完整绕过名单](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset)后设置 `ENABLE_MERGE_QUEUE_ALL_MACOS=true`。GitHub 仅向具备规则集写权限的调用方显示该字段。工作流使用内置令牌，若不可见则保持两个开关关闭，待受信的外部校验方能够提供证明后再启用。高权限凭据须与 PR 工作流隔离。回滚先关闭两个开关，保持队列强制生效，直至所有仍有延期的 PR head 都完成完整验证或通过各自的合并候选检查。
+可信 PR 只改工作区 crate 时，根据 Cargo 元数据选择改动包及所有反向依赖，其他 Rust 运行保留六片。nextest 使用 `ci` 配置，允许一次延迟重试，JUnit 报告保留重试记录。共享缓存只由 main 写入。
 
 GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（已移除与 Linux workspace 测试重复的 `rpc-routes`、`rust-types` 以及 `verify-suite` 与 `gui-portable` 之间的重复执行）。每个 macOS 消费分片只安装一次锁定依赖，分别校验一次 portable JS 与 macOS Core 清单。计划取 30 个 PR 首轮成功脚本的中位时长，按耗时从长到短分给当前最轻的分片。原生合同合计按 53 秒分配到同一片。仅有合同时也生成一片。Ubuntu 上的 `macOS Core contracts` 汇总要求共享矩阵成功。不依赖 Electron 和 Core 二进制的纯 Chromium 前端验收（`test:conversation-reading`、`test:ui-audit`、`test:design`、`design-conversation`、`design-popups`）归入 `gui-browser` 组在 Linux 分片并行执行，消费 `gui-portable` 构建出的 Renderer 与设计系统产物，不再占用 macOS 配额。桌面模块、截图模块和既有 Core/renderer/原生 helper 产物一起冻结，消费者不再重复 `build:desktop`。零 Electron 的 Web+Core 套件在 `main` 完成 10/10 准入后才能迁入 Linux `gui-web-core` 必选门禁。取得资格前，命中的 `test:conversation-continue` 仍在 macOS 执行。
 
-`Verify` 工作流将 Linux 静态检查（拆为 `Linux static and lint` 与 `Linux schema and scripts` 两路并行）、Linux Core 构建（`verify-build`）、3 路 Rust workspace 行为测试分片（`verify-tests`）与 3 路 Linux 原生 Bubblewrap 跨平台 Harness 集成（`core`、`extended` 与 `native-replay`，后者承接原 macOS 上的 `provider_replay` 与 `side_workspace_read`）拆为并行流水线；`macOS native Harness` 专注 Seatbelt、私有 Bash 与 Apple 工具链编译等真正 macOS 原生差异（`macos-native-smoke`），不再重复执行 Linux 集成门禁已覆盖的共享服务与 Git 认证烟测。`Host protocol and desktop boundaries` 执行无 Rust 重编的 `make host-protocol-static`，Rust 行为用例由 `rust-tests (host)` 分片统一覆盖。普通 PR 与 `main` 推送的 `Linux container Runtime (fast)` 先验证主机 Core 与原生测试归档，再用 `scripts/prepare-fast-container.py` 为 `Dockerfile.ci-fast` 准备输入。完整 Alpine 构建只依赖计划，双目标导出 `mode=min` 缓存。定时、手动、保守全量或回退计划，以及 `runtime/exec-native/`、`tests/e2e/docker/` 的改动选择 full，后者排除快速 Dockerfile 及其 dockerignore。两路共用六项检查。容器适用时选中一路必须成功，另一路必须跳过。不适用时两路均须跳过。
+`Verify` 工作流将 Linux 静态检查（拆为 `Linux static and lint` 与 `Linux schema and scripts` 两路并行）、Linux Core 构建（`verify-build`）、最多 6 路 Rust workspace 行为测试分片（`verify-tests`）与 3 路 Linux 原生 Bubblewrap 跨平台 Harness 集成（`core`、`extended` 与 `native-replay`，后者承接原 macOS 上的 `provider_replay` 与 `side_workspace_read`）拆为并行流水线；`macOS native Harness` 专注 Seatbelt、私有 Bash 与 Apple 工具链编译等真正 macOS 原生差异（`macos-native-smoke`），不再重复执行 Linux 集成门禁已覆盖的共享服务与 Git 认证烟测。`Host protocol and desktop boundaries` 执行无 Rust 重编的 `make host-protocol-static`，Rust 行为用例由 `rust-tests (host)` 分片统一覆盖。普通 PR 与 `main` 推送的 `Linux container Runtime (fast)` 先验证主机 Core 与原生测试归档，再用 `scripts/prepare-fast-container.py` 为 `Dockerfile.ci-fast` 准备输入。完整 Alpine 构建只依赖计划，双目标导出 `mode=min` 缓存。定时、手动、保守全量或回退计划，以及 `runtime/exec-native/`、`tests/e2e/docker/` 的改动选择 full，后者排除快速 Dockerfile 及其 dockerignore。两路共用六项检查。容器适用时选中一路必须成功，另一路必须跳过。不适用时两路均须跳过。
 
 容器完整构建使用固定版本和摘要的官方 cargo-chef 二进制，从清单与锁文件生成依赖配方；依赖编译层位于真实源码 COPY 之前。源码变动只重建工作区代码；新增 target、清单或锁文件变化仍会更新配方。macOS 原生与 GUI 构建共用同一环境键的 Rust 依赖缓存。macOS 私有 Bash 只缓存当前身份目录；锁文件、构建脚本、架构、编译器、SDK、系统或 runner 镜像变化都会换键。恢复后仍核对二进制、对应源码包与许可证摘要，不保存其他身份或下载目录。验收结果及失败报告从不作为缓存通过证据。
 
@@ -688,7 +688,7 @@ macOS 消费者校验 checkout SHA、计划、run 与产物摘要，tar 保留�
 
 Verify 汇总要求 host、container 和独立依赖审计全部成功。GUI gate / Release gate 对每个 PR 运行：Release gate 检查本地打包契约，完整打包及发布由本地发行流程执行；GUI 路径判定明确不适用时才允许对应任务 skipped；失败、取消、意外 skip 均失败。建议将这三个汇总检查设为 required，取消把条件矩阵名称设为 required；需维护者另行确认并配置，本仓库不修改分支保护。
 
-依赖审计独立扫描 Cargo、三个 npm 和 GUI pnpm 锁文件，区分漏洞命中与扫描错误，两者均失败。RustSec revision 与扫描报告保存 7 天；npm 实时数据库无不可变 revision。每周轻量独立审计从冷 cargo-audit 工具缓存安装；不运行每日完整 macOS/GUI。工具版本和锁文件指纹不包含凭据或环境变量。
+依赖审计独立扫描 Cargo、三个 npm 和 GUI pnpm 锁文件，区分漏洞命中与扫描错误，两者均失败。RustSec revision 与扫描报告保存 7 天；npm 实时数据库无不可变 revision。PR 审计仅提示，定时、手动和发布审计必须通过。工具版本和锁文件指纹不包含凭据或环境变量。
 
 ## Codex 插件 P0
 

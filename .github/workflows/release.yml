@@ -33,8 +33,13 @@ jobs:
       - id: scope
         run: python3 scripts/ci-scope.py
 
-  bundle:
+  dependencies:
     needs: scope
+    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.release == 'true'
+    uses: ./.github/workflows/dependency-audit.yml
+
+  bundle:
+    needs: [scope, dependencies]
     if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.release == 'true'
     name: Bundle and install (${{ matrix.target }})
     strategy:
@@ -290,7 +295,7 @@ jobs:
 
   gate:
     name: Release gate
-    needs: [scope, bundle, linux_homebrew]
+    needs: [scope, dependencies, bundle, linux_homebrew]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -305,6 +310,7 @@ jobs:
         env:
           GATE_KIND: release
           SCOPE_RESULT: ${{ needs.scope.result }}
+          AUDIT_RESULT: ${{ needs.dependencies.result }}
           WORK_RESULT: ${{ needs.bundle.result }}
           HOMEBREW_RESULT: ${{ needs.linux_homebrew.result }}
           NEEDED: ${{ github.event_name == 'workflow_dispatch' && needs.scope.outputs.release || 'false' }}
