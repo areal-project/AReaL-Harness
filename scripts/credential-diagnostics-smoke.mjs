@@ -33,6 +33,37 @@ const run = (args, extra = {}) => {
   return result;
 };
 const requests = [];
+async function checkReadyReuse() {
+  const workspace = join(root, "shared");
+  await mkdir(workspace);
+  const args = ["service", "ensure", "--json", "--workspace", workspace];
+  const original = { AREAL_CREDENTIAL_b: "synthetic-shared" };
+  const ensure = async (extra) => JSON.parse((await run(args, extra)).stdout);
+  const available = async (service) => {
+    const client = await connect(service.endpoint, service.authFile);
+    try {
+      const models = (await client.call("areal/model/list", {})).data;
+      return models.find((row) => row.providerId === "b" && row.modelId === "alpha").available;
+    } finally {
+      await client.close();
+    }
+  };
+  const first = await ensure(original);
+  assert.equal(await available(first), true);
+  for (const value of ["synthetic-different", ""]) {
+    await assert.rejects(run(args, { AREAL_CREDENTIAL_b: value }), (error) => {
+      assert.match(error.stderr, /credential override changed/);
+      assert.doesNotMatch(error.stderr, /synthetic-/);
+      return true;
+    });
+    assert.equal((await ensure(original)).generation, first.generation);
+  }
+  await run(["service", "stop", "--json", "--instance", first.serviceId, "--cancel"]);
+  const next = await ensure({});
+  assert.equal(next.serviceId, first.serviceId);
+  assert.notEqual(next.generation, first.generation);
+  assert.equal(await available(next), false);
+}
 const model = createServer(async (req, res) => {
   for await (const _ of req) {
     /* 消费请求体 */
@@ -128,6 +159,7 @@ try {
     }
   }
   assert.ok(archived > 0);
+  await checkReadyReuse();
   await writeFile(config, base + provider("b") + "bad_field=true\n");
   await checkFailure(/config validate.*bad_field/);
   assert.deepEqual(requests, [true]);

@@ -49,6 +49,9 @@ pub fn run(config_file: Option<PathBuf>, service_home: Option<PathBuf>) -> Resul
     let bindings = areal_host::OfflineBindings::new(&inputs, &resolved, service_home.as_deref());
     let mut references = std::collections::BTreeMap::new();
     for provider in &catalog.data {
+        if !provider.enabled {
+            continue;
+        }
         if let Some(name) = &provider.api_key_env {
             references.insert(&provider.id, name);
         }

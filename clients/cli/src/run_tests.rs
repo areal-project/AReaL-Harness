@@ -614,3 +614,21 @@ fn unavailable_default_reaches_credential_admission() {
         Some(failed)
     );
 }
+
+#[test]
+fn exec_renders_credential_errors_only() {
+    for reason in ["CREDENTIAL_UNAVAILABLE", "MODEL_CREDENTIAL_UNAVAILABLE"] {
+        let error =
+            json!({"code":-32000,"message":"Export SYNTHETIC_KEY","data":{"reason":reason}});
+        let rendered = exec_error(anyhow::anyhow!("Core: {error}")).to_string();
+        assert!(rendered.starts_with("Export SYNTHETIC_KEY"));
+        assert!(rendered.contains("--model <provider>:<model>"));
+        assert!(!rendered.contains("Core:"));
+    }
+    for text in [
+        "Core: malformed",
+        r#"Core: {"message":"CREDENTIAL_UNAVAILABLE","data":{"reason":"OTHER"}}"#,
+    ] {
+        assert_eq!(exec_error(anyhow::anyhow!("{text}")).to_string(), text);
+    }
+}

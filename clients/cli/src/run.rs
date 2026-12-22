@@ -359,7 +359,23 @@ async fn execute_connected(args: &Cli, local: &local::Local) -> Result<(i32, Vec
     let mut rpc = recovery::connect(local, args.include_native_events).await?;
     let result = execute_session(args, local, &mut rpc).await;
     rpc.close().await;
-    result
+    result.map_err(exec_error)
+}
+
+fn exec_error(cause: anyhow::Error) -> anyhow::Error {
+    if let Some(raw) = cause.to_string().strip_prefix("Core: ")
+        && let Ok(error) = serde_json::from_str::<Value>(raw)
+        && matches!(
+            error["data"]["reason"].as_str(),
+            Some("CREDENTIAL_UNAVAILABLE" | "MODEL_CREDENTIAL_UNAVAILABLE")
+        )
+        && let Some(message) = error["message"].as_str()
+    {
+        return anyhow::anyhow!(
+            "{message} Alternatively, choose another model with --model <provider>:<model>."
+        );
+    }
+    cause
 }
 
 fn format_model_choice(model: &Value) -> String {

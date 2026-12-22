@@ -307,7 +307,7 @@ struct Slot {
     migration: Option<Value>,
     credentials: BTreeMap<String, String>,
     imported_credentials: BTreeSet<String>,
-    // 只用于判断能否复用本代 Core，绝不作为下一次启动的凭据来源。
+    // 仅保留本代覆盖值的摘要来判断复用，下一代必须重新提供凭据。
     active_overrides: BTreeMap<String, String>,
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
@@ -3401,12 +3401,17 @@ impl Host {
     }
     async fn finish_ensure(&self, input: &Ensure, scheduled: bool, digest: &str) -> Result<Value> {
         let result = self.ensure_inner(input).await;
-        if result.is_err() {
-            self.slots
-                .borrow_mut()
-                .get_mut(&input.project_id)
-                .unwrap()
-                .state = "unavailable".into();
+        if let Err(cause) = &result {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(&input.project_id).unwrap();
+            let refused_reuse = slot.state == "ready"
+                && slot.service.is_some()
+                && cause
+                    .downcast_ref::<wire::Error>()
+                    .is_some_and(|e| e.code == "configurationConflict");
+            if !refused_reuse {
+                slot.state = "unavailable".into();
+            }
         }
         let result = self.finish_mutation(&input.request_id, digest, result);
         if !scheduled && input.launch_inputs.is_some() {
@@ -3454,6 +3459,67 @@ impl Host {
         }
         let registration = self.slots.borrow()[&input.project_id].registration.clone();
         crate::space::validate_workspace(&self.home, &registration.workspace)?;
+        // 在读取任何槽或更新项目缓存前拒绝冲突，保留运行实例的完整凭据视图。
+        let overrides: BTreeMap<_, _> = input
+            .credentials
+            .iter()
+            .filter(|(name, value)| {
+                name.starts_with("AREAL_CREDENTIAL_")
+                    && !value.trim().is_empty()
+                    && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            })
+            .map(|(name, value)| (name.clone(), storage::digest(value.as_bytes())))
+            .collect();
+        let service_id = Self::service_id(&registration);
+        let directory = storage::registry(&self.home, &service_id)?;
+        let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
+        let current = if let Some(previous) = &previous {
+            ensure!(
+                previous.identity.data_dir == registration.data_dir
+                    && previous.identity.workspace == registration.workspace
+                    && previous.identity.service_id == service_id,
+                error(
+                    "migrationBlocked",
+                    "service identity differs from registered project"
+                )
+            );
+            if let Some(Owner::Host {
+                host_id,
+                generation,
+            }) = &previous.owner
+            {
+                ensure!(
+                    host_id == &self.identity.host_id && uuid::Uuid::parse_str(generation).is_ok(),
+                    error(
+                        "migrationBlocked",
+                        "service belongs to another Host identity"
+                    )
+                );
+            }
+            Some(
+                areal_local_service::activation_status(&self.home, previous, &self.owner())
+                    .await
+                    .map_err(|cause| {
+                        error(
+                            "migrationBlocked",
+                            format!("cannot inspect existing service {service_id}: {cause:#}"),
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        if current.as_ref().is_some_and(|s| s.state == State::Ready)
+            && self.slots.borrow()[&input.project_id].active_overrides != overrides
+        {
+            return Err(error(
+                "configurationConflict",
+                format!(
+                    "{}: credential override changed. Restart the idle service or use a separate data directory.",
+                    areal_local_service::CONFIGURATION_CONFLICT
+                ),
+            ));
+        }
         let saved_path = self
             .home
             .join("host/launch")
@@ -3549,16 +3615,6 @@ impl Host {
             "invalidRequest: credentials must be named by launch inputs"
         );
 
-        let overrides: BTreeMap<_, _> = input
-            .credentials
-            .iter()
-            .filter(|(name, value)| {
-                name.starts_with("AREAL_CREDENTIAL_")
-                    && !value.trim().is_empty()
-                    && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
-            })
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
         let mut issues = BTreeMap::new();
         let mut deferred_credentials = BTreeSet::new();
         let mut imported_credentials = BTreeMap::new();
@@ -3642,61 +3698,13 @@ impl Host {
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect()
         };
-        credentials.extend(overrides.clone());
+        for name in overrides.keys() {
+            credentials.insert(name.clone(), input.credentials[name].clone());
+        }
         // 在途或迁移中凭据只从本次启动投影暂缓，历史启动不清除缓存或改写原回执。
         inputs
             .credential_names
             .retain(|name| !deferred_credentials.contains(name));
-        let service_id = Self::service_id(&registration);
-        let directory = storage::registry(&self.home, &service_id)?;
-        let previous = storage::read_optional::<Service>(&directory.join("service.json"))?;
-        let current = if let Some(previous) = &previous {
-            ensure!(
-                previous.identity.data_dir == registration.data_dir
-                    && previous.identity.workspace == registration.workspace
-                    && previous.identity.service_id == service_id,
-                error(
-                    "migrationBlocked",
-                    "service identity differs from registered project"
-                )
-            );
-            if let Some(Owner::Host {
-                host_id,
-                generation,
-            }) = &previous.owner
-            {
-                ensure!(
-                    host_id == &self.identity.host_id && uuid::Uuid::parse_str(generation).is_ok(),
-                    error(
-                        "migrationBlocked",
-                        "service belongs to another Host identity"
-                    )
-                );
-            }
-            Some(
-                areal_local_service::activation_status(&self.home, previous, &self.owner())
-                    .await
-                    .map_err(|cause| {
-                        error(
-                            "migrationBlocked",
-                            format!("cannot inspect existing service {service_id}: {cause:#}"),
-                        )
-                    })?,
-            )
-        } else {
-            None
-        };
-        if current.as_ref().is_some_and(|s| s.state == State::Ready)
-            && self.slots.borrow()[&input.project_id].active_overrides != overrides
-        {
-            return Err(error(
-                "configurationConflict",
-                format!(
-                    "{}: credential override changed. Restart the idle service or use a separate data directory.",
-                    areal_local_service::CONFIGURATION_CONFLICT
-                ),
-            ));
-        }
         if using_saved_inputs
             && current
                 .as_ref()
@@ -4364,6 +4372,7 @@ impl Host {
             slot.lifetime = None;
             slot.state = "stopped".into();
             slot.service = None;
+            slot.active_overrides.clear();
         }
         self.changed();
         self.schedules.connections.changed.notify_waiters();
@@ -4422,6 +4431,7 @@ impl Host {
             slot.writer = None;
             slot.lifetime = None;
             slot.service = None;
+            slot.active_overrides.clear();
             slot.state = "stopped".into();
             json!({"version":VERSION,"requestId":input.request_id,"projectId":id,"serviceId":service.identity.service_id,"serviceGeneration":service.identity.generation,"strategy":input.strategy,"state":"completed"})
         } else {

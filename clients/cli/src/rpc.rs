@@ -262,15 +262,6 @@ impl RpcClient {
                 ),
             };
         if let Some(error) = v.get("error") {
-            if matches!(
-                error["data"]["reason"].as_str(),
-                Some("CREDENTIAL_UNAVAILABLE" | "MODEL_CREDENTIAL_UNAVAILABLE")
-            ) && let Some(message) = error["message"].as_str()
-            {
-                bail!(
-                    "{message} Alternatively, choose another model with --model <provider>:<model>."
-                );
-            }
             bail!("Core: {error}");
         }
         Ok(v["result"].clone())
@@ -421,6 +412,33 @@ mod tests {
     };
     use tokio::io::{DuplexStream, ReadBuf};
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test(start_paused = true)]
+    async fn credential_rpc_preserves_structured_reason_for_acp() {
+        use crate::acp::protocol::{ERR_AUTH_REQUIRED, classify_core_error};
+        let (a, b) = tokio::io::duplex(4096);
+        let rpc = Rpc::from_socket(WebSocketStream::from_raw_socket(a, Role::Client, None).await);
+        let mut peer = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        for reason in ["CREDENTIAL_UNAVAILABLE", "MODEL_CREDENTIAL_UNAVAILABLE"] {
+            let error =
+                json!({"code":-32000,"message":"Provider unavailable","data":{"reason":reason}});
+            let (result, ()) = tokio::join!(rpc.call("areal/thread/configure", json!({})), async {
+                let req: Value =
+                    serde_json::from_str(peer.next().await.unwrap().unwrap().to_text().unwrap())
+                        .unwrap();
+                peer.send(Message::Text(
+                    json!({"id":req["id"],"error":error}).to_string().into(),
+                ))
+                .await
+                .unwrap();
+            });
+            let text = result.unwrap_err().to_string();
+            let (code, _, data) = classify_core_error(&text);
+            assert_eq!(code, ERR_AUTH_REQUIRED);
+            assert_eq!(data.unwrap()["detail"], format!("Core: {error}"));
+            assert!(!text.contains("--model"));
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn normal_exit_flushes_prior_requests_then_sends_a_close_frame() {

@@ -2181,9 +2181,15 @@ pub(crate) fn credential_hint(name: &str) -> String {
         "missing" if !name.starts_with("AREAL_CREDENTIAL_") => "",
         _ => "Check the provider in desktop settings.",
     };
+    let separator = if action.is_empty() { "" } else { " " };
     format!(
-        "{name} ({code}). {action} Export {name} with a nonempty HTTP header value before launch, then restart Core or the shared service."
+        "{name} ({code}). {action}{separator}Export {name} with a nonempty HTTP header value before launch, then restart Core or the shared service."
     )
+}
+
+#[test]
+fn credential_hint_separates_export_with_one_space() {
+    assert!(credential_hint("SYNTHETIC_KEY").starts_with("SYNTHETIC_KEY (missing). Export "));
 }
 
 /// 管理入口可启动，但缺少启动凭据的模型不能执行请求。

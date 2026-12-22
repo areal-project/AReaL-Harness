@@ -630,3 +630,36 @@ fn offline_binding_is_evidence_not_a_live_credential() {
     .unwrap();
     check("missing_env", &[], &[]);
 }
+
+#[test]
+fn setup_skips_disabled_provider_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("home")).unwrap();
+    fs::write(
+        root.path().join("home/config.toml"),
+        r#"schema_version=1
+[model]
+catalog_version=1
+provider="local"
+name="alpha"
+[model.providers.local]
+name="Local"
+endpoint="http://127.0.0.1:9/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="ACTIVE_KEY"
+models=[{id="alpha"}]
+[model.providers.disabled]
+enabled=false
+name="Disabled"
+endpoint="http://127.0.0.1:9/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="DISABLED_KEY"
+models=[{id="beta"}]
+"#,
+    )
+    .unwrap();
+    let out = invoke(root.path(), &["setup"], &[]);
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("ACTIVE_KEY"), "{text}");
+    assert!(!text.contains("DISABLED_KEY"), "{text}");
+}
