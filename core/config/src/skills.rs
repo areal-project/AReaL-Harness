@@ -15,6 +15,8 @@ pub const SKILL_SEARCH_DIRECTORIES: [&str; 3] =
 
 pub const MAX_REGISTERED_SKILLS: usize = 512;
 pub const MAX_SKILL_DIRECTORY_ENTRIES: usize = 512;
+pub const MAX_SKILL_TREE_DEPTH: usize = 64;
+pub const MAX_SKILL_TREE_ENTRIES: usize = 8192;
 
 #[derive(Debug, Serialize)]
 pub struct DiscoveredSkill {
@@ -38,41 +40,62 @@ pub struct SkillDiscovery {
     pub warnings: Vec<String>,
 }
 
-/// 校验一个已发现的技能目录，保持与 Host 打包时的符号链接边界一致。
-/// 技能目录本身可以是安装器提供的顶层链接，目录内部资源必须是目录树内的
-/// 常规文件，避免自动发现把一个越界资源带入 deployment 后才退化成 history-only。
-pub fn validate_skill_root(source: &Path) -> Result<()> {
+/// 单次遍历并校验技能目录，Host 打包和自动发现共用这一安全边界。
+/// 回调只接收常规文件及其解析后的目标。目录深度和条目总数均有上限，避免
+/// 自动发现被异常大的技能目录长期阻塞。
+pub fn visit_skill_tree(
+    source: &Path,
+    mut visitor: impl FnMut(&Path, &Path, &fs::Metadata) -> Result<()>,
+) -> Result<()> {
     let canonical = source.canonicalize()?;
     ensure!(
         canonical.is_dir(),
         "deployment skill root must be a directory"
     );
-    let mut pending = vec![canonical.clone()];
-    while let Some(parent) = pending.pop() {
+    let mut pending = vec![(canonical.clone(), 0usize)];
+    let mut entries_seen = 0usize;
+    while let Some((parent, depth)) = pending.pop() {
+        ensure!(
+            depth <= MAX_SKILL_TREE_DEPTH,
+            "skill tree exceeds maximum depth of {MAX_SKILL_TREE_DEPTH}"
+        );
         for entry in fs::read_dir(&parent)? {
+            entries_seen += 1;
+            ensure!(
+                entries_seen <= MAX_SKILL_TREE_ENTRIES,
+                "skill tree exceeds {MAX_SKILL_TREE_ENTRIES} entries"
+            );
             let path = entry?.path();
             let metadata = fs::symlink_metadata(&path)?;
-            ensure!(
-                !metadata.file_type().is_symlink(),
-                "skill resource symlink is unsupported"
-            );
-            let resolved = path.canonicalize()?;
+            let resolved = path
+                .canonicalize()
+                .map_err(|_| anyhow::anyhow!("skill reference escapes its root"))?;
             ensure!(
                 resolved.starts_with(&canonical),
                 "skill reference escapes its root"
             );
-            if metadata.is_dir() {
-                pending.push(path);
+            if resolved.is_dir() {
+                ensure!(
+                    !metadata.file_type().is_symlink(),
+                    "skill directory symlinks are unsupported"
+                );
+                pending.push((path, depth + 1));
             } else {
-                ensure!(metadata.is_file(), "skill resources must be regular files");
+                ensure!(resolved.is_file(), "skill resources must be regular files");
+                visitor(&path, &resolved, &metadata)?;
             }
         }
     }
     Ok(())
 }
 
+/// 校验一个已发现的技能目录，保持与 Host 打包时的符号链接边界一致。
+pub fn validate_skill_root(source: &Path) -> Result<()> {
+    visit_skill_tree(source, |_, _, _| Ok(()))
+}
+
 /// 按目录名覆盖：项目优先于全局，同级 .agents 优先于 .claude，最后是 .codex。
-/// 只解析安装器的目录链接，Skill 内部资源仍禁止符号链接。
+/// 只解析安装器的目录链接，Skill 内部普通文件链接必须留在技能根目录内。
 /// 单个 Skill 校验失败时返回告警，调用方负责展示；搜索目录本身的错误仍返回失败。
 pub fn discover(workspace: Option<&Path>, homedir: Option<&Path>) -> Result<SkillDiscovery> {
     let workspace = workspace.map(Path::canonicalize).transpose()?;
@@ -279,7 +302,10 @@ mod tests {
         fs::write(skill.join("SKILL.md"), "# test\n").unwrap();
         symlink(root.path().join("outside"), skill.join("config.json")).unwrap();
         let error = validate_skill_root(&skill).unwrap_err().to_string();
-        assert!(error.contains("symlink"), "{error}");
+        assert!(
+            error.contains("skill reference escapes its root"),
+            "{error}"
+        );
     }
 
     #[test]

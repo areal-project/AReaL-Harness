@@ -133,12 +133,10 @@ impl RetirementLocks {
             let name = name
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("invalid registry entry"))?;
-            let known = name == "startup-cleanup.json";
             ensure!(
                 !entry.file_type()?.is_symlink()
                     && !name.starts_with(".tmp")
-                    && uuid::Uuid::parse_str(name).is_err()
-                    && !known,
+                    && (name == "startup-cleanup.json" || uuid::Uuid::parse_str(name).is_err()),
                 "unresolved launch remnant"
             );
         }
@@ -153,4 +151,38 @@ fn inode_pin_rejects_foreign_uid() {
     let owner = fs::symlink_metadata(&path).unwrap().uid();
     pin_for_owner(&path, true, owner).unwrap();
     assert!(pin_for_owner(&path, true, owner.wrapping_add(1)).is_err());
+}
+
+#[test]
+fn startup_cleanup_descriptor_is_accepted_as_missing_launch_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let registry = base.join("registry");
+    let data = base.join("data");
+    let workspace = base.join("workspace");
+    storage::private_dir(&registry).unwrap();
+    storage::private_dir(&data).unwrap();
+    storage::private_dir(&workspace).unwrap();
+    storage::open_private(&registry.join("start.lock"), true)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    storage::open_private(&data.join("service.lock"), true)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    storage::open_private(&data.join("owner.lock"), true)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    storage::write(
+        &registry.join("startup-cleanup.json"),
+        &serde_json::json!({
+            "cleanupConfirmed": true
+        }),
+    )
+    .unwrap();
+
+    let locks = RetirementLocks::acquire(&registry, &data, &workspace).unwrap();
+    locks.verify().unwrap();
 }

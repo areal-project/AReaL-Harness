@@ -2968,8 +2968,12 @@ impl Host {
             }
             Err(e) => {
                 // 受理不等于派发。即使错误类型相同，也只能按持久阶段决定是否允许后继。
+                let verified_startup_cleanup = receipt["method"] == "project.ensure"
+                    && receipt["state"] == json!(ReceiptState::Blocked)
+                    && receipt["error"]["code"] == "activationInterrupted";
                 let uncertain = if receipt["method"] == "project.ensure" {
-                    record.evidence["stage"] != "preparing"
+                    !verified_startup_cleanup
+                        && record.evidence["stage"] != "preparing"
                         && !self.restart_refused(&receipt, &record.evidence)
                 } else {
                     e.downcast_ref::<std::io::Error>().is_some()
@@ -3407,6 +3411,8 @@ impl Host {
             )?;
         }
         if self.receipt(&input.request_id)?.is_none() {
+            self.reconcile_related_idle_locked(&input.project_id, &input.request_id)
+                .await?;
             self.reconcile_pending_blockers_locked(&input.project_id, &input.request_id)
                 .await?;
             self.check_pending(
@@ -4026,7 +4032,21 @@ impl Host {
             });
             self.save(&input.request_id, &record.digest, &record.receipt)?;
         }
+        if startup_cleanup
+            && current
+                .as_ref()
+                .is_none_or(|previous| previous.state != State::Ready)
+        {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(&input.project_id).unwrap();
+            slot.uncertain_start = false;
+            if new_writer {
+                slot.writer = None;
+                slot.lifetime = None;
+            }
+        }
         if !activation_checked.get()
+            && !startup_cleanup
             && current
                 .as_ref()
                 .is_none_or(|previous| previous.state != State::Ready)
@@ -4230,7 +4250,7 @@ impl Host {
         current: &str,
         intent: PendingIntent<'_>,
     ) -> Result<Option<Value>> {
-        for (_, mut record) in self.pending_operations(project_id)? {
+        for (_, record) in self.pending_operations(project_id)? {
             if record.receipt["requestId"] != current
                 && let Some(targets) = record.receipt["projects"].as_array()
             {
@@ -4278,19 +4298,6 @@ impl Host {
             }
             if record.receipt["requestId"] == current || record.receipt["projects"].is_array() {
                 continue;
-            }
-            // 同一工作区/数据目录的关联项目也会索引到这条 ensure。若启动器已
-            // 产生绑定的 pre-publish cleanup proof，先结算原请求，再决定是否阻断
-            // 当前项目的 Host stop，避免关联登记把已确认清理永久卡成 UNKNOWN。
-            if record.receipt["method"] == "project.ensure"
-                && let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned)
-                && let Some(target_project) = record.receipt["projectId"].as_str()
-                && target_project != project_id
-            {
-                self.reconcile_ensure_locked(&id, &mut record).await?;
-                if record.settled() {
-                    continue;
-                }
             }
             if record.receipt["projectId"] != project_id
                 || record.evidence["schedulingIntentPending"] == true
@@ -4368,6 +4375,69 @@ impl Host {
             }
         }
         Ok(None)
+    }
+
+    /// 关联项目只有在能够立即取得其写锁且没有活跃 ensure 时才允许结算。
+    /// 失败时保持原记录不变，由准入检查返回结构化 blocker。
+    async fn reconcile_related_idle_locked(&self, project_id: &str, current: &str) -> Result<()> {
+        for (path, mut record) in self.pending_operations(project_id)? {
+            if record.settled()
+                || record.receipt["requestId"] == current
+                || record.receipt["method"] != "project.ensure"
+            {
+                continue;
+            }
+            let Some(target) = record.receipt["projectId"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            if target == project_id || wire::operation_path(&self.home, &id) != path {
+                continue;
+            }
+            let gate = self.gate(&target)?;
+            let Ok(_guard) = gate.try_write_owned() else {
+                continue;
+            };
+            if self
+                .slots
+                .borrow()
+                .get(&target)
+                .is_none_or(|slot| slot.live_ensure.is_some())
+            {
+                continue;
+            }
+            self.reconcile_ensure_locked(&id, &mut record).await?;
+        }
+        Ok(())
+    }
+
+    async fn reconcile_pending_blockers_all_locked(
+        &self,
+        projects: &[String],
+        current: &str,
+    ) -> Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        for project in projects {
+            for (path, mut record) in self.pending_operations(project)? {
+                let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let target = record.receipt["projectId"].as_str();
+                if !seen.insert(id.clone())
+                    || id == current
+                    || record.settled()
+                    || record.receipt["method"] != "project.ensure"
+                    || target.is_none_or(|id| !projects.iter().any(|project| project == id))
+                    || wire::operation_path(&self.home, &id) != path
+                {
+                    continue;
+                }
+                self.reconcile_ensure_locked(&id, &mut record).await?;
+            }
+        }
+        Ok(())
     }
     /// 调用方已持有项目写锁，复用原启动和停止的权威证据，不再次获取项目锁。
     async fn reconcile_pending_blockers_locked(
@@ -4666,15 +4736,26 @@ impl Host {
         self.verify_stop_coverage()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
-            if self
+            if let Some(blocker) = self
                 .find_pending_blocker(id, &input.request_id, PendingIntent::Stop(input.strategy))
                 .await?
-                .is_some()
             {
-                // 活跃的激活操作也先记 pending；等原操作释放锁后再区分完成与遗留 UNKNOWN。
-                let _guard = self.gate(id)?.write_owned().await;
-                if let Some(rejection) = self.reject_unsafe_stop_locked(id, &input, None).await? {
-                    return Ok(rejection);
+                let confirmed_cleanup = blocker["requestId"]
+                    .as_str()
+                    .and_then(|request| self.receipt(request).ok().flatten())
+                    .and_then(|record| {
+                        let project = record.receipt["projectId"].as_str()?;
+                        self.verified_startup_cleanup(&record, project).ok()
+                    })
+                    .unwrap_or(false);
+                if !confirmed_cleanup {
+                    // 活跃的激活操作也先记 pending；等原操作释放锁后再区分完成与遗留 UNKNOWN。
+                    let _guard = self.gate(id)?.write_owned().await;
+                    if let Some(rejection) =
+                        self.reject_unsafe_stop_locked(id, &input, None).await?
+                    {
+                        return Ok(rejection);
+                    }
                 }
             }
         }
@@ -4732,6 +4813,8 @@ impl Host {
         self.verify_stop_coverage()?;
         let retirement_guards = retirement::Guards::default();
         eprintln!("Host stop preparation: project gates acquired");
+        self.reconcile_pending_blockers_all_locked(&ids, &input.request_id)
+            .await?;
         for id in &ids {
             if let Some(rejection) = self
                 .reject_unsafe_stop_locked(id, &input, Some(&retirement_guards))

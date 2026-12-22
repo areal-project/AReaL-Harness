@@ -249,6 +249,13 @@ impl Host {
         record: &Operation,
         project: &str,
     ) -> Result<bool> {
+        // 证明文件属于本地不可信边界。损坏、替换、权限错误或工作区消失时
+        // 只能保持 admissionUnknown，不能把本地错误升级成 Host 内部失败。
+        self.verified_startup_cleanup_inner(record, project)
+            .or(Ok(false))
+    }
+
+    fn verified_startup_cleanup_inner(&self, record: &Operation, project: &str) -> Result<bool> {
         if record.receipt["method"] != "project.ensure"
             || record.receipt["projectId"] != project
             || record.receipt["hostId"] != self.identity.host_id
@@ -300,15 +307,28 @@ impl Host {
             || record.evidence["launchHandoff"]["fingerprint"] != record.evidence["fingerprint"]
             || record.evidence["launchHandoff"]["pins"]
                 != areal_local_service::retirement::snapshot(
-                    &storage::registry(&self.home, &instance)?,
+                    &dir,
                     &registration.data_dir,
                     &registration.workspace,
                 )?
         {
             return Ok(false);
         }
-        if dir.join("service.json").try_exists()?
-            || dir.join("components.json").try_exists()?
+        if dir.join("service.json").try_exists()? {
+            let previous: Option<Service> =
+                serde_json::from_value(record.evidence["previousService"].clone()).ok();
+            let Some(previous) = previous.filter(|service| service.state == State::Stopped) else {
+                return Ok(false);
+            };
+            let stored: Service = storage::read(&dir.join("service.json"))?;
+            if stored.identity != previous.identity
+                || stored.owner != previous.owner
+                || stored.state != State::Stopped
+                || !storage::available(&dir.join("start.lock"))?
+            {
+                return Ok(false);
+            }
+        } else if dir.join("components.json").try_exists()?
             || dir.join("cleanup.json").try_exists()?
             || dir.join("crash.json").try_exists()?
         {
@@ -334,7 +354,8 @@ impl Host {
             && proof.child_exit_confirmed
             && proof.cleanup_confirmed
             && storage::available(&registration.data_dir.join("service.lock"))?
-            && storage::store_available(&registration.data_dir)?)
+            && storage::store_available(&registration.data_dir)?
+            && storage::available(&dir.join("start.lock"))?)
     }
 
     pub(super) async fn reconcile_ensure_locked(

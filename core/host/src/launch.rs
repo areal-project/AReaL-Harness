@@ -590,40 +590,16 @@ pub(crate) struct SkillTreeSnapshot {
 
 /// 扫描、刷新与启动打包共用同一套技能目录树校验与内容摘要（覆盖相对路径、文件内容与可执行位）。
 pub(crate) fn inspect_skill_tree(source: &Path) -> Result<SkillTreeSnapshot> {
-    // 与自动发现共用同一符号链接边界。显式 deployment 仍在此处继续生成
-    // 内容摘要，不能通过 CLI 的过滤绕过 Host 的最终校验。
-    areal_config::skills::validate_skill_root(source)?;
-    let canonical = source.canonicalize()?;
-    ensure!(
-        canonical.is_dir(),
-        "deployment skill root must be a directory"
-    );
     let mut entries = Vec::new();
-    let mut pending = vec![canonical.clone()];
-    while let Some(parent) = pending.pop() {
-        for entry in std::fs::read_dir(&parent)? {
-            let path = entry?.path();
-            let resolved = path.canonicalize()?;
-            ensure!(
-                resolved.starts_with(&canonical),
-                "skill reference escapes its root"
-            );
-            if resolved.is_dir() {
-                ensure!(
-                    !path.symlink_metadata()?.file_type().is_symlink(),
-                    "skill directory symlinks are unsupported"
-                );
-                pending.push(path);
-            } else {
-                ensure!(resolved.is_file(), "skill resources must be regular files");
-                entries.push((
-                    path.strip_prefix(&canonical)?.to_path_buf(),
-                    storage::file_digest(&resolved)?,
-                    resolved.metadata()?.permissions().mode() & 0o111,
-                ));
-            }
-        }
-    }
+    let canonical = source.canonicalize()?;
+    areal_config::skills::visit_skill_tree(source, |path, resolved, _| {
+        entries.push((
+            path.strip_prefix(&canonical)?.to_path_buf(),
+            storage::file_digest(resolved)?,
+            resolved.metadata()?.permissions().mode() & 0o111,
+        ));
+        Ok(())
+    })?;
     entries.sort();
     let content_digest = storage::digest(&serde_json::to_vec(&entries)?);
     Ok(SkillTreeSnapshot {

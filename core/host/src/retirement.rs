@@ -315,6 +315,10 @@ impl Host {
                         && storage::read_optional::<Value>(&dir.join("components.json"))?.is_none(),
                     "unexpected service publication"
                 );
+                ensure!(
+                    storage::read_optional::<Value>(&dir.join("startup-cleanup.json"))?.is_none(),
+                    "unexpected service publication"
+                );
                 "launchHandoff.ungranted".to_owned()
             }
             Some("granted") => {
@@ -340,6 +344,17 @@ impl Host {
                 let startup = storage::read_optional::<storage::StartupCleanup>(
                     &dir.join("startup-cleanup.json"),
                 )?;
+                let cleanup_valid = cleanup.as_ref().is_some_and(matches);
+                let crash_valid = crash.as_ref().is_some_and(|p| {
+                    p.unexpected_core_exit
+                        && matches(&storage::CleanupReceipt {
+                            version: p.version,
+                            identity: p.identity.clone(),
+                            owner: p.owner.clone(),
+                            components: p.components.clone(),
+                            cleanup_confirmed: p.cleanup_confirmed,
+                        })
+                });
                 if cleanup.as_ref().is_some_and(|p| !matches(p))
                     || crash.as_ref().is_some_and(|p| {
                         !p.unexpected_core_exit
@@ -351,15 +366,17 @@ impl Host {
                                 cleanup_confirmed: p.cleanup_confirmed,
                             })
                     })
-                    || startup.as_ref().is_some_and(|p| {
-                        p.version != VERSION
-                            || p.request_id != original
-                            || !p.child_exit_confirmed
-                            || !p.cleanup_confirmed
-                            || p.identity != identity
-                            || json!(p.owner) != e["owner"]
-                            || json!(p.components) != e["components"]
-                    })
+                    || (!cleanup_valid
+                        && !crash_valid
+                        && startup.as_ref().is_some_and(|p| {
+                            p.version != VERSION
+                                || p.request_id != original
+                                || !p.child_exit_confirmed
+                                || !p.cleanup_confirmed
+                                || p.identity != identity
+                                || json!(p.owner) != e["owner"]
+                                || json!(p.components) != e["components"]
+                        }))
                 {
                     return Ok(Retirement::Unconfirmed);
                 }

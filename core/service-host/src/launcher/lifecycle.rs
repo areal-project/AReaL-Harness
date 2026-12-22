@@ -158,6 +158,16 @@ impl<'a> Lifecycle<'a> {
     /// 启动阶段的失败只在所有受管子进程均已得到 wait 状态、且 Runtime
     /// 通过专用 FD 证明清理完成时才可形成一次性 recovery proof。
     pub fn permits_startup_cleanup_receipt(&self) -> bool {
+        let core_settled = self
+            .cleanup
+            .iter()
+            .find(|(role, _)| *role == "core")
+            .is_some_and(|(_, settlement)| settlement.status.is_some());
+        let runtime_settled = self
+            .cleanup
+            .iter()
+            .find(|(role, _)| *role == "runtime")
+            .is_some_and(|(_, settlement)| settlement.status.is_some());
         self.first.as_ref().is_some_and(|v| {
             v.phase == "startup"
                 && v.trigger == "childExit"
@@ -165,10 +175,8 @@ impl<'a> Lifecycle<'a> {
                 && self
                     .runtime_settlement
                     .is_some_and(|s| s.cleanup_confirmed())
-                && self
-                    .cleanup
-                    .iter()
-                    .all(|(_, settlement)| settlement.status.is_some())
+                && core_settled
+                && runtime_settled
         })
     }
 

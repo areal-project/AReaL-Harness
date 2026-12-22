@@ -36,6 +36,14 @@ struct StopState {
     operation: Option<storage::StopReceipt>,
 }
 
+fn remove_startup_cleanup(directory: &std::path::Path) -> Result<()> {
+    match std::fs::remove_file(directory.join("startup-cleanup.json")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub async fn run() -> Result<()> {
     let lifetime = OwnerLifetime::from_env()?;
     if let Some(lifetime) = &lifetime {
@@ -221,6 +229,7 @@ async fn run_host(
             && proof.runtime_cleanup_confirmed
     });
     if cleanup_proof.is_some() {
+        remove_startup_cleanup(&directory)?;
         storage::write(
             &directory.join("cleanup.json"),
             &storage::CleanupReceipt {
@@ -236,15 +245,13 @@ async fn run_host(
         storage::read::<storage::LauncherStartupCleanup>(&run.join("startup-cleanup.json"))
             .ok()
             .filter(|proof| {
-                proof.request_id
-                    == spec
-                        .launch_grant
-                        .as_ref()
-                        .map(|(request, _)| request.as_str())
-                        .unwrap_or("")
+                spec.launch_grant
+                    .as_ref()
+                    .is_some_and(|(request, _)| !request.is_empty() && proof.request_id == *request)
                     && proof.identity == identity
                     && proof.child_exit_confirmed
                     && proof.runtime_cleanup_confirmed
+                    && !directory.join("service.json").try_exists().unwrap_or(true)
             })
     } else {
         None
@@ -263,11 +270,7 @@ async fn run_host(
             },
         )?;
     } else if result.is_ok() {
-        match std::fs::remove_file(directory.join("startup-cleanup.json")) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        remove_startup_cleanup(&directory)?;
     }
     if result.is_err()
         && !shutdown.is_cancelled()
@@ -278,6 +281,7 @@ async fn run_host(
         && record.identity == identity
         && record.state == State::Ready
     {
+        remove_startup_cleanup(&directory)?;
         storage::write(
             &directory.join("crash.json"),
             &storage::CrashReceipt {
@@ -350,6 +354,8 @@ async fn serve(
         std::fs::remove_file(socket)?;
     }
     let listener = UnixListener::bind(socket)?;
+    // 新代发布前清理旧代的 pre-publish 证明，避免后续退役读取到过期身份。
+    remove_startup_cleanup(&directory)?;
     storage::write(&directory.join("components.json"), &spec.components)?;
     storage::write(&directory.join("service.json"), &service)?;
     let service = Arc::new(Mutex::new(service));
