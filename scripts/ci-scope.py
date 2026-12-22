@@ -1367,16 +1367,19 @@ def build_plan(
             ("node-24.22.1",),
             phase="full",
         )
+        # preflight 已按摘要校验 desktop 和 ui。消费端没有生产端的任务缓存，
+        # 直接执行检查，避免 Vite+ 递归重建并覆盖后续检查要复用的产物。
+        suite = ["exec", "vp", "run", "--ignore-depends-on"]
         for name, command, needs_base in (
-            ("gui-check", "check", True),
-            ("gui-design-contracts", "verify:design", True),
-            ("gui-types", "typecheck", False),
-            ("gui-public", "verify:ci", True),
-            ("gui-regressions", "test:regressions", False),
+            ("gui-check", ["run", "check"], True),
+            ("gui-design-contracts", [*suite, "design-suite"], True),
+            ("gui-types", [*suite, "types-suite"], False),
+            ("gui-public", [*suite, "verify-ci-suite"], True),
+            ("gui-regressions", ["run", "test:regressions"], False),
         ):
             add(
                 name,
-                ["pnpm", "--dir", "clients/gui", "run", command],
+                ["pnpm", "--dir", "clients/gui", *command],
                 "gui-portable",
                 (desktop, ui),
                 phase="commit",

@@ -2711,6 +2711,60 @@ class CiContracts(unittest.TestCase):
                 self.assertIn("host-protocol", ids)
                 self.assertIn("desktop-ipc-freeze", ids)
 
+    def test_portable_consumers_preserve_verified_ui_without_task_cache(self):
+        plan, _ = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
+        suites = {
+            "gui-design-contracts": "verify:design",
+            "gui-types": "typecheck",
+            "gui-public": "verify:ci",
+        }
+        names = ["gui-check", *suites, "gui-regressions"]
+        consumers = [item for item in plan["items"] if item["id"] in names]
+        self.assertEqual([item["id"] for item in consumers], names)
+        scripts = json.loads((ROOT / "clients/gui/package.json").read_text())["scripts"]
+        for item in consumers:
+            self.assertEqual(item["dependsOn"], ["portable:desktop", "portable:ui"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for package in ("ui-web", "harness-ui", "ui-contracts", "ui-tokens"):
+                path = root / "clients/gui/packages" / package / "dist/index.js"
+                path.parent.mkdir(parents=True)
+                path.write_text("producer")
+            ui = preflight.artifacts({"id": "portable:ui"}, root)
+            build = {
+                "identity": preflight.verification_evidence.current_identity(plan),
+                "results": [
+                    {"id": "portable:desktop", "status": "passed"},
+                    {"id": "portable:ui", "status": "passed", "artifacts": ui},
+                ],
+            }
+
+            def run(command, **kwargs):
+                # 本地脚本默认构建依赖。模拟无缓存时重建产生不同字节。
+                if command[3:] in (["run", script] for script in suites.values()):
+                    (root / next(iter(ui))).write_text("rebuilt")
+                return subprocess.CompletedProcess(command, 0)
+
+            report = preflight.run_plan(
+                plan,
+                root,
+                consumers,
+                root / "checks",
+                runner=run,
+                dependencies=[build],
+                input_probe=lambda: plan["source"]["inputHash"],
+                platform="linux",
+            )
+            self.assertEqual(report["status"], "passed", report["results"])
+            self.assertEqual(preflight.artifacts({"id": "portable:ui"}, root), ui)
+            for item in consumers:
+                if item["id"] in suites:
+                    local = scripts[suites[item["id"]]].split()
+                    self.assertEqual(
+                        item["command"][3:],
+                        ["exec", *local[:2], "--ignore-depends-on", *local[2:]],
+                    )
+
     def test_gui_unit_split_renderer_boundary_and_exact_once_regressions_coverage(self):
         plan, reports = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
         items = {item["id"]: item for item in plan["items"]}
