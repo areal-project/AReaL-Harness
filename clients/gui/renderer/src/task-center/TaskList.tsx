@@ -54,7 +54,9 @@ export function TaskList({
     !readOnly &&
     connected &&
     catalogSupported &&
-    !incomplete &&
+    (!incomplete ||
+      (!projects.some((p) => p.hasTaskHistory) &&
+        projects.some((p) => p.state?.connected && !p.scheduling?.activationError))) &&
     !loading &&
     !moreAvailable &&
     !listed.length &&

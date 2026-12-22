@@ -443,6 +443,8 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await shot("opened");
       } else if (mode === "schedule-time") {
         await button("定时任务").click();
+        // p2 未连接，其他项目仍可用模板创建任务。先明确目录不完整。
+        await page.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).waitFor();
         await page.getByText("整理每日计划", { exact: true }).click();
         await button("使用此模板").click();
         const time = page.locator("#scheduled-edit-time");
