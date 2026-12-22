@@ -231,15 +231,17 @@ App 运行期间，共享 Desktop 后端独立发现启用安排，并连接其�
 
 来源迁移阻塞时，启动错误区分原单实例未持有、凭据尚未导入和旧后台清理证明未确认，并提示检查相应状态。未知阻塞显示通用原因；展示文本不包含原始迁移数据或凭据。
 
-Host 持有每项目 Core 的生命期管道。Main 异常退出触发 Host 清理，重新打开时验证新子进程与代际。`gui-host-lifecycle-smoke.mjs` 验证客户端断开、原停止回执、被动观察不重启和显式重新打开。真实 GUI/TUI 审批交接、桌面工具撤销与安装包需要各自验收。
+Host 持有每项目 Core 的生命期管道。Main 崩溃后独立 Host 仍可继续运行，重开重新认证。`gui-host-lifecycle-smoke.mjs` 验证客户端断开、原停止回执、被动观察不重启和显式重新打开。真实 GUI/TUI 审批交接、桌面工具撤销与安装包需要各自验收。
 
-关闭窗口只隐藏界面，Host、定时任务和 Remote 继续运行。退出先核对草稿。有活动对话或终端任务时，确认一次即可停止并退出。退出、覆盖重启及安装更新都等待原 Host 停止并释放资源。结果未知时核对原代际及回执。`test:host-quit` 使用隔离 Host 和本地模型验证退出菜单、草稿保护、窗口关闭、取消和确认停止。
+Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。
+
+退出前先保护草稿。选择“退出并停止后台服务…”才会提示中断所有客户端的工作。`test:host-quit` 验证普通退出保留运行中的对话，以及显式停止的取消、进度和完成。
 
 该测试默认不配置 Remote。增加 `AREAL_TEST_REMOTE_KEYCHAIN=1` 可验证停止后显式重连恢复同一 Direct 身份与授权，并完成认证只读请求。此模式在 macOS 系统 Keychain 中写入隔离 Host home 对应的虚构测试凭据，需要事先授权；系统可能要求人工确认，测试条目不会自动删除。默认测试通过不表示此模式通过。
 
-`AREAL_CORE_BIN=/absolute/fixed-slot/areal pnpm --dir clients/gui run test:desktop-exit` 在隔离 Electron/Core/Runtime 中核对窗口重开、普通退出的取消与确认、隐藏项目引擎清理、独立 CLI 和其他 GUI profile、Main/Desktop 强退及 runner 清理。目录选择和原生确认由 fixture 应答。指定 `AREAL_GUI_EXECUTABLE` 可使用私有安装包，runner 强退夹具仍限源码入口；这不替代物理快捷键或 Finder 安装验收。
+`test:desktop-exit` 保留旧版独占 Desktop 进程和 `service.json` 的测试夹具。共享 Host 的关窗重开和显式停机使用 `test:lifecycle`、`test:stop-reopen`，Main 崩溃后保留原代使用 `test:desktop-owner`。物理快捷键与 Finder 安装需要单独验收。
 
-设置存在未保存修改时，退出先复用“保存并继续／放弃修改并继续／继续编辑”确认。取消退出保留草稿、后台连接和正常操作；保存失败保留确认框与错误，成功保存或放弃修改后才清理 GUI 资源并退出。旧 `test:quit-draft` 和 `test:quit-progress` 的停止式退出夹具保留为迁移对照，共享 Host 退出语义以 `test:host-quit` 为准。
+设置存在未保存修改时，退出先复用“保存并继续／放弃修改并继续／继续编辑”确认。取消退出保留草稿、后台连接和正常操作；保存失败保留确认框与错误，成功保存或放弃修改后才清理 GUI 资源并退出。`test:quit-draft` 验证草稿处理，`test:quit-progress` 验证显式停机的确认、失败恢复与退出进度，`test:host-quit` 验证共享 Host 的普通退出与显式停机。
 
 普通会话运行时的主要停止操作显示为“暂停执行”。暂停结算后，完整草稿为空时显示播放图标和“继续执行”；文本、附件、Skill、MCP 或评论草稿存在时显示普通发送。发送将输入作为新的用户消息追加到原会话。继续使用已保存历史和当前工作区，不复活旧模型调用或进程。重开 GUI、Core 或电脑后仅恢复历史，必须手动继续。排队输入保留并按现有顺序优先执行；正常回复完成后等待下一次用户输入，不自动创建 Goal。
 
@@ -325,7 +327,7 @@ Composer 保留所选及最后受理模型，目录确认中不显示不可用�
 
 通知遵循“看到后能做什么”的原则：只有需要用户决策或采取行动时才弹出，并提供必要的处理入口。后台连接、更新和已受理处理中保持安静；Worktree 保存与删除成功直接更新界面。字段校验和局部读取失败在原位置显示，历史失败提供重新加载入口；旧历史视图的迟到请求不再生成全局错误，新视图成功后清除旧错误。UNKNOWN 继续绑定原请求核对，关闭通知不会重发操作。
 
-Renderer 仅通过窄 preload IPC 访问桌面适配器。适配器在 Main 进程中连接共享 Rust Host，不启动独立 Desktop Service 或持有 Core 生命期管道。关闭窗口保留应用；退出应用前，Main 等待其 Host 停止项目工作并释放后台资源。再次启动读取 Core 权威历史。
+Renderer 仅通过窄 preload IPC 访问桌面适配器。适配器在 Main 进程中连接共享 Rust Host，不启动独立 Desktop Service 或持有 Core 生命期管道。关闭窗口保留应用。普通退出时，Main 撤销本端工具租约并断开连接。再次启动读取 Core 权威历史。
 
 用户可显式停止后台服务，Host 会绑定原代次和项目范围，结算执行与资源清理。结果未确认时只核查原请求。带原请求编号与代次的旧停止引用由 Host 核查。缺少操作身份的旧停止记录原样保留，请用原版本检查并结束该操作，再打开当前版本。
 
@@ -379,7 +381,7 @@ python3 scripts/release-acceptance-summary.py --local-package --strict \
   --interactions "$INTERACTION_DIR/manifest.json" --composer "$COMPOSER_DIR/manifest.json"
 ```
 
-使用隔离目录验证独立 Host 接管和桌面管道 EOF。
+在隔离目录验证热附着、Main 崩溃和旧版桌面管道 EOF。
 
 ```sh
 pnpm --dir clients/gui run test:desktop-owner
@@ -497,4 +499,4 @@ test:i18n-native 使用同一隔离 runner，覆盖双语归档、会话与诊�
 
 浏览器自动化的实现边界见 [Browser](../../docs/api/browser.md)。`pnpm --dir clients/gui run test:automation` 使用隔离 Electron/Core 与合成站点。源码验收不代表安装包、公证或真实供应商验收。
 
-桌面应用从当前安装包启动，忽略旧版本遗留的停止意图、构建缓存和升级记录。项目、历史与 Host 原始操作回执仍由各自的存储持有。
+安装分别核对本端收尾 `clientQuitPrepared`、包占用 `packageUsersReleased` 和停机结果 `hostStopped`。仅当外部暂存包的清单、签名、摘要、运行路径和延迟加载资源通过核查且旧包无其他占用时，允许后台带工作继续运行。包内运行体需先安全停止，未知路径或其他配置占用则延期。原生交接超时后不重试安装。

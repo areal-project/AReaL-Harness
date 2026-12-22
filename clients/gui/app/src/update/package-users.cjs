@@ -15,7 +15,16 @@ const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
 /** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>}} options */
 async function releasePackageForInstall({ backend, ...options }) {
-  await assertPackageUsersReleased({ home: backend.home, ...options });
+  const runtime = backend.serviceExited ? undefined : await backend.packageRuntime();
+  if (!backend.serviceExited && !runtime) throw blocked("无法确认后台及延迟加载资源已迁出安装包。");
+  const recheck = () => assertPackageUsersReleased({ home: backend.home, ...options, runtime });
+  await recheck();
+  if (
+    runtime &&
+    (!backend.status.connected || backend.desktopOwner.target?.generation !== runtime.generation)
+  )
+    throw blocked("后台已换代，请重新核查安装包占用。");
+  return recheck;
 }
 /** @param {string} stdout */
 function processes(stdout) {
@@ -115,7 +124,7 @@ async function isProvablyUnrelatedPsLine(
   if (!resolved) return false;
   return resolved !== bundle && !resolved.startsWith(bundle + "/");
 }
-/** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string}} PackageOptions */
+/** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
 /** @param {PackageOptions} [options] */
 async function assertPackageUsersReleased(options = {}) {
   const { packaged, executable = process.execPath, profile, home } = options;
@@ -134,28 +143,48 @@ async function assertPackageUsersReleased(options = {}) {
     );
     if (checks.some((safe) => !safe)) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
   }
+  // 只豁免本端 Electron 及其标准渲染/辅助进程。独立服务即使是 Main 的直接子进程也必须核对。
   const current = new Set([process.pid]);
-  for (;;) {
-    const before = current.size;
-    for (const child of running) if (current.has(child.parent)) current.add(child.pid);
-    if (current.size === before) break;
-  }
   const paths = new Map();
   for (const child of running)
     if (!current.has(child.pid) && child.executable.startsWith("/") && !paths.has(child.executable))
       paths.set(child.executable, canonical(child.executable));
   await Promise.all([...paths].map(async ([path, actual]) => paths.set(path, await actual)));
+  const runtime = options.runtime;
+  if (
+    runtime &&
+    (runtime.executable.startsWith(bundle + "/") ||
+      !running.some(
+        (child) =>
+          child.pid === runtime.pid &&
+          child.uid === process.getuid?.() &&
+          paths.get(child.executable) === runtime.executable,
+      ))
+  )
+    throw blocked("运行中的后台与已验证的外部运行包不一致。");
   const unknown = running.filter(
-    (child) =>
-      !current.has(child.pid) &&
-      child.executable.startsWith(bundle + "/") &&
-      paths.get(child.executable) === null,
+    (child) => child.pid > 0 && !current.has(child.pid) && !paths.get(child.executable),
   );
-  if (unknown.length)
-    throw blocked(
-      "无法核对部分运行程序的安装来源，请先退出这些程序再重试安装。进程 " +
-        unknown.map((child) => child.pid).join("、"),
-    );
+  for (const child of unknown) {
+    if (!(await isProvablyUnrelatedPsLine(child.pid + " " + child.executable, bundle)))
+      throw blocked("无法核对运行程序的安装来源。进程 " + child.pid);
+  }
+  for (;;) {
+    const before = current.size;
+    for (const child of running) {
+      const path = paths.get(child.executable);
+      if (
+        current.has(child.parent) &&
+        child.uid === process.getuid?.() &&
+        path?.startsWith(bundle + "/Contents/Frameworks/") &&
+        /^[^/]+ Helper( \([^)]+\))?\.app\/Contents\/MacOS\/[^/]+ Helper( \([^)]+\))?$/.test(
+          path.slice((bundle + "/Contents/Frameworks/").length),
+        )
+      )
+        current.add(child.pid);
+    }
+    if (current.size === before) break;
+  }
   const reporters = new Map();
   const reporter = "Electron Framework.framework/Helpers/chrome_crashpad_handler";
   /** @type {Array<[string, string|undefined]>} */

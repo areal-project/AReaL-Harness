@@ -147,6 +147,22 @@ async function verifyStop(host) {
   assert.equal((await readOfflineHostReceipt(binary, reference))?.state, "completed");
   return stopped;
 }
+async function stopAndQuit(host) {
+  const originalProcess = application.process();
+  await application.evaluate(({ Menu, dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1 });
+    const stop = Menu.getApplicationMenu().items[0].submenu.items.find(
+      (item) => item.id === "host-stop-and-quit",
+    );
+    if (!stop) throw new Error("Missing explicit stop command");
+    stop.click();
+  });
+  const receipt = await verifyStop(host);
+  assert.equal(receipt.strategy, "cancel");
+  await until(() => originalProcess.exitCode === 0, "Electron exited");
+  application = null;
+  return receipt;
+}
 const launch = async () => {
   application = await electron.launch({
     executablePath: require("electron"),
@@ -285,14 +301,7 @@ try {
     originalHost.generation,
   );
 
-  const originalProcess = application.process();
-  await application.evaluate(({ app, dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1 });
-    app.quit();
-  });
-  await verifyStop(originalHost);
-  await until(() => originalProcess.exitCode === 0, "Electron exited");
-  application = null;
+  await stopAndQuit(originalHost);
   await launch();
   const successor = await until(async () => {
     const current = await readFixtureHost(env);
@@ -313,6 +322,10 @@ try {
   assert.equal(await page.getByTestId("chat-input").innerText(), preservedDraft);
   await page.screenshot({ path: join(scratch, "reopened-paused.png") });
   checks.push("explicit reconnect preserves original turn, paused queue and draft");
+  // 仍有待处理队列，本端普通退出不承诺回收后继。显式停止本夹具并与离线回执对账。
+  const cleanup = await stopAndQuit(successor);
+  assert.equal(cleanup.generation, successor.generation);
+  assert.notEqual(cleanup.requestId, stops[0].requestId);
 } catch (error) {
   errors.push(error.stack ?? String(error));
   if (page && !page.isClosed()) await captureSmokeFailure(page, scratch, error);

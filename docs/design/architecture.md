@@ -4,7 +4,7 @@
 
 Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工作区租约、连接与页面身份、控制轮次、授权及命令回执。Runtime 监督固定版本的 Chromium 工作进程。Electron 通过 Host 提交请求并绘制获授权的画面，Main 保留应用生命周期、通知与安全的系统打开器。提供方失联即停止派发。恢复时查询原回执，证据不足保留 UNKNOWN。
 
-共享 Host 的[目标设计与阶段](../development/shared-host-spec.md)由 [ADR 0016](../adr/0016-shared-host.md)确定，契约见 [Host API](../api/host.md)。每用户 Rust Host 持有认证控制、项目监督、凭据、提交 journal、定时激活与执行准备，以及已实现的 Remote Gateway 和 provider subscription 传输；Core 保留执行和历史权威。GUI 默认连接 Rust Host。Main 提供嵌入式浏览器适配和系统通知。Main 持有桌面启动的 Host 生命周期管道。关闭窗口保留 Host、定时任务和远程接入。退出应用等待本代 Host 完成停止。空闲项目按十五分钟连续空闲窗口休眠，不改变用户调度意图。Host 按来源保存的休眠偏好保护真实运行中的工作。Host-owned 与 `legacyPending` 分别报告；旧后台仅经显式恢复路径检查和退役。Remote 方法按实际能力协商，不因入口可连接而推断所有客户端方法已受支持。
+共享 Host 的[目标设计与阶段](../development/shared-host-spec.md)由 [ADR 0016](../adr/0016-shared-host.md)确定，契约见 [Host API](../api/host.md)。每用户 Rust Host 持有认证控制、项目监督、凭据、提交 journal、定时激活与执行准备，以及已实现的 Remote Gateway 和 provider subscription 传输；Core 保留执行和历史权威。GUI 默认连接 Rust Host。Main 提供嵌入式浏览器适配和系统通知。Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。空闲项目按十五分钟连续空闲窗口休眠，不改变用户调度意图。Host 按来源保存的休眠偏好保护真实运行中的工作。Host-owned 与 `legacyPending` 分别报告；旧后台仅经显式恢复路径检查和退役。Remote 方法按实际能力协商，不因入口可连接而推断所有客户端方法已受支持。
 
 AReaL-Harness 采用 **Clients → Core → Runtime** 分层。Core 是会话、Turn、模型循环与 Agent 状态的唯一所有者；Runtime 只处理执行权限、操作事实和资源生命周期。客户端不维护另一套权威历史。
 
@@ -205,11 +205,11 @@ GUI 的 `history-observation` 委托 `catalog-observation` 按项目、连接和
 
 ## 仓库目录
 
-桌面客户端归属见[迁移决策](../adr/0001-desktop-client-module.md)。`clients/gui` 的 Electron 外壳通过共享 Host 连接项目 Core，提供系统原生能力。关闭窗口保留应用和后台。退出应用、覆盖安装后重启和安装更新等待当前 Host 的停止回执、进程退出与租约释放。Core 连续空闲十五分钟后可休眠。未来定时任务由 Host 按 published 的下一次触发时间唤醒 Core，即将到期或未结算的任务保活。GUI 构建、数据隔离与本地包见 [GUI 指南](../../clients/gui/README.md)。iOS 使用 NSH，执行和历史权威仍在电脑端 Core/Runtime。
+桌面客户端归属见[迁移决策](../adr/0001-desktop-client-module.md)。`clients/gui` 的 Electron 外壳通过共享 Host 连接项目 Core，提供系统原生能力。关闭窗口保留应用和后台。普通退出解绑，显式停机等待原回执、退出和租约证明。安装另查旧包占用。Core 连续空闲十五分钟后可休眠。未来定时任务由 Host 按 published 的下一次触发时间唤醒 Core，即将到期或未结算的任务保活。GUI 构建、数据隔离与本地包见 [GUI 指南](../../clients/gui/README.md)。iOS 使用 NSH，执行和历史权威仍在电脑端 Core/Runtime。
 
 GUI的混合消息采用可重建展示投影：Markdown沿Streamdown，严格版本化`areal-ui`数据由共享UI目录校验并以只读React组件展示，Gen UI/MCP仍由原隔离宿主处理。Core保留原始消息和制品权威，复制可使用同一文字投影；这不是持久历史迁移或可执行组件协议。审批和Ask User共享展示外壳，合法动作、草稿、提交锁与UNKNOWN核对仍归原请求控制器。
 
-桌面适配器的项目连接所有者管理退避、连接身份和快照重订；先连接兼容的运行中服务，仅对满足上述正向证明与代际约束的 Core 崩溃请求受控恢复，不重放未知提交。桌面单实例在接入业务前核对包内程序、工作台和界面构建身份；构建变化时持久化交接记录，通过 Host 的取消停止回执确认全部项目与旧 Host 退出，再启动包内后台并恢复权威快照。交接中断后核查原请求，健康连接完成后才清除记录；不重放被中断或结果未知的提交。升级允许短暂终止运行中任务，不要求用户单独更新内部组件。Desktop 生命周期 owner 在副作用前持久化绑定目标代际的意图，逐项目通过 Host 回执结算；Main 只保存引用与连接投影并核验原 Desktop 退出。受理未确认只核查原请求，已完成目标不重做；Core 的配置与权限重启边界继续生效。Workbench 共享桌面能力契约，Main 和服务入口校验各自允许的能力并保留结构化错误；Core 仍拥有配置和执行的最终校验。原生预览归 Electron Main，按项目/Thread 释放并有界缓存页面；界面从 Main 的权威快照投影每页一个顶层标签，与文件和终端共用标签栏；页面列表订阅归当前项目/Thread 的窗口投影，标签使用 `pageId` 定位，不建立另一套 Browser 生命周期或执行权限。具体恢复、类型覆盖及页面状态丢失边界见 GUI 指南的生命周期章节。
+桌面适配器的项目连接所有者管理退避、连接身份和快照重订；先连接兼容的运行中服务，仅对满足上述正向证明与代际约束的 Core 崩溃请求受控恢复，不重放未知提交。桌面单实例在接入业务前核对包内程序、工作台和界面构建身份；兼容的外部暂存 Host 可在桌面更新时继续工作。用户确认后台重启后，Main 持久化原请求引用，由 Host 通过原停止回执和受控换代切换运行包。交接中断后核查原请求，健康连接完成后才清除记录，不重放结果未知的提交。Desktop 生命周期 owner 在副作用前持久化绑定目标代际的意图，逐项目通过 Host 回执结算；Main 只保存引用与连接投影并核验原 Host 代际退出。受理未确认只核查原请求，已完成目标不重做；Core 的配置与权限重启边界继续生效。Workbench 共享桌面能力契约，Main 和服务入口校验各自允许的能力并保留结构化错误；Core 仍拥有配置和执行的最终校验。原生预览归 Electron Main，按项目/Thread 释放并有界缓存页面；界面从 Main 的权威快照投影每页一个顶层标签，与文件和终端共用标签栏；页面列表订阅归当前项目/Thread 的窗口投影，标签使用 `pageId` 定位，不建立另一套 Browser 生命周期或执行权限。具体恢复、类型覆盖及页面状态丢失边界见 GUI 指南的生命周期章节。
 
 新建会话的跨重启受理证据由 Core 的既有 submissions 日志拥有：Core 在创建副作用前持久受理，发送参数绑定日志覆盖标识和 Engine 启动代际。只有原代际退役、连续日志中无受理且无 Thread 创建回执时，Core 才能给出明确未受理；Desktop 先保存该结果再移除 pending，Renderer 保留草稿。旧记录、日志覆盖缺失和已受理但未结算的记录继续 UNKNOWN，不自动重发。保留、迁移与崩溃窗口见[提交与恢复契约](../api/desktop.md#submissions)。
 

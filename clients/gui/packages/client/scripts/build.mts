@@ -6,6 +6,8 @@ await build({
   entryPoints: ["src/node/host-client.ts", "src/node/gui-source.ts"],
   outdir: "dist/node",
   outExtension: { ".js": ".cjs" },
+  bundle: true,
+  packages: "external",
   platform: "node",
   target: "node22",
   format: "cjs",

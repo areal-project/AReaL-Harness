@@ -2,7 +2,7 @@
 "use strict";
 const { executeHost } = require("@areal/client/node");
 /** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleBlocker} LifecycleBlocker */
-/** @typedef {{blocker?:LifecycleBlocker,kind:'stopHost',requestId:string,home:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',pid?:number}} HostReference */
+/** @typedef {{blocker?:LifecycleBlocker,kind:'stopHost',requestId:string,home:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',pid?:number,processInstance?:string,update?:import('@areal/client/node').Intent['update']}} HostReference */
 /** @typedef {{projectId:string,serviceId:string,serviceGeneration:string,requestId:string,dispatch:'notStarted'|'started',receipt?:{version:1,requestId:string,projectId:string,serviceId:string,serviceGeneration:string,strategy:'ifIdle'|'cancel',state:string,message?:string}}} HostTarget */
 /** @typedef {{version:1,requestId:string,hostId:string,generation:string,strategy:'ifIdle'|'cancel',state:string,preparationInterrupted?:boolean,preparationPending?:boolean,hostBlocked?:boolean,blocker?:NonNullable<import('@areal/client/protocol').HostStopReceipt['blocker']>,message?:string,projects:HostTarget[]}} HostReceipt */
 const states = new Set([
@@ -26,6 +26,7 @@ function readHostReceipt(reference, value) {
     value.strategy !== reference.strategy ||
     !states.has(String(value.state)) ||
     !Array.isArray(value.projects) ||
+    (value.state === "completed" && !completedStop(value)) ||
     (value.blocker !== undefined &&
       (!record(value.blocker) ||
         value.state !== "blocked" ||
@@ -85,7 +86,7 @@ function projectHostReceipt(reference, receipt) {
   };
 }
 /** @param {string} binary @param {HostReference} reference */
-async function readOfflineHostReceipt(binary, reference) {
+async function readOfflineOperation(binary, reference) {
   const { stdout } = await executeHost(
     binary,
     ["host", "operation", reference.requestId, "--json"],
@@ -105,7 +106,12 @@ async function readOfflineHostReceipt(binary, reference) {
   const value = JSON.parse(stdout);
   if (!record(value) || !Object.hasOwn(value, "operation"))
     throw new Error("Host 原回执查询结果无效");
-  return value.operation == null ? undefined : readHostReceipt(reference, value.operation);
+  return value.operation;
+}
+/** @param {string} binary @param {HostReference} reference */
+async function readOfflineHostReceipt(binary, reference) {
+  const operation = await readOfflineOperation(binary, reference);
+  return operation == null ? undefined : readHostReceipt(reference, operation);
 }
 /** @param {HostReceipt|undefined} receipt */
 function isSettledHostRefusal(receipt) {
@@ -162,10 +168,46 @@ function inspectBlocker(reference, original) {
       : original.state;
   reference.blocker = { ...blocker, state: original.state, reason };
 }
+/** @param {Record<string,unknown>} receipt */
+function completedStop(receipt) {
+  return (
+    receipt.state === "completed" &&
+    receipt.preparationPending !== true &&
+    Array.isArray(receipt.projects) &&
+    receipt.projects.every(
+      (target) =>
+        target?.dispatch === "started" &&
+        target.receipt?.state === "completed" &&
+        target.receipt.strategy === receipt.strategy &&
+        ["projectId", "serviceId", "serviceGeneration", "requestId"].every(
+          (key) => typeof target[key] === "string" && target[key] === target.receipt[key],
+        ),
+    ) &&
+    (receipt.localRelay === undefined ||
+      (record(receipt.localRelay) && receipt.localRelay.state === "completed"))
+  );
+}
+/** @param {string} binary @param {HostReference} reference */
+async function waitReleased(binary, reference) {
+  const { stdout } = await executeHost(
+    binary,
+    ["host", "wait-released", "--generation", reference.generation, "--host-id", reference.hostId],
+    {
+      env: require("@areal/client/node").hostEnvironment(reference.home),
+      timeout: 16000,
+    },
+  );
+  const proof = JSON.parse(stdout);
+  if (proof?.released !== true || proof.generation !== reference.generation)
+    throw new Error("原后台租约尚未释放");
+}
 module.exports = {
+  completedStop,
+  waitReleased,
   inspectBlocker,
   readHostReceipt,
   projectHostReceipt,
   readOfflineHostReceipt,
+  readOfflineOperation,
   isSettledHostRefusal,
 };

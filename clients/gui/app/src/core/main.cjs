@@ -41,7 +41,7 @@ const { readLibraryStartupSettings } = require("@areal/workbench/node/library-st
 const { createDesktopNetworkPolicyCoordinator } = require("@areal/workbench/node/desktop-network");
 const { SharedCoreBackend } = require("./service-client.cjs");
 const { nativeText } = require("@areal/workbench/node/native-i18n");
-const { confirmHostQuit, confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
+const { confirmHostStop, hostActivityLabel } = require("./host-quit.cjs");
 const { loadThemes, desktopTheme } = require("../themes");
 /** @type {typeof import("./bundle-guard.js")} */
 const { createBundleGuard } = require("./generated/bundle-guard.cjs");
@@ -194,7 +194,6 @@ function startDesktop() {
     dialog,
     diagnostics,
     showMessageBox,
-    confirmHostQuit,
     confirmHostStop,
     sendDesktopEvent,
     getWindow: () => windowController.getWindow(),
@@ -259,6 +258,18 @@ function startDesktop() {
   let hostActivityPending = false;
   let hostActivityRefreshedAt = 0;
   function refreshHostMenu() {
+    const updateItem = Menu.getApplicationMenu()?.getMenuItemById("host-runtime-update");
+    if (updateItem && backend) {
+      const offer = backend.runtimeUpdate;
+      updateItem.enabled = !!offer && !backend.restarting && !quitCoordinator.isBusy();
+      updateItem.label = offer
+        ? nativeText("host.restartUpgrade") + " " + offer.version + "…"
+        : backend.desktopOwner.target?.appRunId
+          ? nativeText("host.originalOwner")
+          : backend.desktopOwner.target?.version
+            ? nativeText("host.version") + " " + backend.desktopOwner.target.version
+            : nativeText("host.versionPending");
+    }
     const item = Menu.getApplicationMenu()?.getMenuItemById("shared-host-activity");
     if (
       !backend ||
@@ -535,6 +546,9 @@ function startDesktop() {
             if (serviceBackend.status.connected) {
               connectedOnce = true;
               void serviceBackend
+                .checkRuntimeUpdate(app.getVersion())
+                .catch((error) => serviceBackend.reportLifecycleError(error));
+              void serviceBackend
                 .readHostHealthSummary()
                 .then((summary) => {
                   if (summary && typeof summary === "object") {
@@ -567,7 +581,7 @@ function startDesktop() {
           };
           const updater = (updates = setupUpdater({
             recoverInstall,
-            // 停服与包占用检查已经完成。原生交接结果不明时只退出，不与 Squirrel 争抢重启。
+            // 本端准备与包占用检查已经完成。原生交接结果不明时只退出，不与 Squirrel 争抢重启。
             recoverAfterInstallFailure: async () => {
               if (quitCoordinator.isExitReady()) app.quit();
             },
@@ -594,10 +608,16 @@ function startDesktop() {
                   code: "LIFECYCLE_BLOCKED",
                 });
               const result = await quitCoordinator.requestQuit("install");
-              if (!("installPrepared" in result) || !result.installPrepared || !result.stopped)
+              if (
+                !("clientQuitPrepared" in result) ||
+                !result.clientQuitPrepared ||
+                !result.packageUsersReleased ||
+                typeof result.hostStopped !== "boolean"
+              )
                 throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
                   code: "LIFECYCLE_BLOCKED",
                 });
+              return result;
             },
           }));
 
@@ -663,6 +683,25 @@ function startDesktop() {
                     id: "shared-host-activity",
                     label: nativeText("host.unknown"),
                     enabled: false,
+                  },
+                  {
+                    id: "host-runtime-update",
+                    label: nativeText("host.versionPending"),
+                    enabled: false,
+                    click: () => {
+                      if (!quitCoordinator.isBusy())
+                        void serviceBackend
+                          .restartHost()
+                          .catch((error) => serviceBackend.reportLifecycleError(error));
+                    },
+                  },
+                  {
+                    id: "host-stop-and-quit",
+                    label: nativeText("host.stopAndQuitMenu"),
+                    click: () =>
+                      void quitCoordinator
+                        .requestStopAndQuit()
+                        .catch((error) => serviceBackend.reportLifecycleError(error)),
                   },
                   { type: "separator" },
                   {

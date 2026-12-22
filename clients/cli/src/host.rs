@@ -71,6 +71,12 @@ pub enum HostCommand {
     },
     #[command(hide = true)]
     StageRuntime,
+    #[command(hide = true)]
+    LaunchStatus,
+    #[command(hide = true)]
+    StageUpdate,
+    #[command(hide = true)]
+    VerifyRuntime,
     Run {
         #[arg(long)]
         managed: bool,
@@ -82,7 +88,16 @@ pub enum HostCommand {
     #[command(hide = true)]
     WaitReleased {
         #[arg(long)]
+        host_id: Option<uuid::Uuid>,
+        #[arg(long)]
         generation: uuid::Uuid,
+    },
+    /// 离线核对损坏的停止或更新指针。提供核对过的摘要后才会归档。
+    RecoverPointer {
+        #[arg(value_parser=["stop","update"])]
+        kind: String,
+        #[arg(long)]
+        confirm_sha256: Option<String>,
     },
     Install,
     Uninstall {
@@ -164,6 +179,13 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         HostCommand::Web {
             action: WebCommand::Revoke { device_id },
         } => serde_json::to_value(Client::connect().await?.revoke_browser(&device_id).await?)?,
+        HostCommand::StageUpdate => areal_host::stage_update(&areal_local_service::home()?).await?,
+        HostCommand::VerifyRuntime => {
+            areal_host::verify_runtime(&areal_local_service::home()?).await?
+        }
+        HostCommand::LaunchStatus => {
+            serde_json::json!({"available":areal_host::launch_available(&areal_local_service::home()?).await?})
+        }
         HostCommand::StageRuntime => {
             let options = areal_host::RunOptions::current()?;
             match areal_host::prepare_staged_runtime(&options).await? {
@@ -207,8 +229,27 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             }
             return Ok(());
         }
-        HostCommand::WaitReleased { generation } => {
-            areal_host::wait_released(&areal_local_service::home()?, generation).await?;
+        HostCommand::RecoverPointer {
+            kind,
+            confirm_sha256,
+        } => {
+            areal_host::recover_pointer(
+                &areal_local_service::home()?,
+                &kind,
+                confirm_sha256.as_deref(),
+            )
+            .await?
+        }
+        HostCommand::WaitReleased {
+            generation,
+            host_id,
+        } => {
+            let home = areal_local_service::home()?;
+            if let Some(id) = host_id {
+                areal_host::wait_released_for(&home, generation, &id.to_string()).await?;
+            } else {
+                areal_host::wait_released(&home, generation).await?;
+            }
             serde_json::json!({"generation":generation,"released":true})
         }
         HostCommand::Install => {

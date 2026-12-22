@@ -9,8 +9,17 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// 等待原代释放 host.lock（凭据助手也持有此锁），只认可原代干净退出或已持锁的后继。
+/// 即使有后继也须同时证明原代干净退出和同一命名锁的所有权转移。
 pub async fn wait_released(home: &Path, generation: uuid::Uuid) -> Result<()> {
+    let id = storage::read::<String>(&home.join("host/identity.json"))?;
+    wait_released_for(home, generation, &id).await
+}
+
+pub async fn wait_released_for(home: &Path, generation: uuid::Uuid, id: &str) -> Result<()> {
+    ensure!(
+        storage::read::<String>(&home.join("host/identity.json"))? == id,
+        "Host identity changed"
+    );
     let expected = generation.to_string();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(14);
     let lease = storage::open_private(&home.join("host.lock"), false)?;
@@ -19,18 +28,30 @@ pub async fn wait_released(home: &Path, generation: uuid::Uuid) -> Result<()> {
             Ok(()) => {
                 let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
                 ensure!(
-                    run.last_clean_exit_generation.as_deref() == Some(&expected),
+                    !run.active
+                        && run.last_clean_exit_host_id.as_deref() == Some(id)
+                        && run.last_clean_exit_generation.as_deref() == Some(&expected),
                     "original Host clean exit is unconfirmed"
                 );
-                return Ok(());
+                return storage::check_lock_identity(&lease, &home.join("host.lock"));
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if let Some(next) =
                     storage::read_optional::<crate::HostIdentity>(&home.join("host/host.json"))?
                     && next.generation != expected
                 {
-                    // 后继只能在持有独占锁后发布发现文件，调用方已经观察到原进程退出。
-                    return Ok(());
+                    let successor = crate::Client::connect_at(home.to_owned()).await?;
+                    let run: ServiceRun = storage::read(&home.join("host/service-run.json"))?;
+                    ensure!(
+                        successor.identity().generation == next.generation
+                            && successor.identity().host_id == id
+                            && run.active
+                            && run.pid == successor.identity().pid
+                            && run.last_clean_exit_host_id.as_deref() == Some(id)
+                            && run.last_clean_exit_generation.as_deref() == Some(&expected),
+                        "original Host clean exit or successor is unconfirmed"
+                    );
+                    return storage::check_lock_identity(&lease, &home.join("host.lock"));
                 }
                 ensure!(
                     tokio::time::Instant::now() < deadline,
@@ -43,7 +64,14 @@ pub async fn wait_released(home: &Path, generation: uuid::Uuid) -> Result<()> {
     }
 }
 
-pub(crate) fn exec_host(exe: &Path, home: &Path, managed: bool) -> std::io::Error {
+pub(crate) const CONTROLLED_UPDATE: &str = "AREAL_STAGED_UPDATE_REQUEST_ID";
+
+pub(crate) fn exec_host(
+    exe: &Path,
+    home: &Path,
+    managed: bool,
+    staged_request: Option<&str>,
+) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(exe);
     command
@@ -51,6 +79,10 @@ pub(crate) fn exec_host(exe: &Path, home: &Path, managed: bool) -> std::io::Erro
         .env_remove("AREAL_STAGED_RUNTIME_CACHE")
         .env("AREAL_HARNESS_HOME", home)
         .env("AREAL_HARNESS_SERVICE_HOME", home);
+    command.env_remove(CONTROLLED_UPDATE);
+    if let Some(id) = staged_request {
+        command.env(CONTROLLED_UPDATE, id);
+    }
     if managed {
         command.arg("--managed");
     }
@@ -243,6 +275,25 @@ impl ServiceRun {
             .ok()
             .and_then(|d| u64::try_from(d.as_millis()).ok());
         publication.write("service-run.json", &state)?;
+        Ok(())
+    }
+    pub(crate) fn verify_controlled_exit(home: &Path, stop: &Value) -> Result<()> {
+        let state: Self = storage::read(&home.join("host/service-run.json"))?;
+        ensure!(
+            !state.active
+                && state.last_exit_kind == Some(LastExitKind::Clean)
+                && state.acknowledged_stop_request_id.as_deref()
+                    == Some(
+                        stop["requestId"]
+                            .as_str()
+                            .ok_or_else(|| anyhow::anyhow!("missing stop request"))?
+                    )
+                && state.last_clean_exit_host_id.is_some()
+                && state.last_clean_exit_host_id.as_deref() == stop["hostId"].as_str()
+                && state.last_clean_exit_generation.is_some()
+                && state.last_clean_exit_generation.as_deref() == stop["generation"].as_str(),
+            "unconfirmed controlled exit"
+        );
         Ok(())
     }
     pub(crate) fn acknowledge_controlled_stop(home: &Path, id: &str) -> Result<Option<String>> {

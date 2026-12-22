@@ -1,6 +1,7 @@
 //! 只在显式试运行时从完整发行包登记候选。缓存仅保存内容，选择权属于服务 home。
 mod bundle;
 mod signature;
+mod update;
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use bundle::{EXE, RES};
@@ -14,6 +15,8 @@ use std::{
     process::Command,
     sync::OnceLock,
 };
+pub(crate) use update::Upgrade;
+pub use update::{stage_update, verify_runtime};
 
 const CACHE: &str = "AREAL_STAGED_RUNTIME_CACHE";
 const CHANNEL: &str = "AREAL_STAGED_RUNTIME_CHANNEL";
@@ -318,6 +321,13 @@ pub(crate) fn activate(home: &Path, managed: bool) -> Result<()> {
     if managed {
         return Ok(());
     }
+    if let Some(upgrade) = crate::server::updates::controlled_start(home)? {
+        return upgrade.activate(home);
+    }
+    ensure!(
+        std::env::var_os(crate::service_run::CONTROLLED_UPDATE).is_none(),
+        "missing controlled runtime evidence"
+    );
     let Some((cache, channel)) = cache_channel()? else {
         return Ok(());
     };

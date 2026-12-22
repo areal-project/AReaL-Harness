@@ -2748,17 +2748,28 @@ test("staged desktop owner rejects missing negotiation and mismatched executable
   const owner = new DesktopHostOwner();
   const previous = process.env.AREAL_STAGED_RUNTIME_CACHE;
   try {
-    owner.child = { pid: 42, exitCode: null, signalCode: null };
-    owner.generation = "generation";
-    const hello = { pid: 42, appRunId: owner.appRunId, capabilities: [] };
+    owner.target = {
+      pid: 42,
+      generation: "generation",
+      home: "home",
+      hostId: "id",
+      version: "0.1.35",
+      bundleDigest: "b".repeat(64),
+    };
+    const hello = {
+      pid: 42,
+      capabilities: [],
+      stagedRuntime: true,
+      executableVersion: "0.1.35",
+      bundleDigest: owner.target.bundleDigest,
+    };
     const client = {
       hello,
       generation: "generation",
-      identity: { executableDigest: "a".repeat(64) },
+      home: "home",
+      hostId: "id",
+      identity: { pid: 42, executableVersion: "0.1.35", executableDigest: "a".repeat(64) },
     };
-    delete process.env.AREAL_STAGED_RUNTIME_CACHE;
-    owner.assertOwned(client);
-    process.env.AREAL_STAGED_RUNTIME_CACHE = "/tmp/staged";
     assert.throws(() => owner.assertOwned(client), { code: "HOST_IDENTITY_CHANGED" });
     Object.assign(hello, {
       capabilities: ["runtimeMetadataV1"],
@@ -2771,6 +2782,8 @@ test("staged desktop owner rejects missing negotiation and mismatched executable
     assert.throws(() => owner.assertOwned(client), { code: "HOST_IDENTITY_CHANGED" });
     hello.executableDigest = client.identity.executableDigest;
     owner.assertOwned(client);
+    client.identity.executableVersion = "0.1.34";
+    assert.throws(() => owner.assertOwned(client), { code: "HOST_IDENTITY_CHANGED" });
   } finally {
     if (previous === undefined) delete process.env.AREAL_STAGED_RUNTIME_CACHE;
     else process.env.AREAL_STAGED_RUNTIME_CACHE = previous;
@@ -2820,7 +2833,7 @@ ${action}
   await mkdir(join(home, "host"), { recursive: true, mode: 0o700 });
   const managed = join(home, "host/service-install.json");
   await writeFile(managed, "{}");
-  await assert.rejects(run(), /Installed service/);
+  await assert.rejects(run(), { code: 87 });
   await rm(managed);
   await assert.rejects(run(new DesktopHostOwner("old", () => false)), {
     code: "credentialHostRestartRequired",
@@ -2854,12 +2867,19 @@ ${action}
   let calls = 0;
   client.connect = () => {
     if (++calls === 1) absent();
-    owner.child = { pid: 42, exitCode: null, signalCode: null };
-    owner.generation = client.generation = "generation";
-    client.identity = { executableDigest: "a".repeat(64) };
+    client.generation = "generation";
+    client.hostId = "id";
+    client.requireCapability = () => {};
+    client.stopState = async () => ({
+      generation: "generation",
+      hostId: "id",
+      state: "attachable",
+    });
+    client.request = async () => ({ restartPending: false });
+    client.identity = { pid: 42, executableVersion: version, executableDigest: "a".repeat(64) };
     client.hello = {
       pid: 42,
-      appRunId: owner.appRunId,
+
       capabilities: ["runtimeMetadataV1"],
       stagedRuntime: true,
       executableDigest: client.identity.executableDigest,
@@ -2877,26 +2897,34 @@ ${action}
   await write(lease, { ...selection, version: "0.1.34" });
   await assert.rejects(run(owner), /Staged Host identity changed/);
 
-  // 登记之后另一进程拿锁，子进程以 0 退出。只等待发现并执行原有的禁止接管策略。
+  // 登记后才输掉启动竞争，子进程退出 0，继续认证赢家。
+  await write(lease, selection);
   await script(`echo '{"bundleDigest":"${digest}"}'`);
   const loser = new DesktopHostOwner();
   const bin = join(cache, digest, "Contents/Resources/areal-core/bin");
   await mkdir(bin, { recursive: true, mode: 0o700 });
-  await writeFile(join(bin, "areal"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const exited = join(base, "exited");
+  await writeFile(
+    join(bin, "areal"),
+    `#!/bin/sh
+touch "${exited}"
+exit 0
+`,
+    { mode: 0o700 },
+  );
   let missedAfterExit = false;
   const winner = {
-    close() {},
+    ...client,
     connect() {
-      if (loser.child?.exitCode !== 0) absent();
+      if (!requireFs.existsSync(exited)) absent();
       if (!missedAfterExit) {
         missedAfterExit = true;
         absent();
       }
     },
   };
-  await assert.rejects(loser.connect(winner, home, binary, assert.fail, false), {
-    code: "LIFECYCLE_INCOMPLETE",
-  });
+  const requireFs = await import("node:fs");
+  await loser.connect(winner, home, binary);
   assert.equal(missedAfterExit, true);
-  assert.equal(loser.child, undefined);
+  assert.equal(loser.target.pid, 42);
 });

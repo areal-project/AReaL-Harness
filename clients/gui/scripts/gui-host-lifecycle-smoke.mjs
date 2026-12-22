@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -37,7 +37,6 @@ const user = join(root, "user");
 const workspace = join(root, "workspace");
 for (const path of [home, user, workspace, ...Object.values(source)])
   await mkdir(path, { mode: 0o700 });
-await writeFile(join(source.coreHome, "projects.json"), "[]", { mode: 0o600 });
 for (const key of Object.keys(process.env)) {
   if (/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(key) || key === "ELECTRON_RUN_AS_NODE")
     delete process.env[key];
@@ -87,6 +86,12 @@ async function until(check, message) {
   }
 }
 try {
+  // 已存在的项目目录必须进入导入流程，即便目录文件内容为空。首次登记只接受全新来源。
+  const catalog = join(source.coreHome, "projects.json");
+  await writeFile(catalog, "[]", { mode: 0o600 });
+  await assert.rejects(owner.init({ deferCredentials: true }), { code: "migrationPending" });
+  assert.equal(await readFile(catalog, "utf8"), "[]");
+  await rename(catalog, join(root, "original-projects.json"));
   await owner.init({ deferCredentials: true });
   assert.ok(owner.sourceId);
   hostPid = owner.client.identity.pid;
@@ -330,7 +335,7 @@ try {
     if (originalStop) {
       assert.equal((await readOfflineHostReceipt(binary, originalStop))?.state, "completed");
       await assertApplicationStopped(binary, process.env, { hostPid });
-    } else if (hostPid) {
+    } else if (hostPid || (await readFixtureHost(process.env))) {
       await stopAndAssertFixtureHost(binary, process.env, root);
     }
   } catch (error) {

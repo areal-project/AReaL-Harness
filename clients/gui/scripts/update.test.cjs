@@ -41,7 +41,10 @@ function fixture(options = {}) {
     onState: (state) => states.push(state),
     hasWork: async () => false,
     prepareNativeInstall: async () => calls.push("native-ready"),
-    prepareInstall: async () => calls.push("stop-core"),
+    prepareInstall: async () => {
+      calls.push("stop-core");
+      return { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: true };
+    },
     log: { warn() {} },
     ...options,
   });
@@ -116,6 +119,7 @@ test("activity appearing at admission is deferred without native replacement", a
     prepareInstall: async () => {
       if (busy) throw Object.assign(new Error("busy at atomic admission"), { code: "CORE_BUSY" });
       calls.push("stop-core");
+      return { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
     },
   });
   await controller.check();
@@ -532,4 +536,41 @@ test("a confirmed quit disarms recovery and a declined recovery stays available 
   await failed.controller.check(true);
   assert.equal(notices[1].message, notices[0].message);
   assert.equal(failed.calls.filter((call) => call === "install").length, 1);
+});
+
+test("staged runtime can survive install, but incomplete package or client evidence blocks handoff", async () => {
+  const ok = { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
+  for (const admission of [
+    ok,
+    { ...ok, clientQuitPrepared: false },
+    { ...ok, packageUsersReleased: false },
+    { ...ok, hostStopped: undefined },
+    undefined,
+  ]) {
+    const { controller, calls } = fixture({ prepareInstall: async () => admission });
+    await controller.check();
+    await downloadAndRestart(controller);
+    assert.equal(calls.includes("install"), admission === ok);
+    assert.equal(calls.includes("native-ready"), admission === ok);
+  }
+});
+
+test("a profile reopening the package during native validation prevents handoff", async () => {
+  const { controller, calls } = fixture({
+    prepareInstall: async () => ({
+      clientQuitPrepared: true,
+      packageUsersReleased: true,
+      hostStopped: false,
+      recheckPackage: async () => {
+        calls.push("rescan");
+        throw new Error("profile reopened");
+      },
+    }),
+  });
+  await controller.check();
+  await downloadAndRestart(controller);
+  await controller.install();
+  assert.match(controller.state().detail, /安装结果待确认/);
+  assert.doesNotMatch(controller.state().detail, /已停止当前工作/);
+  assert.deepEqual(calls.slice(1), ["download", "native-ready", "rescan"]);
 });

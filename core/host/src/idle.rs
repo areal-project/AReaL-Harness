@@ -114,37 +114,15 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
         storage::write(&path, &policy)?;
     }
     host.admission()?;
-    if crate::ServiceInstallation::status(&host.home)?["installed"] == true
-        || host.gateway.pending.get() != 0
-        || !host.gateway.peers.borrow().is_empty()
-    {
-        return Ok("backgroundConnectionOrService");
+    let epoch = *host.changes.borrow();
+    if let Some(reason) = background_demand(host)? {
+        return Ok(reason);
     }
-    if host.remote.native_owner()?.is_some() {
-        let remote = host.remote.snapshot(&host.migration)?;
-        if remote["config"]["enabled"] == true || remote["config"]["relayLocal"]["enabled"] == true
-        {
-            return Ok("remoteEnabled");
-        }
-    }
-    host.migration.vault.idle()?;
     let activity = host.activity().await;
-    if !activity.complete
-        || !activity.projects.iter().all(|project| {
-            matches!(
-                project,
-                ProjectActivity::Observed {
-                    idle_allowed: true,
-                    ..
-                }
-            )
-        })
-        || host.has_external_clients()
-    {
+    if !activity.complete || !activity.projects.iter().all(crate::activity::idle_allowed) {
         return Ok("activityUnknownOrBusy");
     }
-    let registrations = host.registrations();
-    for registration in registrations {
+    for registration in host.registrations() {
         if !host.schedules.suppressed(&registration.project_id)
             && schedules::enabled_catalog(&host.bin, &registration).await?
         {
@@ -152,15 +130,23 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
         }
     }
     let guard = host.host_stop_gate.lock().await;
-    if host.stop_admission.app_run_id.is_some() {
-        return Ok("desktopOwner");
-    }
-    if host.has_external_clients()
-        || storage::read_optional::<ReleasePolicy>(&path)?
-            .is_none_or(|current| current.stop_request_id != policy.stop_request_id)
+    // 本代在整个运行期持有 host.lock。异步扫描期间准入若发生变化，丢弃整轮观察。
+    host.admission()?;
+    let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
+    storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
+    if epoch != *host.changes.borrow()
+        || host.has_external_clients()
+        || storage::read_optional::<ReleasePolicy>(&path)?.is_none_or(|current| {
+            current.generation != policy.generation
+                || current.stop_request_id != policy.stop_request_id
+        })
     {
         return Ok("policyWithdrawn");
     }
+    if let Some(reason) = background_demand(host)? {
+        return Ok(reason);
+    }
+    // 无 await 的同步区间一直延伸到 stop_host_locked 内 begin 关闭新准入。
     let receipt = host
         .stop_host_locked(
             Stop {
@@ -178,6 +164,47 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
         host.exit.notify_one();
     }
     Ok("stopDispatched")
+}
+
+fn background_demand(host: &Host) -> Result<Option<&'static str>> {
+    if host.stop_admission.managed
+        || crate::ServiceInstallation::status(&host.home)?["installed"] == true
+        || host.gateway.pending.get() != 0
+        || !host.gateway.peers.borrow().is_empty()
+        || host.browsers().blocks_idle_stop()
+        || host.bots.in_flight_commands() > 0
+        || host.schedules.has_unsettled_work()
+        || updates::unsettled_update(&host.home)?
+    {
+        return Ok(Some("backgroundConnectionOrService"));
+    }
+    if host.remote.native_owner()?.is_some()
+        || host.home.join("host/remote-state.json").try_exists()?
+    {
+        let remote = host.remote.snapshot(&host.migration)?;
+        let config = &remote["config"];
+        ensure!(config.is_object(), "unknown Remote configuration");
+        for flag in [config.get("enabled"), config["relayLocal"].get("enabled")]
+            .into_iter()
+            .flatten()
+        {
+            if flag.as_bool().context("unknown Remote demand")? {
+                return Ok(Some("remoteEnabled"));
+            }
+        }
+    }
+    for path in storage::json_records(&host.home.join("host/projects"), false)? {
+        let registration: ProjectRegistration = storage::read(&path)?;
+        ensure!(
+            host.slots
+                .borrow()
+                .get(&registration.project_id)
+                .is_some_and(|slot| slot.registration == registration),
+            "unconfirmed project registration"
+        );
+    }
+    host.migration.vault.idle()?;
+    Ok(None)
 }
 
 const TTL: Duration = Duration::from_secs(15 * 60);
@@ -337,6 +364,32 @@ mod tests {
     use super::*;
     use crate::Client;
 
+    fn locked_fixture(root: &std::path::Path) -> (Host, Arc<std::fs::File>) {
+        let mut host = schedules::tests::fixture(root);
+        let lease = Arc::new(storage::open_private(&host.home.join("host.lock"), true).unwrap());
+        fs2::FileExt::try_lock_exclusive(&*lease).unwrap();
+        host.recovery = recovery_index::Recovery::new(&lease);
+        (host, lease)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn idle_scan_preserves_pending_writes_and_requires_a_live_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let (host, lease) = locked_fixture(root.path());
+        let host = Rc::new(host);
+        host.slots.borrow_mut().clear();
+        let directory = host.home.join("host/projects");
+        storage::private_dir(&directory).unwrap();
+        let writing = directory.join(".tmp-pending");
+        std::fs::write(&writing, "pending").unwrap();
+        host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+        drop(lease);
+        std::fs::remove_file(host.home.join("host.lock")).unwrap();
+        assert!(try_release(&host).await.is_err());
+        assert_eq!(std::fs::read_to_string(writing).unwrap(), "pending");
+        assert!(host.stop.borrow().is_none());
+    }
+
     #[test]
     #[ignore = "internal subprocess entry"]
     fn release_host_entry() {
@@ -434,7 +487,8 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn release_preserves_another_client_and_stops_only_after_the_last_disconnect() {
         let root = tempfile::tempdir().unwrap();
-        let host = Rc::new(schedules::tests::fixture(root.path()));
+        let (host, _lease) = locked_fixture(root.path());
+        let host = Rc::new(host);
         host.slots.borrow_mut().clear();
         host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
         host.clients
@@ -445,6 +499,62 @@ mod tests {
         host.clients.borrow_mut().remove("other-client");
         try_release(&host).await.unwrap();
         assert_eq!(host.stop.borrow().as_ref().unwrap()["state"], "completed");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn release_rechecks_after_scan_and_keeps_unknown_or_managed_demand() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut h, _lease) = locked_fixture(root.path());
+        h.stop_admission.managed = true;
+        let mut host = Rc::new(h);
+        host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+        assert_eq!(
+            try_release(&host).await.unwrap(),
+            "backgroundConnectionOrService"
+        );
+        Rc::get_mut(&mut host).unwrap().stop_admission.managed = false;
+        // 项目存在但目录读取程序不可用，不能当作空目录。
+        assert!(try_release(&host).await.is_err());
+        host.slots.borrow_mut().clear();
+        for withdraw in [true, false] {
+            host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+            let guard = host.host_stop_gate.lock().await;
+            let releasing = try_release(&host);
+            tokio::pin!(releasing);
+            assert!(futures_util::poll!(&mut releasing).is_pending());
+            if withdraw {
+                host.retain_for_gui().unwrap();
+            } else {
+                host.gateway.pending.set(1);
+            }
+            drop(guard);
+            assert_ne!(releasing.await.unwrap(), "stopDispatched");
+            assert!(host.stop.borrow().is_none());
+        }
+        host.gateway.pending.set(0);
+        let path = host.home.join("host/remote-state.json");
+        storage::write(&path, &json!({})).unwrap();
+        assert!(try_release(&host).await.is_err());
+        assert!(host.stop.borrow().is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn zero_peer_remote_and_relay_both_keep_released_host_alive() {
+        for config in [
+            json!({"enabled":true}),
+            json!({"enabled":false,"relayLocal":{"enabled":true}}),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut h = schedules::tests::fixture(root.path());
+            Rc::get_mut(&mut h.migration).unwrap().vault =
+                crate::vault::Vault::isolated_files(&h.home);
+            h.remote.dispatch_async("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":h.identity.generation,"sourceId":"source","expectedRevision":0,"config":config}),"fixture",&h.identity.generation,&h.migration,&[]).await.unwrap();
+            let host = Rc::new(h);
+            host.slots.borrow_mut().clear();
+            host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
+            assert_eq!(try_release(&host).await.unwrap(), "remoteEnabled");
+            assert!(host.stop.borrow().is_none());
+        }
     }
 
     #[test]
@@ -475,7 +585,8 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let host = Rc::new(schedules::tests::fixture(root.path()));
+                let (host, _lease) = locked_fixture(root.path());
+                let host = Rc::new(host);
                 {
                     let mut slots = host.slots.borrow_mut();
                     let slot = slots.get_mut("project").unwrap();

@@ -64,6 +64,10 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
               hostId,
               generation,
               capabilities: [
+                "credentialVault",
+                "submissionJournal",
+                "remoteGatewayV1",
+                "updates",
                 "stopStateV1",
                 ...extraCapabilities,
                 "activity",
@@ -75,7 +79,9 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
                 "scheduledPreparation",
               ],
             };
-          } else if (request.method === "host.release")
+          } else if (request.method === "host.updateStatus")
+            result = { restartPending: false, operation: null };
+          else if (request.method === "host.release")
             result = { requestId: request.params.requestId, generation, state: "armed" };
           else if (
             request.method === "host.stopState" &&
@@ -111,6 +117,9 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
   await once(server, "listening");
   await chmod(socketPath, 0o600);
   const backend = new SharedCoreBackend({ app: { getPath: () => profile }, home, hostHome });
+  // 控制 socket 替身与测试进程同 PID。退出证据另用真实进程覆盖。
+  backend.verifyExit = async () => {};
+  backend.desktopOwner.target = { home: hostHome, hostId, generation, pid: process.pid };
   backend.desktopOwner.assertOwned = (client) => assert.equal(client.hostId, hostId);
   t.after(async () => {
     for (const socket of sockets) socket.destroy();
@@ -564,7 +573,14 @@ test("new explicit stop targets a successor generation after the original comple
   const first = await f.backend.requestHostStop({ strategy: "cancel" });
   const successor = randomUUID();
   await f.setGeneration(successor);
-  const second = await f.backend.requestHostStop({ strategy: "cancel" });
+  assert.equal(
+    (await f.backend.requestHostStop({ strategy: "cancel" })).operation.requestId,
+    first.operation.requestId,
+  );
+  const second = await f.backend.requestHostStop({
+    strategy: "cancel",
+    expectedTarget: { home: f.hostHome, hostId: f.hostId, generation: successor },
+  });
   assert.equal(second.stopped, true);
   assert.equal(second.receipt.generation, successor);
   assert.notEqual(first.operation.requestId, second.operation.requestId);
@@ -1512,6 +1528,7 @@ test("native recovery stops through the original Host receipt without Node lifec
   f.backend.nativeHostEpoch = {};
   f.backend.status.connected = true;
   f.setHandler(async (q) => {
+    if (q.method === "host.activity") return { complete: true, totalActiveTasks: 0, projects: [] };
     assert.equal(q.method, "host.stop");
     const value = f.receipt(q.params.requestId);
     f.operations.set(q.params.requestId, value);
@@ -1538,7 +1555,10 @@ test("Main startup prepares the source and attaches native Host without Node sta
     });
   };
   const steps = [];
-  patch(f.backend.desktopOwner, "connect", async () => steps.push("owner"));
+  patch(f.backend.desktopOwner, "connect", async (client) => {
+    steps.push("owner");
+    await client.connect(f.hostHome);
+  });
   patch(GuiSourceSession.prototype, "init", async function () {
     steps.push("source");
     this.sourceId = "source";
@@ -1603,16 +1623,30 @@ test("native update readiness requires the original stopped Host PID to exit", a
   };
   f.backend.hostReferences.set(requestId, reference);
   f.backend.hostReceipts.set(requestId, f.receipt(requestId));
-  f.backend.status.connected = false;
   assert.equal(f.backend.serviceExited, false, "receipt alone is not process exit");
-  const readiness = f.backend.hasUpdateWork();
+  delete f.backend.verifyExit;
+  reference.processInstance = await require("@areal/client/node").processInstance(child.pid);
+  const proof = join(f.root, "proof");
+  f.backend.options.binary = proof;
+  await writeFile(proof, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const readiness = f.backend.acceptHostStop(reference, f.receipt(requestId));
+  assert.equal(f.backend.serviceExited, false);
   child.kill();
   await once(child, "exit");
+  assert.equal((await readiness).operation.phase, "settlementIncomplete");
+  assert.equal(f.backend.serviceExited, false, "PID exit alone is not lease proof");
+  await writeFile(
+    proof,
+    `#!/bin/sh
+[ "$4" = "${f.generation}" ] && [ "$6" = "${f.hostId}" ] || exit 1
+echo '{"released":true,"generation":"${f.generation}"}'
+`,
+  );
+  assert.equal((await f.backend.acceptHostStop(reference, f.receipt(requestId))).stopped, true);
   assert.equal(f.backend.serviceExited, true);
-  assert.equal(await readiness, false);
   assert.equal(await f.backend.hasUpdateWork(), false);
   f.backend.status.connected = true;
-  assert.equal(f.backend.serviceExited, false, "an old stop cannot stop a new attachment");
+  assert.equal(f.backend.serviceExited, false);
 });
 
 test("native application readiness leaves accepted business work with Host", async (t) => {
@@ -1983,59 +2017,52 @@ function stubElectronStorage(t) {
   });
 }
 
-test("SharedCoreBackend surfaces blocking PID on refused takeover and uses injected showMessageBox", async (t) => {
-  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-ui-"));
-  stubElectronStorage(t);
-  let dialogCalls = 0;
-  const backend = new SharedCoreBackend({
-    app: { getPath: () => root, isPackaged: false },
-    home: join(root, "core"),
-    hostHome: join(root, "host"),
-    guiProfile: join(root, "profile"),
-    harnessHome: join(root, "harness"),
-    binary: process.execPath,
-    prerequisiteCheck: async () => {},
-    showMessageBox: async ({ message }) => {
-      assert.doesNotMatch(message, /CLI|active tasks|活动任务/);
-      dialogCalls++;
-      return { response: 1, checkboxChecked: false };
-    },
+test("stop response lost across Main restart loads the original request before attaching a successor", async (t) => {
+  const f = await fixture(t);
+  let saved;
+  f.setHandler(async (request, socket) => {
+    if (request.method === "host.stop") {
+      saved = JSON.parse(await readFile(join(f.home, "host-intents.json"), "utf8")).pending[0];
+      assert.equal(saved.requestId, request.params.requestId);
+      assert.equal(saved.generation, f.generation);
+      assert.ok(saved.processInstance.startsWith(process.pid + "@"));
+      socket.destroy();
+      return;
+    }
+    return { operation: null };
   });
-  t.after(() => backend.dispose?.());
-
-  backend.desktopOwner.connect = async (_client, _home, _binary, confirmBusy) => {
-    const confirmed = await confirmBusy();
-    assert.equal(confirmed, true);
-    throw Object.assign(new Error("Original Host stop incomplete"), {
-      code: "LIFECYCLE_INCOMPLETE",
-      reason: "HOST_TAKEOVER_BLOCKED",
-      pid: 11617,
-      stopState: "blocked",
-    });
-  };
-
-  await assert.rejects(() => backend.init(), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.equal(dialogCalls, 1);
-  assert.equal(backend.connectionState.state, "unavailable");
-  assert.match(backend.connectionState.message ?? "", /11617/);
-
-  backend.desktopOwner.connect = async () => {
-    throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
-  };
-  await assert.rejects(backend.init(), { code: "HOST_IDENTITY_CHANGED" });
-  assert.equal(backend.connectionState.state, "unavailable");
-  assert.match(backend.connectionState.message, /重新连接|Reconnect/);
-  backend.desktopOwner.connect = async () => {
-    throw Object.assign(new Error("Desktop startup canceled"), { code: "LIFECYCLE_CANCELED" });
-  };
-  await assert.rejects(() => backend.init(), { code: "LIFECYCLE_CANCELED" });
-  assert.equal(backend.connectionState.state, "unavailable");
-  assert.ok(
-    backend.connectionState.message &&
-      !/Desktop startup canceled/.test(backend.connectionState.message),
+  await f.backend.requestHostStop({ strategy: "cancel" });
+  await f.setGeneration(randomUUID());
+  const reopened = new SharedCoreBackend({
+    home: f.home,
+    hostHome: f.hostHome,
+    app: f.backend.app,
+  });
+  reopened.initialize = assert.fail;
+  await reopened.init();
+  assert.equal(reopened.connectionState.recovery, "check");
+  assert.equal(
+    (await reopened.requestHostStop({ strategy: "cancel" })).operation.requestId,
+    saved.requestId,
   );
+  await assert.rejects(reopened.requestHostStop({ strategy: "cancel", requestId: randomUUID() }), {
+    code: "LIFECYCLE_INCOMPLETE",
+  });
+  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
 });
-
+test("explicit stop rejects a successor after the activity prompt", async (t) => {
+  const f = await fixture(t);
+  const { confirmHostStop } = require("../app/src/core/host-quit.cjs");
+  f.setHandler(async () => ({ complete: true, totalActiveTasks: 1, projects: [] }));
+  await assert.rejects(
+    confirmHostStop(f.backend, async () => {
+      await f.setGeneration(randomUUID());
+      return { response: 1 };
+    }),
+    { code: "HOST_IDENTITY_CHANGED" },
+  );
+  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
+});
 async function archiveFixture(t, scenario = "") {
   const { rm, symlink, rename } = require("node:fs/promises");
   const {
@@ -2194,33 +2221,154 @@ test("a ticket before desktop ownership reports service readiness without sugges
   });
 });
 
-test("successful takeover releases the quit guard before source registration", async (t) => {
-  const root = await realpath(await trackedMkdtemp("/tmp/ah-takeover-end-"));
-  stubElectronStorage(t);
-  const backend = new SharedCoreBackend({
-    app: { getPath: () => root, isPackaged: false },
-    home: join(root, "core"),
-    hostHome: join(root, "host"),
-    guiProfile: join(root, "profile"),
-    harnessHome: join(root, "harness"),
-    binary: process.execPath,
-    prerequisiteCheck: async () => {},
-    showMessageBox: async () => ({ response: 1, checkboxChecked: false }),
+test("quit waits for the deferred credential handoff", async (t) => {
+  const f = await fixture(t);
+  const gate = Promise.withResolvers();
+  f.backend.handoffs.add(gate.promise);
+  let settled = false;
+  const completion = f.backend.completeApplicationQuit().then(() => (settled = true));
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  gate.resolve();
+  await completion;
+  assert.equal(settled, true);
+});
+
+test("controlled exec preserves PID and requires the original apply, stop, clean exit and authenticated staged successor", async (t) => {
+  const digest = "b".repeat(64);
+  const f = await fixture(t, ["runtimeMetadataV1"], {
+    pid: process.pid,
+    executableVersion: "0.2.0",
+    executableDigest: "a".repeat(64),
+    runtimeVersion: "0.2.0",
+    bundleDigest: digest,
+    stagedRuntime: true,
   });
-  t.after(() => backend.dispose?.());
-  const { GuiSourceSession } = require("node:module").createRequire(
-    require.resolve("../app/package.json"),
-  )("@areal/client/gui-source");
-  backend.desktopOwner.connect = async (_client, _home, _binary, confirmBusy) => {
-    assert.equal(await confirmBusy(), true);
-    assert.equal(backend.takeoverPending, true);
+  const requestId = randomUUID(),
+    stopRequestId = randomUUID(),
+    prepareId = randomUUID();
+  const original = {
+    kind: "stopHost",
+    hostId: f.hostId,
+    home: f.hostHome,
+    generation: f.generation,
+    strategy: "cancel",
+    pid: process.pid,
+    processInstance: await require("@areal/client/node").processInstance(process.pid),
+    requestId,
+    update: { prepareId, action: "apply", version: "0.2.0", digest },
   };
-  let duringRegistration;
-  t.mock.method(GuiSourceSession.prototype, "init", async () => {
-    duringRegistration = backend.takeoverPending;
-    throw new Error("registration probe");
+  const apply = {
+    version: 1,
+    requestId,
+    action: "apply",
+    method: "host.update",
+    generation: f.generation,
+    hostId: f.hostId,
+    targetVersion: "0.2.0",
+    stopRequestId,
+    state: "completed",
+  };
+  const stop = { ...f.receipt(stopRequestId), localRelay: { state: "completed" } };
+  f.operations.set(requestId, apply);
+  f.operations.set(stopRequestId, stop);
+  const proof = join(f.root, "wait-released");
+  const reopened = new SharedCoreBackend({
+    app: f.backend.app,
+    home: f.home,
+    hostHome: f.hostHome,
+    binary: proof,
   });
-  await assert.rejects(backend.init(), /registration probe/);
-  assert.equal(duringRegistration, false);
-  assert.equal(backend.takeoverEpoch, 1);
+  await f.backend.intents.save([original]);
+  await reopened.restoreIntents();
+  const ref = reopened.hostReferences.get(requestId);
+  f.operations.set(requestId, { ...apply, state: "blocked" });
+  await assert.rejects(reopened.waitForRestart(ref), { code: "LIFECYCLE_BLOCKED" });
+  f.operations.delete(stopRequestId);
+  await assert.rejects(reopened.readHostStop(ref), { code: "LIFECYCLE_BLOCKED" });
+  assert.equal(reopened.serviceExited, false);
+  f.operations.set(requestId, apply);
+  f.operations.set(stopRequestId, stop);
+  await assert.rejects(reopened.readHostStop(ref), /尚未结算/);
+  await f.setGeneration(randomUUID());
+  await assert.rejects(
+    reopened.readHostStop({ ...ref, update: { ...ref.update, digest: "c".repeat(64) } }),
+    /尚未结算/,
+  );
+  stop.localRelay.state = "settlementIncomplete";
+  await assert.rejects(reopened.readHostStop(ref), { code: "LIFECYCLE_RECEIPT_INVALID" });
+  stop.localRelay.state = "completed";
+  assert.equal((await reopened.readHostStop(ref)).operation.phase, "settlementIncomplete");
+  await writeFile(
+    proof,
+    `#!/bin/sh
+[ "$4" = "${f.generation}" ] && [ "$6" = "${f.hostId}" ] || exit 1
+echo '{"released":true,"generation":"${f.generation}"}'
+`,
+    { mode: 0o700 },
+  );
+  assert.equal((await reopened.readHostStop(ref)).operation.phase, "completed");
+  assert.equal(reopened.serviceExited, false);
+  assert.ok(f.calls.every((q) => !["host.stop", "host.update"].includes(q.method)));
+});
+
+test("a lost controlled apply reply reconciles both persisted IDs without a second update", async (t) => {
+  const digest = "f".repeat(64),
+    version = "0.2.0";
+  const f = await fixture(t, ["runtimeMetadataV1"], {
+    pid: process.pid,
+    executableVersion: version,
+    executableDigest: "a".repeat(64),
+    runtimeVersion: version,
+    bundleDigest: digest,
+    stagedRuntime: true,
+  });
+  const backend = f.backend;
+  backend.showMessageBox = async () => ({ response: 1 });
+  backend.runtimeUpdate = { version, digest, target: backend.desktopOwner.target };
+  const stopId = randomUUID();
+  const stop = { ...f.receipt(stopId), localRelay: { state: "completed" } };
+  let prepareId,
+    applyId,
+    reattached = 0;
+  backend.initialize = async () => {
+    reattached++;
+  };
+  f.setHandler(async ({ method, params }, socket) => {
+    if (method === "host.operation") return { operation: f.operations.get(params.requestId) };
+    assert.equal(method, "host.update");
+    const ref = JSON.parse(await readFile(join(f.home, "host-intents.json"), "utf8")).pending[0];
+    const result = {
+      version: 1,
+      requestId: params.requestId,
+      method: "host.update",
+      action: params.action,
+      generation: f.generation,
+      hostId: f.hostId,
+      targetVersion: version,
+    };
+    if (params.action === "prepare") {
+      prepareId = params.requestId;
+      applyId = ref.requestId;
+      assert.equal(ref.update.prepareId, prepareId);
+      assert.notEqual(applyId, prepareId);
+      return { ...result, state: "prepared" };
+    }
+    assert.equal(ref.update.prepareId, prepareId);
+    assert.equal(ref.requestId, applyId);
+    assert.equal(params.requestId, applyId);
+    assert.equal(params.expectedGeneration, f.generation);
+    f.operations.set(applyId, { ...result, state: "completed", stopRequestId: stopId });
+    f.operations.set(stopId, stop);
+    await f.setGeneration(randomUUID());
+    socket.destroy();
+  });
+  await backend.restartHost();
+  assert.equal(reattached, 1);
+  assert.deepEqual(
+    f.calls.filter((q) => q.method === "host.update").map((q) => q.params.action),
+    ["prepare", "apply"],
+  );
+  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
+  assert.deepEqual(await backend.intents.load(f.hostHome), []);
 });

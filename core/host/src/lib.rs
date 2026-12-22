@@ -47,7 +47,8 @@ pub use space::{
 };
 mod staged_runtime;
 pub use staged_runtime::{
-    StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch,
+    StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch, stage_update,
+    verify_runtime,
 };
 mod subscription;
 mod vault;
@@ -59,9 +60,12 @@ pub use launch::ResolveProject;
 pub use schedule_resources::SchedulePreparation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use server::{HostExit, RunOptions, run, run_desktop, run_managed, settled_refusal};
+pub use server::updates::recover_pointer;
+pub use server::{
+    HostExit, RunOptions, completed_stop, run, run_desktop, run_managed, settled_refusal,
+};
 pub use service::ServiceInstallation;
-pub use service_run::{offline_service_status, wait_released};
+pub use service_run::{offline_service_status, wait_released, wait_released_for};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const VERSION: u32 = 1;
@@ -281,6 +285,14 @@ pub fn operation_offline(
         return Ok(Some(receipt));
     }
     remote_state::RemoteState::operation_offline(home, request_id)
+}
+
+/// 探测只用于区分尚未发布和可启动，最终准入仍由 run 持锁完成。
+pub async fn launch_available(home: &std::path::Path) -> anyhow::Result<bool> {
+    let home = areal_local_service::storage::prepare_host_home(home)?;
+    Ok(service_run::acquire_host_lock(&home, false)
+        .await?
+        .is_some())
 }
 
 #[cfg(test)]

@@ -231,15 +231,17 @@ Ordinary GUI startup imports its source while holding the original singleton, re
 
 When source migration is blocked, startup errors distinguish a missing original singleton, credentials awaiting import, and unconfirmed legacy cleanup evidence, with guidance to inspect the corresponding state. Unknown blockers use a generic reason; displayed text excludes raw migration data and credentials.
 
-Host owns each project Core lifetime pipe. Main process loss closes the Host lifetime pipe. Reopening authenticates a fresh child and restores history without replaying input. gui-host-lifecycle-smoke.mjs covers client disconnection, original stop receipts, passive observation without restart, and explicit reopening. Real GUI/TUI approval handoff, desktop-tool withdrawal, and packaged apps require separate acceptance.
+Host owns each project Core lifetime pipe. A detached Host can survive Main failure. Reopening authenticates again. gui-host-lifecycle-smoke.mjs covers client disconnection, original stop receipts, passive observation without restart, and explicit reopening. Real GUI/TUI approval handoff, desktop-tool withdrawal, and packaged apps require separate acceptance.
 
-Closing the window hides it and leaves the Host, schedules and Remote running. Quit first checks drafts. Active turns or terminal tasks require a single confirmation. Quit, bundle replacement and update installation wait for the original Host to stop and release its resources. The same generation and receipt identify uncertain operations. `test:host-quit` exercises the quit menu, draft protection, window close, cancellation and completed stop with an isolated Host and local model.
+Electron checks service ownership first and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.
+
+Quit protects drafts. Choose Quit and Stop Background Service to confirm interrupting work across clients. `test:host-quit` checks that ordinary quit preserves a running turn and covers cancellation, progress and completion of explicit stop.
 
 This test does not configure Remote by default. Set `AREAL_TEST_REMOTE_KEYCHAIN=1` to verify that explicit reconnection after a stop restores the same Direct identity and grants and completes an authenticated read-only request. On macOS, this mode writes dummy test credentials to the system Keychain under the isolated Host home's service identity and requires prior authorization. The system may require manual confirmation, and test entries are not deleted automatically. A default-mode pass does not establish that this mode passes.
 
-When settings have unsaved changes, quitting first uses the existing save, discard, or continue-editing confirmation. Canceling preserves the draft, backend connection, and normal operations. A failed save keeps the confirmation and error visible. GUI resource cleanup and exit begin only after a successful save or discard. The old stop-on-quit fixtures in `test:quit-draft` and `test:quit-progress` remain migration references; `test:host-quit` covers shared Host quit semantics.
+When settings have unsaved changes, quitting first uses the existing save, discard, or continue-editing confirmation. Canceling preserves the draft, backend connection, and normal operations. A failed save keeps the confirmation and error visible. GUI resource cleanup and exit begin only after a successful save or discard. `test:quit-draft` covers drafts. `test:quit-progress` checks confirmation, failure recovery and progress for explicit stops. `test:host-quit` covers ordinary quit and explicit shutdown of a shared Host.
 
-`AREAL_CORE_BIN=/absolute/fixed-slot/areal pnpm --dir clients/gui run test:desktop-exit` checks window reopen, ordinary quit cancellation and confirmation, hidden-project cleanup, CLI and profile isolation, Main/Desktop crashes, and runner cleanup with real isolated Electron/Core/Runtime. Native picker and confirmation responses use fixtures. `AREAL_GUI_EXECUTABLE` selects a private packaged app; runner-crash fixtures require the source entry. This does not establish physical-shortcut or Finder-install acceptance.
+`test:desktop-exit` uses the older exclusive Desktop process and `service.json` fixture. For shared Host window reopen and explicit shutdown, use `test:lifecycle` and `test:stop-reopen`. The Main crash case in `test:desktop-owner` verifies that the original generation survives. Physical shortcuts and Finder installation require separate acceptance.
 
 During ordinary execution, the primary stop action is **Pause execution**. After settlement, an empty draft shows a play icon and **Continue execution**. Text, attachments, Skills, MCP content, or review comments select normal send. Send appends a new user message in the same conversation. Continue uses recorded history and the current workspace without restoring an old model call or process. Restarting the GUI, Core, or computer restores history and requires manual continuation. Pending input retains its order and runs first. Normal completion waits for the next user input without creating a Goal.
 
@@ -349,7 +351,7 @@ Concurrent startup or reconnect requests share one backend initialization attemp
 
 Host BrowserService owns page leases and workspace profiles. The desktop subscribes to frames and sends commands for the current thread. Closing a session waits for a cleanup receipt. See [Browser API](../../docs/api/browser.en.md) for control transfer and capture permissions.
 
-Electron Main attaches to the shared Rust Host. Host owns credentials, subscription forwarding, remote grants, and cross-project lifecycle. Closing the window keeps the GUI available. Quitting waits for the Desktop-owned Host to stop project work and release its resources.
+Electron Main attaches to the shared Rust Host. Host owns credentials, subscription forwarding, remote grants, and cross-project lifecycle. Closing the window keeps the GUI available. Ordinary quit releases local tool leases and disconnects.
 
 The macOS package includes the GUI and Rust executables. To replace a running Host, check the original stop receipt and process exit before explicitly reconnecting.
 
@@ -381,7 +383,7 @@ python3 scripts/release-acceptance-summary.py --local-package --strict \
   --interactions "$INTERACTION_DIR/manifest.json" --composer "$COMPOSER_DIR/manifest.json"
 ```
 
-Exercise the standalone takeover and owner EOF contract in an isolated home.
+Exercise attachment, Main failure and legacy desktop pipe EOF in an isolated home.
 
 ```sh
 pnpm --dir clients/gui run test:desktop-owner
@@ -498,4 +500,4 @@ Previews are manual ad-hoc installations without Developer ID distribution signi
 
 See [Browser](../../docs/api/browser.en.md) for automation boundaries. `pnpm --dir clients/gui run test:automation` uses isolated Electron/Core and synthetic sites. Source acceptance does not establish package, notarization or real-provider acceptance.
 
-Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
+Installation records `clientQuitPrepared`, `packageUsersReleased` and `hostStopped` separately. An external staged Host may continue active work after inventory, signature, digest, executable and late-loaded assets are verified and no other process uses the old bundle. In-bundle runtimes must stop safely. Unknown paths and other profiles using the bundle defer installation. A native handoff timeout never authorizes another install attempt.

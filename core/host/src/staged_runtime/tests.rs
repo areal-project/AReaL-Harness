@@ -13,7 +13,7 @@ fn stage(
     bundle::stage(cache, source, inventory)
 }
 
-fn fixture(root: &Path) -> PathBuf {
+pub(super) fn fixture(root: &Path) -> PathBuf {
     let resources = root.join(RES);
     let hash = storage::digest(b"asset");
     let write = |name: &str, data: &[u8]| {

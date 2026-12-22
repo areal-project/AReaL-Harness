@@ -21,6 +21,8 @@ NSH Mode A uses a process-owned read-only loopback snapshot when the native pare
 
    All shells share the Host protocol, authorization and original receipts. No new business IPC is allowed. Shared behavior must pass the same cross-language contract vectors and design tokens must come from one source. Before day 90, client and Host maintainers must record an adopt, renew or sunset decision in an ADR based on matched signed-window replays, input and scrolling correctness, resource use, recovery and privacy. On expiry, stop experimental distribution and revert to Electron unless a new decision authorizes continuation.
 
+   Electron uses runtime digests only after v1 negotiates `runtimeMetadataV1`. All connections must share a generation. Missing control protocol or write capabilities prevent writes. Use the original version for management and never open a live Store directly. Native NSH integration requires separate acceptance.
+
 5. **Capabilities follow grants and resources, not platforms.** Device grants are observe, submit, approve and manage. Phones get the first three by default; manage (credentials, pairing, deleting projects) is opted into at pairing. The only remaining limits are resource limits such as paging, frame size and chunked upload, announced in `hello`. Per-platform limits on session type, attachments or Workflow are removed.
 6. **Rust Host and Core own business execution.** The initial protocol migration used a Host-supervised Node workbench service; that transition service is now deleted. Host owns cross-project business and execution preparation; Core owns project execution and history. The independent Node Relay retains transport responsibilities and owns no business state.
 

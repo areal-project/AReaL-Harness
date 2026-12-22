@@ -35,17 +35,31 @@ async function fixture(t, scenario = "main") {
   for (const path of databases) await mkdir(path, { recursive: true });
   const alias = join(root, "bundle alias.app");
   await symlink(bundle, alias);
+  const external = join(root, "staged", "areal");
+  await mkdir(dirname(external));
+  await writeFile(external, "runtime");
+  const relay = join(bundle, "Contents/Resources/areal-relay/node");
+  await mkdir(dirname(relay));
+  await writeFile(relay, "relay");
   const helper =
-    scenario === "service"
-      ? service
-      : scenario === "cli"
-        ? cli
-        : scenario === "alias"
-          ? join(
-              alias,
-              "Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler",
-            )
-          : main;
+    scenario === "child host"
+      ? cli
+      : scenario === "child relay"
+        ? relay
+        : scenario === "outside"
+          ? external
+          : scenario === "unknown"
+            ? join(root, "gone")
+            : scenario === "service"
+              ? service
+              : scenario === "cli"
+                ? cli
+                : scenario === "alias"
+                  ? join(
+                      alias,
+                      "Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler",
+                    )
+                  : main;
   const database =
     scenario === "service" || scenario === "crossed"
       ? databases[1]
@@ -56,7 +70,16 @@ async function fixture(t, scenario = "main") {
     pid = 2147483001;
   const started = "Fri Oct 30 12:00:00 2026";
   const row = (path, time = started, user = uid) =>
-    pid + " 1 " + user + " " + time + " " + path + "\n";
+    pid +
+    " " +
+    (scenario.startsWith("child") ? process.pid : 1) +
+    " " +
+    user +
+    " " +
+    time +
+    " " +
+    path +
+    "\n";
   let command = helper + " --monitor-self --database=" + database + " --annotation=prod=AReaL";
   if (scenario === "duplicate") command += " --database=" + database;
   if (scenario === "quoted") command = helper + ' --database="' + database + '"';
@@ -94,7 +117,9 @@ async function fixture(t, scenario = "main") {
     delete require.cache[path];
   });
   return {
-    run: () => assertPackageUsersReleased({ packaged: true, executable, profile, home }),
+    run: (runtime) =>
+      assertPackageUsersReleased({ packaged: true, executable, profile, home, runtime }),
+    external,
     pid,
   };
 }
@@ -129,4 +154,20 @@ for (const scenario of [
 test("unparsed process enumeration keeps the package gate closed", async (t) => {
   const f = await fixture(t, "unparsed");
   await assert.rejects(f.run(), (error) => error.code === "LIFECYCLE_BLOCKED");
+});
+
+for (const scenario of ["child host", "child relay", "unknown"]) {
+  test("package admission rejects " + scenario, async (t) => {
+    const f = await fixture(t, scenario);
+    await assert.rejects(f.run(), { code: "LIFECYCLE_BLOCKED" });
+  });
+}
+test("verified external Host must match the running executable and PID", async (t) => {
+  const f = await fixture(t, "outside");
+  const runtime = { pid: f.pid, executable: f.external, generation: "original" };
+  await f.run(runtime);
+  await assert.rejects(f.run({ ...runtime, pid: f.pid + 1 }), { code: "LIFECYCLE_BLOCKED" });
+  await assert.rejects(f.run({ ...runtime, executable: f.external + "-other" }), {
+    code: "LIFECYCLE_BLOCKED",
+  });
 });

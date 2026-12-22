@@ -1,5 +1,14 @@
 {
-  "description": "Settled Host stop refusals shared by Rust and Desktop.",
+  "description": "Completed stops and settled refusals shared by Rust and Desktop.",
+  "completedStop": [
+    {"name":"preparation-pending","receipt":{"state":"completed","preparationPending":true,"projects":[]},"expected":false},
+    {"name":"project-never-dispatched","receipt":{"state":"completed","projects":[{"dispatch":"notStarted","receipt":{"state":"completed"}}]},"expected":false},
+    {"name":"relay-complete","receipt":{"state":"completed","projects":[],"localRelay":{"state":"completed"}},"expected":true},
+    {"name":"relay-writer-unreleased","receipt":{"state":"completed","projects":[],"localRelay":{"state":"settlementIncomplete"}},"expected":false},
+    {"name":"original-unknown","receipt":{"state":"admissionUnknown","projects":[]},"expected":false},
+    {"name":"partial-is-not-complete","receipt":{"state":"partial","projects":[{"receipt":{"state":"blocked"}}]},"expected":false},
+    {"name":"old-receipt-without-relay","receipt":{"state":"completed","projects":[]},"expected":true}
+  ],
   "settledRefusal": [
     {
       "name": "blocked-hostBlocked-empty-projects",

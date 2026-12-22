@@ -3,7 +3,7 @@
 const { nativeText } = require("@areal/workbench/node/native-i18n");
 const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
-// 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在安全停止和占用检查后触发。
+// 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string}} UpdateState */
 /** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
@@ -33,6 +33,7 @@ function createUpdater({
   let lastCheckedAt;
   let checkFailed = false;
   let nativeFailure = false;
+  let hostStopped = false;
   let recoveryOpen = false;
   let checking = false,
     downloading = false,
@@ -122,7 +123,13 @@ function createUpdater({
     installUnconfirmed = true;
     // 超时不能取消 Squirrel，磁盘版本也不能证明没有迟到安装。保留退出门闩，不重放安装。
     nativeFailure = true;
-    set("error", [nativeText("update.stageFailed"), error.message].join(" "));
+    set(
+      "error",
+      [
+        nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"),
+        error.message,
+      ].join(" "),
+    );
     await showNativeRecovery();
   }
   async function showNativeRecovery() {
@@ -169,10 +176,27 @@ function createUpdater({
       installing = true;
       set("installing");
       // prepareInstall atomically closes command admission and checks activity again.
-      await prepareInstall();
+      const admission = await prepareInstall();
+      if (
+        !admission ||
+        typeof admission !== "object" ||
+        !("clientQuitPrepared" in admission) ||
+        admission.clientQuitPrepared !== true ||
+        !("packageUsersReleased" in admission) ||
+        admission.packageUsersReleased !== true ||
+        !("hostStopped" in admission) ||
+        typeof admission.hostStopped !== "boolean"
+      )
+        throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
+          code: "LIFECYCLE_BLOCKED",
+        });
+      hostStopped = admission.hostStopped;
       prepared = true;
       set("validating");
       await prepareNativeInstall?.();
+      // 原生校验期间其他配置可能重新打开旧包，交接前再查一次。
+      if ("recheckPackage" in admission && typeof admission.recheckPackage === "function")
+        await admission.recheckPackage();
       set("installing");
       exitTimer = setTimeout(() => {
         void failNativeInstall(new Error(nativeText("update.exitTimeout")));

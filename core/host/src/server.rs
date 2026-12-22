@@ -321,6 +321,7 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    managed: bool,
     stopping: Cell<bool>,
     exiting: Cell<bool>,
     update_reserved: Cell<bool>,
@@ -780,6 +781,7 @@ async fn run_local_mode_inner(
         recovery: recovery_index::Recovery::new(&lock),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
+            managed,
             app_run_id: desktop.map(|d| d.app_run_id.to_string()),
             ..Default::default()
         },
@@ -5053,6 +5055,23 @@ pub fn settled_refusal(receipt: &Value) -> bool {
                     && ReceiptState::is(&target["receipt"], ReceiptState::Blocked))
         })
 }
+pub fn completed_stop(receipt: &Value) -> bool {
+    receipt["state"] == "completed"
+        && receipt["preparationPending"] != true
+        && receipt["projects"].as_array().is_some_and(|targets| {
+            targets.iter().all(|target| {
+                target["dispatch"] == "started"
+                    && ["projectId", "serviceId", "serviceGeneration", "requestId"]
+                        .iter()
+                        .all(|&key| {
+                            target[key].is_string() && target[key] == target["receipt"][key]
+                        })
+                    && target["receipt"]["strategy"] == receipt["strategy"]
+            })
+        })
+        && matches!(aggregate(receipt), ReceiptState::Completed)
+}
+
 fn all_projects_completed(receipt: &Value) -> bool {
     receipt["projects"].as_array().is_some_and(|targets| {
         targets

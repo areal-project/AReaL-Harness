@@ -55,7 +55,6 @@ require('electron').dialog.showMessageBox = async (...args) => {
  const options = args.at(-1);
  const expected = [
    {id:'host.stopQuestion', type:'warning', buttons:['host.keepRunningAndReturn','lifecycle.cancelAndStop'], cancel:0, response:1},
-   {id:'quit.question', type:'question', buttons:['common.cancel','host.stopAndQuit'], cancel:0, response:1},
  ].find(entry => options.message === nativeText(entry.id));
  try {
    assert.ok(expected, 'Unexpected fixture dialog: ' + options.message);
@@ -169,7 +168,7 @@ const launch = async () => {
 const quit = async () => {
   await app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
-      .items[0].submenu.items.find((item) => item.accelerator === "CmdOrCtrl+Q")
+      .items[0].submenu.items.find((item) => item.id === "host-stop-and-quit")
       .click(),
   );
   await until(() => child.exitCode !== null || child.signalCode !== null, "GUI exit");
@@ -195,8 +194,15 @@ try {
   assert.equal(receipt.result.stopped, true);
   const stopEvents = await events();
   const requests = stopEvents.filter((event) => event.event === "stop-request");
-  assert.equal(stopEvents.filter((event) => event.event === "dialog").length, 0);
+  assert.deepEqual(
+    stopEvents.filter((event) => event.event === "dialog").map((event) => event.dialogId),
+    ["host.stopQuestion"],
+  );
   assert.equal(requests.length, 1);
+  const target = requests[0].request.expectedTarget;
+  assert.equal(target.hostId, firstHost.hostId);
+  assert.equal(target.generation, firstHost.generation);
+  assert.equal(target.home, env.AREAL_HARNESS_SERVICE_HOME);
   const requestId = receipt.result.operation.requestId;
   originalStop = {
     kind: "stopHost",

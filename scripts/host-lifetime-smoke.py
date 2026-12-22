@@ -365,7 +365,12 @@ def space_quit(binary, root):
     log = root / "space-host.log"
     with log.open("wb") as output:
         host = subprocess.Popen(
-            [str(binary), "host", "run"], env=env, cwd=root, stdout=output, stderr=output
+            [str(binary), "host", "run"],
+            env=env,
+            cwd=root,
+            stdout=output,
+            stderr=output,
+            start_new_session=True,
         )
     try:
         descriptor = home / "host/host.json"
@@ -399,6 +404,7 @@ def space_quit(binary, root):
                         },
                     )
                     require(hello["result"]["generation"] == generation, "Host generation changed")
+                    require(not hello["result"].get("appRunId"), "unexpected Desktop owner")
                     return send(method, dict(params, expectedGeneration=generation))
 
         deleted = root / "deleted"
@@ -489,7 +495,18 @@ def space_quit(binary, root):
             and lock_available(data / "owner.lock"),
             "Host or project still owns a lock",
         )
-        return {"generation": generation, "deleted": request, "quit": quit_id, "released": True}
+        proof = cli(
+            "host", "wait-released", "--generation", generation, "--host-id", identity["hostId"]
+        )
+        require(proof == {"released": True, "generation": generation}, "missing exit proof")
+        return {
+            "generation": generation,
+            "deleted": request,
+            "quit": quit_id,
+            "released": True,
+            "detached": True,
+            "exitProof": proof,
+        }
     finally:
         if host.poll() is None:
             host.terminate()

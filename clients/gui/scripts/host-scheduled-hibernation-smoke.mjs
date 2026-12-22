@@ -104,7 +104,7 @@ try {
   const config = join(user, "config.toml");
   await writeFile(
     config,
-    `schema_version=1\n[model]\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\n[permissions]\nmode="YOLO"\n`,
+    `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true}]\n[permissions]\nmode="YOLO"\n`,
     { mode: 0o600 },
   );
   await host.connectOrStart(home, binary);
@@ -141,6 +141,14 @@ try {
   });
   corePids.add(initial.service.corePid);
   core = await connect(initial.service.endpoint, initial.service.authFile);
+  // 具名默认模型能与同名默认连接去重，未绑定的计划必须只有一个可用候选。
+  const catalog = await core.call("areal/model/list", {});
+  assert.ok(
+    catalog.data.some(
+      (row) =>
+        row.providerId === "fixture" && row.modelId === "fixture" && row.available && row.isDefault,
+    ),
+  );
   const source = await core.call("areal/thread/start", { requestId: randomUUID(), cwd: workspace });
   const anchor = await core.call("areal/thread/start", { requestId: randomUUID(), cwd: workspace });
   const due = Math.floor(Date.now() / 1000) + 90;
@@ -205,6 +213,11 @@ try {
   assert.equal(completed.runs.length, 1);
   assert.equal(completed.runs[0].scheduledAt, due);
   assert.equal(completed.nextRunAt, null);
+  assert.equal(completed.lastTriggerDecision.originalScheduledAt, due);
+  assert.equal(completed.lastTriggerDecision.outcome.kind, "admitted");
+  assert.equal(completed.lastTriggerDecision.outcome.runId, completed.runs[0].id);
+  evidence.runId = completed.runs[0].id;
+  evidence.lastTriggerDecision = completed.lastTriggerDecision;
   assert.ok(evidence.modelRequests > 0);
   evidence.reached.push(
     "Host wakes a new Core generation near the original occurrence without Workbench",

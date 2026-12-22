@@ -43,6 +43,126 @@ struct Target {
     version: String,
     manifest_digest: String,
     homebrew: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    staged: Option<crate::staged_runtime::Upgrade>,
+}
+
+// 仅已完成原代停止且本进程就是目标时恢复暂存租约。不能让通用选择器绕过未结算更新。
+pub(crate) fn controlled_start(home: &Path) -> Result<Option<crate::staged_runtime::Upgrade>> {
+    let Ok(Some(Pending {
+        apply_request_id: Some(id),
+        prepare_request_id,
+    })) = pending(home)
+    else {
+        return Ok(None);
+    };
+    let Ok(record) = storage::read::<Operation>(&wire::operation_path(home, &id)) else {
+        return Ok(None);
+    };
+    let Ok(target) = serde_json::from_value::<Target>(record.evidence["target"].clone()) else {
+        return Ok(None);
+    };
+    let Some(upgrade) = &target.staged else {
+        return Ok(None);
+    };
+    if std::env::current_exe()?.canonicalize()? != target.executable() {
+        return Ok(None);
+    }
+    if let Some(expected) = std::env::var_os(crate::service_run::CONTROLLED_UPDATE) {
+        ensure!(expected == id.as_str(), "controlled update request changed");
+    }
+    let prepared: Operation = storage::read(&wire::operation_path(home, &prepare_request_id))?;
+    ensure!(
+        is_valid_update_receipt(&prepared, &prepare_request_id, "prepare")
+            && prepared.receipt["state"] == "prepared"
+            && prepared.receipt["hostId"] == record.receipt["hostId"]
+            && prepared.receipt["targetVersion"] == target.version
+            && prepared.evidence["target"] == record.evidence["target"],
+        "controlled preparation changed"
+    );
+    let stop: Value = storage::read(&home.join("host/stop.json"))?;
+    crate::service_run::ServiceRun::verify_controlled_exit(home, &stop)?;
+    ensure!(
+        is_valid_update_receipt(&record, &id, "apply")
+            && record.evidence["stopDispatch"] == "started"
+            && record.receipt["state"] == "acceptedPending"
+            && record.receipt["targetVersion"] == target.version
+            && stop["requestId"] == record.receipt["stopRequestId"]
+            && super::completed_stop(&stop)
+            && storage::read::<Operation>(&wire::operation_path(
+                home,
+                stop["requestId"].as_str().context("missing stop id")?
+            ))?
+            .receipt
+                == stop
+            && stop["generation"] == record.receipt["generation"]
+            && stop["hostId"] == record.receipt["hostId"]
+            && stop["hostId"] == storage::read::<String>(&home.join("host/identity.json"))?
+            && crate::ServiceInstallation::status(home)?["installed"] == false,
+        "unconfirmed controlled runtime"
+    );
+    Ok(Some(upgrade.clone()))
+}
+
+pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> Result<Value> {
+    use std::io::Read;
+    ensure!(matches!(kind, "stop" | "update"), "invalid pointer kind");
+    storage::check_private_dir(home)?;
+    let dir = home.join("host");
+    storage::check_private_dir(&dir)?;
+    let path = dir.join(format!("{kind}.json"));
+    let file = storage::open_private(&path, false)?;
+    let mut bytes = Vec::new();
+    (&file).take(262145).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 262144, "pointer too large");
+    let digest = storage::digest(&bytes);
+    let corrupt = if kind == "update" {
+        serde_json::from_slice::<Pending>(&bytes).is_err()
+    } else {
+        !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| {
+            v["requestId"].is_string()
+                && v["hostId"].is_string()
+                && v["generation"].is_string()
+                && v["projects"].is_array()
+        })
+    };
+    let Some(expected) = confirm else {
+        return Ok(json!({"kind":kind,"sha256":digest,"corrupt":corrupt}));
+    };
+    ensure!(
+        corrupt && digest == expected,
+        "pointer changed or structurally valid"
+    );
+    let lock = crate::service_run::acquire_host_lock(home, false)
+        .await?
+        .context("Host is running")?;
+    // 即使用户确认也不能掩盖已派发的未结算操作。
+    for entry in storage::json_records(&dir.join("operations"), false)? {
+        let op: Operation = storage::read(&entry)?;
+        if op.receipt["method"] == "host.update"
+            || op.receipt["method"] == "host.stop"
+            || op.receipt["projects"].is_array()
+        {
+            ensure!(
+                if op.receipt["method"] == "host.update" {
+                    op.settled()
+                        || (op.receipt["action"] == "prepare"
+                            && op.receipt["state"] == "prepared"
+                            && op.evidence["stopDispatch"] == "notStarted")
+                } else {
+                    super::completed_stop(&op.receipt) || super::settled_refusal(&op.receipt)
+                },
+                "unsettled lifecycle operation"
+            );
+        }
+    }
+    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+    storage::check_lock_identity(&file, &path)?;
+    ensure!(std::fs::read(&path)? == bytes, "pointer changed");
+    let archive = format!("{kind}.{digest}.{}.corrupt", uuid::Uuid::new_v4());
+    std::fs::rename(&path, dir.join(&archive))?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(json!({"kind":kind,"sha256":digest,"archived":archive}))
 }
 
 fn pending(home: &Path) -> Result<Option<Pending>> {
@@ -148,11 +268,20 @@ fn is_valid_update_receipt(record: &Operation, expected_id: &str, expected_actio
     is_valid_update_receipt_value(&record.receipt, expected_id, expected_action)
 }
 
-/// 校验关联停止回执满足必需字段（对象、requestId、method 与已定义状态）。
+/// v1 初始记录带 method，正式停止回执以 projects 和目标身份识别，不能向严格解码器增发字段。
 fn is_valid_stop_receipt(record: &Operation, expected_id: &str) -> bool {
     record.receipt.is_object()
         && record.receipt["requestId"].as_str() == Some(expected_id)
-        && record.receipt["method"].as_str() == Some("host.stop")
+        && (record.receipt["method"] == "host.stop"
+            || (record.receipt.get("method").is_none()
+                && record.receipt["projects"].is_array()
+                && record.receipt["version"] == VERSION
+                && record.receipt["generation"].is_string()
+                && record.receipt["hostId"].is_string()
+                && matches!(
+                    record.receipt["strategy"].as_str(),
+                    Some("cancel" | "ifIdle")
+                )))
         && matches!(
             record.receipt["state"].as_str(),
             Some(
@@ -443,6 +572,7 @@ fn layout(executable: &Path, version: &str) -> Result<Target> {
         version: version.to_owned(),
         manifest_digest,
         homebrew,
+        staged: None,
     };
     target.verify()?;
     Ok(target)
@@ -453,6 +583,9 @@ impl Target {
         self.bundle.join("bin/areal")
     }
     fn verify(&self) -> Result<()> {
+        if let Some(staged) = &self.staged {
+            return staged.verify(&self.executable(), &self.version);
+        }
         ensure!(
             (self.homebrew || self.entry.is_symlink())
                 && self.entry.canonicalize()? == self.executable(),
@@ -751,8 +884,32 @@ impl Host {
                     input.strategy.is_none(),
                     wire::error("invalidRequest", "prepare does not accept a stop strategy")
                 );
-                let target = layout(&self.bin.join("areal"), &input.target_version)
-                    .map_err(|e| wire::error("updateUnavailable", e.to_string()))?;
+                let target = if crate::staged_runtime::digest().is_some() {
+                    let staged =
+                        crate::staged_runtime::Upgrade::load(&self.home, &input.target_version)
+                            .await?;
+                    let entry = staged.executable();
+                    let bundle = entry
+                        .ancestors()
+                        .nth(2)
+                        .context("invalid runtime")?
+                        .to_owned();
+                    Target {
+                        installation: bundle.clone(),
+                        entry,
+                        bundle,
+                        version: input.target_version.clone(),
+                        manifest_digest: String::new(),
+                        homebrew: false,
+                        staged: Some(staged),
+                    }
+                } else {
+                    layout(&self.bin.join("areal"), &input.target_version)
+                        .map_err(|e| wire::error("updateUnavailable", e.to_string()))?
+                };
+                if target.staged.is_some() {
+                    target.verify()?;
+                }
                 target
                     .check_program()
                     .await
@@ -1101,10 +1258,11 @@ impl Host {
         };
         if stop.is_some_and(|s| {
             is_valid_stop_receipt(&s, stop_id)
-                && s.receipt["state"] == "completed"
+                && super::completed_stop(&s.receipt)
                 && s.receipt["hostId"] == record.receipt["hostId"]
                 && s.receipt["generation"] == record.receipt["generation"]
         }) && record.receipt["hostId"] == self.identity.host_id
+            && record.receipt["generation"] != self.identity.generation
             && self.identity.executable_version == target.version
             && std::env::current_exe()?.canonicalize()? == target.executable()
             && target.verify().is_ok()
@@ -1160,13 +1318,19 @@ impl Host {
             .context("missing original stop identity")?
             .to_owned();
         let stop: Option<Value> = storage::read_optional(&self.home.join("host/stop.json"))?;
-        if !stop.is_some_and(|s| {
-            s["requestId"] == stop_id
-                && s["state"] == "completed"
-                && s["hostId"] == record.receipt["hostId"]
-                && s["generation"] == record.receipt["generation"]
-                && s["generation"] == self.identity.generation
-        }) {
+        if !is_valid_update_receipt(&record, &id, "apply")
+            || record.receipt["state"] != "acceptedPending"
+            || !stop.is_some_and(|s| {
+                s["requestId"] == stop_id
+                    && super::completed_stop(&s)
+                    && s["hostId"] == record.receipt["hostId"]
+                    && s["generation"] == record.receipt["generation"]
+                    && s["generation"] == self.identity.generation
+                    && self.receipt(&stop_id).is_ok_and(|op| {
+                        op.is_some_and(|op| is_valid_stop_receipt(&op, &stop_id) && op.receipt == s)
+                    })
+            })
+        {
             return Ok(());
         }
         let target: Target = serde_json::from_value(record.evidence["target"].clone())?;
@@ -1182,7 +1346,12 @@ impl Host {
         }
         let previous =
             crate::service_run::ServiceRun::acknowledge_controlled_stop(&self.home, &stop_id)?;
-        let error = crate::service_run::exec_host(&target.executable(), &self.home, managed);
+        let error = crate::service_run::exec_host(
+            &target.executable(),
+            &self.home,
+            managed,
+            target.staged.as_ref().map(|_| id.as_str()),
+        );
         crate::service_run::ServiceRun::undo_controlled_stop(&self.home, &stop_id, previous)?;
         record.receipt["state"] = json!("blocked");
         record.receipt["message"] = json!(format!(
@@ -1196,6 +1365,46 @@ impl Host {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[tokio::test]
+    async fn corrupt_pointer_recovery_binds_digest_and_requires_exclusive_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let home = &root.path().join("home");
+        storage::private_dir(&home.join("host/operations")).unwrap();
+        for kind in ["stop", "update"] {
+            let path = home.join(format!("host/{kind}.json"));
+            storage::write_bytes(&path, b"{").unwrap();
+            let diagnosis = recover_pointer(home, kind, None).await.unwrap();
+            let hash = diagnosis["sha256"].as_str();
+            assert!(recover_pointer(home, kind, Some("stale")).await.is_err());
+            let lock = crate::service_run::acquire_host_lock(home, false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(recover_pointer(home, kind, hash).await.is_err());
+            drop(lock);
+            let unresolved = wire::operation_path(home, "unresolved");
+            storage::write(
+                &unresolved,
+                &Operation {
+                    digest: "test".into(),
+                    receipt: json!({"method":"host.stop","state":"admissionUnknown"}),
+                    evidence: Value::Null,
+                },
+            )
+            .unwrap();
+            assert!(recover_pointer(home, kind, hash).await.is_err());
+            assert!(path.exists());
+            std::fs::remove_file(unresolved).unwrap();
+            let result = recover_pointer(home, kind, hash).await.unwrap();
+            assert!(!path.exists());
+            assert_eq!(
+                std::fs::read(home.join("host").join(result["archived"].as_str().unwrap()))
+                    .unwrap(),
+                b"{"
+            );
+        }
+    }
 
     #[test]
     fn updates_only_admit_strictly_newer_semver_targets() {

@@ -206,6 +206,14 @@ impl Schedules {
                 .preparation_error = code
         })
     }
+    pub(super) fn has_unsettled_work(&self) -> bool {
+        self.state.borrow().projects.values().any(|p| {
+            p.request_id.is_some()
+                || p.import_blocked
+                || (p.suppressed != Some(true)
+                    && (p.error.is_some() || p.preparation_error.is_some()))
+        })
+    }
     fn retry_needed(&self) -> bool {
         self.state
             .borrow()
@@ -469,7 +477,9 @@ fn catalog_enabled(value: Value, registration: &ProjectRegistration) -> Result<b
                         .all(|row| row["mode"] == "scheduled" && row["enabled"].is_boolean()),
                 error("scheduleCatalogInvalid", "invalid schedule rows")
             );
-            let enabled = data.iter().any(|row| row["enabled"] == true);
+            let enabled = data
+                .iter()
+                .any(|row| row["enabled"] == true || row["hasUnsettledWork"] == true);
             ensure!(
                 enabled || catalog["hasMore"] == false,
                 error(
@@ -571,6 +581,17 @@ pub(super) mod tests {
             json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
             "data":[{"mode":"scheduled","enabled":true,"nextRunAt":2000,"hasUnsettledWork":false}]}),
         );
+        for delay in [29, 31, 59, 86400] {
+            let mut planned = future.clone();
+            planned["catalog"]["data"][0]["nextRunAt"] = json!(1000 + delay);
+            assert!(catalog_enabled(planned.clone(), registration).unwrap());
+            assert_eq!(
+                catalog_due(planned.clone(), registration, 1060).unwrap(),
+                delay <= 60
+            );
+            planned["catalog"]["data"][0]["enabled"] = json!(false);
+            assert!(!catalog_enabled(planned, registration).unwrap());
+        }
         assert!(catalog_enabled(future.clone(), registration).unwrap());
         assert!(!catalog_due(future.clone(), registration, 1999).unwrap());
         assert!(catalog_due(future.clone(), registration, 2000).unwrap());

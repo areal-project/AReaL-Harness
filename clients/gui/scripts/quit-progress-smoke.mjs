@@ -197,7 +197,7 @@ const mainReady = async () => (await readNativeState(page)).connection?.state ==
 const quit = () =>
   app.evaluate(({ Menu }) => {
     const item = Menu.getApplicationMenu().items[0].submenu.items.find(
-      (item) => item.accelerator === "CmdOrCtrl+Q",
+      (item) => item.id === "host-stop-and-quit",
     );
     if (!item) throw new Error("Missing application quit menu");
     item.click();
@@ -539,7 +539,7 @@ try {
         errors,
         gui: { pid: child?.pid, exitCode: child?.exitCode, signalCode: child?.signalCode },
         boundaries:
-          "Isolated source Electron with real fixed Core and deterministic loopback SSE model. UI sends two distinct turns and pauses the first; the second remains active through cancellation and known failure. The quit window must remain free of embedded target pages. Native folder picker and quit confirmation responses injected; confirmation is held to inspect the pre-approval UI. Stop gate delays before the original Host stop request, with one known pre-stop failure. Final gate delays real prepareQuit after backend stop. Application-menu quit callback and native window close callback, no physical Command+Q. No packaged app or real provider.",
+          "Isolated source Electron with real fixed Core and deterministic loopback SSE model. UI sends two distinct turns and pauses the first; the second remains active through cancellation and known failure. The quit window must remain free of embedded target pages. Native folder picker and quit confirmation responses injected; confirmation is held to inspect the pre-approval UI. Stop gate delays before the original Host stop request, with one known pre-stop failure. Final gate delays real prepareQuit after backend stop. Explicit stop-and-quit menu callback and native window close callback, no physical Command+Q. No packaged app or real provider.",
       },
       null,
       2,

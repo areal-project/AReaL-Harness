@@ -491,6 +491,7 @@ type SessionOptions = {
   source: GuiSource;
   encryption?: SafeStorage;
   singletonHeld: boolean;
+  requireAttached?: boolean;
 };
 
 export class GuiSourceSession {
@@ -536,7 +537,11 @@ export class GuiSourceSession {
     for (const path of Object.values(this.source))
       await mkdir(path, { recursive: true, mode: 0o700 });
     this.source = await canonicalSource(this.source);
-    if (!this.client.socket) await this.client.connectOrStart(this.home, this.options.binary);
+    if (!this.client.socket) {
+      if (this.options.requireAttached)
+        throw new Error("Desktop Host disconnected during registration");
+      await this.client.connectOrStart(this.home, this.options.binary);
+    }
     this.client.requireCapability("scheduledActivation");
     this.client.requireCapability("scheduledPreparation");
     let state = await this.client.sourceState(this.source);

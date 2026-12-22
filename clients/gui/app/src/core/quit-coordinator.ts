@@ -18,7 +18,14 @@ export type QuitPhase = "checking" | "stopping" | "finishing" | null;
 export type QuitResult =
   | import("@areal/workbench/desktop-contract/desktop-control").LifecycleResult
   | { kind?: string; canceled: boolean }
-  | { stopped: boolean; quitting: true; installPrepared?: true };
+  | {
+      stopped: boolean;
+      quitting: true;
+      clientQuitPrepared?: true;
+      packageUsersReleased?: true;
+      hostStopped?: boolean;
+      recheckPackage?: () => Promise<void>;
+    };
 
 export interface QuitAttempt {
   id: number;
@@ -44,7 +51,6 @@ export interface QuitCoordinatorOptions {
   dialog: Pick<import("electron").Dialog, "showMessageBox">;
   diagnostics: Pick<typeof import("@areal/workbench/node/diagnostics"), "record">;
   showMessageBox: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>;
-  confirmHostQuit: typeof import("./host-quit.cjs").confirmHostQuit;
   confirmHostStop: typeof import("./host-quit.cjs").confirmHostStop;
   sendDesktopEvent: typeof import("./desktop-ipc.cjs").sendDesktopEvent;
   getWindow: () => BrowserWindow | undefined;
@@ -64,7 +70,7 @@ export interface QuitCoordinatorOptions {
     backend: unknown;
     packaged: boolean;
     profile: string;
-  }) => Promise<void>;
+  }) => Promise<void | (() => Promise<void>)>;
   platform?: string;
 }
 
@@ -351,14 +357,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         }
         return { stopped: false, quitting: true };
       }
-      // 启动过程中收到的退出请求不能穿过接管确认。否则原生弹窗后方会先显示退出进度，
-      // 接管失败后又因没有已认证的子进程而直接完成退出。
-      if (backend.takeoverPending) return { canceled: true };
-      if (backend.connecting && !backend.desktopOwner.authenticated) {
-        const epoch = backend.takeoverEpoch;
-        await backend.waitForApplicationReady();
-        if (epoch !== backend.takeoverEpoch) return { canceled: true };
-      }
       if (!(await confirmRendererQuit(attempt))) {
         recordQuitStage(attempt, "canceled");
         return { canceled: true };
@@ -383,58 +381,42 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "readiness");
       await backend.waitForApplicationReady();
-      let stopped = intent === "install" && backend.serviceExited;
-      if (
-        backend.desktopOwner.running &&
-        backend.desktopOwner.authenticated &&
-        !backend.serviceExited
-      ) {
-        const confirm = intent === "stop" ? options.confirmHostStop : options.confirmHostQuit;
-        try {
-          const decision = await confirm(backend, notify, () => {
-            beginQuit("stopping");
-            recordQuitStage(attempt, "stop");
-          });
-          if ("canceled" in decision) {
-            recordQuitStage(attempt, "canceled");
-            return { canceled: true };
-          }
-          stopped = decision.stopped === true;
-        } catch (error) {
-          const incomplete =
-            intent === "application" &&
-            modelRecord(error) &&
-            error.code === "LIFECYCLE_INCOMPLETE" &&
-            modelRecord(error.operation) &&
-            error.operation.phase === "settlementIncomplete";
-          if (!incomplete) throw error;
-          // 明确按 ⌘Q 且优雅停服未完全结算时提供强制退出，避免用户被困在 stopInProgress 僵死窗口中。
-          const answer = await notify({
-            type: "warning",
-            message: nativeText("quit.forceQuestion"),
-            detail: nativeText("quit.forceDetail"),
-            buttons: [nativeText("quit.returnToApp"), nativeText("quit.forceConfirm")],
-            defaultId: 0,
-            cancelId: 0,
-            noLink: true,
-          });
-          if (answer.response !== 1) throw error;
-          stopped = true;
+      let stopped = (intent === "install" || intent === "stop") && backend.serviceExited === true;
+      if (intent === "stop" && !stopped) {
+        const decision = await options.confirmHostStop(backend, notify, () =>
+          beginQuit("stopping"),
+        );
+        if ("canceled" in decision) {
+          recordQuitStage(attempt, "canceled");
+          return { canceled: true };
         }
+        stopped = decision.stopped === true;
+        if (!stopped) throw new Error(nativeText("lifecycle.stopIncomplete"));
       }
-      if (intent === "install" && !stopped) throw new Error(nativeText("lifecycle.stopIncomplete"));
+      if (intent === "install" && !stopped && !backend.desktopOwner.target?.bundleDigest) {
+        const target = backend.desktopOwner.target;
+        if (
+          !target ||
+          !(await backend.requestHostStop({ strategy: "ifIdle", expectedTarget: target })).stopped
+        )
+          throw Object.assign(new Error(nativeText("lifecycle.stopIncomplete")), {
+            code: "LIFECYCLE_INCOMPLETE",
+          });
+        stopped = true;
+      }
       beginQuit("finishing");
       setQuitProgress(attempt, "finishing");
       recordQuitStage(attempt, "terminal");
       await backend.prepareQuit();
       await backend.completeApplicationQuit();
+      let recheckPackage;
       if (intent === "install") {
         const release =
           options.releasePackageForInstall ??
           (require("../../update/package-users.cjs").releasePackageForInstall as NonNullable<
             QuitCoordinatorOptions["releasePackageForInstall"]
           >);
-        await release({
+        recheckPackage = await release({
           backend,
           packaged: options.app.isPackaged,
           profile: options.app.getPath("userData"),
@@ -442,6 +424,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       }
       recordQuitStage(attempt, "finalizing");
       recordQuitStage(attempt, "disconnect");
+      if (intent === "application") await backend.releaseWhenUnused().catch(() => {});
       await backend.shutdown();
       lastQuitIntent = intent;
       exitReady = true;
@@ -452,7 +435,15 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       } else if (intent !== "install") {
         setImmediate(() => options.app.quit());
       }
-      if (intent === "install") return { stopped, quitting: true, installPrepared: true };
+      if (intent === "install")
+        return {
+          stopped,
+          quitting: true,
+          clientQuitPrepared: true,
+          packageUsersReleased: true,
+          hostStopped: stopped,
+          ...(recheckPackage ? { recheckPackage } : {}),
+        };
       return { stopped, quitting: true };
     };
 
@@ -473,7 +464,8 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       (error) => {
         recordQuitStage(attempt, "failed");
         // 菜单退出与设置页退出共用主进程状态，关闭设置不丢失拒绝原因。
-        if (attempt.intent === "application") options.getBackend()?.reportLifecycleError(error);
+        if (attempt.intent === "application" || attempt.intent === "stop")
+          options.getBackend()?.reportLifecycleError(error);
         cleanup();
         rejectAttempt(error);
       },
@@ -483,7 +475,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
   }
 
   /**
-   * 仅当安装前停止已完成（exitReady 且 intent === "install"）但原生安装准备失败时，
+   * 仅当安装前准备已完成（exitReady 且 intent === "install"）但原生安装准备失败时，
    * 显式撤销退出覆盖页与退出门闩，允许上层执行后台恢复或重拉应用。
    */
   function recoverFromInstallFailure(): boolean {
@@ -511,7 +503,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         void options.dialog.showMessageBox({
           type: "warning",
           message: nativeText("quit.failed"),
-          detail: nativeText("lifecycle.stopIncomplete"),
+          detail: nativeText("quit.cleanupIncomplete"),
         });
       }
     });

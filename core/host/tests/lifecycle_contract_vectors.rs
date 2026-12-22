@@ -13,6 +13,7 @@ use std::time::Duration;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LifecycleContractVectors {
+    completed_stop: Vec<SettledRefusalCase>,
     settled_refusal: Vec<SettledRefusalCase>,
 }
 
@@ -38,6 +39,15 @@ fn settled_refusal_matches_shared_lifecycle_contract_vectors() {
         "settledRefusal vectors must not be empty"
     );
 
+    assert!(!parsed.completed_stop.is_empty());
+    for case in parsed.completed_stop {
+        assert_eq!(
+            areal_host::completed_stop(&case.receipt),
+            case.expected,
+            "{}",
+            case.name
+        );
+    }
     for case in parsed.settled_refusal {
         let actual = areal_host::settled_refusal(&case.receipt);
         assert_eq!(

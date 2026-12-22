@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { join, resolve } = require("node:path");
-const { readFile, writeFile, mkdir, realpath, rm } = require("node:fs/promises");
+const { writeFile, mkdir, realpath, rm } = require("node:fs/promises");
 const { randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -56,66 +56,76 @@ async function fixture(t) {
   });
   return { home, original, client };
 }
-test("Desktop replaces an idle standalone Host and loses its generation on owner EOF", async (t) => {
+test("Desktop attaches to a standalone Host without takeover and disconnects independently", async (t) => {
   const { DesktopHostOwner } = require("@areal/client/node");
-  const f = await fixture(t);
-  const owner = new DesktopHostOwner();
-  t.after(() => owner.finish());
-  await owner.connect(f.client, f.home, binary, async () => assert.fail("idle takeover prompted"));
+  const f = await fixture(t),
+    owner = new DesktopHostOwner();
+  f.client.stop = assert.fail;
+  await owner.connect(f.client, f.home, binary);
   owner.assertOwned(f.client);
-  assert.equal(f.client.hello.appRunId, owner.appRunId);
-  assert.equal(f.client.identity.pid, f.client.hello.pid);
-  assert.notEqual(f.client.generation, f.original.generation);
-  assert.equal(alive(f.original.pid), false);
-  await assert.rejects(
-    f.client.request("host.update", {
-      requestId: randomUUID(),
-      expectedGeneration: f.client.generation,
-      action: "apply",
-      strategy: "ifIdle",
-      targetVersion: "99.0.0",
-    }),
-    { code: "invalidUpdateTarget", message: /restart Desktop/ },
-  );
-  const pid = f.client.identity.pid;
+  assert.equal(f.client.hello.appRunId, undefined);
+  assert.equal(f.client.identity.pid, f.original.pid);
+  assert.equal(f.client.generation, f.original.generation);
+  for (const change of [
+    { generation: randomUUID() },
+    { hello: { ...f.client.hello, pid: 1 } },
+    { hello: { ...f.client.hello, appRunId: randomUUID() } },
+  ]) {
+    assert.throws(() => owner.assertOwned({ ...f.client, ...change }), {
+      code: "HOST_IDENTITY_CHANGED",
+    });
+  }
+  f.client.close();
   await owner.finish();
-  assert.equal(alive(pid), false);
-  await assert.rejects(readFile(join(f.home, "host/host.json")), { code: "ENOENT" });
+  await f.client.connect(f.home);
+  assert.equal(f.client.generation, f.original.generation);
+  assert.equal(alive(f.original.pid), true);
 });
+
 test("desktop refusal settlement matches the Host lifecycle vectors", () => {
   const vectors = require("../../../schemas/host-lifecycle-contract-vectors.json");
   const { isSettledHostRefusal } = require("../app/src/core/host-lifecycle.cjs");
+  const { completedStop } = require("../app/src/core/host-lifecycle.cjs");
+  for (const row of vectors.completedStop)
+    assert.equal(completedStop(row.receipt), row.expected, row.name);
   for (const row of vectors.settledRefusal) {
     assert.equal(isSettledHostRefusal(row.receipt), row.expected, row.name);
   }
 });
 
-test("takeover reconciles a lost stop response using the original request", async (t) => {
-  const { DesktopHostOwner } = require("@areal/client/node");
+test("Main loses stop response, reopens and proves exit without stopping the successor", async (t) => {
+  const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
   const f = await fixture(t);
-  const requests = [];
-  class LostResponse extends HostClient {
-    async stop(requestId, generation, strategy) {
-      requests.push(requestId);
-      await super.stop(requestId, generation, strategy);
-      this.close();
-      throw new Error("response lost");
-    }
-  }
-  const client = new LostResponse();
-  const owner = new DesktopHostOwner();
-  t.after(async () => {
-    client.close();
-    await owner.finish();
+  const options = {
+    app: { getPath: () => f.home },
+    home: join(f.home, "profile"),
+    hostHome: f.home,
+    binary,
+  };
+  const backend = new SharedCoreBackend(options);
+  await backend.desktopOwner.connect(f.client, f.home, binary);
+  f.client.close();
+  const original = HostClient.prototype.stop;
+  let dispatches = 0;
+  t.mock.method(HostClient.prototype, "stop", async function (...args) {
+    dispatches++;
+    await original.apply(this, args);
+    this.close();
+    throw new Error("response lost");
   });
-  await owner.connect(client, f.home, binary, async () => assert.fail("unexpected confirmation"));
-  owner.assertOwned(client);
-  assert.equal(requests.length, 1);
-  const { operation } = await client.operation(requests[0]);
-  assert.equal(operation.generation, f.original.generation);
-  assert.equal(operation.state, "completed");
-  client.close();
-  await owner.finish();
+  const result = await backend.requestHostStop({ strategy: "cancel" });
+  assert.equal(result.stopped, true);
+  await f.client.connectOrStart(f.home, binary);
+  assert.notEqual(f.client.generation, f.original.generation);
+  const reopened = new SharedCoreBackend(options);
+  await reopened.init({ automatic: true });
+  assert.equal(reopened.hostReceipts.get(result.operation.requestId).state, "completed");
+  assert.equal(
+    reopened.hostReferences.get(result.operation.requestId).generation,
+    f.original.generation,
+  );
+  assert.equal(dispatches, 1);
+  assert.equal((await f.client.stopState()).state, "attachable");
 });
 
 test("fresh profiles retain separate sources and project bindings across Host restart", async (t) => {
@@ -199,166 +209,76 @@ test("Host discovery rejects loose, oversized, linked and FIFO descriptors", asy
   await assert.rejects(client.connect(home), /private/);
 });
 
-// 真实 Unix socket 上的忙碌 CLI 替身只实现认证和停止，便于精确控制确认框打开期间的换代。
-async function serveBusyCli() {
-  const fs = require("node:fs");
-  const net = require("node:net");
-  const { join } = require("node:path");
-  const [home, hostId, generation] = process.argv.slice(1);
-  const dir = join(home, "host");
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.closeSync(fs.openSync(join(home, "host.lock"), "a", 0o600));
-  const socketPath = join(dir, `cli-${process.pid}.sock`);
-  const authFile = join(dir, "auth.json");
-  const token = require("node:crypto").randomUUID();
-  fs.writeFileSync(authFile, JSON.stringify(token), { mode: 0o600 });
-  const server = net.createServer((socket) => {
-    const lines = require("node:readline").createInterface({ input: socket });
-    lines.on("line", (line) => {
-      const { method, id, params } = JSON.parse(line);
-      let result;
-      if (method === "hello" && params.authToken === token)
-        result = {
-          version: 1,
-          hostId,
-          generation,
-          pid: process.pid,
-          capabilities: ["stopOperations"],
-          executableVersion: "1",
-        };
-      else if (method === "host.stop" && params.expectedGeneration === generation) {
-        const { strategy, requestId } = params;
-        fs.appendFileSync(join(home, "requests"), JSON.stringify({ generation, strategy }) + "\n");
-        result = {
-          version: 1,
-          hostId,
-          generation,
-          strategy,
-          requestId,
-          projects: [],
-          state: strategy === "cancel" ? "completed" : "blocked",
-          hostBlocked: strategy === "ifIdle",
-        };
-      } else throw new Error("Unexpected CLI fixture request");
-      socket.write(JSON.stringify({ id, version: 1, result }) + "\n", () => {
-        if (result.state === "completed") {
-          fs.writeFileSync(
-            join(dir, "service-run.json"),
-            JSON.stringify({
-              active: false,
-              crashes: [],
-              crashLoopStopped: false,
-              lastCleanExitGeneration: generation,
-            }),
-            { mode: 0o600 },
-          );
-          process.exit(0);
-        }
-      });
-    });
-  });
-  server.listen(socketPath, () => {
-    fs.chmodSync(socketPath, 0o600);
-    fs.writeFileSync(
-      join(dir, "host.json"),
-      JSON.stringify({ version: 1, hostId, generation, pid: process.pid, socketPath, authFile }),
-      { mode: 0o600 },
-    );
-    process.send("ready");
-  });
-}
-for (const decision of ["confirm", "replace", "cancel", "identityRace"]) {
-  test(`busy CLI takeover binds approval to its generation (${decision})`, async (t) => {
-    const replace = decision === "replace";
-    const { spawn } = require("node:child_process");
-    const { once } = require("node:events");
+for (const failure of [
+  "missing-capability",
+  "stopping",
+  "unsettled",
+  "update",
+  "authentication",
+  "wrong-major",
+]) {
+  test("attach refuses " + failure + " without stopping or starting another Host", async (t) => {
     const { DesktopHostOwner } = require("@areal/client/node");
-    const home = await realpath(await trackedMkdtemp(join(tmpdir(), "arb-")));
-    const hostId = randomUUID();
-    const first = randomUUID();
-    const second = randomUUID();
-    const start = async (generation) => {
-      const child = spawn(
-        process.execPath,
-        ["-e", `(${serveBusyCli.toString()})()`, home, hostId, generation],
-        { stdio: ["ignore", "ignore", "inherit", "ipc"] },
-      );
-      t.after(async () => {
-        if (child.exitCode === null && child.signalCode === null) {
-          const done = once(child, "exit");
-          child.kill();
-          await done;
-        }
-      });
-      await once(child, "message");
-      return child;
+    const f = await fixture(t);
+    const connect = f.client.connect.bind(f.client);
+    f.client.connect = async (home) => {
+      if (failure === "authentication")
+        throw Object.assign(new Error("auth failed"), { code: "EACCES" });
+      const hello = await connect(home);
+      if (failure === "missing-capability")
+        f.client.capabilities = f.client.capabilities.filter((cap) => cap !== "guiImport");
+      if (failure === "wrong-major") throw new Error("versionMismatch");
+      return hello;
     };
-    const original = await start(first);
-    const owner = new DesktopHostOwner();
-    const client = new HostClient();
-    t.after(async () => {
-      client.close();
-      await owner.finish();
-      await rm(home, { recursive: true, force: true });
-    });
-    let prompts = 0;
-    if (decision === "identityRace") {
-      const connect = client.connect.bind(client);
-      let injected = false;
-      client.connect = async (home) => {
-        if (prompts === 1 && !injected) {
-          injected = true;
-          throw Object.assign(new Error("changed during authentication"), {
-            code: "HOST_IDENTITY_CHANGED",
-          });
-        }
-        return connect(home);
-      };
-    }
-    const connecting = owner.connect(client, home, binary, async () => {
-      if (++prompts === 1 && replace) {
-        const exit = once(original, "exit");
-        original.kill();
-        await exit;
-        await start(second);
-      }
-      return decision !== "cancel";
-    });
-    if (decision === "cancel") {
-      await assert.rejects(connecting, { code: "LIFECYCLE_CANCELED" });
-      assert.equal(prompts, 1);
-      assert.equal(alive(original.pid), true);
-      assert.equal(owner.running, false);
-      assert.deepEqual(JSON.parse(await readFile(join(home, "requests"), "utf8")), {
-        generation: first,
-        strategy: "ifIdle",
-      });
-      return;
-    }
-    await connecting;
-    assert.equal(prompts, replace || decision === "identityRace" ? 2 : 1);
-    assert.deepEqual(
-      (await readFile(join(home, "requests"), "utf8")).trim().split("\n").map(JSON.parse),
-      [
-        { generation: first, strategy: "ifIdle" },
-        ...(replace ? [{ generation: second, strategy: "ifIdle" }] : []),
-        ...(decision === "identityRace" ? [{ generation: first, strategy: "ifIdle" }] : []),
-        { generation: replace ? second : first, strategy: "cancel" },
-      ],
+    if (["stopping", "unsettled"].includes(failure))
+      f.client.stopState = async () => ({ ...f.original, state: failure });
+    if (failure === "update")
+      f.client.request = (() => {
+        const send = f.client.request.bind(f.client);
+        return (name, args) =>
+          name === "host.updateStatus" ? { restartPending: true } : send(name, args);
+      })();
+    f.client.stop = assert.fail;
+    const owner = new DesktopHostOwner(undefined, assert.fail);
+    await assert.rejects(
+      owner.connect(f.client, f.home, binary),
+      /guiImport|正在停止|auth failed|versionMismatch/,
     );
-    owner.assertOwned(client);
-    for (const change of [
-      { generation: randomUUID() },
-      { hello: { ...client.hello, pid: original.pid } },
-      { hello: { ...client.hello, appRunId: randomUUID() } },
-    ])
-      assert.throws(() => owner.assertOwned({ ...client, ...change }), {
-        code: "HOST_IDENTITY_CHANGED",
-      });
+    assert.equal(owner.authenticated, false);
+    assert.equal(alive(f.original.pid), true);
   });
 }
-
-test("SIGKILL of the owning Main closes the only writer and releases Host leases", async (t) => {
+test("old desktop owner retains its fd 3 contract after a new desktop attaches", async (t) => {
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const { DesktopHostOwner } = require("@areal/client/node");
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "fd3-")));
+  const id = randomUUID(),
+    generation = randomUUID();
+  const child = spawn(
+    binary,
+    ["host", "run", "--desktop-owner", id, "--desktop-generation", generation],
+    { env: { AREAL_HARNESS_HOME: home }, stdio: ["ignore", "ignore", "ignore", "pipe"] },
+  );
+  const done = once(child, "exit");
+  const client = new HostClient();
+  t.after(async () => {
+    client.close();
+    child.stdio[3].destroy();
+    await done;
+    await rm(home, { recursive: true, force: true });
+  });
+  await waitFor(() => require("node:fs").existsSync(join(home, "host/host.json")), "owner failed");
+  const owner = new DesktopHostOwner();
+  await owner.connect(client, home, binary);
+  assert.equal(owner.target.appRunId, id);
+  assert.equal(owner.target.generation, generation);
+  await owner.finish();
+  assert.equal(alive(child.pid), true);
+  child.stdio[3].destroy();
+  assert.equal((await done)[0], 0);
+});
+test("SIGKILL of Main preserves detached Host until old Electron explicitly calls ifIdle", async (t) => {
   const { spawn } = require("node:child_process");
   const { once } = require("node:events");
   const home = await realpath(await trackedMkdtemp(join(tmpdir(), "eof-")));
@@ -380,7 +300,14 @@ test("SIGKILL of the owning Main closes the only writer and releases Host leases
   const exit = once(child, "exit");
   child.kill("SIGKILL");
   await exit;
-  await waitFor(() => !alive(original.pid), "orphaned Host survived Main");
+  const oldElectron = new HostClient();
+  await oldElectron.connect(home);
+  assert.equal(oldElectron.generation, original.generation);
+  assert.equal(oldElectron.hello.appRunId, undefined);
+  const receipt = await oldElectron.stop(randomUUID(), original.generation, "ifIdle");
+  assert.equal(receipt.state, "completed");
+  oldElectron.close();
+  await waitFor(() => !alive(original.pid), "explicit stop did not exit");
   const { executeHost } = require("@areal/client/node");
   const { stdout } = await executeHost(
     binary,

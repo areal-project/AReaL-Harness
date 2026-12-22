@@ -25,20 +25,23 @@ function hostActivityLabel(activity) {
   );
 }
 
-/** @param {Backend} backend @param {Notify} notify */
-async function confirmHostStop(backend, notify) {
+/** @param {Backend} backend @param {Notify} notify @param {()=>void} [onStopping] */
+async function confirmHostStop(backend, notify, onStopping = () => {}) {
   const target = backend.desktopOwner?.target;
+  if (!target)
+    throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
+  const activity = await backend.readHostActivity().catch(() => null);
   const answer = await notify({
     type: "warning",
     message: nativeText("host.stopQuestion"),
-    detail: nativeText("host.stopImpact"),
+    detail: [hostActivityLabel(activity), nativeText("host.stopImpact")].join("\n"),
     buttons: [nativeText("host.keepRunningAndReturn"), nativeText("lifecycle.cancelAndStop")],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
   });
   if (answer.response !== 1) return { canceled: true };
-  return stopHost(backend, () => {}, target);
+  return stopHost(backend, onStopping, target);
 }
 /** @param {Backend} backend @param {()=>void} onStopping @param {{home:string,hostId:string,generation:string}} [expectedTarget] */
 async function stopHost(backend, onStopping, expectedTarget) {
@@ -55,28 +58,4 @@ async function stopHost(backend, onStopping, expectedTarget) {
   return { stopped: true, operation: result.operation };
 }
 
-/** @param {Backend} backend @param {Notify} notify @param {()=>void} [onStopping] */
-async function confirmHostQuit(backend, notify, onStopping = () => {}) {
-  const target = backend.desktopOwner?.target;
-  const activity = await backend.readHostActivity();
-  if (!activity.complete)
-    throw Object.assign(new Error(nativeText("host.unknown")), { code: "LIFECYCLE_INCOMPLETE" });
-  if (
-    activity.totalActiveTasks > 0 ||
-    activity.projects.some((project) => project.state === "observed" && project.activeTurns > 0)
-  ) {
-    const answer = await notify({
-      type: "question",
-      message: nativeText("quit.question"),
-      detail: hostActivityLabel(activity),
-      buttons: [nativeText("common.cancel"), nativeText("host.stopAndQuit")],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    if (answer.response !== 1) return { canceled: true };
-  }
-  return stopHost(backend, onStopping, target);
-}
-
-module.exports = { hostActivityLabel, confirmHostQuit, confirmHostStop };
+module.exports = { hostActivityLabel, confirmHostStop };

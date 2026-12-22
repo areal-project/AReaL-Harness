@@ -136,6 +136,20 @@ fn existing_lock(path: &Path) -> Result<Option<File>> {
     Ok(Some(file))
 }
 
+pub(crate) fn idle_allowed(activity: &ProjectActivity) -> bool {
+    matches!(
+        activity,
+        ProjectActivity::Observed {
+            active_tasks: 0,
+            active_turns: 0,
+            active_goals: 0,
+            pending_queue_items: 0,
+            idle_allowed: true,
+            ..
+        }
+    )
+}
+
 fn idle(project_id: &str) -> ProjectActivity {
     ProjectActivity::Observed {
         project_id: project_id.into(),

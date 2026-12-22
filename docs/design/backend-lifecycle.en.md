@@ -12,9 +12,9 @@ NSH Mode A uses a process-owned read-only loopback snapshot when the native pare
 
 ## Deliverables
 
-1. Electron Main starts its child with `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` and owns the lifetime pipe writer. Main checks the authenticated appRunId, PID and generation. When a standalone Host is running, Main requests `ifIdle` against the observed generation. Canceling its active work requires confirmation for that generation. Closing the window keeps the Host alive. Quit, bundle replacement and update installation wait for stop settlement, process exit and lease release. Pipe EOF triggers cleanup when Main dies.
+1. Electron checks service ownership first and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.
 2. Navigation, stopped-project history, and redacted model catalogs do not wait for execution initialization. Live sessions still read Core; persisted reads do not claim live execution state. Before a write, release the persisted reader lease and activate the target through existing authorization.
-3. Allow project hibernation after fifteen continuous idle minutes. Core atomically confirms idleness; Host settles the stop receipt against the original generation. Hibernation preserves user scheduling intent. Future schedules retain only Host, which wakes Core ahead of the published next occurrence; Core retains trigger admission and deduplication. A standalone Host can reclaim idle projects after its final client releases and background demand ends. Main stops its Desktop-owned Host during quit.
+3. Allow project hibernation after fifteen continuous idle minutes. Core atomically confirms idleness; Host settles the stop receipt against the original generation. Hibernation preserves user scheduling intent. Future schedules retain only Host, which wakes Core ahead of the published next occurrence; Core retains trigger admission and deduplication. A standalone Host can reclaim idle projects after its final client releases and background demand ends. Enabled Remote or local Relay, managed service ownership, future schedules and unknown demand prevent release even without peers. Host checks admission again under the stop gate after scanning. Changes abort release. No replacement process starts.
 4. Move workbench methods, consumers, and persistent responsibilities to existing Host/Core owners, deleting each old implementation after its callers switch. Native capabilities stay in Main. Workbench retirement is incomplete while supported domains still depend on it.
 
 ## Persisted state and invariants map
@@ -33,9 +33,11 @@ Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/g
 
 After acquiring `host.lock`, a standalone Host releases an earlier generation’s global stop intent only when the pointer matches the original operation for the same Host. A missing or corrupt operation keeps the pointer in place and blocks activation and new stops. After detaching the pointer, the Host reconciles dispatch records and matching service receipts without replaying stops. Unconfirmed targets remain fenced until settlement or proof that a service managed by the same Host has stopped or changed generation. A current-generation stop continues to block activation.
 
-Desktop starts from its installed bundle and ignores obsolete stop intent, build caches and upgrade records left by previous versions. Projects, history and original Host operation receipts remain in their existing stores.
+Explicit stop or restart rechecks the canonical home, `hostId` and `generation` after confirmation. Before dispatch, Main persists the target, `requestId`, strategy and process instance in the profile’s `host-intents.json`. Reopening only queries original receipts online or offline. Project and Relay settlement still require same-generation clean exit and lease proof. Controlled `exec` may retain the PID and requires an authenticated successor with the expected version and digest. Missing evidence stays UNKNOWN.
 
-## Blocked desktop quit
+Installation records `clientQuitPrepared`, `packageUsersReleased` and `hostStopped` separately. An external staged Host may continue active work after inventory, signature, digest, executable and late-loaded assets are verified and no other process uses the old bundle. In-bundle runtimes must stop safely. Unknown paths and other profiles using the bundle defer installation. A native handoff timeout never authorizes another install attempt.
+
+## Blocked explicit stop
 
 NSH uses optional `stopDiagnosticsV1` to distinguish active work, unresolved startup, missing cleanup proof, pending global stop and unknown legacy blockers. Manual retry uses `ifIdle`. NSH verifies the original stop receipt, process exit and lease release before connecting to a new generation and resubscribing without replaying prompts.
 
