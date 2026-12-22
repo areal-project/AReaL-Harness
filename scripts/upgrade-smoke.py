@@ -337,7 +337,7 @@ class UpgradeSmoke(unittest.TestCase):
             f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'formulae':[{{'full_name':'custom/release/areal', 'versions':{{'stable':{self.latest!r}}}}}]}}))\n",
         )
 
-    def test_homebrew_private_bundle_via_opt(self):
+    def private_homebrew(self):
         formula = "areal-beta" if "-beta." in self.current else "areal"
         keg = self.case / "Cellar" / formula / self.current
         binary = keg / "libexec/bin/areal"
@@ -352,7 +352,10 @@ class UpgradeSmoke(unittest.TestCase):
         (keg / "INSTALL_RECEIPT.json").write_text(
             json.dumps({"source": {"tap": "custom/release", "versions": {"stable": self.current}}})
         )
-        name = f"custom/release/{formula}"
+        return opt, f"custom/release/{formula}"
+
+    def test_homebrew_private_bundle_via_opt(self):
+        opt, name = self.private_homebrew()
         info = {"formulae": [{"full_name": name, "versions": {"stable": self.current}}]}
         executable(
             self.case / "bin/brew",
@@ -364,6 +367,59 @@ class UpgradeSmoke(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(name, result.stdout)
         self.assertFalse(os.path.lexists(opt / "bin/areal"))
+
+    def test_homebrew_upgrade_switches_private_bundle_via_opt(self):
+        opt, name = self.private_homebrew()
+        latest = self.latest
+        if "-beta." in self.current:
+            base, number = self.current.split("-beta.")
+            latest = f"{base}-beta.{int(number) + 1}"
+        new = opt.resolve().with_name(latest)
+        binary = new / "libexec/bin/areal"
+        checked = self.case / "version-checked"
+        executable(
+            binary,
+            f'#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = --version ] || exit 91\n'
+            f"printf 'areal {latest}\\n'\ntouch '{checked}'\n",
+        )
+        (new / "bin").mkdir()
+        (new / "bin/areal-harness").symlink_to("../libexec/bin/areal")
+        info = {"formulae": [{"full_name": name, "versions": {"stable": latest}}]}
+        executable(
+            self.case / "bin/brew",
+            f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+opt = Path({str(opt)!r})
+args = sys.argv[1:]
+with open({str(self.brew_trace)!r}, "a") as log:
+    print(*args, file=log)
+if args == ["info", "--json=v2", "--formula", {name!r}]:
+    print({json.dumps(info)!r})
+elif args == ["upgrade", "--formula", {name!r}]:
+    assert os.environ["HOMEBREW_NO_INSTALL_CLEANUP"] == "1"
+    opt.unlink()
+    opt.symlink_to({str(new)!r})
+elif args == ["--prefix", {name!r}]:
+    print(opt)
+elif args != ["update"]:
+    sys.exit(92)
+""",
+        )
+        result = self.invoke("upgrade")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.brew_trace.read_text().splitlines(),
+            [
+                "update",
+                f"info --json=v2 --formula {name}",
+                f"upgrade --formula {name}",
+                f"--prefix {name}",
+            ],
+        )
+        self.assertEqual(self.cli.resolve(), binary)
+        self.assertFalse(os.path.lexists(opt / "bin/areal"))
+        self.assertTrue(checked.is_file(), "upgrade must verify the newly linked CLI version")
 
     def test_homebrew_non_stopped_record_blocks_without_invoking_brew(self):
         self.homebrew()

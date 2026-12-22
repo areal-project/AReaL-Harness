@@ -136,7 +136,20 @@ class InstallTransactionTests(unittest.TestCase):
         self.assertFalse(old.is_symlink())
         self.assertTrue(link.is_file())
 
-    def test_local_install_keeps_cli_and_helpers_together_away_from_foreign_areal(self):
+    def test_relative_managed_areal_migrates(self):
+        self.old_install()
+        link = self.prefix / "bin/areal-harness"
+        link.unlink()
+        old = link.with_name("areal")
+        old.symlink_to(os.path.relpath(self.old, old.parent))
+        self.assertEqual(old.resolve(), self.old)
+        self.assertIn("now areal-harness", self.install("0.1.6"))
+        self.assertFalse(os.path.lexists(old))
+        self.assertEqual(
+            link.resolve(), self.prefix / f"lib/areal/0.1.6-{self.target[2]}/bin/areal"
+        )
+
+    def local_installer(self):
         local = test_release.load("install_local", "install-local.py")
         local.ROOT = self.root
         source = self.root / "target/release"
@@ -144,6 +157,33 @@ class InstallTransactionTests(unittest.TestCase):
         for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"):
             (source / name).write_text(name)
         (self.root / "LICENSE").write_text("fixture")
+        return local
+
+    def test_local_install_refuses_unmanaged_entry_in_destdir(self):
+        local = self.local_installer()
+        prefix = self.prefix / "local"
+        for index, target in enumerate((None, "../other-cli")):
+            with self.subTest(target=target):
+                stage = self.root / f"staging-{index}"
+                destination = stage / prefix.relative_to("/")
+                entry = destination / "bin/areal-harness"
+                entry.parent.mkdir(parents=True)
+                if target is None:
+                    entry.write_text("foreign")
+                else:
+                    entry.symlink_to(target)
+                inode = entry.lstat().st_ino
+                with self.assertRaisesRegex(ValueError, "refusing to replace an unmanaged"):
+                    local.install(prefix, stage)
+                self.assertEqual(entry.lstat().st_ino, inode)
+                self.assertFalse((destination / "libexec").exists())
+                entry.unlink()
+                local.install(prefix, stage)
+                local.install(prefix, stage)
+                self.assertEqual(os.readlink(entry), "../libexec/areal/areal")
+
+    def test_local_install_keeps_cli_and_helpers_together_away_from_foreign_areal(self):
+        local = self.local_installer()
         foreign = self.prefix / "bin/areal"
         foreign.parent.mkdir(parents=True)
         foreign.write_text("RL CLI")

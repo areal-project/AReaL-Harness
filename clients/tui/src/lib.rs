@@ -131,7 +131,7 @@ pub async fn run_with_trajectory_notice(
     run_with_notices(args, trajectory_notice, None).await
 }
 
-/// `release_notice` 来自后台的版本检查；只显示提示，升级仍由用户运行 `areal upgrade`。
+/// `release_notice` 来自后台的版本检查；只显示提示，升级仍由用户运行 `areal-harness upgrade`。
 pub async fn run_with_notices(
     mut args: Args,
     mut trajectory_notice: Option<tokio::sync::oneshot::Receiver<String>>,
@@ -139,7 +139,7 @@ pub async fn run_with_notices(
 ) -> Result<()> {
     anyhow::ensure!(
         !args.no_session_name || args.prompt.is_some() || args.input_file.is_some(),
-        "--no-session-name requires --prompt or --input-file; use areal exec for other scripts"
+        "--no-session-name requires --prompt or --input-file; use areal-harness exec for other scripts"
     );
     let agent_profile = args
         .agent
@@ -155,7 +155,7 @@ pub async fn run_with_notices(
             || args.goal.is_some()
             || args.input_file.is_some()
             || std::io::stdin().is_terminal(),
-        "interactive TUI requires a terminal; use areal exec, --prompt or --input-file for scripts"
+        "interactive TUI requires a terminal; use areal-harness exec, --prompt or --input-file for scripts"
     );
     let prefs = if args.prompt.is_none() && args.goal.is_none() && args.input_file.is_none() {
         Some(Preferences::load(&args.ui)?)

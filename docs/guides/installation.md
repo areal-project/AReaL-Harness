@@ -8,7 +8,7 @@
 > 即使旧 CLI 已更新安装包，也请再运行新版安装器。Homebrew 用户执行 `brew upgrade --formula areal-project/tap/areal`。<br>
 > 用 `command -v areal-harness` 确认入口。版本输出仍为 `areal <版本>`，数据仍在 `~/.areal`。
 
-如果用旧入口注册过 launchd 或 systemd Host，请在空闲时先卸载该服务，升级后执行 `areal-harness host install`。独立安装若需沿用旧服务路径，每次升级都给安装器传入 `--keep-legacy-areal`。默认只移除 Harness 管理的旧链接，保留其他程序的 `areal` 命令。
+如果用旧入口注册过 launchd 或 systemd Host，请在空闲时先卸载该服务，升级后执行 `areal-harness host install`。独立安装若需沿用旧服务路径，每次升级都应运行 `python3 install.py --version <版本> --keep-legacy-areal`。`areal-harness upgrade` 会移除受管的旧链接 `bin/areal`，保留其他程序的 `areal` 命令。
 
 ## 平台与组成
 
@@ -108,7 +108,7 @@ areal-harness build-info
 
 `command -v areal-harness` 应指向所选安装的入口；多个前缀并存时检查 PATH，必要时运行 `hash -r`。`build-info` 给出源码提交；完整包 `manifest.json` 给出平台和逐文件 SHA-256，与同一 Release 的 `SHA256SUMS` 一起保留。
 
-当前源码将入口更新与后台换代分开：安装器只校验完整新包并原子切换入口，不停止后台，不修改配置/历史，也不删除旧版本。服务在下载或切换期间启动仍可使用其已解析的完整旧包；不同工作区与 GUI 实例不因安装被停止。安装器拒绝同一前缀并发安装。已发布 0.1.6 的升级命令 内嵌旧的停服前置检查，无法因目标版本更新而自动获得新入口行为；可使用目标 Release 已校验的安装器更新，无需强制冷迁移。
+当前源码将入口更新与后台换代分开：安装器只校验完整新包并原子切换入口，不停止后台，不修改配置/历史，也不删除旧版本。服务在下载或切换期间启动仍可使用其已解析的完整旧包；不同工作区与 GUI 实例不因安装被停止。安装器拒绝同一前缀并发安装。已发布 0.1.6 的升级命令内嵌旧的停服前置检查，无法因目标版本更新而自动获得新入口行为；可使用目标 Release 已校验的安装器更新，无需强制冷迁移。
 
 新客户端遇到不兼容后台时清楚提示，不能隐式停止、降级或抢占旧后台。待任务空闲后，通过原客户端的显式更新/重启流程交接；受理结果未知时只检查原请求，不重发停止。保留旧包不等于备份数据格式，切换后先核对活动入口和后台各自版本。
 

@@ -8,7 +8,7 @@ Use these commands after the packages are published to GitHub Releases. Before p
 > Use the new release’s installer, even if the old CLI already upgraded the bundle. Homebrew users should run `brew upgrade --formula areal-project/tap/areal`.<br>
 > Check `command -v areal-harness`. The version line still reads `areal <version>`, and your data stays in `~/.areal`.
 
-If you installed a launchd or systemd Host with the old command, uninstall that service while idle before upgrading, then run `areal-harness host install`. For a standalone service that still needs the old path, pass `--keep-legacy-areal` to the installer on each upgrade. By default the installer removes only the old Harness symlink and leaves unrelated `areal` commands alone.
+If you installed a launchd or systemd Host with the old command, uninstall that service while idle before upgrading, then run `areal-harness host install`. For a standalone service that still needs the old path, run `python3 install.py --version <version> --keep-legacy-areal` for every upgrade. Running `areal-harness upgrade` removes the managed `bin/areal` symlink and leaves unrelated `areal` commands alone.
 
 ## Platforms and contents
 
