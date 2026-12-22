@@ -643,7 +643,12 @@ export function createWorkbenchRoutes(
           if (scopedSettings && !read)
             throw backendUnavailable("当前限域设置窗口不允许修改插件或 MCP 配置");
           const method = read ? "plugins.read" : "plugins.command";
-          if (!client.writable(method)) return undefined;
+          if (!client.writable(method)) {
+            // 默认市场同步只由 Host 提供，未协商该能力时不能转交通用桌面命令。
+            if (operation === "marketplaceSyncDefault")
+              throw backendUnavailable("插件库服务尚未就绪，请重新连接");
+            return undefined;
+          }
           const payload = withScopedSource(
             hostPluginStoreParams(params) as Record<string, unknown>,
           ) as Parameters<HostClient["workbench"]>[1];

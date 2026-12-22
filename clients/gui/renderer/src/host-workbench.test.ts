@@ -823,6 +823,37 @@ describe("trajectory and feedback Host routing", () => {
 });
 
 describe("plugin store Host routing", () => {
+  it("syncs the default user marketplace only through the negotiated Host command", async () => {
+    const request = { operation: "marketplaceSyncDefault", expectedRevision: 3 } as const;
+    const receipt = { revision: 4, data: [], marketplaces: [], errors: [] };
+    const workbench = vi.fn(async (method: string, _params: unknown, commandId?: string) => ({
+      commandId,
+      method,
+      admissionState: "accepted",
+      submissionUnknown: false,
+      receipt,
+    }));
+    let available = true;
+    const client = {
+      writable: (method: string) => available && method === "plugins.command",
+      workbench,
+    } as unknown as HostClient;
+    const command = vi.fn();
+    const services = {
+      workbench: createWorkbenchRoutes(client, undefined, undefined, undefined, () => undefined),
+      command,
+    } as unknown as PlatformServices;
+    await expect(call(services, "manage", request)).resolves.toEqual(receipt);
+    expect(workbench).toHaveBeenCalledWith("plugins.command", request, expect.any(String));
+    available = false;
+    await expect(call(services, "manage", request)).rejects.toMatchObject({
+      code: "CAPABILITY_UNAVAILABLE",
+      submissionUnknown: false,
+    });
+    expect(workbench).toHaveBeenCalledOnce();
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it("reads and writes the plugin store through Host with only the fields Host owns", async () => {
     const requests: Array<{ method: string; params: unknown; commandId?: string }> = [];
     const client = {

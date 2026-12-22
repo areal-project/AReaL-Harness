@@ -40,7 +40,6 @@ test("user marketplace writes require a revision but no project", () => {
     { operation: "marketplaceAddGit", url: "https://example.test/market.git" },
     { operation: "marketplaceRemove", root: "/market" },
     { operation: "marketplaceUpdate" },
-    { operation: "marketplaceSyncDefault" },
   ]) {
     const request = { ...fields, expectedRevision: 0 };
     assert.doesNotThrow(() => validateCommand("manage", request));
@@ -56,6 +55,12 @@ test("user marketplace writes require a revision but no project", () => {
       enabled: true,
     }),
   );
+});
+test("default marketplace sync validates user store requests without a desktop IPC operation", () => {
+  const request = { operation: "marketplaceSyncDefault", expectedRevision: 0 };
+  assert.doesNotThrow(() => validateCommand("manage", request));
+  assert.throws(() => validateCommand("manage", { operation: request.operation }));
+  assert.throws(() => commandSemantics("manage", request), { code: "INVALID_DESKTOP_REQUEST" });
 });
 test("read failures and unobserved runtime cannot masquerade as an empty healthy result", () => {
   const request = { operation: "pluginStoreSnapshot" };
