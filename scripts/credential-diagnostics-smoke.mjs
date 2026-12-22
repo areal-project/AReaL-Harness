@@ -1,0 +1,125 @@
+// 用损坏的槽元数据触发确定性错误，永远不生成可送入钥匙串的 entryId。
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
+import { connect } from "../examples/desktop-api/client.mjs";
+
+const exec = promisify(execFile);
+const root = await realpath(await trackedMkdtemp("/tmp/ah-credential-"));
+const home = join(root, "home");
+const cwd = join(root, "project");
+const config = join(home, "config.toml");
+const binary = resolve(process.env.AREAL_TEST_BIN_DIR ?? "target/debug", "areal");
+const env = {
+  PATH: process.env.PATH,
+  HOME: root,
+  AREAL_HARNESS_HOME: home,
+  AREAL_HARNESS_SERVICE_HOME: home,
+  AREAL_CORE_HOME: join(root, "core"),
+  AREAL_GUI_USER_DATA: join(root, "gui"),
+  OTEL_SDK_DISABLED: "true",
+  NO_PROXY: "127.0.0.1,localhost",
+  no_proxy: "127.0.0.1,localhost",
+};
+const run = (args, extra = {}) => {
+  const result = exec(binary, args, { cwd, env: { ...env, ...extra }, timeout: 60000 });
+  result.child.stdin.end();
+  return result;
+};
+const requests = [];
+const model = createServer(async (req, res) => {
+  for await (const _ of req) {
+    /* 消费请求体 */
+  }
+  requests.push(req.headers.authorization === "Bearer synthetic-a");
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  res.end(
+    'data: {"choices":[{"index":0,"delta":{"content":"accepted"},"finish_reason":null}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+  );
+});
+model.listen(0, "127.0.0.1");
+await once(model, "listening");
+const provider = (id) => `[model.providers.${id}]
+name="${id}"
+endpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"
+protocol="chat-completions"
+api_key_env="AREAL_CREDENTIAL_${id}"
+models=[{id="alpha"}]
+`;
+const base =
+  'schema_version=1\n[model]\ncatalog_version=1\nmax_retries=0\nprovider="b"\nname="alpha"\n';
+const checkFailure = async (pattern, extra = {}, args = []) => {
+  await assert.rejects(run(["exec", "--no-session-name", ...args, "probe"], extra), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, pattern);
+    assert.doesNotMatch(error.stderr, /Core is shutting down|"code":|synthetic-a/);
+    return true;
+  });
+};
+try {
+  await mkdir(cwd);
+  await mkdir(home, { mode: 0o700 });
+  const sourceId = randomUUID();
+  const requestId = randomUUID();
+  const dir = join(home, "host/imports", requestId);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(dir, "record.json"),
+    JSON.stringify({
+      requestId,
+      sourceId,
+      phase: "registered",
+      manifestDigest: "",
+      source: {
+        profile: join(root, "profile"),
+        coreHome: join(root, "gui-core"),
+        legacyServiceHome: join(root, "legacy"),
+      },
+      bindings: [],
+      originals: [],
+      secrets: [],
+      vaultReceipts: [],
+      fences: [],
+      blockers: [],
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(config, base + provider("b"));
+  await checkFailure(/AREAL_CREDENTIAL_b .*missing.*Export .*--model/);
+  const slot = { kind: "providerCredential", sourceId, reference: "AREAL_CREDENTIAL_b" };
+  const digest = createHash("sha256").update(JSON.stringify(slot)).digest("hex");
+  await writeFile(join(home, "host/vault-slots", digest + ".json"), "{", { mode: 0o600 });
+  await writeFile(config, base + provider("b") + provider("a"));
+  const shell = { AREAL_CREDENTIAL_a: "synthetic-a" };
+  const healthy = await run(["exec", "--no-session-name", "--model", "a:alpha", "probe"], shell);
+  assert.match(healthy.stdout, /accepted/);
+  await checkFailure(/AREAL_CREDENTIAL_b .*envelopeCorrupted/, shell, ["--model", "b:alpha"]);
+  await checkFailure(/AREAL_CREDENTIAL_a .*missing/, {}, ["--model", "a:alpha"]);
+  const status = JSON.parse((await run(["host", "status", "--json"])).stdout);
+  assert.equal(status.projects.length, 4);
+  for (const { service } of status.projects) {
+    const client = await connect(service.endpoint, service.authFile);
+    try {
+      const ready = await client.call("areal/server/status", {});
+      assert.equal(ready.readReady, true);
+      assert.equal(ready.executionReady, true);
+    } finally {
+      await client.close();
+    }
+  }
+  await writeFile(config, base + provider("b") + "bad_field=true\n");
+  await checkFailure(/config validate.*bad_field/);
+  assert.deepEqual(requests, [true]);
+  console.log("PASS isolated credential diagnostics");
+} finally {
+  model.closeAllConnections();
+  model.close();
+  await run(["host", "stop", "--cancel", "--json"]);
+  await rm(root, { recursive: true, force: true });
+}

@@ -307,6 +307,8 @@ struct Slot {
     migration: Option<Value>,
     credentials: BTreeMap<String, String>,
     imported_credentials: BTreeSet<String>,
+    // 只用于判断能否复用本代 Core，绝不作为下一次启动的凭据来源。
+    active_overrides: BTreeMap<String, String>,
     live_ensure: Option<LiveEnsure>,
     live_idle_stop: Option<LiveIdleStop>,
     probe_failures: u8,
@@ -315,6 +317,8 @@ struct Slot {
     /// 供单测观察 `prepare_activation` 产出的投影启动输入（未进入 `before_launch` 前不会提前写盘 `inputs.json`）。
     #[cfg(test)]
     last_prepared_inputs: Option<LaunchInputs>,
+    #[cfg(test)]
+    last_credential_issues: BTreeMap<String, &'static str>,
 }
 #[derive(Default)]
 struct StopAdmission {
@@ -375,12 +379,15 @@ impl Slot {
             migration: None,
             credentials: BTreeMap::new(),
             imported_credentials: BTreeSet::new(),
+            active_overrides: BTreeMap::new(),
             live_ensure: None,
             live_idle_stop: None,
             probe_failures: 0,
             last_activity_unavailable: None,
             #[cfg(test)]
             last_prepared_inputs: None,
+            #[cfg(test)]
+            last_credential_issues: BTreeMap::new(),
         }
     }
 }
@@ -2177,10 +2184,12 @@ impl Host {
         result
     }
     fn uses_shared_host_config(&self, inputs: &LaunchInputs) -> bool {
-        let shared = self.home.join("config.toml");
-        inputs.config_home == self.home
-            && inputs.config_path.as_deref().is_none_or(|p| p == shared)
-            && inputs.options.config.as_deref().is_none_or(|p| p == shared)
+        [
+            inputs.config_path.as_deref(),
+            inputs.options.config.as_deref(),
+        ]
+        .into_iter()
+        .all(|path| crate::migration::shared_config(&self.home, &inputs.config_home, path))
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -3501,9 +3510,14 @@ impl Host {
                 }
             }
         }
-        let credential_source = self
-            .migration
-            .shared_credential_source(&registration, uses_shared_host_config)?;
+        let credential_source = if !uses_shared_host_config
+            && matches!(registration.source, crate::ProjectSource::Cli)
+        {
+            None
+        } else {
+            self.migration
+                .shared_credential_source(&registration, uses_shared_host_config)?
+        };
         if let crate::ProjectSource::Gui { .. } = registration.source
             && let Some(source) = &credential_source
         {
@@ -3535,6 +3549,17 @@ impl Host {
             "invalidRequest: credentials must be named by launch inputs"
         );
 
+        let overrides: BTreeMap<_, _> = input
+            .credentials
+            .iter()
+            .filter(|(name, value)| {
+                name.starts_with("AREAL_CREDENTIAL_")
+                    && !value.trim().is_empty()
+                    && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut issues = BTreeMap::new();
         let mut deferred_credentials = BTreeSet::new();
         let mut imported_credentials = BTreeMap::new();
         let mut pending_credentials = Vec::new();
@@ -3542,17 +3567,12 @@ impl Host {
             if let Some(source) = &credential_source
                 && name.starts_with("AREAL_CREDENTIAL_")
             {
-                let credential_slot = if name == "AREAL_CREDENTIAL_areal_openai" {
-                    crate::vault::Slot::SubscriptionTransport {
-                        source_id: source.clone(),
-                    }
-                } else {
-                    crate::vault::Slot::ProviderCredential {
-                        source_id: source.clone(),
-                        reference: name.clone(),
-                    }
-                };
+                if overrides.contains_key(name) {
+                    continue;
+                }
+                let credential_slot = crate::vault::Slot::model(source, name);
                 if self.migration.vault.slot_in_flight(&credential_slot) {
+                    issues.insert(name.clone(), "storageBusy");
                     deferred_credentials.insert(name.clone());
                     continue;
                 }
@@ -3574,33 +3594,24 @@ impl Host {
         for (name, outcome) in credential_results {
             let credential = match outcome {
                 Ok(value) => value,
-                Err(cause)
-                    if cause
+                Err(cause) => {
+                    let code = cause
                         .downcast_ref::<wire::Error>()
-                        .is_some_and(|error| error.code == "migrationPending") =>
-                {
-                    deferred_credentials.insert(name);
-                    continue;
-                }
-                Err(cause)
-                    if cause.downcast_ref::<wire::Error>().is_some_and(|error| {
-                        matches!(
-                            error.code,
-                            "storageLocked" | "storageMissing" | "storageAuthorizationRequired"
-                        )
-                    }) =>
-                {
-                    eprintln!("Host project credential unavailable: {cause}");
+                        .map_or("unknown", |e| e.code);
+                    issues.insert(name.clone(), code);
+                    if code == "migrationPending" {
+                        deferred_credentials.insert(name);
+                        continue;
+                    }
                     None
                 }
-                Err(cause) => return Err(cause),
             };
             imported_credentials.insert(name, credential);
         }
         for (name, value) in environment_credentials {
             imported_credentials.insert(name, Some(value));
         }
-        let credentials = {
+        let mut credentials: BTreeMap<_, _> = {
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
             for name in std::mem::take(&mut slot.imported_credentials) {
@@ -3614,7 +3625,7 @@ impl Host {
                 input
                     .credentials
                     .iter()
-                    .filter(|(name, _)| !deferred_credentials.contains(*name))
+                    .filter(|(name, _)| !name.starts_with("AREAL_CREDENTIAL_"))
                     .map(|(name, value)| (name.clone(), value.clone())),
             );
             for (name, value) in imported_credentials {
@@ -3631,6 +3642,7 @@ impl Host {
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect()
         };
+        credentials.extend(overrides.clone());
         // 在途或迁移中凭据只从本次启动投影暂缓，历史启动不清除缓存或改写原回执。
         inputs
             .credential_names
@@ -3674,6 +3686,17 @@ impl Host {
         } else {
             None
         };
+        if current.as_ref().is_some_and(|s| s.state == State::Ready)
+            && self.slots.borrow()[&input.project_id].active_overrides != overrides
+        {
+            return Err(error(
+                "configurationConflict",
+                format!(
+                    "{}: credential override changed. Restart the idle service or use a separate data directory.",
+                    areal_local_service::CONFIGURATION_CONFLICT
+                ),
+            ));
+        }
         if using_saved_inputs
             && current
                 .as_ref()
@@ -3691,6 +3714,15 @@ impl Host {
         #[cfg(test)]
         if let Some(slot) = self.slots.borrow_mut().get_mut(&input.project_id) {
             slot.last_prepared_inputs = Some(prepared.saved.clone());
+            slot.last_credential_issues = issues.clone();
+        }
+        if let Some(context) = prepared.spec.context.as_mut() {
+            for (name, code) in issues {
+                context.environment.insert(
+                    areal_engine::model::credential_issue_key(&name).into(),
+                    code.into(),
+                );
+            }
         }
         prepared.spec.owner = Some(self.owner());
         let launch_generation = uuid::Uuid::new_v4().to_string();
@@ -3832,6 +3864,11 @@ impl Host {
             self.launch_handoff(&input.request_id, &launch_generation, false)?;
             prepared.commit_inputs()?;
             self.launch_handoff(&input.request_id, &launch_generation, true)?;
+            self.slots
+                .borrow_mut()
+                .get_mut(&input.project_id)
+                .unwrap()
+                .active_overrides = overrides.clone();
             inputs_committed.set(true);
             activation_checked.set(true);
             Ok(())

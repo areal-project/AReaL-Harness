@@ -277,6 +277,9 @@ unified-execution-smoke: build ## 真实 Runtime 的统一委派、组合交付�
 delegation-permissions-smoke: build ## 验证只读强约束、不可用准入与继承权限的读取协作
 	node scripts/delegation-permissions-smoke.mjs
 
+credential-diagnostics-smoke: build ## 验证隔离 Host、选中模型凭据错误与历史准入
+	node scripts/credential-diagnostics-smoke.mjs
+
 local-service-smoke: build ## 验证共享服务、多个窗口与宿主故障恢复
 	node scripts/local-service-smoke.mjs
 	node scripts/runtime-rotation-smoke.mjs

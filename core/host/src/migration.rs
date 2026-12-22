@@ -17,6 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod bindings;
+pub use bindings::*;
 mod progressive;
 pub(crate) mod retirement;
 
@@ -245,28 +247,24 @@ impl Migration {
         if !home.join("host/imports").try_exists()? {
             return Ok(None);
         }
-        let migration = Self {
-            home: home.to_owned(),
-            views: RefCell::default(),
-            #[cfg(test)]
-            record_scans: Default::default(),
-            guards: RefCell::new(BTreeMap::new()),
-            vault: vault::Vault::new(home),
-        };
+        let migration = Self::reader(home);
         migration.operation(id)
     }
     pub fn new(home: &Path) -> Result<Self> {
         storage::private_dir(&home.join("host/imports"))?;
         File::open(home.join("host"))?.sync_all()?;
         File::open(home)?.sync_all()?;
-        Ok(Self {
+        Ok(Self::reader(home))
+    }
+    fn reader(home: &Path) -> Self {
+        Self {
             home: home.to_owned(),
             views: RefCell::default(),
             #[cfg(test)]
             record_scans: Default::default(),
             guards: RefCell::new(BTreeMap::new()),
             vault: vault::Vault::new(home),
-        })
+        }
     }
     fn directory(&self, id: &str) -> Result<PathBuf> {
         wire::request_id(id)?;
@@ -2015,17 +2013,21 @@ impl Migration {
         if !shared || !matches!(project.source, ProjectSource::Cli) {
             return Ok(None);
         }
+        let sources = self.ready_sources()?;
+        Ok(if sources.len() == 1 {
+            sources.into_iter().next()
+        } else {
+            None
+        })
+    }
+    fn ready_sources(&self) -> Result<BTreeSet<String>> {
         let mut sources = BTreeSet::new();
         for record in self.records()? {
             if self.source_ready(&record)? {
                 sources.insert(record.source_id);
             }
         }
-        Ok(if sources.len() == 1 {
-            sources.into_iter().next()
-        } else {
-            None
-        })
+        Ok(sources)
     }
     pub(crate) fn navigation_sources(
         &self,
@@ -2234,52 +2236,17 @@ impl Migration {
             return Ok(None);
         }
         let subscription = reference == "AREAL_CREDENTIAL_areal_openai";
-        let slot = if subscription {
-            vault::Slot::SubscriptionTransport {
-                source_id: source_id.to_owned(),
-            }
-        } else {
-            vault::Slot::ProviderCredential {
-                source_id: source_id.to_owned(),
-                reference: reference.to_owned(),
-            }
-        };
-        let read = |interaction_allowed: bool| {
-            let slot = slot.clone();
-            async move {
-                self.vault
-                    .dispatch_async(
-                        "vault.read",
-                        json!({"slot":slot,"interactionAllowed":interaction_allowed}),
-                        "",
-                        self,
-                    )
-                    .await
-            }
-        };
-        let result = match read(false).await {
-            Ok(result) => result,
-            // 非交互读取被 Keychain ACL 拒绝时重试一次并允许系统弹窗：换包会让登记在
-            // ACL 里的可执行身份失效，只有用户授权才能恢复，静默失败会让项目永远连不上。
-            Err(cause)
-                if cause
-                    .downcast_ref::<wire::Error>()
-                    .is_some_and(|error| error.code == "storageAuthorizationRequired") =>
-            {
-                // 弹窗可能无人应答（无头启动、远程会话）：设上限，超时后仍按未授权处理，
-                // 让上层呈现待恢复而不是让启动流程无限挂起。
-                match tokio::time::timeout(std::time::Duration::from_secs(120), read(true)).await {
-                    Ok(result) => result?,
-                    Err(_) => {
-                        return Err(error(
-                            "storageAuthorizationRequired",
-                            "Keychain authorization prompt timed out",
-                        ));
-                    }
-                }
-            }
-            Err(cause) => return Err(cause),
-        };
+        let slot = vault::Slot::model(source_id, reference);
+        // 启动和计划没有交互授权意图。仅由显式的桌面授权操作触发系统提示。
+        let result = self
+            .vault
+            .dispatch_async(
+                "vault.read",
+                json!({"slot":slot,"interactionAllowed":false}),
+                "",
+                self,
+            )
+            .await?;
         let value = if subscription {
             &result["value"]["token"]
         } else {
@@ -2692,6 +2659,28 @@ mod tests {
             )
             .await
             .unwrap();
+        let inputs = areal_config::ConfigInputs {
+            cwd: f.migration.home.clone(),
+            env: BTreeMap::from([(
+                "AREAL_HARNESS_HOME".into(),
+                f.migration.home.clone().into_os_string(),
+            )]),
+            ..Default::default()
+        };
+        let config = areal_config::load_management_config(&inputs).unwrap();
+        let offline = OfflineBindings::new(&inputs, &config, None);
+        let slots = f.migration.home.join("host/vault-slots");
+        let count = || storage::json_records(&slots, false).unwrap().len();
+        let before = count();
+        assert_eq!(
+            offline.resolve(&inputs, Some("AREAL_CREDENTIAL_ready")),
+            CredentialBinding::VaultBoundUnverified
+        );
+        assert_eq!(
+            offline.resolve(&inputs, Some("AREAL_CREDENTIAL_pending")),
+            CredentialBinding::MigrationPending
+        );
+        assert_eq!(count(), before);
         assert_eq!(
             f.migration
                 .credential_for_source_async(&r.source_id, "AREAL_CREDENTIAL_ready")

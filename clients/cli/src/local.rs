@@ -278,7 +278,7 @@ impl Local {
             ..Default::default()
         };
         let resolve = || -> Result<areal_host::ResolveProject> {
-            let mut input = areal_host::ResolveProject::from_local_args(&options)?;
+            let mut input = areal_host::ResolveProject::from_exec_args(&options)?;
             if !mcp.is_empty() {
                 // 单次运行的 MCP 合并进本次临时工具扩展文件，作为部署声明的服务，不写进用户插件库。
                 let mut extensions = match &input.tool_extensions_file {

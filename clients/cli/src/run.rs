@@ -433,6 +433,12 @@ fn resolve_exec_model(
             "multiple models are available ({choices}); specify one with --model <provider>:<model> or AREAL_HARNESS_MODEL"
         );
     }
+    // 仅在没有可用候选时交由 Core 对默认项给出准确的准入错误。
+    if let Some(row) = areal_protocol::desktop::model_candidates(entries)
+        .find(|row| row["isDefault"] == true && row["available"] == false)
+    {
+        return Ok(Some(row.clone()));
+    }
     if !entries.is_empty() {
         bail!("no available model in catalog; check provider credentials or specify --model");
     }
@@ -522,7 +528,9 @@ async fn execute_session(
                 && status["executionReady"] == false
                 && let Some(reason) = status["configuration"]["error"].as_str()
             {
-                return Err(cause.context(format!("Core execution unavailable: {reason}")));
+                bail!(
+                    "Core execution unavailable: {reason}. Check the deployment and run areal config validate with the same configuration."
+                );
             }
             return Err(cause);
         }

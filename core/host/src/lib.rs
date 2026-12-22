@@ -29,6 +29,7 @@ mod file_inputs;
 mod launch;
 mod local_relay;
 mod migration;
+pub use migration::{CredentialBinding, OfflineBindings};
 mod network;
 mod read_errors;
 mod remote_state;

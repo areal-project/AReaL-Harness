@@ -595,3 +595,22 @@ fn stream_json_init_tools_align_with_headless_or_interactive_turn_mode() {
         ]
     );
 }
+
+#[test]
+fn unavailable_default_reaches_credential_admission() {
+    let failed = json!({"providerId":"local","modelId":"alpha","isDefault":true,"available":false,"credentialState":"unavailable"});
+    assert_eq!(
+        resolve_exec_model(None, None, std::slice::from_ref(&failed)).unwrap(),
+        Some(failed.clone())
+    );
+    let healthy = json!({"providerId":"other","modelId":"beta","available":true});
+    let entries = [failed.clone(), healthy.clone()];
+    assert_eq!(
+        resolve_exec_model(Some("other:beta"), None, &entries).unwrap(),
+        Some(healthy)
+    );
+    assert_eq!(
+        resolve_exec_model(Some("local:alpha"), None, &entries).unwrap(),
+        Some(failed)
+    );
+}

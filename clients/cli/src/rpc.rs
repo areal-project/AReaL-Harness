@@ -262,6 +262,15 @@ impl RpcClient {
                 ),
             };
         if let Some(error) = v.get("error") {
+            if matches!(
+                error["data"]["reason"].as_str(),
+                Some("CREDENTIAL_UNAVAILABLE" | "MODEL_CREDENTIAL_UNAVAILABLE")
+            ) && let Some(message) = error["message"].as_str()
+            {
+                bail!(
+                    "{message} Alternatively, choose another model with --model <provider>:<model>."
+                );
+            }
             bail!("Core: {error}");
         }
         Ok(v["result"].clone())

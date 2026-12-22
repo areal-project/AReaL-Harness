@@ -501,3 +501,122 @@ fn platform_identity_never_changes_native_budgets_or_experimental_defaults() {
     }
     assert!(!temp.path().join("home").exists());
 }
+
+#[test]
+fn offline_binding_is_evidence_not_a_live_credential() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let host = home.join("host");
+    let source = uuid::Uuid::new_v4().to_string();
+    let request = uuid::Uuid::new_v4().to_string();
+    let import = host.join("imports").join(&request);
+    fs::create_dir_all(&import).unwrap();
+    fs::create_dir_all(host.join("vault-slots")).unwrap();
+    let key = "AREAL_CREDENTIAL_LOCAL_KEY";
+    let cfg = "schema_version=1\n[model]\ncatalog_version=1\nprovider='local'\nname='alpha'\n[model.providers.local]\nname='Local'\nendpoint='http://127.0.0.1:9/v1/chat/completions'\nprotocol='chat-completions'\napi_key_env='AREAL_CREDENTIAL_LOCAL_KEY'\nmodels=[{id='alpha'}]\n";
+    fs::write(home.join("config.toml"), cfg).unwrap();
+    fs::write(root.path().join("external.toml"), cfg).unwrap();
+    let record = serde_json::json!({"requestId":request,"sourceId":source,"phase":"registered","source":{"profile":"/profile","coreHome":"/core","legacyServiceHome":"/legacy"},"manifestDigest":"","bindings":[],"originals":[],"secrets":[],"vaultReceipts":[],"fences":[],"blockers":[]});
+    let slot =
+        format!(r#"{{"kind":"providerCredential","sourceId":"{source}","reference":"{key}"}}"#);
+    let path = host.join(format!(
+        "vault-slots/{:x}.json",
+        Sha256::digest(slot.as_bytes())
+    ));
+    fs::write(
+        &path,
+        format!(
+            r#"{{"slot":{slot},"revision":1,"entryId":"{}"}}"#,
+            uuid::Uuid::new_v4()
+        ),
+    )
+    .unwrap();
+    let check = |expected: &str, extra: &[&str], env: &[(&str, &str)]| {
+        let run = |cmd: &[&str]| invoke(root.path(), &[cmd, extra].concat(), env);
+        let out = run(&["models", "--json"]);
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["models"][0]["credentialBinding"], expected);
+        let bound = matches!(expected, "vault_bound_unverified" | "env");
+        let validate = run(&["config", "validate"]);
+        assert_eq!(
+            validate.status.success(),
+            bound,
+            "{}",
+            String::from_utf8_lossy(&validate.stderr)
+        );
+        let setup = run(&["setup"]);
+        assert_eq!(
+            setup.status.success(),
+            bound,
+            "{}",
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        if expected == "vault_bound_unverified" {
+            for output in [&validate.stdout, &setup.stderr] {
+                assert!(
+                    String::from_utf8_lossy(output)
+                        .contains("runtime availability verified on connect")
+                );
+            }
+        }
+        if !bound {
+            for output in [&validate.stderr, &setup.stderr] {
+                let text = String::from_utf8_lossy(output);
+                assert!(text.contains(expected) && text.contains(key), "{text}");
+            }
+        }
+        assert!(!host.join("host.json").exists());
+        assert_eq!(fs::read_to_string(home.join("config.toml")).unwrap(), cfg);
+    };
+    check("missing_env", &[], &[]);
+    fs::write(import.join("record.json"), record.to_string()).unwrap();
+    check("vault_bound_unverified", &[], &[(key, "")]);
+    check(
+        "vault_bound_unverified",
+        &["--config", "home/config.toml"],
+        &[],
+    );
+    check("missing_env", &["--config", "external.toml"], &[]);
+    let isolated = invoke(
+        root.path(),
+        &["acp", "--setup", "--data-dir", "isolated"],
+        &[],
+    );
+    assert!(!isolated.status.success());
+    assert!(String::from_utf8_lossy(&isolated.stderr).contains("missing_env"));
+    assert!(!root.path().join("isolated").exists());
+    let space = root.path().join("space");
+    check(
+        "missing_env",
+        &[],
+        &[("AREAL_HARNESS_SERVICE_HOME", space.to_str().unwrap())],
+    );
+    assert!(!space.exists());
+    let second = uuid::Uuid::new_v4().to_string();
+    let dir = host.join("imports").join(&second);
+    fs::create_dir(&dir).unwrap();
+    let mut other = record.clone();
+    other["sourceId"] = serde_json::json!(uuid::Uuid::new_v4());
+    other["requestId"] = serde_json::json!(second);
+    fs::write(dir.join("record.json"), other.to_string()).unwrap();
+    check("multi_source_conflict", &[], &[]);
+    check("env", &[], &[(key, "synthetic")]);
+    fs::remove_file(dir.join("record.json")).unwrap();
+    let mut broken = record.clone();
+    broken["phase"] = serde_json::json!("secretsPending");
+    fs::write(import.join("record.json"), broken.to_string()).unwrap();
+    fs::write(
+        import.join("source-published.json"),
+        r#"{"version":1,"sourceDigest":"wrong"}"#,
+    )
+    .unwrap();
+    check("invalid_metadata", &[], &[]);
+    fs::write(import.join("record.json"), record.to_string()).unwrap();
+    fs::write(
+        &path,
+        format!(r#"{{"slot":{slot},"revision":2,"entryId":null}}"#),
+    )
+    .unwrap();
+    check("missing_env", &[], &[]);
+}

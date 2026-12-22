@@ -2163,6 +2163,29 @@ impl Model for UnconfiguredModel {
     }
 }
 
+/// 诊断仅随本代进程传递。点号使其无法被配置成模型凭据名。
+pub fn credential_issue_key(name: &str) -> String {
+    format!("AREAL.MODEL_CREDENTIAL_ISSUE.{name}")
+}
+
+pub(crate) fn credential_hint(name: &str) -> String {
+    let reason = std::env::var(credential_issue_key(name))
+        .ok()
+        .filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let code = reason.as_deref().unwrap_or("missing");
+    let action = match code {
+        "storageLocked" => "Unlock Keychain in the desktop app.",
+        "storageAuthorizationRequired" => "Authorize Keychain access in the desktop app.",
+        "credentialHostRestartRequired" => "Restart the desktop Host.",
+        "migrationPending" | "storageBusy" => "Wait for the credential operation to finish.",
+        "missing" if !name.starts_with("AREAL_CREDENTIAL_") => "",
+        _ => "Check the provider in desktop settings.",
+    };
+    format!(
+        "{name} ({code}). {action} Export {name} with a nonempty HTTP header value before launch, then restart Core or the shared service."
+    )
+}
+
 /// 管理入口可启动，但缺少启动凭据的模型不能执行请求。
 #[derive(Clone)]
 pub struct CredentialUnavailableModel {
@@ -2181,8 +2204,8 @@ impl Model for CredentialUnavailableModel {
     }
     fn check_work(&self) -> Result<()> {
         bail!(
-            "MODEL_CREDENTIAL_UNAVAILABLE: {} must contain a nonempty HTTP header value",
-            self.credential_env
+            "MODEL_CREDENTIAL_UNAVAILABLE: {}",
+            credential_hint(&self.credential_env)
         )
     }
     fn configure(
