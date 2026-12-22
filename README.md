@@ -32,7 +32,11 @@
 
 ## 🌐 WebUI
 
-本地 Web 已可通过 `areal web` 打开，详见[客户端指南](docs/guides/clients.md)。
+本地 Web 已可通过 `areal-harness web` 打开，详见[客户端指南](docs/guides/clients.md)。
+
+> **从 v0.1.32 或更早版本升级**时，请把日常命令和脚本改为 `areal-harness`（自 v0.1.33 起）。<br>
+> 即使旧 CLI 已更新安装包，也请再运行新版安装器。Homebrew 用户执行 `brew upgrade --formula areal-project/tap/areal`。<br>
+> 用 `command -v areal-harness` 确认入口。版本输出仍为 `areal <版本>`，数据仍在 `~/.areal`。
 
 ## 🚀 从这里开始
 

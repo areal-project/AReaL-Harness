@@ -26,8 +26,8 @@ use std::path::PathBuf;
     about = "AReaL-Harness — interactive agent and Core service",
     subcommand_negates_reqs = true,
     args_conflicts_with_subcommands = true,
-    after_help = "Run without a subcommand to open the TUI. Use areal exec for scripts.
-The existing areal -p / --print interface remains supported."
+    after_help = "Run without a subcommand to open the TUI. Use areal-harness exec for scripts.
+The existing areal-harness -p / --print interface remains supported."
 )]
 struct MultitoolCli {
     #[command(subcommand)]

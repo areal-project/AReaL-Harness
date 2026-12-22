@@ -317,7 +317,7 @@ impl LaunchSpec {
                         .any(|entry| entry.path().extension().is_some_and(|e| e == "json"))
                 {
                     eprintln!(
-                        "Existing history remains at {}. Use --data-dir to open it, or areal service bind to select it for this workspace.",
+                        "Existing history remains at {}. Use --data-dir to open it, or areal-harness service bind to select it for this workspace.",
                         legacy.display()
                     );
                 }

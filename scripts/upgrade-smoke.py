@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,7 +170,9 @@ class UpgradeSmoke(unittest.TestCase):
             command, env=self.env, cwd=self.workspace, text=True, capture_output=True, timeout=90
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.cli = self.prefix / "bin/areal"
+        self.cli = self.prefix / "bin/areal-harness"
+        self.assertTrue(self.cli.is_symlink())
+        self.assertFalse(os.path.lexists(self.prefix / "bin/areal"))
         self.old = self.cli.resolve().parents[1]
         self.shim = self.case / "shims"
         self.trace = self.case / "python-calls.jsonl"
@@ -211,7 +214,7 @@ class UpgradeSmoke(unittest.TestCase):
         )
 
     def record(self, stored_state):
-        service_id = "a" * 24
+        service_id = hashlib.sha256(os.fsencode(self.state.resolve())).hexdigest()[:24]
         directory = self.registry / "services" / service_id
         directory.mkdir(parents=True, mode=0o700)
         for parent in [self.registry, directory.parent]:
@@ -219,7 +222,7 @@ class UpgradeSmoke(unittest.TestCase):
         record = {
             "protocolVersion": 1,
             "serviceId": service_id,
-            "generation": "synthetic-generation",
+            "generation": str(uuid.uuid4()),
             "workspace": str(self.other_workspace),
             "dataDir": str(self.state),
             "configFingerprint": "synthetic-config",
@@ -249,6 +252,7 @@ class UpgradeSmoke(unittest.TestCase):
         services = json.loads(listed.stdout)
         self.assertEqual(len(services), 1)
         self.assertEqual(services[0]["serviceId"], service_id)
+        self.assertEqual(services[0]["generation"], record["generation"])
         self.assertEqual(
             services[0]["state"], "stopped" if stored_state == "stopped" else "unavailable"
         )
@@ -310,6 +314,16 @@ class UpgradeSmoke(unittest.TestCase):
         before = snapshot(self.registry), snapshot(self.state)
         self.assert_installed(self.invoke("upgrade"), before)
 
+    def test_unrelated_areal_survives_upgrade(self):
+        foreign = self.prefix / "bin/areal"
+        foreign.write_bytes(b"RL CLI")
+        inode = foreign.stat().st_ino
+        self.registry.mkdir(mode=0o700)
+        before = snapshot(self.registry), snapshot(self.state)
+        self.assert_installed(self.invoke("upgrade"), before)
+        self.assertEqual(foreign.stat().st_ino, inode)
+        self.assertEqual(foreign.read_bytes(), b"RL CLI")
+
     def homebrew(self):
         binary = self.case / "Cellar/areal" / self.current / "bin/areal"
         binary.parent.mkdir(parents=True)
@@ -322,6 +336,34 @@ class UpgradeSmoke(unittest.TestCase):
             self.case / "bin/brew",
             f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({{'formulae':[{{'full_name':'custom/release/areal', 'versions':{{'stable':{self.latest!r}}}}}]}}))\n",
         )
+
+    def test_homebrew_private_bundle_via_opt(self):
+        formula = "areal-beta" if "-beta." in self.current else "areal"
+        keg = self.case / "Cellar" / formula / self.current
+        binary = keg / "libexec/bin/areal"
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(self.old / "bin/areal", binary)
+        (keg / "bin").mkdir()
+        (keg / "bin/areal-harness").symlink_to("../libexec/bin/areal")
+        opt = self.case / "opt" / formula
+        opt.parent.mkdir()
+        opt.symlink_to(keg)
+        self.cli = opt / "bin/areal-harness"
+        (keg / "INSTALL_RECEIPT.json").write_text(
+            json.dumps({"source": {"tap": "custom/release", "versions": {"stable": self.current}}})
+        )
+        name = f"custom/release/{formula}"
+        info = {"formulae": [{"full_name": name, "versions": {"stable": self.current}}]}
+        executable(
+            self.case / "bin/brew",
+            f"#!{sys.executable}\nimport sys\n"
+            f"assert sys.argv[1:] == ['info', '--json=v2', '--formula', {name!r}]\n"
+            f"print({json.dumps(info)!r})\n",
+        )
+        result = self.invoke("upgrade", "--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(name, result.stdout)
+        self.assertFalse(os.path.lexists(opt / "bin/areal"))
 
     def test_homebrew_non_stopped_record_blocks_without_invoking_brew(self):
         self.homebrew()

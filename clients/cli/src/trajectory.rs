@@ -12,8 +12,8 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-const WARNING: &str = "AReaL: 轨迹导出需要处理；Agent 可继续使用。请在设置 → 数据飞轮或 areal trajectory status 中查看状态。";
-const UNREADABLE: &str = "AReaL: 暂时无法检查轨迹导出状态；Agent 可继续使用。请在设置 → 数据飞轮或 areal trajectory status 中查看状态。";
+const WARNING: &str = "AReaL: 轨迹导出需要处理；Agent 可继续使用。请在设置 → 数据飞轮或 areal-harness trajectory status 中查看状态。";
+const UNREADABLE: &str = "AReaL: 暂时无法检查轨迹导出状态；Agent 可继续使用。请在设置 → 数据飞轮或 areal-harness trajectory status 中查看状态。";
 
 pub struct Monitor {
     stopped: Arc<AtomicBool>,

@@ -52,3 +52,23 @@ pub fn runtime_bin_dir(bin_dir: &std::path::Path) -> std::path::PathBuf {
         bin_dir.to_owned()
     }
 }
+
+/// 新 formula 将完整包放在 keg/libexec，早期版本直接安装在 keg 根目录。
+pub fn homebrew_keg(bundle: &std::path::Path) -> Option<&std::path::Path> {
+    let keg = if bundle.file_name()? == "libexec" {
+        bundle.parent()?
+    } else {
+        bundle
+    };
+    (keg.parent()?.parent()?.file_name()? == "Cellar").then_some(keg)
+}
+
+pub fn cli_entries(prefix: &std::path::Path) -> [std::path::PathBuf; 2] {
+    ["bin/areal-harness", "bin/areal"].map(|entry| prefix.join(entry))
+}
+
+pub fn cli_version(output: &str) -> Option<&str> {
+    output
+        .strip_prefix("areal ")
+        .or_else(|| output.strip_prefix("areal-harness "))
+}

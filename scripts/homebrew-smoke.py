@@ -113,19 +113,23 @@ def main():
     formula(candidate, candidate_beta)
     run(brew, "upgrade", "--formula", selected)
     run(brew, "test", selected)
-    beta_prefix = Path(run(brew, "--prefix", selected, capture=True).strip())
-    cli = beta_prefix / "bin/areal"
+    selected_prefix = Path(run(brew, "--prefix", selected, capture=True).strip())
+    cli = selected_prefix / "bin/areal-harness"
+    assert not os.path.lexists(prefix / "bin/areal")
+    assert not os.path.lexists(selected_prefix / "bin/areal")
+    version = candidate.name.removeprefix("areal-harness-v").removesuffix(f"-{target}.tar.gz")
+    assert run(cli, "--version", capture=True).strip() == f"areal {version}"
     checked = run(cli, "upgrade", "--check", capture=True)
     assert selected in checked, checked
-    if candidate_beta:
-        assert run(prefix / "bin/areal", "--version", capture=True).strip() == "areal 0.1.6", (
-            "beta must not replace stable PATH entry"
-        )
+    stable_version = "0.1.6" if candidate_beta else version
+    assert run(prefix / "bin/areal-harness", "--version", capture=True).strip() == (
+        f"areal {stable_version}"
+    ), "stable PATH entry must track only the stable formula"
     run(
         sys.executable,
         ROOT / "scripts/release-smoke.py",
         "--bundle",
-        beta_prefix,
+        selected_prefix / "libexec",
         "--executable",
         cli,
     )

@@ -4,6 +4,10 @@
 
 AReaL-Harness runs tool-using agents in a local workspace and keeps their conversation history across sessions. The [project README](.github/README.md) introduces the harness, shows [how the components fit together](.github/README.md#architecture), and reports [task outcomes, token use, and time against Codex](.github/README.md#benchmark-results).
 
+> **Upgrading from v0.1.32 or earlier?** From v0.1.33, run `areal-harness` and update your scripts.<br>
+> Use the new release’s installer, even if the old CLI already upgraded the bundle. Homebrew users should run `brew upgrade --formula areal-project/tap/areal`.<br>
+> Check `command -v areal-harness`. The version line still reads `areal <version>`, and your data stays in `~/.areal`.
+
 ## Find a guide
 
 | To… | Start here |

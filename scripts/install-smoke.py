@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,8 +90,10 @@ def main():
     sums = root / "SHA256SUMS"
     sums.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name + "\n")
     prefix = root / "installed bundle"
-    entry = prefix / "bin/areal"
+    entry = prefix / "bin/areal-harness"
+    old = prefix / "bin/areal"
     service = None
+    host = None
     turn = None
     report = {
         "passed": False,
@@ -126,13 +129,14 @@ def main():
     try:
         first = install(prefix)
         assert first.returncode == 0, first.stderr
+        assert not os.path.lexists(old)
         before = entry.resolve()
         # 同一真实二进制的合成旧布局；不冒充已发布旧版本。
         baseline = before.parent.parent.with_name("baseline-fixture")
         before.parent.parent.rename(baseline)
         entry.unlink()
-        entry.symlink_to(baseline / "bin/areal")
-        old_entry = entry.resolve()
+        old.symlink_to(baseline / "bin/areal")
+        old_entry = old.resolve()
         retained = {
             str(p.relative_to(baseline)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in baseline.rglob("*")
@@ -141,7 +145,7 @@ def main():
         service = json.loads(
             run(
                 [
-                    str(entry),
+                    str(old),
                     "service",
                     "ensure",
                     "--json",
@@ -152,6 +156,7 @@ def main():
                 ]
             ).stdout
         )
+        host = json.loads((root / "home/host/host.json").read_text())
         assert service["state"] == "ready", service
         original = {key: service[key] for key in ["serviceId", "generation", "hostPid", "corePid"]}
         config_before = config.read_bytes()
@@ -197,6 +202,7 @@ try {
             )
         installed = install(prefix)
         assert installed.returncode == 0, installed.stderr
+        assert not os.path.lexists(old) and "now areal-harness" in installed.stdout
         observed = json.loads(
             run(
                 [str(entry), "service", "status", "--json", "--instance", service["serviceId"]]
@@ -228,7 +234,12 @@ try {
             "the original active turn completes once without interruption or replay"
         )
         # 新前缀安装不接管另一个安装的后台。
+        foreign = root / "second-prefix/bin/areal"
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(b"RL CLI")
+        original_inode = foreign.stat().st_ino
         second = install(root / "second-prefix")
+        assert foreign.stat().st_ino == original_inode and foreign.read_bytes() == b"RL CLI"
         assert second.returncode == 0, second.stderr
         assert (
             json.loads(
@@ -267,7 +278,7 @@ try {
         if service is not None:
             stopped = run(
                 [
-                    str(entry),
+                    str(old_entry),
                     "service",
                     "stop",
                     "--json",
@@ -280,6 +291,35 @@ try {
             report["cleanupStopExitCode"] = stopped.returncode
             if stopped.returncode != 0:
                 report["passed"] = False
+        # 停止项目服务不会退出用户级 Host，删除隔离目录前核对原代已释放锁。
+        if host is not None:
+            request = str(uuid.uuid4())
+            generation = host["generation"]
+            stopped = run(
+                [
+                    str(old_entry),
+                    "host",
+                    "stop",
+                    "--json",
+                    "--expected-generation",
+                    generation,
+                    "--request-id",
+                    request,
+                ],
+                check=False,
+            )
+            receipt = json.loads(stopped.stdout) if stopped.returncode == 0 else {}
+            report["hostReleased"] = (
+                receipt.get("requestId") == request
+                and receipt.get("state") == "completed"
+                and run(
+                    [str(old_entry), "host", "wait-released", "--generation", generation],
+                    check=False,
+                ).returncode
+                == 0
+            )
+            if not report["hostReleased"]:
+                report["passed"] = False
         model.shutdown()
         model.server_close()
         args.evidence.parent.mkdir(parents=True, exist_ok=True)
@@ -287,6 +327,7 @@ try {
         if report["passed"]:
             shutil.rmtree(root)
         print(json.dumps(report))
+    assert report["passed"], "isolated service or Host cleanup failed"
 
 
 if __name__ == "__main__":

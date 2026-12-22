@@ -188,6 +188,47 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer.verify_archive(archive, sums, archive.name)
 
+    def test_v0132_installer_archive_contract_and_same_version_migration(self):
+        version = "0.1.33"
+        target = installer.TARGETS[(platform.system(), platform.machine())]
+        archive = release.archive(
+            self.bundle(version, target[0], manifest_version=2), self.root / "assets"
+        )
+        # 固定旧安装器的归档约束，不能随新版安装器放宽。
+        with tarfile.open(archive) as package:
+            self.assertTrue(all(m.isdir() or m.isfile() for m in package))
+            self.assertIn("areal/bin/areal", package.getnames())
+            self.assertNotIn("areal/bin/areal-harness", package.getnames())
+        prefix = self.root.resolve() / "prefix"
+        unpacked = installer.extract_bundle(archive, self.root / "unpack")
+        manifest = installer.verify_bundle(unpacked, version, target[0])
+        self.assertEqual(manifest["productVersion"], "areal 0.1.33")
+        final = prefix / f"lib/areal/{version}-{target[2]}"
+        final.parent.mkdir(parents=True)
+        unpacked.rename(final)
+        old = prefix / "bin/areal"
+        old.parent.mkdir()
+        old.symlink_to(final / "bin/areal")
+        self.assertEqual(subprocess.check_output([old, "--version"]), b"areal 0.1.33\n")
+        inode = old.stat().st_ino
+        subprocess.run(
+            [
+                sys.executable,
+                ROOT / "scripts/install.py",
+                "--version",
+                version,
+                "--prefix",
+                prefix,
+                "--archive",
+                archive,
+                "--checksums",
+                archive.with_name(archive.name + ".sha256"),
+            ],
+            check=True,
+        )
+        self.assertFalse(os.path.lexists(old))
+        self.assertEqual((prefix / "bin/areal-harness").stat().st_ino, inode)
+
     def test_manifest_rejects_missing_extra_and_changed_files(self):
         bundle = self.bundle()
         with self.assertRaises(ValueError):
@@ -257,7 +298,12 @@ class ReleaseTests(unittest.TestCase):
         text = output.read_text()
         self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), text)
         self.assertIn("/v0.1.0/" + archive.name, text)
-        self.assertIn('prefix.install "bin", "libexec", "manifest.json", "LICENSE"', text)
+        self.assertIn('libexec.install "bin", "libexec", "manifest.json", "LICENSE"', text)
+        self.assertIn('cp libexec/"LICENSE", prefix/"LICENSE"', text)
+        self.assertIn('assert_path_exists libexec/"LICENSE"', text)
+        self.assertIn('bin.install_symlink libexec/"bin/areal" => "areal-harness"', text)
+        self.assertIn("#{bin}/areal-harness --version", text)
+        self.assertNotIn('prefix.install "bin"', text)
         self.assertNotIn("PLACEHOLDER", text)
 
     def test_formula_platforms_and_beta_are_isolated(self):
@@ -340,7 +386,7 @@ class ReleaseTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Core build identity does not match", result.stderr)
-        self.assertFalse((self.root / "rejected-prefix/bin/areal").exists())
+        self.assertFalse((self.root / "rejected-prefix/bin/areal-harness").exists())
 
     def test_macos_package_preserves_valid_build_signatures_and_rejects_invalid_ones(self):
         repository = self.root / "repository"
@@ -552,16 +598,16 @@ class ReleaseTests(unittest.TestCase):
             ]
             subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(
-                (prefix / "bin/areal").resolve(),
+                (prefix / "bin/areal-harness").resolve(),
                 (prefix / f"lib/areal/{version}-{directory}/bin/areal").resolve(),
             )
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
         self.assertTrue((prefix / f"lib/areal/0.1.0-{directory}/bin/areal").exists())
-        (prefix / "bin/areal").unlink()
-        (prefix / "bin/areal").write_text("user-owned executable")
+        (prefix / "bin/areal-harness").unlink()
+        (prefix / "bin/areal-harness").write_text("user-owned executable")
         command[command.index("--version") + 1] = "0.1.2"
         self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
-        self.assertEqual((prefix / "bin/areal").read_text(), "user-owned executable")
+        self.assertEqual((prefix / "bin/areal-harness").read_text(), "user-owned executable")
 
     def test_release_outputs_are_never_overwritten(self):
         bundle = self.bundle()

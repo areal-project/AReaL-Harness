@@ -57,27 +57,25 @@ impl ServiceInstallation {
         let real = executable
             .canonicalize()
             .with_context(|| format!("resolve service executable {}", executable.display()))?;
-        let keg = real.parent().and_then(Path::parent);
+        let keg = real
+            .parent()
+            .and_then(Path::parent)
+            .and_then(areal_local_service::homebrew_keg);
         let brew_entry = keg.and_then(|keg| {
             let formula = keg.parent()?;
             let cellar = formula.parent()?;
-            if cellar.file_name()? != "Cellar" {
-                return None;
-            }
             let name = formula.file_name()?;
             if name != "areal" && name != "areal-beta" {
                 return None;
             }
-            let entry = cellar.parent()?.join("opt").join(name).join("bin/areal");
-            entry
-                .canonicalize()
-                .is_ok_and(|path| path == real)
-                .then_some(entry)
+            areal_local_service::cli_entries(&cellar.parent()?.join("opt").join(name))
+                .into_iter()
+                .find(|entry| entry.canonicalize().is_ok_and(|path| path == real))
         });
         let stable = brew_entry.unwrap_or_else(|| {
             real.ancestors()
                 .skip(1)
-                .map(|p| p.join("bin/areal"))
+                .flat_map(areal_local_service::cli_entries)
                 .find(|path| path.is_symlink() && path.canonicalize().is_ok_and(|p| p == real))
                 .unwrap_or_else(|| real.clone())
         });
@@ -268,7 +266,7 @@ impl ServiceInstallation {
                     "cannot determine installed Host version; refusing service replacement"
                 );
                 let output = std::str::from_utf8(&output.stdout)?.trim();
-                check(output.strip_prefix("areal ").context(
+                check(areal_local_service::cli_version(output).context(
                     "invalid installed Host version output; refusing service replacement",
                 )?)?;
             }
@@ -615,6 +613,8 @@ mod tests {
         );
         previous.ensure_no_downgrade("0.1.19").unwrap();
         previous.ensure_no_downgrade("0.1.20").unwrap();
+        std::fs::write(&executable, "#!/bin/sh\nprintf 'areal-harness 0.1.19\\n'\n").unwrap();
+        previous.ensure_no_downgrade("0.1.19").unwrap();
         std::fs::write(executable, "#!/bin/sh\nexit 1\n").unwrap();
         assert!(previous.ensure_no_downgrade("0.1.20").is_err());
     }
@@ -669,6 +669,31 @@ mod tests {
         assert!(!temporary.exists());
     }
     #[test]
+    fn homebrew_services_use_opt_for_both_keg_layouts() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().canonicalize().unwrap();
+        for (formula, relative, entry) in [
+            ("areal", "libexec/bin/areal", "bin/areal-harness"),
+            ("areal-beta", "bin/areal", "bin/areal"),
+        ] {
+            let keg = prefix.join("Cellar").join(formula).join("1.0");
+            let exe = keg.join(relative);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, "fixture").unwrap();
+            if relative != entry {
+                std::fs::create_dir(keg.join("bin")).unwrap();
+                symlink(&exe, keg.join(entry)).unwrap();
+            }
+            let opt = prefix.join("opt").join(formula);
+            std::fs::create_dir_all(opt.parent().unwrap()).unwrap();
+            symlink(&keg, &opt).unwrap();
+            let service =
+                ServiceInstallation::at(prefix.join("home"), &prefix.join("agents"), &exe).unwrap();
+            assert_eq!(service.executable, opt.join(entry));
+        }
+    }
+
+    #[test]
     fn installed_stable_entry_survives_a_version_symlink_switch() {
         let root = tempfile::tempdir().unwrap();
         let prefix = root
@@ -683,7 +708,13 @@ mod tests {
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         std::fs::write(version_one.join("areal"), "first").unwrap();
         std::fs::write(version_two.join("areal"), "second").unwrap();
-        let stable = prefix.join("bin/areal");
+        let old = prefix.join("bin/areal");
+        symlink(version_one.join("areal"), &old).unwrap();
+        let original =
+            ServiceInstallation::at(root.path().join("home"), &root.path().join("agents"), &old)
+                .unwrap();
+        assert_eq!(original.executable, old);
+        let stable = prefix.join("bin/areal-harness");
         symlink(version_one.join("areal"), &stable).unwrap();
         let service = ServiceInstallation::at(
             root.path().join("home"),

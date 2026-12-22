@@ -15,11 +15,7 @@ fn installation(executable: &std::path::Path) -> Result<Installation> {
         .context("missing executable directory")?;
     if bin.file_name().is_some_and(|name| name == "bin") {
         let directory = bin.parent().context("missing installation directory")?;
-        if directory
-            .parent()
-            .and_then(|p| p.parent())
-            .is_some_and(|p| p.file_name().is_some_and(|n| n == "Cellar"))
-        {
+        if let Some(directory) = areal_local_service::homebrew_keg(directory) {
             let name = directory
                 .parent()
                 .and_then(|p| p.file_name())
@@ -48,13 +44,16 @@ fn installation(executable: &std::path::Path) -> Result<Installation> {
                 .and_then(|p| p.parent())
                 .and_then(|p| p.parent())
                 .context("invalid installation layout")?;
-            let link = prefix.join("bin/areal");
-            if link.is_symlink() && link.canonicalize()? == executable {
+            if areal_local_service::cli_entries(prefix).iter().any(|link| {
+                link.is_symlink() && link.canonicalize().is_ok_and(|path| path == executable)
+            }) {
                 return Ok(Installation::Standalone(prefix.to_path_buf()));
             }
         }
     }
-    bail!("upgrade requires a Homebrew or installer-managed areal; see the installation guide")
+    bail!(
+        "upgrade requires a Homebrew or installer-managed areal-harness; see the installation guide"
+    )
 }
 
 #[derive(Debug)]
@@ -173,12 +172,12 @@ async fn upgrade_homebrew(source: Homebrew, check: bool) -> Result<()> {
         let services = areal_local_service::list(&areal_local_service::home()?).await?;
         ensure!(
             services.iter().all(|s| s.state == State::Stopped),
-            "finish tasks and stop all shared services before upgrading Homebrew: areal service list"
+            "finish tasks and stop all shared services before upgrading Homebrew: areal-harness service list"
         );
         brew_output(&source, &["update"])?;
     }
     let latest = formula_version(&source)?;
-    println!("areal {current} ({}: {latest})", source.formula);
+    println!("areal-harness {current} ({}: {latest})", source.formula);
     if current == latest || check {
         if !check {
             prepare_host(&latest).await?;
@@ -195,12 +194,16 @@ async fn upgrade_homebrew(source: Homebrew, check: bool) -> Result<()> {
         .status()?;
     ensure!(status.success(), "Homebrew upgrade failed");
     let prefix = brew_output(&source, &["--prefix", &source.formula])?;
-    let installed = PathBuf::from(prefix.trim()).join("bin/areal");
+    let installed = areal_local_service::cli_entries(std::path::Path::new(prefix.trim()))
+        .into_iter()
+        .find(|path| path.is_file())
+        .context("missing Homebrew CLI entry")?;
     let output = Command::new(installed).arg("--version").output()?;
     ensure!(
         output.status.success()
-            && String::from_utf8_lossy(&output.stdout).trim() == format!("areal {latest}"),
-        "Homebrew did not install areal {latest}"
+            && areal_local_service::cli_version(std::str::from_utf8(&output.stdout)?.trim())
+                == Some(latest.as_str()),
+        "Homebrew did not install areal-harness {latest}"
     );
     prepare_host(&latest).await?;
     Ok(())
@@ -230,7 +233,7 @@ async fn prepare_host(target: &str) -> Result<()> {
         .await?;
     println!("{}", serde_json::to_string_pretty(&receipt)?);
     println!(
-        "Host update prepared. Apply explicitly: areal host update apply --target-version {target} --strategy ifIdle"
+        "Host update prepared. Apply explicitly: areal-harness host update apply --target-version {target} --strategy ifIdle"
     );
     Ok(())
 }
@@ -347,7 +350,7 @@ pub async fn release_notice() -> Option<String> {
     };
     newer_release(&latest, current)
         .ok()?
-        .then(|| format!("areal {latest} is available · run areal upgrade"))
+        .then(|| format!("areal-harness {latest} is available · run areal-harness upgrade"))
 }
 
 pub async fn run(check: bool) -> Result<()> {
@@ -359,7 +362,7 @@ pub async fn run(check: bool) -> Result<()> {
     };
     let current = env!("CARGO_PKG_VERSION");
     let latest = published_version(current.contains("-beta."))?;
-    println!("areal {current} (latest published: {latest})");
+    println!("areal-harness {current} (latest published: {latest})");
     if current == latest || check {
         if !check {
             prepare_host(&latest).await?;
@@ -408,6 +411,11 @@ mod tests {
         std::fs::remove_file(prefix.join("bin/areal")).unwrap();
         std::fs::write(prefix.join("bin/areal"), "user-owned").unwrap();
         assert!(installation(&exe).is_err());
+        symlink(&exe, prefix.join("bin/areal-harness")).unwrap();
+        assert!(matches!(
+            installation(&exe).unwrap(),
+            Installation::Standalone(_)
+        ));
     }
 
     #[test]
@@ -484,6 +492,18 @@ mod tests {
             source.brew,
             root.path().canonicalize().unwrap().join("bin/brew")
         );
+        let keg = exe.parent().unwrap().parent().unwrap();
+        let internal = keg.join("libexec/bin/areal");
+        std::fs::create_dir_all(internal.parent().unwrap()).unwrap();
+        std::fs::rename(&exe, &internal).unwrap();
+        symlink(&internal, keg.join("bin/areal-harness")).unwrap();
+        std::fs::create_dir(root.path().join("opt")).unwrap();
+        symlink(keg, root.path().join("opt/areal")).unwrap();
+        let entry = root.path().join("opt/areal/bin/areal-harness");
+        assert!(matches!(
+            installation(&entry).unwrap(),
+            Installation::Homebrew(_)
+        ));
         assert!(brew_newer("0.1.7-beta.10", "0.1.7-beta.2").unwrap());
         assert!(brew_newer("0.1.7-beta.2", "0.1.6").is_err());
         assert!(brew_newer("0.1.7", "0.1.7-beta.2").is_err());

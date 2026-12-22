@@ -23,16 +23,16 @@ Install the CLI with Homebrew on Apple Silicon macOS or x86-64 Linux:
 
 ```sh
 brew install areal-project/tap/areal
-areal --version
+areal-harness --version
 ```
 
 [Configure a model](../docs/guides/configuration.en.md#models-and-limits) that supports streaming and tool calls. From a repository you want to explore, start the terminal UI with a first question:
 
 ```sh
-ASK_PERMISSIONS=1 areal 'Find the test command for this repository and show where it is defined.'
+ASK_PERMISSIONS=1 areal-harness 'Find the test command for this repository and show where it is defined.'
 ```
 
-This requests approval for commands and file changes when starting a new workspace service. Existing services retain their [permission policy](../docs/guides/configuration.en.md#permission-modes). Use `areal exec` for scripts or `areal web` for the browser workbench.
+This requests approval for commands and file changes when starting a new workspace service. Existing services retain their [permission policy](../docs/guides/configuration.en.md#permission-modes). Use `areal-harness exec` for scripts or `areal-harness web` for the browser workbench.
 
 For release bundles and the macOS desktop app, see [Installation](../docs/guides/installation.en.md). To build from source and test without a model key, follow the [developer quickstart](../docs/guides/quickstart.en.md).
 

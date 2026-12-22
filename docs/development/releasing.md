@@ -30,7 +30,7 @@ macOS 完整包还包含独立执行的 Bash（版本与全部源文件校验和
 
 1. 合并发布准备变更；确认选定提交的 PR 检查与本地发行验收通过，并检查当前版本、许可证和迁移说明。
 2. 审阅两平台候选、Homebrew 测试和 Linux 安装日志，确认版本及支持范围。
-3. 在固定提交创建尚未使用的 `v<版本>` tag（预览为 `vX.Y.Z-beta.N`）；tag 必须与 `areal --version` 一致，不覆盖已有 tag。在本机完成两平台构建和验收后，创建 **draft** Release 并上传已验证附件；创建 tag 不触发打包或发布。
+3. 在固定提交创建尚未使用的 `v<版本>` tag（预览为 `vX.Y.Z-beta.N`）；tag 必须与 `areal-harness --version` 一致，不覆盖已有 tag。在本机完成两平台构建和验收后，创建 **draft** Release 并上传已验证附件；创建 tag 不触发打包或发布。
 4. 核对本地 SHA256SUMS、manifest 中的 sourceRevision、profile 和平台，并通过远端附件元数据确认名称、大小与可用的 SHA256 摘要；不再重新下载完整附件作为发布前置。补齐简短中英文 release notes，仅写本次用户可见变化、重要修复与必要升级注意。按实际签名记录 macOS CLI 的身份，不应标为已公证。
 5. 按已有授权公开 draft，再按下方公共 tap 流程同步对应渠道：正式版只更新 `Formula/areal.rb`，beta 只更新 `Formula/areal-beta.rb`。先确认公共仓库、对应 formula 和归档可下载，再提供相应安装命令；同步失败不能声称 Homebrew 可用。
 6. 在 macOS arm64 与 Linux x86_64 的隔离环境，从公共地址验证 Homebrew 首装、旧版升级、实际来源路由、渠道隔离和完整 Runtime，并保留独立安装器回归；记录发行 digest 与最终结果。后续版本重复本流程，不替换已公开版本的归档。
@@ -49,7 +49,7 @@ python3 scripts/release-smoke.py --bundle target/release-bundle/areal
 python3 -m unittest discover -s scripts/tests -p test_release.py
 ```
 
-Homebrew formula 安装 `bin`、`libexec`、LICENSE 和 manifest，避免改变 Core 查找 helper 的相对路径。安装器将不同版本放在不同目录，只原子替换入口符号链接；用户配置与历史不由安装器维护。校验、版本探测或入口提交失败均不得切换旧入口。`install-smoke.py` 在隔离目录用真实完整包/共享服务验证入口更新时保留真实运行中服务的 PID、generation 和完整旧包；本地发行验收必须运行该脚本。普通脚本测试使用合成包覆盖异常，不启动用户服务。
+Homebrew 保留 `areal` 和 `areal-beta` 两个 formula 名。完整包放在 keg 的 `libexec` 下，只导出 `bin/areal-harness`。确认 v0.1.32 安装器仍能解包，且 `areal-harness --version` 输出 `areal <版本>`。安装器将不同版本放在不同目录，只原子替换入口符号链接；用户配置与历史不由安装器维护。校验、版本探测或入口提交失败均不得切换旧入口。`install-smoke.py` 在隔离目录用真实完整包/共享服务验证入口更新时保留真实运行中服务的 PID、generation 和完整旧包；本地发行验收必须运行该脚本。普通脚本测试使用合成包覆盖异常，不启动用户服务。
 
 ## 可选平台适配包
 
@@ -122,7 +122,7 @@ GUI 只支持 macOS arm64 更新，检查和下载由 Electron 持有，后台�
 
 ## 构建身份与 GUI 兼容
 
-`areal build-info` 查询二进制内嵌的 Core revision、dirty 状态和 Rust/Cargo/schema 输入哈希，以及 API/Store 版本。打包先核对输入哈希和 revision；旧二进制不能以新 checkout 身份进入 manifest。格式 2 manifest 保存 coreBuild 和各输入组件的真实字节哈希，sourceRevision 专指 Core 构建身份，不单独声称每个 Runtime 二进制的编译来源。GUI 兼容已有格式 1 包；格式 2 同时要求 coreBuild 与 manifest 的 API、Store 和 revision 一致。GUI 要求 areal.core.v1、匹配平台及支持的持久版本，Store 仍由 Core 读取；源码输入变化后须重新构建再打包。三份 schema 通过 `make desktop-schema-check` 临时生成规范化比较，`make desktop-schemas` 全部生成成功后原子替换。
+`areal-harness build-info` 查询二进制内嵌的 Core revision、dirty 状态和 Rust/Cargo/schema 输入哈希，以及 API/Store 版本。打包先核对输入哈希和 revision；旧二进制不能以新 checkout 身份进入 manifest。格式 2 manifest 保存 coreBuild 和各输入组件的真实字节哈希，sourceRevision 专指 Core 构建身份，不单独声称每个 Runtime 二进制的编译来源。GUI 兼容已有格式 1 包；格式 2 同时要求 coreBuild 与 manifest 的 API、Store 和 revision 一致。GUI 要求 areal.core.v1、匹配平台及支持的持久版本，Store 仍由 Core 读取；源码输入变化后须重新构建再打包。三份 schema 通过 `make desktop-schema-check` 临时生成规范化比较，`make desktop-schemas` 全部生成成功后原子替换。
 
 ## 公共 tap 与渠道同步
 
