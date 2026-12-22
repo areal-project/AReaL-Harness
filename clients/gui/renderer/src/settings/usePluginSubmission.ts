@@ -1,6 +1,10 @@
 import { useRef, useState, type RefObject } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
-import { pluginStoreOperation, type ManagementResponseMap } from "../services.js";
+import {
+  marketplaceRequest,
+  pluginStoreOperation,
+  type ManagementResponseMap,
+} from "../services.js";
 import type {
   PluginCommand,
   PluginMutationRequest,
@@ -49,6 +53,7 @@ type Context = {
   projectId?: string;
   connected: boolean;
   disabled: boolean;
+  marketplaceDisabled: boolean;
   api: PluginCommand;
   mounted: RefObject<boolean>;
   selectedRef: RefObject<string | null>;
@@ -74,9 +79,19 @@ export function usePluginSubmission() {
     if (context.mounted.current) setActivity(null);
   };
   const mutate = async (values: PluginMutationRequest, context: Context) => {
-    if (active.current || context.disabled || !context.connected || !context.projectId) return;
-    active.current = true;
+    if (active.current) return;
     const requestId = crypto.randomUUID();
+    const request = marketplaceRequest(values)
+      ? !context.marketplaceDisabled && { ...values, requestId }
+      : !context.disabled &&
+        context.connected &&
+        context.projectId && {
+          ...values,
+          projectId: context.projectId,
+          requestId,
+        };
+    if (!request) return;
+    active.current = true;
     const original: PluginOperation = {
       mutation: values.operation,
       projectId: context.projectId,
@@ -88,7 +103,7 @@ export function usePluginSubmission() {
     setMessage("");
     context.onPreparing(original);
     try {
-      const result = await context.api({ projectId: context.projectId, ...values, requestId });
+      const result = await context.api(request);
       if (!context.mounted.current) return;
       context.onAccepted(result, original, false);
       window.dispatchEvent(new Event("areal-plugins-changed"));
@@ -115,6 +130,7 @@ export function usePluginSubmission() {
   };
   const recover = async (original: PluginOperation, context: Context) => {
     if (
+      !original.projectId ||
       original.mutation === "pluginAuth" ||
       pluginStoreOperation(original.mutation) ||
       active.current ||

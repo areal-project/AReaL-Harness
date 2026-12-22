@@ -49,7 +49,7 @@ export function PluginCatalogList({
     navigation;
   const { catalog, loading } = reads;
   const { setAdding, setRoot, setAddKind } = form;
-  const { busy, disabled } = operationState;
+  const { busy, disabled, marketplaceDisabled } = operationState;
   const { mutate } = operations;
   const { catalogRevision, audience, marketFor, items, quickAdd } = catalogView;
   const { t } = useI18n();
@@ -211,7 +211,7 @@ export function PluginCatalogList({
               <Button
                 type="button"
                 variant="outline"
-                disabled={disabled}
+                disabled={marketplaceDisabled}
                 onClick={() => {
                   setAddKind(audience === "public" ? "git" : "local");
                   setRoot(

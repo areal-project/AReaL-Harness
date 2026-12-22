@@ -35,7 +35,7 @@ export function PluginSourceDialogs({
     archive,
     setArchive,
   } = form;
-  const { busy, disabled } = operationState;
+  const { busy, disabled, marketplaceDisabled } = operationState;
   const { mutate, recoveryButton, pendingMessage, operationError, operationMessage } = operations;
   const { catalogRevision } = catalogView;
   const { active: panelActive } = options;
@@ -174,7 +174,11 @@ export function PluginSourceDialogs({
               >
                 {t("settings.pluginCenter.cancel")}
               </Button>
-              <Button variant="default" type="submit" disabled={disabled || !root.trim()}>
+              <Button
+                variant="default"
+                type="submit"
+                disabled={marketplaceDisabled || !root.trim()}
+              >
                 {addKind === "git"
                   ? t("settings.pluginCenter.addGit")
                   : t("settings.pluginCenter.chooseDirectory")}

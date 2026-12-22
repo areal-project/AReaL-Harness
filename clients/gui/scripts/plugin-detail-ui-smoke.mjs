@@ -37,7 +37,11 @@ const support=()=>({digest,manifestFormat:'portable1',compatibility:{state:'allo
 const detail=()=>({userConfiguration:{revision:configRevision,missingRequired:mode==='config'&&!tokenConfigured?['TOKEN']:[],fields:mode==='config'?{TITLE:{definition:{type:'string',title:'Title',description:'Public title',required:false,sensitive:false,default:null},configured:!!titleValue,value:titleValue||null},TOKEN:{definition:{type:'string',title:'Token',description:'Private credential',required:true,sensitive:true,default:null},configured:tokenConfigured,value:null}}:{}},developmentLink:null,sourceKind:'local',installedMetadata:installed?installedMetadata():null,componentChoices:{disabledSkills,disabledMcpServers},interface:mode==='catalog-changed'?{developerName:'Candidate developer',longDescription:'Candidate-only description.'}:installedMetadata().interface,revision,id:'github@official',name:'github',displayName:mode==='catalog-changed'?'GitHub Next':'GitHub',description:mode==='catalog-changed'?'Candidate-only description.':'在对话中使用 GitHub。',version:mode==='catalog-changed'?'2.0.0':null,installed,installedVersion:installed?'1.0.0':null,installedDigest:installed?digest:null,installedSkills:installed&&skillsOnly()?[skill]:[],installedOnboardingSkill:mode==='partial'?skill:null,enabled:installed,source:'/fixture/github',sourceDigest:mode==='catalog-changed'?'c'.repeat(64):digest,catalogSource:{type:'local',path:'/fixture/github'},componentSupport:skillsOnly()?{...support(),components:mode==='partial'?support().components.slice(1):[]}:support(),installedComponentSupport:installed?(skillsOnly()?{...support(),components:mode==='partial'?support().components.slice(1):[]}:support()):null,components:skillsOnly()?['skills']:['mcp'],diagnostics:['MCP declarations require explicit digest trust and connection'],skills:skillsOnly()?[skill]:[],onboardingSkill:null});
 const connection=()=>({pluginId:'github@official',installedDigest:digest,state:state==='connected'?'connected':auth==='ready'?'disconnected':'authRequired',trusted:state==='connected',authenticationTiming:'ON_INSTALL',servers:skillsOnly()?[]:[{serverId:'github-mcp',projectEnabled:!disabledMcpServers.includes('github-mcp'),enabled:!disabledMcpServers.includes('github-mcp'),state:disabledMcpServers.includes('github-mcp')?'disabled':state==='connected'?'connected':auth==='ready'?'disconnected':'authRequired',authentication:'required',config:{title:'GitHub MCP',authentication:{},authenticationRequirements:{}}}],connectors:[],diagnostics:[]});
 const action=async(_name,p)=>{calls.push({name:_name,...p});if(_name==='reconcile')return {outcomes:{}};if(_name==='connect'){mode='uninstalled';window.pluginFixture.connected();return {};}switch(p.operation){
-case'pluginStoreSnapshot':{const list={revision,data:[detail(),{...detail(),id:'other@official',name:'other',displayName:'Other Plugin',installedMetadata:{...installedMetadata(),displayName:'Other Plugin'}}],marketplaces:[{name:'official',root:'/fixture',sourceUrl:'https://github.com/openai/plugins'}],errors:[]};return {revision,scope:p.projectId?{kind:'project',workspace:'/fixture'}:{kind:'user'},observedAt:Date.now(),runtimeObserved:false,list,detail:p.id?list.data.find(item=>item.id===p.id)||null:null};}
+case'marketplaceSyncDefault':return {revision};
+case'marketplaceAdd':case'marketplaceAddGit':case'marketplaceUpdate':
+if(p.projectId!==undefined||p.expectedRevision!==revision)throw Error('Unexpected marketplace scope or revision');
+return {revision:++revision};
+case'pluginStoreSnapshot':{const list=mode==='offline-empty'?{revision,data:[],marketplaces:[],errors:[]}:{revision,data:[detail(),{...detail(),id:'other@official',name:'other',displayName:'Other Plugin',installedMetadata:{...installedMetadata(),displayName:'Other Plugin'}}],marketplaces:[{name:'official',root:'/fixture',sourceUrl:'https://github.com/openai/plugins'}],errors:[]};return {revision,scope:p.projectId?{kind:'project',workspace:'/fixture'}:{kind:'user'},observedAt:Date.now(),runtimeObserved:false,list,detail:p.id?list.data.find(item=>item.id===p.id)||null:null};}
 case'pluginStoreDoctor':return {revision,scope:{kind:'user'},observedAt:Date.now(),runtimeObserved:false,data:[],errors:[]};
 case'pluginComponents':return {pluginId:p.id,installedDigest:digest,commands:mode==='templates'?[{componentId:'commands/review.md',name:'github:review',description:'Review a file',argumentHint:'file',installedDigest:digest}]:[],agents:mode==='templates'?[{componentId:'agents/reviewer.md',name:'github:reviewer',description:'Review profile',profile:{id:'plugin-profile',revision:'profile-v1'}}]:[],agentDiagnostics:[],developmentError:null,mcpServers:[],apps:[],appsNeedingAuth:[]};
 case'pluginUserConfigSave':if(p.values.TITLE)titleValue=p.values.TITLE.value;if(p.secrets.TOKEN)tokenConfigured=true;if(p.clearKeys?.includes('TOKEN'))tokenConfigured=false;configRevision++;revision++;return {revision,data:[detail()],marketplaces:[],errors:[]};
@@ -86,6 +90,7 @@ server.middlewares.use(async (req, res, next) => {
 });
 await server.listen();
 const origin = server.resolvedUrls.local[0];
+let detailLoaded = false;
 let browser,
   page,
   passed = false,
@@ -114,8 +119,74 @@ async function capture(name) {
   await page.screenshot({ path: join(evidence, name + ".png"), animations: "disabled" });
   await writeFile(join(evidence, name + ".aria.txt"), await page.locator("body").ariaSnapshot());
 }
+async function checkUserMarketplace() {
+  const start = await page.evaluate(() => {
+    const offset = window.pluginFixture.calls.length;
+    window.pluginFixture.reset("offline-empty");
+    return offset;
+  });
+  const add = button("添加插件市场");
+  await add.waitFor();
+  assert.equal(await add.isEnabled(), true, "public marketplace accepts user sources");
+  assert.equal(await button("添加资源").isEnabled(), true);
+  await capture("user-market-public");
+  await button("添加资源").click();
+  await page.getByRole("menuitem", { name: "添加市场", exact: true }).click();
+  await button("取消").click();
+  await button("刷新市场").click();
+  await page.waitForFunction((offset) => {
+    const calls = window.pluginFixture.calls.slice(offset);
+    return (
+      calls.some((c) => c.operation === "marketplaceSyncDefault" && !c.projectId) &&
+      calls.filter((c) => c.operation === "pluginStoreSnapshot" && !c.projectId).length >= 2
+    );
+  }, start);
+  await add.click();
+  await button("添加 Git 市场").click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await button("市场范围").click();
+  await page.getByRole("menuitemradio", { name: "个人" }).click();
+  await add.click();
+  await page.getByPlaceholder("/path/to/marketplace").fill("/fixture/personal");
+  await button("选择目录").click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await button("管理").click();
+  await page.getByRole("menuitem", { name: "管理已安装" }).click();
+  await page.getByRole("tab", { name: "市场", exact: true }).click();
+  await page.getByText("尚未添加插件市场", { exact: true }).waitFor();
+  await capture("user-market-empty");
+  await page.evaluate(() => window.pluginFixture.language("en"));
+  await page.getByText("No plugin marketplaces added", { exact: true }).waitFor();
+  await page.evaluate(() => window.pluginFixture.language("zh-CN"));
+  await add.click();
+  await button("取消").click();
+  await page.evaluate(() => window.pluginFixture.reset("offline"));
+  await button("查看插件 github@official").waitFor();
+  await button("管理").click();
+  await page.getByRole("menuitem", { name: "管理已安装" }).click();
+  await page.getByRole("tab", { name: "市场", exact: true }).click();
+  await button("刷新 Git 来源版本").click();
+  await page.waitForFunction(() =>
+    window.pluginFixture.calls.some((c) => c.operation === "marketplaceUpdate"),
+  );
+  const writes = await page.evaluate(() =>
+    window.pluginFixture.calls.filter((c) =>
+      ["marketplaceAddGit", "marketplaceAdd", "marketplaceUpdate"].includes(c.operation),
+    ),
+  );
+  assert.deepEqual(
+    writes.map((c) => c.operation),
+    ["marketplaceAddGit", "marketplaceAdd", "marketplaceUpdate"],
+  );
+  assert.equal(writes[1].root, "/fixture/personal");
+  assert.ok(
+    writes.every((c) => !c.projectId && c.requestId && Number.isInteger(c.expectedRevision)),
+  );
+  checks.push("user marketplace registration and settings work without a project");
+}
 async function checkGeometry() {
   const panel = page.getByTestId("plugin-detail-page");
+  assert.equal(detailLoaded, false, "browsing sources does not load the detail panel");
   for (const narrow of [false, true]) {
     await page.setViewportSize(narrow ? { width: 760, height: 820 } : { width: 1260, height: 860 });
     await page.evaluate((narrow) => {
@@ -123,6 +194,9 @@ async function checkGeometry() {
       document.documentElement.style.setProperty("--ui-font-size", narrow ? "18px" : "14px");
     }, narrow);
     await open("partial");
+    assert.equal(detailLoaded, true, "opening a project plugin loads the detail panel");
+    await panel.getByRole("heading", { name: /^GitHub/ }).waitFor();
+    await capture(narrow ? "detail-narrow" : "detail-wide");
     await button("运行设置").click();
     await button("打开设置对话").waitFor();
     await page.evaluate(() => document.fonts.ready);
@@ -269,9 +343,13 @@ try {
   page = await browser.newPage({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1 });
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (/\/PluginDetailPage\.(tsx|js)$/.test(new URL(request.url()).pathname)) detailLoaded = true;
+  });
   await page.goto(origin + "plugin-detail-acceptance.html");
   await page.waitForFunction(() => !!window.pluginFixture);
   if (process.argv.includes("--geometry")) {
+    await checkUserMarketplace();
     await checkGeometry();
   } else if (process.env.AREAL_PLUGIN_PROJECT_RECOVERY_ONLY === "1") {
     await checkProjectRecovery();

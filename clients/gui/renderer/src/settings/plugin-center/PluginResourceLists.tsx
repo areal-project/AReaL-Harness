@@ -1,4 +1,4 @@
-import { Button } from "@areal/ui-web";
+import { Button, EmptyState } from "@areal/ui-web";
 import type { ReactNode } from "react";
 import type { PluginSession } from "./usePluginSession.js";
 import { useI18n } from "../../i18n/IntlProvider.js";
@@ -21,7 +21,7 @@ export function PluginResourceLists({
   isDetail,
 }: {
   workspaceNav: ReactNode;
-  session: Pick<PluginSession, "navigation" | "host" | "reads" | "operationState">;
+  session: Pick<PluginSession, "navigation" | "host" | "reads" | "operationState" | "form">;
   operations: PluginOperations;
   catalogView: PluginCatalogView;
   drafts: PluginDrafts;
@@ -32,8 +32,8 @@ export function PluginResourceLists({
   const { navigation, host, reads, operationState } = session;
   const { route, listRoute, setSelected, query, mcpAddRequest } = navigation;
   const { project } = host;
-  const { refresh } = reads;
-  const { disabled } = operationState;
+  const { refresh, catalog, loading } = reads;
+  const { marketplaceDisabled } = operationState;
   const { mutate } = operations;
   const { catalogRevision, packageSkills, pluginServers, markets } = catalogView;
   const { draftBusy, createSkill } = drafts;
@@ -74,6 +74,22 @@ export function PluginResourceLists({
       )}
       {!isDetail && listRoute.kind === "installed" && listRoute.tab === "markets" && (
         <div className="plugin-compact-list">
+          {!loading && catalog && !markets.length && (
+            <EmptyState
+              icon={<Store size={28} />}
+              title={t("settings.pluginCenter.noMarketplaceAdded")}
+              description={t("settings.pluginCenter.chooseALocalDirectoryOrGitMarketplace")}
+              action={
+                <Button
+                  variant="default"
+                  disabled={marketplaceDisabled}
+                  onClick={() => session.form.setAdding(true)}
+                >
+                  {t("settings.pluginCenter.addPluginMarketplace")}
+                </Button>
+              }
+            />
+          )}
           {markets
             .filter((item) =>
               `${item.name} ${item.sourceUrl || item.root}`
@@ -92,7 +108,7 @@ export function PluginResourceLists({
                 </div>
                 <Button
                   variant="ghost"
-                  disabled={disabled}
+                  disabled={marketplaceDisabled}
                   onClick={() =>
                     void mutate({
                       operation: "marketplaceRemove",
@@ -105,18 +121,20 @@ export function PluginResourceLists({
                 </Button>
               </article>
             ))}
-          <Button
-            variant="outline"
-            disabled={disabled}
-            onClick={() =>
-              void mutate({
-                operation: "marketplaceUpdate",
-                expectedRevision: catalogRevision(),
-              })
-            }
-          >
-            {t("settings.pluginCenter.refreshGitSourceSnapshot")}
-          </Button>
+          {markets.some((item) => item.sourceUrl) && (
+            <Button
+              variant="outline"
+              disabled={marketplaceDisabled}
+              onClick={() =>
+                void mutate({
+                  operation: "marketplaceUpdate",
+                  expectedRevision: catalogRevision(),
+                })
+              }
+            >
+              {t("settings.pluginCenter.refreshGitSourceSnapshot")}
+            </Button>
+          )}
         </div>
       )}
     </>

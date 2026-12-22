@@ -3,7 +3,7 @@ import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot, readProjectService } from "./support/host-observation.mts";
 import { readFixtureHost, settleFixtureHostAfterQuit } from "./application-cleanup.mjs";
-import { readTurnToolDetails } from "./support/tool-history.mjs";
+import { selectCreatedConversation } from "./smoke-navigation.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
 import { appearanceReply, verifyAppearanceSlice } from "./appearance-smoke.mjs";
@@ -139,6 +139,11 @@ const binarySha256AtStart = createHash("sha256")
   .update(await readFile(binary))
   .digest("hex");
 const server = createServer(async (req, res) => {
+  if (req.url === "/preview") {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end('<body style="background:#edf5f1">Browser approval</body>');
+    return;
+  }
   let raw = "";
   for await (const chunk of req) raw += chunk;
   const body = JSON.parse(raw);
@@ -611,24 +616,48 @@ async function focusGeometry(targetPage, target, label) {
   assert.deepEqual(computed, { visible: true, width: "2px", offset: "2px", style: "solid" }, label);
   focusEvidence.push({ label, ...computed });
 }
+// 窗口投影只保留待处理交互，完成后按原请求核对完整记录。
+async function responseFor(request) {
+  const { data } = await call("manage", {
+    operation: "interactions",
+    projectId: pid,
+    threadId: tid,
+  });
+  const responses = data.filter((item) => item.requestId === request.requestId);
+  assert.equal(responses.length, 1, "original request has one authoritative interaction");
+  assert.equal(responses[0].turnId, request.turnId);
+  return responses[0].response;
+}
+async function readToolTurn(turnId) {
+  const read = async () => {
+    const thread = current(await state());
+    assert.equal(thread.id, tid);
+    const turn = thread.turns.find((item) => item.id === turnId);
+    assert.ok(turn, "original tool turn remains available");
+    return turn;
+  };
+  const original = await read();
+  for (const item of original.items) {
+    if (item.type !== "historyDeferred" || item.originalType !== "dynamicToolCall") continue;
+    await page.evaluate(
+      ({ itemId, target }) =>
+        globalThis[Symbol.for("areal.host.read")].reads.loadItem(itemId, target),
+      { itemId: item.id, target: { projectId: pid, threadId: tid } },
+    );
+    assert.equal(
+      (await read()).items.find((entry) => entry.id === item.id)?.type,
+      "dynamicToolCall",
+    );
+  }
+  return read();
+}
 async function assertDecision(request, decision, filename) {
   await until(
     (s) => current(s)?.turns.find((turn) => turn.id === request.turnId)?.status === "completed",
     "original approval turn completed",
   );
-  const snapshot = await state();
-  const responses = project(snapshot).state.interactions[tid].data.filter(
-    (item) => item.requestId === request.requestId,
-  );
-  assert.equal(responses.length, 1, "original request has one authoritative interaction");
-  assert.equal(responses[0].response.decision, decision);
-  const turn = await readTurnToolDetails({
-    command: call,
-    readThread: async () => current(await state()),
-    projectId: pid,
-    threadId: tid,
-    turnId: request.turnId,
-  });
+  assert.equal((await responseFor(request)).decision, decision);
+  const turn = await readToolTurn(request.turnId);
   const calls = turn.items.filter(
     (item) => item.type === "dynamicToolCall" && item.tool === "fs_create",
   );
@@ -703,7 +732,7 @@ async function quit() {
   }
 }
 console.log("Interaction evidence:", scratch);
-let pid, tid;
+let pid, tid, stopBrowser;
 const project = (snapshot) => snapshot.projects.find((item) => item.root === workspace);
 const interaction = (snapshot, kind) =>
   project(snapshot).state.interactions[tid]?.data.findLast(
@@ -817,7 +846,7 @@ try {
           ),
         "admitted turn",
       );
-      tid = Object.values(project(await state()).state.threads).find((t) => t.turns?.length)?.id;
+      tid = await page.getByTestId("areal-workbench").getAttribute("data-thread-id");
       assert.ok(tid, "Core thread created");
       if (taskSlice) {
         await until(() => !!releaseSliceWrite, "model holds tool submission for process evidence");
@@ -834,6 +863,19 @@ try {
       until((s) => current(s)?.turns.at(-1)?.status === "completed", "same turn completed");
     const approval = () => page.getByRole("region", { name: "工具审批", exact: true });
     const question = () => page.getByRole("region", { name: "需要你的回答", exact: true });
+    async function clearPermissionPreset(threadId) {
+      const configuration = project(await state()).configurations[threadId];
+      await call("configure", {
+        projectId: pid,
+        threadId,
+        options: { ...configuration.options, permissionPreset: null },
+      });
+      const updated = await until(
+        (s) => project(s).configurations[threadId]?.revision > configuration.revision,
+        "permission preset revision",
+      );
+      assert.equal(project(updated).configurations[threadId].options.permissionPreset, undefined);
+    }
     if (!focusOnly && !taskSlice) {
       // 本专项覆盖 ASK_PERMISSIONS 的单次/任务/项目授权；新草稿的 autoReview 预设不会要求普通工作区写入审批。
       await send("initialize approval fixture");
@@ -841,13 +883,7 @@ try {
       releaseInitialization();
       releaseInitialization = undefined;
       await done();
-      const configuration = project(await state()).configurations[tid];
-      await call("configure", {
-        projectId: pid,
-        threadId: tid,
-        options: { ...configuration.options, permissionPreset: null },
-      });
-      assert.equal(project(await state()).configurations[tid].options.permissionPreset, undefined);
+      await clearPermissionPreset(tid);
     }
     await send("write:denied.txt");
     if (forcedProfile)
@@ -862,8 +898,28 @@ try {
     await focusGeometry(page, approval(), "GUI approval DecisionCard");
     await shot("01-approval-pending");
     if (taskSlice) await verifySliceConditions(denial, "denied.txt", "denied");
-    assert.equal(await input().isVisible(), false, "approval replaces ordinary input");
+    assert.equal(await input().isVisible(), true, "approval keeps the queue composer visible");
+    assert.equal(await input().isEditable(), true);
     assert.equal(await approval().locator(".decision-card-label").innerText(), "工具");
+    if (!focusOnly && !taskSlice) {
+      const followUp = "审批中排队的后续消息";
+      await input().fill(followUp);
+      await input().press("Enter");
+      const row = page.locator(".composer-queue-row").filter({ hasText: followUp });
+      await row.waitFor();
+      const pending = (s) =>
+        project(s).state.queues[tid]?.items.find(
+          (item) => item.status === "pending" && item.input[0].text === followUp,
+        );
+      const queued = await until(pending, "follow-up queued during approval");
+      assert.equal(interaction(queued, "approval")?.requestId, denial.requestId);
+      assert.equal(await approval().isVisible(), true);
+      await tabTo(page, row.getByRole("button", { name: /删除排队消息/ }));
+      await page.keyboard.press("Enter");
+      await until((s) => !pending(s), "queued follow-up removed");
+      await row.waitFor({ state: "hidden" });
+      checks.push("approval remains pending while a follow-up is queued and removed");
+    }
     await tabTo(page, button("拒绝"));
     await page.keyboard.press("Enter");
     await done();
@@ -875,11 +931,7 @@ try {
     await until((s) => interaction(s, "approval"), "once request");
     const allowance = interaction(await state(), "approval");
     await focusGeometry(page, approval(), "GUI allowOnce DecisionCard");
-    // The hidden Lexical editor is mounted, preserving draft ownership.
-    await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="chat-input"]');
-      if (!el) throw Error("missing retained editor");
-    });
+    assert.equal(await input().isVisible(), true);
     if (!focusOnly && !taskSlice) {
       await button("更多授权范围").click();
       await page.getByRole("menuitem", { name: /本任务允许此操作/ }).waitFor();
@@ -892,7 +944,7 @@ try {
     await done();
     await assertDecision(allowance, "allowOnce", "allowed.txt");
     await approval().waitFor({ state: "hidden" });
-    checks.push("allowOnce writes the requested file and restores the normal composer");
+    checks.push("allowOnce writes the requested file and leaves the composer available");
     if (taskSlice) {
       await page.getByTestId("turn-file-summary").last().waitFor();
       await fullShot("slice-allowed-result");
@@ -904,26 +956,22 @@ try {
     if (!focusOnly && !taskSlice) {
       await send("write:session.txt");
       await until((s) => interaction(s, "approval"), "session request");
+      const sessionRequest = interaction(await state(), "approval");
       await button("更多授权范围").click();
       await page.getByRole("menuitem", { name: /本任务允许此操作/ }).click();
       await done();
       assert.equal(await readFile(join(workspace, "session.txt"), "utf8"), "approved by user");
-      assert.equal(
-        project(await state()).state.interactions[tid].data.at(-1).response.decision,
-        "allowSession",
-      );
+      assert.equal((await responseFor(sessionRequest)).decision, "allowSession");
       checks.push("task scope reaches the original Core approval response");
 
       await send("write:project.txt");
       await until((s) => interaction(s, "approval"), "project request");
+      const projectRequest = interaction(await state(), "approval");
       await button("更多授权范围").click();
       await page.getByRole("menuitem", { name: /本项目允许此操作/ }).click();
       await done();
       assert.equal(await readFile(join(workspace, "project.txt"), "utf8"), "approved by user");
-      assert.equal(
-        project(await state()).state.interactions[tid].data.at(-1).response.decision,
-        "allowProject",
-      );
+      assert.equal((await responseFor(projectRequest)).decision, "allowProject");
       checks.push("project scope reaches the original Core approval response");
 
       const configBefore = project(await state()).configurations[tid];
@@ -954,12 +1002,14 @@ try {
       await until(() => !!releaseWrite, "model holds approval for the user draft");
       releaseWrite();
       await until((s) => interaction(s, "approval"), "draft approval");
-      assert.equal(await input().isVisible(), false);
+      await approval().waitFor();
+      assert.equal(await input().isVisible(), true);
+      assert.equal(await input().innerText(), "保留的后续草稿");
       await button("允许一次").click();
       await done();
       assert.equal(await input().innerText(), "保留的后续草稿");
       await input().fill("");
-      checks.push("ordinary composer draft survives approval replacement without remounting");
+      checks.push("composer draft survives pending approval and resolution");
 
       await send("question:option");
       await until((s) => interaction(s, "question"), "option request");
@@ -992,12 +1042,7 @@ try {
       );
       await question().getByRole("button", { name: "发送", exact: true }).click();
       await done();
-      assert.equal(
-        project(await state()).state.interactions[tid].data.find(
-          (i) => i.requestId === optionRequest.requestId,
-        ).response.answers.choice,
-        "重构",
-      );
+      assert.equal((await responseFor(optionRequest)).answers.choice, "重构");
       await page
         .locator("[data-question-answer]")
         .last()
@@ -1049,6 +1094,7 @@ try {
 
       await send("question:multi");
       await until((s) => interaction(s, "question"), "multi request");
+      const multiRequest = interaction(await state(), "question");
       await page.getByRole("radio", { name: /最小修改/ }).click();
       assert.ok(interaction(await state(), "question"), "multi option does not submit early");
       await question().getByRole("button", { name: "下一题", exact: true }).click();
@@ -1058,10 +1104,10 @@ try {
       await question().getByRole("button", { name: "下一题", exact: true }).click();
       await question().getByRole("button", { name: "发送", exact: true }).click();
       await done();
-      assert.deepEqual(
-        project(await state()).state.interactions[tid].data.at(-1).response.answers,
-        { choice: "最小修改", note: "统一卡片样式" },
-      );
+      assert.deepEqual((await responseFor(multiRequest)).answers, {
+        choice: "最小修改",
+        note: "统一卡片样式",
+      });
       await shot("06-multi-answer");
       checks.push("multiple answers preserve per-question drafts and submit atomically to Core");
 
@@ -1073,20 +1119,58 @@ try {
         .getByText("统一卡片样式", { exact: true })
         .waitFor();
       checks.push("answer bubbles restore from authoritative tool history after renderer reload");
+      // 源码构建没有内置浏览器，按本次项目登记部署与迁移冒烟相同的真实浏览器服务。
+      if (!process.env.AREAL_GUI_EXECUTABLE) {
+        const { HostClient } = require("@areal/client/node");
+        const host = new HostClient();
+        await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
+        const { projects } = await host.status().finally(() => host.close());
+        const matching = projects.filter(
+          ({ registration }) => registration.workspace === workspace,
+        );
+        assert.equal(matching.length, 1);
+        await quit();
+        const { serveSmokeBrowser } =
+          await import("../../../scripts/shared-host-schedule-smoke.mjs");
+        stopBrowser = await serveSmokeBrowser({
+          core: binary,
+          home: env.AREAL_HARNESS_SERVICE_HOME,
+          registration: matching[0].registration,
+        });
+        await launch();
+        await until((s) => project(s)?.state?.connected, "project reconnected to browser Host");
+        assert.equal(project(await state()).id, pid);
+      }
+      // 浏览器能力在创建会话时绑定，普通草稿不保证注册 browser_v1。
+      const browserThread = await call("create", {
+        projectId: pid,
+        requestId: randomUUID(),
+        browserEnabled: true,
+      });
+      await selectCreatedConversation(page, pid, browserThread.threadId);
+      await clearPermissionPreset(browserThread.threadId);
+      await page.keyboard.press("ControlOrMeta+t");
+      const surface = page.locator(".browser-surface");
+      const { openHostPreview } = await import("./conversation-native.mjs");
+      await openHostPreview(page, new URL("/preview", endpoint).href);
+      await surface.getByRole("button", { name: "更多操作", exact: true }).click();
+      await page.getByRole("menuitem", { name: "页面工具", exact: true }).click();
+      await button("交还控制权").click();
+      await button("交还控制权").waitFor({ state: "hidden" });
       await send("browser:describe");
-      await until((s) => interaction(s, "approval"), "native browser approval");
-      assert.equal(interaction(await state(), "approval").tool, "browser_v1");
+      assert.equal(tid, browserThread.threadId);
+      const pendingBrowser = await until(
+        (s) => interaction(s, "approval"),
+        "native browser approval",
+      );
+      const browserRequest = interaction(pendingBrowser, "approval");
+      assert.equal(browserRequest.tool, "browser_v1");
       assert.equal(await approval().locator(".decision-card-label").innerText(), "浏览器");
       await shot("07-browser-approval");
       await button("允许一次").click();
       await done();
-      const browserTurn = await readTurnToolDetails({
-        command: call,
-        readThread: async () => current(await state()),
-        projectId: pid,
-        threadId: tid,
-        turnId: current(await state()).turns.at(-1).id,
-      });
+      assert.equal((await responseFor(browserRequest)).decision, "allowOnce");
+      const browserTurn = await readToolTurn(browserRequest.turnId);
       const browserCall = browserTurn.items.find(
         (i) => i.type === "dynamicToolCall" && i.tool === "browser_v1",
       );
@@ -1179,6 +1263,7 @@ try {
       console.error("Core fixture cleanup:", failure.message);
     }
   }
+  await stopBrowser?.();
   await writeFile(join(scratch, "received.json"), JSON.stringify(received, null, 2));
   server.closeAllConnections();
   await new Promise((r) => server.close(r));

@@ -8,7 +8,7 @@ import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import { reviewDigest, officialMarket } from "./pluginMetadata.js";
 
-const inFlightDefaultMarketSyncs = new Set<string>();
+let syncingDefaultMarket = false;
 export function usePluginCatalog({
   session,
   operations,
@@ -20,7 +20,7 @@ export function usePluginCatalog({
 }) {
   const { navigation, host, reads } = session;
   const { listRoute, setSelected, query } = navigation;
-  const { projectId, connected, api } = host;
+  const { projectId, api } = host;
   const { catalog, allConnections } = reads;
   const { mutate } = operations;
 
@@ -85,29 +85,27 @@ export function usePluginCatalog({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  const defaultMarketAttempted = useRef<string | null>(null);
+  const defaultMarketAttempted = useRef(false);
   useEffect(() => {
     if (!panelActive || listRoute.kind !== "market" || audience !== "public") {
-      defaultMarketAttempted.current = null;
+      defaultMarketAttempted.current = false;
     }
-  }, [panelActive, listRoute.kind, audience, projectId]);
+  }, [panelActive, listRoute.kind, audience]);
   // 打开官方市场时让 Host 登记或按每小时节流拉新内置默认市场；仅对在途与当次打开去重，失败后下次进入可自动重试。
   useEffect(() => {
     if (
       !panelActive ||
-      !connected ||
-      !projectId ||
       !catalog ||
       listRoute.kind !== "market" ||
       audience !== "public" ||
-      defaultMarketAttempted.current === projectId ||
-      inFlightDefaultMarketSyncs.has(projectId)
+      defaultMarketAttempted.current ||
+      syncingDefaultMarket
     )
       return;
-    defaultMarketAttempted.current = projectId;
-    inFlightDefaultMarketSyncs.add(projectId);
+    defaultMarketAttempted.current = true;
+    syncingDefaultMarket = true;
     const expectedRevision = catalog.revision;
-    void api({ operation: "marketplaceSyncDefault", projectId, expectedRevision })
+    void api({ operation: "marketplaceSyncDefault", expectedRevision })
       .then((updated) => {
         if (updated?.revision !== expectedRevision) {
           window.dispatchEvent(new Event("areal-plugins-changed"));
@@ -115,9 +113,9 @@ export function usePluginCatalog({
       })
       .catch(() => {})
       .finally(() => {
-        inFlightDefaultMarketSyncs.delete(projectId);
+        syncingDefaultMarket = false;
       });
-  }, [panelActive, connected, projectId, catalog, listRoute.kind, audience, api]);
+  }, [panelActive, catalog, listRoute.kind, audience, api]);
   // 卡片“添加”：后端判定可直接安装的一键装好；还要配置、核对或登录的进详情页。
   const quickAdd = async (item: PluginDetail) => {
     if (item.status?.nextAction !== "install") return setSelected(item.id);

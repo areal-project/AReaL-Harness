@@ -94,6 +94,7 @@ export type { SidebarItem } from "@areal/workbench/desktop-contract/library-medi
 export { readLibraryRequest } from "@areal/workbench/desktop-contract/library-media";
 export {
   hostPluginStoreParams,
+  marketplaceRequest,
   pluginStoreOperation,
 } from "@areal/workbench/desktop-contract/plugin-store";
 export type {

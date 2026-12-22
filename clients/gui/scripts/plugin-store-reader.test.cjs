@@ -34,6 +34,34 @@ test("offline requests allow a projectless read and reject caller supplied files
   ])
     assert.doesNotThrow(() => validateCommand("manage", request));
 });
+test("user marketplace writes require a revision but no project", () => {
+  for (const fields of [
+    { operation: "marketplaceAdd", root: "/market" },
+    { operation: "marketplaceAddGit", url: "https://example.test/market.git" },
+    { operation: "marketplaceRemove", root: "/market" },
+    { operation: "marketplaceUpdate" },
+  ]) {
+    const request = { ...fields, expectedRevision: 0 };
+    assert.doesNotThrow(() => validateCommand("manage", request));
+    assert.equal(commandSemantics("manage", request).effect, "mutation");
+    assert.throws(() => validateCommand("manage", fields));
+  }
+  assert.throws(() =>
+    validateCommand("manage", {
+      operation: "pluginConfigure",
+      scope: "project",
+      id: "plugin@market",
+      expectedRevision: 0,
+      enabled: true,
+    }),
+  );
+});
+test("default marketplace sync validates user store requests without a desktop IPC operation", () => {
+  const request = { operation: "marketplaceSyncDefault", expectedRevision: 0 };
+  assert.doesNotThrow(() => validateCommand("manage", request));
+  assert.throws(() => validateCommand("manage", { operation: request.operation }));
+  assert.throws(() => commandSemantics("manage", request), { code: "INVALID_DESKTOP_REQUEST" });
+});
 test("read failures and unobserved runtime cannot masquerade as an empty healthy result", () => {
   const request = { operation: "pluginStoreSnapshot" };
   assert.doesNotThrow(() => validateManagementResponse(request, snapshot));

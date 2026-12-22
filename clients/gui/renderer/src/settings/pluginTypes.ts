@@ -20,7 +20,9 @@ export type PluginMutate = (
   request: PluginMutationRequest,
 ) => Promise<ManagementResponseMap[PluginWrite] | undefined>;
 export type PluginSubmission = { mutation: PluginMutation; requestId: string; projectId: string };
-export type PluginOperation = Omit<PluginSubmission, "mutation"> & {
+export type PluginOperation = {
+  requestId: string;
+  projectId?: string;
   mutation: PluginWrite;
   pluginId?: string;
 };

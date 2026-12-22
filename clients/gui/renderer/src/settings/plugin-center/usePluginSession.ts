@@ -176,15 +176,10 @@ export function usePluginSession(
     revision: catalog?.revision,
   });
   const { setPreview, authPending } = controls;
-  const disabled =
-    !connected ||
-    busy ||
-    loading ||
-    !catalog ||
-    !supported ||
-    pending ||
-    authPending ||
-    !!unconfirmedFailure;
+  // 市场登记只需要用户插件库的版本，项目能力仅约束项目操作。
+  const marketplaceDisabled =
+    busy || loading || !catalog || pending || authPending || !!unconfirmedFailure;
+  const disabled = marketplaceDisabled || !connected || !supported;
   const closeDetail = () =>
     navigate(() => {
       restoringList.current = true;
@@ -262,6 +257,7 @@ export function usePluginSession(
     operationState: {
       busy,
       disabled,
+      marketplaceDisabled,
       scope,
       setScope,
       blockingPending,
