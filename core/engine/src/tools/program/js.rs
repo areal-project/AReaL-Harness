@@ -1,5 +1,5 @@
 //! 无宿主 I/O 的一次性 JavaScript 解释器。原生调用由 Core 接管，不开放 QuickJS libc。
-use rquickjs::{Context, Ctx, Exception, Function, Promise, Runtime, Value};
+use rquickjs::{Context, Ctx, Exception, Function, Promise, Runtime};
 use serde_json::Value as Json;
 use std::{sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -142,17 +142,15 @@ pub(super) fn run_with_input(
                 output.source_parse_error = syntax;
                 message
             })?;
-            let finished = loop {
-                if let Some(result) = promise.result::<Value>() {
-                    break result.map(|_| ()).map_err(|e| exception(&ctx, e));
-                }
+            let finished = promise.finish::<()>().map_err(|e| {
                 if cancel.is_cancelled() || Instant::now() >= deadline {
-                    break Err("program cancelled or timed out".into());
+                    "program cancelled or timed out".into()
+                } else if matches!(e, rquickjs::Error::WouldBlock) {
+                    "program awaited a Promise with no producer".into()
+                } else {
+                    exception(&ctx, e)
                 }
-                if !ctx.execute_pending_job() {
-                    break Err("program awaited a Promise with no producer".into());
-                }
-            };
+            });
             let get: Function = runner.get("output").map_err(|e| exception(&ctx, e))?;
             if let Ok(parts) = get.call::<_, String>(()) {
                 output.parts = serde_json::from_str(&parts).unwrap_or_default();
@@ -342,6 +340,27 @@ mod tests {
             cancel,
             deadline,
         )
+    }
+
+    #[test]
+    fn pending_promises_stop_on_empty_queue_or_deadline() {
+        for (code, expected) in [
+            (
+                "await new Promise(() => {});",
+                "program awaited a Promise with no producer",
+            ),
+            ("while (true) await 0;", "program cancelled or timed out"),
+        ] {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let output = run(
+                code.into(),
+                vec![],
+                tx,
+                CancellationToken::new(),
+                Instant::now() + std::time::Duration::from_millis(250),
+            );
+            assert_eq!(output.error.as_deref(), Some(expected));
+        }
     }
 
     #[test]

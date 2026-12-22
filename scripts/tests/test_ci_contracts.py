@@ -36,6 +36,247 @@ timing = load("ci-timing")
 
 
 class CiContracts(unittest.TestCase):
+    def test_daily_macos_event_policy_and_gate(self):
+        docs = scope.impact([".github/README.md", ".github/HELP.md"])
+        self.assertFalse(docs["unknown"] or docs["code"] or docs["audit"])
+        self.assertTrue(scope.impact([".github/other/file.md"])["unknown"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            event = root.parent / "event.json"
+            base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            (root / "Cargo.lock").write_text("version = 4\n")
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "lock")
+            head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            merge = self.merge_checkout(root, base, head)
+            pr = {
+                "number": 42,
+                "base": {"sha": base, "ref": "main", "repo": {"full_name": "owner/repo"}},
+                "head": {"sha": head},
+                "draft": True,
+            }
+            for name, payload, native in [
+                ("pull_request", {"pull_request": pr}, False),
+                ("pull_request", {"pull_request": {**pr, "labels": [{"name": "run-macos"}]}}, True),
+                ("schedule", {}, True),
+                ("workflow_dispatch", {}, True),
+                ("push", {"before": base, "after": merge}, True),
+                ("merge_group", {"merge_group": {"base_sha": base, "head_sha": merge}}, True),
+            ]:
+                event.write_text(json.dumps(payload))
+                env = {**self.pr_environment(event, merge), "GITHUB_EVENT_NAME": name}
+                with self.subTest(event=name, native=native), patch.dict(os.environ, env):
+                    plan = scope.repository_plan(root, daily_macos=True, merge_queue_all_macos=True)
+                    groups = {i["group"] for i in plan["items"]}
+                    self.assertEqual(bool(scope.macos_partitions(plan)), native)
+                    self.assertEqual(
+                        groups & scope.ALL_MACOS_GROUPS,
+                        {"gui-native-checks", "smoke", "native", "gui-build"} if native else set(),
+                    )
+                    self.assertEqual("audit" in groups, name != "pull_request")
+                    self.assertEqual(bool(plan.get("prAdvisory")), name == "pull_request")
+                    self.assertEqual(sum(i["group"] == "verify-tests" for i in plan["items"]), 6)
+                    self.assertTrue({"gui-browser", "gui-unit", "gui-web-core", "relay"} <= groups)
+                    for workflow, jobs in scope.JOB_GROUPS.items():
+                        needs = {}
+                        for job, required in jobs.items():
+                            active = required is None or bool(required & groups)
+                            if job in {"container", "container-full"}:
+                                active &= (
+                                    job == "container-full"
+                                ) == scope.plan_requires_full_container(plan, name)
+                            needs[job] = {"result": "success" if active else "skipped"}
+                        self.assertEqual(
+                            gate.validate_jobs(plan, workflow, needs, event_name=name), []
+                        )
+                        for job in (
+                            ["native-macos"]
+                            if workflow == "verify"
+                            else ["gui", "core-contracts", "smoke"]
+                        ):
+                            for bad in (
+                                ["failure", "skipped", "cancelled"]
+                                if native
+                                else ["failure", "success"]
+                            ):
+                                broken = {**needs, job: {"result": bad}}
+                                self.assertTrue(
+                                    gate.validate_jobs(plan, workflow, broken, event_name=name)
+                                )
+
+    def test_daily_macos_respects_diff_on_main_and_merge_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._init_temp_repo(Path(directory) / "repo")
+            event = root.parent / "event.json"
+            for path, expected in [
+                ("docs/readme.md", set()),
+                ("website/index.html", set()),
+                ("clients/gui/renderer/src/view.css", {"gui-build", "smoke"}),
+                (
+                    "core/engine/src/lib.rs",
+                    {"gui-build", "smoke", "native", "container", "verify-tests"},
+                ),
+            ]:
+                base = scope.git(root, "rev-parse", "HEAD").decode().strip()
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("changed")
+                scope.git(root, "add", path)
+                scope.git(root, "commit", "-qm", path)
+                head = scope.git(root, "rev-parse", "HEAD").decode().strip()
+                for name, payload in [
+                    ("push", {"before": base, "after": head}),
+                    ("merge_group", {"merge_group": {"base_sha": base, "head_sha": head}}),
+                    ("workflow_dispatch", {"inputs": {"comparison_base": base}}),
+                ]:
+                    event.write_text(json.dumps(payload))
+                    with (
+                        self.subTest(path=path, event=name),
+                        patch.dict(
+                            os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME=name
+                        ),
+                    ):
+                        plan = scope.repository_plan(root, daily_macos=True)
+                        groups = {item["group"] for item in plan["items"]}
+                        self.assertEqual(
+                            groups & {"gui-build", "smoke", "native", "container", "verify-tests"},
+                            expected,
+                        )
+                        if not expected:
+                            self.assertEqual(groups, {"early"})
+
+    def test_ci_reverse_dependencies_and_nextest(self):
+        paths = ["core/engine/src/lib.rs"]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, PATH=""):
+            root = Path(directory)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["core/*", "clients/cli", "runtime/exec-native"]\n'
+                '[workspace.dependencies]\nbackend = { package = "areal-engine", path = "core/engine" }\n'
+            )
+            fixtures = {
+                "core/engine": '[dependencies]\nhost = { package = "areal-host", optional = true }',
+                "core/host": "[target.'cfg(unix)'.build-dependencies]\nbackend.workspace = true",
+                "clients/cli": '[dev-dependencies]\nareal-host = "1"',
+                "core/config": "",
+                "runtime/exec-native": "[target.'cfg(windows)'.dependencies]\nareal-host = \"1\"",
+            }
+            for member, deps in fixtures.items():
+                (root / member).mkdir(parents=True)
+                name = (
+                    member.replace("/", "-") if member.startswith("runtime/") else Path(member).name
+                )
+                (root / member / "Cargo.toml").write_text(
+                    f'[package]\nname = "areal-{name}"\n{deps}\n'
+                )
+            shards = [{"packages": ["areal-engine", "areal-host", "areal-cli", "areal-config"]}]
+            with patch.object(scope, "RUST_TEST_SHARDS", shards):
+                _, reverse = scope.rust_workspace_graph(root)
+                self.assertEqual(
+                    reverse["areal-host"],
+                    {"areal-engine", "areal-cli", "areal-runtime-exec-native"},
+                )
+                selected = scope.rust_reverse_dependencies(root, paths)
+                self.assertEqual(selected, {"areal-engine", "areal-host", "areal-cli"})
+                self.assertEqual(
+                    scope.rust_reverse_dependencies(root, paths + ["core/config/Cargo.toml"]),
+                    selected | {"areal-config"},
+                )
+                self.assertEqual(
+                    scope.rust_reverse_dependencies(root, ["clients/cli/src/main.rs"]),
+                    {"areal-cli"},
+                )
+                for extra in (
+                    "Cargo.toml",
+                    "Cargo.lock",
+                    ".cargo/config.toml",
+                    "rust-toolchain.toml",
+                    "scripts/a.py",
+                    "schemas/a",
+                    ".github/README.md",
+                    "core/no-owner",
+                    "runtime/exec-native/src/lib.rs",
+                ):
+                    self.assertIsNone(scope.rust_reverse_dependencies(root, paths + [extra]))
+                (root / "core/config/Cargo.toml").write_text("[broken")
+                self.assertIsNone(scope.rust_reverse_dependencies(root, paths))
+                (root / "core/config/Cargo.toml").unlink()
+                self.assertIsNone(scope.rust_reverse_dependencies(root, paths))
+            self.assertEqual(
+                scope.rust_reverse_dependencies(ROOT, ["clients/cli/src/main.rs"]), {"areal-cli"}
+            )
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        plan = scope.build_plan(paths, {"baseRevision": "base"}, manifest, rust_packages=selected)
+        shards = {i["id"]: i["command"] for i in plan["items"] if i["group"] == "verify-tests"}
+        self.assertEqual(len(shards), 5)
+        self.assertNotIn("rust-tests:runtime", shards)
+        self.assertEqual(shards["rust-tests:host"][-1], "package(areal-host) | package(areal-cli)")
+        self.assertTrue(all(cmd[3:5] == ["--profile", "ci"] for cmd in shards.values()))
+        self.assertIn(
+            "missing required check rust-tests:host", gate.validate(plan, [], {"verify-tests"})
+        )
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text())
+        ci = config["profile"]["ci"]
+        self.assertEqual(ci["retries"], {"backoff": "fixed", "count": 1, "delay": "1s"})
+        self.assertEqual(ci["overrides"][0]["priority"], 100)
+        self.assertIn("terminate-after", ci["slow-timeout"])
+        self.assertEqual(ci["junit"]["path"], "junit.xml")
+        self.assertIn(
+            config["test-groups"][ci["overrides"][1]["test-group"]]["max-threads"], (1, 2)
+        )
+
+    def test_daily_workflow_and_cache_contracts(self):
+        workflows = ROOT / ".github/workflows"
+        for name in ("gui", "ci", "nsh", "dependency-audit"):
+            text = (workflows / f"{name}.yml").read_text()
+            self.assertIn("  schedule:", text)
+            self.assertIn("  workflow_dispatch:", text)
+        for workflow in sorted(workflows.glob("*.yml")):
+            name = workflow.stem
+            text = workflow.read_text()
+            with self.subTest(workflow=name):
+                self.assertNotIn("actions/cache@", text)
+                self.assertNotRegex(text, r"(?m)^ +cache: ")
+                for step in re.split(r"(?m)^ +- ", text):
+                    if "actions/cache/save@" in step or "cache-to:" in step:
+                        self.assertIn("github.ref == 'refs/heads/main'", step)
+                    if "actions/setup-node@" in step:
+                        self.assertIn("package-manager-cache: false", step)
+            if name in {"ci", "gui"}:
+                self.assertIn("labeled, unlabeled", text)
+                self.assertIn("ci-scope.py --daily-macos", text)
+                self.assertIn("ci-gate.py --daily-macos", text)
+                self.assertNotIn("github.event_name != 'schedule'", text)
+        ci = (workflows / "ci.yml").read_text()
+        self.assertIn("- &container-npm-cache\n        uses: ./.github/actions/shared-cache", ci)
+        self.assertIn("- *container-node\n      - *container-npm-cache", ci)
+        self.assertIn("name: PR dependency advisories (non-blocking)", ci)
+        action = (ROOT / ".github/actions/shared-cache/action.yml").read_text()
+        for op, suffix in (("!=", "/restore"), ("==", "")):
+            self.assertRegex(
+                action,
+                rf"if: github.ref {op} 'refs/heads/main'\n      uses: actions/cache{suffix}@[a-f0-9]{{40}}\n",
+            )
+        self.assertIn(
+            "continue-on-error: ${{ github.event_name == 'pull_request' }}",
+            (workflows / "dependency-audit.yml").read_text(),
+        )
+        self.assertIn("needs: [scope, dependencies]", (workflows / "release.yml").read_text())
+        self.assertIn(
+            "Verify, GUI checks, NSH, Dependency audit", (workflows / "ci-red-main.yml").read_text()
+        )
+        for result in ("success", "failure", "skipped"):
+            env = dict(
+                NEEDED="true",
+                SCOPE_RESULT="success",
+                WORK_RESULT="success",
+                HOMEBREW_RESULT="success",
+                AUDIT_RESULT=result,
+            )
+            with (
+                patch.dict(os.environ, env),
+                patch.object(sys, "argv", ["ci-gate.py", "--workflow", "release"]),
+            ):
+                self.assertEqual(gate.main(), 0 if result == "success" else 1)
+
     def test_tracked_docs_cannot_link_ignored_or_untracked_markdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -59,7 +300,7 @@ class CiContracts(unittest.TestCase):
     def test_red_main_issue_changes_only_for_the_current_completed_attempt(self):
         workflow = (ROOT / ".github/workflows/ci-red-main.yml").read_text()
         self.assertIn(
-            "    if: github.event.workflow_run.event == 'push' && "
+            "    if: (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && "
             "(github.event.workflow_run.conclusion == 'failure' || "
             "github.event.workflow_run.conclusion == 'success')\n",
             workflow,
@@ -103,6 +344,7 @@ class CiContracts(unittest.TestCase):
                 "COMMAND_LOG": str(log),
                 "GH_REPO": "fixture/repo",
                 "OWNER": "fixture",
+                "EVENT": "push",
                 "WORKFLOW": "GUI checks",
                 "WORKFLOW_ID": "200",
                 "RUN_ID": "100",
@@ -115,6 +357,7 @@ class CiContracts(unittest.TestCase):
             }
             for changes, expected in [
                 ({"MAIN_SHA": "newer"}, None),
+                ({"EVENT": "schedule", "MAIN_SHA": "newer"}, ["issue", "close"]),
                 ({"LATEST_RUN": "101\t1\tcompleted\tfailure"}, None),
                 ({"LATEST_RUN": "100\t2\tcompleted\tfailure"}, None),
                 ({"LATEST_RUN": "100\t1\tin_progress\t"}, None),
@@ -887,10 +1130,8 @@ class CiContracts(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(output.read_text(), f"parallel={expected}\n")
 
-    def test_verify_and_gui_cancel_only_same_pr_or_main_push(self):
-        # merge_group、workflow_dispatch 和其他分支的 push 均须落到独立的 run ID。
-        main_push = "(github.event_name == 'push' && github.ref == 'refs/heads/main')"
-        for name in ("ci", "gui"):
+    def test_only_same_pr_runs_cancel_each_other(self):
+        for name in ("ci", "gui", "nsh"):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
             concurrency = workflow.split("concurrency:\n", 1)[1].split("\njobs:", 1)[0]
             with self.subTest(workflow=name):
@@ -898,11 +1139,8 @@ class CiContracts(unittest.TestCase):
                     concurrency,
                     "  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && "
                     "format('pr-{0}', github.event.pull_request.number) || "
-                    + main_push
-                    + " && 'push-main' || format('run-{0}', github.run_id) }}\n"
-                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
-                    + main_push
-                    + " }}\n",
+                    "format('run-{0}', github.run_id) }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
                 )
 
     def test_workflow_lint_and_provider_config_cancel_only_superseded_pr_runs(self):
@@ -2711,6 +2949,60 @@ class CiContracts(unittest.TestCase):
                 self.assertIn("host-protocol", ids)
                 self.assertIn("desktop-ipc-freeze", ids)
 
+    def test_portable_consumers_preserve_verified_ui_without_task_cache(self):
+        plan, _ = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
+        suites = {
+            "gui-design-contracts": "verify:design",
+            "gui-types": "typecheck",
+            "gui-public": "verify:ci",
+        }
+        names = ["gui-check", *suites, "gui-regressions"]
+        consumers = [item for item in plan["items"] if item["id"] in names]
+        self.assertEqual([item["id"] for item in consumers], names)
+        scripts = json.loads((ROOT / "clients/gui/package.json").read_text())["scripts"]
+        for item in consumers:
+            self.assertEqual(item["dependsOn"], ["portable:desktop", "portable:ui"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for package in ("ui-web", "harness-ui", "ui-contracts", "ui-tokens"):
+                path = root / "clients/gui/packages" / package / "dist/index.js"
+                path.parent.mkdir(parents=True)
+                path.write_text("producer")
+            ui = preflight.artifacts({"id": "portable:ui"}, root)
+            build = {
+                "identity": preflight.verification_evidence.current_identity(plan),
+                "results": [
+                    {"id": "portable:desktop", "status": "passed"},
+                    {"id": "portable:ui", "status": "passed", "artifacts": ui},
+                ],
+            }
+
+            def run(command, **kwargs):
+                # 本地脚本默认构建依赖。模拟无缓存时重建产生不同字节。
+                if command[3:] in (["run", script] for script in suites.values()):
+                    (root / next(iter(ui))).write_text("rebuilt")
+                return subprocess.CompletedProcess(command, 0)
+
+            report = preflight.run_plan(
+                plan,
+                root,
+                consumers,
+                root / "checks",
+                runner=run,
+                dependencies=[build],
+                input_probe=lambda: plan["source"]["inputHash"],
+                platform="linux",
+            )
+            self.assertEqual(report["status"], "passed", report["results"])
+            self.assertEqual(preflight.artifacts({"id": "portable:ui"}, root), ui)
+            for item in consumers:
+                if item["id"] in suites:
+                    local = scripts[suites[item["id"]]].split()
+                    self.assertEqual(
+                        item["command"][3:],
+                        ["exec", *local[:2], "--ignore-depends-on", *local[2:]],
+                    )
+
     def test_gui_unit_split_renderer_boundary_and_exact_once_regressions_coverage(self):
         plan, reports = self.gate_fixture(("clients/gui/renderer/src/App.tsx",))
         items = {item["id"]: item for item in plan["items"]}
@@ -2773,7 +3065,7 @@ class CiContracts(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", linux_build)
         audit_text = (ROOT / ".github/workflows/dependency-audit.yml").read_text()
         self.assertIn(
-            "fetch-depth: ${{ github.event_name == 'workflow_call' && inputs.plan_artifact != '' && 1 || 0 }}",
+            "fetch-depth: 1",
             audit_text,
         )
 
@@ -3810,6 +4102,7 @@ class CiContracts(unittest.TestCase):
             [(["pr-all-macos"], 0), (["full-native"], 1)],
         )
         self.assertEqual(timing.planned_tier([native]), "unknown")
+        self.assertEqual(timing.planned_tier([summary("pr-linux")]), "pr-linux")
 
     def test_all_macos_requires_live_queue_and_required_actions_from_same_ruleset(self):
         rules = self.queue_rules()
@@ -4483,6 +4776,7 @@ class CiContracts(unittest.TestCase):
                         "SCOPE_RESULT": "success",
                         "WORK_RESULT": "skipped",
                         "HOMEBREW_RESULT": "skipped",
+                        "AUDIT_RESULT": "skipped",
                     },
                 ),
                 patch.object(sys, "argv", ["ci-gate.py", "--workflow", "release"]),

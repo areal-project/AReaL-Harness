@@ -64,6 +64,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - &core-key
         name: Compute canonical Core key
         id: core-key
@@ -121,14 +122,14 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Restore verified private Bash build
         if: steps.core-verify.outputs.verified != 'true'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
       - name: Locate GUI dependency cache
         id: tools
         run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      - uses: ./.github/actions/shared-cache
         with:
           path: |
             ${{ steps.tools.outputs.store }}
@@ -205,15 +206,18 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - *core-key
       - *core-restore
       - *core-verify
       - *rust-env
       - *sccache-restore
       - name: Restore cached bubblewrap packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/bwrap-debs
           key: bwrap-deb-ubuntu-24.04-${{ runner.arch }}-v1

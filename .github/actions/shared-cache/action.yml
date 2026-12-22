@@ -1,0 +1,32 @@
+name: Main-owned dependency cache
+description: Restore on every ref and publish only after successful main runs
+inputs:
+  key:
+    required: true
+    description: Exact cache key
+  path:
+    required: true
+    description: Cache paths or pnpm-store for the active pnpm installation
+  restore-keys:
+    required: false
+    default: ''
+    description: Ordered fallback prefixes
+runs:
+  using: composite
+  steps:
+    - id: pnpm
+      if: inputs.path == 'pnpm-store'
+      shell: bash
+      run: echo "store=$(pnpm --dir clients/gui store path --silent)" >> "$GITHUB_OUTPUT"
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: ${{ steps.pnpm.outputs.store || inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: ${{ steps.pnpm.outputs.store || inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}

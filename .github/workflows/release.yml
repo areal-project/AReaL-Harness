@@ -33,8 +33,13 @@ jobs:
       - id: scope
         run: python3 scripts/ci-scope.py
 
-  bundle:
+  dependencies:
     needs: scope
+    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.release == 'true'
+    uses: ./.github/workflows/dependency-audit.yml
+
+  bundle:
+    needs: [scope, dependencies]
     if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.release == 'true'
     name: Bundle and install (${{ matrix.target }})
     strategy:
@@ -60,6 +65,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - name: Build prerequisites
         run: |
           mkdir -p target/ci
@@ -226,6 +232,7 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
+          package-manager-cache: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: release-x86_64-unknown-linux-gnu
@@ -290,7 +297,7 @@ jobs:
 
   gate:
     name: Release gate
-    needs: [scope, bundle, linux_homebrew]
+    needs: [scope, dependencies, bundle, linux_homebrew]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -305,6 +312,7 @@ jobs:
         env:
           GATE_KIND: release
           SCOPE_RESULT: ${{ needs.scope.result }}
+          AUDIT_RESULT: ${{ needs.dependencies.result }}
           WORK_RESULT: ${{ needs.bundle.result }}
           HOMEBREW_RESULT: ${{ needs.linux_homebrew.result }}
           NEEDED: ${{ github.event_name == 'workflow_dispatch' && needs.scope.outputs.release || 'false' }}

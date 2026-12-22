@@ -1,6 +1,9 @@
 name: NSH
 
 on:
+  schedule:
+    - cron: '15 19 * * *'
+  workflow_dispatch:
   pull_request:
     paths: &nsh-paths
       - 'clients/nsh/**'
@@ -15,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'push-main' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   macos-nsh:
@@ -40,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      - uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/nsh-macos-arm64.tar.gz
           key: nsh-cli-${{ runner.arch }}-${{ env.NSH_SHA256 }}
@@ -55,7 +58,7 @@ jobs:
           tar -xzf "$archive"
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
       - name: Restore pinned CI Rust tools
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/ci-rust-tools
           key: ci-rust-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-rust-tools.py') }}
@@ -77,14 +80,14 @@ jobs:
           debug = 0
           TOML
       - name: Cache NSH compiler outputs
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: ${{ runner.temp }}/nsh-sccache
           key: nsh-sccache-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_VERSION }}-${{ hashFiles('clients/nsh/rust-toolchain.toml', 'clients/nsh/nsh.lock', 'clients/nsh/**/Cargo.lock') }}
           restore-keys: |
             nsh-sccache-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_VERSION }}-
       - name: Cache Cargo registry and Git sources
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: |
             ~/.cargo/registry/index
@@ -94,7 +97,7 @@ jobs:
           restore-keys: |
             nsh-cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Cache NSH build directory
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        uses: ./.github/actions/shared-cache
         with:
           path: clients/nsh/target
           key: nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ env.NSH_VERSION }}-${{ hashFiles('clients/nsh/rust-toolchain.toml', 'clients/nsh/nsh.lock', 'clients/nsh/**/Cargo.lock', 'clients/nsh/patches/**') }}
@@ -104,8 +107,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.22.1'
-          cache: pnpm
-          cache-dependency-path: clients/gui/pnpm-lock.yaml
+          package-manager-cache: false
+      - uses: ./.github/actions/shared-cache
+        with:
+          path: pnpm-store
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
       - name: Check shared tokens
         run: |
           cd ../gui

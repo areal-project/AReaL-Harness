@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 JOURNEY_MANIFEST = ROOT / "clients/gui/scripts/journey-manifest.json"
@@ -526,13 +527,13 @@ def impact(paths):
                     ".mobilebuildmcp/",
                 )
             )
+            or (Path(path).parent == Path(".github") and path.endswith(".md"))
             or path.startswith("tests/guides/")
             and path.endswith(".md")
             or path
             in {
                 ".editorconfig",
                 ".gitattributes",
-                ".github/PULL_REQUEST_TEMPLATE.md",
                 ".gitignore",
                 ".mbx.toml",
                 ".prettierignore",
@@ -933,7 +934,71 @@ def eligible_for_all_macos(paths, affected):
     return macos_blocker(paths, affected) is None
 
 
-def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False):
+def rust_workspace_graph(root):
+    """计划和门禁直接读取同一检出的清单，避免 rustup 下载或超时影响计划哈希。"""
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    shared = workspace.get("dependencies", {})
+    owners = {}
+    dependencies = {}
+    for pattern in workspace["members"]:
+        if ".." in Path(pattern).parts or Path(pattern).is_absolute():
+            raise ValueError("workspace member outside repository")
+        directories = root.glob(pattern) if any(c in pattern for c in "*?[") else [root / pattern]
+        for directory in directories:
+            relative = directory.relative_to(root)
+            if relative in owners:
+                continue
+            manifest = tomllib.loads((directory / "Cargo.toml").read_text(encoding="utf-8"))
+            name = manifest["package"]["name"]
+            if name in dependencies:
+                raise ValueError("duplicate workspace package")
+            owners[relative] = name
+            dependencies[name] = set()
+            # 所有目标及可选依赖都计入，避免在规划机上按当前平台漏选测试。
+            for table in (manifest, *manifest.get("target", {}).values()):
+                for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                    for alias, spec in table.get(kind, {}).items():
+                        if isinstance(spec, dict) and spec.get("workspace"):
+                            spec = shared[alias]
+                        dependency = spec.get("package", alias) if isinstance(spec, dict) else alias
+                        dependencies[name].add(dependency)
+    reverse = {name: set() for name in dependencies}
+    for name, required in dependencies.items():
+        for dependency in required & reverse.keys():
+            reverse[dependency].add(name)
+    return owners, reverse
+
+
+def rust_reverse_dependencies(root, paths):
+    """只有所有输入都能归属已分片的工作区成员时，才缩小测试范围。"""
+    if not paths or any(not p.startswith(("core/", "runtime/", "clients/")) for p in paths):
+        return None
+    try:
+        owners, reverse = rust_workspace_graph(root)
+        portable = {name for shard in RUST_TEST_SHARDS for name in shard["packages"]}
+        if set(owners.values()) != portable | {"areal-runtime-exec-native"}:
+            return None
+        selected = set()
+        for path in paths:
+            matches = [
+                name for directory, name in owners.items() if Path(path).is_relative_to(directory)
+            ]
+            if len(matches) != 1 or ".." in Path(path).parts or matches[0] not in portable:
+                return None
+            selected.add(matches[0])
+        pending = list(selected)
+        while pending:
+            for dependent in reverse[pending.pop()] - selected:
+                selected.add(dependent)
+                pending.append(dependent)
+        return selected & portable
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def repository_plan(
+    root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False, daily_macos=False
+):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     event_name = os.environ.get("GITHUB_EVENT_NAME") or ""
@@ -1064,13 +1129,18 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
     trusted_pr = bool(pr_info and not pr_info["fallbackReason"])
     governance = None
-    if pr_info:
+    if pr_info and not daily_macos:
         governance = queue_proof(
             os.environ.get("GITHUB_REPOSITORY"),
             os.environ.get("MERGE_QUEUE_RULES"),
             os.environ.get("MERGE_QUEUE_RULESET"),
         )
-    verified = trusted_pr and verified_queue(governance)
+    verified = not daily_macos and trusted_pr and verified_queue(governance)
+    routine_pr = (
+        daily_macos
+        and event_name == "pull_request"
+        and not any(label["name"] == "run-macos" for label in pr.get("labels", []))
+    )
     # 两个开关都需要可信 PR 与相同治理证明，扩展策略失败不能退回旧白名单。
     plan = build_plan(
         sorted(set(paths)),
@@ -1086,9 +1156,18 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
         ),
         queue_governance=governance if verified and merge_queue_all_macos else None,
         trusted_pr=trusted_pr,
+        rust_packages=rust_reverse_dependencies(root, safety_paths or paths)
+        if trusted_pr and selection_mode == "diff" and not impact(safety_paths or paths)["unknown"]
+        else None,
+        require_native=daily_macos
+        and not routine_pr
+        and (
+            event_name == "pull_request"
+            or (event_name in {"schedule", "workflow_dispatch"} and selection_mode != "diff")
+        ),
         safety_paths=safety_paths,
     )
-    if pr_info:
+    if pr_info and not daily_macos:
         tiering = plan["tiering"]
         blocker = pr_info["fallbackReason"] or macos_blocker(paths, impact(paths))
         if plan["fallbackPaths"]:
@@ -1102,6 +1181,18 @@ def repository_plan(root, base=None, *, merge_queue_tiering=False, merge_queue_a
         )
         tiering["reason"] = tiering["fallbackReason"] or tiering["tier"]
         tiering["governanceProof"] = governance
+        plan["planHash"] = canonical_plan_hash(plan)
+    if daily_macos and event_name == "pull_request":
+        # 先校验完整旅程定义，再明确记录本次不执行的原生检查，不能伪造通过回执。
+        omitted = {"audit"}
+        if routine_pr:
+            omitted.update(ALL_MACOS_GROUPS)
+            plan["tiering"].update(tier="pr-linux", reason="daily-macos", fallbackReason=None)
+        plan["prAdvisory"] = any(item["group"] == "audit" for item in plan["items"])
+        plan["dailyMacOS"] = [
+            item["id"] for item in plan["items"] if routine_pr and item["group"] in ALL_MACOS_GROUPS
+        ]
+        plan["items"] = [item for item in plan["items"] if item["group"] not in omitted]
         plan["planHash"] = canonical_plan_hash(plan)
     if fallback:
         plan["selectionFallback"] = "comparison unavailable; every tracked input selected"
@@ -1119,6 +1210,8 @@ def build_plan(
     merge_queue_tiering=False,
     queue_governance=None,
     trusted_pr=False,
+    rust_packages=None,
+    require_native=False,
     safety_paths=None,
 ):
     """计划不接收环境能力；缺少前提只能产生 blocked，不能删项。"""
@@ -1126,6 +1219,8 @@ def build_plan(
         comparison_base = source.get("baseRevision")
     selection = safety_paths if safety_paths is not None else paths
     affected = impact(selection)
+    if require_native:
+        affected.update(verify=True, gui=True)
     items = []
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
@@ -1367,16 +1462,19 @@ def build_plan(
             ("node-24.22.1",),
             phase="full",
         )
+        # preflight 已按摘要校验 desktop 和 ui。消费端没有生产端的任务缓存，
+        # 直接执行检查，避免 Vite+ 递归重建并覆盖后续检查要复用的产物。
+        suite = ["exec", "vp", "run", "--ignore-depends-on"]
         for name, command, needs_base in (
-            ("gui-check", "check", True),
-            ("gui-design-contracts", "verify:design", True),
-            ("gui-types", "typecheck", False),
-            ("gui-public", "verify:ci", True),
-            ("gui-regressions", "test:regressions", False),
+            ("gui-check", ["run", "check"], True),
+            ("gui-design-contracts", [*suite, "design-suite"], True),
+            ("gui-types", [*suite, "types-suite"], False),
+            ("gui-public", [*suite, "verify-ci-suite"], True),
+            ("gui-regressions", ["run", "test:regressions"], False),
         ):
             add(
                 name,
-                ["pnpm", "--dir", "clients/gui", "run", command],
+                ["pnpm", "--dir", "clients/gui", *command],
                 "gui-portable",
                 (desktop, ui),
                 phase="commit",
@@ -1487,11 +1585,18 @@ def build_plan(
                 platforms=("linux",),
             )
         for shard in RUST_TEST_SHARDS:
-            filter_expr = " | ".join(f"package({package})" for package in shard["packages"])
+            packages = [
+                name for name in shard["packages"] if rust_packages is None or name in rust_packages
+            ]
+            if not packages:
+                continue
+            filter_expr = " | ".join(f"package({package})" for package in packages)
             command = [
                 "cargo",
                 "nextest",
                 "run",
+                "--profile",
+                "ci",
                 "--archive-file",
                 shard["archive_file"],
                 "--workspace-remap",
@@ -1862,6 +1967,7 @@ def build_plan(
     if (
         selection_mode == "diff"
         and affected["gui"]
+        and not require_native
         and not affected["audit"]
         and not affected_journeys
         and all(
@@ -2136,6 +2242,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
+    parser.add_argument("--daily-macos", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "target/ci/plan.json")
     parser.add_argument(
         "--merge-queue-tiering",
@@ -2151,6 +2258,7 @@ if __name__ == "__main__":
     plan = repository_plan(
         ROOT,
         args.base,
+        daily_macos=args.daily_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
     )
@@ -2242,6 +2350,7 @@ if __name__ == "__main__":
         for name in set().union(*WORKFLOW_GROUPS.values())
     }
     outputs.update(
+        pr_audit=str(plan.get("prAdvisory", False)).lower(),
         gui=str(bool(active_groups & WORKFLOW_GROUPS["gui"])).lower(),
         release=str(applicable("release", plan.get("safetyPaths", plan["paths"]))).lower(),
         smoke_matrix=json.dumps(matrix, separators=(",", ":")),

@@ -199,6 +199,9 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
 def validate_jobs(plan, workflow, needs, *, event_name=None):
     failures = []
     allow_deferred = tiering_permitted(plan, event_name=event_name)
+    linux_only = plan.get("tiering", {}).get("tier") == "pr-linux"
+    if linux_only and event_name != "pull_request":
+        failures.append("Linux-only tier outside pull_request")
     for job, groups in scope.JOB_GROUPS[workflow].items():
         if job not in needs:
             failures.append("missing required job " + job)
@@ -224,6 +227,9 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
             selected = needed and (job == "container-full") == full
             if not scope.require_result(selected, value):
                 failures.append(f"job {job}: {value}; selected={selected}")
+        elif linux_only and groups and groups <= scope.ALL_MACOS_GROUPS:
+            if value != "skipped":
+                failures.append(f"job {job}: {value}; expected skipped")
         elif deferred:
             if not allow_deferred:
                 failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
@@ -280,6 +286,7 @@ def main():
         "--workflow", choices=("gui", "verify", "release"), default=os.environ.get("GATE_KIND")
     )
     parser.add_argument("--base")
+    parser.add_argument("--daily-macos", action="store_true")
     parser.add_argument("--plan-file", type=Path)
     parser.add_argument("--expected-plan-hash")
     parser.add_argument(
@@ -295,7 +302,7 @@ def main():
     parser.add_argument("--reports", type=Path, default=ROOT / "target/ci/checks")
     args = parser.parse_args()
     if args.workflow == "release":
-        expected = {"SCOPE_RESULT", "WORK_RESULT", "HOMEBREW_RESULT"}
+        expected = {"SCOPE_RESULT", "WORK_RESULT", "HOMEBREW_RESULT", "AUDIT_RESULT"}
         results = {key: os.environ.get(key) for key in expected}
         needed = os.environ.get("NEEDED")
         passed = (
@@ -303,7 +310,7 @@ def main():
             and results["SCOPE_RESULT"] == "success"
             and all(
                 scope.require_result(needed == "true", results[key])
-                for key in ("WORK_RESULT", "HOMEBREW_RESULT")
+                for key in ("WORK_RESULT", "HOMEBREW_RESULT", "AUDIT_RESULT")
             )
         )
         print(json.dumps({"needed": needed, "results": results, "passed": passed}))
@@ -319,6 +326,7 @@ def main():
     plan = scope.repository_plan(
         ROOT,
         args.base,
+        daily_macos=args.daily_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
     )

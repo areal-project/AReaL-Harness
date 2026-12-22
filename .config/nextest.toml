@@ -1,0 +1,17 @@
+[test-groups.timing-sensitive]
+max-threads = 2
+
+[profile.ci]
+retries = { backoff = "fixed", count = 1, delay = "1s" }
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[[profile.ci.overrides]]
+filter = "test(unspecified_budgets_allow_long_tool_runs_and_large_durable_history) | test(settled_schedule_history_does_not_stop_the_129th_trigger)"
+priority = 100
+
+[[profile.ci.overrides]]
+filter = "test(http_model::) | test(command_scopes::) | test(credential_io::)"
+test-group = "timing-sensitive"
