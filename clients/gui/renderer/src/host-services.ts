@@ -1461,28 +1461,6 @@ export function createHostReadServices(
           staged.check(params);
         }
       }
-      // 在通用桌面回退之前处理停止，连接尚未就绪时也要明确告诉调用方没有派发。
-      if (name === "stop") {
-        const target = hostTarget(params);
-        if (original.connection !== "ready" || !target || typeof params.turnId !== "string")
-          throw Object.assign(backendUnavailable("Host 操作入口尚未就绪，请重新连接"), {
-            outcome: { kind: "noMutation" },
-          });
-        const commandId =
-          typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
-        const result = await client.command(
-          "turn.stop",
-          target.hostProjectId,
-          { threadId: target.threadId, expectedTurnId: params.turnId },
-          commandId,
-        );
-        commands.admitTracked(original.identity.hostId, target.hostProjectId, result, {
-          method: "turn/interrupt",
-          requestId: commandId,
-          target: { kind: "thread", threadId: target.threadId },
-        });
-        return { routed: true };
-      }
       if (original.connection !== "ready") return undefined;
       if (
         name === "projectless" &&
@@ -1952,6 +1930,24 @@ export function createHostReadServices(
             },
           };
         }
+        if (name === "stop" && client.writable("turn.stop") && typeof params.turnId === "string") {
+          const commandId =
+            typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
+          const owner = client.snapshot();
+          if (owner.connection !== "ready") return undefined;
+          const result = await client.command(
+            "turn.stop",
+            target.hostProjectId,
+            { threadId: target.threadId, expectedTurnId: params.turnId },
+            commandId,
+          );
+          commands.admitTracked(owner.identity.hostId, target.hostProjectId, result, {
+            method: "turn/interrupt",
+            requestId: commandId,
+            target: { kind: "thread", threadId: target.threadId },
+          });
+          return { routed: true };
+        }
         if (
           name === "respond" &&
           client.writable("interaction.respond") &&
@@ -2011,6 +2007,7 @@ export function createHostReadServices(
           error !== null &&
           typeof error === "object" &&
           !staged &&
+          name !== "stop" &&
           !(name === "send" && params.command !== undefined) &&
           HOST_DECLINED.has(String((error as { code?: unknown }).code))
         )
