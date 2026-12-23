@@ -91,19 +91,23 @@ export function useComposerSession({
     });
   };
   const inspection = useToolInspection(project, thread, action, () => api.current?.focus());
-  const liveTurns = thread.persistedHistory || thread.staleHistory ? [] : (thread.turns ?? []);
-  const running = liveTurns.find((t: Data) => t.status === "inProgress");
+  // Host 投影会在换代或缓存预览时撤下交互。同代重连保留卡片和草稿，但不能把旧轮次用于发送或停止。
+  const turns = thread.persistedHistory ? [] : dataItems(thread.turns);
+  const interactionTurn = turns.find((t) => t.status === "inProgress");
+  const running = thread.staleHistory ? undefined : interactionTurn;
   const stopping = useTurnStopping(project, thread.id, running);
-  const compacting = compactingLocally || liveTurns.some((item: Data) => runningCompaction(item));
+  const compacting = compactingLocally || (!thread.staleHistory && turns.some(runningCompaction));
   useEffect(() => {
     releaseSettledStops(project.id, thread, project.outcomes);
   }, [project.id, project.outcomes, thread]);
   const archived = thread.desktop?.archived;
   const requests =
-    running?.id && !archived
+    interactionTurn?.id && !archived
       ? dataItems(project.state?.interactions?.[thread.id]?.data).filter(
           (item: Data) =>
-            item.status === "pending" && item.turnId === running.id && item.threadId === thread.id,
+            item.status === "pending" &&
+            item.turnId === interactionTurn.id &&
+            item.threadId === thread.id,
         )
       : [];
   const questions = requests.filter((item: Data) => item.kind !== "approval");

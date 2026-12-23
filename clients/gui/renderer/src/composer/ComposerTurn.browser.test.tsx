@@ -1,4 +1,5 @@
 import type {} from "@vitest/browser-playwright";
+import { HostClient } from "@areal/client";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -15,8 +16,13 @@ function mount() {
   const projectId = crypto.randomUUID();
   const action = vi.fn(async (_name: string, _params: Data) => ({}));
   const readAction = vi.fn(async () => ({ data: [] })) as unknown as Action;
-  const render = (turnId: string, status = "inProgress", cards: Data[] = []) => {
-    const thread = { id: "thread", turns: [{ id: turnId, status, items: [] }] };
+  const render = (
+    turnId: string,
+    status = "inProgress",
+    cards: Data[] = [],
+    staleHistory = false,
+  ) => {
+    const thread = { id: "thread", staleHistory, turns: [{ id: turnId, status, items: [] }] };
     const project = {
       id: projectId,
       models: [],
@@ -24,7 +30,7 @@ function mount() {
       configurations: {},
       core: { features: { ordinaryTurnSubmit: true } },
       state: {
-        connected: true,
+        connected: !staleHistory,
         queues: {},
         threads: { thread },
         interactions: { thread: { data: cards } },
@@ -74,9 +80,7 @@ function card(turnId: string, kind: string) {
   };
 }
 
-test("a double click hitting Stop then Continue only pauses", async () => {
-  const { host, action, render, stop } = mount();
-  render("A");
+function trackClicks(host: HTMLElement) {
   const hits: string[] = [];
   host.addEventListener(
     "click",
@@ -86,6 +90,13 @@ test("a double click hitting Stop then Continue only pauses", async () => {
     },
     true,
   );
+  return hits;
+}
+
+test("a double click hitting Stop then Continue only pauses", async () => {
+  const { host, action, render, stop } = mount();
+  render("A");
+  const hits = trackClicks(host);
   action.mockImplementationOnce(async () => {
     render("A", "interrupted");
     return {};
@@ -100,6 +111,55 @@ test("a double click hitting Stop then Continue only pauses", async () => {
     "continue",
     expect.objectContaining({ expectedTurnId: "A" }),
   );
+});
+
+test("a double click hitting Continue then Stop leaves the resumed turn running", async () => {
+  const { host, action, render, stop } = mount();
+  render("A", "interrupted");
+  const hits = trackClicks(host);
+  action.mockImplementationOnce(async () => {
+    render("B");
+    return {};
+  });
+  await userEvent.dblClick(
+    host.querySelector<HTMLButtonElement>('[data-testid="chat-continue-button"]')!,
+  );
+  expect(hits).toEqual(["chat-continue-button", "stop"]);
+  expect(action.mock.calls.map(([name]) => name)).toEqual(["continue"]);
+  expect(action).toHaveBeenCalledWith("continue", expect.objectContaining({ expectedTurnId: "A" }));
+  stop().focus();
+  await userEvent.keyboard("{Enter}");
+  expect(action).toHaveBeenLastCalledWith("stop", expect.objectContaining({ turnId: "B" }));
+});
+
+test("a stop rejected before Host dispatch restores Stop and allows sending the live draft", async () => {
+  const { action, render, input, stop, send } = mount();
+  const client = new HostClient({
+    origin: "areal-ui://app",
+    bootstrap: async () => {
+      throw Error("unexpected bootstrap");
+    },
+  });
+  onTestFinished(() => client.close());
+  action.mockImplementationOnce((_, params) =>
+    client.command(
+      "turn.stop",
+      params.projectId,
+      { threadId: params.threadId, expectedTurnId: params.turnId },
+      params.requestId,
+    ),
+  );
+  render("A");
+  await userEvent.click(stop());
+  await vi.waitFor(() => expect(action.mock.settledResults[0].type).toBe("rejected"));
+  expect.soft(stop().disabled).toBe(false);
+  await userEvent.click(input());
+  await userEvent.keyboard("follow-up");
+  await vi.waitFor(() => expect(send()).toBeTruthy());
+  expect(send().disabled).toBe(false);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action).toHaveBeenLastCalledWith("send", expect.objectContaining({ text: "follow-up" }));
 });
 
 test("holding Escape over a turn change cannot cancel the next turn in the editor", () => {
@@ -160,6 +220,54 @@ test.each(["approval", "question"])(
     render("B", "inProgress", [old, { ...old, threadId: "other", turnId: "B" }, card("B", kind)]);
     expect(host.textContent).not.toContain(kind + "-A");
     expect(host.textContent).toContain(kind + "-B");
+  },
+);
+
+test("a transient same-generation reconnect keeps an unanswered question draft", async () => {
+  const { host, render, action } = mount();
+  const question = card("A", "question");
+  render("A", "inProgress", [question]);
+  const input = host.querySelector("textarea")!;
+  await userEvent.click(input);
+  await userEvent.keyboard("my draft");
+  render("A", "inProgress", [question], true);
+  expect.soft(host.querySelector("textarea")).toBe(input);
+  render("A", "inProgress", [question]);
+  expect(host.querySelector("textarea")!.value).toBe("my draft");
+  expect(action).not.toHaveBeenCalled();
+  render("A", "inProgress", [], true);
+  expect(host.querySelector(".decision-card")).toBeNull();
+});
+
+test.each(["approval", "question"])(
+  "a retained %s keeps its unknown state through reconnect",
+  async (kind) => {
+    const { host, render, action } = mount();
+    const request = card("A", kind);
+    render("A", "inProgress", [request]);
+    action.mockRejectedValueOnce(
+      Object.assign(Error("response lost"), { submissionUnknown: true }),
+    );
+    const decision = host.querySelector<HTMLElement>(".decision-card")!;
+    if (kind === "question") {
+      await userEvent.click(host.querySelector("textarea")!);
+      await userEvent.keyboard("answer{Enter}");
+    } else {
+      key(decision.querySelector("button")!, { key: "Escape" });
+    }
+    const lookup = kind === "question" ? "核对待回答状态" : "核对待审批状态";
+    await vi.waitFor(() => expect(host.textContent).toContain(lookup));
+    render("A", "inProgress", [request], true);
+    expect.soft(host.querySelector(".decision-card")).toBe(decision);
+    render("A", "inProgress", [request]);
+    expect(host.textContent).toContain(lookup);
+    if (kind === "question") {
+      expect(host.querySelector("textarea")!.value).toBe("answer");
+      expect(host.querySelector("textarea")!.disabled).toBe(true);
+    }
+    expect(action).toHaveBeenCalledOnce();
+    render("A", "inProgress", [], true);
+    expect(host.querySelector(".decision-card")).toBeNull();
   },
 );
 

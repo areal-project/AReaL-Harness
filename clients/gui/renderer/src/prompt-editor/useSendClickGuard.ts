@@ -24,7 +24,7 @@ export function useSendClickGuard(): MouseEventHandler<HTMLDivElement> {
     const mode = button.dataset.actionMode;
     if (
       previous &&
-      ((previous.mode === "send" && mode === "stop") ||
+      (((previous.mode === "send" || previous.mode === "continue") && mode === "stop") ||
         (previous.mode === "stop" && mode === "continue")) &&
       isRepeatedSendClick(previous, event)
     ) {
@@ -32,7 +32,7 @@ export function useSendClickGuard(): MouseEventHandler<HTMLDivElement> {
       last.current = previous;
       return;
     }
-    if (mode === "send" || mode === "stop") {
+    if (mode === "send" || mode === "continue" || mode === "stop") {
       const { clientX, clientY, timeStamp, detail } = event;
       last.current = { mode, clientX, clientY, timeStamp, detail };
     }

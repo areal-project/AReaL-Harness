@@ -157,7 +157,10 @@ describe("Host command lifecycle", () => {
 
 // 固定轨迹经过工具栏、Esc 监听与实际 Host 路由。只替换传输，不从停止回复推断轮次终态。
 describe("Host stop receipts and manual retry", () => {
-  async function stopRoute(code?: string) {
+  async function stopRoute(
+    failure?: string | { code: string; submissionUnknown: boolean },
+    unavailable?: "Host" | "Core" | "write",
+  ) {
     const threadId = "shared";
     const turnId = (n: number) => `turn-${n}`;
     const project: Data = { id: "P", pending: [], state: { queues: {} } };
@@ -166,70 +169,97 @@ describe("Host stop receipts and manual retry", () => {
     const onStopError = vi.fn();
     const writes: { method: string; params: unknown; commandId?: string }[] = [];
     const identity = { connectionId: "c", gatewayGeneration: "g" };
+    let disconnect: (() => void) | undefined;
+    let release!: () => void;
+    const reconnect = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let recovered = false;
     const services = createHostReadServices(undefined, {
       origin: "areal-ui://app",
       bootstrap: async () => {
         throw Error("Unexpected bootstrap");
       },
-      transport: async () => ({
-        identity: {
-          ...identity,
-          hostId: "H",
-          hostGeneration: "h",
-          writeMethods: ["turn.stop", "command.read"],
-        },
-        transport: {
-          close() {},
-          async request(method) {
-            if (method !== "shell.subscribe") return { closed: true };
-            return {
-              ...identity,
-              subscriptionId: "shell",
-              sequence: 0,
-              snapshot: {
-                projects: [
-                  {
-                    projectId: "P",
-                    workspace: "/P",
-                    projectless: false,
-                    state: "ready",
-                    serviceGeneration: "core",
-                    summaries: {
-                      state: "fresh",
-                      items: [{ id: threadId, desktop: { archived: false } }],
-                    },
-                    attention: { state: "unknown" },
-                  },
-                ],
-                navigation: [],
-              },
-            };
+      transport: async ({ onClose }) => {
+        if (disconnect && unavailable === "Host") await reconnect;
+        disconnect = onClose;
+        return {
+          identity: {
+            ...identity,
+            hostId: "H",
+            hostGeneration: "h",
+            writeMethods:
+              !recovered && unavailable === "write" ? [] : ["turn.stop", "command.read"],
           },
-          async write(method, params, _context, commandId) {
-            if (method === "command.read") {
-              expect(params).toEqual({ commandId: writes[0].commandId });
+          transport: {
+            close() {},
+            async request(method) {
+              if (method !== "shell.subscribe") return { closed: true };
               return {
-                method: "turn.stop",
-                commandId: writes[0].commandId,
-                admissionState,
-                threadId,
+                ...identity,
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: {
+                  projects: [
+                    {
+                      projectId: "P",
+                      workspace: "/P",
+                      projectless: false,
+                      state: !recovered && unavailable === "Core" ? "stopped" : "ready",
+                      serviceGeneration: "core",
+                      summaries: {
+                        state: "fresh",
+                        items: [{ id: threadId, desktop: { archived: false } }],
+                      },
+                      attention: { state: "unknown" },
+                    },
+                  ],
+                  navigation: [],
+                },
               };
-            }
-            writes.push({ method, params, commandId });
-            if (writes.length === 1 && code)
-              throw Object.assign(Error("Host refusal or lost response"), { code });
-            if (writes.length === 1) throw Error("response lost");
-            return { admissionState: "accepted" };
+            },
+            async write(method, params, _context, commandId) {
+              if (method === "command.read") {
+                expect(params).toEqual({ commandId: writes[0].commandId });
+                return {
+                  method: "turn.stop",
+                  commandId: writes[0].commandId,
+                  admissionState,
+                  threadId,
+                };
+              }
+              writes.push({ method, params, commandId });
+              if (writes.length === 1 && failure)
+                throw Object.assign(
+                  Error("Host refusal or lost response"),
+                  typeof failure === "string" ? { code: failure } : failure,
+                );
+              if (writes.length === 1 && !unavailable) throw Error("response lost");
+              return { admissionState: "accepted" };
+            },
           },
-        },
-      }),
+        };
+      },
     });
     onTestFinished(() => {
+      release();
       disposeHostReadServices(services);
       releaseSettledStops(project.id, { id: threadId, turns: [] });
       vi.unstubAllGlobals();
     });
     await vi.waitFor(async () => expect((await services.snapshot()).projects).toHaveLength(1));
+    if (unavailable === "Host") {
+      if (!disconnect) throw Error("Host never connected");
+      disconnect();
+    }
+    async function recover() {
+      recovered = true;
+      release();
+      if (unavailable !== "Host") await services.workbench!.call("connectService", {});
+      await vi.waitFor(async () =>
+        expect((await services.snapshot()).projects[0].state.connected).toBe(true),
+      );
+    }
     const ids: string[] = [];
     const action: Action = (name, params) => {
       if (name === "stop") ids.push((params as { requestId: string }).requestId);
@@ -300,29 +330,83 @@ describe("Host stop receipts and manual retry", () => {
       button,
       escape,
       reconcile,
+      recover,
       onStopError,
     };
   }
 
-  it("allows a fresh manual stop after a coded Host refusal on the running turn", async () => {
-    const { action, project, thread, button, escape, writes, onStopError } =
-      await stopRoute("TARGET_CHANGED");
-    await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
-      code: "TARGET_CHANGED",
-    });
-    expect(onStopError).toHaveBeenCalledOnce();
-    expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
-    escape();
-    await stopConversationTurn(action, project, thread);
-    expect(writes).toHaveLength(2);
-    expect(writes[1].commandId).not.toBe(writes[0].commandId);
-  });
+  it.each(["Host", "Core", "write"] as const)(
+    "unlocks the original turn when %s is unavailable before dispatch",
+    async (unavailable) => {
+      const { action, project, thread, button, writes, ids, escape, recover } = await stopRoute(
+        undefined,
+        unavailable,
+      );
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        outcome: { kind: "noMutation" },
+      });
+      expect(writes).toHaveLength(0);
+      await recover();
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      escape();
+      await stopConversationTurn(action, project, thread);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).not.toBe(ids[0]);
+      expect(writes).toEqual([
+        {
+          method: "turn.stop",
+          commandId: ids[1],
+          params: { threadId: thread.id, expectedTurnId: thread.turns[0].id },
+        },
+      ]);
+    },
+  );
 
-  it.each([undefined, "RESYNC_REQUIRED", "SUBMISSION_UNKNOWN"])(
-    "keeps a lost stop (%s) locked until its original receipt confirms rejection",
+  it.each([
+    "TARGET_CHANGED",
+    "INVALID_PARAMS",
+    "TASK_CONTROL_REQUIRED",
+    "CORE_INCOMPATIBLE",
+    "CAPACITY_EXCEEDED",
+    "CAPABILITY_UNAVAILABLE",
+    "LIMIT_EXCEEDED",
+  ])(
+    "allows a fresh manual stop after a coded Host refusal (%s) on the running turn",
     async (code) => {
-      const { action, project, thread, threadId, ids, button, escape, writes, reconcile } =
+      const { action, project, thread, button, escape, writes, onStopError } =
         await stopRoute(code);
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        code,
+        outcome: { kind: "rejected" },
+      });
+      expect(onStopError).toHaveBeenCalledOnce();
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      escape();
+      await stopConversationTurn(action, project, thread);
+      expect(writes).toHaveLength(2);
+      expect(writes[1].commandId).not.toBe(writes[0].commandId);
+    },
+  );
+
+  it.each([
+    undefined,
+    "RESYNC_REQUIRED",
+    "SUBMISSION_UNKNOWN",
+    "FORBIDDEN",
+    "RESOURCE_UNAVAILABLE",
+    "CORE_CONNECTION_TIMEOUT",
+    "SUBMISSION_PENDING",
+    "RECONNECTING",
+    "CLOUD_DISCONNECTED",
+    "CLOUD_CONNECTION_CLOSED",
+    "NEW_HOST_ERROR",
+    { code: "TARGET_CHANGED", submissionUnknown: true },
+    { code: "LOCAL_NOT_SENT", submissionUnknown: true },
+  ])(
+    "keeps a lost stop (%s) locked until its original receipt confirms rejection",
+    async (failure) => {
+      const { action, project, thread, threadId, ids, button, escape, writes, reconcile } =
+        await stopRoute(failure);
       escape();
       await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
         submissionUnknown: true,

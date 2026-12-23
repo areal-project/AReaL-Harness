@@ -9,7 +9,7 @@ import {
   isHiddenThinkingAppendContinuation,
   isStreamingContinuation,
 } from "./lib/streamingFrameCoalescer.js";
-import { blockedActivationMessage, type RecoveryFailure } from "./recoveryPresentation.js";
+import { blockedActivationMessage } from "./recoveryPresentation.js";
 import { refreshTaskDirectory, type TaskDirectoryState } from "./host-task-directory.js";
 import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import {
@@ -1180,7 +1180,7 @@ export function createHostReadServices(
       if (event.persisted) return;
       dispose();
     });
-  // A2：停止与审批/回答在写开关下走 Host 回执；Host 明确不接管的会话退回桌面原路径。
+  // 审批和回答在 Host 明确不接管时可退回桌面原路径。停止只能通过 Host 派发。
   const HOST_DECLINED = new Set(["TASK_CONTROL_REQUIRED"]);
   function shouldActivatePersisted(name: string, params: Record<string, unknown>) {
     if (["send", "configure", "media", "fork", "editMessage", "steer", "continue"].includes(name))
@@ -1460,6 +1460,28 @@ export function createHostReadServices(
           frame.flush();
           staged.check(params);
         }
+      }
+      // 在通用桌面回退之前处理停止，连接尚未就绪时也要明确告诉调用方没有派发。
+      if (name === "stop") {
+        const target = hostTarget(params);
+        if (original.connection !== "ready" || !target || typeof params.turnId !== "string")
+          throw Object.assign(backendUnavailable("Host 操作入口尚未就绪，请重新连接"), {
+            outcome: { kind: "noMutation" },
+          });
+        const commandId =
+          typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
+        const result = await client.command(
+          "turn.stop",
+          target.hostProjectId,
+          { threadId: target.threadId, expectedTurnId: params.turnId },
+          commandId,
+        );
+        commands.admitTracked(original.identity.hostId, target.hostProjectId, result, {
+          method: "turn/interrupt",
+          requestId: commandId,
+          target: { kind: "thread", threadId: target.threadId },
+        });
+        return { routed: true };
       }
       if (original.connection !== "ready") return undefined;
       if (
@@ -1930,45 +1952,6 @@ export function createHostReadServices(
             },
           };
         }
-        if (name === "stop" && client.writable("turn.stop") && typeof params.turnId === "string") {
-          const commandId =
-            typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
-          const owner = client.snapshot();
-          if (owner.connection !== "ready") throw new Error("Host unavailable");
-          const result = await client
-            .command(
-              "turn.stop",
-              target.hostProjectId,
-              {
-                threadId: target.threadId,
-                expectedTurnId: params.turnId,
-              },
-              commandId,
-            )
-            .catch((cause: unknown) => {
-              // Host 写通道用 code 返回拒绝。配对通道换代、超时也可能发生在受理后，仍要核对原编号。
-              const failure = cause as RecoveryFailure;
-              if (failure?.outcome || typeof failure?.code !== "string") throw cause;
-              if (
-                failure.submissionUnknown ||
-                [
-                  "SUBMISSION_UNKNOWN",
-                  "REQUEST_TIMEOUT",
-                  "RESYNC_REQUIRED",
-                  "GRANT_CHANGED",
-                  "CORE_UNAVAILABLE",
-                ].includes(failure.code)
-              )
-                return { commandId, admissionState: "unknown" as const };
-              throw Object.assign(failure, { outcome: { kind: "rejected" } });
-            });
-          commands.admitTracked(owner.identity.hostId, target.hostProjectId, result, {
-            method: "turn/interrupt",
-            requestId: commandId,
-            target: { kind: "thread", threadId: target.threadId },
-          });
-          return { routed: true };
-        }
         if (
           name === "respond" &&
           client.writable("interaction.respond") &&
@@ -2028,7 +2011,6 @@ export function createHostReadServices(
           error !== null &&
           typeof error === "object" &&
           !staged &&
-          name !== "stop" &&
           !(name === "send" && params.command !== undefined) &&
           HOST_DECLINED.has(String((error as { code?: unknown }).code))
         )

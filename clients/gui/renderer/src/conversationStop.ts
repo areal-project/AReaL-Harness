@@ -91,7 +91,7 @@ export function stopConversationTurn(action: Action, project: Data, thread: Data
     .then(() => {})
     .catch((cause) => {
       if (
-        (cause.outcome?.kind === "rejected" || cause.outcome?.kind === "noMutation") &&
+        (cause?.outcome?.kind === "rejected" || cause?.outcome?.kind === "noMutation") &&
         stops.get(key)?.requestId === requestId
       ) {
         stops.delete(key);

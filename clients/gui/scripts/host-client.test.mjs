@@ -1071,6 +1071,48 @@ function uploadReply(params) {
   };
 }
 
+test("loopback stop distinguishes a socket closing before send from an ambiguous Host reply", async (t) => {
+  const { client, frames } = await readServer(
+    t,
+    ({ frame, reply, reject }) => {
+      if (frame.method === "hello") {
+        reply({
+          version: 1,
+          hostId,
+          generation,
+          negotiatedCapabilities: ["gui-read-v1", "gui-write-v1"],
+          gatewayGeneration: generation,
+          connectionId: "read-connection",
+          writeMethods: ["turn.stop"],
+          writeLimits: {},
+        });
+        return true;
+      }
+      if (frame.method !== "turn.stop") return false;
+      reject({ code: "FORBIDDEN", message: "grant revoked" });
+      return true;
+    },
+    { writes: true },
+  );
+  const stop = () =>
+    client.command("turn.stop", project.projectId, { threadId: "thread", expectedTurnId: "turn2" });
+  assert.equal(client.writable("turn.stop"), true);
+  const closing = t.mock.getter(WebSocket.prototype, "readyState", () => WebSocket.CLOSING);
+  await assert.rejects(stop(), { outcome: { kind: "noMutation" } });
+  assert.equal(closing.mock.callCount(), 1);
+  assert.equal(
+    frames.some((frame) => frame.method === "turn.stop"),
+    false,
+  );
+  closing.mock.restore();
+  const sent = await stop();
+  assert.equal(sent.admissionState, "unknown");
+  assert.deepEqual(
+    frames.filter((frame) => frame.method === "turn.stop").map((frame) => frame.commandId),
+    [sent.commandId],
+  );
+});
+
 test("loopback upload distinguishes a CLOSING socket before any send from an unsent retry of a dispatched final block", async (t) => {
   const RealSocket = globalThis.WebSocket;
   const closing = new WeakSet();

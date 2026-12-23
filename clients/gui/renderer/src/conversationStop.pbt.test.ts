@@ -234,6 +234,22 @@ it("lets B stop even with A's paused queue, pending interrupt and late reply", a
   ]);
 });
 
+it.each([null, undefined])(
+  "preserves a nullish stop rejection (%s) without replay",
+  async (reason) => {
+    const { project, thread } = view("nullish");
+    const action = vi.fn().mockRejectedValue(reason);
+    try {
+      const first = stopConversationTurn(action, project, thread);
+      await expect(first).rejects.toBe(reason);
+      expect(stopConversationTurn(action, project, thread)).toBe(first);
+      expect(action).toHaveBeenCalledOnce();
+    } finally {
+      releaseSettledStops(project.id, { id: threadId, turns: [] });
+    }
+  },
+);
+
 it("only releases the current request after confirmed noMutation, not an unrelated or unknown result", async () => {
   const { project, thread } = view("lookup");
   const failure = { submissionUnknown: true, outcome: { kind: "unconfirmed" } };
