@@ -128,6 +128,11 @@ export const DESKTOP_COMMANDS = new Set([
   "side",
   "workspace",
 ]);
+// 断线或未协商 turn.stop 时，写路由不接管。桌面和网页在此拒绝回退，原请求确定未发出。
+function hostCommandUnavailable(name: string) {
+  const failure = backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+  return name === "stop" ? Object.assign(failure, { outcome: { kind: "noMutation" } }) : failure;
+}
 /** 桌面与网页共用的 Host 工作台命令。 */
 export function hostDesktopCommand(
   client: HostClient,
@@ -139,7 +144,7 @@ export function hostDesktopCommand(
   const scopedSettings = scopedSurface === "settings";
   return async (name, params) => {
     if (!DESKTOP_COMMANDS.has(name) || !client.writable("desktop.command"))
-      throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+      throw hostCommandUnavailable(name);
     if (scopedSettings) {
       const op =
         "operation" in params && typeof params.operation === "string" ? params.operation : "";
@@ -930,7 +935,7 @@ export async function openInBrowser(url: string) {
 /** 原生操作由具名入口处理，未就绪的业务请求在派发前拒绝。 */
 function routeDesktopCommand(hostCommand: Run, hostReady: () => boolean): Run {
   return async (name, params) => {
-    if (!DESKTOP_COMMANDS.has(name)) throw backendUnavailable("Host 操作入口尚未就绪，请重新连接");
+    if (!DESKTOP_COMMANDS.has(name)) throw hostCommandUnavailable(name);
     if (!hostReady())
       return {
         ok: false,

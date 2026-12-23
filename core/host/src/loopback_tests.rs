@@ -1,4 +1,6 @@
 use super::*;
+#[path = "alias_isolation_tests.rs"]
+mod alias_isolation_tests;
 #[path = "scoped_surface_tests.rs"]
 mod scoped_surface_tests;
 

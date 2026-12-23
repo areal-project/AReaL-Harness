@@ -7,7 +7,7 @@ use super::{
         ResolvedScope, core_capabilities, has_method, record_thread_owner, resolve_project_scope,
         shared_rpc,
     },
-    workbench_submissions, workbench_utility, worktree_catalog,
+    workbench_submissions, workbench_utility,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -551,12 +551,7 @@ fn is_read_operation(operation: &str) -> bool {
         || TASK_READ_OPS.contains(&operation)
 }
 
-fn validate_plugin_store_op(
-    host: &Host,
-    source: &str,
-    operation: &str,
-    request: &Value,
-) -> Result<(bool, Value)> {
+fn validate_plugin_store_op(operation: &str, request: &Value) -> Result<(bool, Value)> {
     let reading = super::plugins::is_read(operation);
     let obj = request.as_object().context("INVALID_PARAMS")?;
     let scope = obj.get("scope").and_then(Value::as_str);
@@ -583,16 +578,7 @@ fn validate_plugin_store_op(
     for stripped in ["sourceId", "requestId", "logicalProjectId", "scope"] {
         normalized.remove(stripped);
     }
-    if keep_project {
-        let alias = normalized["projectId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("INVALID_PARAMS")?;
-        if source != "host" {
-            let registration = worktree_catalog::project(host, source, alias)?;
-            normalized.insert("projectId".into(), json!(registration.project_id));
-        }
-    } else {
+    if !keep_project {
         normalized.remove("projectId");
     }
     Ok((reading, Value::Object(normalized)))
@@ -2395,9 +2381,10 @@ impl ManageService {
             return execute_plugin_store_snapshot_or_doctor(host, source, operation, request).await;
         }
         if is_plugin_store_op(operation) {
-            let (reading, normalized) = validate_plugin_store_op(host, source, operation, request)?;
+            let (reading, normalized) = validate_plugin_store_op(operation, request)?;
             return super::plugins::request(
                 host,
+                Some(source),
                 if reading {
                     "plugins.read"
                 } else {

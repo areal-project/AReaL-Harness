@@ -22,13 +22,14 @@ export function useConversationEscape({
 }) {
   const running = thread?.turns?.find((turn: Data) => turn.status === "inProgress");
   useEffect(() => {
-    if (project && thread) releaseSettledStops(project.id, thread);
-  }, [project?.id, thread]);
+    if (project && thread) releaseSettledStops(project.id, thread, project.outcomes);
+  }, [project?.id, project?.outcomes, thread]);
   useEffect(() => {
     if (!enabled || !project || !thread) return;
     const handle = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
+        event.repeat ||
         event.isComposing ||
         event.keyCode === 229 ||
         event.defaultPrevented ||

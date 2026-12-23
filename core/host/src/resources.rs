@@ -400,10 +400,11 @@ fn current(home: &Path, options: &Value) -> Result<Hooks> {
     })
 }
 fn public(host: &Host, source: &str, home: &Path, current: Hooks) -> Result<Value> {
-    let projects = worktree_catalog::saved_projects(home)?
+    let isolation = worktree_catalog::Isolation::load(host, source)?;
+    let projects = isolation.projects(home)?
         .into_iter()
         .map(|row| {
-            let registration = worktree_catalog::project(
+            let registration = isolation.resolve(
                 host, source, row["id"].as_str().context("invalid project")?,
             )?;
             let connected = host.schedules.connections
@@ -444,6 +445,23 @@ fn hooks(
     ensure!(bytes.len() <= 1024 * 1024, "LIMIT_EXCEEDED");
     let extensions: areal_engine::tools::ToolExtensions = serde_json::from_slice(&bytes)?;
     extensions.validate()?;
+    // 先验证完整返回投影，避免替换已成功却因某个项目不可解析而返回拒绝。
+    let revision = storage::digest(&serde_json::to_vec(&json!([
+        old.path,
+        std::str::from_utf8(&bytes)?,
+        false
+    ]))?);
+    let response = public(
+        host,
+        source,
+        home,
+        Hooks {
+            path: old.path.clone(),
+            revision,
+            value,
+            ..old
+        },
+    )?;
     let temporary = old
         .path
         .parent()
@@ -468,7 +486,7 @@ fn hooks(
         let _ = fs::remove_file(&temporary);
     }
     result?;
-    public(host, source, home, current(home, options)?)
+    Ok(response)
 }
 
 #[cfg(test)]

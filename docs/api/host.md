@@ -146,7 +146,7 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 `noAutoRestart` 默认为 false。设为 true 时，ensure 不会自动重启已有但不兼容的服务；它仍是显式激活，可以启动已停止项目。自动重连只读取 `host.status`，配置变更需显式重新打开或重启。
 
-`projects.register` 可在项目身份、工作区、数据目录和来源不变时更新 `defaultBinding`。普通登记只修改 Host 项目目录，允许登记忙碌的旧服务。`bindExisting` 默认为 false；兼容命令 `areal service bind` 设为 true，由 Host 核验停止状态与 Store 工作区归属，再提交旧工作区映射和默认登记。失败保留原操作回执。
+`projects.register` 可在项目身份、工作区、数据目录和来源不变时更新 `defaultBinding`。普通登记只修改 Host 项目目录，允许登记忙碌的旧服务。`bindExisting` 默认为 false；兼容命令 `areal service bind` 设为 true，由 Host 核验停止状态与 Store 工作区归属，再提交旧工作区映射和默认登记。失败保留原操作回执。同一来源的导航别名须唯一。若 CLI 的 `projectId` 与另一 GUI 项目的 `legacyProjectId` 重名，即使两个 Store 不同，后到的登记也会在写入工作区映射前以 `aliasConflict` 拒绝，原项目保留。旧版已保存的重名登记和 Store 保持原样。Host 在受影响来源的 Shell 导航和工作台中隔离该别名，拒绝通过它写入，并记录脱敏的 `navigationAliasConflict` 诊断。同一来源的其他项目仍可使用。
 
 ## 方法参考
 

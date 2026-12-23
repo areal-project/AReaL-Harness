@@ -104,6 +104,7 @@ fn sample_view() -> ContextView {
         ],
         summaries,
         readable: vec![],
+        isolated: Default::default(),
     }
 }
 

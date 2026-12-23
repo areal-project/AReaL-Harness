@@ -19,7 +19,48 @@ const MAX_ENTRIES: usize = 65_536;
 pub(crate) struct NavigationSource {
     pub source_id: String,
     pub core_home: PathBuf,
+    pub conflicting_aliases: BTreeSet<String>,
     pub bindings: Vec<NavigationBinding>,
+}
+
+impl NavigationSource {
+    // 导入绑定引用规范 ID，工作树目录引用来源别名。任一路径归属冲突项目都不能独立路由。
+    pub(crate) fn isolated_aliases<'a>(
+        &self,
+        links: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> BTreeSet<String> {
+        let mut blocked = self.conflicting_aliases.clone();
+        if blocked.is_empty() {
+            return blocked;
+        }
+        let aliases: BTreeMap<_, _> = self
+            .bindings
+            .iter()
+            .map(|b| (b.project_id.as_str(), b.alias.as_str()))
+            .collect();
+        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for binding in &self.bindings {
+            if let Some(parent) = binding.logical_project_id.as_deref() {
+                if let Some(alias) = aliases.get(parent) {
+                    children.entry(alias).or_default().push(&binding.alias);
+                } else {
+                    blocked.insert(binding.alias.clone());
+                }
+            }
+        }
+        for (id, parent) in links {
+            children.entry(parent).or_default().push(id);
+        }
+        let mut pending: Vec<_> = blocked.iter().cloned().collect();
+        while let Some(parent) = pending.pop() {
+            for id in children.remove(parent.as_str()).unwrap_or_default() {
+                if blocked.insert(id.to_owned()) {
+                    pending.push(id.to_owned());
+                }
+            }
+        }
+        blocked
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -414,6 +455,12 @@ fn apply_navigation_source(
         "sourceConflict: duplicate navigation project"
     );
     let mut bindings = source.bindings.clone();
+    let isolated = source.isolated_aliases(
+        index
+            .iter()
+            .filter_map(|row| Some((row.id.as_str(), row.logical_project_id.as_deref()?))),
+    );
+    bindings.retain(|binding| !isolated.contains(&binding.alias));
     for binding in &mut bindings {
         if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
             if let Some(logical_alias) = &metadata.logical_project_id {
@@ -921,6 +968,7 @@ mod tests {
         NavigationSource {
             source_id: "approved-source".into(),
             core_home: home.into(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "canonical".into(),
                 alias: "legacy".into(),
@@ -1401,6 +1449,7 @@ mod tests {
         let healthy_source = NavigationSource {
             source_id: "source-healthy".into(),
             core_home: healthy_root.path().to_path_buf(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "proj-healthy".into(),
                 alias: "healthy-alias".into(),
@@ -1412,6 +1461,7 @@ mod tests {
         let broken_source = NavigationSource {
             source_id: "source-broken".into(),
             core_home: broken_root.path().to_path_buf(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "proj-broken".into(),
                 alias: "broken-alias".into(),

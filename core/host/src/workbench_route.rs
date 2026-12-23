@@ -112,22 +112,27 @@ pub(super) struct Ensure {
     environment_credentials: Option<std::collections::BTreeMap<String, String>>,
 }
 
-/// 复用已发布 source 的项目绑定；Host ID 与后台 alias 从不按字符串或路径猜测。
+/// 工作台只消费同源可见绑定，不能从原始登记重新选中冲突项目的执行工作树。
+pub(super) fn project_bindings(host: &Host, source: &str) -> Result<Vec<(String, String)>> {
+    super::worktree_catalog::Isolation::load(host, source)?.bindings(host, source)
+}
+
 pub(super) fn backend_project_alias(host: &Host, source: &str, project: &str) -> Result<String> {
-    let registrations: Vec<_> = host
-        .slots
-        .borrow()
-        .values()
-        .map(|slot| slot.registration.clone())
-        .collect();
-    let mut aliases = host
-        .migration
-        .workbench_bindings(source, &registrations)?
+    let mut aliases = project_bindings(host, source)?
         .into_iter()
         .filter(|(id, _)| id == project);
     let (_, alias) = aliases.next().context("RESOURCE_UNAVAILABLE")?;
     ensure!(aliases.next().is_none(), "RESYNC_REQUIRED");
     Ok(alias)
+}
+
+pub(super) fn backend_project_id(host: &Host, source: &str, alias: &str) -> Result<String> {
+    let mut ids = project_bindings(host, source)?
+        .into_iter()
+        .filter(|(_, name)| name == alias);
+    let (id, _) = ids.next().context("RESOURCE_UNAVAILABLE")?;
+    ensure!(ids.next().is_none(), "RESOURCE_UNAVAILABLE");
+    Ok(id)
 }
 
 /// 只存在于当前请求的准备句柄；journal 只保存 Core 参数，不保存可重放句柄。
@@ -336,20 +341,7 @@ impl Supervisor {
             let execution = result["executionProjectId"]
                 .as_str()
                 .context("INVALID_RESPONSE")?;
-            let registrations: Vec<_> = host
-                .slots
-                .borrow()
-                .values()
-                .map(|slot| slot.registration.clone())
-                .collect();
-            let matches: Vec<_> = host
-                .migration
-                .workbench_bindings(source, &registrations)?
-                .into_iter()
-                .filter(|(_, alias)| alias == execution)
-                .collect();
-            ensure!(matches.len() == 1, "RESOURCE_UNAVAILABLE");
-            result["executionProjectId"] = json!(matches[0].0);
+            result["executionProjectId"] = json!(backend_project_id(host, source, execution)?);
         }
         Ok(result)
     }

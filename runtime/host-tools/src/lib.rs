@@ -9,7 +9,7 @@ use std::{
 };
 
 /// 任务凭据的环境变量名；只交给 `--task-credential-command` 指定的程序。
-pub const TASK_CREDENTIAL_ENVIRONMENT: [&str; 10] = [
+pub const TASK_CREDENTIAL_ENVIRONMENT: [&str; 11] = [
     "MULTICA_TOKEN",
     "MULTICA_TASK_ID",
     "MULTICA_AGENT_ID",
@@ -20,6 +20,7 @@ pub const TASK_CREDENTIAL_ENVIRONMENT: [&str; 10] = [
     "MULTICA_DAEMON_PORT",
     "MULTICA_TASK_CONFIG_ROOT",
     "MULTICA_TASK_SLOT",
+    "MULTICA_ISSUE_ID",
 ];
 
 /// Non-secret language runtime, library search, and offline package-index variables
