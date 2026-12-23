@@ -91,12 +91,34 @@ def cache_key(identity):
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
 
 
+def cache_directory():
+    return Path(os.environ.get("AREAL_SHELLS_CACHE_DIR", Path.home() / ".cache/areal-shells"))
+
+
+def valid_cached_build(build, identity):
+    try:
+        metadata = json.loads((build / "build.json").read_text())
+        required = ["bash", "sh", "build.json", "COPYING", "corresponding-source.tar.gz"]
+        if any(not (build / name).is_file() for name in required):
+            return False
+        if any(metadata.get(k) != v for k, v in identity.items()):
+            return False
+        return (
+            digest(build / "bash") == metadata["binarySha256"]
+            and digest(build / "corresponding-source.tar.gz") == metadata["sourceSha256"]
+            and digest(build / "COPYING") == metadata["licenseSha256"]
+            and digest(build / "sh") == metadata["binarySha256"]
+        )
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def prepare(root, output):
     lock_path = root / "runtime/host-tools/bash.lock.json"
     lock = json.loads(lock_path.read_text())
     identity = build_identity(root)
     key = cache_key(identity)
-    cache = root / "target/runtime-shell"
+    cache = cache_directory()
     cache.mkdir(parents=True, exist_ok=True)
     # debug/release 与多个验收入口共享构建缓存，禁止同时覆盖同一组制品。
     with (cache / "build.lock").open("w") as gate:
@@ -104,17 +126,13 @@ def prepare(root, output):
         build = cache / key
         binary, sources = build / "bash", build / "corresponding-source.tar.gz"
         metadata = build / "build.json"
-        if metadata.exists():
-            previous = json.loads(metadata.read_text())
-            if not all(previous.get(k) == v for k, v in identity.items()):
-                raise ValueError("cached shell build identity mismatch")
-            if (
-                digest(binary) != previous["binarySha256"]
-                or digest(sources) != previous["sourceSha256"]
-                or digest(build / "COPYING") != previous["licenseSha256"]
-            ):
-                raise ValueError("cached shell artifact checksum mismatch")
-        else:
+        if not valid_cached_build(build, identity):
+            if build.exists():
+                shutil.rmtree(build)
+            staging = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=cache))
+            build = staging
+            binary, sources = build / "bash", build / "corresponding-source.tar.gz"
+            metadata = build / "build.json"
             downloads = cache / "downloads"
             downloads.mkdir(exist_ok=True)
             assets = [lock["archive"], *lock["patches"]]
@@ -201,6 +219,7 @@ def prepare(root, output):
                     archive.add(lock_path, arcname="runtime/host-tools/bash.lock.json")
                     archive.add(Path(__file__), arcname="scripts/prepare-runtime-shell.py")
                 shutil.copy2(source / "COPYING", build / "COPYING")
+                shutil.copy2(binary, build / "sh")
                 identity.update(
                     configure=flags,
                     binarySha256=digest(binary),
@@ -209,6 +228,9 @@ def prepare(root, output):
                     license="GPL-3.0-or-later",
                 )
                 metadata.write_text(json.dumps(identity, indent=2) + "\n")
+            staging.replace(cache / key)
+            build = cache / key
+            binary, sources = build / "bash", build / "corresponding-source.tar.gz"
         output.mkdir(parents=True, exist_ok=True)
         for name in ["bash", "sh"]:
             target = output / name

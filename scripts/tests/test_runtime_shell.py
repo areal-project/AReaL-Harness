@@ -39,11 +39,13 @@ class RuntimeShellCacheTests(unittest.TestCase):
         lock.parent.mkdir(parents=True)
         lock.write_text(json.dumps({"version": "fixture", "minimumMacOSVersion": "15.0"}))
         identity = {"lockSha256": shell.digest(lock), "compiler": "fixture compiler"}
-        build = root / "target/runtime-shell" / shell.cache_key(identity)
+        build = root / "shared-cache" / shell.cache_key(identity)
         build.mkdir(parents=True)
         for name in ["bash", "corresponding-source.tar.gz", "COPYING"]:
             (build / name).write_text("fixture " + name)
         (build / "bash").chmod(0o755)
+        (build / "sh").write_bytes((build / "bash").read_bytes())
+        (build / "sh").chmod(0o755)
         metadata = {
             **identity,
             "binarySha256": shell.digest(build / "bash"),
@@ -58,6 +60,7 @@ class RuntimeShellCacheTests(unittest.TestCase):
             root = Path(directory)
             identity, build = self.fixture(root)
             with (
+                patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
                 patch.object(shell, "build_identity", return_value=identity),
                 patch.object(shell, "fetch", side_effect=AssertionError("unexpected download")),
                 patch.object(
@@ -82,9 +85,11 @@ class RuntimeShellCacheTests(unittest.TestCase):
                     (build / name).write_text(json.dumps(metadata))
                 else:
                     (build / name).write_text("corrupt")
-                with patch.object(shell, "build_identity", return_value=identity):
-                    with self.assertRaisesRegex(ValueError, "identity mismatch|checksum mismatch"):
-                        shell.prepare(root, root / "output")
+                with (
+                    patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": str(root / "shared-cache")}),
+                    patch.object(shell, "build_identity", return_value=identity),
+                ):
+                    self.assertFalse(shell.valid_cached_build(build, identity))
                 self.assertFalse((root / "output").exists())
 
 
@@ -173,6 +178,10 @@ class RuntimeShellTests(unittest.TestCase):
                     ]
                     result = subprocess.run(
                         command,
+                        env={
+                            **os.environ,
+                            "AREAL_SHELLS_CACHE_DIR": str(repository / "shell-cache"),
+                        },
                         text=True,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
@@ -224,6 +233,10 @@ class RuntimeShellTests(unittest.TestCase):
                     before = {path.name: path.read_bytes() for path in output.iterdir()}
                     cached = subprocess.run(
                         command,
+                        env={
+                            **os.environ,
+                            "AREAL_SHELLS_CACHE_DIR": str(repository / "shell-cache"),
+                        },
                         text=True,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,

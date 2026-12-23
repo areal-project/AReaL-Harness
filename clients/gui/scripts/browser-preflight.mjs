@@ -1,7 +1,7 @@
 // 浏览器 smoke 入口的离线前置检查。这里只读取本地工具、产物和指纹，不下载浏览器或依赖。
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { access, lstat, readFile, stat } from "node:fs/promises";
+import { access, lstat, readFile, readdir, stat, statfs } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,11 +13,14 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repair = {
   node: "nvm install 24.22.1 && nvm use 24.22.1",
   cargo: "rustup toolchain install stable && rustup default stable",
-  browsersPath: 'export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright" && mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"',
+  browsersPath:
+    'export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright" && mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"',
   skipDownload: "export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
   worker: "cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker",
   runtime: "make build",
   gui: "pnpm --dir clients/gui run build",
+  shells: "python3 scripts/prepare-runtime-shell.py --profile debug",
+  target: "make build",
 };
 
 function commandAvailable(command, run) {
@@ -46,7 +49,11 @@ async function readFingerprint(path, expectedFiles = []) {
   } catch {
     return { ok: false, detail: `missing or invalid fingerprint ${path}` };
   }
-  if (!/^[a-f0-9]{64}$/.test(receipt.inputHash ?? "") || !receipt.files || typeof receipt.files !== "object")
+  if (
+    !/^[a-f0-9]{64}$/.test(receipt.inputHash ?? "") ||
+    !receipt.files ||
+    typeof receipt.files !== "object"
+  )
     return { ok: false, detail: `invalid fingerprint fields ${path}` };
   for (const name of expectedFiles) {
     const expected = receipt.files[name];
@@ -63,6 +70,15 @@ async function readFingerprint(path, expectedFiles = []) {
   return { ok: true, detail: path };
 }
 
+async function directoryHasFiles(path, names) {
+  try {
+    const entries = new Set(await readdir(path));
+    return names.every((name) => entries.has(name));
+  } catch {
+    return false;
+  }
+}
+
 export async function checkBrowserPreflight({
   root = ROOT,
   env = process.env,
@@ -75,14 +91,34 @@ export async function checkBrowserPreflight({
   const runtime = resolve(env.AREAL_RUNTIME_BIN || join(root, "target/debug/areal-runtime"));
   const browserPath = env.PLAYWRIGHT_BROWSERS_PATH;
   const checks = [];
-  const add = (id, passed, detail, key = id) => checks.push({ id, passed, detail, repair: passed ? undefined : repair[key] });
+  const add = (id, passed, detail, key = id) =>
+    checks.push({ id, passed, detail, repair: passed ? undefined : repair[key] });
 
-  add("node", nodeVersion === PINNED_NODE_VERSION, `Node ${nodeVersion}, expected ${PINNED_NODE_VERSION}`);
+  add(
+    "node",
+    nodeVersion === PINNED_NODE_VERSION,
+    `Node ${nodeVersion}, expected ${PINNED_NODE_VERSION}`,
+  );
   add("cargo", commandAvailable("cargo", run), "cargo is available", "cargo");
+  let targetReady = false;
+  try {
+    const target = join(root, "target");
+    const targetInfo = await lstat(target);
+    targetReady = !targetInfo.isSymbolicLink() || (await stat(target)).isDirectory();
+  } catch {
+    targetReady = false;
+  }
+  add("target", targetReady, `target directory ${join(root, "target")}`, "target");
   let browserPathReady = false;
-  if (typeof browserPath === "string" && browserPath.length > 0 && browserPath !== "0" && browserPath !== "1") {
+  if (
+    typeof browserPath === "string" &&
+    browserPath.length > 0 &&
+    browserPath !== "0" &&
+    browserPath !== "1"
+  ) {
     try {
-      browserPathReady = (await stat(browserPath)).isDirectory();
+      browserPathReady =
+        (await stat(browserPath)).isDirectory() && (await readdir(browserPath)).length > 0;
     } catch {
       browserPathReady = false;
     }
@@ -101,10 +137,34 @@ export async function checkBrowserPreflight({
   );
   add("browser-worker", await executable(worker), `browser worker ${worker}`, "worker");
   add("runtime-build", await executable(runtime), `runtime ${runtime}`, "runtime");
+  const shellDirectory = join(root, "target/debug/shells");
+  add(
+    "shell-build",
+    await directoryHasFiles(shellDirectory, [
+      "bash",
+      "sh",
+      "build.json",
+      "COPYING",
+      "corresponding-source.tar.gz",
+    ]),
+    `runtime shells ${shellDirectory}`,
+    "shells",
+  );
 
   const runtimeFingerprint = await readFingerprint(
     join(root, "target/debug/verification-build.json"),
-    ["areal-runtime"],
+    [
+      "areal-runtime",
+      ...(process.platform === "darwin"
+        ? [
+            "shells/bash",
+            "shells/sh",
+            "shells/build.json",
+            "shells/COPYING",
+            "shells/corresponding-source.tar.gz",
+          ]
+        : []),
+    ],
   );
   add("runtime-fingerprint", runtimeFingerprint.ok, runtimeFingerprint.detail, "runtime");
   const guiFingerprint = await readFingerprint(
@@ -113,15 +173,45 @@ export async function checkBrowserPreflight({
   );
   add("gui-fingerprint", guiFingerprint.ok, guiFingerprint.detail, "gui");
 
+  try {
+    const filesystem = await statfs(root);
+    const freeGiB = (filesystem.bavail * filesystem.bsize) / 1024 ** 3;
+    checks.push({
+      id: "disk-space",
+      passed: true,
+      detail: `free disk ${freeGiB.toFixed(1)} GiB`,
+      warning: freeGiB < 40 ? "below 40 GiB" : undefined,
+    });
+  } catch {
+    checks.push({
+      id: "disk-space",
+      passed: true,
+      detail: "free disk unavailable",
+      warning: "could not inspect free disk",
+    });
+  }
+  const origin = run("git", ["-C", root, "remote", "get-url", "--push", "origin"], {
+    encoding: "utf8",
+  });
+  const originUrl = origin.status === 0 ? String(origin.stdout ?? "").trim() : "";
+  checks.push({
+    id: "origin-url",
+    passed: true,
+    detail: originUrl || "origin push URL unavailable",
+    warning: originUrl.startsWith("git@github.com:") ? "use the HTTPS origin push URL" : undefined,
+  });
+
   return { passed: checks.every((check) => check.passed), checks };
 }
 
 export function formatBrowserPreflight(result) {
-  const lines = result.checks.map((check) => `${check.passed ? "PASS" : "FAIL"} ${check.id}: ${check.detail}`);
+  const lines = result.checks.map(
+    (check) =>
+      `${check.passed ? "PASS" : "FAIL"} ${check.id}: ${check.detail}${check.warning ? ` (warning: ${check.warning})` : ""}`,
+  );
   const missing = result.checks.filter((check) => !check.passed);
   if (missing.length) {
-    lines.push("Repair commands:");
-    for (const check of missing) lines.push(`  ${check.id}: ${check.repair}`);
+    for (const check of missing) lines.push(`FIX ${check.repair}`);
   }
   return lines.join("\n");
 }
