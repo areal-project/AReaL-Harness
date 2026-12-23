@@ -69,11 +69,7 @@ pub(super) async fn recover_schedule_preparation(
     stopped: bool,
     using_saved_inputs: bool,
 ) -> Result<()> {
-    let ProjectSource::Gui {
-        profile,
-        legacy_project_id,
-    } = &project.source
-    else {
+    let ProjectSource::Gui { profile, .. } = &project.source else {
         return Ok(());
     };
     let id = &project.project_id;
@@ -95,9 +91,10 @@ pub(super) async fn recover_schedule_preparation(
         .migration
         .credential_source(project)?
         .ok_or_else(conflict)?;
+    let alias = workbench_route::backend_project_alias(host, &source, id)?;
     ensure!(
         host.migration.source_profile(&source)? == *profile
-            && super::worktree_catalog::project(host, &source, legacy_project_id)? == *project
+            && super::worktree_catalog::project(host, &source, &alias)? == *project
             && inputs.options.desktop_config == inputs.deployment_path,
         conflict()
     );
@@ -133,7 +130,7 @@ pub(super) async fn recover_schedule_preparation(
                     Some(SchedulePreparation::Managed {
                         project_resource_scope,
                         ..
-                    }) => project_resource_scope == legacy_project_id,
+                    }) => project_resource_scope == &alias,
                     Some(SchedulePreparation::External { .. }) => false,
                 }
                 && existing.parent() == Some(directory),
@@ -151,7 +148,7 @@ pub(super) async fn recover_schedule_preparation(
             conflict()
         );
         let home = library_store::source_home(host, &source)?;
-        let preparation = managed_preparation(&home, legacy_project_id, &original)?;
+        let preparation = managed_preparation(&home, &alias, &original)?;
         let mut candidate = saved.clone();
         candidate.schedule_preparation = Some(preparation);
         launch::remote_profile(&candidate)?;
@@ -199,7 +196,8 @@ pub(super) async fn recover_schedule_preparation(
         host.migration.credential_source(project)?.as_deref() == Some(source.as_str())
             && host.migration.source_profile(&source)? == *profile
             && options(host, &source)? == original
-            && super::worktree_catalog::project(host, &source, legacy_project_id)? == *project
+            && workbench_route::backend_project_alias(host, &source, id)? == alias
+            && super::worktree_catalog::project(host, &source, &alias)? == *project
             && !host.schedules.suppressed(id)
             && !host.schedules.import_blocked(id),
         "RESYNC_REQUIRED"

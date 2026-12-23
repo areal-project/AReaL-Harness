@@ -3312,6 +3312,8 @@ enum CliLaunch {
     Fresh,
     Repeat,
     OtherSource { attached: bool },
+    OtherBackend,
+    ConflictingAlias,
     HistoryOnly,
     ForeignDeployment,
 }
@@ -3338,7 +3340,10 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
     })
     .await
     .unwrap();
-    if let CliLaunch::OtherSource { attached } = case {
+    if matches!(
+        case,
+        CliLaunch::OtherSource { .. } | CliLaunch::OtherBackend
+    ) {
         let profile = root.join("second-profile");
         let data = root.join("second-core");
         storage::private_dir(&profile).unwrap();
@@ -3347,10 +3352,36 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
             "requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,
             "source":{"profile":profile,"coreHome":data,"legacyServiceHome":root.join("second-legacy")}
         })).unwrap()).unwrap();
-        if attached {
-            host.schedules.connections.frontend_subscribe(&host,"other",result["sourceId"].as_str().unwrap(),
-                json!({"binary":host.bin.join("areal"),"home":data,"guiProfile":profile,"hostHome":host.home,"userHome":root}), None).unwrap();
+        let other = result["sourceId"].as_str().unwrap();
+        let options = json!({"binary":host.bin.join("areal"),"home":data,"guiProfile":profile,"hostHome":host.home,"userHome":root});
+        if matches!(case, CliLaunch::OtherBackend) {
+            host.gateway
+                .workbench
+                .set_test_source_and_options(other, options);
+        } else if matches!(case, CliLaunch::OtherSource { attached: true }) {
+            host.schedules
+                .connections
+                .frontend_subscribe(&host, "other", other, options, None)
+                .unwrap();
         }
+    }
+    if matches!(case, CliLaunch::ConflictingAlias) {
+        // 旧登记中的 CLI ID 与 GUI 别名冲突。即使同源配置可用，也不能认领部署。
+        let cli = crate::ProjectRegistration {
+            project_id: alias.into(),
+            workspace: registration.workspace.clone(),
+            data_dir: root.join("cli-store"),
+            source: crate::ProjectSource::Cli,
+            default_binding: false,
+        };
+        host.slots
+            .borrow_mut()
+            .insert(alias.into(), crate::server::Slot::imported(cli));
+        host.schedules
+            .connections
+            .frontend_subscribe(&host, "owner", &source, input.options.clone(), None)
+            .unwrap();
+        assert!(backend_project_alias(&host, &source, &registration.project_id).is_err());
     }
     for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
         std::fs::write(host.bin.join(name), b"fixture").unwrap();
@@ -3451,6 +3482,18 @@ async fn headless_gui_registration_does_not_wait_for_other_sources() {
                     CliLaunch::OtherSource { attached },
                 )
                 .await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn gui_ensure_does_not_adopt_another_backend_or_a_conflicting_alias() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for case in [CliLaunch::OtherBackend, CliLaunch::ConflictingAlias] {
+                let temp = tempfile::tempdir().unwrap();
+                check_cli_ensure(&temp.path().canonicalize().unwrap(), case).await;
             }
         })
         .await;
