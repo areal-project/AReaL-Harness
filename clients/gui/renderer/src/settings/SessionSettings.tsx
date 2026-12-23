@@ -509,7 +509,7 @@ function SessionEditor({
         )}
         <FeedbackNotice layout="stacked" {...feedbackProps(t, error, message)} />
         <div className="settings-form-actions">
-          <Button type="submit" disabled={fieldsDisabled || conflict}>
+          <Button type="submit" variant="default" disabled={fieldsDisabled || conflict}>
             {t("settings.sessionSettings.saveSessionSettings")}
           </Button>
           <Button
@@ -540,6 +540,7 @@ function SessionEditor({
           {conflict && (
             <Button
               type="button"
+              variant="default"
               disabled={busy || rereadRevision == null}
               onClick={() => void saveRef.current(rereadRevision as number)}
             >

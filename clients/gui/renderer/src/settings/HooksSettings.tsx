@@ -468,7 +468,7 @@ export function HooksSettings({
                       : "settings.hooksSettings.cancel",
                   )}
                 </Button>
-                <Button type="submit" disabled={disabled || !!conflict}>
+                <Button type="submit" variant="default" disabled={disabled || !!conflict}>
                   {t("settings.hooksSettings.saveHook")}
                 </Button>
               </div>

@@ -1,3 +1,4 @@
+import { Button } from "@areal/ui-web";
 import { WorktreesSettings } from "./WorktreesSettings.js";
 import { MobileDevices } from "./MobileDevices.js";
 import { MobileSettings } from "./MobileSettings.js";
@@ -288,7 +289,11 @@ test("schedule control reports a failed re-read alongside the original rejection
       { id: "p", state: { connected: true } },
       action,
     );
-    return <button onClick={() => void control("taskPause")}>{error}</button>;
+    return (
+      <Button type="button" variant="default" onClick={() => void control("taskPause")}>
+        {error}
+      </Button>
+    );
   }
   const { host, dispose } = render(<Control />);
   try {

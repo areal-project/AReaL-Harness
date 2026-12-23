@@ -662,6 +662,7 @@ export function WorktreesSettings({
                   {t("worktree.settings.discard")}
                 </Button>
                 <Button
+                  variant="default"
                   disabled={disabled || !validDefaults}
                   onClick={() => {
                     void save().catch(reportFailure);
@@ -1057,6 +1058,7 @@ export function WorktreesSettings({
               {t("worktree.settings.discard")}
             </Button>
             <Button
+              variant="default"
               disabled={disabled || !validEnvironment || !environmentDirty}
               onClick={() => {
                 void save().catch(reportFailure);
