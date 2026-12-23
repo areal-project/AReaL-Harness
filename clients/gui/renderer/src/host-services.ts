@@ -9,7 +9,7 @@ import {
   isHiddenThinkingAppendContinuation,
   isStreamingContinuation,
 } from "./lib/streamingFrameCoalescer.js";
-import { blockedActivationMessage } from "./recoveryPresentation.js";
+import { blockedActivationMessage, type RecoveryFailure } from "./recoveryPresentation.js";
 import { refreshTaskDirectory, type TaskDirectoryState } from "./host-task-directory.js";
 import { recordRendererError } from "./resilience/rendererErrorBuffer.js";
 import {
@@ -1935,15 +1935,33 @@ export function createHostReadServices(
             typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
           const owner = client.snapshot();
           if (owner.connection !== "ready") throw new Error("Host unavailable");
-          const result = await client.command(
-            "turn.stop",
-            target.hostProjectId,
-            {
-              threadId: target.threadId,
-              expectedTurnId: params.turnId,
-            },
-            commandId,
-          );
+          const result = await client
+            .command(
+              "turn.stop",
+              target.hostProjectId,
+              {
+                threadId: target.threadId,
+                expectedTurnId: params.turnId,
+              },
+              commandId,
+            )
+            .catch((cause: unknown) => {
+              // Host 写通道用 code 返回拒绝。配对通道换代、超时也可能发生在受理后，仍要核对原编号。
+              const failure = cause as RecoveryFailure;
+              if (failure?.outcome || typeof failure?.code !== "string") throw cause;
+              if (
+                failure.submissionUnknown ||
+                [
+                  "SUBMISSION_UNKNOWN",
+                  "REQUEST_TIMEOUT",
+                  "RESYNC_REQUIRED",
+                  "GRANT_CHANGED",
+                  "CORE_UNAVAILABLE",
+                ].includes(failure.code)
+              )
+                return { commandId, admissionState: "unknown" as const };
+              throw Object.assign(failure, { outcome: { kind: "rejected" } });
+            });
           commands.admitTracked(owner.identity.hostId, target.hostProjectId, result, {
             method: "turn/interrupt",
             requestId: commandId,

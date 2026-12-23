@@ -37,7 +37,7 @@ export interface ShortcutBindingEvent {
 // ============================================================================
 
 /** 判断事件是否为 IME 组合态事件（isComposing / Process / Dead / keyCode 229）。 */
-function isImeEvent(event: ShortcutBindingEvent): boolean {
+export function isImeEvent(event: ShortcutBindingEvent): boolean {
   return (
     event.isComposing === true ||
     event.key === "Process" ||

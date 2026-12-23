@@ -233,3 +233,40 @@ it("lets B stop even with A's paused queue, pending interrupt and late reply", a
     step(0, "stop"),
   ]);
 });
+
+it("only releases the current request after confirmed noMutation, not an unrelated or unknown result", async () => {
+  const { project, thread } = view("lookup");
+  const failure = { submissionUnknown: true, outcome: { kind: "unconfirmed" } };
+  const action = vi
+    .fn<(_name: string, params: Data) => Promise<void>>()
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValue(undefined);
+  const stop = () => stopConversationTurn(action as unknown as Action, project, thread);
+  try {
+    const first = stop();
+    await expect(first).rejects.toBe(failure);
+    const { requestId } = action.mock.calls[0][1];
+    for (const flags of [{ persistedHistory: true }, { staleHistory: true }]) {
+      releaseSettledStops(project.id, { ...flags, id: threadId, turns: [] });
+      expect.soft(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(true);
+    }
+    for (const result of [
+      { admissionState: "notFound" },
+      { accepted: true, status: "failed" },
+      { accepted: false, threadId: "other" },
+      { accepted: false, turnId: "other" },
+    ]) {
+      project.outcomes = { stale: { accepted: false }, [requestId]: result };
+      expect(stop()).toBe(first);
+      expect(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(true);
+    }
+    project.outcomes = { [requestId]: { kind: "noMutation" } };
+    expect(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(false);
+    await stop();
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(action.mock.calls[1][1].requestId).not.toBe(requestId);
+    expect(turnStoppingSnapshot(project, threadId, thread.turns[0])).toBe(true);
+  } finally {
+    releaseSettledStops(project.id, { id: threadId, turns: [] });
+  }
+});

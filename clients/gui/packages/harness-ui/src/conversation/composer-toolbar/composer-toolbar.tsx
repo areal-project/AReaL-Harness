@@ -41,7 +41,10 @@ export function ComposerActionButton({
   emphasis = "primary",
   children,
   ...props
-}: ComponentProps<typeof Button> & { mode?: "send" | "stop"; emphasis?: "primary" | "secondary" }) {
+}: ComponentProps<typeof Button> & {
+  mode?: "send" | "stop" | "continue";
+  emphasis?: "primary" | "secondary";
+}) {
   return (
     <Button
       {...props}

@@ -53,11 +53,13 @@ export function commandOutcome(
   const method =
     result.method === "session.send"
       ? "turn/start"
-      : result.method === "session.control" &&
-          object(result.target) &&
-          result.target.operation === "steer"
-        ? "turn/steer"
-        : undefined;
+      : result.method === "turn.stop"
+        ? "turn/interrupt"
+        : result.method === "session.control" &&
+            object(result.target) &&
+            result.target.operation === "steer"
+          ? "turn/steer"
+          : undefined;
   return {
     outcome: {
       admissionState: result.admissionState,

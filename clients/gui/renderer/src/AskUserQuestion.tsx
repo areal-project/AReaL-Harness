@@ -1,3 +1,5 @@
+import { isImeEvent } from "./shortcuts/bindings.js";
+import { useImeEnterGuard } from "./prompt-editor/useImeEnterGuard.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { FeedbackNotice, Button, Textarea } from "@areal/ui-web";
@@ -31,6 +33,7 @@ export function AskUserQuestion({
   const { t } = useI18n();
   const reads = usePlatformReads();
   const prefs = useApplicationPreferences();
+  const imeGuard = useImeEnterGuard();
   const [collapsed, setCollapsed] = useState(false);
   const questionsDeferred =
     item.effectivePermissions?.questionsDeferred === true &&
@@ -258,7 +261,7 @@ export function AskUserQuestion({
         hidden={collapsed}
         className="ask-user-form"
         onKeyDown={(e) => {
-          if (locked || e.nativeEvent.isComposing) return;
+          if (locked || isImeEvent(e.nativeEvent)) return;
           if (
             (e.key === "ArrowDown" || e.key === "ArrowUp") &&
             options.length > 0 &&
@@ -312,8 +315,9 @@ export function AskUserQuestion({
           onKeyDown={(event) => {
             if (
               event.key !== "Escape" ||
+              event.repeat ||
               event.defaultPrevented ||
-              event.nativeEvent.isComposing ||
+              isImeEvent(event.nativeEvent) ||
               busy ||
               submitted
             )
@@ -369,6 +373,7 @@ export function AskUserQuestion({
                 <div className="ask-user-custom" data-selected={custom}>
                   <Pencil size={14} aria-hidden="true" />
                   <Textarea
+                    {...imeGuard}
                     aria-label={`自定义回答：${question.title}`}
                     placeholder={options.length ? "或自行撰写回复" : "输入你的回答…"}
                     rows={1}
@@ -377,7 +382,7 @@ export function AskUserQuestion({
                     onChange={(e) => update({ mode: "custom", text: e.target.value })}
                     onKeyDown={(e) => {
                       e.stopPropagation();
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (isImeEvent(e.nativeEvent)) return;
                       if (
                         e.key === "Enter" &&
                         !e.shiftKey &&

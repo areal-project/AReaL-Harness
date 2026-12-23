@@ -203,6 +203,7 @@ export function composerSubmitControl(
         type="button"
         size="icon"
         aria-label="继续执行"
+        mode="continue"
         data-testid="chat-continue-button"
         aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
         disabled={session.controlsDisabled || desktopUnsupported}

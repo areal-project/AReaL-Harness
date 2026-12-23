@@ -330,6 +330,7 @@ export function ChatPromptEditor({
     (event) => {
       if (
         event.key !== "Escape" ||
+        event.repeat ||
         !onCancel ||
         submitting ||
         event.nativeEvent.isComposing ||

@@ -1,3 +1,5 @@
+import { isImeEvent } from "./shortcuts/bindings.js";
+import { useImeEnterGuard } from "./prompt-editor/useImeEnterGuard.js";
 import { useComposerFocus } from "./prompt-editor/useComposerFocus.js";
 import type { ComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import { HISTORY_NAVIGATION_UPDATE_TAG, PROGRAMMATIC_UPDATE_TAG } from "./lib/editorUpdateTags.js";
@@ -456,10 +458,8 @@ function KeyboardPlugin({
           return true;
         }
 
-        // IME 正在组合中（如中文输入法），不拦截
-        if (event.isComposing) {
-          return false;
-        }
+        // 留给输入法确认候选，不让后续 Lexical 命令插入换行。
+        if (isImeEvent(event)) return true;
 
         const text = getEditorMarkdown(editor.getEditorState());
 
@@ -514,7 +514,6 @@ function KeyboardPlugin({
         }
 
         if (
-          !submitDisabled &&
           onModifiedSubmit &&
           shouldSubmitLexicalModifiedEnter({
             allowSubmitWhenEmpty,
@@ -525,6 +524,7 @@ function KeyboardPlugin({
             text,
           })
         ) {
+          if (submitDisabled) return explainBlockedSubmit();
           event.preventDefault();
           const submitResult = onModifiedSubmit(text);
           if (shouldResetLexicalEditorAfterSubmit(submitResult)) {
@@ -647,7 +647,7 @@ function KeyboardPlugin({
     // 非 Enter 物理键不存在手机软键盘误发问题，send 不受 enterSubmits 视口门禁；
     // 与反转投递（仅响应 Ctrl/Meta+Enter）无交集，无需让位。
     const handleNonEnterScopedKeydown = (event: KeyboardEvent) => {
-      if (disabled || event.repeat || event.isComposing || event.key === "Enter") {
+      if (disabled || event.repeat || isImeEvent(event) || event.key === "Enter") {
         return;
       }
       const scopedAction = resolveComposerKeyAction(event, composerEffectiveRef.current);
@@ -1410,6 +1410,7 @@ export function LexicalChatInput({
         placeholder: null,
       };
 
+  const imeGuard = useImeEnterGuard();
   const contentEditable = (
     <ContentEditable
       // mention node 使用固定行高的 inline-flex chip，普通正文如果继承浏览器 normal line-height，
@@ -1421,6 +1422,7 @@ export function LexicalChatInput({
       aria-label={placeholder || "消息输入"}
       onFocus={onFocus}
       {...contentEditableProps}
+      {...imeGuard}
     />
   );
 

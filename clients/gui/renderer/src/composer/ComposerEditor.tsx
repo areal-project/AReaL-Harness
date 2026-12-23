@@ -124,6 +124,11 @@ export function renderComposerEditor({
       }
       disabled={session.draftDisabled}
       submitPending={session.configuring}
+      blockedSubmitMessage={
+        session.stopping
+          ? t(session.ordinary ? "chat.turn.pauseRequested" : "chat.turn.stopRequested")
+          : undefined
+      }
       submitDisabled={
         draft.workspaceReferencePending ||
         session.controlsDisabled ||
