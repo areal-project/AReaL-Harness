@@ -52,11 +52,8 @@ const baseline = new Map<string, number>([
   ["renderer/src/HostBrowserPanel.tsx", 1],
   ["renderer/src/ModelTrajectoryPane.tsx", 1],
   ["renderer/src/ProjectlessDraft.tsx", 1],
-  ["renderer/src/ScheduledTaskEditDialog.tsx", 1],
-  ["renderer/src/ScheduledTasks.tsx", 1],
   ["renderer/src/SlashCommandPlugin.tsx", 1],
   ["renderer/src/StandaloneTrajectory.tsx", 1],
-  ["renderer/src/UpdateIndicator.tsx", 1],
   ["renderer/src/UserFeedback.tsx", 1],
   ["renderer/src/WorkspacePreparationStatus.tsx", 1],
   ["renderer/src/app-shell/useBrowserWorkspace.ts", 1],
@@ -71,12 +68,6 @@ const baseline = new Map<string, number>([
   ["renderer/src/messages/useReadingPosition.ts", 6],
   ["renderer/src/remote/RemoteWorkbench.tsx", 1],
   ["renderer/src/resilience/feedbackLinks.ts", 1],
-  ["renderer/src/settings/HostServiceSettings.tsx", 1],
-  ["renderer/src/settings/MobileDevices.tsx", 1],
-  ["renderer/src/settings/MobileSettings.tsx", 2],
-  ["renderer/src/settings/ScopedSettingsWorkspace.tsx", 1],
-  ["renderer/src/settings/WorktreesSettings.tsx", 5],
-  ["renderer/src/settings/plugin-center/usePluginCatalog.ts", 1],
   ["renderer/src/sidebarDrag.tsx", 1],
   ["renderer/src/snapshots/SnapShotCoordinator.tsx", 2],
   ["renderer/src/snapshots/animation.ts", 2],
@@ -137,7 +128,9 @@ function silent(node: ESTree.Node | null): boolean {
 export default defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Require diagnostics or propagation for rejected promises." },
+    docs: {
+      description: "Require diagnostics or propagation for caught errors and rejected promises.",
+    },
   },
   create(context) {
     const file = relative(context.cwd, context.filename).replaceAll("\\", "/");
@@ -145,6 +138,20 @@ export default defineRule({
       return {};
     let remaining = baseline.get(file) ?? 0;
     return {
+      CatchClause(node) {
+        // 先覆盖已清理的设置、定时任务和更新路径，避免为其他模块新增存量豁免。
+        if (
+          /^(?:renderer\/src\/(?:settings\/|(?:ScheduledTasks|ScheduledTaskEditDialog|UpdateIndicator)\.tsx$)|app\/src\/update\/controller\.cjs$)/u.test(
+            file,
+          ) &&
+          silent(node.body)
+        )
+          context.report({
+            node,
+            message:
+              "Do not silently ignore an exception. Propagate the error or record structured diagnostics.",
+          });
+      },
       CallExpression(node) {
         const {
           callee,

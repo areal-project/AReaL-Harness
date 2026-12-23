@@ -193,8 +193,8 @@ export function ModelSettings({
   );
   let discoveryConnection: DiscoveryConnection | null = null;
   if (provider && ["chatCompletions", "responses"].includes(provider.protocol)) {
-    try {
-      const url = new URL(provider.baseUrl);
+    const url = URL.canParse(provider.baseUrl) ? new URL(provider.baseUrl) : null;
+    if (url) {
       const credential: DiscoveryConnection["credential"] | null =
         authentication === "none"
           ? { kind: "none" }
@@ -220,7 +220,7 @@ export function ModelSettings({
           baseUrl: provider.baseUrl,
           credential,
         };
-    } catch {}
+    }
   }
   const discovery = useProviderDiscovery(action, discoveryConnection);
   const visibleModels = (provider?.models ?? [])

@@ -1,3 +1,4 @@
+import "./settings/SettingsHonesty.browser.test.js";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vite-plus/test";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
@@ -1893,5 +1894,35 @@ test("scoped Settings browser page separates disk configuredMode from live effec
     });
   } finally {
     view2.dispose();
+  }
+});
+
+test("scoped appearance exposes a failed theme change and retries the requested theme", async () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("nsh", { postMessage });
+  const { services, host, dispose } = mount({ kind: "settings" });
+  try {
+    const dark = () =>
+      host.querySelector<HTMLButtonElement>(
+        '.appearance-mode-cards [role="radio"][aria-label="深色"],.appearance-mode-cards [role="radio"][aria-label="Dark"]',
+      );
+    await vi.waitFor(() => expect(dark()).toBeTruthy());
+    const change = vi.spyOn(services, "theme").mockRejectedValueOnce(new Error("write rejected"));
+    dark()!.click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeTruthy());
+    expect(dark()?.getAttribute("aria-checked")).toBe("false");
+    expect(postMessage).not.toHaveBeenCalled();
+    const retry = Array.from(host.querySelectorAll("button")).find((button) =>
+      /^(重试|Retry)$/.test(button.textContent ?? ""),
+    );
+    retry!.click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull());
+    expect(dark()?.getAttribute("aria-checked")).toBe("true");
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith("hint:appearance:dark:14");
+    expect(change.mock.calls).toEqual([["data-dense"], ["data-dense"]]);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  } finally {
+    dispose();
+    vi.unstubAllGlobals();
   }
 });

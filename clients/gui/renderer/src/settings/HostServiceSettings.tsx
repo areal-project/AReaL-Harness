@@ -56,8 +56,9 @@ export function HostServiceSettings({ action }: { action: Action }) {
     setBusy(true);
     setError("");
     try {
-      await inflight.current?.catch(() => {});
+      await inflight.current;
       setInstallation(await action("hostInstallation", { operation }));
+      setReadError("");
     } catch (cause) {
       setError(currentErrorText(cause));
     } finally {

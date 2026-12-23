@@ -1,6 +1,7 @@
 import type { PluginSession } from "./usePluginSession.js";
 import { UiMessageError } from "../../i18n/IntlProvider.js";
-import { useEffect, useRef } from "react";
+import { currentErrorText } from "../../errors/currentErrorText.js";
+import { useEffect, useRef, useState } from "react";
 import type { CenterSkill } from "../PluginSkillsPage.js";
 import { supportBlocked } from "../PluginComponentSupport.js";
 import type { Data } from "../../services.js";
@@ -8,7 +9,7 @@ import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import { reviewDigest, officialMarket } from "./pluginMetadata.js";
 
-let syncingDefaultMarket = false;
+const defaultMarketSyncs = new Map<string | undefined, Promise<void>>();
 export function usePluginCatalog({
   session,
   operations,
@@ -85,12 +86,23 @@ export function usePluginCatalog({
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
+  const [syncError, setSyncError] = useState("");
   const defaultMarketAttempted = useRef(false);
+  const syncGeneration = useRef(0);
+  const syncOwner = useRef(projectId);
   useEffect(() => {
-    if (!panelActive || listRoute.kind !== "market" || audience !== "public") {
-      defaultMarketAttempted.current = false;
-    }
-  }, [panelActive, listRoute.kind, audience]);
+    if (
+      panelActive &&
+      listRoute.kind === "market" &&
+      audience === "public" &&
+      syncOwner.current === projectId
+    )
+      return;
+    syncOwner.current = projectId;
+    defaultMarketAttempted.current = false;
+    syncGeneration.current++;
+    setSyncError("");
+  }, [panelActive, listRoute.kind, audience, projectId]);
   // 打开官方市场时让 Host 登记或按每小时节流拉新内置默认市场；仅对在途与当次打开去重，失败后下次进入可自动重试。
   useEffect(() => {
     if (
@@ -98,24 +110,31 @@ export function usePluginCatalog({
       !catalog ||
       listRoute.kind !== "market" ||
       audience !== "public" ||
-      defaultMarketAttempted.current ||
-      syncingDefaultMarket
+      defaultMarketAttempted.current
     )
       return;
     defaultMarketAttempted.current = true;
-    syncingDefaultMarket = true;
-    const expectedRevision = catalog.revision;
-    void api({ operation: "marketplaceSyncDefault", expectedRevision })
-      .then((updated) => {
-        if (updated?.revision !== expectedRevision) {
-          window.dispatchEvent(new Event("areal-plugins-changed"));
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        syncingDefaultMarket = false;
-      });
-  }, [panelActive, catalog, listRoute.kind, audience, api]);
+    const ticket = ++syncGeneration.current;
+    setSyncError("");
+    // 重新打开同一项目时订阅在途请求，避免重复写入或丢失失败结果。
+    let pending = defaultMarketSyncs.get(projectId);
+    if (!pending) {
+      const expectedRevision = catalog.revision;
+      pending = api({ operation: "marketplaceSyncDefault", expectedRevision })
+        .then((updated) => {
+          if (updated?.revision !== expectedRevision) {
+            window.dispatchEvent(new Event("areal-plugins-changed"));
+          }
+        })
+        .finally(() => {
+          defaultMarketSyncs.delete(projectId);
+        });
+      defaultMarketSyncs.set(projectId, pending);
+    }
+    void pending.catch((cause) => {
+      if (ticket === syncGeneration.current) setSyncError(currentErrorText(cause));
+    });
+  }, [panelActive, catalog, listRoute.kind, audience, api, projectId]);
   // 卡片“添加”：后端判定可直接安装的一键装好；还要配置、核对或登录的进详情页。
   const quickAdd = async (item: PluginDetail) => {
     if (item.status?.nextAction !== "install") return setSelected(item.id);
@@ -131,6 +150,7 @@ export function usePluginCatalog({
   };
 
   return {
+    syncError,
     catalogRevision,
     installed,
     packageSkills,

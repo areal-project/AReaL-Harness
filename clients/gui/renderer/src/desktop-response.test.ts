@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
-import { hostCommandError, readFileOpenResult, readSnapshot } from "./desktop-response.js";
+import {
+  hostCommandError,
+  readFileOpenResult,
+  readSnapshot,
+  readUpdateState,
+} from "./desktop-response.js";
+
+it("validates diagnostic codes at the update IPC boundary", () => {
+  const state = { enabled: true, status: "error", diagnosticCode: "UPDATE_INSTALL" };
+  expect(readUpdateState(state)).toEqual(state);
+  expect(() => readUpdateState({ ...state, diagnosticCode: { message: "private" } })).toThrow();
+});
 
 describe("Host command response loss", () => {
   it.each([

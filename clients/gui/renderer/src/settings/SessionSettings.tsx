@@ -12,8 +12,6 @@ import { EmptySettings } from "./common.js";
 
 import { useDraftBlocker } from "./UnsavedChanges.js";
 
-const storageKeyFor = (projectId?: string, threadId?: string) =>
-  `areal-gui:thread-config:${projectId}:${threadId}`;
 const skillKey = (skill: Data) => `${skill.id}/${skill.revision}`;
 const parseSkill = (value: string) => {
   const slash = value.indexOf("/");
@@ -40,6 +38,7 @@ const readStored = (key: string) => {
     const value = JSON.parse(localStorage.getItem(key) ?? "null");
     return value && Number.isSafeInteger(value.baseRevision) ? value : null;
   } catch {
+    console.warn("[settings] Session draft unavailable");
     return null;
   }
 };
@@ -67,19 +66,35 @@ export const wireParameters = (parameters: Data, clear: boolean) =>
       };
 
 /** 会话配置只影响 Core 接受后的后续轮次。草稿和未知结果留在本页，不自动重发。 */
-export function SessionSettings({
-  project,
-  thread,
-  action,
-}: {
+type SessionProps = {
   project?: Data;
   thread?: Data;
   action: Action;
-}) {
+};
+
+export function SessionSettings(props: SessionProps) {
+  const { project, thread } = props;
+  const storageKey =
+    "areal-gui:thread-config:" +
+    JSON.stringify([
+      project?.dataDir,
+      project?.root,
+      project?.hostProjectId,
+      project?.id,
+      thread?.id,
+    ]);
+  return <SessionEditor key={storageKey} {...props} storageKey={storageKey} />;
+}
+
+function SessionEditor({
+  project,
+  thread,
+  action,
+  storageKey,
+}: SessionProps & { storageKey: string }) {
   const { t, locale } = useI18n();
-  const configuration = thread && project?.configurations?.[thread.id];
-  const storageKey = storageKeyFor(project?.id, thread?.id);
-  const ready = useRef(false);
+  const snapshot = thread && project?.configurations?.[thread.id];
+  const [configuration, setConfiguration] = useState<Data | null>(null);
   const clean = useRef("");
   const saveRef = useRef<(revision: number, overrides?: Data) => Promise<void>>(async () => {
     throw new UiMessageError({ id: "settings.sessionSettings.selectATaskToEditItsSession" });
@@ -100,26 +115,39 @@ export function SessionSettings({
   const unknown = !!draft?.unknown || pendingConfig;
   const running = !!thread?.turns?.some((turn: Data) => turn.status === "inProgress");
   const fieldsDisabled = busy || !!thread?.desktop?.archived || running || threadPending.length > 0;
-  useEffect(() => {
-    if (ready.current || !configuration) return;
-    ready.current = true;
-    const stored = readStored(storageKey);
-    const opened = sessionConfigurationDraft(configuration);
-    clean.current = JSON.stringify(opened);
-    if (stored && (stored.unknown || stored.baseRevision !== configuration.revision)) {
-      setDraft(stored);
-      setConflict(stored.baseRevision !== configuration.revision);
-      return;
-    }
-    setDraft(stored ?? opened);
-  }, [configuration, storageKey]);
-  useEffect(() => {
-    if (draft) localStorage.setItem(storageKey, JSON.stringify(draft));
-  }, [draft, storageKey]);
   const dirty =
     !!draft &&
     clean.current !== "" &&
     JSON.stringify({ ...draft, unknown: false }) !== clean.current;
+  useEffect(() => {
+    // 快照和写后 inspect 共用同一版本下界，迟到的快照也不能回退权限和丢弃草稿时的基准。
+    if (!snapshot || busy || (configuration && configuration.revision >= snapshot.revision)) return;
+    setConfiguration(snapshot);
+    if (draft && (dirty || unknown)) {
+      setConflict(true);
+      setRereadRevision(null);
+      setReadback(null);
+      setMessage("");
+      setError({
+        id: "settings.sessionSettings.sessionSettingsChangedReloadBeforeDecidingWhether",
+      });
+      return;
+    }
+    const stored = readStored(storageKey);
+    const opened = sessionConfigurationDraft(snapshot);
+    clean.current = JSON.stringify(opened);
+    setDraft(stored?.baseRevision === snapshot.revision ? stored : opened);
+    setConflict(false);
+    setMessage("");
+    setError("");
+    setReadback(null);
+  }, [snapshot, configuration, storageKey, busy, dirty, draft, unknown]);
+  useEffect(() => {
+    if (!draft) return;
+    if (dirty || draft.unknown) localStorage.setItem(storageKey, JSON.stringify(draft));
+    else if (readStored(storageKey)?.baseRevision === draft.baseRevision)
+      localStorage.removeItem(storageKey);
+  }, [dirty, draft, storageKey]);
   useDraftBlocker({
     label: { id: "settings.sessionSettings.sessionSettings" },
     dirty,
@@ -149,7 +177,7 @@ export function SessionSettings({
       await saveRef.current(draft?.baseRevision);
     },
   });
-  if (!project || !thread || !configuration || !draft)
+  if (!project || !thread || !snapshot || !configuration || !draft)
     return (
       <EmptySettings>{t("settings.sessionSettings.selectATaskToEditItsSession")}</EmptySettings>
     );
@@ -158,6 +186,8 @@ export function SessionSettings({
   const selectedSkills =
     draft.skillMode === "profile" ? [] : (draft.skills as string[]).map(parseSkill);
   const applyLatest = (latest: Data, notice: UiMessage) => {
+    localStorage.removeItem(storageKey);
+    setConfiguration(latest);
     const next = sessionConfigurationDraft(latest);
     clean.current = JSON.stringify(next);
     setDraft(next);
@@ -185,21 +215,30 @@ export function SessionSettings({
       selectedSkills: skills,
     };
   };
+  const inspect = async (afterSave = false) => {
+    const latest = await action("manage", {
+      projectId: project.id,
+      threadId: thread.id,
+      operation: "inspect",
+    });
+    if (
+      !Number.isSafeInteger(latest?.configuration?.revision) ||
+      latest.configuration.revision < configuration.revision
+    )
+      throw new UiMessageError({
+        id: afterSave
+          ? "settings.sessionSettings.sessionSettingsWereSavedButCouldNot"
+          : "settings.sessionSettings.sessionSettingsChangedReloadBeforeDecidingWhether",
+      });
+    return latest.configuration;
+  };
   saveRef.current = async (revision: number, overrides: Data = {}) => {
     setBusy(true);
     setError("");
     try {
       await action("configure", payloadFor(revision, overrides));
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      if (!latest?.configuration)
-        throw new UiMessageError({
-          id: "settings.sessionSettings.sessionSettingsWereSavedButCouldNot",
-        });
-      applyLatest(latest.configuration, {
+      const latest = await inspect(true);
+      applyLatest(latest, {
         id: "settings.sessionSettings.sessionSettingsSaved",
       });
     } catch (cause) {
@@ -228,13 +267,10 @@ export function SessionSettings({
     setBusy(true);
     setError("");
     try {
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      setReadback(latest.configuration);
-      setRereadRevision(latest.configuration.revision);
+      const latest = await inspect();
+      setConfiguration(latest);
+      setReadback(latest);
+      setRereadRevision(latest.revision);
       setMessage({
         id: "settings.sessionSettings.currentSessionSettingsReloadedYourDraftIs",
       });
@@ -249,12 +285,8 @@ export function SessionSettings({
     setError("");
     try {
       await action("reconcile", { projectId: project.id });
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      setReadback(latest.configuration);
+      const latest = await inspect();
+      setReadback(latest);
       setMessage({
         id: "settings.sessionSettings.currentSessionSettingsReloadedUnconfirmedChangesWere",
       });
@@ -477,7 +509,7 @@ export function SessionSettings({
         )}
         <FeedbackNotice layout="stacked" {...feedbackProps(t, error, message)} />
         <div className="settings-form-actions">
-          <Button type="submit" disabled={fieldsDisabled || conflict}>
+          <Button type="submit" variant="default" disabled={fieldsDisabled || conflict}>
             {t("settings.sessionSettings.saveSessionSettings")}
           </Button>
           <Button
@@ -508,6 +540,7 @@ export function SessionSettings({
           {conflict && (
             <Button
               type="button"
+              variant="default"
               disabled={busy || rereadRevision == null}
               onClick={() => void saveRef.current(rereadRevision as number)}
             >

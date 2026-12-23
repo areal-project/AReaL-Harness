@@ -5,7 +5,7 @@ import { feedbackProps } from "../i18n/IntlProvider.js";
 import { useI18n, UiMessageError, type UiMessage } from "../i18n/IntlProvider.js";
 import { Disclosure } from "@areal/ui-web";
 import { SettingsSelect } from "./SettingsPageParts.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Action } from "../services.js";
 import { SettingsDialog, useResource } from "./common.js";
 
@@ -29,14 +29,6 @@ type Draft = {
   timeout: string;
 };
 const draftKey = "areal-hooks-editor";
-function savedDraft(): Draft | null {
-  try {
-    return JSON.parse(localStorage.getItem(draftKey) || "null");
-  } catch {
-    return null;
-  }
-}
-
 export function HooksSettings({
   action,
   connected,
@@ -49,12 +41,35 @@ export function HooksSettings({
   const { t, intl } = useI18n();
   const state = useResource(() => action("resources", { operation: "hooks" }), String(connected));
   const value = state.value as Hooks | undefined;
-  const [draft, setDraft] = useState<Draft | null>(savedDraft),
+  const [draft, setDraft] = useState<Draft | null>(null),
     [busy, setBusy] = useState(false);
   const [error, setError] = useState<UiMessage | string>(""),
     [notice, setNotice] = useState<UiMessage | string>("");
   const [deleting, setDeleting] = useState(false);
   const locked = useRef(false);
+  const restored = useRef(false);
+  useEffect(() => {
+    // 只在首次读到配置时恢复本地草稿。后续刷新保留正在编辑的内容，交给用户决定是否放弃。
+    if (!value || restored.current) return;
+    restored.current = true;
+    try {
+      const stored: Draft | null = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+      if (stored && stored.source === value.path && stored.revision === value.revision)
+        setDraft(stored);
+      else if (stored) localStorage.removeItem(draftKey);
+    } catch (cause) {
+      setError(currentErrorText(cause));
+    }
+  }, [value]);
+  const conflict =
+    draft &&
+    value &&
+    (draft.source !== value.path
+      ? t("settings.hooksSettings.theConfigurationSourceChangedCancelEditingAnd")
+      : draft.revision !== value.revision
+        ? t("settings.modelSettings.configurationChangedElsewhere")
+        : "");
+  const disabled = busy || !connected || state.loading || !!state.error;
   const update = (next: Draft | null) => {
     setDraft(next);
     if (!next) setDeleting(false);
@@ -95,11 +110,7 @@ export function HooksSettings({
   };
   const save = () =>
     run(async () => {
-      if (!draft || !value) return;
-      if (draft.source !== value.path)
-        throw new UiMessageError({
-          id: "settings.hooksSettings.theConfigurationSourceChangedCancelEditingAnd",
-        });
+      if (!draft || !value || disabled || conflict) return;
       const argv = JSON.parse(draft.argv);
       if (!Array.isArray(argv) || argv.some((v) => typeof v !== "string"))
         throw new UiMessageError({ id: "settings.hooksSettings.commandArgumentsMustBeAJSONArray" });
@@ -138,7 +149,7 @@ export function HooksSettings({
     });
   const remove = () =>
     run(async () => {
-      if (!draft || !value || draft.source !== value.path || draft.index < 0) return;
+      if (!draft || !value || disabled || conflict || draft.index < 0) return;
       await action("resources", {
         operation: "hooksSave",
         expectedRevision: draft.revision,
@@ -158,7 +169,6 @@ export function HooksSettings({
       await state.refresh();
       setNotice({ id: "settings.hooksSettings.theBackendReconnectedCheckTheLoadStatus" });
     });
-  const disabled = busy || !connected || state.loading || !!state.error;
   // 面向用户的触发时机文案，避免在列表中暴露原始协议枚举名。
   const eventLabel = (event: Hook["event"]) =>
     event === "PreToolUse"
@@ -323,7 +333,7 @@ export function HooksSettings({
           >
             <FeedbackNotice
               layout="stacked"
-              {...feedbackProps(t, error || state.error, undefined)}
+              {...feedbackProps(t, conflict || error || state.error, undefined)}
             />
             {state.error && (
               <Button
@@ -404,7 +414,7 @@ export function HooksSettings({
                 onChange={(e) => update({ ...draft, timeout: e.target.value })}
               />
             </label>
-            {deleting ? (
+            {deleting && !conflict ? (
               <div
                 role="group"
                 aria-label={t("settings.hooksSettings.confirmHookDeletion")}
@@ -440,7 +450,7 @@ export function HooksSettings({
                   <Button
                     type="button"
                     variant="destructive"
-                    disabled={disabled}
+                    disabled={disabled || !!conflict}
                     onClick={() => setDeleting(true)}
                   >
                     {t("settings.hooksSettings.deleteHook2")}
@@ -452,9 +462,13 @@ export function HooksSettings({
                   disabled={busy}
                   onClick={() => update(null)}
                 >
-                  {t("settings.hooksSettings.cancel")}
+                  {t(
+                    conflict
+                      ? "settings.modelEditor.discardChanges"
+                      : "settings.hooksSettings.cancel",
+                  )}
                 </Button>
-                <Button type="submit" disabled={disabled}>
+                <Button type="submit" variant="default" disabled={disabled || !!conflict}>
                   {t("settings.hooksSettings.saveHook")}
                 </Button>
               </div>

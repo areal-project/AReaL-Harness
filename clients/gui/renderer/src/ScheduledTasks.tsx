@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@areal/ui-web";
 import { useTaskReadOnly } from "./PlatformReadContext.js";
-import { currentErrorText } from "./errors/currentErrorText.js";
+import { currentErrorText, currentTranslate } from "./errors/currentErrorText.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { MoreOptionsIcon, ScheduledIcon } from "./interfaceIcons.js";
@@ -120,7 +120,15 @@ export function useScheduledTaskControl(
         taskId: task.id,
       })
         .then((value) => onChanged?.(value))
-        .catch(() => {});
+        .catch((failure) =>
+          setError(
+            [
+              currentErrorText(cause),
+              currentTranslate("operations.schedules.readFailed"),
+              currentErrorText(failure),
+            ].join(" · "),
+          ),
+        );
       changed(project.id);
     } finally {
       locked.current = false;
@@ -432,7 +440,7 @@ export function ThreadScheduledTasks({
         if (live)
           setRead((previous) => ({
             ...previous,
-            status: previous.status === "ready" ? "ready" : "error",
+            status: "error",
             error: currentErrorText(cause),
           }));
       } finally {
@@ -520,6 +528,7 @@ export function savedSchedule(item: Data): SavedSchedule | undefined {
     try {
       const value = JSON.parse(content.text);
       if (
+        value &&
         !value.error &&
         value.task?.mode === "scheduled" &&
         typeof value.task.id === "string" &&
@@ -530,7 +539,11 @@ export function savedSchedule(item: Data): SavedSchedule | undefined {
         )
       )
         return value;
-    } catch {}
+    } catch (cause) {
+      // 工具输出可混有普通文本，继续寻找结构化回执。
+      if (!(cause instanceof SyntaxError)) throw cause;
+      continue;
+    }
   }
 }
 /** 同一会话里同一任务的最新一次保存记录：只有它显示为可操作的卡片。 */

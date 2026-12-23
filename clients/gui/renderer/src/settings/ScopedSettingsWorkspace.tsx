@@ -10,7 +10,16 @@ import {
 import { applyThemeWithoutTransitions } from "@areal/ui-web/theme";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { Activity } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import type {
@@ -2103,35 +2112,57 @@ export function ScopedSettingsWorkspace({
   );
 
   // 外观状态提升到工作台根部，切换设置子页绝不重置，且全程不写 localStorage（由原生外壳持久化并同步）。
+  const [themeError, setThemeError] = useState("");
+  const [themeRequest, setThemeRequest] = useState<{
+    theme: ScopedThemeId;
+    scheme: "light" | "dark" | null;
+    notify: boolean;
+  }>({ theme: "system", scheme: null, notify: false });
   const [appearanceTheme, setAppearanceTheme] = useState<ScopedThemeId>("system");
   const [uiFontSize, setUiFontSize] = useState(14);
   const [nativeSchemeHint, setNativeSchemeHint] = useState<"light" | "dark" | null>(null);
   const [dark, setDark] = useState(false);
   useAppearance(dark);
 
+  const emitAppearanceHint = useCallback((nextTheme: ScopedThemeId, nextFontSize: number) => {
+    const token = toAppearanceToken(nextTheme);
+    window.nsh?.postMessage(`hint:appearance:${token}:${nextFontSize}`);
+  }, []);
+
+  // 仅在主题确认后同步到原生外壳，字号使用请求完成时的最新值。
+  const currentAppearance = useEffectEvent(() => ({ themeRequest, appearanceTheme, uiFontSize }));
   useEffect(() => {
     let active = true;
     void services
-      .theme(appearanceTheme)
+      .theme(themeRequest.theme)
       .then((resolved) => {
         if (!active) return;
+        const current = currentAppearance();
+        if (current.themeRequest !== themeRequest) return;
+        const { theme, scheme, notify } = themeRequest;
         const effectiveDark =
-          appearanceTheme === "system" && nativeSchemeHint !== null
-            ? nativeSchemeHint === "dark"
-            : resolved.dark;
+          theme === "system" && scheme !== null ? scheme === "dark" : resolved.dark;
         const applied = {
           ...resolved,
           dark: effectiveDark,
           id: effectiveDark ? "data-dense" : "soft-glass",
         };
+        setThemeError("");
         setDark(applied.dark);
         applyScopedTheme(applied);
+        setAppearanceTheme(theme);
+        setNativeSchemeHint(scheme);
+        if (notify && theme !== current.appearanceTheme)
+          emitAppearanceHint(theme, current.uiFontSize);
       })
-      .catch(() => {});
+      .catch((cause) => {
+        if (active && currentAppearance().themeRequest === themeRequest)
+          setThemeError(currentErrorText(cause));
+      });
     return () => {
       active = false;
     };
-  }, [appearanceTheme, nativeSchemeHint, services]);
+  }, [services, themeRequest, emitAppearanceHint]);
 
   useEffect(
     () =>
@@ -2147,22 +2178,17 @@ export function ScopedSettingsWorkspace({
     document.documentElement.style.setProperty("--ui-font-size", `${uiFontSize}px`);
   }, [uiFontSize]);
 
-  const emitAppearanceHint = useCallback((nextTheme: ScopedThemeId, nextFontSize: number) => {
-    const token = toAppearanceToken(nextTheme);
-    window.nsh?.postMessage(`hint:appearance:${token}:${nextFontSize}`);
-  }, []);
-
   const handleAppearanceThemeChange = useCallback(
     (next: string) => {
       const normalized: ScopedThemeId =
         next === "soft-glass" || next === "data-dense" ? next : "system";
-      setAppearanceTheme(normalized);
-      if (normalized !== "system") {
-        setNativeSchemeHint(null);
-      }
-      emitAppearanceHint(normalized, uiFontSize);
+      setThemeRequest({
+        theme: normalized,
+        scheme: normalized === "system" ? nativeSchemeHint : null,
+        notify: true,
+      });
     },
-    [emitAppearanceHint, uiFontSize],
+    [nativeSchemeHint],
   );
 
   const handleAppearanceFontSizeChange = useCallback(
@@ -2190,9 +2216,12 @@ export function ScopedSettingsWorkspace({
         payload.resolvedScheme === "light" || payload.resolvedScheme === "dark"
           ? payload.resolvedScheme
           : null;
-      setAppearanceTheme(fromAppearanceToken(payload.theme));
+      setThemeRequest({
+        theme: fromAppearanceToken(payload.theme),
+        scheme: payload.theme === "system" ? scheme : null,
+        notify: false,
+      });
       setUiFontSize(clamped);
-      setNativeSchemeHint(payload.theme === "system" ? scheme : null);
       if (typeof payload.canChooseTaskFolder === "boolean") {
         setCanChooseTaskFolder(payload.canChooseTaskFolder);
       }
@@ -2342,12 +2371,30 @@ export function ScopedSettingsWorkspace({
               }
             />
           ) : activeTab === "appearance" ? (
-            <ScopedAppearancePage
-              theme={appearanceTheme}
-              fontSize={uiFontSize}
-              setTheme={handleAppearanceThemeChange}
-              setFontSize={handleAppearanceFontSizeChange}
-            />
+            <>
+              {themeError && (
+                <FeedbackNotice
+                  layout="stacked"
+                  tone="error"
+                  message={themeError}
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setThemeRequest((request) => ({ ...request }))}
+                    >
+                      {t("review.error.retry")}
+                    </Button>
+                  }
+                />
+              )}
+              <ScopedAppearancePage
+                theme={appearanceTheme}
+                fontSize={uiFontSize}
+                setTheme={handleAppearanceThemeChange}
+                setFontSize={handleAppearanceFontSizeChange}
+              />
+            </>
           ) : activeTab === "usage" ? (
             <Suspense fallback={<div className="settings-empty">{t("common.loading")}</div>}>
               <UsageDashboard action={action} readOnly />

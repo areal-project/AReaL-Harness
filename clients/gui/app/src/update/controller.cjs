@@ -5,7 +5,7 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
-/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string}} UpdateState */
+/** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
 /** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
@@ -44,7 +44,8 @@ function createUpdater({
     available = /** @type {import('electron-updater').UpdateInfo|null} */ (null);
   let status = /** @type {UpdateStatus} */ ("idle"),
     percent = /** @type {number|null} */ (null),
-    detail = "";
+    detail = "",
+    diagnosticCode = /** @type {string|undefined} */ (undefined);
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   updater.allowDowngrade = false;
@@ -74,14 +75,35 @@ function createUpdater({
     version: downloaded?.version ?? available?.version,
     percent,
     detail,
+    diagnosticCode,
   });
   const publish = () => onState?.(state());
-  /** @param {UpdateStatus} next */
-  const set = (next, nextDetail = "") => {
+  /** @param {UpdateStatus} next @param {string} [code] */
+  const set = (next, nextDetail = "", code) => {
+    diagnosticCode = code;
     status = next;
     detail = nextDetail;
     publish();
   };
+  // 更新器异常可能包含下载地址、票据或本机路径。只传递已知类别，不透传原文。
+  /** @param {unknown} cause @param {string} fallback */
+  const diagnose = (cause, fallback) => {
+    const text = cause instanceof Error ? cause.message : String(cause);
+    const code = /ERR_NETWORK_CHANGED/.test(text)
+      ? "ERR_NETWORK_CHANGED"
+      : /sha-?512|checksum/i.test(text)
+        ? "UPDATE_CHECKSUM"
+        : /signature/i.test(text)
+          ? "UPDATE_SIGNATURE"
+          : /ETIMEDOUT|ERR_TIMED_OUT/.test(text)
+            ? "UPDATE_TIMEOUT"
+            : fallback;
+    log.warn("[areal-update]", code);
+    return code;
+  };
+  /** @param {unknown} cause */
+  const downloadFailed = (cause) =>
+    set("error", "更新下载未完成，请重试。", diagnose(cause, "UPDATE_DOWNLOAD"));
   /** @param {string} message */
   const message = (message, detail = "") =>
     notify?.({ type: "info", message, detail, buttons: ["确定"] });
@@ -107,9 +129,9 @@ function createUpdater({
     publish();
   });
   updater.on("error", (error) => {
-    log.warn("[areal-update]", error.message);
     if (exitTimer) void failNativeInstall(error);
-    else if (downloading) set("error", error.message);
+    else if (downloading) downloadFailed(error);
+    else diagnose(error, "UPDATE_UPDATER");
   });
   function stopObservingExit() {
     clearTimeout(exitTimer);
@@ -125,10 +147,8 @@ function createUpdater({
     nativeFailure = true;
     set(
       "error",
-      [
-        nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"),
-        error.message,
-      ].join(" "),
+      nativeText(hostStopped ? "update.stageFailed" : "update.stageUnconfirmed"),
+      diagnose(error, "UPDATE_INSTALL"),
     );
     await showNativeRecovery();
   }
@@ -146,7 +166,7 @@ function createUpdater({
       );
       if (recovery?.response === 1) await recoverAfterInstallFailure?.();
     } catch (cause) {
-      log.warn("[areal-update] recovery dialog failed", cause);
+      diagnose(cause, "UPDATE_RECOVERY");
     } finally {
       recoveryOpen = false;
     }
@@ -211,7 +231,7 @@ function createUpdater({
       installing = false;
       if ("submissionUnknown" in error && error.submissionUnknown) {
         installUnconfirmed = true;
-        set("error", `${nativeText("update.stopUnknown")} ${error.message}`);
+        set("error", nativeText("update.stopUnknown"), "UPDATE_STOP_UNKNOWN");
         return state();
       }
       if (
@@ -223,21 +243,21 @@ function createUpdater({
           "CONFIRMATION_STALE",
         ].includes("code" in error && typeof error.code === "string" ? error.code : "")
       ) {
-        set("deferred", `${nativeText("update.blocked")} ${error.message}`);
+        set("deferred", nativeText("update.blocked"), "UPDATE_BLOCKED");
         if (!onState) {
           const answer = await question(
             "warning",
             nativeText("update.blockedTitle"),
-            error.message,
+            nativeText("update.blocked"),
             [nativeText("update.later"), nativeText("update.reviewInstall")],
           );
           if (answer?.response === 1) await recoverInstall?.();
         }
       } else if (/活动任务|其他操作|完成任务|仍有任务/.test(error.message)) {
-        set("deferred", `${nativeText("update.busy")} ${error.message}`);
+        set("deferred", nativeText("update.busy"), "UPDATE_BUSY");
       } else {
-        set("error", error.message);
-        if (!onState) await message(nativeText("update.blockedTitle"), error.message);
+        set("error", nativeText("update.blocked"), diagnose(error, "UPDATE_INSTALL"));
+        if (!onState) await message(nativeText("update.blockedTitle"), detail);
       }
     } finally {
       installAttempt = false;
@@ -262,10 +282,8 @@ function createUpdater({
       if (onState) set("ready");
       else await install();
     } catch (cause) {
-      const error = cause instanceof Error ? cause : new Error(String(cause));
       downloading = false;
-      log.warn("[areal-update]", error.message);
-      set("error", error.message);
+      downloadFailed(cause);
     }
     return state();
   }
@@ -328,12 +346,12 @@ function createUpdater({
       set("available");
       await offerDownload();
     } catch (cause) {
-      const error = cause instanceof Error ? cause : new Error(String(cause));
-      log.warn("[areal-update]", error.message);
+      const code = diagnose(cause, "UPDATE_CHECK");
       lastCheckedAt = Date.now();
       checkFailed = true;
-      if (!background) set("error", error.message);
-      if (manual) await message("更新失败", error.message);
+      const reason = "暂时无法检查更新，请稍后重试。";
+      if (!background) set("error", reason, code);
+      if (manual) await message("更新未完成", reason);
     } finally {
       checking = false;
       publish();
