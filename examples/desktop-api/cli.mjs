@@ -494,12 +494,17 @@ try {
   const program = join(root, "approved-task-tool");
   await writeFile(
     program,
-    `#!/bin/sh\nactual=$(printf %s "$MULTICA_TOKEN" | OPENSSL_CONF=/dev/null /usr/bin/openssl dgst -sha256); test "\${actual##* }" = "$1" && printf "credential matched"\n`,
+    `#!/bin/sh\nactual=$(printf %s "$MULTICA_TOKEN:\${MULTICA_ISSUE_ID-unset}" | OPENSSL_CONF=/dev/null /usr/bin/openssl dgst -sha256); test "\${actual##* }" = "$1" && printf "credential matched"\n`,
   );
   await chmod(program, 0o700);
   const tokens = [crypto.randomUUID(), crypto.randomUUID()];
+  const issue = crypto.randomUUID();
   let credentialSession;
   for (const token of tokens) {
+    const issueId = credentialSession ? undefined : issue;
+    const digest = createHash("sha256")
+      .update(`${token}:${issueId ?? "unset"}`)
+      .digest("hex");
     r = await run(
       [
         "--output-format",
@@ -510,13 +515,22 @@ try {
         program,
         ...(credentialSession ? ["--resume", credentialSession] : []),
       ],
-      "credentials " +
-        JSON.stringify({ program, digest: createHash("sha256").update(token).digest("hex") }),
-      { env: { MULTICA_TOKEN: token, MULTICA_TASK_ID: crypto.randomUUID() } },
+      "credentials " + JSON.stringify({ program, digest }),
+      {
+        env: {
+          MULTICA_TOKEN: token,
+          MULTICA_TASK_ID: crypto.randomUUID(),
+          MULTICA_ISSUE_ID: issueId,
+        },
+      },
     );
     assert.equal(r.code, 0, r.stderr + r.stdout + JSON.stringify(model.failures));
-    credentialSession = JSON.parse(r.stdout).session_id;
-    assert(!r.stdout.includes(token) && !r.stderr.includes(token));
+    const session = JSON.parse(r.stdout).session_id;
+    assert(session);
+    if (credentialSession) assert.equal(session, credentialSession);
+    credentialSession = session;
+    for (const value of [token, issue])
+      assert(!r.stdout.includes(value) && !r.stderr.includes(value));
   }
   async function assertNoCredentials(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -524,13 +538,13 @@ try {
       if (entry.isDirectory()) await assertNoCredentials(path);
       else if (entry.isFile()) {
         const value = await readFile(path, "utf8");
-        for (const token of tokens)
+        for (const token of [...tokens, issue])
           assert(!value.includes(token), "credential leaked to persistent state");
       }
     }
   }
   await assertNoCredentials(home);
-  for (const token of tokens)
+  for (const token of [...tokens, issue])
     assert(!JSON.stringify(model.requests).includes(token), "credential leaked to model");
   const otherWorkspace = join(root, "工作区 with spaces");
   await mkdir(otherWorkspace);

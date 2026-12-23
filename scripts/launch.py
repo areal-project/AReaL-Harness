@@ -382,6 +382,7 @@ def main():
     if args.no_deployment_mcp:
         overrides.append("--no-deployment-mcp")
     core_env = os.environ.copy()
+    core_env.pop("MULTICA_ISSUE_ID", None)
     # Reuse the Rust parser for preflight; no Python copy of TOML/env semantics.
     checked = subprocess.run(
         [str(paths[0]), "config", "show", *overrides],
@@ -581,6 +582,7 @@ def main():
                         for name in (
                             "MULTICA_TOKEN",
                             "MULTICA_TASK_ID",
+                            "MULTICA_ISSUE_ID",
                             "MULTICA_AGENT_ID",
                             "MULTICA_WORKSPACE_ID",
                             "MULTICA_SERVER_URL",
@@ -689,7 +691,8 @@ def main():
                             else []
                         ),
                         *(["--", args.initial_prompt] if args.initial_prompt is not None else []),
-                    ]
+                    ],
+                    env=core_env,
                 )
                 children.append(tui)
                 roles["tui"] = tui
