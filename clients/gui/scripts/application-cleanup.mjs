@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFile, spawnSync } from "node:child_process";
-import { chmod, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { join, relative, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { withSmokeDeadline } from "./smoke-deadline.mjs";
@@ -66,10 +66,18 @@ export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, 
   return receipt;
 }
 
-export async function makeFixtureDirectoriesWritable(directory) {
-  await chmod(directory, 0o700);
+export async function makeFixtureDirectoriesWritable(directory, { chmodDirectory = chmod } = {}) {
+  const mode = (await stat(directory)).mode & 0o777;
+  if ((mode & 0o700) !== 0o700) {
+    try {
+      await chmodDirectory(directory, 0o700);
+    } catch (error) {
+      if (error.code !== "EPERM" && error.code !== "EROFS") throw error;
+    }
+  }
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) await makeFixtureDirectoriesWritable(join(directory, entry.name));
+    if (entry.isDirectory())
+      await makeFixtureDirectoriesWritable(join(directory, entry.name), { chmodDirectory });
   }
 }
 
