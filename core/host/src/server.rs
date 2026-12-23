@@ -3786,6 +3786,7 @@ impl Host {
         {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
+        gui_project::recover_schedule_preparation(self, &registration, &mut inputs).await?;
         let mut prepared = launch::prepare_activation(
             &self.home,
             &self.bin,

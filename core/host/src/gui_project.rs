@@ -60,6 +60,70 @@ pub(super) async fn missing_inputs(
     Ok(prepared)
 }
 
+/// CLI 复用 GUI 登记也可能不带调度描述。只向本次已受理的启动补入同一来源的资源，
+/// 保留调用方模型、权限和凭据，仍由启动交接或同指纹复用确认后提交。
+pub(super) async fn recover_schedule_preparation(
+    host: &Host,
+    project: &ProjectRegistration,
+    inputs: &mut LaunchInputs,
+) -> Result<()> {
+    let ProjectSource::Gui {
+        profile,
+        legacy_project_id,
+    } = &project.source
+    else {
+        return Ok(());
+    };
+    let id = &project.project_id;
+    if inputs.schedule_preparation.is_some()
+        || host.schedules.suppressed(id)
+        || host.schedules.import_blocked(id)
+    {
+        return Ok(());
+    }
+    let conflict = || {
+        crate::wire::error(
+            "configurationConflict",
+            "GUI schedule preparation source differs",
+        )
+    };
+    host.migration.assert_scheduling_available(project)?;
+    let source = host
+        .migration
+        .credential_source(project)?
+        .ok_or_else(conflict)?;
+    ensure!(
+        host.migration.source_profile(&source)? == *profile
+            && super::worktree_catalog::project(host, &source, legacy_project_id)? == *project
+            && inputs.options.desktop_config == inputs.deployment_path,
+        conflict()
+    );
+    let candidate = missing_inputs(host, project).await?;
+    ensure!(
+        host.migration.credential_source(project)?.as_deref() == Some(source.as_str()),
+        "RESYNC_REQUIRED"
+    );
+    ensure!(
+        !candidate.options.history_only && candidate.homedir == inputs.homedir,
+        conflict()
+    );
+    let deployment = candidate.deployment_path.ok_or_else(conflict)?;
+    let directory = launch_path(host, project);
+    let directory = directory.parent().unwrap();
+    let deployment = launch::snapshot_external_deployment(&deployment, directory)?;
+    if let Some(existing) = &inputs.deployment_path {
+        // 旧部署可能来自显式配置，只有资源快照一致时才能认领。
+        ensure!(
+            launch::snapshot_external_deployment(existing, directory)? == deployment,
+            conflict()
+        );
+    }
+    inputs.schedule_preparation = candidate.schedule_preparation;
+    inputs.options.desktop_config = Some(deployment.clone());
+    inputs.deployment_path = Some(deployment);
+    Ok(())
+}
+
 pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
     host.schedules
         .connections

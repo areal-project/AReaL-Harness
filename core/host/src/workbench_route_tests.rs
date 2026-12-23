@@ -3297,6 +3297,152 @@ async fn bot_relay_workbench_commands_pass_schema_and_do_not_wedge_pending() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for explicit in [false, true] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap();
+                let (host, input, source) = resumable_host(&root);
+                storage::private_dir(&host.home.join("host/projects")).unwrap();
+                host.schedules
+                    .connections
+                    .frontend_subscribe(&host, "owner", &source, input.options, None)
+                    .unwrap();
+                let workspace = root.join("schedule-project");
+                storage::private_dir(&workspace).unwrap();
+                let added = super::super::worktree_catalog::add_project(
+                    &host,
+                    &source,
+                    json!({"root":workspace}),
+                )
+                .await
+                .unwrap();
+                let alias = added["projectId"].as_str().unwrap();
+                let registration =
+                    super::super::worktree_catalog::project(&host, &source, alias).unwrap();
+                let id = &registration.project_id;
+                let path = host
+                    .home
+                    .join("host/launch")
+                    .join(storage::digest(id.as_bytes()))
+                    .join("inputs.json");
+                let mut old: crate::LaunchInputs = storage::read(&path).unwrap();
+                let expected = old.schedule_preparation.take();
+                assert!(matches!(
+                    expected,
+                    Some(crate::SchedulePreparation::Managed { .. })
+                ));
+                old.options.allow_write = false;
+                old.options.model = Some("explicit-model".into());
+                old.options.model_endpoint = Some("http://127.0.0.1:1/".into());
+                old.options.model_protocol = Some("responses".into());
+                let config = crate::launch::config_inputs(&host.home, &old, &Default::default());
+                let (_, execution_error) = areal_config::load_service_config(&config).unwrap();
+                assert!(
+                    execution_error.is_none(),
+                    "fixture must permit execution: {execution_error:?}"
+                );
+                if explicit {
+                    // CLI 复用 GUI 登记时没有桌面部署，也不携带调度准备描述。
+                    old.deployment_path = None;
+                    old.options.desktop_config = None;
+                }
+                storage::write(&path, &old).unwrap();
+                let before = std::fs::read(&path).unwrap();
+                assert!(
+                    serde_json::from_slice::<Value>(&before)
+                        .unwrap()
+                        .get("schedulePreparation")
+                        .is_none()
+                );
+                host.schedules
+                    .preparation_result(
+                        id,
+                        Err(crate::wire::error(
+                            "configurationConflict",
+                            "GUI schedule preparation inputs are missing",
+                        )),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    host.project_status_snapshot(id)
+                        .schedule_activation_error
+                        .as_deref(),
+                    Some("configurationConflict")
+                );
+                for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+                    std::fs::write(host.bin.join(name), b"fixture").unwrap();
+                }
+                let ensure = |generation| crate::server::Ensure {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    expected_generation: generation,
+                    project_id: id.clone(),
+                    no_auto_restart: true,
+                    resume_scheduling: false,
+                    launch_inputs: explicit.then(|| old.clone()),
+                    credentials: Default::default(),
+                };
+                assert!(
+                    host.ensure(ensure(uuid::Uuid::new_v4().to_string()))
+                        .await
+                        .is_err()
+                );
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+                let repair = super::super::gui_project::recover_schedule_preparation;
+                let mut paused = old.clone();
+                host.schedules.suppress(id, true).unwrap();
+                repair(&host, &registration, &mut paused).await.unwrap();
+                assert!(paused.schedule_preparation.is_none());
+                assert!(host.schedules.suppressed(id));
+                host.schedules.suppress(id, false).unwrap();
+                let mut foreign = old.clone();
+                let conflicting = root.join("other-deployment.json");
+                storage::write(&conflicting, &json!({"profiles":[]})).unwrap();
+                foreign.deployment_path = Some(conflicting.clone());
+                foreign.options.desktop_config = Some(conflicting);
+                let refusal = repair(&host, &registration, &mut foreign)
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    refusal.downcast_ref::<crate::wire::Error>().unwrap().code,
+                    "configurationConflict"
+                );
+                assert!(foreign.schedule_preparation.is_none());
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+                // 空的夹具可执行文件不能启动 Core，检查真正进入启动交接的持久输入。
+                let failure = host
+                    .ensure(ensure(host.identity.generation.clone()))
+                    .await
+                    .unwrap_err();
+                assert!(
+                    host.slots.borrow()[id].last_prepared_inputs.is_some(),
+                    "launch preparation failed: {failure:#}"
+                );
+                let saved: crate::LaunchInputs = storage::read(&path).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&saved.schedule_preparation).unwrap(),
+                    serde_json::to_value(expected).unwrap(),
+                    "explicit={explicit}, launch failure: {failure:#}"
+                );
+                assert!(!saved.options.allow_write);
+                assert_eq!(saved.options.model, old.options.model);
+                assert_eq!(saved.credential_names, old.credential_names);
+                assert!(
+                    crate::schedule_resources::materialize(&host.home, &registration, &saved)
+                        .is_ok()
+                );
+                assert_eq!(
+                    host.schedules.preparation_error(id).as_deref(),
+                    Some("configurationConflict"),
+                    "only the Core ready acknowledgement can clear the error"
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn cold_native_gui_activation_applies_current_network_settings() {
     tokio::task::LocalSet::new()
         .run_until(async {
