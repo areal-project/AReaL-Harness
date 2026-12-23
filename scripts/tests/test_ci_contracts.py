@@ -64,10 +64,10 @@ class CiContracts(unittest.TestCase):
         )
 
     def test_workspace_version_matches_gui_and_standalone_cargo_locks(self):
-        # 防止发版只更新根 Cargo.lock 而遗漏独立 NSH 工作区锁文件，导致定时 macOS NSH CI 在 --locked 阶段失败。
+        # 防止发版只更新根 Cargo.lock 而遗漏独立 NSH 工作区锁文件，导致macOS NSH 验收 在 --locked 阶段失败。
         self.assertEqual(load("set-version").check_versions(ROOT), [])
 
-    def test_daily_macos_event_policy_and_gate(self):
+    def test_local_macos_event_policy_and_gate(self):
         docs = scope.impact([".github/README.md", ".github/HELP.md"])
         self.assertFalse(docs["unknown"] or docs["code"] or docs["audit"])
         self.assertTrue(scope.impact([".github/other/file.md"])["unknown"])
@@ -76,6 +76,7 @@ class CiContracts(unittest.TestCase):
             event = root.parent / "event.json"
             base = scope.git(root, "rev-parse", "HEAD").decode().strip()
             (root / "Cargo.lock").write_text("version = 4\n")
+            (root / "clients/gui/scripts/conversation-continue-smoke.mjs").touch()
             scope.git(root, "add", ".")
             scope.git(root, "commit", "-qm", "lock")
             head = scope.git(root, "rev-parse", "HEAD").decode().strip()
@@ -88,18 +89,34 @@ class CiContracts(unittest.TestCase):
             }
             for name, payload, native in [
                 ("pull_request", {"pull_request": pr}, False),
-                ("pull_request", {"pull_request": {**pr, "labels": [{"name": "run-macos"}]}}, True),
-                ("schedule", {}, True),
-                ("workflow_dispatch", {}, True),
-                ("push", {"before": base, "after": merge}, True),
-                ("merge_group", {"merge_group": {"base_sha": base, "head_sha": merge}}, True),
+                (
+                    "pull_request",
+                    {"pull_request": {**pr, "labels": [{"name": "run-macos"}]}},
+                    False,
+                ),
+                ("schedule", {}, False),
+                ("workflow_dispatch", {}, False),
+                ("push", {"before": base, "after": merge}, False),
+                ("merge_group", {"merge_group": {"base_sha": base, "head_sha": merge}}, False),
+                ("workflow_dispatch", {"inputs": {"macos_diagnostic": "true"}}, True),
+                ("workflow_dispatch", {"inputs": {"qualification": "macos-baseline"}}, True),
             ]:
                 event.write_text(json.dumps(payload))
                 env = {**self.pr_environment(event, merge), "GITHUB_EVENT_NAME": name}
                 with self.subTest(event=name, native=native), patch.dict(os.environ, env):
-                    plan = scope.repository_plan(root, daily_macos=True, merge_queue_all_macos=True)
+                    plan = scope.repository_plan(root, local_macos=True, merge_queue_all_macos=True)
                     groups = {i["group"] for i in plan["items"]}
                     self.assertEqual(bool(scope.macos_partitions(plan)), native)
+                    self.assertEqual("native-macos-smoke" in plan.get("localMacOS", []), not native)
+                    self.assertEqual(scope.canonical_plan_hash(plan), plan["planHash"])
+                    manifest = json.loads(
+                        (root / "clients/gui/scripts/test-manifest.json").read_text()
+                    )
+                    shadow = scope.linux_web_core_matrix(plan, manifest)["include"]
+                    self.assertEqual(
+                        "smoke:test:conversation-continue" in {row["item"] for row in shadow},
+                        name != "pull_request" or bool(payload["pull_request"].get("labels")),
+                    )
                     self.assertEqual(
                         groups & scope.ALL_MACOS_GROUPS,
                         {"gui-native-checks", "smoke", "native", "gui-build"} if native else set(),
@@ -135,7 +152,7 @@ class CiContracts(unittest.TestCase):
                                     gate.validate_jobs(plan, workflow, broken, event_name=name)
                                 )
 
-    def test_daily_macos_respects_diff_on_main_and_merge_group(self):
+    def test_local_macos_respects_diff_on_main_and_merge_group(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._init_temp_repo(Path(directory) / "repo")
             event = root.parent / "event.json"
@@ -166,14 +183,159 @@ class CiContracts(unittest.TestCase):
                             os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_EVENT_NAME=name
                         ),
                     ):
-                        plan = scope.repository_plan(root, daily_macos=True)
+                        plan = scope.repository_plan(root, local_macos=True)
                         groups = {item["group"] for item in plan["items"]}
                         self.assertEqual(
                             groups & {"gui-build", "smoke", "native", "container", "verify-tests"},
-                            expected,
+                            expected - scope.ALL_MACOS_GROUPS,
+                        )
+                        self.assertEqual(
+                            "gui-core-build" in plan["localMacOS"], "gui-build" in expected
+                        )
+                        self.assertEqual(
+                            "native-backend" in plan["localMacOS"], "native" in expected
                         )
                         if not expected:
                             self.assertEqual(groups, {"early"})
+
+    def test_release_macos_plan(self):
+        local = load("release-macos-checks")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, GITHUB_EVENT_NAME="", GITHUB_EVENT_PATH=""),
+        ):
+            root = self._init_temp_repo(Path(directory) / "repo")
+            for script in ("desktop-settings", "conversation-continue"):
+                (root / f"clients/gui/scripts/{script}-smoke.mjs").touch()
+            scope.git(root, "add", ".")
+            scope.git(root, "commit", "-qm", "journeys")
+            sha = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            full = scope.repository_plan(root)
+            plan = local.candidate_plan(root, sha)
+            self.assertNotEqual(plan["planHash"], local.candidate_plan(root, sha)["planHash"])
+            items = {i["id"]: i for i in plan["items"]}
+            required = {i["id"] for i in full["items"] if i["group"] in scope.ALL_MACOS_GROUPS}
+            self.assertTrue(
+                {
+                    "native-backend",
+                    "native-transport",
+                    "native-macos-smoke",
+                    "gui-core-build",
+                    "macos-process",
+                    "native-contract:test:macos-dmg",
+                    "native-contract:test:macos-signing",
+                    "smoke:test:desktop-settings",
+                }
+                <= required
+            )
+            if any(
+                "test:host-matrix" in i.get("expectedTests", {}).get("linux", [])
+                for i in full["items"]
+            ):
+                required.add("staged-host")
+            self.assertEqual(
+                set(items),
+                required
+                | {
+                    "portable:desktop",
+                    "portable:ui",
+                    "portable:renderer",
+                    "strict-codesign",
+                    "desktop-soak",
+                    "nsh",
+                },
+            )
+            for item in full["items"]:
+                if item["id"] in required:
+                    self.assertEqual(items[item["id"]]["command"], item["command"])
+            soak = items["desktop-soak"]["command"]
+            for flag, value in (
+                ("--suites", "soak"),
+                ("--soak-mode", "desktop"),
+                ("--soak-cycles", "6"),
+                ("--soak-bg-dwell-ms", "2200"),
+            ):
+                self.assertEqual(soak[soak.index(flag) + 1], value)
+            self.assertIn("--strict", soak)
+            self.assertIn("smoke:test:conversation-continue", required)
+            nsh = (ROOT / ".github/workflows/nsh.yml").read_text()
+            self.assertIn("scripts/check-nsh-macos.sh", items["nsh"]["command"])
+            self.assertIn("scripts/check-nsh-macos.sh", nsh)
+            checks = (ROOT / "scripts/check-nsh-macos.sh").read_text()
+            self.assertIn(re.search(r"NSH_SHA256: ([a-f0-9]{64})", nsh)[1], checks)
+            for step in (
+                "sync-nsh-tokens.mjs --check",
+                "scripts/nsh.sh build .",
+                "bash scripts/smoke.sh",
+                "build-macos-backend",
+                "tsc --noEmit",
+                "verify-graph",
+                "git diff --exit-code -- nsh.lock",
+                "verification/verify.sh rust-tests",
+            ):
+                self.assertIn(step, checks)
+            ci = (ROOT / ".github/workflows/ci.yml").read_text()
+            binaries = re.search("for bin in (target/debug/[^;]+); do", ci)[1]
+            command = items["strict-codesign"]["command"][-1]
+            self.assertEqual(
+                command.split(" in ")[1].split(";")[0], binaries.replace("target/debug/", "")
+            )
+            self.assertIn("codesign --verify --strict", command)
+            self.assertEqual(plan["planHash"], scope.canonical_plan_hash(plan))
+            report = {
+                "platform": "darwin",
+                "identity": gate.evidence.current_identity(plan),
+                "status": "passed",
+                "results": [{"id": i, "status": "passed", "exitCode": 0} for i in items],
+            }
+            report["evidence"] = gate.evidence.build(plan, report)
+            self.assertEqual(local.failures(plan, report), [])
+            for key, value in [("sourceRevision", "other"), ("planHash", "stale")]:
+                bad = copy.deepcopy(report)
+                bad["identity"][key] = value
+                self.assertTrue(local.failures(plan, bad))
+            bad = copy.deepcopy(report)
+            bad["results"][0].update(status="blocked", exitCode=None)
+            bad["evidence"] = gate.evidence.build(plan, bad)
+            self.assertTrue(local.failures(plan, bad))
+            report["results"].pop()
+            report["evidence"] = gate.evidence.build(plan, report)
+            self.assertIn("missing required check nsh", local.failures(plan, report))
+            with self.assertRaises(ValueError):
+                local.candidate_plan(root, "0" * 40)
+            (root / "dirty").touch()
+            with self.assertRaises(ValueError):
+                local.candidate_plan(root, sha)
+
+    def test_release_macos_includes_staged_host_when_registered(self):
+        local = load("release-macos-checks")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, GITHUB_EVENT_NAME="", GITHUB_EVENT_PATH=""),
+        ):
+            root = self._init_temp_repo(Path(directory) / "repo")
+            path = root / "clients/gui/scripts/test-manifest.json"
+            manifest = [
+                i for i in json.loads(path.read_text()) if i["script"] != "test:host-matrix"
+            ]
+            manifest.append(
+                {
+                    "script": "test:host-matrix",
+                    "platforms": ["darwin", "linux"],
+                    "layer": "contract",
+                    "requires": ["core-binary", "native-runtime"],
+                }
+            )
+            path.write_text(json.dumps(manifest))
+            scope.git(root, "commit", "-qam", "staged Host")
+            sha = scope.git(root, "rev-parse", "HEAD").decode().strip()
+            tests = [
+                i
+                for i in local.candidate_plan(root, sha)["items"]
+                if "test:host-matrix" in i["command"]
+            ]
+            self.assertEqual(len(tests), 1)
+            self.assertIn("gui-core-build", tests[0]["dependsOn"])
 
     def test_ci_reverse_dependencies_and_nextest(self):
         paths = ["core/engine/src/lib.rs"]
@@ -313,7 +475,27 @@ class CiContracts(unittest.TestCase):
 
     def test_daily_workflow_and_cache_contracts(self):
         workflows = ROOT / ".github/workflows"
-        for name in ("gui", "ci", "nsh", "dependency-audit"):
+        self.assertEqual(
+            {
+                path.stem
+                for path in workflows.glob("*.y*ml")
+                if re.search(r"(?:runs-on|os): macos-", path.read_text())
+            },
+            {"gui", "ci", "nsh", "gui-daily-soak", "release"},
+        )
+        nsh = (workflows / "nsh.yml").read_text().split("permissions:")[0]
+        self.assertEqual(nsh.split("on:\n", 1)[1].strip(), "workflow_dispatch:")
+        soak = (workflows / "gui-daily-soak.yml").read_text()
+        self.assertIn("default: linux", soak)
+        self.assertIn(
+            "if: ${{ github.event_name == 'workflow_dispatch' && (inputs.platform == 'both' || inputs.platform == 'macos') }}",
+            soak,
+        )
+        self.assertIn(
+            "github.event_name == 'schedule' || inputs.platform == 'both' || inputs.platform == 'linux'",
+            soak,
+        )
+        for name in ("gui", "ci", "dependency-audit"):
             text = (workflows / f"{name}.yml").read_text()
             self.assertIn("  schedule:", text)
             self.assertIn("  workflow_dispatch:", text)
@@ -330,8 +512,14 @@ class CiContracts(unittest.TestCase):
                         self.assertIn("package-manager-cache: false", step)
             if name in {"ci", "gui"}:
                 self.assertIn("labeled, unlabeled", text)
-                self.assertIn("ci-scope.py --daily-macos", text)
-                self.assertIn("ci-gate.py --daily-macos", text)
+                self.assertIn("macos_diagnostic:", text)
+                for job in re.split(r"(?m)^  [a-z-]+:\n", text.split("jobs:\n", 1)[1]):
+                    if "runs-on: macos-" in job:
+                        self.assertIn(
+                            "github.event_name == 'workflow_dispatch'", job.split("steps:")[0]
+                        )
+                self.assertIn("ci-scope.py --local-macos", text)
+                self.assertIn("ci-gate.py --local-macos", text)
                 self.assertNotIn("github.event_name != 'schedule'", text)
         ci = (workflows / "ci.yml").read_text()
         self.assertIn("- &container-npm-cache\n        uses: ./.github/actions/shared-cache", ci)
@@ -4191,6 +4379,7 @@ class CiContracts(unittest.TestCase):
         )
         self.assertEqual(timing.planned_tier([native]), "unknown")
         self.assertEqual(timing.planned_tier([summary("pr-linux")]), "pr-linux")
+        self.assertEqual(timing.planned_tier([summary("local-macos")]), "local-macos")
 
     def test_all_macos_requires_live_queue_and_required_actions_from_same_ruleset(self):
         rules = self.queue_rules()

@@ -997,7 +997,7 @@ def rust_reverse_dependencies(root, paths):
 
 
 def repository_plan(
-    root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False, daily_macos=False
+    root, base=None, *, merge_queue_tiering=False, merge_queue_all_macos=False, local_macos=False
 ):
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
@@ -1129,15 +1129,15 @@ def repository_plan(
     manifest = json.loads((root / "clients/gui/scripts/test-manifest.json").read_text())
     trusted_pr = bool(pr_info and not pr_info["fallbackReason"])
     governance = None
-    if pr_info and not daily_macos:
+    if pr_info and not local_macos:
         governance = queue_proof(
             os.environ.get("GITHUB_REPOSITORY"),
             os.environ.get("MERGE_QUEUE_RULES"),
             os.environ.get("MERGE_QUEUE_RULESET"),
         )
-    verified = not daily_macos and trusted_pr and verified_queue(governance)
+    verified = not local_macos and trusted_pr and verified_queue(governance)
     routine_pr = (
-        daily_macos
+        local_macos
         and event_name == "pull_request"
         and not any(label["name"] == "run-macos" for label in pr.get("labels", []))
     )
@@ -1159,7 +1159,7 @@ def repository_plan(
         rust_packages=rust_reverse_dependencies(root, safety_paths or paths)
         if trusted_pr and selection_mode == "diff" and not impact(safety_paths or paths)["unknown"]
         else None,
-        require_native=daily_macos
+        require_native=local_macos
         and not routine_pr
         and (
             event_name == "pull_request"
@@ -1167,7 +1167,7 @@ def repository_plan(
         ),
         safety_paths=safety_paths,
     )
-    if pr_info and not daily_macos:
+    if pr_info and not local_macos:
         tiering = plan["tiering"]
         blocker = pr_info["fallbackReason"] or macos_blocker(paths, impact(paths))
         if plan["fallbackPaths"]:
@@ -1182,15 +1182,21 @@ def repository_plan(
         tiering["reason"] = tiering["fallbackReason"] or tiering["tier"]
         tiering["governanceProof"] = governance
         plan["planHash"] = canonical_plan_hash(plan)
-    if daily_macos and event_name == "pull_request":
-        # 先校验完整旅程定义，再明确记录本次不执行的原生检查，不能伪造通过回执。
-        omitted = {"audit"}
-        if routine_pr:
-            omitted.update(ALL_MACOS_GROUPS)
-            plan["tiering"].update(tier="pr-linux", reason="daily-macos", fallbackReason=None)
-        plan["prAdvisory"] = any(item["group"] == "audit" for item in plan["items"])
-        plan["dailyMacOS"] = [
-            item["id"] for item in plan["items"] if routine_pr and item["group"] in ALL_MACOS_GROUPS
+    diagnostic = event_name == "workflow_dispatch" and (
+        dispatch_inputs.get("macos_diagnostic") == "true"
+        or dispatch_inputs.get("qualification") == "macos-baseline"
+    )
+    if local_macos and not diagnostic:
+        # 保留原本由 macOS 冒烟清单派生的 Linux 影子样本，以及带标签 PR 的 Linux 扩展范围。
+        if not routine_pr:
+            plan["linuxShadow"] = linux_web_core_matrix(plan, manifest)
+        omitted = set(ALL_MACOS_GROUPS)
+        if event_name == "pull_request":
+            omitted.add("audit")
+            plan["prAdvisory"] = any(item["group"] == "audit" for item in plan["items"])
+        plan["tiering"].update(tier="local-macos", reason="pre-release", fallbackReason=None)
+        plan["localMacOS"] = [
+            item["id"] for item in plan["items"] if item["group"] in ALL_MACOS_GROUPS
         ]
         plan["items"] = [item for item in plan["items"] if item["group"] not in omitted]
         plan["planHash"] = canonical_plan_hash(plan)
@@ -2160,6 +2166,8 @@ def linux_web_core_required_matrix(plan, manifest):
 
 def linux_web_core_matrix(plan, manifest):
     """选出无 Electron 依赖、但带真实 Core 的 Linux 浏览器旅程，供影子运行与后续分流消费。"""
+    if "linuxShadow" in plan:
+        return plan["linuxShadow"]
     entries = {entry["script"]: entry for entry in manifest}
     include = []
     for item in plan["items"]:
@@ -2243,7 +2251,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
-    parser.add_argument("--daily-macos", action="store_true")
+    parser.add_argument("--local-macos", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "target/ci/plan.json")
     parser.add_argument(
         "--merge-queue-tiering",
@@ -2259,7 +2267,7 @@ if __name__ == "__main__":
     plan = repository_plan(
         ROOT,
         args.base,
-        daily_macos=args.daily_macos,
+        local_macos=args.local_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
     )

@@ -16,7 +16,7 @@ on:
         required: false
         type: choice
         options: [both, macos, linux]
-        default: both
+        default: linux
       bg_dwell_ms:
         description: Background residency dwell window in ms (macOS Electron lane)
         required: false
@@ -43,7 +43,7 @@ concurrency:
 jobs:
   macos-electron-soak:
     name: macOS Electron long-task soak (bg residency + disconnect + memory)
-    if: ${{ github.event_name == 'schedule' || inputs.platform == 'both' || inputs.platform == 'macos' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.platform == 'both' || inputs.platform == 'macos') }}
     runs-on: macos-15
     timeout-minutes: 55
     steps:

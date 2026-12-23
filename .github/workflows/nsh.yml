@@ -1,18 +1,7 @@
 name: NSH
 
 on:
-  schedule:
-    - cron: '15 19 * * *'
   workflow_dispatch:
-  pull_request:
-    paths: &nsh-paths
-      - 'clients/nsh/**'
-      - 'clients/client-core/**'
-      - 'clients/gui/packages/ui-tokens/**'
-      - '.github/workflows/nsh.yml'
-  push:
-    branches: [main]
-    paths: *nsh-paths
 
 permissions:
   contents: read
@@ -112,27 +101,12 @@ jobs:
         with:
           path: pnpm-store
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clients/gui/pnpm-lock.yaml') }}
-      - name: Check shared tokens
+      - name: Prepare locked token dependencies
         run: |
           cd ../gui
           pnpm --filter @areal/ui-tokens --filter areal-gui-workspace install --ignore-scripts --frozen-lockfile
-          pnpm --filter @areal/ui-tokens build
-          node scripts/sync-nsh-tokens.mjs --check
-      - name: Build, typecheck and run headless tests
-        run: |
-          rustup show
-          [[ "$(nsh --version)" == "nsh $NSH_VERSION ("* ]]
-          scripts/nsh.sh build . -o .nsh/live-app
-          # 复用构建目录。受管 Mac 的空目录冷启动取证由本地 --require-nsh 执行。
-          bash scripts/smoke.sh
-          scripts/nsh.sh build-macos-backend
-          ../gui/node_modules/.bin/tsc --noEmit -p tsconfig.json
-          for workspace in .nsh/rust-describe .nsh/rust; do
-            scripts/nsh.sh verify-graph "$workspace/Cargo.toml"
-          done
-          git diff --exit-code -- nsh.lock
-      - name: Test native extension and verification runner
-        run: bash verification/verify.sh rust-tests
+      - name: Check tokens, build, typecheck and run headless and Rust tests
+        run: bash ../../scripts/check-nsh-macos.sh
       - name: Show NSH compiler cache statistics
         if: always() && steps.rust-env.outcome == 'success'
         run: sccache --show-stats

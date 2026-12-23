@@ -22,7 +22,7 @@ endif
 	capacity capacity-primitives capacity-core perf runtime test-runtime runtime-smoke verify-runtime git-auth-smoke \
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke native-macos-tools-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
-	verify-native integration-boundaries ci-preflight ci-gui-static ci-gui-health \
+	verify-native release-macos-checks integration-boundaries ci-preflight ci-gui-static ci-gui-health \
 	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
 
@@ -202,6 +202,9 @@ ci-gui-portable: ## 共享计划的 portable 全集；缺能力明确阻塞
 ci-core-contracts: ## 构建匹配输入并执行全部 Core 合同；固定 Core 必须哈希匹配
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
 	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups linux-core-contracts,core-contracts --with-dependencies
+
+release-macos-checks: ## 在干净的 arm64 Mac 候选检出上运行全部原生检查
+	python3 scripts/release-macos-checks.py --sha "$(SHA)"
 
 ci-preflight: ## 按需完整本机验收与逐阶段报告；显式 CI_BASE，不替代完整 CI
 	@test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }
