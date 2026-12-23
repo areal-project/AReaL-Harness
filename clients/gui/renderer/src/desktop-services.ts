@@ -1,3 +1,4 @@
+import { desktopFileReader } from "./desktop-file-reader.js";
 import {
   readSnapShotState,
   readSnapShot,
@@ -22,7 +23,6 @@ import { recordRendererError, subscribeRendererErrors } from "./resilience/rende
 import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
   readCommandResult,
-  readFileOpenResult,
   readInstallation,
   readProjectDirectory,
   readProjectlessDirectory,
@@ -348,7 +348,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     chooseTaskDirectory: async () => readTaskDirectory(await bridge.chooseTaskDirectory()),
     chooseProjectlessDirectory: async () =>
       readProjectlessDirectory(await bridge.chooseProjectlessDirectory()),
-    fileOpen: async (request) => readFileOpenResult(await bridge.fileOpen(request)),
+    fileOpen: desktopFileReader(bridge),
     ...(bridge.openExternal && {
       openExternal: async (url: string) => {
         await bridge.openExternal!(url);

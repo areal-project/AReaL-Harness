@@ -2112,6 +2112,213 @@ async fn loopback_auto_open_returns_persisted_history_without_service_generation
         .await;
 }
 
+async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
+    let workspace = fixture.host.home.join("cloud-barrier-ws");
+    let profile = fixture.host.home.join("cloud-barrier-profile");
+    let core_home = fixture.host.home.join("cloud-barrier-data");
+    for path in [
+        fixture.host.home.join("host/projects"),
+        workspace.clone(),
+        profile.clone(),
+        core_home.clone(),
+    ] {
+        areal_local_service::storage::private_dir(&path).unwrap();
+    }
+    let migration_source = crate::migration::Source {
+        profile: profile.clone(),
+        core_home,
+        // 过渡：到 v0.2.0 删（沿用既有 migration::Source 字段）
+        legacy_service_home: fixture.host.home.join("cloud-barrier-old"),
+    };
+    fixture
+        .host
+        .migration
+        .attach(migration_source.clone(), "fixture", None)
+        .unwrap();
+    let imported = fixture
+        .host
+        .migration
+        .import(
+            serde_json::from_value(json!({
+                "requestId": uuid::Uuid::new_v4().to_string(),
+                "expectedGeneration": fixture.host.identity.generation,
+                "source": migration_source,
+            }))
+            .unwrap(),
+            "fixture",
+            &[],
+            &fixture.host.journal,
+        )
+        .unwrap();
+    assert_eq!(imported["kind"], "ready");
+    let source = fixture
+        .host
+        .migration
+        .navigation_source_id(&profile)
+        .unwrap()
+        .unwrap();
+    std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
+    let options = super::super::workbench_route::frontend_options(
+        &fixture.host,
+        &source,
+        json!({
+            "binary": fixture.host.bin.join("areal"),
+            "home": fixture.host.home.join("cloud-barrier-data"),
+            "guiProfile": profile,
+            "hostHome": fixture.host.home,
+            "userHome": fixture.host.home,
+        }),
+        None,
+    )
+    .unwrap();
+    fixture
+        .host
+        .schedules
+        .connections
+        .frontend_subscribe(&fixture.host, "cloud-barrier-ui", &source, options, None)
+        .unwrap();
+    let alias = super::super::worktree_catalog::add_project(
+        &fixture.host,
+        &source,
+        json!({"root": workspace}),
+    )
+    .await
+    .unwrap()["projectId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    (workspace, profile, source, alias)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn workspace_media_http() {
+    tokio::task::LocalSet::new()
+        .run_until(check_workspace_media())
+        .await;
+}
+async fn check_workspace_media() {
+    let fixture = Fixture::start().await;
+    let (root, profile, source, alias) = gui_project(&fixture).await;
+    let endpoint = fixture.host.loopback.endpoint().unwrap();
+    let url = format!("{}/host/media", endpoint.origin);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let ticket = || {
+        fixture
+            .host
+            .loopback
+            .ticket(LocalWebTicketParams {
+                profile: Some(profile.display().to_string()),
+                origin: ELECTRON_ORIGIN.into(),
+                expected_generation: endpoint.generation.clone(),
+            })
+            .unwrap()
+            .ticket
+    };
+    let request = |name: &str| {
+        http.post(&url).header("origin",ELECTRON_ORIGIN).json(&json!({"projectId":alias,"operation":if name.ends_with("png"){"readImage"}else{"readPdf"},"path":name}))
+    };
+    let mut pdf = b"%PDF-1.7".to_vec();
+    pdf.resize(2 * 1024 * 1024, 0);
+    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    png.resize(3 * 1024 * 1024, 1);
+    std::fs::write(root.join("sample.pdf"), &pdf).unwrap();
+    std::fs::write(root.join("sample.png"), &png).unwrap();
+    std::fs::write(root.join("fake.pdf"), "html").unwrap();
+    std::fs::write(root.join("fake.png"), "svg").unwrap();
+    std::fs::File::create(root.join("large.pdf"))
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
+    let outside = fixture.host.home.join("outside.pdf");
+    std::fs::write(&outside, &pdf).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("link.pdf")).unwrap();
+    std::os::unix::fs::symlink(&fixture.host.home, root.join("link")).unwrap();
+    assert_eq!(request("sample.pdf").send().await.unwrap().status(), 403);
+    assert_eq!(
+        http.request(reqwest::Method::OPTIONS, &url)
+            .header("origin", ELECTRON_ORIGIN)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    for (name, expected, mime) in [
+        ("sample.pdf", pdf, "application/pdf"),
+        ("./sample.png", png, "image/png"),
+    ] {
+        let secret = ticket();
+        let reply = request(name).bearer_auth(&secret).send().await.unwrap();
+        assert_eq!(reply.status(), 200);
+        assert_eq!(reply.headers()["content-type"], mime);
+        assert_eq!(
+            reply.headers()["access-control-allow-origin"],
+            ELECTRON_ORIGIN
+        );
+        assert!(reply.bytes().await.unwrap() == expected);
+        assert_eq!(
+            request(name)
+                .bearer_auth(secret)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+    for (name, status) in [
+        ("link.pdf", 403),
+        ("link/outside.pdf", 403),
+        ("../outside.pdf", 403),
+        (outside.to_str().unwrap(), 403),
+        ("fake.pdf", 415),
+        ("fake.png", 415),
+        ("large.pdf", 413),
+        ("sample.svg", 403),
+    ] {
+        assert_eq!(
+            request(name)
+                .bearer_auth(ticket())
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            status,
+            "{name}"
+        );
+    }
+    let tree = fixture.host.home.join("checkout");
+    storage::private_dir(&tree).unwrap();
+    let child =
+        super::super::worktree_catalog::add_project(&fixture.host, &source, json!({"root":tree}))
+            .await
+            .unwrap()["projectId"]
+            .clone();
+    let home = super::super::library_store::source_home(&fixture.host, &source).unwrap();
+    storage::write(
+        &home.join("projects.json"),
+        &json!([{"id":alias,"root":root},{"id":child,"root":tree,"logicalProjectId":alias}]),
+    )
+    .unwrap();
+    let creation = uuid::Uuid::new_v4().to_string();
+    storage::private_dir(&home.join("worktree-requests")).unwrap();
+    let state = |state: &str| {
+        storage::write(&home.join("worktree-requests").join(format!("{creation}.json")),&json!({"requestId":creation,"projectId":alias,"executionProjectId":child,"threadId":"t","state":state})).unwrap()
+    };
+    std::fs::write(tree.join("sample.pdf"), b"%PDF-1.4 checkout").unwrap();
+    let selected = || {
+        http.post(&url).header("origin",ELECTRON_ORIGIN).bearer_auth(ticket()).json(&json!({"projectId":alias,"threadId":"t","operation":"readPdf","path":"sample.pdf"}))
+    };
+    state("binding");
+    assert_eq!(selected().send().await.unwrap().status(), 403);
+    state("ready");
+    assert_eq!(
+        selected().send().await.unwrap().text().await.unwrap(),
+        "%PDF-1.4 checkout"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn loopback_pending_cloud_open_does_not_block_status_and_cancels_upstream_during_initialize()
 {
@@ -2119,81 +2326,7 @@ async fn loopback_pending_cloud_open_does_not_block_status_and_cancels_upstream_
         .run_until(async {
             let fixture = Fixture::start().await;
             let client = fixture.client().await;
-            let workspace = fixture.host.home.join("cloud-barrier-ws");
-            let profile = fixture.host.home.join("cloud-barrier-profile");
-            let core_home = fixture.host.home.join("cloud-barrier-data");
-            for path in [
-                fixture.host.home.join("host/projects"),
-                workspace.clone(),
-                profile.clone(),
-                core_home.clone(),
-            ] {
-                areal_local_service::storage::private_dir(&path).unwrap();
-            }
-            let migration_source = crate::migration::Source {
-                profile: profile.clone(),
-                core_home,
-                // 过渡：到 v0.2.0 删（沿用既有 migration::Source 字段）
-                legacy_service_home: fixture.host.home.join("cloud-barrier-old"),
-            };
-            fixture
-                .host
-                .migration
-                .attach(migration_source.clone(), "fixture", None)
-                .unwrap();
-            let imported = fixture
-                .host
-                .migration
-                .import(
-                    serde_json::from_value(json!({
-                        "requestId": uuid::Uuid::new_v4().to_string(),
-                        "expectedGeneration": fixture.host.identity.generation,
-                        "source": migration_source,
-                    }))
-                    .unwrap(),
-                    "fixture",
-                    &[],
-                    &fixture.host.journal,
-                )
-                .unwrap();
-            assert_eq!(imported["kind"], "ready");
-            let source = fixture
-                .host
-                .migration
-                .navigation_source_id(&profile)
-                .unwrap()
-                .unwrap();
-            std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
-            let options = super::super::workbench_route::frontend_options(
-                &fixture.host,
-                &source,
-                json!({
-                    "binary": fixture.host.bin.join("areal"),
-                    "home": fixture.host.home.join("cloud-barrier-data"),
-                    "guiProfile": profile,
-                    "hostHome": fixture.host.home,
-                    "userHome": fixture.host.home,
-                }),
-                None,
-            )
-            .unwrap();
-            fixture
-                .host
-                .schedules
-                .connections
-                .frontend_subscribe(&fixture.host, "cloud-barrier-ui", &source, options, None)
-                .unwrap();
-            let alias = super::super::worktree_catalog::add_project(
-                &fixture.host,
-                &source,
-                json!({"root": workspace}),
-            )
-            .await
-            .unwrap()["projectId"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-
+            let (_,_,source,alias)=gui_project(&fixture).await;
             // 模拟远端 Cloud WS：收到 initialize 后故意挂起不回复，验证 Host 不阻塞 host.status 且取消时立刻关闭上游连接。
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();

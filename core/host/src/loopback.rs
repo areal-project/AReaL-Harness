@@ -176,6 +176,7 @@ fn random_secret() -> Result<String> {
 }
 
 struct Ticket {
+    profile: Option<String>,
     desktop: Option<DesktopTicketKind>,
     device_id: Option<String>,
     origin: String,
@@ -335,6 +336,7 @@ impl Loopback {
         tickets.insert(
             storage::digest(ticket.as_bytes()),
             Ticket {
+                profile: input.profile,
                 desktop,
                 device_id,
                 origin: input.origin.clone(),

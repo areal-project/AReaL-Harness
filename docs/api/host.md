@@ -56,6 +56,8 @@ Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选�
 
 已认证 Unix 连接调用 `web.ticket`，参数为 `{origin,expectedGeneration,profile?}`。origin 必须精确等于 `areal-ui://app` 或本代 HTTP origin；可选 profile 只选择已提交来源的导航偏好。结果包含上述身份、调用方 origin、`ticket`、`expiresAt` 和可选 `preferredSourceId`。32 随机字节票据只保存摘要，有效 30 秒，单次使用，最多保留 64 张。每次重连重新取票。
 
+Electron 每次预览单独申请绑定当前配置目录的一次性票据。POST `/host/media` 要求 Electron 来源、Bearer 票据及 JSON `{operation,projectId,threadId?,path}`。Host 解析登记的执行工作树，拒绝目录穿越和软链，按扩展名和文件头返回最多 20 MiB 的 PDF、PNG、JPEG、GIF 或 WebP 字节。票据不进入 URL，WebSocket 帧上限仍为 1 MiB。
+
 NSH 在同 UID、令牌认证的持久 `control.sock` 连接上协商 `nativeNshDesktopV1`，以 `{expectedGeneration}` 调用 `web.nativeNshTicket`。返回同一票据结构，限定 `areal-nsh://app` 来源且禁止 Cookie。Host 绑定签发连接、Host 代际及兑换后的 WebSocket 连接 ID。来源或能力声明均不能代替票据。父连接断开或在原连接调用 `web.nativeNshRevoke({expectedGeneration})` 时，Host 作废全部未使用的派生票据并关闭对应 WebSocket。显式撤销成功返回当前回环端点。旧 Host 未协商此能力时，NSH 使用普通 HTTP 来源票据，关闭交互输入和混合帧。
 
 Electron 申请票据时只连接现有 Host。Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。
