@@ -184,7 +184,7 @@ pub(super) async fn write(
     source: &str,
     command: &str,
     request: &Value,
-) -> Result<String> {
+) -> Result<Value> {
     ensure!(native_write(request), "INVALID_PARAMS");
     let options = host.gateway.workbench.utility_options(source)?;
     import_saved_configuration(host, source, &options)?;
@@ -195,10 +195,7 @@ pub(super) async fn write(
     );
     if request["operation"] == "apply" {
         host.changed();
-        return Ok(current["revision"]
-            .as_str()
-            .context("INVALID_RESPONSE")?
-            .to_owned());
+        return Ok(current);
     }
     let mut request = request.clone();
     let auto_discover = request["operation"] == "saveAndApply" || request["discoverModels"] == true;
@@ -397,5 +394,5 @@ pub(super) async fn write(
         _ => anyhow::anyhow!("INVALID_PARAMS"),
     })?;
     host.changed();
-    Ok(written.revision)
+    workbench_utility::unchecked_catalog(written)
 }

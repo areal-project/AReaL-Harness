@@ -443,3 +443,117 @@ async fn direct_plugins_reject_quarantined_ids_before_store_mutation() {
         assert!(original.read(&plugin.id).unwrap().enabled);
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_receipts_distinguish_invalid_targets_from_unconfirmed_application() {
+    tokio::task::LocalSet::new()
+        .run_until(check_provider_receipts())
+        .await;
+}
+
+async fn check_provider_receipts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let principal = "web:fixture";
+    let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
+    let initial = backend_read(&host, principal, &list).await.unwrap();
+    let config = root.join(".areal/config.toml");
+    let command = uuid::Uuid::new_v4().to_string();
+    let save = json!({"method":"providers.command","commandId":command,"params":{"sourceId":source,
+        "operation":"save","expectedRevision":initial["revision"],
+        "provider":{"name":"Saved","baseUrl":"https://example.invalid/v1","protocol":"responses",
+        "models":[{"id":"fixture","enabled":true}],"enabled":true}}});
+    // 仅让健康项目接收应用意图时失败。配置提交与工作台命令账本仍可用。
+    let scope = format!("model-configuration-{}", storage::digest(b"healthy"));
+    let path = host
+        .home
+        .join("host/journals/records")
+        .join(format!("{}.json", storage::digest(scope.as_bytes())));
+    std::fs::create_dir(&path).unwrap();
+    let result = backend_command(&host, principal, &save).await.unwrap();
+    let bytes = std::fs::read(&config).unwrap();
+    let desired = backend_read(&host, principal, &list).await.unwrap();
+    assert_eq!(desired["data"][0]["name"], "Saved");
+    assert_eq!(result["submissionUnknown"], false, "{result}");
+    let receipt = &result["receipt"];
+    assert_eq!(receipt["revision"], desired["revision"]);
+    assert_eq!(receipt["data"], desired["data"]);
+    assert_eq!(receipt["application"]["kind"], "unknown");
+    assert_eq!(receipt["pendingApply"], true);
+    assert_eq!(
+        backend_receipt(&host, principal, &command)
+            .unwrap()
+            .unwrap()["receipt"],
+        *receipt
+    );
+    let apply = json!({"method":"providers.command","commandId":uuid::Uuid::new_v4(),
+        "params":{"sourceId":source,"operation":"apply","expectedRevision":desired["revision"]}});
+    let pending = backend_command(&host, principal, &apply).await.unwrap();
+    assert_eq!(pending["submissionUnknown"], true, "{pending}");
+    std::fs::remove_dir(&path).unwrap();
+    for (request, original) in [(&save, &result), (&apply, &pending)] {
+        assert_eq!(
+            &backend_command(&host, principal, request).await.unwrap(),
+            original
+        );
+        assert!(!path.exists(), "重放原回执不得补发应用意图");
+    }
+    assert_eq!(std::fs::read(config).unwrap(), bytes);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_invalid_directory_is_rejected_before_write_and_stays_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let command = uuid::Uuid::new_v4().to_string();
+    let options = host.gateway.workbench.utility_options(&source).unwrap();
+    let catalog =
+        crate::server::workbench_utility::models_catalog(&host, &source, &options).unwrap();
+    let save = json!({"method":"providers.command","commandId":command,"params":{"sourceId":source,
+        "operation":"save","expectedRevision":catalog["revision"],
+        "provider":{"name":"Blocked","baseUrl":"https://example.invalid/v1","protocol":"responses",
+        "models":[{"id":"fixture","enabled":true}],"enabled":true}}});
+    let path = root.join("data/projects.json");
+    let original = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"[").unwrap();
+    for _ in 0..2 {
+        let result = backend_command(&host, "web:fixture", &save).await;
+        assert_eq!(result.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
+        assert!(!root.join(".areal/config.toml").exists());
+        std::fs::write(&path, &original).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_partial_apply_keeps_original_pending_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    // 解除 A 的双登记，让 gui 先接收意图，再由 H 的已有命令触发冲突。
+    host.slots.borrow_mut().remove(A);
+    let options = host.gateway.workbench.utility_options(&source).unwrap();
+    let catalog =
+        crate::server::workbench_utility::models_catalog(&host, &source, &options).unwrap();
+    let command = uuid::Uuid::new_v4().to_string();
+    host.schedules
+        .connections
+        .request_model_application(&host, "healthy", &source, &command, "other-revision")
+        .unwrap();
+    let apply = json!({"method":"providers.command","commandId":command,
+        "params":{"sourceId":source,"operation":"apply","expectedRevision":catalog["revision"]}});
+    let result = backend_command(&host, "web:fixture", &apply).await;
+    let scope = format!("model-configuration-{}", storage::digest(b"gui"));
+    let (_, intents) = host.journal.native_snapshot(&scope).unwrap();
+    assert_eq!(
+        intents["outcomes"][&command]["params"]["targetRevision"],
+        catalog["revision"]
+    );
+    let receipt = result.unwrap();
+    assert_eq!(receipt["submissionUnknown"], true);
+    assert_eq!(
+        backend_command(&host, "web:fixture", &apply).await.unwrap(),
+        receipt
+    );
+}

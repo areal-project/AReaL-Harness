@@ -59,7 +59,11 @@ pub(super) fn models_catalog(host: &Host, source: &str, options: &Value) -> Resu
     for reference in &references {
         inputs.env.remove(OsString::from(reference).as_os_str());
     }
-    let mut value = serde_json::to_value(areal_config::models::read(&inputs, &references)?)?;
+    unchecked_catalog(areal_config::models::read(&inputs, &references)?)
+}
+
+pub(super) fn unchecked_catalog(config: areal_config::models::ModelConfiguration) -> Result<Value> {
+    let mut value = serde_json::to_value(config)?;
     for (id, source) in value["credentialSources"]
         .as_object()
         .cloned()
