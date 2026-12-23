@@ -262,18 +262,33 @@ class ReleaseTests(unittest.TestCase):
 
     def test_set_version_unifies_cli_and_gui_and_never_moves_back(self):
         (self.root / "clients/gui/app").mkdir(parents=True)
+        (self.root / "clients/nsh/ext/areal-nsh-native").mkdir(parents=True)
+        (self.root / "clients/nsh/verification").mkdir(parents=True)
         (self.root / "Cargo.toml").write_text(
             '[workspace]\n\n[workspace.package]\nversion = "0.1.8"\n\n[workspace.dependencies]\nx = { version = "0.1.8" }\n'
         )
         (self.root / "Cargo.lock").write_text(
             '[[package]]\nname = "areal-cli"\nversion = "0.1.8"\n\n'
+            '[[package]]\nname = "areal-client-core"\nversion = "0.1.8"\n\n'
+            '[[package]]\nname = "areal-protocol"\nversion = "0.1.8"\n\n'
             '[[package]]\nname = "dep"\nversion = "0.1.8"\nsource = "registry+https://example"\n'
+        )
+        nsh_lock_content = (
+            '[[package]]\nname = "areal-client-core"\nversion = "0.1.7"\n\n'
+            '[[package]]\nname = "areal-nsh-native"\nversion = "0.1.0"\n\n'
+            '[[package]]\nname = "areal-protocol"\nversion = "0.1.7"\n\n'
+            '[[package]]\nname = "dep"\nversion = "0.1.8"\nsource = "registry+https://example"\n'
+        )
+        (self.root / "clients/nsh/ext/areal-nsh-native/Cargo.lock").write_text(nsh_lock_content)
+        (self.root / "clients/nsh/verification/Cargo.lock").write_text(
+            nsh_lock_content + '\n[[package]]\nname = "nsh-host-verification"\nversion = "0.1.0"\n'
         )
         for path, version in (
             ("clients/gui/package.json", "0.1.18"),
             ("clients/gui/app/package.json", "0.1.18"),
         ):
             (self.root / path).write_text(json.dumps({"name": "x", "version": version}, indent=2))
+        self.assertTrue(versions.check_versions(self.root))
         with self.assertRaisesRegex(ValueError, "back"):
             versions.set_version(self.root, "0.1.9")
         for invalid in ("0.2.0-rc.1", "0.2.0-beta.0", "v0.2.0"):
@@ -283,13 +298,43 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(
             versions.current(self.root), ("0.2.0-beta.1", ["0.2.0-beta.1", "0.2.0-beta.1"])
         )
+        self.assertEqual(versions.check_versions(self.root), [])
         lock = (self.root / "Cargo.lock").read_text()
         self.assertIn('name = "areal-cli"\nversion = "0.2.0-beta.1"', lock)
         self.assertIn('name = "dep"\nversion = "0.1.8"', lock)
         self.assertIn('x = { version = "0.1.8" }', (self.root / "Cargo.toml").read_text())
+        for rel in (
+            "clients/nsh/ext/areal-nsh-native/Cargo.lock",
+            "clients/nsh/verification/Cargo.lock",
+        ):
+            nsh_lock = (self.root / rel).read_text()
+            self.assertIn('name = "areal-client-core"\nversion = "0.2.0-beta.1"', nsh_lock)
+            self.assertIn('name = "areal-protocol"\nversion = "0.2.0-beta.1"', nsh_lock)
+            self.assertIn('name = "areal-nsh-native"\nversion = "0.1.0"', nsh_lock)
+            self.assertIn('name = "dep"\nversion = "0.1.8"', nsh_lock)
+        self.assertIn(
+            'name = "nsh-host-verification"\nversion = "0.1.0"',
+            (self.root / "clients/nsh/verification/Cargo.lock").read_text(),
+        )
+        # 独立锁文件回退或漏更时 --check 必须报出精确路径。
+        verif_lock = self.root / "clients/nsh/verification/Cargo.lock"
+        verif_lock.write_text(
+            verif_lock.read_text().replace('version = "0.2.0-beta.1"', 'version = "0.1.8"', 1)
+        )
+        mismatches = versions.check_versions(self.root)
+        self.assertEqual(
+            mismatches,
+            [
+                "clients/nsh/verification/Cargo.lock: areal-client-core is 0.1.8 (expected 0.2.0-beta.1)"
+            ],
+        )
         versions.set_version(self.root, "0.2.0")
+        self.assertEqual(versions.check_versions(self.root), [])
         with self.assertRaisesRegex(ValueError, "back"):
             versions.set_version(self.root, "0.2.0-beta.2")
+
+    def test_repo_versions_and_cargo_locks_are_in_sync(self):
+        self.assertEqual(versions.check_versions(ROOT), [])
 
     def test_formula_uses_actual_archive_hash_and_full_bundle(self):
         archive = release.archive(self.bundle(target="darwin/arm64"), self.root / "assets")
