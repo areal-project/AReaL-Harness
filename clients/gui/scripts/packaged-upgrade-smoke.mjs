@@ -627,7 +627,7 @@ async function main() {
     const offline = await proveUpgradeStop(
       binary(slot),
       reference,
-      require("../app/src/core/host-lifecycle.cjs"),
+      require("../scripts/support/host-cleanup.cjs"),
     );
     await writeFile(join(out, "host-stop.json"), JSON.stringify(offline));
     await assertApplicationStopped(binary(slot), env, { pid, hostPid });

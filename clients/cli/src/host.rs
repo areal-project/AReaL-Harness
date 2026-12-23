@@ -1,6 +1,62 @@
 use anyhow::Result;
+use areal_host::lifecycle::{self, Command, Intent};
 use areal_host::{Client, ResolveProject, StopStrategy};
 use clap::{Subcommand, ValueEnum};
+
+#[derive(clap::Args)]
+pub struct LifecycleOptions {
+    #[arg(long)]
+    json: bool,
+    #[arg(long, hide = true)]
+    profile: Option<std::path::PathBuf>,
+    #[arg(long)]
+    timeout_ms: Option<u64>,
+}
+
+impl LifecycleOptions {
+    async fn execute(
+        self,
+        command: Command,
+        request_id: Option<uuid::Uuid>,
+        expected: Option<(uuid::Uuid, uuid::Uuid)>,
+        update: Option<(String, String)>,
+    ) -> Result<serde_json::Value> {
+        let timeout = self
+            .timeout_ms
+            .unwrap_or(if matches!(command, Command::Ensure { .. }) {
+                140000
+            } else {
+                20000
+            });
+        anyhow::ensure!((1..=600000).contains(&timeout), "invalid timeout");
+        Ok(lifecycle::execute(
+            &areal_local_service::raw_home()?,
+            lifecycle::Request {
+                command,
+                request_id,
+                expected,
+                profile: self.profile,
+                update,
+                timeout: std::time::Duration::from_millis(timeout),
+            },
+        )
+        .await)
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Settlement {
+    QuitInterface,
+    StopHost,
+    PrepareInstall,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum SettlementStrategy {
+    IfIdle,
+    Cancel,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 #[value(rename_all = "camelCase")]
 pub enum UpdateStrategy {
@@ -124,9 +180,41 @@ pub enum HostCommand {
         #[command(subcommand)]
         action: UpdateCommand,
     },
-    Status {
+    /// 附着已认证的 Host，仅在确认缺席后启动。
+    EnsureRunning {
+        #[command(flatten)]
+        options: LifecycleOptions,
         #[arg(long)]
-        json: bool,
+        attach_only: bool,
+        #[arg(long)]
+        automatic: bool,
+    },
+    Status {
+        #[command(flatten)]
+        options: LifecycleOptions,
+        #[arg(long)]
+        request_id: Option<uuid::Uuid>,
+    },
+    /// 提交一次退出、停机或安装意图。相同编号只核查原回执。
+    Settle {
+        #[command(flatten)]
+        options: LifecycleOptions,
+        #[arg(long)]
+        intent: Settlement,
+        #[arg(long, default_value = "if-idle")]
+        strategy: SettlementStrategy,
+        #[arg(long)]
+        request_id: Option<uuid::Uuid>,
+        #[arg(long, requires = "expected_generation")]
+        expected_host_id: Option<uuid::Uuid>,
+        #[arg(long, requires = "expected_host_id")]
+        expected_generation: Option<uuid::Uuid>,
+        #[arg(long, requires = "target_digest")]
+        target_version: Option<String>,
+        #[arg(long, requires = "target_version")]
+        target_digest: Option<String>,
+        #[arg(long)]
+        check_only: bool,
     },
     List {
         #[arg(long)]
@@ -382,15 +470,73 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                 }
             }
         }
-        HostCommand::Status { .. } => match Client::connect().await {
-            Ok(client) => {
-                let mut value = serde_json::to_value(client.status().await?)?;
-                value["executableVersion"] =
-                    serde_json::json!(client.identity().executable_version);
-                value
-            }
-            Err(_) => areal_host::offline_service_status(&areal_local_service::home()?)?,
-        },
+        HostCommand::EnsureRunning {
+            options,
+            attach_only,
+            automatic,
+        } => {
+            options
+                .execute(
+                    Command::Ensure {
+                        attach_only,
+                        automatic,
+                    },
+                    None,
+                    None,
+                    None,
+                )
+                .await?
+        }
+        HostCommand::Status {
+            options,
+            request_id,
+        } => {
+            options
+                .execute(Command::Status, request_id, None, None)
+                .await?
+        }
+        HostCommand::Settle {
+            options,
+            intent,
+            strategy,
+            request_id,
+            expected_host_id,
+            expected_generation,
+            target_version,
+            target_digest,
+            check_only,
+        } => {
+            let intent = match intent {
+                Settlement::QuitInterface => Intent::QuitInterface,
+                Settlement::StopHost => Intent::StopHost,
+                Settlement::PrepareInstall => Intent::PrepareInstall,
+            };
+            let strategy = match strategy {
+                SettlementStrategy::IfIdle => StopStrategy::IfIdle,
+                SettlementStrategy::Cancel => StopStrategy::Cancel,
+            };
+            anyhow::ensure!(
+                intent == Intent::StopHost
+                    || (strategy == StopStrategy::IfIdle && target_version.is_none()),
+                "only stop-host accepts cancellation or restart"
+            );
+            anyhow::ensure!(
+                !check_only || intent == Intent::PrepareInstall,
+                "check-only requires prepare-install"
+            );
+            options
+                .execute(
+                    Command::Settle {
+                        intent,
+                        strategy,
+                        check_only,
+                    },
+                    request_id,
+                    expected_host_id.zip(expected_generation),
+                    target_version.zip(target_digest),
+                )
+                .await?
+        }
         HostCommand::List { .. } => {
             serde_json::json!({"projects":Client::connect().await?.list().await?})
         }

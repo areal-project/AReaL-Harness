@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DesktopHostOwner, HostClient } from "@areal/client/node";
 import { GuiSourceSession } from "@areal/client/gui-source";
-import { readOfflineHostReceipt, waitReleased } from "../app/src/core/host-lifecycle.cjs";
+import { readOfflineHostReceipt, waitReleased } from "./support/host-cleanup.cjs";
 import { PINNED_NODE_VERSION } from "./browser-preflight.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
 import { lockVerificationSlot } from "./verification-build.mjs";
@@ -154,10 +154,16 @@ require("node:readline").createInterface({input: process.stdin})
   await save(join(home, "runtime-selector.json"), { stable: candidate });
   const executable = join(cache, candidate.digest, "Contents/Resources", core);
   const verifier = join(root, "verify");
-  const receipt = JSON.stringify({ version, bundleDigest: candidate.digest });
+  // 测试包没有发行签名。仅模拟暂存校验，身份和准入仍从真实 v1 Host 读取。
   await writeFile(
     verifier,
-    `#!/bin/sh\n[ "$*" = "host verify-runtime" ] || exit 1\necho '${receipt}'\n`,
+    `#!${process.execPath}
+const {execFileSync} = require("node:child_process");
+if (process.argv[2] !== "host" || process.argv[3] !== "ensure-running" || !process.argv.includes("--attach-only")) process.exit(1);
+const status = JSON.parse(execFileSync(${JSON.stringify(binary)}, ["host", "status", "--json"]));
+if (!status.admission.attachable || status.target.bundleDigest !== "${candidate.digest}" || status.target.version !== "${version}") process.exit(1);
+console.log(JSON.stringify({outcome:"attached",target:{...status.target,executable:${JSON.stringify(executable)}}}));
+`,
     { mode: 0o700 },
   );
   return { executable, verifier, cache };
@@ -216,7 +222,7 @@ async function generation({
       }
     }
     tick("launch");
-    await owner.connect(client, home, packaged);
+    await owner.connect(client, home, verifier ?? packaged);
     tick("connect");
     const { generation, hostId } = client;
     const { socketPath } = await read(descriptor);
@@ -265,11 +271,10 @@ async function generation({
       const older = new V1Client();
       const oldOwner = new DesktopHostOwner(undefined, () => false);
       try {
-        await oldOwner.connect(older, home, packaged);
-        assert.equal(older.hello.stagedRuntime, undefined);
-        await assert.rejects(oldOwner.authoritativeExecutable(packaged), {
+        await assert.rejects(oldOwner.connect(older, home, packaged), {
           code: "HOST_IDENTITY_CHANGED",
         });
+        assert.equal(oldOwner.authenticated, false);
       } finally {
         older.close();
       }

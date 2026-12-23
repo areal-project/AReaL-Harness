@@ -1,4 +1,4 @@
-import { assertAttachable, HostClient } from "@areal/client/node";
+import { HostClient } from "@areal/client/node";
 import { HostClient as ReadClient, readHostBootstrap, type ShellView } from "@areal/client";
 import { connectWebSocket } from "../../../packages/client/src/websocket.js";
 import WebSocket from "ws";
@@ -150,7 +150,6 @@ export async function createNativeHostTransport(options: {
       options.assertOwned?.(client);
       client.desktopCoreClosed = close;
     }
-    if (options.assertOwned) await assertAttachable(calls);
     const handleEvent = (value: unknown) => {
       if (!record(value) || value.attachmentId !== attachment || !record(value.event))
         return close();

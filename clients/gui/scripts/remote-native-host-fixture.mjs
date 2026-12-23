@@ -26,7 +26,7 @@ const {
   isRemoteRequest,
   isRemoteStatus,
 } = require("@areal/workbench/desktop-contract/desktop-control");
-const { readHostReceipt, readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readHostReceipt, readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 async function until(read, label) {
   const deadline = performance.now() + 30000;

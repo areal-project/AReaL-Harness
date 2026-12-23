@@ -392,7 +392,8 @@
         "core/host/src/gateway/stop.rs",
         "schemas/local-service-v1.json",
         "clients/gui/app/src/core/main.cjs",
-        "clients/gui/app/src/core/host-lifecycle.cjs",
+        "clients/gui/scripts/support/host-cleanup.cjs",
+        "core/host/src/lifecycle/*.rs",
         "core/host/src/resource_inspections.rs"
       ]
     },

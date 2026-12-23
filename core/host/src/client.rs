@@ -75,6 +75,12 @@ impl Client {
         Self::connect_at(areal_local_service::raw_home()?).await
     }
     pub async fn connect_at(home: PathBuf) -> Result<Self> {
+        let client = Self::discover(home)?;
+        client.connection().await?;
+        Ok(client)
+    }
+
+    pub(crate) fn discover(home: PathBuf) -> Result<Self> {
         let raw_meta = std::fs::symlink_metadata(&home)?;
         ensure!(raw_meta.is_dir(), "Host home must not be a symbolic link");
         let home = storage::canonical_pending(&home)?;
@@ -94,14 +100,12 @@ impl Client {
                 && identity.socket_path == storage::control_socket(&home.join("host"))?,
             "invalid Host descriptor"
         );
-        let client = Self {
+        Ok(Self {
             home,
             identity,
             stop_blockers: false,
             stop_diagnostics: false,
-        };
-        client.connection().await?;
-        Ok(client)
+        })
     }
     pub async fn connect_or_start() -> Result<Self> {
         Self::connect_or_start_at(areal_local_service::raw_home()?).await
@@ -113,6 +117,10 @@ impl Client {
             }
             return Ok(client);
         }
+        Self::launch_at(home, Duration::from_secs(15)).await
+    }
+
+    pub(crate) async fn launch_at(home: PathBuf, budget: Duration) -> Result<Self> {
         let home = storage::prepare_host_home(&home)?;
         let binary = std::env::current_exe()?.canonicalize()?;
         let mut command = TrustedCommand::persistent(&binary)?;
@@ -132,7 +140,7 @@ impl Client {
             .kill_on_drop(false);
         let mut child = command.spawn().await?;
         drop(command);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let deadline = tokio::time::Instant::now() + budget;
         loop {
             if let Ok(client) = Self::connect_at(home.clone()).await {
                 tokio::spawn(async move {
@@ -162,6 +170,14 @@ impl Client {
         Ok(self.handshake().await?.0)
     }
     pub(crate) async fn handshake(&self) -> Result<(BufReader<UnixStream>, Value)> {
+        self.hello(false).await
+    }
+
+    pub(crate) async fn lifecycle_hello(&self) -> Result<Value> {
+        Ok(self.hello(true).await?.1)
+    }
+
+    async fn hello(&self, runtime: bool) -> Result<(BufReader<UnixStream>, Value)> {
         let meta = std::fs::symlink_metadata(&self.identity.socket_path)?;
         ensure!(
             std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
@@ -169,7 +185,15 @@ impl Client {
                 && meta.mode() & 0o077 == 0,
             "invalid Host socket permissions"
         );
-        let token: String = storage::read(&self.identity.auth_file)?;
+        let token: String = storage::read(&self.identity.auth_file).map_err(|e| {
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                wire::error("HOST_IDENTITY_CHANGED", "missing Host credentials")
+            } else {
+                e
+            }
+        })?;
         let stream = UnixStream::connect(&self.identity.socket_path).await?;
         ensure!(
             stream.peer_cred()?.uid() == unsafe { libc::geteuid() },
@@ -182,6 +206,9 @@ impl Client {
             "browserRuntimeV1",
             "providerSetupV1",
         ];
+        if runtime {
+            capabilities.push("runtimeMetadataV1");
+        }
         if self.stop_blockers {
             capabilities.push("stopBlockersV1");
             if self.stop_diagnostics {
@@ -615,8 +642,8 @@ impl Subscription {
     }
 }
 #[derive(Debug)]
-struct RemoteError {
-    code: String,
+pub(crate) struct RemoteError {
+    pub(crate) code: String,
     message: String,
 }
 impl std::fmt::Display for RemoteError {

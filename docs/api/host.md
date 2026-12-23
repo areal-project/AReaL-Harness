@@ -525,7 +525,15 @@ Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appR
 
 写入要求各连接的身份、代际与必需能力一致，`host.stopState` 为 `attachable` 且没有待核查的更新。协议不兼容时用原版本管理，不打开活 Store。仅协商 `runtimeMetadataV1` 后传递运行包元数据。macOS 暂存运行包有可用新版本时，菜单可显式重启。候选登记不改选择器，切换沿用 `host.update` 的 prepare、apply、原停止回执和受控换代。
 
-显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
+Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
+
+- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。
+- `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
+- `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
+
+用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
+
+恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 
 离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。有效的指针仍须走原回执恢复。
 

@@ -21,7 +21,7 @@ const { HostClient } = require("@areal/client/node");
 const {
   createNativeShellTransport,
 } = require("../app/src/core/generated/native-host-transport.cjs");
-const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const binary =
   process.env.AREAL_CORE_BIN ??

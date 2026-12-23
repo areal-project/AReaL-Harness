@@ -174,12 +174,106 @@ def violation(rule, path, **detail):
     }
 
 
+LIFECYCLE_RULE = {
+    "id": "host-lifecycle-writer",
+    "owner": "core/host",
+    "reason": "Desktop delegates Host lifecycle writes to areal host",
+}
+HOST_PATH = re.compile(r"""host-intents\.json|host\.lock|(?:['"`/])host(?:['"`/])""")
+WRITE_CALL = re.compile(
+    r"(?:writeFile|appendFile|createWriteStream|open|rename|unlink|truncate|rm|rmdir|mkdir|"
+    r"copyFile|cp|link|symlink|chmod|chown|writeJson|atomicWrite)(?:Sync)?$"
+)
+
+
+def lifecycle_writes(source, retirement=False):
+    # 只跟踪路径表达式和文件操作的局部别名。读取发现文件和项目 journal 均不授予写权限。
+    if "host" not in source and "\\x" not in source and "\\u" not in source:
+        return
+    tokens = list(js_tokens(source)) + [("", len(source))] * 3
+    paths = set()
+    calls = {}
+
+    def expression(start):
+        depth = 0
+        for j in range(start, len(tokens)):
+            word = tokens[j][0]
+            if depth == 0 and word in ("", ",", ";", ")", "}", "]"):
+                return source[tokens[start][1] : tokens[j][1]], j
+            if word == "${" and source[tokens[j][1]] == "}":
+                continue
+            depth += (word in ("(", "{", "[", "${")) - (word in (")", "}", "]"))
+        return "", len(tokens) - 1
+
+    def protected(expr):
+        return HOST_PATH.search(JS_ESCAPE.sub(decode_escape, expr)) or paths.intersection(
+            re.findall(r"[\w$]+", expr)
+        )
+
+    # 旧账本通过 this.path getter 加随机后缀后写临时文件，再 rename 回原路径。
+    for i, (word, _) in enumerate(tokens[:-3]):
+        if word == "get" and [t for t, _ in tokens[i + 2 : i + 6]] == ["(", ")", "{", "return"]:
+            body, _ = expression(i + 6)
+            if protected(body):
+                paths.add(tokens[i + 1][0])
+    for i, (word, offset) in enumerate(tokens[:-3]):
+        following = tokens[i + 1][0]
+        if following == "=" and tokens[i + 2][0] not in ("=", ">"):
+            expr, _ = expression(i + 2)
+            # 过渡：到 0.2.0 删。仅保留原凭据清退的备份和衍生文件路径。
+            if (
+                retirement
+                and word == "importRoot"
+                and expr.strip() == 'join(this.hostHome, "host", "imports", progress.migrationId)'
+            ):
+                continue
+            if protected(expr):
+                paths.add(word)
+            alias = re.fullmatch(r"(?:[\w$]+\.)*([\w$]+)", expr.strip())
+            if alias and WRITE_CALL.fullmatch(alias[1]):
+                calls[word] = alias[1]
+        if WRITE_CALL.fullmatch(word) and following in ("as", ":"):
+            calls[tokens[i + 2][0]] = word
+        call = calls.get(word, word)
+        if following != "(" or not WRITE_CALL.fullmatch(call):
+            continue
+        first, end = expression(i + 2)
+        second = expression(end + 1)[0] if tokens[end][0] == "," else ""
+        if call.startswith("open") and (
+            not second
+            or second.strip() in ('"r"', "'r'")
+            or (
+                "O_RDONLY" in second
+                and not re.search("O_CREAT|O_TRUNC|O_APPEND|O_RDWR|O_WRONLY", second)
+            )
+        ):
+            continue
+        if protected(first) or (
+            call.startswith(("rename", "copyFile", "cp", "link", "symlink")) and protected(second)
+        ):
+            yield source.count("\n", 0, offset) + 1, call
+
+
+def lifecycle_violations(root):
+    for directory in ("clients/gui/app/src", "clients/gui/packages/client/src/node"):
+        for path in sorted((root / directory).rglob("*")):
+            if (
+                path.suffix not in JS_EXTENSIONS
+                or ".test." in path.name
+                or "generated" in path.parts
+            ):
+                continue
+            retirement = path == root / "clients/gui/packages/client/src/node/gui-source.ts"
+            for line, call in lifecycle_writes(path.read_text(errors="replace"), retirement):
+                yield violation(LIFECYCLE_RULE, path.relative_to(root), line=line, dependency=call)
+
+
 def check_sources(root, rules):
     @cache
     def read_js(path):
         return list(js_imports(path.read_text(errors="replace")))
 
-    violations = []
+    violations = list(lifecycle_violations(root))
     for rule in rules:
         patterns = rule["forbiddenImportSubstrings"]
         for pattern in rule["appliesTo"]:
@@ -253,7 +347,7 @@ def main(argv=None):
             json.dumps({"status": "failed", "violations": violations}, ensure_ascii=False, indent=2)
         )
         return 1
-    print(json.dumps({"status": "passed", "rules": len(manifest["rules"])}, ensure_ascii=False))
+    print(json.dumps({"status": "passed", "rules": len(manifest["rules"]) + 1}, ensure_ascii=False))
     return 0
 
 

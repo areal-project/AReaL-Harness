@@ -24,6 +24,54 @@ class ArchitectureTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_host_lifecycle_has_no_desktop_writer(self):
+        app = "clients/gui/app/src/core/"
+        node = "clients/gui/packages/client/src/node/"
+        self.write(app + "a.ts", 'fs.writeFileSync(join(profile, "host-intents.json"), bytes)')
+        self.write(
+            node + "b.cjs",
+            'const dir = join(home, "host");\nconst path = join(dir, file);\nawait rename(tmp, path)',
+        )
+        self.write(app + "c.ts", 'await open(`${home}/host/operations/${id}.json`, "w")')
+        self.write(
+            node + "gui-source.ts",
+            'import { unlink as drop } from "node:fs"; drop(join(home, "host.lock"))',
+        )
+        self.write(
+            node + "host-client.ts",
+            """
+            const path = join(home, "host", "host.json");
+            await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+            await writeFile(join(profile, "project-pending.json"), bytes);
+        """,
+        )
+        self.write(app + "fixture.test.cjs", 'rm(join(home, "host", "stop.json"))')
+        rows = list(architecture.lifecycle_violations(self.root))
+        self.assertCountEqual(
+            [(r["dependency"], r["line"]) for r in rows],
+            [("writeFileSync", 1), ("rename", 3), ("open", 1), ("unlink", 1)],
+        )
+
+    def test_host_intent_atomic_write_through_profile_getter(self):
+        source = """
+        class DesktopIntentStore {
+            get path() { return join(this.profile, "host-intents.json"); }
+            async save() {
+                const path = this.path + "." + randomUUID();
+                const file = await open(path, "wx", 0o600);
+                await file.writeFile(bytes);
+                await rename(path, this.path);
+                await unlink(path);
+            }
+        }
+        """
+        self.assertEqual(
+            [name for _, name in architecture.lifecycle_writes(source)],
+            ["open", "rename", "unlink"],
+        )
+        source = 'const save = fs.promises.writeFile; save(join(home, "host/stop.json"), data);'
+        self.assertEqual(list(architecture.lifecycle_writes(source)), [(1, "writeFile")])
+
     def test_import_boundaries(self):
         cases = [
             (

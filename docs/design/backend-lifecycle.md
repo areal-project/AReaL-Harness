@@ -23,17 +23,26 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 | 持久文件 | 写所有者 | 作用与核心不变量 |
 | --- | --- | --- |
+| `host/lifecycle.json`、`host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | 独立的 `lifecycle.lock` 串行保护待办和已核查的请求引用，回执、SQLite 与 Vault 仍归 Host 所有。 |
 | `host/stop.json` | Host `server.rs` | Host 级停止回执指针。恢复按原请求 ID 查询持久回执并核对 Host 与代际。 |
 | `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
 
 - **跨语言对齐锚点**：
   - 私有文件读取：`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`、普通文件 + 属主 + `0600` 权限、256 KiB 上限（Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`）。
-  - 拒绝回执结算：`state === "blocked"` 且空项目列表时须具备 `hostBlocked === true` 或 `preparationInterrupted === true`（Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`）。
+  - 拒绝回执结算：`state === "blocked"` 且空项目列表时须具备 `hostBlocked === true` 或 `preparationInterrupted === true`（Rust `areal_host::settled_refusal`）。
   - 共享契约向量：[host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json) 由 Rust `core/host/tests/lifecycle_contract_vectors.rs` 与 GUI `clients/gui/scripts/desktop-owner.test.cjs` 共同校验。
 
 独立 Host 取得 `host.lock` 后，仅当同一 Host 旧代的停止指针与原操作回执一致时，才解除全局停止意图。原操作缺失或损坏时保留指针，继续阻止激活与新停止。解除后根据派发记录和匹配的服务回执结算原目标，不重放停止。未确认的项目仍受保护，直到取得结算证据，或确认同一 Host 管理的原服务已停止或换代。同代停止仍阻止新激活。
 
-显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
+Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
+
+- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。
+- `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
+- `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
+
+用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
+
+恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 
 仅完成准备或派发停机前已拒绝的更新不会预留停止权，下次启动清理指针。受控启动中断后，须复核原停机及其干净退出证明、匹配同一暂存目标并取得命名锁，才能结算原 apply。
 
@@ -47,7 +56,7 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 NSH 通过可选的 `stopDiagnosticsV1` 区分活跃工作、历史启动、清理证明缺失、全局停止未定和旧端未知。手动重试使用 `ifIdle`。确认原停止回执、原进程退出和租约释放后才连接新代，随后恢复订阅，禁止重发输入。
 
-桌面通过 `stopBlockersV1` 获取停止拒绝中的原操作身份。高级诊断保留本次停止和阻塞操作的两个编号，关闭设置或通知不会清除阻塞项。查看状态时，Main 用 `blockerRequestId` 查询 `host.operation`，按项目、方法和原代际验证结果。缺失或不匹配的回执不能证明操作已结束。诊断不重新派发操作，也不把原操作的结算当作退出成功。
+桌面通过 `stopBlockersV1` 获取停止拒绝中的原操作身份。高级诊断保留本次停止和阻塞操作的两个编号，关闭设置或通知不会清除阻塞项。查看状态时，Rust 用 `blockerRequestId` 查询 `host.operation`，按项目、方法和原代际验证结果。缺失或不匹配的回执不能证明操作已结束。诊断不重新派发操作，也不把原操作的结算当作退出成功。
 
 自动恢复跳过隐藏或工作目录不可用的项目。手动选择和前进后退仍可打开持久化历史。手动停止的项目保留显式重新连接入口。
 

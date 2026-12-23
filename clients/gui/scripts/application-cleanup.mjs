@@ -59,7 +59,7 @@ export async function settleFixtureHostAfterQuit(binary, env, evidence, { host, 
   };
   await writeFile(join(evidence, "host-stop-reference.json"), JSON.stringify(reference, null, 2));
   await assertApplicationStopped(binary, env, { pid, hostPid: host.pid });
-  const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+  const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
   const receipt = await readOfflineHostReceipt(binary, reference);
   await writeFile(join(evidence, "host-stop.json"), JSON.stringify(receipt ?? null, null, 2));
   assert.equal(receipt?.state, "completed", "original fixture Host stop remains UNKNOWN");
@@ -90,7 +90,10 @@ export async function stopFixtureHost(binary, home, evidence) {
     });
   if (!descriptor) return null;
   const { HostClient } = require("@areal/client/node");
-  const { readHostReceipt, readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+  const {
+    readHostReceipt,
+    readOfflineHostReceipt,
+  } = require("../scripts/support/host-cleanup.cjs");
   const reference = {
     kind: "stopHost",
     requestId: randomUUID(),

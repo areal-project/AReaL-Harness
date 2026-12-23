@@ -465,7 +465,13 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         const target = backend.desktopOwner.target;
         if (
           !target ||
-          !(await backend.requestHostStop({ strategy: "ifIdle", expectedTarget: target })).stopped
+          !(
+            await backend.requestHostStop({
+              strategy: "ifIdle",
+              expectedTarget: target,
+              install: true,
+            })
+          ).stopped
         )
           throw Object.assign(new Error(nativeText("lifecycle.stopIncomplete")), {
             code: "LIFECYCLE_INCOMPLETE",
@@ -607,6 +613,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     });
     exitReady = true;
     deadline?.close();
+    options.getBackend()?.abortLifecycle?.();
     quitAttempt?.decide?.({ allowed: false });
     resolveForce?.({ stopped: false, quitting: true });
     options.app.exit(0);

@@ -127,6 +127,7 @@
     "owner": "scripts/test-manifest.json"
   },
   "$sourceCaps": {
+    "packages/client/src/node/desktop-intent.ts": 0,
     "app/src/core/agent-dialog-presentation.cjs": 0,
     "app/src/core/browser-host-request.cjs": 101,
     "app/src/core/browser-navigation.cjs": 51,
@@ -139,7 +140,7 @@
     "app/src/core/external-cua.cjs": 0,
     "app/src/core/file-open.cjs": 291,
     "app/src/core/gui-resource-contract.cjs": 47,
-    "app/src/core/host-lifecycle.cjs": 115,
+    "app/src/core/host-lifecycle.cjs": 0,
     "app/src/core/host-prerequisites.cjs": 90,
     "app/src/core/host-quit.cjs": 76,
     "app/src/core/legacy-desktop-recovery.cjs": 0,

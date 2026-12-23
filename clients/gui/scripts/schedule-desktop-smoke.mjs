@@ -665,7 +665,7 @@ try {
       const pointer = JSON.parse(
         await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"), "utf8"),
       );
-      const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+      const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
       const stop = await readOfflineHostReceipt(binary, {
         ...originalHost,
         home: env.AREAL_HARNESS_SERVICE_HOME,

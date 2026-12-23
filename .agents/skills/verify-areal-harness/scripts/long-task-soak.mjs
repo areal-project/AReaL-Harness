@@ -1002,7 +1002,7 @@ async function main() {
   const { _electron: electron, chromium } = appRequire("playwright-core");
   const { HostClient } = appRequire("@areal/client/node");
   const { GuiSourceSession } = appRequire("@areal/client/gui-source");
-  const { readOfflineHostReceipt } = appRequire("../app/src/core/host-lifecycle.cjs");
+  const { readOfflineHostReceipt } = appRequire("../scripts/support/host-cleanup.cjs");
 
   const { readCoreThread } = await import(
     pathToFileURL(join(GUI_ROOT, "scripts/support/core-observation.mjs")).href

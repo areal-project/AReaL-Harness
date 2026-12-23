@@ -1099,6 +1099,10 @@ pub(super) fn prune_expired_operations(
     let update_refs = updates::protected_update_operation_ids(home);
     let mut protected_host_ops = update_refs.ids;
     let mut host_ops_refs_complete = update_refs.complete;
+    match crate::lifecycle::protected_operations(home) {
+        Ok(ids) => protected_host_ops.extend(ids),
+        Err(_) => host_ops_refs_complete = false,
+    }
     if let Some(id) = active_stop_id {
         if id == "corrupt-stop-pointer" {
             host_ops_refs_complete = false;

@@ -57,7 +57,9 @@ pub async fn verify_runtime(home: &Path) -> Result<Value> {
     let runtime = choose(&cache, home, &channel, None, false)?;
     let team = signature::team(&std::env::current_exe()?).await?;
     signature::staged(&runtime.root, &team).await?;
-    Ok(json!({"version":runtime.candidate.version,"bundleDigest":runtime.candidate.digest}))
+    Ok(
+        json!({"version":runtime.candidate.version,"bundleDigest":runtime.candidate.digest,"executable":runtime.root.join(EXE)}),
+    )
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -101,6 +103,9 @@ impl Upgrade {
             channel,
             candidate,
         })
+    }
+    pub(crate) fn matches_target(&self, version: &str, digest: &str) -> bool {
+        self.candidate.version == version && self.candidate.digest == digest
     }
     pub(crate) fn executable(&self) -> PathBuf {
         self.cache.join(&self.candidate.digest).join(EXE)

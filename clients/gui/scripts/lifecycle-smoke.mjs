@@ -21,7 +21,7 @@ import { withCore } from "./support/core-observation.mjs";
 const gui = resolve(import.meta.dirname, "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const { HostClient } = require("@areal/client/node");
 const binary = resolve(process.env.AREAL_CORE_BIN || join(gui, "../../target/debug/areal"));
 const scratch = await makeTempDir("areal-lifecycle-");

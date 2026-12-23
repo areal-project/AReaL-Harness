@@ -20,7 +20,7 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
 const { GuiSourceAdapter, assertLegacySourceWritable } = require("@areal/client/gui-source");
-const { readHostReceipt, readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readHostReceipt, readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const WebSocket = require("ws");
 const { CoreClient } = await import(join(gui, "packages/runtime-client/core.js"));
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");

@@ -284,10 +284,10 @@ test(
   },
 );
 
-for (const field of ["connecting", "initializing", "archiving"]) {
+for (const field of ["connecting", "initializing", "archiving", "lifecyclePending"]) {
   test("offline package scan rejects concurrent " + field, async (t) => {
     const f = await fixture(t);
-    const backend = { desktopOwner: {}, hostReferences: new Map(), handoffs: new Set() };
+    const backend = { desktopOwner: {}, handoffs: new Set() };
     const scan = f.release(true, backend);
     backend[field] = true;
     await assert.rejects(scan, { code: "LIFECYCLE_BLOCKED" });

@@ -12,7 +12,7 @@ NSH Mode A uses a process-owned read-only loopback snapshot when the native pare
 
 ## Deliverables
 
-1. Electron checks service ownership first and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.
+1. Electron calls `areal host ensure-running --json` to check service ownership and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.
 2. Navigation, stopped-project history, and redacted model catalogs do not wait for execution initialization. Live sessions still read Core; persisted reads do not claim live execution state. Before a write, release the persisted reader lease and activate the target through existing authorization.
 3. Allow project hibernation after fifteen continuous idle minutes. Core atomically confirms idleness; Host settles the stop receipt against the original generation. Hibernation preserves user scheduling intent. Future schedules retain only Host, which wakes Core ahead of the published next occurrence; Core retains trigger admission and deduplication. A standalone Host can reclaim idle projects after its final client releases and background demand ends. Enabled Remote or local Relay, managed service ownership, future schedules and unknown demand prevent release even without peers. Host checks admission again under the stop gate after scanning. Changes abort release. No replacement process starts.
 4. Move workbench methods, consumers, and persistent responsibilities to existing Host/Core owners, deleting each old implementation after its callers switch. Native capabilities stay in Main. Workbench retirement is incomplete while supported domains still depend on it.
@@ -23,17 +23,26 @@ Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/g
 
 | Persisted file | Write owner | Purpose and core invariants |
 | --- | --- | --- |
+| `host/lifecycle.json`, `host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | The separate `lifecycle.lock` serializes active and retired request references. Only Host owns receipts, SQLite and Vault. |
 | `host/stop.json` | Host `server.rs` | Current Host stop receipt. Recovery reads the durable operation by its original request ID and checks the Host identity and generation. |
 | `host/service-run.json` | Host `service_run.rs` | Runtime state and clean-exit proof. `lastCleanExitHostId` and `lastCleanExitGeneration` must bind to the same generation; an earlier generation's `clean` exit never proves the current generation exited cleanly. |
 
 - **Cross-language parity anchors**:
   - Private file reads: `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular file + owner + `0600` mode, 256 KiB cap (Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`).
-  - Settled refusal: `state === "blocked"` with empty `projects` requires `hostBlocked === true` or `preparationInterrupted === true` (Rust `areal_host::settled_refusal` ↔ JS `isSettledRefusal`).
+  - Settled refusal: `state === "blocked"` with empty `projects` requires `hostBlocked === true` or `preparationInterrupted === true` (Rust `areal_host::settled_refusal`).
   - Shared contract vectors: [host-lifecycle-contract-vectors.json](../../schemas/host-lifecycle-contract-vectors.json), verified by both Rust `core/host/tests/lifecycle_contract_vectors.rs` and GUI `clients/gui/scripts/desktop-owner.test.cjs`.
 
 After acquiring `host.lock`, a standalone Host releases an earlier generation’s global stop intent only when the pointer matches the original operation for the same Host. A missing or corrupt operation keeps the pointer in place and blocks activation and new stops. After detaching the pointer, the Host reconciles dispatch records and matching service receipts without replaying stops. Unconfirmed targets remain fenced until settlement or proof that a service managed by the same Host has stopped or changed generation. A current-generation stop continues to block activation.
 
-Explicit stop or restart rechecks the canonical home, `hostId` and `generation` after confirmation. Before dispatch, Main persists the target, `requestId`, strategy and process instance in the profile’s `host-intents.json`. Reopening only queries original receipts online or offline. Project and Relay settlement still require same-generation clean exit and lease proof. Controlled `exec` may retain the PID and requires an authenticated successor with the expected version and digest. Missing evidence stays UNKNOWN. Main records the apply ID only after a prepared receipt. It removes the pending reference as soon as it verifies exit or a settled refusal. Before releasing the lock, Host records clean exit in the original stop operation’s private evidence. If a later exit replaces the latest generation, Main can still check that evidence by the original request ID, Host and generation while the receipt is retained.
+Main runs the following asynchronous commands at startup, transport loss and explicit lifecycle actions. It never polls the CLI. After an app swap the new CLI negotiates the running Host’s v1 `hello` version and capabilities and uses the previous release’s control methods, including `host.stopState`, `host.updateStatus`, `host.release`, `host.stop` and `host.operation`.
+
+- `areal host ensure-running --json` verifies the runtime and attachment state. Only confirmed absence permits a detached launch. The result identifies the authorized connection target.
+- `areal host status --json [--request-id UUID]` reports identity, activity, admission and the original operation or blocker when available.
+- `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` defaults to idle admission. Quit releases this client and can arm idle reclamation. Installation checks active work before an in-bundle stop and permits a verified external runtime to continue subject to both package scans. Only an explicitly confirmed stop or restart may request cancellation.
+
+Rust rechecks the canonical home, `hostId` and `generation` after confirmation. Before a stop or restart it persists the request ID, target, intent, strategy and process instance under `host/lifecycle.json`. A restart binds the prepare and apply IDs to the target version and digest. The CLI imports an older profile’s `host-intents.json` once and removes it only after the references are durable. Desktop never writes it again.
+
+Recovery queries only the original receipts. A live Host serves them over the authenticated socket. Offline reads require exclusive ownership of the named `host.lock` and use only Host operation files. Missing proof, disconnect or timeout leaves the outcome `UNKNOWN` and never authorizes a repeated write. Project and Relay settlement still require proof of the original generation’s clean exit and lock release. A controlled `exec` may retain the PID and requires an authenticated successor with the expected version and digest. Before releasing the lock, Host records clean exit in the original stop operation so later generations cannot overwrite that evidence.
 
 A preparation or a refusal before stop dispatch leaves no stop reservation. The next startup clears the pointer. An interrupted controlled launch must revalidate the original stop and its clean exit, match the same staged target and acquire the named lock before completing the original apply.
 
@@ -47,7 +56,7 @@ Ordinary quit and explicit stop share a four-second budget across draft approval
 
 NSH uses optional `stopDiagnosticsV1` to distinguish active work, unresolved startup, missing cleanup proof, pending global stop and unknown legacy blockers. Manual retry uses `ifIdle`. NSH verifies the original stop receipt, process exit and lease release before connecting to a new generation and resubscribing without replaying prompts.
 
-Desktop negotiates `stopBlockersV1` to identify the operation that prevented a stop. Advanced Diagnostics retains both request IDs across settings and notice dismissal. Main checks `host.operation` using `blockerRequestId` and verifies the project, method and original generation. Missing or mismatched receipts leave the outcome unknown. Inspection never resubmits the operation or treats its settlement as a successful quit.
+Desktop negotiates `stopBlockersV1` to identify the operation that prevented a stop. Advanced Diagnostics retains both request IDs across settings and notice dismissal. Rust checks `host.operation` using `blockerRequestId` and verifies the project, method and original generation. Missing or mismatched receipts leave the outcome unknown. Inspection never resubmits the operation or treats its settlement as a successful quit.
 
 Automatic restoration skips hidden projects and unavailable workspace directories. Explicit selection and Back or Forward navigation retain access to persisted history. Manually stopped projects keep their explicit reconnect action.
 

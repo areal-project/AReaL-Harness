@@ -161,6 +161,7 @@ function quitFixture(overrides = {}) {
               target: overrides.target ?? { home: "home", hostId: "id", generation: "gen" },
             },
             serviceExited: overrides.serviceExited,
+            abortLifecycle: overrides.abortLifecycle,
             installReadiness: overrides.installReadiness ?? (async () => "ready"),
             connecting: overrides.starting ? ready : undefined,
             releaseWhenUnused: overrides.releaseWhenUnused ?? (async () => {}),
@@ -843,13 +844,15 @@ test("forceQuit only exits during an active quit attempt and is rejected when id
   assert.deepEqual(idleFix.coordinator.forceQuit(), { canceled: true });
   assert.deepEqual(idleFix.exited, []);
 
-  const activeFix = quitFixture();
+  let aborted = 0;
+  const activeFix = quitFixture({ abortLifecycle: () => aborted++ });
   void activeFix.context.requestQuit();
   await new Promise(setImmediate);
   assert.equal(activeFix.coordinator.hasActiveQuitPhase(), true);
   const res = activeFix.coordinator.forceQuit();
   assert.deepEqual(res, { stopped: false, quitting: true });
   assert.deepEqual(activeFix.exited, [0]);
+  assert.equal(aborted, 1);
   validateShellResponse("hostLifecycle", { operation: "forceQuit" }, res);
 });
 

@@ -27,6 +27,7 @@ mod journal;
 pub use history_snapshot::{HistorySnapshot, read_history_snapshot};
 mod file_inputs;
 mod launch;
+pub mod lifecycle;
 mod local_relay;
 mod migration;
 pub use migration::{CredentialBinding, OfflineBindings, setup_shared_config, setup_versions};
