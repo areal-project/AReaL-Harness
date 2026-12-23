@@ -209,6 +209,7 @@
     "test:remote-project-models": "node --test scripts/remote-project-models-native.test.mjs",
     "test:host-protocol-conformance": "node --test scripts/host-protocol-conformance.test.mjs",
     "test:desktop-ipc-freeze": "node --test scripts/desktop-ipc-freeze.test.cjs",
+    "test:host-matrix": "vp run client-node-build && node --test scripts/host-matrix.test.mjs",
     "test:host-client": "vp run client-node-build && node --test scripts/host-client.test.mjs",
     "test:host-seed-copy": "node --test scripts/seed-host-copy.test.mjs scripts/seed-navigation-fixture.test.mjs",
     "lint:workbench-boundary": "node scripts/workbench-boundary.mjs",
