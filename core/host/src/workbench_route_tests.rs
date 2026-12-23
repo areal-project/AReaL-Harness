@@ -2142,7 +2142,19 @@ async fn gui_refresh_compares_external_deployment_using_host_snapshots() {
         let candidate = refresh().await.unwrap().unwrap();
         assert!(super::super::gui_project::same_inputs(&launched, &candidate).unwrap());
 
+        let mut missing = launched.clone();
+        missing.schedule_preparation = None;
+        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap();
+        assert!(matches!(missing.schedule_preparation, Some(crate::SchedulePreparation::External { .. })));
+        assert_eq!(missing.deployment_path, launched.deployment_path);
         write_deployment("Updated instructions");
+        missing.schedule_preparation = None;
+        let snapshots = || std::fs::read_dir(saved.parent().unwrap()).unwrap()
+            .map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>();
+        let original = snapshots();
+        super::super::gui_project::recover_schedule_preparation(&host, &registration, &mut missing, true, true).await.unwrap_err();
+        assert!(missing.schedule_preparation.is_none());
+        assert_eq!(snapshots(), original, "an unrelated deployment must not be copied during recovery");
         let updated = refresh().await.unwrap().unwrap();
         assert!(!super::super::gui_project::same_inputs(&launched, &updated).unwrap());
         assert_eq!(std::fs::read(&saved).unwrap(), before);
@@ -3296,6 +3308,217 @@ async fn bot_relay_workbench_commands_pass_schema_and_do_not_wedge_pending() {
         .await;
 }
 
+enum CliLaunch {
+    Fresh,
+    Repeat,
+    OtherSource { attached: bool },
+    HistoryOnly,
+    ForeignDeployment,
+}
+
+async fn check_cli_ensure(root: &Path, case: CliLaunch) {
+    let (host, input, source) = resumable_host(root);
+    storage::private_dir(&host.home.join("host/projects")).unwrap();
+    let alias = "0123456789abcdef01234567";
+    let registration = crate::ProjectRegistration {
+        project_id: uuid::Uuid::new_v4().to_string(),
+        workspace: root.join("workspace"),
+        data_dir: root.join("data").join(alias).join("state"),
+        source: crate::ProjectSource::Gui {
+            profile: root.join("profile"),
+            legacy_project_id: alias.into(),
+        },
+        default_binding: true,
+    };
+    host.register(crate::server::Register {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        registration: registration.clone(),
+        bind_existing: false,
+    })
+    .await
+    .unwrap();
+    if let CliLaunch::OtherSource { attached } = case {
+        let profile = root.join("second-profile");
+        let data = root.join("second-core");
+        storage::private_dir(&profile).unwrap();
+        storage::private_dir(&data).unwrap();
+        let result = host.migration.register_source(serde_json::from_value(json!({
+            "requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,
+            "source":{"profile":profile,"coreHome":data,"legacyServiceHome":root.join("second-legacy")}
+        })).unwrap()).unwrap();
+        if attached {
+            host.schedules.connections.frontend_subscribe(&host,"other",result["sourceId"].as_str().unwrap(),
+                json!({"binary":host.bin.join("areal"),"home":data,"guiProfile":profile,"hostHome":host.home,"userHome":root}), None).unwrap();
+        }
+    }
+    for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+        std::fs::write(host.bin.join(name), b"fixture").unwrap();
+    }
+    let mut cli = crate::LaunchInputs {
+        workspace: registration.workspace.clone(),
+        cwd: registration.workspace.clone(),
+        config_home: root.join("config"),
+        homedir: Some(root.to_owned()),
+        config_path: None,
+        deployment_path: None,
+        schedule_preparation: None,
+        environment: Default::default(),
+        credential_names: vec!["FIXTURE_KEY".into()],
+        options: areal_local_service::LocalArgs {
+            model: Some("explicit".into()),
+            model_protocol: Some("responses".into()),
+            model_endpoint: Some("http://127.0.0.1:1/".into()),
+            ..Default::default()
+        },
+    };
+    if matches!(case, CliLaunch::HistoryOnly | CliLaunch::ForeignDeployment) {
+        host.schedules
+            .connections
+            .frontend_subscribe(&host, "owner", &source, input.options, None)
+            .unwrap();
+        if matches!(case, CliLaunch::HistoryOnly) {
+            cli.options.history_only = true;
+        } else {
+            let foreign = root.join("foreign.json");
+            storage::write(&foreign, &json!({"profiles":[{"id":"custom","revision":"v1","displayName":"Custom","instructions":"Fixture"}]})).unwrap();
+            cli.options.desktop_config = Some(foreign.clone());
+            cli.deployment_path = Some(foreign);
+        }
+    }
+    if matches!(case, CliLaunch::Repeat) {
+        crate::launch::prepare(
+            &host.home,
+            &host.bin,
+            &registration,
+            &cli,
+            &Default::default(),
+        )
+        .unwrap();
+        cli.options.model = Some("repeat".into());
+    }
+    let id = &registration.project_id;
+    let request = crate::server::Ensure {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        project_id: id.clone(),
+        no_auto_restart: true,
+        resume_scheduling: false,
+        launch_inputs: Some(cli.clone()),
+        credentials: Default::default(),
+    };
+    let result = tokio::time::timeout(Duration::from_secs(5), host.ensure(request))
+        .await
+        .expect("explicit launch must not wait for an unrelated GUI attachment")
+        .unwrap_err();
+    let saved = super::super::schedule_connection::inputs(&host, id)
+        .unwrap_or_else(|_| panic!("launch did not reach handoff: {result:#}"));
+    assert_eq!(saved.options.model, cli.options.model, "{result:#}");
+    assert_eq!(saved.credential_names, cli.credential_names);
+    assert!(!saved.options.allow_write);
+    assert_eq!(saved.options.history_only, cli.options.history_only);
+    assert!(saved.schedule_preparation.is_none());
+    if let Some(foreign) = cli.deployment_path {
+        assert_eq!(
+            storage::read::<Value>(saved.deployment_path.as_ref().unwrap()).unwrap(),
+            storage::read::<Value>(&foreign).unwrap()
+        );
+    } else {
+        assert!(saved.deployment_path.is_none());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn headless_gui_registration_allows_fresh_and_repeat_cli_ensure() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for case in [CliLaunch::Fresh, CliLaunch::Repeat] {
+                let temp = tempfile::tempdir().unwrap();
+                check_cli_ensure(&temp.path().canonicalize().unwrap(), case).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn headless_gui_registration_does_not_wait_for_other_sources() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for attached in [false, true] {
+                let temp = tempfile::tempdir().unwrap();
+                check_cli_ensure(
+                    &temp.path().canonicalize().unwrap(),
+                    CliLaunch::OtherSource { attached },
+                )
+                .await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn gui_ensure_preserves_explicit_history_and_unowned_deployment() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for case in [CliLaunch::HistoryOnly, CliLaunch::ForeignDeployment] {
+                let temp = tempfile::tempdir().unwrap();
+                check_cli_ensure(&temp.path().canonicalize().unwrap(), case).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn gui_ensure_keeps_historical_managed_revisions_and_refreshes_saved_environment() {
+    tokio::task::LocalSet::new().run_until(async {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (host, input, source) = resumable_host(&root);
+        storage::private_dir(&host.home.join("host/projects")).unwrap();
+        host.schedules.connections.frontend_subscribe(&host, "owner", &source, input.options, None).unwrap();
+        let workspace = root.join("retained");
+        let skill = workspace.join(".agents/skills/previous");
+        storage::private_dir(&skill).unwrap();
+        storage::write_bytes(&skill.join("SKILL.md"),b"---\nname: Previous\ndescription: Retained project skill\n---\nOriginal\n").unwrap();
+        let added = super::super::worktree_catalog::add_project(&host, &source, json!({"root":workspace})).await.unwrap();
+        let registration = super::super::worktree_catalog::project(&host, &source, added["projectId"].as_str().unwrap()).unwrap();
+        let id = &registration.project_id;
+        let path = host.home.join("host/launch").join(storage::digest(id.as_bytes())).join("inputs.json");
+        let mut initial: crate::LaunchInputs = storage::read(&path).unwrap();
+        for name in ["areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"] {
+            std::fs::write(host.bin.join(name), b"fixture").unwrap();
+        }
+        let mut prior: Value = storage::read(initial.deployment_path.as_ref().unwrap()).unwrap();
+        prior["profiles"][0]["revision"] = json!("v1");
+        let historical = root.join("historical.json");
+        storage::write(&historical, &prior).unwrap();
+        initial.deployment_path = Some(historical.clone());
+        initial.options.desktop_config = Some(historical);
+        let (_, mut old) = crate::launch::prepare(&host.home,&host.bin,&registration,&initial,&Default::default()).unwrap();
+        old.schedule_preparation = None;
+        old.environment.insert("SSL_CERT_FILE".into(),root.join("expired.pem").display().to_string());
+        storage::write(&path,&old).unwrap();
+        let original = std::fs::read(old.deployment_path.as_ref().unwrap()).unwrap();
+        assert_eq!(prior["skills"].as_array().unwrap().len(),2);
+        std::fs::remove_file(skill.join("SKILL.md")).unwrap();
+        let current = json!({"hooks":[{"name":"audit","event":"PostToolUse","matcher":"*","argv":["echo","fixture"],"timeoutMs":1000}]});
+        storage::write(&root.join("data/tool-extensions.json"),&current).unwrap();
+        let failure = host.ensure(crate::server::Ensure {
+            request_id:uuid::Uuid::new_v4().to_string(), expected_generation:host.identity.generation.clone(), project_id:id.clone(),
+            no_auto_restart:true,resume_scheduling:false,launch_inputs:None,credentials:Default::default()
+        }).await.unwrap_err();
+        let saved: crate::LaunchInputs = storage::read(&path).unwrap();
+        assert!(matches!(saved.schedule_preparation,Some(crate::SchedulePreparation::Managed {..})), "{failure:#}");
+        assert_eq!(std::fs::read(saved.deployment_path.as_ref().unwrap()).unwrap(),original);
+        let hooks:Value = storage::read(Path::new(&saved.environment["AREAL_HARNESS_TOOL_EXTENSIONS"])).unwrap();
+        assert_eq!(hooks,current);
+        assert!(!saved.environment.contains_key("SSL_CERT_FILE"));
+        let refreshed = crate::schedule_resources::materialize(&host.home,&registration,&saved).unwrap();
+        let deployment:Value = storage::read(&refreshed.deployment_path).unwrap();
+        assert_eq!(deployment["skills"].as_array().unwrap().len(),2);
+    }).await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner() {
     tokio::task::LocalSet::new()
@@ -3392,16 +3615,48 @@ async fn gui_ensure_recovers_missing_schedule_preparation_only_for_current_owner
                 let repair = super::super::gui_project::recover_schedule_preparation;
                 let mut paused = old.clone();
                 host.schedules.suppress(id, true).unwrap();
-                repair(&host, &registration, &mut paused).await.unwrap();
+                repair(&host, &registration, &mut paused, true, true)
+                    .await
+                    .unwrap();
                 assert!(paused.schedule_preparation.is_none());
                 assert!(host.schedules.suppressed(id));
                 host.schedules.suppress(id, false).unwrap();
+                // 网络配置锁让恢复确定停在异步准备中，验证等待期间发生的暂停或停机。
+                for stopping in [false, true] {
+                    let mut pending = old.clone();
+                    {
+                        let lock = host.gateway.workbench.model_network.lock().await;
+                        let future = repair(&host, &registration, &mut pending, true, !explicit);
+                        tokio::pin!(future);
+                        assert!(futures_util::poll!(&mut future).is_pending());
+                        let _stop = stopping.then(|| host.stop_admission.begin());
+                        if !stopping {
+                            host.schedules.suppress(id, true).unwrap();
+                        }
+                        drop(lock);
+                        let refused = future.await.unwrap_err();
+                        if stopping {
+                            assert_eq!(
+                                refused.downcast_ref::<crate::wire::Error>().unwrap().code,
+                                "stopInProgress"
+                            );
+                        } else {
+                            assert!(host.schedules.suppressed(id));
+                            host.schedules.suppress(id, false).unwrap();
+                        }
+                    }
+                    assert_eq!(
+                        serde_json::to_value(pending).unwrap(),
+                        serde_json::to_value(&old).unwrap()
+                    );
+                    assert_eq!(std::fs::read(&path).unwrap(), before);
+                }
                 let mut foreign = old.clone();
                 let conflicting = root.join("other-deployment.json");
                 storage::write(&conflicting, &json!({"profiles":[]})).unwrap();
                 foreign.deployment_path = Some(conflicting.clone());
                 foreign.options.desktop_config = Some(conflicting);
-                let refusal = repair(&host, &registration, &mut foreign)
+                let refusal = repair(&host, &registration, &mut foreign, true, true)
                     .await
                     .unwrap_err();
                 assert_eq!(
