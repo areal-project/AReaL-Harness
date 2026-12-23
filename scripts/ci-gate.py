@@ -199,9 +199,7 @@ def validate(plan, reports, groups, ci_run=None, platform=None, *, event_name=No
 def validate_jobs(plan, workflow, needs, *, event_name=None):
     failures = []
     allow_deferred = tiering_permitted(plan, event_name=event_name)
-    linux_only = plan.get("tiering", {}).get("tier") == "pr-linux"
-    if linux_only and event_name != "pull_request":
-        failures.append("Linux-only tier outside pull_request")
+    linux_only = plan.get("tiering", {}).get("tier") == "local-macos"
     for job, groups in scope.JOB_GROUPS[workflow].items():
         if job not in needs:
             failures.append("missing required job " + job)
@@ -228,8 +226,8 @@ def validate_jobs(plan, workflow, needs, *, event_name=None):
             if not scope.require_result(selected, value):
                 failures.append(f"job {job}: {value}; selected={selected}")
         elif linux_only and groups and groups <= scope.ALL_MACOS_GROUPS:
-            if value != "skipped":
-                failures.append(f"job {job}: {value}; expected skipped")
+            if needed or value != "skipped":
+                failures.append(f"job {job}: {value}; expected skipped and absent from CI plan")
         elif deferred:
             if not allow_deferred:
                 failures.append(f"job {job}: deferred to merge-queue is forbidden (result={value})")
@@ -256,6 +254,10 @@ def write_step_summary(workflow, payload):
         f"- **Tier**: `{tiering.get('tier', 'full-native')}` (`enabled={str(bool(tiering.get('enabled'))).lower()}`)",
         "",
     ]
+    if tiering.get("tier") == "local-macos":
+        lines.extend(["### macOS pending local pre-release verification (not run in CI)", ""])
+        lines.extend(f"- `{name}`" for name in payload["localMacOS"])
+        lines.append("Also run strict codesign, desktop soak and NSH on the release candidate.")
     if "governanceProof" in tiering:
         lines.extend(
             [
@@ -286,7 +288,7 @@ def main():
         "--workflow", choices=("gui", "verify", "release"), default=os.environ.get("GATE_KIND")
     )
     parser.add_argument("--base")
-    parser.add_argument("--daily-macos", action="store_true")
+    parser.add_argument("--local-macos", action="store_true")
     parser.add_argument("--plan-file", type=Path)
     parser.add_argument("--expected-plan-hash")
     parser.add_argument(
@@ -326,7 +328,7 @@ def main():
     plan = scope.repository_plan(
         ROOT,
         args.base,
-        daily_macos=args.daily_macos,
+        local_macos=args.local_macos,
         merge_queue_tiering=args.merge_queue_tiering,
         merge_queue_all_macos=args.merge_queue_all_macos,
     )
@@ -396,6 +398,7 @@ def main():
         or {"enabled": False, "tier": "full-native", "deferredGroups": []},
         "prComparison": plan["source"].get("prComparison"),
         "deferredToMergeQueue": deferred_items,
+        "localMacOS": plan.get("localMacOS", []),
         "failures": failures,
         "passed": not failures,
         "journeys": journeys,

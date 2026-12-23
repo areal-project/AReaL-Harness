@@ -96,19 +96,29 @@ pnpm --dir clients/gui test:unit renderer/src/readingViews.test.ts
 pnpm --dir clients/gui test:conversation-reading
 ```
 
-Verify、GUI checks 和 NSH 只按 PR 编号取消旧运行。其他事件按 run ID 隔离，后续纯文档推送不会中断前一次原生构建或审计。Track red main 分别跟踪主干推送与定时运行的成功和失败结果。
+Verify 和 GUI checks 只按 PR 编号取消旧运行。其他事件按 run ID 隔离，后续纯文档推送不会中断前一次原生构建或审计。Track red main 分别跟踪主干推送与定时运行的成功和失败结果。
 
 纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
 浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
 
-**每日原生检查。** Verify 和 GUI checks 的规划与门禁独立复算均使用 `--daily-macos`。普通 PR（含草稿）走 `pr-linux`，加上 `run-macos` 标签后须通过原生检查。主干推送、合并候选和指定比较基线的手动运行按差异选择并验证适用的原生检查。每日和手动全量运行要求完整原生覆盖。NSH 保留 PR 路径过滤，另加每日运行。每日策略优先于下述可选合并队列模式。
+**发版前本机原生检查。** Verify 和 GUI checks 的计划与门禁均使用 `--local-macos`。PR（含 `run-macos`）、main 推送、合并候选、定时和默认手动运行均保留 Linux 检查，原生项在计划 `localMacOS` 和门禁摘要中列为待本机验证。标签保留原有 Linux 扩展范围。每日 soak 仅自动运行 Linux。远端原生诊断须显式选择 Verify 或 GUI 的 `macos_diagnostic`、GUI 的 `macos-baseline`、soak 的 `macos` 或 `both`，或手动运行 NSH。正式发行流程不变。
+
+在独立、干净的 arm64 Mac 候选检出上准备 Python 3.13、Node 24.22.1、pnpm 11.7.0、仓库 Rust 工具链、CMake、Xcode、Chrome 和可用桌面。将官方 NSH 0.10.0 的 `nsh-macos-arm64.tar.gz` 放到仓库外，脚本校验 SHA-256。传入准备发布的完整 SHA。仅列计划可用 `python3 scripts/release-macos-checks.py --sha "$SHA" --plan`。
+
+```bash
+npm ci --ignore-scripts
+make gui-install
+NSH_ARCHIVE=/absolute/path/nsh-macos-arm64.tar.gz make release-macos-checks SHA="$SHA"
+```
+
+每次在 `target/ci/release-macos/<SHA>/<attempt>/` 生成独立的 `plan.json`、`report.json` 与 `verdict.json`。全量计划选取 Harness 原生检查、GUI 依赖构建、原生合同和全部适用冒烟，另跑六个文件严格验签、六轮桌面 soak 与 NSH。候选已登记跨平台 `test:host-matrix` 时也在 Mac 上验证暂存 Host。核对候选、计划和逐项结果，缺项、错版、阻塞或缺少最终通过裁决均不得视为完成。此入口只做源码验收。下述可选队列延期模式不在日常工作流生效。
 
 两种延期策略都要求目标仓库 main 的干净测试合并检出。引用必须匹配 `refs/pull/<编号>/merge`，HEAD 等于 `GITHUB_SHA`，恰有两个父提交且第二父等于 PR head。事件基线落后于第一父时，需证明前者是后者的祖先，且第一父属于从目标仓库完整检出的 `refs/remotes/origin/main` 历史。验证通过后以第一父为固定比较基点，main 再次前进也不改变本次差异。`paths` 保留改名前后路径。发生偏移时，`safetyPaths` 取新旧差异并集选择检查，保留依赖审计和容器等覆盖。`source.prComparison` 将事件基线与父列表绑定到输入哈希。
 
 两套计划在检出前读取 [main 生效规则](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)和对应仓库规则集详情。两者须一致，要求 PR、禁止删除与强推、强制 ALLGREEN，并将 `GUI gate`、`Linux checks and container Runtime`、`Release gate`、`Validate workflow definitions` 绑定到 GitHub Actions。规则集必须生效、精确且只覆盖 `refs/heads/main`，明确返回空数组 `bypass_actors`。名单不可见、存在绕过者、差异不可信、出现未知路径或门禁自改时，保留原生检查。计划哈希覆盖 `tiering.reason`、`fallbackReason` 与 `governanceProof`，门禁摘要显示比较依据、分支精确匹配和绕过名单可见性。最终门禁独立复读规则并重算计划，已延期后证明失效会阻断本轮，需完整重跑验证。
 
-`merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算所有适用的 Linux 和 macOS 检查，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
+`merge_group: checks_requested` 忽略两项延期设置。干净检出必须匹配 `head_sha`，`base_sha` 须为严格祖先。对整个候选差异重算 Linux 检查与待本机验证的 macOS 清单，未知路径按全量执行并包含 Alpine。新候选必须重新取证。`clocks.csv` 按 PR 与候选分别计时，通过实际记录的分层和 macOS 机器分钟区分主动延期与未执行。
 
 可信 PR 只改工作区 crate 时，规划器离线解析工作区和成员的 Cargo 清单，选取改动包及所有反向依赖。测试使用锁定的 Cargo 元数据核对依赖图，其他 Rust 运行保留六片。nextest 使用 `ci` 配置，允许一次延迟重试，JUnit 报告保留重试记录。共享缓存只由 main 写入。
 
@@ -122,7 +132,7 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `scripts/ci-scope.py` 是本地与 CI 共用的检查计划所有者；`check-changed` 解析一次 merge-base，合并暂存、未暂存与未跟踪路径，重命名两侧均纳入，部分暂存相互抵消也保留选检。计划登记命令、依赖、环境能力、平台和 manifest 子测试全集，并绑定 base/source/head 与输入摘要。共享 Rust、schema、锁文件、构建与 CI 变化扩大范围，未知代码保守扩大；比较基准不可用时不得放行。
 
-当选检范围（基线偏移时取 `safetyPaths`）仅含 `clients/cli/` 和可选的 `docs/`，且未触发依赖审计或登记旅程时，GUI 保留使用真实 `areal` 的 Web、Electron、Core 和 Relay 检查及完整构建归档。静态健康、纯前端测试和基于夹具的 macOS 合同跳过。Verify 与发布选检照常执行。符合 `pr-all-macos` 条件的 CLI 源码 PR 可将 Verify 和 GUI 的原生项推迟到合并队列。缺少队列证明、合并候选和主干推送均当场执行适用原生项。
+当选检范围（基线偏移时取 `safetyPaths`）仅含 `clients/cli/` 和可选的 `docs/`，且未触发依赖审计或登记旅程时，GUI 保留使用真实 `areal` 的 Web、Electron、Core 和 Relay 检查及完整构建归档。静态健康、纯前端测试和基于夹具的 macOS 合同跳过。Verify 与发布选检照常执行。日常工作流只在本机发版前执行原生项。
 
 `clients/gui/scripts/journey-manifest.json` 把共享边界映射到关键旅程：Host/Core 请求准入与传输关联提交和 UNKNOWN 恢复；Host 生命周期关联恢复和显式停止／重开；Core 历史在客户端的投影关联提交后阅读与恢复；Host/工作台的模型配置关联提交旅程。修改这些共享路径会复用现有 smoke job 选入 `test:web-journeys`、`test:service-reopen`、`test:stop-reopen` 等已登记 runner，其余既有 smoke 保留。矩阵从同一计划生成；旅程的 `checks` 必须是准确的计划 ID，例如 `smoke:test:web-journeys`，未登记、重复或无法执行的映射会报错。`python3 scripts/check-journeys.py [路径…]` 校验登记并查看影响范围。
 

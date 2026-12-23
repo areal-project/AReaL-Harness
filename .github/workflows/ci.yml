@@ -8,6 +8,11 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      macos_diagnostic:
+        description: Run remote macOS diagnostics in addition to Linux checks
+        type: boolean
+        default: false
   schedule:
     # 每日 UTC 18:30 执行完整 Alpine musl 容器构建与验收，防止非容器 PR 走快路径后累积 musl 漂移。
     - cron: '30 18 * * *'
@@ -105,7 +110,7 @@ jobs:
           elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-scope.py --daily-macos "${args[@]}"
+          python3 scripts/ci-scope.py --local-macos "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -896,7 +901,7 @@ jobs:
   native-macos:
     name: macOS native Harness
     needs: plan
-    if: ${{ needs.plan.outputs.native == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.native == 'true' }}
     outputs:
       cache_saved: ${{ steps.sccache-save.outcome == 'success' }}
     runs-on: macos-15
@@ -1239,7 +1244,7 @@ jobs:
           elif [ "$TIERING_ENABLED" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-gate.py --daily-macos --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
+          python3 scripts/ci-gate.py --local-macos --workflow verify --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.plan.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.linux-rust-build.outputs.cache_saved == 'true' || needs.linux-nextest-build.outputs.cache_saved == 'true' || needs.native-macos.outputs.cache_saved == 'true' || needs.container.result == 'success' || needs.container-full.result == 'success') }}
         env:

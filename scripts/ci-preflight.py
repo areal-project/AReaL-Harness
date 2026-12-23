@@ -1119,6 +1119,21 @@ def run_plan(
     return report
 
 
+def with_dependencies(plan, selected):
+    names = {item["id"] for item in selected}
+    while True:
+        expanded = names | {
+            dependency
+            for item in plan["items"]
+            if item["id"] in names
+            for dependency in item["dependsOn"]
+        }
+        if expanded == names:
+            break
+        names = expanded
+    return [item for item in plan["items"] if item["id"] in names]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     started = time.monotonic()
@@ -1240,18 +1255,7 @@ def main():
     ):
         raise ValueError("unknown verification group")
     if args.with_dependencies:
-        names = {item["id"] for item in selected}
-        while True:
-            expanded = names | {
-                dependency
-                for item in plan["items"]
-                if item["id"] in names
-                for dependency in item["dependsOn"]
-            }
-            if expanded == names:
-                break
-            names = expanded
-        selected = [item for item in plan["items"] if item["id"] in names]
+        selected = with_dependencies(plan, selected)
     if requested_items and not requested_items <= {item["id"] for item in selected}:
         raise ValueError("requested check is absent from the required plan")
     if args.plan:

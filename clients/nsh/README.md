@@ -21,7 +21,7 @@
 
 ## 本地验证
 
-[macos-nsh](../../.github/workflows/nsh.yml) 仅在本目录、客户端核心、GUI 令牌包或该工作流变动时运行。CI 校验官方 arm64 CLI 归档，构建应用并运行无头测试。`scripts/nsh.sh build-macos-backend` 在测试生成的工作区编译 AppKit 补丁，`bash verification/verify.sh rust-tests` 检查锁文件与依赖图并构建、测试两个 Rust 工作区。发布符号检查仍由 `rust` 入口执行。
+[macos-nsh](../../.github/workflows/nsh.yml) 仅供手动诊断。发版前在仓库根目录按[测试指南](../../docs/development/testing.md)运行 `make release-macos-checks SHA=<完整候选提交>`。CI 校验官方 arm64 CLI 归档，构建应用并运行无头测试。`scripts/nsh.sh build-macos-backend` 在测试生成的工作区编译 AppKit 补丁，`bash verification/verify.sh rust-tests` 检查锁文件与依赖图并构建、测试两个 Rust 工作区。发布符号检查仍由 `rust` 入口执行。
 
 ```bash
 # 一键校验 nsh.json 权限并静默过滤进度条执行 nsh check / nsh test

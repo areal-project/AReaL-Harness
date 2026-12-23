@@ -5,6 +5,10 @@ on:
     - cron: '45 18 * * *'
   workflow_dispatch:
     inputs:
+      macos_diagnostic:
+        description: Run remote macOS diagnostics in addition to Linux checks
+        type: boolean
+        default: false
       comparison_base:
         description: Ancestor commit used for incremental source checks
         required: false
@@ -131,7 +135,7 @@ jobs:
           elif [ "$ENABLE_MERGE_QUEUE_TIERING" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-scope.py --daily-macos "${args[@]}"
+          python3 scripts/ci-scope.py --local-macos "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ci-plan-${{ github.run_id }}
@@ -999,7 +1003,7 @@ jobs:
 
   gui:
     needs: [scope]
-    if: needs.scope.outputs.gui_build == 'true'
+    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.gui_build == 'true'
     name: macOS GUI build and contracts
     outputs:
       artifact_ready: ${{ steps.core-inputs.outputs.artifact-id != '' && steps.finalize-core.outputs.manifest_sha256 != '' }}
@@ -1156,7 +1160,7 @@ jobs:
   smoke:
     name: macOS GUI smoke (${{ matrix.shard }})
     needs: [scope, gui-linux-build, gui]
-    if: ${{ always() && !cancelled() && (needs.scope.outputs.smoke == 'true' || needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && (needs.scope.outputs.smoke == 'true' || needs.scope.outputs.core_contracts == 'true' || needs.scope.outputs.gui_native_checks == 'true') && needs.scope.outputs.gui_build == 'true' && needs.gui-linux-build.outputs.portable_ready == 'true' && needs.gui.outputs.artifact_ready == 'true' }}
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -1497,7 +1501,7 @@ jobs:
           elif [ "$TIERING_ENABLED" = "true" ]; then
             args+=(--merge-queue-tiering)
           fi
-          python3 scripts/ci-gate.py --daily-macos --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
+          python3 scripts/ci-gate.py --local-macos --workflow gui --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" "${args[@]}"
       - name: Prune stale main-branch Actions caches after saves
         if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.gui-linux-build.outputs.cache_saved == 'true' || needs.gui.outputs.cache_saved == 'true') }}
         env:
