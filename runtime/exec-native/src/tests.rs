@@ -424,8 +424,16 @@ async fn stalled_output_is_isolated_after_cleanup_and_next_execution_runs() {
         .start(execution(&root, "exec /usr/bin/yes"))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    assert!(backend.state.lock().unwrap().processes.is_empty());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if backend.state.lock().unwrap().processes.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("stalled output cleanup did not complete promptly");
     let mut closed = false;
     while let Some(event) = rx.recv().await {
         closed |= matches!(event, Event::Closed);

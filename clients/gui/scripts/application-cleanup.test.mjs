@@ -33,6 +33,38 @@ test("cleanup removes immutable fixture directories without traversing symlinks"
   assert.equal((await stat(sibling)).mode & 0o777, 0o500);
 });
 
+test("cleanup tolerates EPERM when chmod is unnecessary or blocked, while preserving traversal failures", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "areal-fixture-chmod-"));
+  const fixture = join(home, "fixture");
+  await mkdir(fixture);
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  let chmodCalls = 0;
+  await makeFixtureDirectoriesWritable(home, {
+    chmodDirectory: async () => {
+      chmodCalls++;
+      const error = new Error("macOS denied redundant chmod");
+      error.code = "EPERM";
+      throw error;
+    },
+  });
+  assert.equal(chmodCalls, 0, "already-0700 directories avoid redundant chmod");
+
+  await chmod(fixture, 0o500);
+  await makeFixtureDirectoriesWritable(home, {
+    chmodDirectory: async () => {
+      chmodCalls++;
+      const error = new Error("macOS denied chmod");
+      error.code = "EPERM";
+      throw error;
+    },
+  });
+  assert.equal(chmodCalls, 1, "blocked chmod is tolerated for best-effort cleanup");
+
+  const missing = join(home, "missing");
+  await assert.rejects(makeFixtureDirectoriesWritable(missing), /ENOENT/);
+});
+
 test("GUI exit without a Host receipt cannot prove fixture cleanup", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "areal-no-host-"));
   t.after(() => rm(home, { recursive: true, force: true }));
