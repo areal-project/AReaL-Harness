@@ -12,7 +12,7 @@ import { packagedJourneyIdentity } from "./verification-build.mjs";
 import {
   readFixtureHost,
   makeFixtureDirectoriesWritable,
-  settleFixtureHostAfterQuit,
+  assertApplicationStopped,
   stopFixtureHost,
   closeSmokeApplication,
 } from "./application-cleanup.mjs";
@@ -358,6 +358,22 @@ exec "$UPGRADE_APP" "$@"
   }
 }
 
+export function requestUpgradeStop({ Menu, dialog }) {
+  const stop = Menu.getApplicationMenu().getMenuItemById("host-stop-and-quit");
+  if (!stop || !stop.enabled) throw new Error("Explicit Host stop unavailable");
+  dialog.showMessageBox = async () => ({ response: 1 });
+  stop.click();
+}
+
+export async function proveUpgradeStop(binary, reference, lifecycle) {
+  const receipt = await lifecycle.readOfflineHostReceipt(binary, reference);
+  assert.equal(receipt?.state, "completed");
+  for (const key of ["hostId", "generation", "requestId", "strategy"])
+    assert.equal(receipt[key], reference[key], key);
+  await lifecycle.waitReleased(binary, reference);
+  return receipt;
+}
+
 async function main() {
   const { values: opts } = parseArgs({
     options: {
@@ -504,6 +520,7 @@ async function main() {
     children.add(host.pid);
     client = new (require("@areal/client/node").HostClient)();
     await client.connect(registry);
+    assert.equal(client.hostId, host.hostId);
     assert.equal(client.generation, host.generation);
     assert.equal(client.identity.pid, host.pid);
     const prior = report.launches;
@@ -558,11 +575,9 @@ async function main() {
     for (const p of status.projects)
       for (const id of [p.service?.hostPid, p.service?.corePid]) if (id) children.add(id);
     const child = app.process();
-    await app
-      .evaluate(({ app }) => app.quit())
-      .catch((e) => {
-        if (!/closed|destroyed/i.test(e.message)) throw e;
-      });
+    await app.evaluate(requestUpgradeStop).catch((e) => {
+      if (!/closed|destroyed/i.test(e.message)) throw e;
+    });
     if (candidate) {
       await until(() => app.evaluate(() => !!globalThis.releaseStop), "original stop ready");
       const before = await loadedAssets();
@@ -601,17 +616,26 @@ async function main() {
       .map(JSON.parse);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].generation, generation);
+    assert.equal(sent[0].strategy, "cancel");
     const stopRequestId = sent[0].requestId;
+    assert.ok(stopRequestId);
+    const reference = { kind: "stopHost", home: registry, hostId: host.hostId, ...sent[0] };
+    const out = join(root, generation);
+    await mkdir(out);
+    await writeFile(join(out, "host-stop-reference.json"), JSON.stringify(reference));
+    // 只查原请求。通用夹具清理在缺回执时可能另发停机，不能用于证明升级成功。
+    const offline = await proveUpgradeStop(
+      binary(slot),
+      reference,
+      require("../app/src/core/host-lifecycle.cjs"),
+    );
+    await writeFile(join(out, "host-stop.json"), JSON.stringify(offline));
+    await assertApplicationStopped(binary(slot), env, { pid, hostPid });
     const stopped = await json(join(registry, "host/stop.json"));
     assert.equal(stopped.generation, generation);
     assert.equal(stopped.requestId, stopRequestId);
     assert.equal(stopped.state, "completed");
 
-    const out = join(root, generation);
-    await mkdir(out);
-    const offline = await settleFixtureHostAfterQuit(binary(slot), env, out, { host, pid });
-    assert.equal(offline.requestId, stopRequestId);
-    assert.equal(offline.generation, generation);
     run("python3", [
       "-c",
       "import fcntl,sys; f=open(sys.argv[1],'r+'); fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
@@ -646,6 +670,7 @@ async function main() {
     assert.equal(same.pid, host.pid);
     assert.equal(same.generation, host.generation);
     assert.ok(alive(host.pid));
+    assert.equal(client.hostId, host.hostId);
     assert.equal(client.generation, host.generation);
     await client.status();
   };

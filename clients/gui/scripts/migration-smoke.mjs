@@ -1,7 +1,9 @@
+import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
+import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
-import { createFixtureThread, readDesktopSnapshot } from "./support/desktop-fixture.mjs";
+import { createFixtureThread, readDesktopSnapshot, until } from "./support/desktop-fixture.mjs";
 import { prepareRecording } from "./prepare-recording.mjs";
 import {
   cleanupSyntheticHostKeychain,
@@ -24,12 +26,30 @@ import { createHash, randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { connect as connectCore } from "../../../examples/desktop-api/client.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(gui, "../..");
+const selection = migrationSelection(
+  process.argv.slice(2),
+  process.env.AREAL_GUI_RESOURCE_SMOKE_ONLY,
+);
+const started = performance.now();
+const timings = [];
+function mark(stage, since) {
+  const now = performance.now();
+  const elapsedMs = Math.round(now - since);
+  timings.push({ stage, elapsedMs, totalMs: Math.round(now - started) });
+  console.error(`[electron-smoke] ${stage} ${elapsedMs}ms`);
+}
+// 已打包入口使用包内 Core 和浏览器，不能用源码目录的指纹替代。
+if (!process.env.AREAL_GUI_EXECUTABLE) {
+  const preflight = await checkBrowserPreflight({ root, mode: "electron" });
+  mark("preflight", started);
+  if (!preflight.passed) throw new Error(formatBrowserPreflight(preflight));
+}
 const desktop = join(gui, "app");
 const require = createRequire(join(desktop, "package.json"));
 const { _electron: electron } = require("playwright-core");
 const { HostClient } = require("@areal/client/node");
 const { executeCore } = require(join(gui, "scripts/support/core-process-fixture.cjs"));
-const root = resolve(gui, "../..");
 const packagedResources = process.env.AREAL_GUI_EXECUTABLE
   ? resolve(dirname(process.env.AREAL_GUI_EXECUTABLE), "../Resources")
   : undefined;
@@ -515,6 +535,7 @@ async function launch() {
     prepareRecording();
     await mkdir(join(scratch, "video"), { recursive: true });
   }
+  const spawnStarted = performance.now();
   app = await electron.launch({
     ...(journey && !motionMode
       ? { recordVideo: { dir: join(scratch, "video"), size: { width: 1509, height: 949 } } }
@@ -535,11 +556,14 @@ async function launch() {
     env,
     timeout: 120000,
   });
+  mark("spawn", spawnStarted);
+  const windowStarted = performance.now();
   if (terminalMode) terminalElectronPids.push(app.process().pid);
   app.process().stderr.on("data", (d) => {
     if (String(d).includes("Error")) process.stderr.write(d);
   });
   page = await app.firstWindow();
+  mark("firstWindow", windowStarted);
   page.setDefaultTimeout(15000);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.locator("[data-testid=areal-workbench]").waitFor({ timeout: 120000 });
@@ -556,6 +580,7 @@ async function launch() {
     await page.locator("[data-testid=areal-workbench]").waitFor({ timeout: 120000 });
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
+  mark("startup-ready", spawnStarted);
 }
 async function openPanel(name) {
   if (await button("返回工作区").isVisible()) await button("返回工作区").click();
@@ -1126,799 +1151,864 @@ try {
     checks.push(
       "transient toast clears without becoming persistent feedback after real Core acceptance",
     );
-    // 子对话只改变侧面板；真实子 Thread、工具记录与停止结果由 Core 提供。
-    const reference = await page.evaluate(
-      async ({ pid }) => {
-        const params = {
-          projectId: pid,
-          threadId: document.querySelector("[data-testid=areal-workbench]").dataset.threadId,
-          operation: "upload",
-          mime: "image/png",
-          bytes: Uint8Array.from(
-            atob(
-              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=",
+    mark("fixture-ready", started);
+    await runMigration(
+      selection,
+      {
+        async resources() {
+          // 子对话只改变侧面板；真实子 Thread、工具记录与停止结果由 Core 提供。
+          const reference = await page.evaluate(
+            async ({ pid }) => {
+              const params = {
+                projectId: pid,
+                threadId: document.querySelector("[data-testid=areal-workbench]").dataset.threadId,
+                operation: "upload",
+                mime: "image/png",
+                bytes: Uint8Array.from(
+                  atob(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=",
+                  ),
+                  (char) => char.charCodeAt(0),
+                ),
+              };
+              const observer = globalThis[Symbol.for("areal.host.read")];
+              return observer.call("media", params);
+            },
+            { pid },
+          );
+          await call("send", {
+            projectId: pid,
+            threadId: tid,
+            text: "启动子任务",
+            attachments: [{ type: "image", url: reference.uri }],
+          });
+          await waitForSnapshot(
+            async () =>
+              (
+                await call("manage", {
+                  projectId: pid,
+                  parentThreadId: tid,
+                  operation: "agents",
+                  limit: 30,
+                })
+              ).data.length === 3,
+            "three real children",
+          );
+          const children = (
+            await call("manage", {
+              projectId: pid,
+              parentThreadId: tid,
+              operation: "agents",
+              limit: 30,
+            })
+          ).data;
+          const doneChild = children.find((t) => t.preview === "子任务完成");
+          const liveChild = children.find((t) => t.preview === "子任务等待停止");
+          assert.ok(doneChild && liveChild);
+          await waitForSnapshot(async () => {
+            const results = await call("manage", {
+              projectId: pid,
+              parentThreadId: tid,
+              operation: "agentWait",
+              threadIds: children.map((child) => child.id),
+              timeoutMs: 0,
+            });
+            return (
+              results.data.filter((result) => result.status === "completed").length === 2 &&
+              results.data.find((result) => result.threadId === liveChild.id)?.status ===
+                "inProgress"
+            );
+          }, "two completed children and one live child");
+          const backgroundProcess = await call("manage", {
+            projectId: pid,
+            threadId: tid,
+            operation: "processStart",
+            requestId: randomUUID(),
+            argv: ["/bin/sh", "-c", "printf 'Resource process ready\\n'; sleep 300"],
+            cwd: "workspace://repo",
+            lifetime: "thread",
+            tty: false,
+          });
+          assert.ok(backgroundProcess.id);
+          const backgroundState = await call("manage", {
+            projectId: pid,
+            threadId: tid,
+            operation: "process",
+            id: backgroundProcess.id,
+          });
+          assert.equal(backgroundState.process.state, "running", JSON.stringify(backgroundState));
+          assert.ok(
+            backgroundState.process.processId,
+            "a start receipt alone does not prove Runtime execution",
+          );
+          const mainWidth = await page
+            .locator("[data-testid=chat-view]")
+            .evaluate((el) => el.getBoundingClientRect().width);
+          await button("任务资源").click();
+          const resources = page.getByRole("complementary", { name: "任务上下文", exact: true });
+          await resources.getByRole("button", { name: /^查看全部子代理（3） / }).waitFor();
+          await resources.getByRole("button").filter({ hasText: "改动" }).waitFor();
+          await resources.getByRole("heading", { name: "后台进程", exact: false }).waitFor();
+          const agentSummary = resources.getByRole("region", { name: "子代理", exact: true });
+          await agentSummary.locator(`[data-agent-avatar="${liveChild.id}"]`).waitFor();
+          await agentSummary.getByText("2 个已完成", { exact: true }).waitFor();
+          // 摘要头像优先展示仍运行的子任务，总数由“查看全部”入口表达。
+          assert.equal(await agentSummary.locator("[data-agent-avatar]").count(), 1);
+          assert.equal(
+            await agentSummary.locator(`[data-agent-avatar="${doneChild.id}"]`).count(),
+            0,
+          );
+          assert.equal(
+            await page
+              .locator("[data-testid=chat-view]")
+              .evaluate((el) => el.getBoundingClientRect().width),
+            mainWidth,
+          );
+          // 等待入场缩放结束再检查最终宽度，避免把动画中的 98% 尺寸当成布局回归。
+          const resourcesPopup = '[data-slot="popover-content"]:has(.task-resources-popup)';
+          await waitForPopupMotion(resourcesPopup);
+          assert.equal(
+            await page.locator(resourcesPopup).evaluate((el) => el.getBoundingClientRect().width),
+            312, // 默认 14px 界面字号 × 22，加共享行内间距的一半。
+          );
+          await page.keyboard.press("Escape");
+          await resources.waitFor({ state: "hidden" });
+          await page.waitForFunction(
+            () => document.activeElement?.getAttribute("aria-label") === "任务资源",
+          );
+          assert.equal(
+            await button("任务资源").evaluate((el) => el === document.activeElement),
+            true,
+          );
+          await button("任务资源").click();
+          await resources.getByRole("button", { name: "预览图片 消息图片", exact: true }).waitFor();
+          await resources.getByRole("button", { name: "预览图片 消息图片", exact: true }).click();
+          await page.getByRole("button", { name: "关闭图片预览", exact: true }).waitFor();
+          await page.waitForFunction(() =>
+            document.activeElement?.closest('[data-slot="dialog-content"]'),
+          );
+          await waitForPopupMotion('[data-slot="dialog-content"]');
+          await page.keyboard.press("Escape");
+          await page
+            .getByRole("button", { name: "关闭图片预览", exact: true })
+            .waitFor({ state: "hidden" });
+          await resources.waitFor();
+          await resources.getByRole("button").filter({ hasText: "改动" }).waitFor();
+          const changes = resources.getByRole("button").filter({ hasText: "改动" });
+          assert.match(await changes.getAttribute("aria-label"), /1\s*个文件/);
+          assert.match(await changes.innerText(), /\+1/);
+          assert.match(await changes.innerText(), /−1/);
+          await resources.getByRole("heading", { name: "workspace", exact: true }).click();
+          await waitForPopupMotion(".task-resources-popup");
+          await writeFile(
+            join(scratch, "resource-layout.json"),
+            JSON.stringify(
+              await page.locator(".task-resources-popup").evaluate((el) => ({
+                width: el.getBoundingClientRect().width,
+                background: getComputedStyle(el).backgroundColor,
+                backgroundImage: getComputedStyle(el).backgroundImage,
+                token: getComputedStyle(el).getPropertyValue("--color-popover"),
+                menuToken: getComputedStyle(el).getPropertyValue("--color-menu"),
+                pageBackground: getComputedStyle(el).getPropertyValue("--color-background"),
+                headings: [...el.querySelectorAll("h3")].map((h) => ({
+                  text: h.textContent,
+                  weight: getComputedStyle(h).fontWeight,
+                })),
+              })),
+              null,
+              2,
             ),
-            (char) => char.charCodeAt(0),
-          ),
-        };
-        const observer = globalThis[Symbol.for("areal.host.read")];
-        return observer.call("media", params);
-      },
-      { pid },
-    );
-    await call("send", {
-      projectId: pid,
-      threadId: tid,
-      text: "启动子任务",
-      attachments: [{ type: "image", url: reference.uri }],
-    });
-    await waitForSnapshot(
-      async () =>
-        (
+          );
+          await shot("02r-task-resources");
+          await page
+            .locator(".task-resources-popup")
+            .screenshot({ path: join(scratch, "02r-task-resources-crop.png") });
+          const liveAvatar = await resources
+            .locator(`[data-agent-avatar="${liveChild.id}"]`)
+            .getAttribute("src");
+          assert.ok(liveAvatar.startsWith("data:image/svg+xml"));
+          const liveAgentCard = page
+            .locator("[data-testid=chat-view]")
+            .getByRole("button", { name: `打开 ${liveChild.id} 子对话`, exact: true });
+          assert.equal(await liveAgentCard.count(), 1);
+          assert.equal(
+            await liveAgentCard.locator(".agent-spawn-title").innerText(),
+            "子任务等待停止",
+          );
+          await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
+          const agentsPanel = page.getByRole("region", { name: "子代理面板", exact: true });
+          await agentsPanel.locator(`[data-agent-id="${liveChild.id}"]`).waitFor();
+          assert.deepEqual(
+            (
+              await agentsPanel
+                .locator("[data-agent-id]")
+                .evaluateAll((rows) => rows.map((row) => row.dataset.agentId))
+            ).sort(),
+            children.map((child) => child.id).sort(),
+          );
+          await agentsPanel.locator(`[data-agent-id="${liveChild.id}"]`).click();
+          await page
+            .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=inProgress]`)
+            .waitFor();
+          assert.equal(
+            await page.locator("[data-testid=areal-workbench]").getAttribute("data-thread-id"),
+            tid,
+          );
+          assert.equal(await input().count(), 1);
+          await input().fill("主对话草稿保持");
+          assert.equal(
+            await agentsPanel
+              .locator(`header [data-agent-avatar="${liveChild.id}"]`)
+              .getAttribute("src"),
+            liveAvatar,
+          );
+          // CONV-PARALLEL-01：父时间线子代理行使用中性图标，不渲染彩色头像。
+          assert.equal(
+            await page
+              .locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`)
+              .count(),
+            0,
+          );
+          await shot("02a-agent-running");
+          await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
+          await resources.waitFor();
+          await page.keyboard.press("Escape");
+          await resources.waitFor({ state: "hidden" });
+          const afterClose = await call("manage", {
+            projectId: pid,
+            parentThreadId: tid,
+            operation: "agentWait",
+            threadIds: [liveChild.id],
+            timeoutMs: 0,
+          });
+          assert.equal(afterClose.data[0].status, "inProgress");
+          await page
+            .locator("[data-testid=chat-view]")
+            .getByRole("button", { name: `打开 ${liveChild.id} 子对话`, exact: true })
+            .click();
+          await page
+            .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=inProgress]`)
+            .waitFor();
+          await button("任务资源").click();
+          await resources.getByRole("button").filter({ hasText: "改动" }).click();
+          assert.equal(
+            await page.locator("[data-testid=workspace-review]").getAttribute("data-review-source"),
+            "git",
+          );
+          await page.getByRole("button", { name: "改动范围", exact: true }).waitFor();
+          assert.equal(
+            await page.getByRole("button", { name: "改动范围", exact: true }).innerText(),
+            "未暂存的更改",
+          );
+          await button("任务资源").click();
+          await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
+          await agentsPanel.locator(`[data-agent-id="${doneChild.id}"]`).click();
+          await page
+            .locator(`[data-agent-conversation="${doneChild.id}"] [data-turn-status=completed]`)
+            .waitFor();
+          assert.equal(await input().innerText(), "主对话草稿保持");
+          const donePane = page.locator(`[data-agent-conversation="${doneChild.id}"]`);
+          assert.equal(await donePane.locator(".user-message").count(), 1);
+          await donePane
+            .locator('[data-testid="turn-elapsed"] button[aria-expanded], .turn-progress-summary')
+            .click();
+          const doneTool = donePane.locator(".tool-event").first();
+          await doneTool.waitFor();
+          await doneTool.locator("button[aria-expanded]").click();
+          await donePane.getByLabel("工具结果", { exact: true }).waitFor();
+          const doneAvatar = await agentsPanel
+            .locator(`header [data-agent-avatar="${doneChild.id}"]`)
+            .getAttribute("src");
+          assert.ok(doneAvatar.startsWith("data:image/svg+xml"));
+          assert.equal(
+            await page
+              .locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`)
+              .count(),
+            0,
+          );
+          await shot("02b-agent-completed");
+          await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
+          await resources.waitFor();
+          await page.keyboard.press("Escape");
+          await resources.waitFor({ state: "hidden" });
+          await liveAgentCard.click();
+          const executions = (
+            await call("manage", { projectId: pid, parentThreadId: tid, operation: "executions" })
+          ).data;
+          const liveExecution = executions.find((item) => item.threadId === liveChild.id);
+          assert.ok(liveExecution?.executionId, "live child execution identity is available");
           await call("manage", {
             projectId: pid,
             parentThreadId: tid,
-            operation: "agents",
-            limit: 30,
-          })
-        ).data.length === 3,
-      "three real children",
-    );
-    const children = (
-      await call("manage", { projectId: pid, parentThreadId: tid, operation: "agents", limit: 30 })
-    ).data;
-    const doneChild = children.find((t) => t.preview === "子任务完成");
-    const liveChild = children.find((t) => t.preview === "子任务等待停止");
-    assert.ok(doneChild && liveChild);
-    await waitForSnapshot(async () => {
-      const results = await call("manage", {
-        projectId: pid,
-        parentThreadId: tid,
-        operation: "agentWait",
-        threadIds: children.map((child) => child.id),
-        timeoutMs: 0,
-      });
-      return (
-        results.data.filter((result) => result.status === "completed").length === 2 &&
-        results.data.find((result) => result.threadId === liveChild.id)?.status === "inProgress"
-      );
-    }, "two completed children and one live child");
-    const backgroundProcess = await call("manage", {
-      projectId: pid,
-      threadId: tid,
-      operation: "processStart",
-      requestId: randomUUID(),
-      argv: ["/bin/sh", "-c", "printf 'Resource process ready\\n'; sleep 300"],
-      cwd: "workspace://repo",
-      lifetime: "thread",
-      tty: false,
-    });
-    assert.ok(backgroundProcess.id);
-    const backgroundState = await call("manage", {
-      projectId: pid,
-      threadId: tid,
-      operation: "process",
-      id: backgroundProcess.id,
-    });
-    assert.equal(backgroundState.process.state, "running", JSON.stringify(backgroundState));
-    assert.ok(
-      backgroundState.process.processId,
-      "a start receipt alone does not prove Runtime execution",
-    );
-    const mainWidth = await page
-      .locator("[data-testid=chat-view]")
-      .evaluate((el) => el.getBoundingClientRect().width);
-    await button("任务资源").click();
-    const resources = page.getByRole("complementary", { name: "任务上下文", exact: true });
-    await resources.getByRole("button", { name: /^查看全部子代理（3） / }).waitFor();
-    await resources.getByRole("button").filter({ hasText: "改动" }).waitFor();
-    await resources.getByRole("heading", { name: "后台进程", exact: false }).waitFor();
-    const agentSummary = resources.getByRole("region", { name: "子代理", exact: true });
-    await agentSummary.locator(`[data-agent-avatar="${liveChild.id}"]`).waitFor();
-    await agentSummary.getByText("2 个已完成", { exact: true }).waitFor();
-    // 摘要头像优先展示仍运行的子任务，总数由“查看全部”入口表达。
-    assert.equal(await agentSummary.locator("[data-agent-avatar]").count(), 1);
-    assert.equal(await agentSummary.locator(`[data-agent-avatar="${doneChild.id}"]`).count(), 0);
-    assert.equal(
-      await page
-        .locator("[data-testid=chat-view]")
-        .evaluate((el) => el.getBoundingClientRect().width),
-      mainWidth,
-    );
-    // 等待入场缩放结束再检查最终宽度，避免把动画中的 98% 尺寸当成布局回归。
-    const resourcesPopup = '[data-slot="popover-content"]:has(.task-resources-popup)';
-    await waitForPopupMotion(resourcesPopup);
-    assert.equal(
-      await page.locator(resourcesPopup).evaluate((el) => el.getBoundingClientRect().width),
-      312, // 默认 14px 界面字号 × 22，加共享行内间距的一半。
-    );
-    await page.keyboard.press("Escape");
-    await resources.waitFor({ state: "hidden" });
-    await page.waitForFunction(
-      () => document.activeElement?.getAttribute("aria-label") === "任务资源",
-    );
-    assert.equal(await button("任务资源").evaluate((el) => el === document.activeElement), true);
-    await button("任务资源").click();
-    await resources.getByRole("button", { name: "预览图片 消息图片", exact: true }).waitFor();
-    await resources.getByRole("button", { name: "预览图片 消息图片", exact: true }).click();
-    await page.getByRole("button", { name: "关闭图片预览", exact: true }).waitFor();
-    await page.waitForFunction(() =>
-      document.activeElement?.closest('[data-slot="dialog-content"]'),
-    );
-    await waitForPopupMotion('[data-slot="dialog-content"]');
-    await page.keyboard.press("Escape");
-    await page
-      .getByRole("button", { name: "关闭图片预览", exact: true })
-      .waitFor({ state: "hidden" });
-    await resources.waitFor();
-    await resources.getByRole("button").filter({ hasText: "改动" }).waitFor();
-    const changes = resources.getByRole("button").filter({ hasText: "改动" });
-    assert.match(await changes.getAttribute("aria-label"), /1\s*个文件/);
-    assert.match(await changes.innerText(), /\+1/);
-    assert.match(await changes.innerText(), /−1/);
-    await resources.getByRole("heading", { name: "workspace", exact: true }).click();
-    await waitForPopupMotion(".task-resources-popup");
-    await writeFile(
-      join(scratch, "resource-layout.json"),
-      JSON.stringify(
-        await page.locator(".task-resources-popup").evaluate((el) => ({
-          width: el.getBoundingClientRect().width,
-          background: getComputedStyle(el).backgroundColor,
-          backgroundImage: getComputedStyle(el).backgroundImage,
-          token: getComputedStyle(el).getPropertyValue("--color-popover"),
-          menuToken: getComputedStyle(el).getPropertyValue("--color-menu"),
-          pageBackground: getComputedStyle(el).getPropertyValue("--color-background"),
-          headings: [...el.querySelectorAll("h3")].map((h) => ({
-            text: h.textContent,
-            weight: getComputedStyle(h).fontWeight,
-          })),
-        })),
-        null,
-        2,
-      ),
-    );
-    await shot("02r-task-resources");
-    await page
-      .locator(".task-resources-popup")
-      .screenshot({ path: join(scratch, "02r-task-resources-crop.png") });
-    const liveAvatar = await resources
-      .locator(`[data-agent-avatar="${liveChild.id}"]`)
-      .getAttribute("src");
-    assert.ok(liveAvatar.startsWith("data:image/svg+xml"));
-    const liveAgentCard = page
-      .locator("[data-testid=chat-view]")
-      .getByRole("button", { name: `打开 ${liveChild.id} 子对话`, exact: true });
-    assert.equal(await liveAgentCard.count(), 1);
-    assert.equal(await liveAgentCard.locator(".agent-spawn-title").innerText(), "子任务等待停止");
-    await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
-    const agentsPanel = page.getByRole("region", { name: "子代理面板", exact: true });
-    await agentsPanel.locator(`[data-agent-id="${liveChild.id}"]`).waitFor();
-    assert.deepEqual(
-      (
-        await agentsPanel
-          .locator("[data-agent-id]")
-          .evaluateAll((rows) => rows.map((row) => row.dataset.agentId))
-      ).sort(),
-      children.map((child) => child.id).sort(),
-    );
-    await agentsPanel.locator(`[data-agent-id="${liveChild.id}"]`).click();
-    await page
-      .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=inProgress]`)
-      .waitFor();
-    assert.equal(
-      await page.locator("[data-testid=areal-workbench]").getAttribute("data-thread-id"),
-      tid,
-    );
-    assert.equal(await input().count(), 1);
-    await input().fill("主对话草稿保持");
-    assert.equal(
-      await agentsPanel.locator(`header [data-agent-avatar="${liveChild.id}"]`).getAttribute("src"),
-      liveAvatar,
-    );
-    // CONV-PARALLEL-01：父时间线子代理行使用中性图标，不渲染彩色头像。
-    assert.equal(
-      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${liveChild.id}"]`).count(),
-      0,
-    );
-    await shot("02a-agent-running");
-    await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
-    await resources.waitFor();
-    await page.keyboard.press("Escape");
-    await resources.waitFor({ state: "hidden" });
-    const afterClose = await call("manage", {
-      projectId: pid,
-      parentThreadId: tid,
-      operation: "agentWait",
-      threadIds: [liveChild.id],
-      timeoutMs: 0,
-    });
-    assert.equal(afterClose.data[0].status, "inProgress");
-    await page
-      .locator("[data-testid=chat-view]")
-      .getByRole("button", { name: `打开 ${liveChild.id} 子对话`, exact: true })
-      .click();
-    await page
-      .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=inProgress]`)
-      .waitFor();
-    await button("任务资源").click();
-    await resources.getByRole("button").filter({ hasText: "改动" }).click();
-    assert.equal(
-      await page.locator("[data-testid=workspace-review]").getAttribute("data-review-source"),
-      "git",
-    );
-    await page.getByRole("button", { name: "改动范围", exact: true }).waitFor();
-    assert.equal(
-      await page.getByRole("button", { name: "改动范围", exact: true }).innerText(),
-      "未暂存的更改",
-    );
-    await button("任务资源").click();
-    await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
-    await agentsPanel.locator(`[data-agent-id="${doneChild.id}"]`).click();
-    await page
-      .locator(`[data-agent-conversation="${doneChild.id}"] [data-turn-status=completed]`)
-      .waitFor();
-    assert.equal(await input().innerText(), "主对话草稿保持");
-    const donePane = page.locator(`[data-agent-conversation="${doneChild.id}"]`);
-    assert.equal(await donePane.locator(".user-message").count(), 1);
-    await donePane
-      .locator('[data-testid="turn-elapsed"] button[aria-expanded], .turn-progress-summary')
-      .click();
-    const doneTool = donePane.locator(".tool-event").first();
-    await doneTool.waitFor();
-    await doneTool.locator("button[aria-expanded]").click();
-    await donePane.getByLabel("工具结果", { exact: true }).waitFor();
-    const doneAvatar = await agentsPanel
-      .locator(`header [data-agent-avatar="${doneChild.id}"]`)
-      .getAttribute("src");
-    assert.ok(doneAvatar.startsWith("data:image/svg+xml"));
-    assert.equal(
-      await page.locator(`[data-testid=chat-view] [data-agent-avatar="${doneChild.id}"]`).count(),
-      0,
-    );
-    await shot("02b-agent-completed");
-    await agentsPanel.getByRole("button", { name: "关闭子代理面板", exact: true }).click();
-    await resources.waitFor();
-    await page.keyboard.press("Escape");
-    await resources.waitFor({ state: "hidden" });
-    await liveAgentCard.click();
-    const executions = (
-      await call("manage", { projectId: pid, parentThreadId: tid, operation: "executions" })
-    ).data;
-    const liveExecution = executions.find((item) => item.threadId === liveChild.id);
-    assert.ok(liveExecution?.executionId, "live child execution identity is available");
-    await call("manage", {
-      projectId: pid,
-      parentThreadId: tid,
-      executionId: liveExecution.executionId,
-      operation: "executionCancel",
-      mode: "force",
-    });
-    await page
-      .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=interrupted]`)
-      .waitFor();
-    await button("新会话").click();
-    assert.equal(await page.locator("[data-agent-conversation]").count(), 0);
-    await page.locator(`#areal-sidebar [data-thread-id="${tid}"]`).first().click();
-    await page
-      .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=interrupted]`)
-      .waitFor();
-    assert.equal(await input().innerText(), "主对话草稿保持");
-    assert.ok(finishAgentParent);
-    const parentTurnId = current(await state()).turns.at(-1).id;
-    finishAgentParent();
-    await waitForSnapshot(async () => {
-      const record = JSON.parse(
-        await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-      );
-      return record.thread.turns.find((turn) => turn.id === parentTurnId)?.status === "completed";
-    }, "parent completes after child stop");
-    await page.locator(`[data-turn-id="${parentTurnId}"][data-turn-status="completed"]`).waitFor();
-    await shot("02c-agent-interrupted");
-    await button("关闭面板").click();
-    await input().fill("");
-    await call("manage", {
-      projectId: pid,
-      threadId: tid,
-      operation: "processTerminate",
-      id: backgroundProcess.id,
-    });
-    checks.push(
-      "Core children: compact 268px four-group resources, Escape/focus, running/completed/interrupted side conversations, switching/closing preserve parent and composer draft",
-    );
-    const executionList = await call("manage", {
-      projectId: pid,
-      parentThreadId: tid,
-      operation: "executions",
-      offset: 0,
-      limit: 50,
-    });
-    const execution = executionList.data.find((item) => item.threadId === doneChild.id);
-    assert.ok(execution?.executionId);
-    assert.equal(execution.settled, true);
-    assert.equal(execution.verification.status, "notRun");
-    assert.equal(execution.delivery.status, "notRequired");
-    await button("任务操作").click();
-    await page.getByRole("menuitem", { name: "查看调用轨迹", exact: true }).waitFor();
-    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), [
-      "反馈问题",
-      "查看调用轨迹",
-    ]);
-    await page.keyboard.press("Escape");
-    checks.push(
-      "delegation inspection preserves distinct verification/delivery states; current child resources remain navigable and task actions expose feedback and call trace",
-    );
-    // 已有完整验收通过后，视觉行文修正只重跑其真实资源/事件路径。
-    if (!process.env.AREAL_GUI_RESOURCE_SMOKE_ONLY) {
-      await send("审批写入");
-      await button("允许一次").click();
-      await waitForSnapshot(
-        (s) => current(s).turns.at(-1)?.status === "completed",
-        "approved write",
-      );
-      assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), "approved once");
-      await send("需要问答");
-      const questionTurnId = current(await state()).turns.at(-1).id;
-      await page.getByRole("radio", { name: /最小修改/ }).click();
-      await page
-        .getByRole("region", { name: "需要你的回答", exact: true })
-        .getByRole("button", { name: "发送", exact: true })
-        .click();
-      await waitForSnapshot(async () => {
-        const record = JSON.parse(
-          await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-        );
-        const turn = record.thread.turns.at(-1);
-        return turn?.id === questionTurnId && turn.status === "completed";
-      }, "question resumed");
-      await page
-        .locator(`[data-turn-id="${questionTurnId}"][data-turn-status="completed"]`)
-        .waitFor();
-      checks.push("tool approval executes filesystem write; question reply resumes same turn");
-      await send("等待停止");
-      await waitForSnapshot((s) => current(s).turns.at(-1)?.status === "inProgress", "running");
-      await call("stop", {
-        projectId: pid,
-        threadId: tid,
-        turnId: current(await state()).turns.at(-1).id,
-        requestId: randomUUID(),
-      });
-      await waitForSnapshot((s) => current(s).turns.at(-1)?.status !== "inProgress", "stopped");
-      checks.push("explicit turn cancellation");
-      // 未完成的目标必须先暂停并结算，清除后同一聊天仍能接受普通消息。
-      const beforeGoal = await call("manage", { projectId: pid, threadId: tid, operation: "goal" });
-      await call("manage", {
-        projectId: pid,
-        threadId: tid,
-        operation: "goalCreate",
-        objective: "后台持续执行",
-        expectedRevision: beforeGoal.revision,
-        maxTurns: 3,
-      });
-      await waitForSnapshot(
-        (s) => current(s).goals?.goal?.status === "active" && !!finishBackground,
-        "goal running",
-      );
-      assert.equal(await button("清除目标").isDisabled(), true);
-      await button("暂停目标").click();
-      await waitForSnapshot(
-        (s) => current(s).goals?.goal?.settling === true,
-        "goal cancellation settling",
-      );
-      assert.equal(await button("清除目标").isDisabled(), true);
-      const goalTurnId = current(await state()).turns.at(-1).id;
-      finishBackground();
-      let settledGoalTurn;
-      await waitForSnapshot(async () => {
-        const record = JSON.parse(
-          await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-        );
-        settledGoalTurn = record.thread.turns.find((turn) => turn.id === goalTurnId);
-        return (
-          record.thread.goals?.goal?.status === "paused" &&
-          !record.thread.goals.goal.settling &&
-          settledGoalTurn &&
-          settledGoalTurn.status !== "inProgress" &&
-          (await button("清除目标").isEnabled())
-        );
-      }, "goal paused and settled");
-      await page
-        .locator(`[data-turn-id="${goalTurnId}"][data-turn-status="${settledGoalTurn.status}"]`)
-        .waitFor();
-      await button("清除目标").click();
-      await waitForSnapshot(
-        (s) => current(s).goals?.goal === null && !project(s).pending.length,
-        "unfinished goal cleared",
-      );
-      await send("目标清除后发送普通消息");
-      await waitForSnapshot(
-        (s) => current(s).turns.at(-1)?.status === "completed",
-        "message after clearing goal",
-      );
-      assert.equal(
-        await page.locator('[data-testid="feedback-notice"][data-tone="error"]').count(),
-        0,
-      );
-      assert.equal(current(await state()).goals.goal, null);
-      checks.push(
-        "unfinished Goal pause settles before clear; same chat accepts a normal message after clear",
-      );
-      await openPanel("文件");
-      await page.getByRole("treeitem", { name: "hello.ts", exact: true }).click();
-      await button("文件更多").click();
-      await page.getByRole("menuitem", { name: "编辑代码", exact: true }).click();
-      await page
-        .getByLabel("编辑 hello.ts", { exact: true })
-        .fill('export const hello = "edited";\n');
-      await button("保存").click();
-      await page.getByText("文件已保存", { exact: true }).waitFor();
-      assert.match(await readFile(join(workspace, "hello.ts"), "utf8"), /edited/);
-      await shot("03-files");
-      await openPanel("改动");
-      await shot("04-diff");
-      await button("关闭面板").click();
-      checks.push("native file edit and Git diff panel");
-      await openPanel("终端");
-      const terminal = page.locator(".xterm-helper-textarea");
-      await page.locator(".terminal-pane .xterm-screen").waitFor();
-      await terminal.waitFor({ state: "attached" });
-      let terminalProcess;
-      await waitForSnapshot(async () => {
-        const records = await call("manage", {
-          projectId: pid,
-          threadId: tid,
-          operation: "processes",
-        });
-        const process = records.data.find((item) => item.id !== backgroundProcess.id);
-        if (process?.state === "failed") assert.fail(JSON.stringify(process));
-        if (process?.state !== "running" || !process.processId) return false;
-        terminalProcess = process;
-        return true;
-      }, "UI terminal Runtime process running");
-      await page.waitForFunction(
-        (id) =>
-          [...document.querySelectorAll(".terminal-pane [data-terminal-id]")].some(
-            (element) => element.getAttribute("data-terminal-id") === id,
-          ),
-        terminalProcess.id,
-      );
-      await waitForSnapshot(async () => {
-        const result = await call("manage", {
-          projectId: pid,
-          threadId: tid,
-          operation: "processOutput",
-          id: terminalProcess.id,
-          maxBytes: 4096,
-        });
-        const text = (result.chunks ?? [])
-          .map((chunk) => Buffer.from(chunk.dataBase64, "base64").toString())
-          .join("");
-        return /(?:^|[\r\n])[^\r\n]*[#$%>]\s*$/.test(stripVTControlCharacters(text));
-      }, "UI terminal shell prompt ready");
-      await terminal.focus();
-      await terminal.pressSequentially("printf 'AREAL_TERMINAL_OK\\n'");
-      await terminal.press("Enter");
-      let output = "";
-      for (let i = 0; i < 100; i++) {
-        const processes = await call("manage", {
-          projectId: pid,
-          threadId: tid,
-          operation: "processes",
-        });
-        if (processes.data?.length) {
-          const result = await call("manage", {
+            executionId: liveExecution.executionId,
+            operation: "executionCancel",
+            mode: "force",
+          });
+          await page
+            .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=interrupted]`)
+            .waitFor();
+          await button("新会话").click();
+          assert.equal(await page.locator("[data-agent-conversation]").count(), 0);
+          await page.locator(`#areal-sidebar [data-thread-id="${tid}"]`).first().click();
+          await page
+            .locator(`[data-agent-conversation="${liveChild.id}"] [data-turn-status=interrupted]`)
+            .waitFor();
+          assert.equal(await input().innerText(), "主对话草稿保持");
+          assert.ok(finishAgentParent);
+          const parentTurnId = current(await state()).turns.at(-1).id;
+          finishAgentParent();
+          await waitForSnapshot(async () => {
+            const record = JSON.parse(
+              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+            );
+            return (
+              record.thread.turns.find((turn) => turn.id === parentTurnId)?.status === "completed"
+            );
+          }, "parent completes after child stop");
+          await page
+            .locator(`[data-turn-id="${parentTurnId}"][data-turn-status="completed"]`)
+            .waitFor();
+          await shot("02c-agent-interrupted");
+          await button("关闭面板").click();
+          await input().fill("");
+          await call("manage", {
             projectId: pid,
             threadId: tid,
-            operation: "processOutput",
-            id: terminalProcess.id,
-            maxBytes: 4096,
+            operation: "processTerminate",
+            id: backgroundProcess.id,
           });
-          output = (result.chunks ?? [])
-            .map((chunk) => Buffer.from(chunk.dataBase64, "base64").toString())
-            .join("");
-          if (output.includes("AREAL_TERMINAL_OK")) break;
-        }
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.match(output, /AREAL_TERMINAL_OK/);
-      await shot("05-terminal");
-      await button("关闭面板").click();
-      checks.push("real Runtime PTY with input/output");
-      await openPanel("预览");
-      const { openMigrationPreview, closeHostPreview } = await import("./conversation-native.mjs");
-      let mode = "bundled";
-      if (packagedResources) {
-        const build = JSON.parse(
-          await readFile(join(packagedResources, "desktop-build.json"), "utf8"),
-        );
-        mode = build.browserRuntimeMode;
-        assert.equal(
-          mode,
-          existsSync(join(packagedResources, "areal-browser")) ? "bundled" : "external",
-        );
-        if (mode === "external") {
-          const core = JSON.parse(
-            await readFile(join(packagedResources, "areal-core/manifest.json"), "utf8"),
+          checks.push(
+            "Core children: compact 268px four-group resources, Escape/focus, running/completed/interrupted side conversations, switching/closing preserve parent and composer draft",
           );
-          assert.match(build.browserRuntime?.descriptorSha256, /^[a-f0-9]{64}$/);
-          assert.equal(core.browserRuntimeDescriptorSha256, build.browserRuntime.descriptorSha256);
-        }
-      }
-      await openMigrationPreview(page, previewUrl, mode);
-      if (mode === "bundled") {
-        await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
-        assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
-        checks.push("Host browser renders local page with no desktop bridge");
-      } else {
-        assert.deepEqual(previewLoads, []);
-        checks.push("External browser offers download and signed offline import before first use");
-      }
-      await shot("06-preview");
-      await closeHostPreview(page);
-      await button("设置").click();
-      await button("手机连接").click();
-      await shot("06-mobile-settings");
-      await button("外观").click();
-      await shot("06-settings");
-      await button("返回应用").click();
-      checks.push("settings navigation and appearance");
-      await input().fill("保留未发送草稿");
-      // Turn 可先进入 inProgress；必须等本次请求抵达，不能复用之前 Goal 的完成回调。
-      finishBackground = undefined;
-      const beforeBackground = await readCoreThread({
-        binary,
-        env,
-        gui,
-        workspace,
-        project: project(await state()),
-        threadId: tid,
-      });
-      await call("send", { projectId: pid, threadId: tid, text: "后台持续执行" });
-      let backgroundThread;
-      await waitForSnapshot(async (s) => {
-        backgroundThread = await readCoreThread({
-          binary,
-          env,
-          gui,
-          workspace,
-          project: project(s),
-          threadId: tid,
-        });
-        return (
-          backgroundThread.turns.length === beforeBackground.turns.length + 1 &&
-          backgroundThread.turns.at(-1)?.status === "inProgress" &&
-          finishBackground
-        );
-      }, "background started");
-      const turnCount = backgroundThread.turns.length;
-      const backgroundTurnId = backgroundThread.turns.at(-1).id;
-      await page
-        .locator(`[data-turn-id="${backgroundTurnId}"][data-turn-status="inProgress"]`)
-        .waitFor();
-      const requestCount = received.length;
-      const adapter = await readFixtureHost(env);
-      const adapterAuth = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth.json"), "utf8"),
-      );
-      const applicationPid = app.process().pid;
-      await hideWindow();
-      process.kill(applicationPid, 0);
-      process.kill(adapter.pid, 0);
-      finishBackground();
-      await revealWindow();
-      await waitForSnapshot(async (s) => {
-        const record = JSON.parse(
-          await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-        );
-        return (
-          project(s)?.state?.connected &&
-          record.thread.turns.length === turnCount &&
-          record.thread.turns.at(-1)?.id === backgroundTurnId &&
-          record.thread.turns.at(-1)?.status === "completed"
-        );
-      }, "recover after window close");
-      await page
-        .locator(`[data-turn-id="${backgroundTurnId}"][data-turn-status="completed"]`)
-        .waitFor();
-      assert.equal(received.length, requestCount);
-      assert.equal(await input().textContent(), "保留未发送草稿");
-      await shot("07-background-recovered");
-      await button("任务资源").click();
-      await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
-      await agentsPanel.locator(`[data-agent-id="${doneChild.id}"]`).click();
-      await page
-        .locator(`[data-agent-conversation="${doneChild.id}"] [data-turn-status=completed]`)
-        .waitFor();
-      // 重新挂载的已完成过程组默认收起，先展开再等恢复的工具记录出现。
-      const restoredProgress = donePane.locator(
-        '[data-testid="turn-elapsed"] button[aria-expanded], .turn-progress-summary',
-      );
-      if ((await restoredProgress.getAttribute("aria-expanded")) === "false")
-        await restoredProgress.click();
-      await donePane.locator(".tool-event").first().waitFor();
-      assert.equal(
-        await agentsPanel
-          .locator(`header [data-agent-avatar="${doneChild.id}"]`)
-          .getAttribute("src"),
-        doneAvatar,
-      );
-      assert.equal(received.length, requestCount);
-      await shot("07a-agent-restored");
-      await button("关闭面板").click();
-      checks.push(
-        "child messages/tools and local avatar identity restore after window reopen without provider replay",
-      );
-      checks.push(
-        "window close preserves the application and running Core turn; reopen restores history/draft without replay",
-      );
-      const subscription = await call("chatgpt", { operation: "status", provider: "openai" });
-      assert.equal(subscription.state, "signed_out");
-      assert.equal(subscription.authenticated, false);
-      assert.ok(subscription.sourceId);
-      process.kill(adapter.pid, "SIGKILL");
-      for (let i = 0; i < 100; i++) {
-        try {
+          const executionList = await call("manage", {
+            projectId: pid,
+            parentThreadId: tid,
+            operation: "executions",
+            offset: 0,
+            limit: 50,
+          });
+          const execution = executionList.data.find((item) => item.threadId === doneChild.id);
+          assert.ok(execution?.executionId);
+          assert.equal(execution.settled, true);
+          assert.equal(execution.verification.status, "notRun");
+          assert.equal(execution.delivery.status, "notRequired");
+          await button("任务操作").click();
+          await page.getByRole("menuitem", { name: "查看调用轨迹", exact: true }).waitFor();
+          assert.deepEqual(await page.getByRole("menuitem").allTextContents(), [
+            "反馈问题",
+            "查看调用轨迹",
+          ]);
+          await page.keyboard.press("Escape");
+          checks.push(
+            "delegation inspection preserves distinct verification/delivery states; current child resources remain navigable and task actions expose feedback and call trace",
+          );
+          return { resources, agentsPanel, doneChild, donePane, doneAvatar };
+        },
+        async turns() {
+          await send("审批写入");
+          await button("允许一次").click();
+          await waitForSnapshot(
+            (s) => current(s).turns.at(-1)?.status === "completed",
+            "approved write",
+          );
+          assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), "approved once");
+          await send("需要问答");
+          const questionTurnId = current(await state()).turns.at(-1).id;
+          await page.getByRole("radio", { name: /最小修改/ }).click();
+          await page
+            .getByRole("region", { name: "需要你的回答", exact: true })
+            .getByRole("button", { name: "发送", exact: true })
+            .click();
+          await waitForSnapshot(async () => {
+            const record = JSON.parse(
+              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+            );
+            const turn = record.thread.turns.at(-1);
+            return turn?.id === questionTurnId && turn.status === "completed";
+          }, "question resumed");
+          await page
+            .locator(`[data-turn-id="${questionTurnId}"][data-turn-status="completed"]`)
+            .waitFor();
+          checks.push("tool approval executes filesystem write; question reply resumes same turn");
+          await send("等待停止");
+          await waitForSnapshot((s) => current(s).turns.at(-1)?.status === "inProgress", "running");
+          await call("stop", {
+            projectId: pid,
+            threadId: tid,
+            turnId: current(await state()).turns.at(-1).id,
+            requestId: randomUUID(),
+          });
+          await waitForSnapshot((s) => current(s).turns.at(-1)?.status !== "inProgress", "stopped");
+          checks.push("explicit turn cancellation");
+          // 未完成的目标必须先暂停并结算，清除后同一聊天仍能接受普通消息。
+          const beforeGoal = await call("manage", {
+            projectId: pid,
+            threadId: tid,
+            operation: "goal",
+          });
+          await call("manage", {
+            projectId: pid,
+            threadId: tid,
+            operation: "goalCreate",
+            objective: "后台持续执行",
+            expectedRevision: beforeGoal.revision,
+            maxTurns: 3,
+          });
+          await waitForSnapshot(
+            (s) => current(s).goals?.goal?.status === "active" && !!finishBackground,
+            "goal running",
+          );
+          assert.equal(await button("清除目标").isDisabled(), true);
+          await button("暂停目标").click();
+          await waitForSnapshot(
+            (s) => current(s).goals?.goal?.settling === true,
+            "goal cancellation settling",
+          );
+          assert.equal(await button("清除目标").isDisabled(), true);
+          const goalTurnId = current(await state()).turns.at(-1).id;
+          finishBackground();
+          let settledGoalTurn;
+          await waitForSnapshot(async () => {
+            const record = JSON.parse(
+              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+            );
+            settledGoalTurn = record.thread.turns.find((turn) => turn.id === goalTurnId);
+            return (
+              record.thread.goals?.goal?.status === "paused" &&
+              !record.thread.goals.goal.settling &&
+              settledGoalTurn &&
+              settledGoalTurn.status !== "inProgress" &&
+              (await button("清除目标").isEnabled())
+            );
+          }, "goal paused and settled");
+          await page
+            .locator(`[data-turn-id="${goalTurnId}"][data-turn-status="${settledGoalTurn.status}"]`)
+            .waitFor();
+          await button("清除目标").click();
+          await waitForSnapshot(
+            (s) => current(s).goals?.goal === null && !project(s).pending.length,
+            "unfinished goal cleared",
+          );
+          await send("目标清除后发送普通消息");
+          await waitForSnapshot(
+            (s) => current(s).turns.at(-1)?.status === "completed",
+            "message after clearing goal",
+          );
+          assert.equal(
+            await page.locator('[data-testid="feedback-notice"][data-tone="error"]').count(),
+            0,
+          );
+          assert.equal(current(await state()).goals.goal, null);
+          checks.push(
+            "unfinished Goal pause settles before clear; same chat accepts a normal message after clear",
+          );
+        },
+        async workspace() {
+          await openPanel("文件");
+          await page.getByRole("treeitem", { name: "hello.ts", exact: true }).click();
+          await button("文件更多").click();
+          await page.getByRole("menuitem", { name: "编辑代码", exact: true }).click();
+          await page
+            .getByLabel("编辑 hello.ts", { exact: true })
+            .fill('export const hello = "edited";\n');
+          await button("保存").click();
+          await page.getByText("文件已保存", { exact: true }).waitFor();
+          assert.match(await readFile(join(workspace, "hello.ts"), "utf8"), /edited/);
+          await shot("03-files");
+          await openPanel("改动");
+          await shot("04-diff");
+          await button("关闭面板").click();
+          checks.push("native file edit and Git diff panel");
+          const before = await call("manage", {
+            projectId: pid,
+            threadId: tid,
+            operation: "processes",
+          });
+          const existing = new Set(before.data.map(({ id }) => id));
+          await openPanel("终端");
+          const terminal = page.locator(".xterm-helper-textarea");
+          await page.locator(".terminal-pane .xterm-screen").waitFor();
+          await terminal.waitFor({ state: "attached" });
+          let terminalProcess;
+          await waitForSnapshot(async () => {
+            const records = await call("manage", {
+              projectId: pid,
+              threadId: tid,
+              operation: "processes",
+            });
+            const process = records.data.find((item) => !existing.has(item.id));
+            if (process?.state === "failed") assert.fail(JSON.stringify(process));
+            if (process?.state !== "running" || !process.processId) return false;
+            terminalProcess = process;
+            return true;
+          }, "UI terminal Runtime process running");
+          await page.waitForFunction(
+            (id) =>
+              [...document.querySelectorAll(".terminal-pane [data-terminal-id]")].some(
+                (element) => element.getAttribute("data-terminal-id") === id,
+              ),
+            terminalProcess.id,
+          );
+          await waitForSnapshot(async () => {
+            const result = await call("manage", {
+              projectId: pid,
+              threadId: tid,
+              operation: "processOutput",
+              id: terminalProcess.id,
+              maxBytes: 4096,
+            });
+            const text = (result.chunks ?? [])
+              .map((chunk) => Buffer.from(chunk.dataBase64, "base64").toString())
+              .join("");
+            return /(?:^|[\r\n])[^\r\n]*[#$%>]\s*$/.test(stripVTControlCharacters(text));
+          }, "UI terminal shell prompt ready");
+          await terminal.focus();
+          await terminal.pressSequentially("printf 'AREAL_TERMINAL_OK\\n'");
+          await terminal.press("Enter");
+          let output = "";
+          for (let i = 0; i < 100; i++) {
+            const processes = await call("manage", {
+              projectId: pid,
+              threadId: tid,
+              operation: "processes",
+            });
+            if (processes.data?.length) {
+              const result = await call("manage", {
+                projectId: pid,
+                threadId: tid,
+                operation: "processOutput",
+                id: terminalProcess.id,
+                maxBytes: 4096,
+              });
+              output = (result.chunks ?? [])
+                .map((chunk) => Buffer.from(chunk.dataBase64, "base64").toString())
+                .join("");
+              if (output.includes("AREAL_TERMINAL_OK")) break;
+            }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          assert.match(output, /AREAL_TERMINAL_OK/);
+          await shot("05-terminal");
+          await button("关闭面板").click();
+          checks.push("real Runtime PTY with input/output");
+          await openPanel("预览");
+          const { openMigrationPreview, closeHostPreview } =
+            await import("./conversation-native.mjs");
+          let mode = "bundled";
+          if (packagedResources) {
+            const build = JSON.parse(
+              await readFile(join(packagedResources, "desktop-build.json"), "utf8"),
+            );
+            mode = build.browserRuntimeMode;
+            assert.equal(
+              mode,
+              existsSync(join(packagedResources, "areal-browser")) ? "bundled" : "external",
+            );
+            if (mode === "external") {
+              const core = JSON.parse(
+                await readFile(join(packagedResources, "areal-core/manifest.json"), "utf8"),
+              );
+              assert.match(build.browserRuntime?.descriptorSha256, /^[a-f0-9]{64}$/);
+              assert.equal(
+                core.browserRuntimeDescriptorSha256,
+                build.browserRuntime.descriptorSha256,
+              );
+            }
+          }
+          await openMigrationPreview(page, previewUrl, mode);
+          if (mode === "bundled") {
+            await waitForSnapshot(() => previewLoads.length, "isolated page loaded");
+            assert.deepEqual(previewLoads, ["/preview/loaded/undefined"]);
+            checks.push("Host browser renders local page with no desktop bridge");
+          } else {
+            assert.deepEqual(previewLoads, []);
+            checks.push(
+              "External browser offers download and signed offline import before first use",
+            );
+          }
+          await shot("06-preview");
+          await closeHostPreview(page);
+          await button("设置").click();
+          await button("手机连接").click();
+          await shot("06-mobile-settings");
+          await button("外观").click();
+          await shot("06-settings");
+          await button("返回应用").click();
+          checks.push("settings navigation and appearance");
+        },
+        async background() {
+          await input().fill("保留未发送草稿");
+          // Turn 可先进入 inProgress；必须等本次请求抵达，不能复用之前 Goal 的完成回调。
+          finishBackground = undefined;
+          const beforeBackground = await readCoreThread({
+            binary,
+            env,
+            gui,
+            workspace,
+            project: project(await state()),
+            threadId: tid,
+          });
+          await call("send", { projectId: pid, threadId: tid, text: "后台持续执行" });
+          let backgroundThread;
+          await waitForSnapshot(async (s) => {
+            backgroundThread = await readCoreThread({
+              binary,
+              env,
+              gui,
+              workspace,
+              project: project(s),
+              threadId: tid,
+            });
+            return (
+              backgroundThread.turns.length === beforeBackground.turns.length + 1 &&
+              backgroundThread.turns.at(-1)?.status === "inProgress" &&
+              finishBackground
+            );
+          }, "background started");
+          const turnCount = backgroundThread.turns.length;
+          const backgroundTurnId = backgroundThread.turns.at(-1).id;
+          await page
+            .locator(`[data-turn-id="${backgroundTurnId}"][data-turn-status="inProgress"]`)
+            .waitFor();
+          const requestCount = received.length;
+          const adapter = await readFixtureHost(env);
+          const adapterAuth = JSON.parse(
+            await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth.json"), "utf8"),
+          );
+          const applicationPid = app.process().pid;
+          await hideWindow();
+          process.kill(applicationPid, 0);
           process.kill(adapter.pid, 0);
-        } catch {
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.throws(
-        () => process.kill(adapter.pid, 0),
-        (error) => error.code === "ESRCH",
-        "the fault-injected adapter has exited",
-      );
-      await waitForSnapshot(
-        (s) => s.connection?.state !== "ready",
-        "observe adapter disconnection",
-      );
-      const started = await page.evaluate(() =>
-        window.arealDesktop.hostLifecycle({ operation: "start" }),
-      );
-      assert.equal(started.ok, true, JSON.stringify(started.error));
-      await waitForSnapshot(async (s) => {
-        const next = await readFixtureHost(env).catch(() => null);
-        return next && next.pid !== adapter.pid && project(s)?.state?.connected;
-      }, "recover after adapter exit");
-      const recoveredAuth = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth.json"), "utf8"),
-      );
-      const restored = await call("chatgpt", { operation: "status", provider: "openai" });
-      assert.equal(restored.sourceId, subscription.sourceId);
-      assert.equal(restored.state, "signed_out");
-      assert.equal(restored.authenticated, false);
-      await send("适配器重连后继续");
-      let continuedTurn;
-      await waitForSnapshot(async () => {
-        const record = JSON.parse(
-          await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-        );
-        continuedTurn = record.thread.turns.at(-1);
-        return (
-          record.thread.turns.length === turnCount + 1 &&
-          continuedTurn?.id !== backgroundTurnId &&
-          continuedTurn?.status === "completed"
-        );
-      }, "continued after adapter exit");
-      await page
-        .locator(`[data-turn-id="${continuedTurn.id}"][data-turn-status="completed"]`)
-        .waitFor();
-      const publicState = JSON.stringify(await state());
-      assert.ok(!publicState.includes(recoveredAuth.token));
-      assert.ok(!publicState.includes(adapterAuth.token));
-      checks.push(
-        "adapter restart reuses Core history and local capability; no tokens exposed in renderer snapshot",
-      );
-      const beforeQuit = (await services()).filter(
-        (record) => record.workspace === workspace && record.state !== "stopped",
-      );
-      assert.ok(beforeQuit.length > 0, "cold reopen starts from a real live GUI service");
-      const beforeQuitHost = await hostIdentity();
-      const beforeQuitHostRecord = await readFixtureHost(env);
-      const beforeQuitThread = JSON.parse(
-        await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-      ).thread;
-      assert.equal(beforeQuitThread.turns.length, turnCount + 1);
-      const requestsBeforeQuit = received.length;
-      // 桌面普通退出先记录 release 请求，等同代 Host 完成 ifIdle 停止后再继续冷启动。
-      await input().fill("冷启动保留草稿");
-      await quit();
-      await waitForApplicationStop(beforeQuit);
-      const release = JSON.parse(
-        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "release.json"), "utf8"),
-      );
-      assert.equal(release.generation, beforeQuitHost.generation);
-      assert.match(release.stopRequestId, /^[0-9a-f-]{36}$/);
-      await waitForSnapshotAfterQuit(
-        async () => !(await readFixtureHost(env)),
-        "GUI exit removes the completed Host descriptor",
-      );
-      await waitForSnapshotAfterQuit(() => {
-        try {
-          process.kill(beforeQuitHostRecord.pid, 0);
-          return false;
-        } catch (error) {
-          if (error.code === "ESRCH") return true;
-          throw error;
-        }
-      }, "GUI exit stops the Desktop-owned Host process");
-      await launch();
-      await waitForSnapshot(
-        (s) => project(s)?.state?.connected,
-        "cold application reconnects to the project",
-      );
-      const reopenedHost = await hostIdentity();
-      assert.notEqual(
-        reopenedHost.generation,
-        beforeQuitHost.generation,
-        "cold reopen starts a new Desktop-owned Host generation",
-      );
-      await page.locator(`[data-testid="areal-workbench"][data-thread-id="${tid}"]`).waitFor();
-      const reopenedThread = JSON.parse(
-        await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
-      ).thread;
-      assert.deepEqual(
-        reopenedThread.turns.map(({ id, status }) => ({ id, status })),
-        beforeQuitThread.turns.map(({ id, status }) => ({ id, status })),
-      );
-      const lastTurn = beforeQuitThread.turns.at(-1);
-      await page
-        .locator(`[data-turn-id="${lastTurn.id}"][data-turn-status="${lastTurn.status}"]`)
-        .waitFor();
-      assert.equal(
-        received.length,
-        requestsBeforeQuit,
-        "cold application reopen never replays model requests",
-      );
-      assert.equal(await input().textContent(), "冷启动保留草稿");
-      checks.push(
-        "application exit releases and stops its idle Host generation; cold reopen starts a new Host generation and restores history and draft without replay",
-      );
-      const scheduledOwner = await call("projectless", {
-        operation: "prepare",
-        requestId: randomUUID(),
-      });
-      await writeFile(
-        join(scheduledOwner.cwd, "hello.ts"),
-        await readFile(join(workspace, "hello.ts")),
-      );
-      const scheduled = await call("manage", {
-        projectId: scheduledOwner.projectId,
-        operation: "taskCreate",
-        mode: "scheduled",
-        objective: "检查当前项目",
-        interactionMode: "interactive",
-        schedule: { at: Math.floor(Date.now() / 1000) + 3 },
-        maxTurns: 1,
-        maxActiveSeconds: 60,
-      });
-      assert.ok(scheduled.id);
-      await hideWindow();
-      await new Promise((r) => setTimeout(r, 4500));
-      await revealWindow();
-      await waitForSnapshot((s) => project(s)?.state?.connected, "scheduled task reconnect");
-      let task;
-      for (let i = 0; i < 100; i++) {
-        task = await call("manage", {
-          projectId: scheduledOwner.projectId,
-          operation: "task",
-          taskId: scheduled.id,
-        });
-        if (task.runs?.length && !["running", "queued"].includes(task.runs.at(-1).status)) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.equal(task.runs.length, 1);
-      assert.ok(!["running", "queued"].includes(task.runs[0].status));
-      await call("manage", {
-        projectId: scheduledOwner.projectId,
-        operation: "taskCancel",
-        taskId: task.id,
-        expectedRevision: task.revision,
-      });
-      await button("定时任务").click();
-      await shot("08-tasks");
-      checks.push("window close preserves one scheduled execution and its run history");
-    }
+          finishBackground();
+          await revealWindow();
+          await waitForSnapshot(async (s) => {
+            const record = JSON.parse(
+              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+            );
+            return (
+              project(s)?.state?.connected &&
+              record.thread.turns.length === turnCount &&
+              record.thread.turns.at(-1)?.id === backgroundTurnId &&
+              record.thread.turns.at(-1)?.status === "completed"
+            );
+          }, "recover after window close");
+          await page
+            .locator(`[data-turn-id="${backgroundTurnId}"][data-turn-status="completed"]`)
+            .waitFor();
+          assert.equal(received.length, requestCount);
+          assert.equal(await input().textContent(), "保留未发送草稿");
+          await shot("07-background-recovered");
+          checks.push(
+            "window close preserves the application and running Core turn; reopen restores history/draft without replay",
+          );
+          return { adapter, adapterAuth, turnCount, backgroundTurnId, requestCount };
+        },
+        async restoreChildren(
+          { resources, agentsPanel, doneChild, donePane, doneAvatar },
+          { requestCount },
+        ) {
+          await button("任务资源").click();
+          await resources.getByRole("button", { name: /^查看全部子代理（3） / }).click();
+          await agentsPanel.locator(`[data-agent-id="${doneChild.id}"]`).click();
+          await page
+            .locator(`[data-agent-conversation="${doneChild.id}"] [data-turn-status=completed]`)
+            .waitFor();
+          // 重新挂载的已完成过程组默认收起，先展开再等恢复的工具记录出现。
+          const restoredProgress = donePane.locator(
+            '[data-testid="turn-elapsed"] button[aria-expanded], .turn-progress-summary',
+          );
+          if ((await restoredProgress.getAttribute("aria-expanded")) === "false")
+            await restoredProgress.click();
+          await donePane.locator(".tool-event").first().waitFor();
+          assert.equal(
+            await agentsPanel
+              .locator(`header [data-agent-avatar="${doneChild.id}"]`)
+              .getAttribute("src"),
+            doneAvatar,
+          );
+          assert.equal(received.length, requestCount);
+          await shot("07a-agent-restored");
+          await button("关闭面板").click();
+          checks.push(
+            "child messages/tools and local avatar identity restore after window reopen without provider replay",
+          );
+        },
+        async recovery({ adapter, adapterAuth, turnCount, backgroundTurnId }) {
+          const subscription = await call("chatgpt", { operation: "status", provider: "openai" });
+          assert.equal(subscription.state, "signed_out");
+          assert.equal(subscription.authenticated, false);
+          assert.ok(subscription.sourceId);
+          process.kill(adapter.pid, "SIGKILL");
+          for (let i = 0; i < 100; i++) {
+            try {
+              process.kill(adapter.pid, 0);
+            } catch {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          assert.throws(
+            () => process.kill(adapter.pid, 0),
+            (error) => error.code === "ESRCH",
+            "the fault-injected adapter has exited",
+          );
+          await waitForSnapshot(
+            (s) => s.connection?.state !== "ready",
+            "observe adapter disconnection",
+          );
+          const started = await page.evaluate(() =>
+            window.arealDesktop.hostLifecycle({ operation: "start" }),
+          );
+          assert.equal(started.ok, true, JSON.stringify(started.error));
+          await waitForSnapshot(async (s) => {
+            const next = await readFixtureHost(env).catch(() => null);
+            return next && next.pid !== adapter.pid && project(s)?.state?.connected;
+          }, "recover after adapter exit");
+          const recoveredAuth = JSON.parse(
+            await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/auth.json"), "utf8"),
+          );
+          const restored = await call("chatgpt", { operation: "status", provider: "openai" });
+          assert.equal(restored.sourceId, subscription.sourceId);
+          assert.equal(restored.state, "signed_out");
+          assert.equal(restored.authenticated, false);
+          await send("适配器重连后继续");
+          let continuedTurn;
+          await waitForSnapshot(async () => {
+            const record = JSON.parse(
+              await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+            );
+            continuedTurn = record.thread.turns.at(-1);
+            return (
+              record.thread.turns.length === turnCount + 1 &&
+              continuedTurn?.id !== backgroundTurnId &&
+              continuedTurn?.status === "completed"
+            );
+          }, "continued after adapter exit");
+          await page
+            .locator(`[data-turn-id="${continuedTurn.id}"][data-turn-status="completed"]`)
+            .waitFor();
+          const publicState = JSON.stringify(await state());
+          assert.ok(!publicState.includes(recoveredAuth.token));
+          assert.ok(!publicState.includes(adapterAuth.token));
+          checks.push(
+            "adapter restart reuses Core history and local capability; no tokens exposed in renderer snapshot",
+          );
+          const beforeQuit = (await services()).filter(
+            (record) => record.workspace === workspace && record.state !== "stopped",
+          );
+          assert.ok(beforeQuit.length > 0, "cold reopen starts from a real live GUI service");
+          const beforeQuitHost = await hostIdentity();
+          const beforeQuitHostRecord = await readFixtureHost(env);
+          const beforeQuitThread = JSON.parse(
+            await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+          ).thread;
+          assert.equal(beforeQuitThread.turns.length, turnCount + 1);
+          const requestsBeforeQuit = received.length;
+          // 桌面普通退出先记录 release 请求，等同代 Host 完成 ifIdle 停止后再继续冷启动。
+          await input().fill("冷启动保留草稿");
+          await quit();
+          await waitForApplicationStop(beforeQuit);
+          const release = JSON.parse(
+            await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "release.json"), "utf8"),
+          );
+          assert.equal(release.generation, beforeQuitHost.generation);
+          assert.match(release.stopRequestId, /^[0-9a-f-]{36}$/);
+          await waitForSnapshotAfterQuit(
+            async () => !(await readFixtureHost(env)),
+            "GUI exit removes the completed Host descriptor",
+          );
+          await waitForSnapshotAfterQuit(() => {
+            try {
+              process.kill(beforeQuitHostRecord.pid, 0);
+              return false;
+            } catch (error) {
+              if (error.code === "ESRCH") return true;
+              throw error;
+            }
+          }, "GUI exit stops the Desktop-owned Host process");
+          await launch();
+          await waitForSnapshot(
+            (s) => project(s)?.state?.connected,
+            "cold application reconnects to the project",
+          );
+          const reopenedHost = await hostIdentity();
+          assert.notEqual(
+            reopenedHost.generation,
+            beforeQuitHost.generation,
+            "cold reopen starts a new Desktop-owned Host generation",
+          );
+          await page.locator(`[data-testid="areal-workbench"][data-thread-id="${tid}"]`).waitFor();
+          const reopenedThread = JSON.parse(
+            await readFile(join(scratch, "core", pid, "state", `${tid}.json`), "utf8"),
+          ).thread;
+          assert.deepEqual(
+            reopenedThread.turns.map(({ id, status }) => ({ id, status })),
+            beforeQuitThread.turns.map(({ id, status }) => ({ id, status })),
+          );
+          const lastTurn = beforeQuitThread.turns.at(-1);
+          await page
+            .locator(`[data-turn-id="${lastTurn.id}"][data-turn-status="${lastTurn.status}"]`)
+            .waitFor();
+          assert.equal(
+            received.length,
+            requestsBeforeQuit,
+            "cold application reopen never replays model requests",
+          );
+          assert.equal(await input().textContent(), "冷启动保留草稿");
+          checks.push(
+            "application exit releases and stops its idle Host generation; cold reopen starts a new Host generation and restores history and draft without replay",
+          );
+          const scheduledOwner = await call("projectless", {
+            operation: "prepare",
+            requestId: randomUUID(),
+          });
+          await writeFile(
+            join(scheduledOwner.cwd, "hello.ts"),
+            await readFile(join(workspace, "hello.ts")),
+          );
+          const scheduled = await call("manage", {
+            projectId: scheduledOwner.projectId,
+            operation: "taskCreate",
+            mode: "scheduled",
+            objective: "检查当前项目",
+            interactionMode: "interactive",
+            schedule: { at: Math.floor(Date.now() / 1000) + 3 },
+            maxTurns: 1,
+            maxActiveSeconds: 60,
+          });
+          assert.ok(scheduled.id);
+          await hideWindow();
+          const readTask = () =>
+            call("manage", {
+              projectId: scheduledOwner.projectId,
+              operation: "task",
+              taskId: scheduled.id,
+            });
+          // 在窗口隐藏期间读取原任务回执，避免重新激活后才执行也被判通过。
+          const hidden = await until(readTask, "scheduled run while hidden", {
+            timeout: 10000,
+            accept: (task) =>
+              task.runs?.length && !["running", "queued"].includes(task.runs.at(-1).status),
+          });
+          assert.equal(hidden.runs.length, 1);
+          await revealWindow();
+          await waitForSnapshot((s) => project(s)?.state?.connected, "scheduled task reconnect");
+          const task = await readTask();
+          assert.equal(task.runs.length, 1);
+          assert.ok(!["running", "queued"].includes(task.runs[0].status));
+          await call("manage", {
+            projectId: scheduledOwner.projectId,
+            operation: "taskCancel",
+            taskId: task.id,
+            expectedRevision: task.revision,
+          });
+          await button("定时任务").click();
+          await shot("08-tasks");
+          checks.push("window close preserves one scheduled execution and its run history");
+        },
+      },
+      mark,
+    );
   }
   assert.deepEqual(errors, []);
   passed = true;
@@ -2128,6 +2218,7 @@ try {
   await stopBrowser?.();
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
+  mark("through-cleanup", started);
   const sourceFiles = {};
   for (const path of execFileSync(
     "git",
@@ -2196,6 +2287,8 @@ try {
                           : journey
                             ? "conversation-journey"
                             : "migration",
+        migrationSelection: terminalMode || journey ? undefined : selection,
+        timings,
         scratch,
         frames: journey ? journey.frames() : frames,
         journeyEvents: journey && !nativeI18nMode ? "journey-events.json" : null,

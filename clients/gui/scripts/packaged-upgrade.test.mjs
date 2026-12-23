@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { installCandidate, checkUpgrade, checkPair } from "./packaged-upgrade-smoke.mjs";
+import {
+  proveUpgradeStop,
+  requestUpgradeStop,
+  installCandidate,
+  checkUpgrade,
+  checkPair,
+} from "./packaged-upgrade-smoke.mjs";
 
 const a = {
   bundleId: "org.areal.harness.gui",
@@ -149,4 +155,52 @@ test("rejects single-instance forwarding, absent frames, late monitoring and cle
     { terminal: { state: "completed", survivors: [19] } },
   ])
     assert.throws(() => checkUpgrade({ ...report, ...patch }));
+});
+
+test("upgrade explicitly confirms Host stop instead of releasing only the desktop", async () => {
+  const dialog = { showMessageBox: async () => ({ response: 0 }) };
+  let confirmation;
+  const stop = {
+    enabled: true,
+    click() {
+      confirmation = dialog.showMessageBox();
+    },
+  };
+  requestUpgradeStop({
+    app: { quit: () => assert.fail("ordinary quit cannot prove an explicit Host stop") },
+    Menu: {
+      getApplicationMenu: () => ({
+        getMenuItemById: (id) => (id === "host-stop-and-quit" ? stop : null),
+      }),
+    },
+    dialog,
+  });
+  assert.equal((await confirmation)?.response, 1);
+});
+
+test("only a completed original stop can proceed to clean exit and lease proof", async () => {
+  const reference = { hostId: "host", generation: "old", requestId: "req", strategy: "cancel" };
+  const receipt = { ...reference, state: "completed" };
+  const events = [];
+  const prove = (result) =>
+    proveUpgradeStop("binary", reference, {
+      async readOfflineHostReceipt(binary, target) {
+        assert.equal(target, reference);
+        events.push("receipt");
+        return result;
+      },
+      async waitReleased(binary, target) {
+        assert.equal(target, reference);
+        events.push("released");
+      },
+    });
+  for (const invalid of [
+    undefined,
+    ...Object.keys(receipt).map((key) => ({ ...receipt, [key]: "other" })),
+  ]) {
+    await assert.rejects(prove(invalid), assert.AssertionError);
+    assert.deepEqual(events.splice(0), ["receipt"]);
+  }
+  assert.equal(await prove(receipt), receipt);
+  assert.deepEqual(events, ["receipt", "released"]);
 });
