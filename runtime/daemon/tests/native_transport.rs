@@ -2,6 +2,96 @@ use areal_runtime_protocol::*;
 use std::{process::Stdio, time::Duration};
 use tokio::process::Command;
 
+fn daemon_command() -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        // 与产品启动桥接一致，由系统父进程启动本地原生程序，保留原退出状态和管道。
+        let mut command = Command::new("/usr/bin/python3");
+        command.args(["-I", "-S", "-c", "import subprocess,sys; r=subprocess.run(sys.argv[1:]).returncode; sys.exit(r if r>=0 else 128-r)"]);
+        command.arg(env!("CARGO_BIN_EXE_areal-runtime"));
+        command
+    }
+    #[cfg(not(target_os = "macos"))]
+    Command::new(env!("CARGO_BIN_EXE_areal-runtime"))
+}
+
+#[tokio::test]
+async fn task_issue_is_bound_to_direct_argv_and_refreshed_on_workspace_reopen() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let deployment = tempfile::tempdir().unwrap();
+    let tool = deployment.path().join("task-tool");
+    std::fs::write(
+        &tool,
+        b"#!/bin/sh\ntest \"${MULTICA_ISSUE_ID-unset}\" = \"$1\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let tool = tool.to_str().unwrap();
+
+    for issue in [Some("issue-a"), None, Some("")] {
+        let mut command = daemon_command();
+        command.env_clear().env("PATH", "/usr/bin:/bin");
+        if let Some(value) = issue {
+            command.env("MULTICA_ISSUE_ID", value);
+        }
+        let mut daemon = command
+            .arg("--workspace")
+            .arg(workspace.path())
+            .args([
+                "--sandbox-profile",
+                "full-access",
+                "--task-credential-command",
+                tool,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let client = areal_runtime_client::Client::connect(
+            daemon.stdout.take().unwrap(),
+            daemon.stdin.take().unwrap(),
+        )
+        .await
+        .unwrap();
+        let expected = issue.filter(|v| !v.is_empty()).unwrap_or("unset");
+        for argv in [
+            vec![tool, expected],
+            vec!["/bin/sh", tool, "unset"],
+            vec!["/bin/bash", tool, "unset"],
+            vec!["/usr/bin/env", tool, "unset"],
+            vec![
+                "/usr/bin/python3",
+                "-I",
+                "-S",
+                "-c",
+                "import os,sys; sys.exit('MULTICA_ISSUE_ID' in os.environ)",
+            ],
+        ] {
+            let process = client
+                .start(StartProcess {
+                    operation_id: client.operation_id(),
+                    scope_id: client.info().root_scope_id.clone(),
+                    argv: argv.iter().map(|s| s.to_string()).collect(),
+                    cwd: "workspace://repo".into(),
+                    required_read_path: None,
+                    env: Default::default(),
+                    tty: false,
+                    pipe_stdin: false,
+                    detach: false,
+                    limits: Default::default(),
+                })
+                .await
+                .unwrap();
+            let result = client.wait(&process.process_id).await.unwrap();
+            assert_eq!(result.exit_code, Some(0), "{argv:?}");
+        }
+        client.shutdown().await.unwrap();
+        assert!(daemon.wait().await.unwrap().success());
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn desktop_path_runs_installed_tools_in_parent_and_read_only_child() {
@@ -289,15 +379,7 @@ async fn git_identity_and_ssh_agent_follow_effective_scope_permissions() {
     // 签名时磁盘只剩公钥，成功必须来自 agent，不能被私钥文件回退掩盖。
     std::fs::remove_file(&key).unwrap();
     for protected in [false, true] {
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let mut command = Command::new("/usr/bin/python3");
-            command.args(["-I", "-S", "-c", "import subprocess,sys; r=subprocess.run(sys.argv[1:]).returncode; sys.exit(r if r>=0 else 128-r)"]);
-            command.arg(env!("CARGO_BIN_EXE_areal-runtime"));
-            command
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(env!("CARGO_BIN_EXE_areal-runtime"));
+        let mut command = daemon_command();
         if protected {
             command.arg("--read-only-path").arg(&home);
         }
@@ -433,17 +515,7 @@ async fn git_identity_and_ssh_agent_follow_effective_scope_permissions() {
 #[tokio::test]
 async fn native_hook_group_allows_progress_without_releasing_foreign_exclusion() {
     let dir = tempfile::tempdir().unwrap();
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        // 与产品启动桥接一致，由系统父进程启动本地原生程序，保留原退出状态和管道。
-        let mut command = Command::new("/usr/bin/python3");
-        command.args(["-I", "-S", "-c", "import subprocess,sys; r=subprocess.run(sys.argv[1:]).returncode; sys.exit(r if r>=0 else 128-r)"]);
-        command.arg(env!("CARGO_BIN_EXE_areal-runtime"));
-        command
-    };
-    #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(env!("CARGO_BIN_EXE_areal-runtime"));
-    let mut daemon = command
+    let mut daemon = daemon_command()
         .arg("--workspace")
         .arg(dir.path())
         .args([

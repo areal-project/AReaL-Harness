@@ -120,6 +120,9 @@ async fn main() -> Result<()> {
     if !config.task_credential_commands.is_empty() {
         for name in areal_runtime_host_tools::TASK_CREDENTIAL_ENVIRONMENT {
             if let Ok(value) = std::env::var(name) {
+                if name == "MULTICA_ISSUE_ID" && value.is_empty() {
+                    continue;
+                }
                 anyhow::ensure!(
                     value.len() <= 4096 && !value.contains('\0'),
                     "invalid task environment value"
