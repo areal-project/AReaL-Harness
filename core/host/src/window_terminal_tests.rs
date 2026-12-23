@@ -21,7 +21,7 @@ impl Core {
             let result = match q["method"].as_str().unwrap() {
                 "initialize" => json!({}),
                 "areal/capabilities" => {
-                    json!({"apiVersion":"areal.core.v1","methods":["areal/process/start","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
+                    json!({"apiVersion":"areal.core.v1","methods":["areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
                 }
                 "thread/read" => {
                     json!({"thread":{"id":"t","sessionId":"t","cwd":workspace,"conversation":{"kind":"ordinary","policy":{"kind":"ordinaryV1"}},"desktop":{"archived":false}}})
@@ -41,6 +41,12 @@ impl Core {
                         serde_json::from_value(q["params"].clone()).unwrap();
                     self.receipts.borrow_mut().insert(id.clone(),json!({"requestId":id,"method":"areal/process/start","threadId":"t","identity":"terminal-store","digest":storage::digest(&serde_json::to_vec(&params).unwrap()),"status":"completed","operation":{"requestId":id,"method":"areal/process/start","target":{"kind":"thread","threadId":"t"}},"result":result}));
                     result
+                }
+                "areal/process/terminate" => {
+                    let id = q["params"]["id"].as_str().unwrap();
+                    assert!(owned.iter().any(|process| process == id));
+                    self.processes.borrow_mut().insert(id.into(), true);
+                    json!({"accepted":true,"operationId":"terminated"})
                 }
                 "areal/process/list" => {
                     json!({"data":self.processes.borrow().iter().map(|(id,clean)|json!({"id":id,"processId":"handle","argv":["/bin/sh"],"inputs":[],"cleanupConfirmed":clean})).collect::<Vec<_>>()})
@@ -147,7 +153,7 @@ async fn check_windows() {
     let close = host
         .schedules
         .connections
-        .connect_test_core(host.clone(), id, service)
+        .connect_test_core(host.clone(), id, service.clone())
         .await
         .unwrap();
     let client = uuid::Uuid::new_v4().to_string();
@@ -166,6 +172,36 @@ async fn check_windows() {
     drop(first);
     let mut resumed = window(&f, &profile, &client, 1).await;
     let mut next = window(&f, &profile, &client, 2).await;
+    for op in [
+        "processes",
+        "process",
+        "processWait",
+        "processOutput",
+        "processSubmission",
+        "processWrite",
+        "processResize",
+        "processCloseStdin",
+        "processTerminate",
+        "processStart",
+    ] {
+        let mut request = json!({"projectId":alias,"threadId":"t","operation":op,"requestId":uuid::Uuid::new_v4()});
+        if op == "processStart" {
+            request["tty"] = json!(true);
+            request["terminal"] = json!(true);
+        } else {
+            request["id"] = json!(original);
+        }
+        write(&mut next,json!({"version":1,"id":"bypass","method":"desktop.command","params":{"command":"manage","request":request}})).await;
+        let reply = read(&mut next).await;
+        assert_eq!(reply["error"]["code"], "FORBIDDEN", "{op}: {reply}");
+    }
+    let mut unbound = start(&alias, &uuid::Uuid::new_v4().to_string(), 80);
+    unbound["params"].as_object_mut().unwrap().remove("argv");
+    unbound["params"]["guiOwned"] = json!(false);
+    unbound["params"]["terminal"] = json!(true);
+    write(&mut next, unbound).await;
+    assert_eq!(read(&mut next).await["error"]["code"], "FORBIDDEN");
+    assert_eq!(core.processes.borrow().len(), 1);
     let second = uuid::Uuid::new_v4().to_string();
     write(&mut next, start(&alias, &second, 80)).await;
     let reply = read(&mut next).await;
@@ -191,16 +227,81 @@ async fn check_windows() {
     tokio::time::timeout(Duration::from_secs(2), core.starting.notified())
         .await
         .unwrap();
-    let start = Instant::now();
+    let began = Instant::now();
+    // 宽限清理先等到写锁，显式关闭排在其后。两者都须确认关闭且旧身份不可再绑定。
+    let grace = registry.finish(&host, key(2), false);
+    tokio::pin!(grace);
+    tokio::select! {biased;_=&mut grace=>panic!("start barrier bypassed"),_=tokio::task::yield_now()=>{}}
     let settle = registry.settle(&host, key(2));
     tokio::pin!(settle);
     tokio::select! {biased;_=&mut settle=>panic!("start barrier bypassed"),_=tokio::task::yield_now()=>{}}
     core.resume.notify_one();
-    let receipt = settle.await.unwrap();
+    let (expired, settled) = tokio::join!(grace, settle);
+    let receipt = settled.unwrap();
+    assert_eq!(expired.unwrap(), receipt);
+    assert!(registry.bind(key(2), source.clone(), "late").is_err());
     assert_eq!(receipt["cleanupConfirmed"], true, "{receipt}");
     assert_eq!(receipt["terminals"], 2);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(began.elapsed() < Duration::from_secs(1));
     assert!(core.processes.borrow().values().all(|v| *v));
     assert_eq!(registry.settle(&host, key(2)).await.unwrap(), receipt);
+    // 派发前拒绝和已确认终止均不再占用退出屏障。
+    let mut third_window = window(&f, &profile, &client, 3).await;
+    let mut invalid = start(&alias, &uuid::Uuid::new_v4().to_string(), 80);
+    invalid["params"].as_object_mut().unwrap().remove("argv");
+    invalid["params"]["tty"] = json!(false);
+    invalid["params"]["terminal"] = json!(true);
+    write(&mut third_window, invalid).await;
+    assert!(read(&mut third_window).await["error"].is_object());
+    let target = uuid::Uuid::new_v4().to_string();
+    write(&mut third_window, start(&alias, &target, 80)).await;
+    assert_eq!(
+        read(&mut third_window).await["result"]["receipt"]["id"],
+        target
+    );
+    write(&mut third_window, json!({"version":1,"method":"manage.command","id":"terminate","commandId":uuid::Uuid::new_v4(),"params":{"guiOwned":true,"operation":"processTerminate","threadId":"t","projectId":alias,"requestId":uuid::Uuid::new_v4(),"id":target}})).await;
+    let reply = read(&mut third_window).await;
+    assert_eq!(reply["result"]["receipt"]["accepted"], true, "{reply}");
+    assert_eq!(
+        registry.settle(&host, key(3)).await.unwrap()["terminals"],
+        0
+    );
+
+    let mut fourth = window(&f, &profile, &client, 4).await;
+    let before = uuid::Uuid::new_v4().to_string();
+    write(&mut fourth, start(&alias, &before, 80)).await;
+    assert_eq!(read(&mut fourth).await["result"]["receipt"]["id"], before);
     close();
+    let mut replacement = service;
+    replacement.identity.generation = "replacement".into();
+    host.slots.borrow_mut().get_mut(id).unwrap().service = Some(replacement.clone());
+    let close = host
+        .schedules
+        .connections
+        .connect_test_core(host.clone(), id, replacement)
+        .await
+        .unwrap();
+    let after = uuid::Uuid::new_v4().to_string();
+    write(&mut fourth, start(&alias, &after, 80)).await;
+    let reply = read(&mut fourth).await;
+    assert_eq!(reply["result"]["receipt"]["id"], after, "{reply}");
+    // 暂时断开共享观察不能证明退出，宽限期核对失败后仍可用原票据身份重连。
+    close();
+    assert_eq!(
+        registry.finish(&host, key(4), false).await.unwrap()["cleanupConfirmed"],
+        false
+    );
+    let _reconnected = window(&f, &profile, &client, 4).await;
+    {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut(id).unwrap();
+        slot.writer = None;
+        slot.lifetime = None;
+        slot.service = None;
+        slot.state = "stopped".into();
+    }
+    assert_eq!(
+        registry.settle(&host, key(4)).await.unwrap()["cleanupConfirmed"],
+        true
+    );
 }

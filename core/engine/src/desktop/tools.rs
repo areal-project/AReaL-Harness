@@ -77,10 +77,11 @@ impl Engine {
                     }
                     return self.processes(&thread_id).await;
                 };
-                let mut result = self.process_get(&thread_id, id).await?;
+                let mut result = self.process_get(None, &thread_id, id).await?;
                 if result["process"]["processId"].is_string() {
                     let page = self
                         .process_read(
+                            None,
                             &thread_id,
                             id,
                             args["after"].as_str().map(str::to_owned),
@@ -162,7 +163,7 @@ impl Engine {
                 let id = receipt["id"].as_str().ok_or_else(|| {
                     Error::Storage("accepted development service has no process id".into())
                 })?;
-                self.process_get(&thread_id, id).await.map_err(|error|
+                self.process_get(None, &thread_id, id).await.map_err(|error|
                     Error::Storage(format!("development service started; inspect managed process {id} for its current state: {error}")))
             }
             "goal_read" | "goal_update" | "goal_set_limits" => {

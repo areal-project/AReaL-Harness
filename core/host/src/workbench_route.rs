@@ -1010,6 +1010,13 @@ pub(super) fn desktop_command_negotiated<'a>(
             }
             "chatgpt" => host.chatgpt_desktop_command(&source, &params.request).await,
             "manage" => {
+                // 进程只经 manage.read/command 进入窗口授权，不允许通用命令转发。
+                ensure!(
+                    !params.request["operation"]
+                        .as_str()
+                        .is_some_and(|op| op.starts_with("process")),
+                    "FORBIDDEN"
+                );
                 host.gateway
                     .workbench
                     .manage_service

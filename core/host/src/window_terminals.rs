@@ -51,6 +51,7 @@ pub(super) struct Window {
     source: String,
     revision: Cell<u64>,
     closing: Cell<bool>,
+    seal_requested: Cell<bool>,
     barrier: RwLock<()>,
     resources: RefCell<Resources>,
     attach: Mutex<()>,
@@ -65,6 +66,7 @@ impl Registry {
                 source: source.clone(),
                 revision: Cell::new(0),
                 closing: Cell::new(false),
+                seal_requested: Cell::new(false),
                 barrier: Default::default(),
                 resources: Default::default(),
                 attach: Default::default(),
@@ -96,19 +98,28 @@ impl Registry {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(grace);
         tokio::task::spawn_local(async move {
             tokio::time::sleep_until(deadline).await;
-            if let Some(host) = weak.upgrade()
-                && window.revision.get() == revision
-                && !window.closing.get()
-            {
+            while let Some(host) = weak.upgrade() {
                 let registry = &host.gateway.workbench.windows;
-                if registry
-                    .windows
-                    .borrow()
-                    .get(&key)
-                    .is_some_and(|w| Rc::ptr_eq(w, &window))
+                if window.revision.get() != revision
+                    || window.closing.get()
+                    || !registry
+                        .windows
+                        .borrow()
+                        .get(&key)
+                        .is_some_and(|w| Rc::ptr_eq(w, &window))
                 {
-                    let _ = registry.finish(&host, key, false).await;
+                    break;
                 }
+                if registry
+                    .finish(&host, key, false)
+                    .await
+                    .is_ok_and(|v| v["cleanupConfirmed"] == true)
+                {
+                    break;
+                }
+                // 观察连接暂不可用时保留原回执。重连后由新连接负责下一次结算。
+                drop(host);
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
     }
@@ -157,10 +168,13 @@ impl Registry {
     pub(super) async fn settle(&self, host: &Host, key: Key) -> Result<Value> {
         self.finish(host, key, true).await
     }
-    async fn finish(&self, host: &Host, key: Key, explicit: bool) -> Result<Value> {
+    pub(super) async fn finish(&self, host: &Host, key: Key, explicit: bool) -> Result<Value> {
         let window = self.windows.borrow().get(&key).cloned();
         let mut count = self.sealed.borrow().get(&key).copied().unwrap_or(0);
         if let Some(window) = window {
+            if explicit {
+                window.seal_requested.set(true);
+            }
             window.closing.set(true);
             let _drain = window.barrier.write().await;
             if !self
@@ -169,7 +183,12 @@ impl Registry {
                 .get(&key)
                 .is_some_and(|current| Rc::ptr_eq(current, &window))
             {
-                return Ok(receipt(key, window.resources.borrow().starts.len(), true));
+                // 先取得写锁的宽限任务可能已经移除窗口，显式退出仍要封存本代。
+                count = window.resources.borrow().starts.len();
+                if explicit {
+                    self.sealed.borrow_mut().insert(key, count);
+                }
+                return Ok(receipt(key, count, true));
             }
             let (leases, starts) = {
                 let mut resources = window.resources.borrow_mut();
@@ -181,13 +200,23 @@ impl Registry {
             count = starts.len();
             // 一次关闭本代的所有专用连接。Core 的连接回收屏障覆盖在途启动，随后按原进程核对清理回执。
             for (project, lease) in leases {
-                host.schedules
+                if host
+                    .schedules
                     .connections
-                    .workbench_detach(host, &project, &lease)?;
+                    .workbench_detach(host, &project, &lease)
+                    .is_err()
+                {
+                    window.resources.borrow_mut().leases.insert(project, lease);
+                }
             }
-            let confirmed = verify_cleanup(host, &starts).await;
+            let confirmed =
+                window.resources.borrow().leases.is_empty() && verify_cleanup(host, &starts).await;
             if !confirmed {
+                window.closing.set(window.seal_requested.get());
                 return Ok(receipt(key, count, false));
+            }
+            if window.seal_requested.get() {
+                self.sealed.borrow_mut().insert(key, count);
             }
             self.windows.borrow_mut().remove(&key);
             self.connections.borrow_mut().retain(|_, k| *k != key);
@@ -208,6 +237,14 @@ async fn verify_cleanup(host: &Host, starts: &BTreeMap<String, Start>) -> bool {
         .map(|s| (&s.project, &s.thread))
         .collect::<BTreeSet<_>>();
     let checks = threads.into_iter().map(|(project, thread)| async move {
+        if host.slots.borrow().get(project).is_some_and(|slot| {
+            slot.state == "stopped"
+                && !slot.uncertain_start
+                && slot.service.is_none()
+                && slot.writer.is_none()
+        }) {
+            return true;
+        }
         let connections = &host.schedules.connections;
         let Ok((service, generation, connection)) = connections.shared_identity(host, project)
         else {
@@ -355,10 +392,15 @@ impl Window {
             let _attach = self.attach.lock().await;
             ensure!(!self.closing.get(), "RESYNC_REQUIRED");
             let existing = self.resources.borrow().leases.get(project).cloned();
-            if let Some(lease) = existing {
-                connections.workbench_identity(host, project, &lease)?;
-                lease
+            if let Some(lease) = existing.as_ref()
+                && connections.workbench_identity(host, project, lease).is_ok()
+            {
+                lease.clone()
             } else {
+                if let Some(stale) = existing {
+                    connections.workbench_detach(host, project, &stale)?;
+                    self.resources.borrow_mut().leases.remove(project);
+                }
                 ensure!(start, "RESYNC_REQUIRED");
                 let attached = connections
                     .workbench_attach(host, project, Some("terminal"))
@@ -417,7 +459,9 @@ impl Window {
                 }
             } else if start
                 && let Err(e) = &result
-                && super::manage_service::rejection(e).is_some()
+                // 派发前的本地错误没有 journal 准入记录。无法核对或已派发时继续保留归属。
+                && (super::manage_service::rejection(e).is_some()
+                    || matches!(super::workbench_submissions::find(host,project,request),Ok(None)))
                 && resources
                     .starts
                     .get(request)
@@ -425,6 +469,15 @@ impl Window {
             {
                 resources.starts.remove(request);
             }
+        } else if operation == "processTerminate"
+            && result
+                .as_ref()
+                .is_ok_and(|v| v["accepted"] == true || v["cleanupConfirmed"] == true)
+            && let Some(id) = params["id"].as_str()
+        {
+            self.resources.borrow_mut().starts.retain(|_, row| {
+                row.project != *project || row.thread != thread || row.id.as_deref() != Some(id)
+            });
         }
         result
     }

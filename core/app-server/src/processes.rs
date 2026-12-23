@@ -79,12 +79,15 @@ pub(crate) async fn dispatch(
         }
         "areal/process/get" => {
             let p: Target = parse(params)?;
-            engine.process_get(&p.thread_id, &p.id).await
+            engine
+                .process_get(Some(&connection), &p.thread_id, &p.id)
+                .await
         }
         "areal/process/read" => {
             let p: Read = parse(params)?;
             engine
                 .process_read(
+                    Some(&connection),
                     &p.thread_id,
                     &p.id,
                     p.after,
@@ -95,7 +98,9 @@ pub(crate) async fn dispatch(
         }
         "areal/process/wait" => {
             let p: Wait = parse(params)?;
-            engine.process_wait(&p.thread_id, &p.id, p.timeout_ms).await
+            engine
+                .process_wait(&connection, &p.thread_id, &p.id, p.timeout_ms)
+                .await
         }
         "areal/thread/closeResources" => {
             let p: ThreadId = parse(params)?;
@@ -124,7 +129,7 @@ pub(crate) async fn dispatch(
             }
             engine
                 .process_control(
-                    identity.into(),
+                    (identity.into(), connection),
                     p.thread_id,
                     p.id,
                     p.request_id,
