@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
+import {
+  checkBrowserPreflight,
+  formatBrowserPreflight,
+  PINNED_NODE_VERSION,
+} from "./browser-preflight.mjs";
 import { createHash } from "node:crypto";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
@@ -45,6 +49,7 @@ test("browser preflight passes with pinned offline environment and matching fing
   const root = await fixture(t);
   const result = await checkBrowserPreflight({
     root,
+    mode: "browser",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, ".cache/ms-playwright"),
@@ -61,6 +66,7 @@ test("missing browser worker fails fast with one local repair command", async (t
   await rm(join(root, "target/debug/areal-browser-worker"));
   const result = await checkBrowserPreflight({
     root,
+    mode: "browser",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, ".cache/ms-playwright"),
@@ -83,6 +89,7 @@ test("missing verification receipt fails before an Electron launch", async (t) =
   await rm(join(root, "target/debug/verification-build.json"));
   const result = await checkBrowserPreflight({
     root,
+    mode: "electron",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, ".cache/ms-playwright"),
@@ -101,6 +108,7 @@ test("dangling target symlink fails fast", async (t) => {
   await symlink(join(root, "evicted-target"), join(root, "target"));
   const result = await checkBrowserPreflight({
     root,
+    mode: "electron",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, ".cache/ms-playwright"),
@@ -115,6 +123,7 @@ test("missing Playwright cache fails fast", async (t) => {
   const root = await fixture(t);
   const result = await checkBrowserPreflight({
     root,
+    mode: "browser",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, "missing-cache"),
@@ -125,5 +134,57 @@ test("missing Playwright cache fails fast", async (t) => {
   assert.equal(
     result.checks.find((check) => check.id === "playwright-browsers-path").passed,
     false,
+  );
+});
+
+test("generic Electron preflight accepts the default environment without Playwright variables", async (t) => {
+  const root = await fixture(t);
+  const result = await checkBrowserPreflight({
+    root,
+    mode: "electron",
+    nodeVersion: PINNED_NODE_VERSION,
+    env: {},
+    run: cargo,
+  });
+  assert.equal(result.passed, true, formatBrowserPreflight(result));
+});
+
+test("Linux generic preflight does not require macOS shells or browser worker", async (t) => {
+  const root = await fixture(t);
+  await rm(join(root, "target/debug/shells"), { recursive: true, force: true });
+  const result = await checkBrowserPreflight({
+    root,
+    mode: "electron",
+    platform: "linux",
+    nodeVersion: PINNED_NODE_VERSION,
+    env: {},
+    run: cargo,
+  });
+  assert.equal(result.passed, true, formatBrowserPreflight(result));
+});
+
+test("custom Core slot resolves runtime receipts beside AREAL_CORE_BIN", async (t) => {
+  const root = await fixture(t);
+  const slot = join(root, "slot");
+  await mkdir(slot, { recursive: true });
+  await writeFile(join(slot, "areal"), "core", { mode: 0o755 });
+  await writeFile(join(slot, "areal-runtime"), "runtime", { mode: 0o755 });
+  await writeFile(
+    join(slot, "verification-build.json"),
+    JSON.stringify({ inputHash: "c".repeat(64), files: { "areal-runtime": sha("runtime") } }),
+  );
+  await rm(join(root, "target/debug/verification-build.json"));
+  const result = await checkBrowserPreflight({
+    root,
+    mode: "electron",
+    platform: "linux",
+    nodeVersion: PINNED_NODE_VERSION,
+    env: { AREAL_CORE_BIN: join(slot, "areal") },
+    run: cargo,
+  });
+  assert.equal(
+    result.checks.find((check) => check.id === "runtime-fingerprint").passed,
+    true,
+    formatBrowserPreflight(result),
   );
 });

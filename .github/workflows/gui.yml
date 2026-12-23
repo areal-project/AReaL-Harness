@@ -1071,7 +1071,7 @@ jobs:
         if: steps.core-cache-restore.outputs.cache-hit != 'true'
         uses: ./.github/actions/shared-cache
         with:
-          path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
+          path: ~/.cache/areal-shells/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
       - name: Ensure cmake is available for macOS Core build
         if: steps.core-cache-restore.outputs.cache-hit != 'true'

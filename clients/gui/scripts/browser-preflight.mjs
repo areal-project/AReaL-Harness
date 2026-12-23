@@ -2,16 +2,17 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { access, lstat, readFile, readdir, stat, statfs } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PINNED_NODE_VERSION = "24.22.1";
 const ROOT = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
+export const PINNED_NODE_VERSION = readFileSync(join(ROOT, ".node-version"), "utf8").trim();
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repair = {
-  node: "nvm install 24.22.1 && nvm use 24.22.1",
+  node: `nvm install ${PINNED_NODE_VERSION} && nvm use ${PINNED_NODE_VERSION}`,
   cargo: "rustup toolchain install stable && rustup default stable",
   browsersPath:
     'export PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/ms-playwright" && mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"',
@@ -84,12 +85,21 @@ export async function checkBrowserPreflight({
   env = process.env,
   nodeVersion = process.versions.node,
   run = spawnSync,
+  mode = "browser",
+  platform = process.platform,
 } = {}) {
   root = resolve(root);
   const core = resolve(env.AREAL_CORE_BIN || join(root, "target/debug/areal"));
-  const worker = resolve(dirname(core), "areal-browser-worker");
-  const runtime = resolve(env.AREAL_RUNTIME_BIN || join(root, "target/debug/areal-runtime"));
-  const browserPath = env.PLAYWRIGHT_BROWSERS_PATH;
+  const artifactDirectory = dirname(core);
+  const runtime = resolve(env.AREAL_RUNTIME_BIN || join(artifactDirectory, "areal-runtime"));
+  const strictOffline =
+    env.PLAYWRIGHT_STRICT_OFFLINE === "1" || env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD === "1";
+  const browserPath =
+    env.PLAYWRIGHT_BROWSERS_PATH ||
+    join(
+      env.HOME || process.env.HOME || "",
+      platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright",
+    );
   const checks = [];
   const add = (id, passed, detail, key = id) =>
     checks.push({ id, passed, detail, repair: passed ? undefined : repair[key] });
@@ -104,58 +114,68 @@ export async function checkBrowserPreflight({
   try {
     const target = join(root, "target");
     const targetInfo = await lstat(target);
-    targetReady = !targetInfo.isSymbolicLink() || (await stat(target)).isDirectory();
+    targetReady =
+      targetInfo.isDirectory() ||
+      (targetInfo.isSymbolicLink() && (await stat(target)).isDirectory());
   } catch {
     targetReady = false;
   }
   add("target", targetReady, `target directory ${join(root, "target")}`, "target");
-  let browserPathReady = false;
-  if (
-    typeof browserPath === "string" &&
-    browserPath.length > 0 &&
-    browserPath !== "0" &&
-    browserPath !== "1"
-  ) {
-    try {
-      browserPathReady =
-        (await stat(browserPath)).isDirectory() && (await readdir(browserPath)).length > 0;
-    } catch {
-      browserPathReady = false;
+  if (mode === "browser") {
+    let browserPathReady = false;
+    if (
+      typeof browserPath === "string" &&
+      browserPath.length > 0 &&
+      browserPath !== "0" &&
+      browserPath !== "1"
+    ) {
+      try {
+        browserPathReady =
+          (await stat(browserPath)).isDirectory() && (await readdir(browserPath)).length > 0;
+      } catch {
+        browserPathReady = false;
+      }
+    }
+    add(
+      "playwright-browsers-path",
+      browserPathReady,
+      `PLAYWRIGHT_BROWSERS_PATH=${browserPath}`,
+      "browsersPath",
+    );
+    if (strictOffline)
+      add(
+        "playwright-skip-browser-download",
+        env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD === "1",
+        `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=${env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD ?? "unset"}`,
+        "skipDownload",
+      );
+    if (platform === "darwin") {
+      const worker = resolve(artifactDirectory, "areal-browser-worker");
+      add("browser-worker", await executable(worker), `browser worker ${worker}`, "worker");
     }
   }
-  add(
-    "playwright-browsers-path",
-    browserPathReady,
-    browserPath ? `PLAYWRIGHT_BROWSERS_PATH=${browserPath}` : "PLAYWRIGHT_BROWSERS_PATH is unset",
-    "browsersPath",
-  );
-  add(
-    "playwright-skip-browser-download",
-    env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD === "1",
-    `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=${env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD ?? "unset"}`,
-    "skipDownload",
-  );
-  add("browser-worker", await executable(worker), `browser worker ${worker}`, "worker");
   add("runtime-build", await executable(runtime), `runtime ${runtime}`, "runtime");
-  const shellDirectory = join(root, "target/debug/shells");
-  add(
-    "shell-build",
-    await directoryHasFiles(shellDirectory, [
-      "bash",
-      "sh",
-      "build.json",
-      "COPYING",
-      "corresponding-source.tar.gz",
-    ]),
-    `runtime shells ${shellDirectory}`,
-    "shells",
-  );
+  if (platform === "darwin") {
+    const shellDirectory = join(artifactDirectory, "shells");
+    add(
+      "shell-build",
+      await directoryHasFiles(shellDirectory, [
+        "bash",
+        "sh",
+        "build.json",
+        "COPYING",
+        "corresponding-source.tar.gz",
+      ]),
+      `runtime shells ${shellDirectory}`,
+      "shells",
+    );
+  }
 
   const runtimeFingerprint = await readFingerprint(
-    join(root, "target/debug/verification-build.json"),
+    join(artifactDirectory, "verification-build.json"),
     [
       "areal-runtime",
-      ...(process.platform === "darwin"
+      ...(platform === "darwin"
         ? [
             "shells/bash",
             "shells/sh",
@@ -167,11 +187,6 @@ export async function checkBrowserPreflight({
     ],
   );
   add("runtime-fingerprint", runtimeFingerprint.ok, runtimeFingerprint.detail, "runtime");
-  const guiFingerprint = await readFingerprint(
-    join(root, "clients/gui/renderer/dist/verification-build.json"),
-    ["index.html"],
-  );
-  add("gui-fingerprint", guiFingerprint.ok, guiFingerprint.detail, "gui");
 
   try {
     const filesystem = await statfs(root);

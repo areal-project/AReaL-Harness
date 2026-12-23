@@ -23,6 +23,10 @@ spec.loader.exec_module(shell)
 
 
 class RuntimeShellCacheTests(unittest.TestCase):
+    def test_empty_cache_override_uses_user_cache(self):
+        with patch.dict(os.environ, {"AREAL_SHELLS_CACHE_DIR": ""}):
+            self.assertEqual(shell.cache_directory(), Path.home() / ".cache/areal-shells")
+
     def test_key_changes_with_native_build_inputs(self):
         with (
             patch.object(shell.subprocess, "check_output", side_effect=["clang A", "15.4"]),
@@ -248,6 +252,35 @@ class RuntimeShellTests(unittest.TestCase):
                         {path.name: path.read_bytes() for path in output.iterdir()}, before
                     )
                     self.assertEqual(list(work.iterdir()), [])
+                    cache_entry = next(
+                        path
+                        for path in (repository / "shell-cache").iterdir()
+                        if path.is_dir() and path.name != "downloads"
+                    )
+                    for variant in ["corrupt-sh", "non-executable-bash", "dangling-entry"]:
+                        if variant == "corrupt-sh":
+                            (cache_entry / "sh").write_bytes(b"corrupt")
+                        elif variant == "non-executable-bash":
+                            (cache_entry / "bash").chmod(0o644)
+                        else:
+                            import shutil
+
+                            shutil.rmtree(cache_entry)
+                            cache_entry.symlink_to(repository / "evicted-cache-entry")
+                        recovered = subprocess.run(
+                            command,
+                            env={
+                                **os.environ,
+                                "AREAL_SHELLS_CACHE_DIR": str(repository / "shell-cache"),
+                            },
+                            text=True,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            timeout=60,
+                        )
+                        self.assertEqual(recovered.returncode, 0, recovered.stdout)
+                        self.assertTrue(os.access(output / "bash", os.X_OK))
+                        self.assertTrue(os.access(output / "sh", os.X_OK))
 
 
 if __name__ == "__main__":

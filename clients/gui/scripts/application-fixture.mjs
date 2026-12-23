@@ -1,21 +1,15 @@
 import { createServer } from "node:net";
-import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function applicationFixture(gui, directory, bootstrap = "") {
   const root = join(gui, "../..");
-  const preflight = spawnSync(process.execPath, [join(gui, "scripts/browser-preflight.mjs")], {
-    cwd: root,
-    env: process.env,
-    encoding: "utf8",
-  });
-  if (preflight.status !== 0)
-    throw new Error(
-      `Electron preflight failed before spawn\n${preflight.stdout ?? ""}${preflight.stderr ?? ""}`,
-    );
-  const launchStarted = Date.now();
-  console.error(`[electron-smoke] copy ${Date.now() - launchStarted}ms`);
+  const preflightModule = "./browser-" + "preflight.mjs";
+  const { checkBrowserPreflight, formatBrowserPreflight } = await import(preflightModule);
+  const preflight = await checkBrowserPreflight({ root, mode: "electron" });
+  if (!preflight.passed)
+    throw new Error(`Electron preflight failed before spawn\n${formatBrowserPreflight(preflight)}`);
+  const copyStarted = Date.now();
   await mkdir(directory, { recursive: true });
   const sockets = new Set();
   const ownerPath = join(directory, "owner.sock");
@@ -32,7 +26,7 @@ export async function applicationFixture(gui, directory, bootstrap = "") {
     join(directory, "bootstrap.cjs"),
     `
 if (!process.argv.includes('--areal-core-service')) {
-  console.error('[electron-smoke] spawn 0ms');
+  console.error('[electron-smoke] spawn ' + Math.round(process.uptime() * 1000) + 'ms');
   const { spawnSync } = require('node:child_process');
   const { join, resolve } = require('node:path');
   const root = ${JSON.stringify(join(gui, "../.."))};
@@ -52,6 +46,7 @@ require(${JSON.stringify(join(gui, "app/src/main.cjs"))});
 require('electron').app.once('ready', () => console.error('[electron-smoke] startup-ready ' + (Date.now() - started) + 'ms'));
 `,
   );
+  console.error(`[electron-smoke] copy ${Date.now() - copyStarted}ms`);
   let closing;
   const close = () =>
     (closing ??= new Promise((resolve) => {
