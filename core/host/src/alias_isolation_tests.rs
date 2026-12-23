@@ -7,6 +7,11 @@ async fn request(socket: &mut ClientSocket, method: &str, params: Value) -> Valu
     if matches!(method, "library.command" | "worktree.command") {
         frame["commandId"] = json!(uuid::Uuid::new_v4());
     }
+    exchange(socket, frame).await
+}
+
+async fn exchange(socket: &mut ClientSocket, frame: Value) -> Value {
+    let id = frame["id"].clone();
     write(socket, frame).await;
     loop {
         let response = read(socket).await;
@@ -171,6 +176,25 @@ async fn check_restart() {
         assert!(registrations.iter().all(|r| current.contains(r)));
         let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut socket = browser_socket(&ticket).await;
+        // 冷启动的插件入口可能先于工作台订阅到达。网页传登记 ID，桌面也可传来源别名。
+        for id in [&alias, &registrations[3].project_id, &child] {
+            let read = request(
+                &mut socket,
+                "plugins.read",
+                json!({"operation":"plugins","projectId":id}),
+            )
+            .await;
+            assert_eq!(read["error"]["code"], "RESOURCE_UNAVAILABLE", "{read}");
+        }
+        // WS 只请求激活登记项目。无已存启动输入时，GUI 需要通过同源别名准备目录。
+        let activation = exchange(
+            &mut socket,
+            json!({"version":1,"id":"activate-child","method":"project.activate",
+            "context":{"projectId":registrations[3].project_id},"params":{}}),
+        )
+        .await;
+        assert_eq!(activation["result"]["state"], "blocked", "{activation}");
+        assert!(!core.join(&child).join("scratch").exists());
         let response = request(&mut socket, "shell.subscribe", json!({})).await;
         let snapshot = &response["result"]["snapshot"];
         assert!(snapshot.is_object(), "{response}");

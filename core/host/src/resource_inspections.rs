@@ -233,9 +233,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Resu
     let include_tasks = request["includeTasks"]
         .as_bool()
         .unwrap_or(request["operation"] == "status");
-    let bindings = host
-        .migration
-        .workbench_bindings(source, &host.registrations())?;
+    let bindings = super::workbench_route::project_bindings(host, source)?;
     let mut rows = Vec::new();
     let mut safe = true;
     for (canonical, alias) in bindings {

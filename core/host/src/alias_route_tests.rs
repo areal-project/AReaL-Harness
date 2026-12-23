@@ -244,3 +244,202 @@ async fn check_callbacks() {
     let saved: Value = storage::read(&path).unwrap();
     assert_eq!(saved["projects"][H]["navigationSummaries"][0]["id"], "u");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn workbench_excludes_child_from_aliases_notices_and_leases() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, source) = twins(&temp.path().canonicalize().unwrap());
+    let connections = &host.schedules.connections;
+    let options = host.gateway.workbench.utility_options(&source).unwrap();
+    let (subscription, mut events) = connections
+        .frontend_subscribe(&host, "desktop", &source, options, None)
+        .unwrap();
+    let notice = json!({"method":"areal/owner/invalidated","params":{
+        "generation":"current","sequence":2,"changedTasks":[],"changedThreads":[],
+        "facts":[{"kind":"turnCompleted","threadId":"t","turnId":"turn","objectivePreview":"done"}]}});
+    for id in ["child", A, "gui"] {
+        connections.frontend_notice(&host, id, &notice);
+        let attach = connections.frontend_call(&host,&json!({"attachmentId":subscription["attachmentId"],"call":"core.attach","params":{"sourceId":source,"projectId":id}})).await;
+        assert_eq!(
+            attach.unwrap_err().to_string(),
+            "RESOURCE_UNAVAILABLE",
+            "{id}"
+        );
+        assert_eq!(
+            backend_project_alias(&host, &source, id)
+                .unwrap_err()
+                .to_string(),
+            "RESOURCE_UNAVAILABLE"
+        );
+    }
+    connections.frontend_notice(&host, "healthy", &notice);
+    assert_eq!(
+        events.try_recv().unwrap()["event"]["notice"]["projectId"],
+        H
+    );
+    assert!(events.try_recv().is_err());
+    assert_eq!(backend_project_alias(&host, &source, "healthy").unwrap(), H);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn inspections_exclude_child_and_conflicting_alias() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, source) = twins(&temp.path().canonicalize().unwrap());
+    for operation in ["inspect", "status"] {
+        let result = host
+            .gateway
+            .workbench
+            .resources
+            .command(&host, &source, &json!({"operation":operation}))
+            .await
+            .unwrap();
+        let rows = if operation == "inspect" {
+            &result
+        } else {
+            &result["projects"]
+        };
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{result}");
+        assert_eq!(rows[0]["projectId"], H);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_snapshots_and_doctor_only_read_visible_aliases() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, source) = twins(&temp.path().canonicalize().unwrap());
+    for operation in ["pluginStoreSnapshot", "pluginStoreDoctor"] {
+        for id in [C, A, "child", "gui", H] {
+            let result = host
+                .gateway
+                .workbench
+                .manage_service
+                .read_rpc(
+                    &host,
+                    &source,
+                    json!({"operation":operation,"projectId":id}),
+                )
+                .await;
+            if id == H {
+                assert_eq!(result.unwrap()["runtimeObserved"], false);
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "RESOURCE_UNAVAILABLE",
+                    "{id}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn direct_plugins_reject_quarantined_ids_before_store_mutation() {
+    use crate::server::plugins;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let config_home = root.join(".areal");
+    for registration in host.registrations() {
+        let path = host
+            .home
+            .join("host/launch")
+            .join(storage::digest(registration.project_id.as_bytes()))
+            .join("inputs.json");
+        storage::private_dir(path.parent().unwrap()).unwrap();
+        storage::write(
+            &path,
+            &crate::LaunchInputs {
+                cwd: registration.workspace.clone(),
+                workspace: registration.workspace,
+                config_home: config_home.clone(),
+                homedir: Some(root.clone()),
+                config_path: None,
+                deployment_path: None,
+                schedule_preparation: None,
+                environment: Default::default(),
+                credential_names: vec![],
+                options: Default::default(),
+            },
+        )
+        .unwrap();
+    }
+    let store =
+        areal_plugins::Store::open_user(config_home.join("plugins"), Some(root.clone())).unwrap();
+    let plugin = store
+        .save_local_mcp(
+            "docs",
+            &json!({"command":"docs-mcp"}),
+            store.list().unwrap().revision,
+        )
+        .unwrap();
+    let configure = |id: &str| json!({"commandId":uuid::Uuid::new_v4(),"params":{"operation":"pluginConfigure","projectId":id,"id":plugin.id,"enabled":false,"expectedRevision":plugin.revision}});
+    let list = |id: &str| json!({"params":{"operation":"plugins","projectId":id}});
+    assert_eq!(
+        plugins::gateway(&host, "plugins.read", &list(""))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "INVALID_PARAMS"
+    );
+    for id in [A, C, "child", "gui"] {
+        let managed = host
+            .gateway
+            .workbench
+            .manage_service
+            .read_rpc(&host, &source, list(id)["params"].clone())
+            .await;
+        assert_eq!(
+            managed.unwrap_err().to_string(),
+            "RESOURCE_UNAVAILABLE",
+            "{id}"
+        );
+        let write = plugins::gateway(&host, "plugins.command", &configure(id)).await;
+        assert_eq!(store.list().unwrap().revision, plugin.revision, "{id}");
+        assert_eq!(
+            write.unwrap_err().to_string(),
+            "RESOURCE_UNAVAILABLE",
+            "{id}"
+        );
+        assert_eq!(
+            plugins::gateway(&host, "plugins.read", &list(id))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "RESOURCE_UNAVAILABLE",
+            "{id}"
+        );
+    }
+    for id in [H, "healthy"] {
+        assert_eq!(
+            plugins::gateway(&host, "plugins.read", &list(id))
+                .await
+                .unwrap()["revision"],
+            plugin.revision
+        );
+    }
+    plugins::gateway(&host, "plugins.command", &configure(H))
+        .await
+        .unwrap();
+    assert_eq!(store.list().unwrap().revision, plugin.revision + 1);
+    let managed = host
+        .gateway
+        .workbench
+        .manage_service
+        .read_rpc(
+            &host,
+            &source,
+            json!({"operation":"plugin","projectId":H,"id":plugin.id}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(managed["enabled"], false);
+    for alias in [A, C] {
+        let original = areal_plugins::Store::open(
+            config_home.join("plugins"),
+            root.join(alias),
+            Some(root.clone()),
+        )
+        .unwrap();
+        assert!(original.read(&plugin.id).unwrap().enabled);
+    }
+}

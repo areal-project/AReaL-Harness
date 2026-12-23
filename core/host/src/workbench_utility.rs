@@ -229,21 +229,14 @@ pub(super) async fn execute_with_options(
         }
         // 插件只读快照直接复用插件库；工作区必须来自当前 source 的已登记 alias。
         "pluginSnapshot" | "pluginDoctor" => {
-            let registrations: Vec<_> = host
-                .slots
-                .borrow()
-                .values()
-                .map(|slot| slot.registration.clone())
-                .collect();
             let workspace = if let Some(alias) = params["projectId"].as_str() {
-                let bindings = host.migration.workbench_bindings(source, &registrations)?;
-                let selected: Vec<_> = bindings.iter().filter(|(_, name)| name == alias).collect();
-                ensure!(selected.len() == 1, "RESOURCE_UNAVAILABLE");
+                let id = super::workbench_route::backend_project_id(host, source, alias)?;
                 Some(
-                    registrations
-                        .iter()
-                        .find(|project| project.project_id == selected[0].0)
+                    host.slots
+                        .borrow()
+                        .get(&id)
                         .context("RESOURCE_UNAVAILABLE")?
+                        .registration
                         .workspace
                         .clone(),
                 )

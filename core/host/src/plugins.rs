@@ -107,14 +107,6 @@ fn store(host: &Host, project: Option<&str>) -> Result<areal_plugins::Store> {
     match project {
         None => areal_plugins::Store::open_user(root, user_home()),
         Some(project) => {
-            // 网页传 Host 项目 ID；桌面界面传后台 alias，按当前后台的绑定换回。
-            let known = host.slots.borrow().contains_key(project);
-            let project = if known {
-                project.to_owned()
-            } else {
-                backend_project_id(host, project)?
-            };
-            let project = project.as_str();
             let workspace = host
                 .slots
                 .borrow()
@@ -140,16 +132,21 @@ pub(super) async fn gateway(host: &Host, method: &str, request: &Value) -> Resul
     let params = &request["params"];
     if method == "plugins.read" {
         ensure!(request.get("commandId").is_none(), "INVALID_PARAMS");
-        return self::request(host, method, params).await;
+        return self::request(host, None, method, params).await;
     }
     let command = request["commandId"].as_str().context("INVALID_PARAMS")?;
-    let receipt = self::request(host, method, params).await?;
+    let receipt = self::request(host, None, method, params).await?;
     Ok(
         json!({"commandId":command,"method":method,"admissionState":"accepted","submissionUnknown":false,"receipt":receipt}),
     )
 }
 
-pub(super) async fn request(host: &Host, method: &str, params: &Value) -> Result<Value> {
+pub(super) async fn request(
+    host: &Host,
+    manage_source: Option<&str>,
+    method: &str,
+    params: &Value,
+) -> Result<Value> {
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let allowed = fields(operation).context("INVALID_PARAMS")?;
     ensure!(
@@ -170,9 +167,16 @@ pub(super) async fn request(host: &Host, method: &str, params: &Value) -> Result
     );
     let project = params
         .get("projectId")
-        .map(|_| text(params, "projectId"))
+        .map(|_| {
+            let id = text(params, "projectId")?;
+            // manage 的来源已明确。只有直连插件入口同时接收网页登记 ID 和桌面别名。
+            match manage_source {
+                Some(source) => Ok(super::worktree_catalog::project(host, source, id)?.project_id),
+                None => backend_project_id(host, id),
+            }
+        })
         .transpose()?;
-    let store = store(host, project)?;
+    let store = store(host, project.as_deref())?;
     let params = params.clone();
     let operation = operation.to_owned();
     let value = tokio::task::spawn_blocking(move || execute(&store, &operation, &params))
@@ -446,24 +450,26 @@ fn standalone_server(config: &Value) -> Result<Value> {
     Ok(server)
 }
 
-/// `backend_project_alias` 的反向：桌面界面按后台 alias 访问 Host 方法时换回 Host 项目 ID。
-pub(super) fn backend_project_id(host: &Host, alias: &str) -> Result<String> {
-    let source = host
-        .gateway
-        .workbench
-        .backend_source()
-        .context("RESOURCE_UNAVAILABLE")?;
-    let registrations: Vec<_> = host
-        .slots
-        .borrow()
-        .values()
-        .map(|slot| slot.registration.clone())
-        .collect();
-    let mut ids = host
-        .migration
-        .workbench_bindings(&source, &registrations)?
+pub(super) fn backend_project_id(host: &Host, project: &str) -> Result<String> {
+    let workbench = &host.gateway.workbench;
+    workbench.restore_source(host)?;
+    let Some(source) = workbench.backend_source() else {
+        ensure!(
+            host.slots.borrow().contains_key(project),
+            "RESOURCE_UNAVAILABLE"
+        );
+        return Ok(project.to_owned());
+    };
+    let isolation = super::worktree_catalog::Isolation::load(host, &source)?;
+    isolation.check(project)?;
+    ensure!(
+        !isolation.canonical.contains(project),
+        "RESOURCE_UNAVAILABLE"
+    );
+    let mut ids = isolation
+        .bindings(host, &source)?
         .into_iter()
-        .filter(|(_, bound)| bound == alias);
+        .filter(|(id, alias)| id == project || alias == project);
     let (id, _) = ids.next().context("RESOURCE_UNAVAILABLE")?;
     ensure!(ids.next().is_none(), "RESYNC_REQUIRED");
     Ok(id)
