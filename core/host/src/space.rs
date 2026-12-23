@@ -440,8 +440,28 @@ fn import_projection(home: &Path, path: &Path) -> Result<(Value, Value)> {
         .as_str()
         .context("invalid provider import claim")?;
     crate::wire::request_id(request)?;
-    let operation = storage::read_optional::<Value>(&crate::wire::operation_path(home, request))?
-        .unwrap_or(Value::Null);
+    // claim 已确认原请求身份，操作账本损坏不能让导入看起来从未发生。
+    let operation =
+        match storage::read_optional::<Value>(&crate::wire::operation_path(home, request)) {
+            Ok(Some(record))
+                if record["receipt"]["requestId"] == request
+                    && record["receipt"]["method"] == "recovery.importProvider"
+                    && record["receipt"]["providerId"] == claim["providerId"] =>
+            {
+                record
+            }
+            Ok(None) => Value::Null,
+            _ => {
+                crate::fault_events::record_and_log(
+                    "providerOperationUnreadable",
+                    "host.space",
+                    "operation",
+                    request,
+                    false,
+                );
+                Value::Null
+            }
+        };
     let projection = json!({"requestId":request,"providerId":claim["providerId"],"templateDigest":claim["templateDigest"],"state":if operation["receipt"]["state"] == "completed" {"completed"} else {"admissionUnknown"}});
     Ok((claim, projection))
 }

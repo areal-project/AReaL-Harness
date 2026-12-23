@@ -193,7 +193,7 @@ impl Recovery {
     }
 }
 // 仅在持有 Host 锁时使用。缺失回执、未结算子项和没有资源键的全局操作都不能当成空账本。
-pub(super) fn stop_pointer(home: &Path) -> Result<Option<Value>> {
+pub(super) fn stop_pointer(home: &Path, allow_quarantine: bool) -> Result<Option<Value>> {
     let path = home.join("host/stop.json");
     match storage::read_optional::<Value>(&path) {
         Ok(None) => return Ok(None),
@@ -203,13 +203,17 @@ pub(super) fn stop_pointer(home: &Path) -> Result<Option<Value>> {
                 pointer["requestId"].as_str().is_none_or(str::is_empty)
                     && pointer["projects"].as_array().is_none_or(Vec::is_empty)
                     && ReceiptState::of(&pointer).is_none(),
-                "readError: incomplete stop evidence"
+                error("readError", "incomplete stop evidence")
             );
         }
         Err(err) if err.is::<serde_json::Error>() => {}
         Err(_) => return Err(error("readError", "unreadable stop pointer")),
     }
-    let index = Index::load(home)?;
+    ensure!(
+        allow_quarantine,
+        error("readError", "cannot verify managed stop intent")
+    );
+    let index = Index::load(home).map_err(|_| error("readError", "unreadable operation ledger"))?;
     ensure!(
         index.entries.values().all(|entry| entry.settled)
             && updates::protected_update_operation_ids(home).complete,
@@ -218,7 +222,9 @@ pub(super) fn stop_pointer(home: &Path) -> Result<Option<Value>> {
             "cannot discard stop evidence with unresolved operations"
         )
     );
-    storage::quarantine_corrupt_config(&path)?.context("readError: stop pointer changed")?;
+    storage::quarantine_corrupt_config(&path)
+        .map_err(|_| error("readError", "cannot quarantine stop pointer"))?
+        .ok_or_else(|| error("readError", "stop pointer changed"))?;
     crate::fault_events::record_and_log(
         "stopPointerCorrupt",
         "host.recovery",
@@ -406,7 +412,7 @@ impl Host {
                 _ => {}
             }
         }
-        if let Some(pointer) = stop_pointer(&self.home)? {
+        if let Some(pointer) = stop_pointer(&self.home, true)? {
             ensure!(
                 pointer["hostId"] == self.identity.host_id
                     && pointer["generation"]
@@ -509,6 +515,57 @@ mod tests {
                         .any(|e| e.code == "stopPointerCorrupt" && e.quarantined)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn upgrade_v17_stop_evidence_refusals_preserve_read_error() {
+        for case in [
+            "request",
+            "projects",
+            "state",
+            "unreadable",
+            "update",
+            "global",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let host = schedules::tests::fixture(root.path());
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = host.home.join("host/stop.json");
+            let pointer = match case {
+                "request" => json!({"requestId":id}),
+                "projects" => json!({"projects":[{}]}),
+                "state" => json!({"state":"completed"}),
+                _ => json!({}),
+            };
+            storage::write(&path, &pointer).unwrap();
+            match case {
+                "unreadable" => {
+                    storage::write_bytes(&wire::operation_path(&host.home, &id), b"{broken")
+                        .unwrap()
+                }
+                "update" => {
+                    storage::write_bytes(&host.home.join("host/update.json"), b"{broken").unwrap()
+                }
+                "global" => {
+                    let record = Operation {
+                        digest: "fixture".into(),
+                        evidence: Value::Null,
+                        receipt: json!({
+                            "method":"recovery.importProvider","requestId":id,"state":"admissionUnknown"
+                        }),
+                    };
+                    host.write_operation(&id, &record).unwrap();
+                }
+                _ => {}
+            }
+            let cause = stop_pointer(&host.home, true).unwrap_err();
+            assert_eq!(
+                cause.downcast_ref::<wire::Error>().map(|e| e.code),
+                Some("readError"),
+                "{case}: {cause}"
+            );
+            assert_eq!(storage::read::<Value>(&path).unwrap(), pointer);
         }
     }
 

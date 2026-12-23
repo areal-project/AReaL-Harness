@@ -3258,6 +3258,50 @@ async fn native_remote_status_and_control_do_not_start_node() {
 }
 
 #[tokio::test]
+async fn upgrade_v17_remote_status_keeps_unknown_enrollment() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (mut host, input, source) = resumable_host(&root);
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+                .unwrap()
+                .vault = crate::vault::Vault::isolated_files(&host.home);
+            frontend_options(&host, &source, input.options, None).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            host.remote
+                .begin_enrollment(&id, &source, &host.identity, "digest", 4)
+                .unwrap();
+            let path = host.home.join("host/remote-state.json");
+            storage::write_bytes(&path, b"{broken").unwrap();
+            let cause = desktop_command(
+                &host,
+                "local",
+                "remote-fixture",
+                &json!({"params":{
+                    "command":"remoteControl","sourceId":source,"request":{"operation":"status"}
+                }}),
+            )
+            .await
+            .unwrap_err();
+            assert!(cause.to_string().contains("operationPending"), "{cause}");
+            assert_eq!(std::fs::read(path).unwrap(), b"{broken");
+            let receipt = host
+                .remote
+                .operation_async(&id, &host.migration)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt["state"], "outcomeUnknown");
+            assert_eq!(
+                crate::operation_offline(&host.home, &id).unwrap().unwrap(),
+                receipt
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configuration() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -3280,10 +3324,17 @@ async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configu
                 };
             call("disable").await;
             let owner = host.remote.native_owner().unwrap().unwrap();
+            let current = host.remote.snapshot(&host.migration).unwrap();
+            host.remote.dispatch_async("remote.gateway.replace",json!({
+                "requestId":uuid::Uuid::new_v4().to_string(),"sourceId":source,
+                "expectedGeneration":host.identity.generation,"expectedRevision":current["revision"],"config":current["config"]
+            }),"native-gateway",&host.identity.generation,&host.migration,&[]).await.unwrap();
             let old = host.remote.snapshot(&host.migration).unwrap();
+            assert!(old["revision"].as_u64().unwrap()>owner["revision"].as_u64().unwrap());
             storage::write_bytes(&host.home.join("host/remote-state.json"), b"{broken").unwrap();
             assert_eq!(call("status").await["enabled"], false);
             let disabled = host.remote.snapshot(&host.migration).unwrap();
+            assert_eq!(disabled["revision"],old["revision"].as_u64().unwrap()+1);
             assert!(disabled["config"]["identity"].is_null());
             assert_eq!(disabled["sourceId"], source);
             call("disable").await;

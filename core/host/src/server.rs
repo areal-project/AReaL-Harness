@@ -671,9 +671,9 @@ async fn run_local_mode_inner(
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
-    // ServiceRun 在创建 Host 之前就会读停止指针。持锁核对后才允许隔离；不确定时仍走原有阻断路径。
+    // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
     storage::private_dir(&directory.join("operations"))?;
-    if !controlled && recovery_index::stop_pointer(&home).is_err() {
+    if !controlled && let Err(cause) = recovery_index::stop_pointer(&home, !managed) {
         crate::fault_events::record_and_log(
             "stopPointerUnresolved",
             "host.startup",
@@ -681,6 +681,9 @@ async fn run_local_mode_inner(
             "stop.json",
             false,
         );
+        if managed {
+            return Err(cause);
+        }
     }
     let Some(delay) =
         crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?

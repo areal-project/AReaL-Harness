@@ -4252,6 +4252,43 @@ async fn setup_r1_launch_reports_changed_target() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn upgrade_v17_managed_startup_keeps_unacknowledged_stop_intent() {
+    tokio::task::LocalSet::new().run_until(async {
+        for bytes in [b"{broken".as_slice(), b"{}"] {
+            let root = tempfile::tempdir_in("/tmp").unwrap();
+            let base = root.path().canonicalize().unwrap();
+            let home = base.join("home");
+            storage::private_dir(&home.join("host/operations")).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let stop = json!({
+                "version": VERSION, "method": "host.stop", "requestId": id, "state": "completed",
+                "strategy": "ifIdle", "projects": [], "hostId": "host", "generation": "old"
+            });
+            let op = Operation {
+                digest: "fixture".into(),
+                evidence: json!({"cleanExit":{"hostId":"host","generation":"old","requestId":id}}),
+                receipt: stop,
+            };
+            storage::write(&wire::operation_path(&home,&id),&op).unwrap();
+            assert!(clean_stop_exit(&home,"host","old",&id));
+            let run = home.join("host/service-run.json");
+            storage::write(&run,&crate::service_run::ServiceRun::default()).unwrap();
+            let before = std::fs::read(&run).unwrap();
+            let path = home.join("host/stop.json");
+            storage::write_bytes(&path,bytes).unwrap();
+            let options = RunOptions { home: home.clone(), bin_dir: base };
+            let result = tokio::time::timeout(Duration::from_secs(2),run_local_mode(options,true,false))
+                .await.expect("managed startup must not publish a new Host");
+            let cause = result.err().expect("managed startup must retain the stop fence");
+            assert_eq!(cause.downcast_ref::<wire::Error>().map(|e|e.code),Some("readError"));
+            assert_eq!(std::fs::read(&run).unwrap(),before);
+            assert_eq!(std::fs::read(path).unwrap(),bytes);
+            assert!(clean_stop_exit(&home,"host","old",&id));
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn upgrade_v17_startup_releases_only_unowned_corrupt_stop_pointer() {
     tokio::task::LocalSet::new()
         .run_until(async {

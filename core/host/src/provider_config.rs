@@ -57,6 +57,15 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
 
 pub(super) fn import_saved_configuration(host: &Host, source: &str, options: &Value) -> Result<()> {
     let metadata = host.migration.source_credential_metadata(source)?;
+    import_saved_metadata(host, source, options, &metadata)
+}
+
+fn import_saved_metadata(
+    host: &Host,
+    source: &str,
+    options: &Value,
+    metadata: &Value,
+) -> Result<()> {
     // 过渡：到 0.2.0 删；0.1.23 为 Rust Host 首次公开发布，完成 Node 桌面配置停机导入窗口后移除。
     let Some(saved) = metadata.get("legacyProviders") else {
         return Ok(());
@@ -188,6 +197,36 @@ fn saved_provider(raw: &Value) -> Result<ProviderConfig> {
         provider["apiKeyEnv"] = reference.clone();
     }
     Ok(serde_json::from_value(provider)?)
+}
+
+#[cfg(test)]
+#[test]
+fn upgrade_v17_invalid_provider_references_are_reported_once_without_rewriting_config() {
+    let root = tempfile::tempdir().unwrap();
+    let host = super::schedules::tests::fixture(root.path());
+    let home = super::library_store::source_home(&host, "host").unwrap();
+    storage::private_dir(&home).unwrap();
+    let path = home.join("config.toml");
+    let original = "schema_version=1\n[model.providers.present]\nname='Current'\nendpoint='https://example.invalid/responses'\nprotocol='responses'\n";
+    std::fs::write(&path, original).unwrap();
+    let options = json!({"home":home,"config":path,"configHome":home});
+    // 过渡：到 0.2.0 删。迁移层从凭据清单重建引用，故在该边界注入错配。
+    let metadata = json!({"migratedConfigPaths":[],"legacyProviders":{"data":[
+        {"id":"one","name":"One","protocol":"responses","enabled":true,"baseUrl":"https://example.invalid","models":[],"parameters":{},"apiKeyEnv":"AREAL_CREDENTIAL_two"}
+    ]}});
+    for _ in 0..2 {
+        import_saved_metadata(&host, "host", &options, &metadata).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(
+            crate::fault_events::snapshot()
+                .iter()
+                .filter(|e| e.code == "savedProviderCorrupt"
+                    && e.resource_id == crate::fault_events::safe_resource_id("host:0"))
+                .count(),
+            1
+        );
+    }
+    assert!(home.join("model-config-migrations.json").exists());
 }
 
 #[cfg(test)]
