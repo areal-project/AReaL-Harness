@@ -296,6 +296,21 @@ impl Vault {
         })
     }
 
+    pub(crate) fn backup_remote_entry(&self, entry: &str) -> Result<()> {
+        crate::wire::request_id(entry)?;
+        let (dir, extension) = self.reset_files();
+        let directory = self.home.join("host").join(dir);
+        if !directory.try_exists()? {
+            return Ok(());
+        }
+        storage::check_private_dir(&directory)?;
+        let path = directory.join(format!("{entry}.{extension}"));
+        if let Some(bytes) = storage::read_bytes(&path)? {
+            crate::fault_events::backup_corrupt_config(&path, &bytes)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn discard_setup_entry(&self, entry: &str) -> Result<()> {
         crate::wire::request_id(entry)?;
         let (dir, extension) = self.reset_files();
@@ -1805,6 +1820,16 @@ mod tests {
         journal::Journal,
         migration::{Import, Source},
     };
+
+    #[test]
+    fn upgrade_v17_remote_backup_allows_absent_sealed_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::isolated_files(root.path());
+        vault
+            .backup_remote_entry(&uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        assert!(!root.path().join("host").exists());
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

@@ -33,6 +33,39 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 多条目目录与共享凭据不能先移走原文件。先原子发布只读快照，再由原写者更新引用。
+pub(crate) fn backup_corrupt_config(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    backup_at(path, bytes, now_ms())
+}
+
+fn backup_at(path: &std::path::Path, bytes: &[u8], mut stamp: u64) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid backup name")?;
+    let parent = path.parent().context("missing backup parent")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    loop {
+        let backup = path.with_file_name(format!("{name}.corrupt.{stamp}.bak"));
+        match file.persist_noclobber(backup) {
+            Ok(_) => break,
+            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                file = err.file;
+                stamp += 1;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 fn is_fixed_allowlisted_resource(candidate: &str) -> bool {
     matches!(
         candidate,
@@ -118,6 +151,22 @@ pub(crate) fn record(
     diagnostic_id
 }
 
+/// 同一份只读快照的重复查询不应挤掉其他故障。
+pub(crate) fn report_once(code: &str, scope: &str, kind: &str, id: &str) {
+    if ring().lock().is_ok_and(|events| {
+        events.iter().any(|e| {
+            e.code == code
+                && e.scope == scope
+                && e.resource_kind == kind
+                && e.resource_id == id
+                && !e.quarantined
+        })
+    }) {
+        return;
+    }
+    record_and_log(code, scope, kind, id, false);
+}
+
 pub(crate) fn record_and_log(
     code: &str,
     scope: &str,
@@ -144,6 +193,24 @@ pub(crate) fn snapshot() -> Vec<FaultEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_v17_backup_never_replaces_a_file_or_dangling_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.json");
+        let backup = |stamp| root.path().join(format!("config.json.corrupt.{stamp}.bak"));
+        std::fs::write(backup(10), b"first").unwrap();
+        symlink("missing", backup(11)).unwrap();
+        backup_at(&path, b"second", 10).unwrap();
+        assert_eq!(std::fs::read(backup(10)).unwrap(), b"first");
+        assert!(backup(11).is_symlink());
+        assert_eq!(std::fs::read(backup(12)).unwrap(), b"second");
+        assert_eq!(
+            std::fs::metadata(backup(12)).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 
     #[test]
     fn safe_resource_id_hashes_arbitrary_filenames_and_preserves_allowlisted_tokens() {

@@ -207,6 +207,15 @@ mod tests {
     use fs2::FileExt;
     #[test]
     fn recovery_history_is_bound_to_old_catalog_locks_and_snapshot_without_settling_unknown() {
+        verify_history(false);
+    }
+
+    #[test]
+    fn upgrade_v17_space_relative_root_keeps_healthy_history_readable() {
+        verify_history(true);
+    }
+
+    fn verify_history(dirty: bool) {
         let temp = tempfile::tempdir_in("/tmp").unwrap();
         let base = temp.path().canonicalize().unwrap();
         let source = SpaceSource {
@@ -247,7 +256,7 @@ mod tests {
         let descriptor = directory.join("service.json");
         storage::write(&descriptor,&json!({"protocolVersion":1,"serviceId":instance,"generation":"old-generation","workspace":workspace,"dataDir":data,"configFingerprint":"fixture","endpoint":"ws://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":99999999,"corePid":99999998,"state":"stopped"})).unwrap();
         let record = data.join(format!("{thread_id}.json"));
-        let original = json!({"version":17,"thread":{"id":thread_id,"sessionId":thread_id,"parentThreadId":null,"preview":"fixture","modelProvider":"fixture","createdAt":1,"updatedAt":2,"status":{"type":"active","activeFlags":[]},"cwd":workspace,"cliVersion":"fixture","source":"cli","ephemeral":false,"turns":[{"id":"pending","status":"inProgress","items":[{"type":"agentMessage","id":"message","text":"recorded"}]}]}});
+        let original = json!({"version":17,"thread":{"id":thread_id,"sessionId":thread_id,"parentThreadId":null,"preview":"fixture","modelProvider":"fixture","createdAt":1,"updatedAt":2,"status":{"type":"active","activeFlags":[]},"cwd":workspace,"cliVersion":"0.1.24","source":"cli","ephemeral":false,"turns":[{"id":"pending","status":"inProgress","items":[{"type":"agentMessage","id":"message","text":"recorded"}]}]}});
         storage::write(&record, &original).unwrap();
         let receipt = source.host_home.join("unknown.json");
         storage::write(
@@ -258,8 +267,27 @@ mod tests {
         let before = fs::read(&receipt).unwrap();
         let store_before = fs::read(&record).unwrap();
         let space_id = uuid::Uuid::new_v4().to_string();
+        let path = source.core_home.join("projects.json");
+        let mut rows: Vec<Value> = storage::read(&path).unwrap();
+        if dirty {
+            rows.insert(0, json!({"id":"broken","root":"relative"}));
+            rows.push(json!({"id":"sibling","root":base.join("other")}));
+            storage::write(&path, &rows).unwrap();
+        }
         prepare(&roots, &space_id, source).unwrap();
         let manifest = read_manifest(&roots, &space_id).unwrap();
+        if dirty {
+            assert!(validate_workspace_for_manifest(&manifest, &manifest.workspace).is_err());
+            let result = inspect(&manifest).unwrap();
+            assert_eq!(result["projects"].as_array().unwrap().len(), 2);
+            assert_eq!(result["projects"][1]["id"], "sibling");
+            assert_eq!(storage::read::<Vec<Value>>(&path).unwrap(), rows);
+            assert!(
+                crate::fault_events::snapshot()
+                    .iter()
+                    .any(|e| e.code == "oldWorkspaceCorrupt" && e.quarantined)
+            );
+        }
         let query = || HistoryQuery {
             space_id: None,
             project_id: project_id.clone(),

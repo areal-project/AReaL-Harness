@@ -209,7 +209,7 @@ fn prepare(roots: &Roots, space_id: &str, source: SpaceSource) -> Result<Value> 
             "requestConflict: spaceId already binds another source"
         );
     } else {
-        manifest.protected_workspaces = source_workspaces(&manifest.source)?;
+        manifest.protected_workspaces = source_workspaces(&manifest.source, true)?;
     }
     for target in [&manifest.profile, &manifest.core_home, &manifest.workspace] {
         ensure!(
@@ -289,12 +289,18 @@ fn inspect(manifest: &Manifest) -> Result<Value> {
         .context("invalid old project directory")?;
     ensure!(entries.len() <= 256, "old project directory exceeds limit");
     let mut selected = vec![];
-    for project in entries {
-        let Some(root) = text(project, "root") else {
+    for (index, project) in entries.iter().enumerate() {
+        let Some(root) = text(project, "root").filter(|root| Path::new(root).is_absolute()) else {
+            crate::fault_events::record_and_log(
+                "oldWorkspaceCorrupt",
+                "host.space",
+                "project",
+                &format!("{}:{index}", manifest.space_id),
+                true,
+            );
             continue;
         };
         let path = PathBuf::from(&root);
-        ensure!(path.is_absolute(), "invalid old workspace path");
         let resolved = path.canonicalize().unwrap_or(path);
         ensure!(
             !manifest.workspace.starts_with(&resolved)
@@ -323,24 +329,24 @@ fn inspect(manifest: &Manifest) -> Result<Value> {
             }
             count += 1;
             ensure!(count <= 128, "provider import directory exceeds limit");
-            let claim: Value = storage::read(&entry.path())?;
-            let source = claim["sourceProviderId"]
-                .as_str()
-                .context("provider import source identity unavailable")?;
-            ensure!(
-                entry.path() == import_claim_path(&manifest.host_home, source),
-                "provider import identity changed"
-            );
-            if !public.iter().any(|row| row["id"] == source) {
-                public.push(json!({"id":source,"name":claim["name"],"models":[],"credentials":"notImported","templateDigest":claim["templateDigest"]}));
+            // claim 是禁止重放导入的唯一证据，隔离展示错误时必须留在原路径。
+            let Ok((claim, operation)) = import_projection(&manifest.host_home, &entry.path())
+            else {
+                crate::fault_events::record_and_log(
+                    "providerClaimCorrupt",
+                    "host.space",
+                    "providerClaim",
+                    &entry.file_name().to_string_lossy(),
+                    true,
+                );
+                continue;
+            };
+            let source = &claim["sourceProviderId"];
+            if let Some(row) = public.iter_mut().find(|row| row["id"] == *source) {
+                row["importOperation"] = operation;
+            } else {
+                public.push(json!({"id":source,"name":claim["name"],"models":[],"credentials":"notImported","templateDigest":claim["templateDigest"],"importOperation":operation}));
             }
-        }
-    }
-    for provider in &mut public {
-        if let Some(id) = provider["id"].as_str()
-            && let Some(operation) = import_projection(&manifest.host_home, id)?
-        {
-            provider["importOperation"] = operation;
         }
     }
     let (scheduled_tasks, task_catalog_unavailable, tasks_truncated) =
@@ -418,25 +424,60 @@ pub(crate) fn import_claim_path(home: &Path, provider: &str) -> PathBuf {
     home.join("host/recovery-providers")
         .join(format!("{}.json", storage::digest(provider.as_bytes())))
 }
-fn import_projection(home: &Path, provider: &str) -> Result<Option<Value>> {
-    let Some(claim) = storage::read_optional::<Value>(&import_claim_path(home, provider))? else {
-        return Ok(None);
-    };
+fn import_projection(home: &Path, path: &Path) -> Result<(Value, Value)> {
+    let claim: Value = storage::read(path)?;
+    let source = claim["sourceProviderId"]
+        .as_str()
+        .context("provider import source identity unavailable")?;
+    ensure!(
+        path == import_claim_path(home, source)
+            && claim["templateDigest"].is_string()
+            && claim["providerId"].is_string()
+            && claim["name"].is_string(),
+        "invalid provider import claim"
+    );
     let request = claim["requestId"]
         .as_str()
         .context("invalid provider import claim")?;
-    let operation = storage::read_optional::<Value>(&crate::wire::operation_path(home, request))?
-        .unwrap_or(Value::Null);
-    Ok(Some(
-        json!({"requestId":request,"providerId":claim["providerId"],"templateDigest":claim["templateDigest"],"state":if operation["receipt"]["state"] == "completed" {"completed"} else {"admissionUnknown"}}),
-    ))
+    crate::wire::request_id(request)?;
+    // claim 已确认原请求身份，操作账本损坏不能让导入看起来从未发生。
+    let operation =
+        match storage::read_optional::<Value>(&crate::wire::operation_path(home, request)) {
+            Ok(Some(record))
+                if record["receipt"]["requestId"] == request
+                    && record["receipt"]["method"] == "recovery.importProvider"
+                    && record["receipt"]["providerId"] == claim["providerId"] =>
+            {
+                record
+            }
+            Ok(None) => Value::Null,
+            _ => {
+                crate::fault_events::record_and_log(
+                    "providerOperationUnreadable",
+                    "host.space",
+                    "operation",
+                    request,
+                    false,
+                );
+                Value::Null
+            }
+        };
+    let projection = json!({"requestId":request,"providerId":claim["providerId"],"templateDigest":claim["templateDigest"],"state":if operation["receipt"]["state"] == "completed" {"completed"} else {"admissionUnknown"}});
+    Ok((claim, projection))
 }
 
-fn source_workspaces(source: &SpaceSource) -> Result<Vec<PathBuf>> {
+fn source_workspaces(source: &SpaceSource, inspecting: bool) -> Result<Vec<PathBuf>> {
     let rows = metadata(&source.core_home.join("projects.json"))?.unwrap_or(json!([]));
     let rows = rows.as_array().context("invalid old project directory")?;
     ensure!(rows.len() <= 256, "old project directory exceeds limit");
+    // 准备只读空间时由 inspect 逐条诊断；执行准入仍需能核对所有旧工作区。
     rows.iter()
+        .filter(|row| {
+            !inspecting
+                || row["root"]
+                    .as_str()
+                    .is_some_and(|root| Path::new(root).is_absolute())
+        })
         .map(|row| {
             let path = PathBuf::from(
                 row["root"]
@@ -473,7 +514,7 @@ fn validate_workspace_for_manifest(manifest: &Manifest, workspace: &Path) -> Res
         manifest.source.core_home.clone(),
         manifest.source.host_home.clone(),
     ]);
-    protected.extend(source_workspaces(&manifest.source)?);
+    protected.extend(source_workspaces(&manifest.source, false)?);
     for old in protected {
         let old = storage::canonical_pending(&old)?;
         ensure!(
@@ -638,6 +679,34 @@ mod tests {
         );
         assert!(!roots.long.join(other).exists());
     }
+    #[test]
+    fn upgrade_v17_space_claim_corruption_keeps_import_fence_and_other_claims() {
+        let (_temp, roots, source) = fixture();
+        fs::write(source.host_home.join("config.toml"),"schema_version=1\n[model.providers.original]\nname='Original'\nendpoint='https://example.invalid/responses'\nprotocol='responses'\n").unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        prepare(&roots, &id, source).unwrap();
+        let manifest = read_manifest(&roots, &id).unwrap();
+        let bad = import_claim_path(&manifest.host_home, "original");
+        storage::private_dir(bad.parent().unwrap()).unwrap();
+        storage::write_bytes(&bad, b"{broken").unwrap();
+        let request = uuid::Uuid::new_v4().to_string();
+        let good = import_claim_path(&manifest.host_home, "healthy");
+        storage::write(&good,&json!({"sourceProviderId":"healthy","name":"Healthy","requestId":request,"providerId":"restored","templateDigest":"digest"})).unwrap();
+        let result = inspect(&manifest).unwrap();
+        assert_eq!(result["providers"].as_array().unwrap().len(), 2);
+        assert_eq!(result["providers"][0]["id"], "original");
+        assert_eq!(
+            result["providers"][1]["importOperation"]["requestId"],
+            request
+        );
+        assert_eq!(fs::read(&bad).unwrap(), b"{broken");
+        assert!(
+            crate::fault_events::snapshot()
+                .iter()
+                .any(|e| e.code == "providerClaimCorrupt" && e.quarantined)
+        );
+    }
+
     #[test]
     fn v18_config_catalog_excludes_credentials_and_preserves_disabled_template_and_preview() {
         let (_temp, roots, source) = fixture();

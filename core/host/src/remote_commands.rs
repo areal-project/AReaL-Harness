@@ -178,7 +178,8 @@ impl RemoteCommands {
             snapshot["sourceId"].is_null() || snapshot["sourceId"] == source,
             "FORBIDDEN"
         );
-        if host.remote.native_owner()?.is_none() {
+        let native = host.remote.native_owner()?.is_some();
+        if !native || snapshot["config"] == json!({"enabled":false,"directEnabled":false}) {
             let mut config = if snapshot["config"].is_null() {
                 json!({"enabled":false,"directEnabled":false})
             } else {
@@ -221,9 +222,16 @@ impl RemoteCommands {
                 .migration
                 .remote_projects(source, &host.registrations())?;
             if config != snapshot["config"] {
-                let receipt = host.remote.dispatch_async("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":snapshot["revision"],"config":config}), "native-gateway", &host.identity.generation, &host.migration, &projects).await?;
+                let method = if native {
+                    "remote.gateway.replace"
+                } else {
+                    "remote.replace"
+                };
+                let receipt = host.remote.dispatch_async(method, json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":snapshot["revision"],"config":config}), "native-gateway", &host.identity.generation, &host.migration, &projects).await?;
                 ensure!(receipt["state"] == "completed", "SUBMISSION_UNKNOWN");
             }
+        }
+        if !native {
             let current = host.remote.snapshot_async(&host.migration).await?;
             let mut params = json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":current["revision"]});
             if let Some(root) = loopback::ui_root(&host.bin) {

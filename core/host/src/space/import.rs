@@ -240,6 +240,68 @@ mod tests {
         assert_eq!(std::fs::read(host.home.join("config.toml")).unwrap(), bytes);
     }
     #[test]
+    fn upgrade_v17_import_retains_claim_when_operation_is_corrupt() {
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        crate::space::TEST_ROOT.with(|r| r.set(root.clone()).unwrap());
+        let source = crate::space::SpaceSource {
+            profile: root.join("profile"),
+            core_home: root.join("core"),
+            host_home: root.join("old"),
+        };
+        for path in [&source.profile, &source.core_home, &source.host_home] {
+            storage::private_dir(path).unwrap();
+        }
+        std::fs::write(source.host_home.join("config.toml"),"schema_version=1\n[model.providers.old]\nname='Original'\nendpoint='https://example.invalid/responses'\nprotocol='responses'\n").unwrap();
+        let space = uuid::Uuid::new_v4().to_string();
+        crate::space::prepare_space(&space, source).unwrap();
+        let manifest = crate::space::resolve_space(&space).unwrap();
+        let mut host = schedules::tests::fixture(&root);
+        host.home = PathBuf::from(manifest["hostHome"].as_str().unwrap());
+        storage::private_dir(&host.home.join("host/operations")).unwrap();
+        let inspect = || crate::space::inspect_space(&space).unwrap()["providers"][0].clone();
+        let mut input = request(&uuid::Uuid::new_v4().to_string());
+        input.template_digest = inspect()["templateDigest"].as_str().unwrap().into();
+        let id = input.request_id.clone();
+        assert_eq!(host.import_provider(input).unwrap()["state"], "completed");
+        assert_eq!(inspect()["importOperation"]["state"], "completed");
+        let claim = crate::space::import_claim_path(&host.home, "old");
+        let config = host.home.join("config.toml");
+        let before = std::fs::read(&claim).unwrap();
+        let bytes = std::fs::read(&config).unwrap();
+        let op = wire::operation_path(&host.home, &id);
+        storage::write_bytes(&op, b"{broken").unwrap();
+        let row = inspect();
+        assert_eq!(row["importOperation"]["state"], "admissionUnknown");
+        assert_eq!(row["importOperation"]["requestId"], id);
+        assert!(
+            crate::fault_events::snapshot()
+                .iter()
+                .any(|e| e.code == "providerOperationUnreadable" && e.resource_id == id)
+        );
+        for damaged_claim in [false, true] {
+            if damaged_claim {
+                storage::write_bytes(&claim, b"{broken").unwrap();
+            }
+            let next = uuid::Uuid::new_v4().to_string();
+            let mut retry = request(&next);
+            retry.template_digest = row["templateDigest"].as_str().unwrap().into();
+            assert!(host.import_provider(retry).is_err());
+            assert!(!wire::operation_path(&host.home, &next).exists());
+            assert_eq!(
+                std::fs::read(&claim).unwrap(),
+                if damaged_claim {
+                    b"{broken".as_slice()
+                } else {
+                    &before
+                }
+            );
+            assert_eq!(std::fs::read(&config).unwrap(), bytes);
+            assert_eq!(std::fs::read(&op).unwrap(), b"{broken");
+        }
+    }
+
+    #[test]
     fn interrupted_claim_never_replays_and_original_receipt_only_settles_exact_published_template()
     {
         let dir = tempfile::tempdir().unwrap();

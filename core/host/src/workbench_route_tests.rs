@@ -1054,6 +1054,43 @@ async fn native_provider_settings_import_legacy_configuration_once_without_node(
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn upgrade_v17_provider_import_keeps_healthy_siblings_and_current_config() {
+    tokio::task::LocalSet::new().run_until(async {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        storage::private_dir(&root.join("data")).unwrap();
+        storage::private_dir(&root.join(".areal")).unwrap();
+        let path = root.join(".areal/config.toml");
+        std::fs::write(&path, "schema_version=1\n[model.providers.present]\nname='Current'\nendpoint='https://example.invalid/responses'\nprotocol='responses'\n").unwrap();
+        let provider = |id:&str| json!({"id":id,"name":id,"baseUrl":"https://example.invalid/v1",
+            "protocol":"responses","enabled":true,"parameters":{},"models":[]});
+        let mut unknown = provider("unknown");
+        unknown["protocol"]=json!("invalid");
+        let mut missing = provider("missing");
+        missing.as_object_mut().unwrap().remove("baseUrl");
+        let mut bad = provider("bad");
+        bad["name"]=json!("");
+        let saved=json!({"data":[provider("first"),unknown,missing,bad,provider("last")]});
+        let original = root.join("data/providers.json");
+        storage::write(&original,&saved).unwrap();
+        let (host, mut input, source) = resumable_host(&root);
+        input.options["config"]=json!(path);
+        storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+        storage::write(&launch_record(&host), &input).unwrap();
+        let list=json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
+        for _ in 0..2 {
+            let result=backend_read(&host,"web:fixture",&list).await.unwrap();
+            let mut ids=result["data"].as_array().unwrap().iter().map(|row|row["id"].as_str().unwrap()).collect::<Vec<_>>();
+            ids.sort();
+            assert_eq!(ids,["first","last","present"]);
+        }
+        assert_eq!(storage::read::<Value>(&original).unwrap(),saved);
+        assert!(root.join("data/model-config-migrations.json").exists());
+        assert!(crate::fault_events::snapshot().iter().any(|e|e.code=="savedProviderCorrupt" && e.quarantined));
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn native_provider_import_preserves_conflicting_current_configuration() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -3218,6 +3255,95 @@ async fn native_remote_status_and_control_do_not_start_node() {
         assert_eq!(std::fs::read(&pending).unwrap(),original);
         assert_eq!(host.remote.snapshot(&host.migration).unwrap()["revision"],before["revision"]);
     }).await;
+}
+
+#[tokio::test]
+async fn upgrade_v17_remote_status_keeps_unknown_enrollment() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (mut host, input, source) = resumable_host(&root);
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+                .unwrap()
+                .vault = crate::vault::Vault::isolated_files(&host.home);
+            frontend_options(&host, &source, input.options, None).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            host.remote
+                .begin_enrollment(&id, &source, &host.identity, "digest", 4)
+                .unwrap();
+            let path = host.home.join("host/remote-state.json");
+            storage::write_bytes(&path, b"{broken").unwrap();
+            let cause = desktop_command(
+                &host,
+                "local",
+                "remote-fixture",
+                &json!({"params":{
+                    "command":"remoteControl","sourceId":source,"request":{"operation":"status"}
+                }}),
+            )
+            .await
+            .unwrap_err();
+            assert!(cause.to_string().contains("operationPending"), "{cause}");
+            assert_eq!(std::fs::read(path).unwrap(), b"{broken");
+            let receipt = host
+                .remote
+                .operation_async(&id, &host.migration)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt["state"], "outcomeUnknown");
+            assert_eq!(
+                crate::operation_offline(&host.home, &id).unwrap().unwrap(),
+                receipt
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configuration() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let (mut host, input, source) = resumable_host(&root);
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+                .unwrap()
+                .vault = crate::vault::Vault::isolated_files(&host.home);
+            frontend_options(&host, &source, input.options, None).unwrap();
+            let call =
+                |op: &'static str| {
+                    let host = host.clone();
+                    let source = source.clone();
+                    async move {
+                        desktop_command(&host,"local","remote-fixture",&json!({"params":{
+                    "command":"remoteControl","sourceId":source,"request":{"operation":op}
+                }})).await.unwrap()
+                    }
+                };
+            call("disable").await;
+            let owner = host.remote.native_owner().unwrap().unwrap();
+            let current = host.remote.snapshot(&host.migration).unwrap();
+            host.remote.dispatch_async("remote.gateway.replace",json!({
+                "requestId":uuid::Uuid::new_v4().to_string(),"sourceId":source,
+                "expectedGeneration":host.identity.generation,"expectedRevision":current["revision"],"config":current["config"]
+            }),"native-gateway",&host.identity.generation,&host.migration,&[]).await.unwrap();
+            let old = host.remote.snapshot(&host.migration).unwrap();
+            assert!(old["revision"].as_u64().unwrap()>owner["revision"].as_u64().unwrap());
+            storage::write_bytes(&host.home.join("host/remote-state.json"), b"{broken").unwrap();
+            assert_eq!(call("status").await["enabled"], false);
+            let disabled = host.remote.snapshot(&host.migration).unwrap();
+            assert_eq!(disabled["revision"],old["revision"].as_u64().unwrap()+1);
+            assert!(disabled["config"]["identity"].is_null());
+            assert_eq!(disabled["sourceId"], source);
+            call("disable").await;
+            let repaired = host.remote.snapshot(&host.migration).unwrap();
+            assert!(repaired["config"]["identity"].is_string());
+            assert!(repaired["config"]["identity"] != old["config"]["identity"]);
+            assert_eq!(host.remote.native_owner().unwrap().unwrap(), owner);
+        })
+        .await;
 }
 
 #[tokio::test]
