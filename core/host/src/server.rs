@@ -2860,26 +2860,12 @@ impl Host {
                 )),
             );
         }
+        // 在 bind_existing 产生任何写入前，先锁定注册身份的唯一性。
+        // 同一 dataDir 只能有一个 projectId，默认绑定也只能有一个 workspace owner。
+        if let Err(error) = self.validate_registration_uniqueness(&r) {
+            return self.finish_mutation(&input.request_id, &digest, Err(error));
+        }
         if input.bind_existing {
-            let conflict = {
-                let slots = self.slots.borrow();
-                slots.values().any(|slot| {
-                    slot.registration.project_id != r.project_id
-                        && (slot.registration.data_dir == r.data_dir
-                            || (slot.registration.workspace == r.workspace
-                                && slot.registration.default_binding))
-                })
-            };
-            if conflict {
-                return self.finish_mutation(
-                    &input.request_id,
-                    &digest,
-                    Err(error(
-                        "defaultBindingConflict",
-                        "binding conflicts with another registered project",
-                    )),
-                );
-            }
             let previous = self
                 .slots
                 .borrow()
@@ -2954,6 +2940,28 @@ impl Host {
         let result = self.finish_mutation(&input.request_id, &digest, outcome);
         self.schedules.wake.notify_one();
         result
+    }
+    fn validate_registration_uniqueness(&self, registration: &ProjectRegistration) -> Result<()> {
+        let slots = self.slots.borrow();
+        for slot in slots.values() {
+            let other = &slot.registration;
+            if other.project_id == registration.project_id {
+                continue;
+            }
+            if other.data_dir == registration.data_dir {
+                return Err(error("dataDirConflict", "dataDir already registered"));
+            }
+            if registration.default_binding
+                && other.default_binding
+                && other.workspace == registration.workspace
+            {
+                return Err(error(
+                    "defaultBindingConflict",
+                    "workspace already has a default binding",
+                ));
+            }
+        }
+        Ok(())
     }
     fn finish_mutation(&self, id: &str, digest: &str, outcome: Result<Value>) -> Result<Value> {
         let record = self.receipt(id)?.context("missing accepted operation")?;

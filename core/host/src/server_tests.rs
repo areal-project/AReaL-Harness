@@ -11,6 +11,103 @@ fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
         json!({"code":"TASK_REJECTED","message":"Core rejected task request","coreCode":-32009,"coreError":{"code":-32009,"message":"Core rejected task request","data":{"outcome":{"kind":"rejected"}}}})
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_before_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    storage::private_dir(&host.home.join("host/projects")).unwrap();
+    let registration = ProjectRegistration {
+        project_id: "canonical-project".into(),
+        workspace: root.path().join("workspace"),
+        data_dir: host.home.join("data/canonical-project"),
+        source: ProjectSource::Cli,
+        default_binding: true,
+    };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let first = host
+        .register(Register {
+            request_id: request_id.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(first["created"], true);
+
+    // 同一 requestId 和同一 registration 必须返回原始结果，不得重复写入。
+    assert_eq!(
+        host.register(Register {
+            request_id: request_id.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap(),
+        first
+    );
+    // 新 requestId 也必须复用已登记身份，而不是创建第二个 project。
+    let repeated = host
+        .register(Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(repeated["created"], false);
+    assert_eq!(host.registrations().len(), 2);
+
+    // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
+    let duplicate = ProjectRegistration {
+        project_id: "gui-twin".into(),
+        source: ProjectSource::Cli,
+        ..registration.clone()
+    };
+    let duplicate_request = uuid::Uuid::new_v4().to_string();
+    let error = host
+        .register(Register {
+            request_id: duplicate_request.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: duplicate,
+            bind_existing: true,
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("dataDirConflict"), "{error:#}");
+    assert_eq!(
+        host.receipt(&duplicate_request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+
+    let default_conflict = ProjectRegistration {
+        project_id: "default-twin".into(),
+        data_dir: host.home.join("data/default-twin"),
+        ..registration
+    };
+    let default_request = uuid::Uuid::new_v4().to_string();
+    let error = host
+        .register(Register {
+            request_id: default_request.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: default_conflict,
+            bind_existing: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("defaultBindingConflict"),
+        "{error:#}"
+    );
+    assert_eq!(
+        host.receipt(&default_request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+    assert_eq!(host.registrations().len(), 2);
+}
 use crate::{Client, ProjectSource};
 
 #[tokio::test(flavor = "current_thread")]
