@@ -151,8 +151,15 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         return Ok(value);
     }
     let home = library_store::source_home(host, source)?;
-    let projects = worktree_catalog::saved_projects(&home)?;
+    let mut projects = worktree_catalog::saved_projects(&home)?;
     let aliases = bindings(host, source)?;
+    // 旧目录中的行不能恢复已被来源隔离的别名。
+    let available: std::collections::BTreeSet<_> =
+        aliases.iter().map(|(_, alias)| alias.as_str()).collect();
+    if let Some(id) = params["projectId"].as_str() {
+        ensure!(available.contains(id), "RESOURCE_UNAVAILABLE");
+    }
+    projects.retain(|row| row["id"].as_str().is_some_and(|id| available.contains(id)));
     let current = library_store::read_source(host, source)?;
     let mut context = ContextView {
         projects,

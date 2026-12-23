@@ -114,7 +114,7 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
 async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() {
     for gui_first in [true, false] {
         let root = tempfile::tempdir().unwrap();
-        let host = schedules::tests::fixture(root.path());
+        let host = Rc::new(schedules::tests::fixture(root.path()));
         host.slots.borrow_mut().clear();
         let base = root.path().canonicalize().unwrap();
         let profile = base.join("profile");
@@ -127,7 +127,8 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
             "expectedGeneration":host.identity.generation,
             "source":{"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")}
         })).unwrap()).unwrap();
-        let alias = "a".repeat(24);
+        let alias =
+            storage::digest(base.join("workspace").as_os_str().as_encoded_bytes())[..24].to_owned();
         let cli = ProjectRegistration {
             project_id: alias.clone(),
             workspace: base.join("workspace"),
@@ -142,6 +143,7 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
                 profile,
                 legacy_project_id: alias,
             },
+            default_binding: true,
             ..cli.clone()
         };
         let (first, second) = if gui_first { (gui, cli) } else { (cli, gui) };
@@ -159,19 +161,20 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
             host.register(request(first.clone())).await.unwrap()["created"],
             false
         );
-        let mut conflict = request(second.clone());
-        conflict.registration.default_binding = true;
-        conflict.bind_existing = true;
-        let id = conflict.request_id.clone();
-        let err = host.register(conflict).await.unwrap_err();
-        assert_eq!(
-            err.downcast_ref::<wire::Error>().unwrap().code,
-            "aliasConflict"
-        );
-        assert_eq!(
-            host.receipt(&id).unwrap().unwrap().receipt["state"],
-            "blocked"
-        );
+        for bind_existing in [false, true] {
+            let mut conflict = request(second.clone());
+            conflict.registration.default_binding |= bind_existing;
+            conflict.bind_existing = bind_existing;
+            let id = conflict.request_id.clone();
+            let err = host.register(conflict).await.unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "aliasConflict"
+            );
+            let receipt = host.receipt(&id).unwrap().unwrap().receipt;
+            assert_eq!(receipt["state"], "blocked");
+            assert_eq!(receipt["error"]["code"], "aliasConflict");
+        }
         assert!(!host.record_path(&second.project_id).exists());
         assert!(!second.data_dir.exists());
         assert!(!host.home.join("workspaces").exists());
@@ -181,6 +184,64 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
             .navigation_sources(&host.registrations())
             .unwrap();
         assert_eq!(navigation[0].bindings.len(), 1);
+        if gui_first {
+            // 工作树创建已完成，恢复登记时若目标别名被占用，不能继续准备或改写原回执。
+            let target = base.join("checkout");
+            storage::private_dir(&target).unwrap();
+            let target_alias =
+                storage::digest(target.as_os_str().as_encoded_bytes())[..24].to_owned();
+            host.register(request(ProjectRegistration {
+                project_id: target_alias.clone(),
+                workspace: target.clone(),
+                ..second
+            }))
+            .await
+            .unwrap();
+            let logical = &navigation[0].bindings[0].alias;
+            let id = uuid::Uuid::new_v4().to_string();
+            let directory = core.join("worktree-requests");
+            storage::private_dir(&directory).unwrap();
+            let path = directory.join(format!("{id}.json"));
+            let original = json!({"kind":"thread","requestId":id,"projectId":logical,
+                "parameters":{"worktree":{"mode":"worktree"}},"state":"created",
+                "record":{"cwd":target},"usesSource":false});
+            storage::write(&path, &original).unwrap();
+            let err = worktree_catalog::prepare_thread_target(
+                &host,
+                &navigation[0].source_id,
+                logical,
+                json!({"requestId":id,"worktree":{"mode":"worktree"}}),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "aliasConflict"
+            );
+            assert_eq!(storage::read::<Value>(&path).unwrap(), original);
+            assert!(!core.join(target_alias).exists());
+            assert_eq!(host.registrations().len(), 2);
+        } else {
+            // 选择相同目录时不能把 CLI 回退 ID 当成已登记的 GUI 绑定。
+            let result = worktree_catalog::add_project(
+                &host,
+                &navigation[0].source_id,
+                json!({"root":base.join("workspace")}),
+            )
+            .await;
+            assert_eq!(
+                result
+                    .unwrap_err()
+                    .downcast_ref::<wire::Error>()
+                    .unwrap()
+                    .code,
+                "aliasConflict"
+            );
+            assert!(!core.join("projects.json").exists());
+            assert!(!core.join("library.json").exists());
+            assert!(!second.data_dir.exists());
+            assert_eq!(host.registrations().len(), 1);
+        }
     }
 }
 

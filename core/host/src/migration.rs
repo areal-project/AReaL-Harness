@@ -181,17 +181,63 @@ impl Record {
             _ => None,
         };
         if let Some(binding) = binding {
+            let bound = &binding.alias.legacy_project_id;
             ensure!(
-                own_alias.is_none_or(|alias| binding.alias.legacy_project_id == *alias),
+                own_alias.is_none_or(|alias| bound == alias),
                 "sourceConflict: navigation alias changed"
             );
-            return Ok((binding.alias.legacy_project_id.clone(), true));
+            return Ok((bound.clone(), true));
         }
         Ok(match own_alias {
             Some(alias) => (alias.clone(), true),
             None => (workbench_fallback_id(registration), false),
         })
     }
+    fn explicit_bindings(&self, current: &[ProjectRegistration]) -> Vec<(String, String)> {
+        let mut bindings: Vec<(String, String)> = self
+            .bindings
+            .iter()
+            .map(|binding| {
+                (
+                    binding.project_id.clone(),
+                    binding.alias.legacy_project_id.clone(),
+                )
+            })
+            .collect();
+        for registration in current {
+            if let ProjectSource::Gui {
+                profile,
+                legacy_project_id,
+            } = &registration.source
+                && profile == &self.source.profile
+                && !bindings
+                    .iter()
+                    .any(|(id, _)| id == &registration.project_id)
+            {
+                bindings.push((registration.project_id.clone(), legacy_project_id.clone()));
+            }
+        }
+        bindings
+    }
+
+    // 导入可能复用原 CLI Store，只有未绑定的 CLI 才以自身 ID 参与别名冲突。
+    fn conflicting_aliases(
+        current: &[ProjectRegistration],
+        explicit: &[(String, String)],
+    ) -> BTreeSet<String> {
+        let owners: BTreeSet<_> = explicit.iter().map(|(id, _)| id).collect();
+        let aliases: BTreeSet<_> = explicit.iter().map(|(_, alias)| alias).collect();
+        current
+            .iter()
+            .filter(|r| {
+                matches!(r.source, ProjectSource::Cli)
+                    && !owners.contains(&r.project_id)
+                    && aliases.contains(&r.project_id)
+            })
+            .map(|r| r.project_id.clone())
+            .collect()
+    }
+
     fn registration_receipt(&self, id: &str) -> Option<Value> {
         (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
     }
@@ -1715,20 +1761,20 @@ impl Migration {
         source_id: &str,
         current: &[ProjectRegistration],
     ) -> Result<Vec<(String, String)>> {
-        self.source_bindings(source_id, current, workbench_fallback_id)
+        self.source_bindings(source_id, current, false)
     }
     pub(crate) fn remote_bindings(
         &self,
         source_id: &str,
         current: &[ProjectRegistration],
     ) -> Result<Vec<(String, String)>> {
-        self.source_bindings(source_id, current, remote_fallback_id)
+        self.source_bindings(source_id, current, true)
     }
     fn source_bindings(
         &self,
         source_id: &str,
         current: &[ProjectRegistration],
-        fallback: fn(&ProjectRegistration) -> String,
+        remote: bool,
     ) -> Result<Vec<(String, String)>> {
         let mut selected = None;
         for record in self.records()? {
@@ -1739,41 +1785,31 @@ impl Migration {
         }
         let record =
             selected.ok_or_else(|| error("sourceNotFound", "Remote source is not published"))?;
-        let mut bindings: Vec<(String, String)> = record
-            .bindings
-            .iter()
-            .map(|binding| {
-                (
-                    binding.project_id.clone(),
-                    binding.alias.legacy_project_id.clone(),
-                )
-            })
-            .collect();
-        for registration in current {
-            if let ProjectSource::Gui {
-                profile,
-                legacy_project_id,
-            } = &registration.source
-                && profile == &record.source.profile
-                && !bindings
-                    .iter()
-                    .any(|(id, _)| id == &registration.project_id)
-            {
-                bindings.push((registration.project_id.clone(), legacy_project_id.clone()));
-            }
-        }
-        let mut aliases: Vec<String> = bindings.iter().map(|(_, alias)| alias.clone()).collect();
+        let mut bindings = record.explicit_bindings(current);
+        let conflicts = if remote {
+            BTreeSet::new()
+        } else {
+            Record::conflicting_aliases(current, &bindings)
+        };
+        let mut aliases: BTreeSet<_> = bindings.iter().map(|(_, alias)| alias.clone()).collect();
         for registration in current {
             if !bindings
                 .iter()
                 .any(|(id, _)| id == &registration.project_id)
             {
-                let alias = fallback(registration);
-                ensure!(!aliases.contains(&alias), "Host project alias collision");
-                aliases.push(alias.clone());
+                let alias = if remote {
+                    remote_fallback_id(registration)
+                } else {
+                    workbench_fallback_id(registration)
+                };
+                ensure!(
+                    aliases.insert(alias.clone()) || conflicts.contains(&alias),
+                    "Host project alias collision"
+                );
                 bindings.push((registration.project_id.clone(), alias));
             }
         }
+        bindings.retain(|(_, alias)| !conflicts.contains(alias));
         Ok(bindings)
     }
     pub fn remote_seed(&self) -> Result<Option<(String, String, Vec<String>)>> {
@@ -2145,6 +2181,17 @@ impl Migration {
                     && source_ids.insert(record.source_id.clone()),
                 "sourceConflict: navigation source is ambiguous"
             );
+            let conflicts =
+                Record::conflicting_aliases(current, &record.explicit_bindings(current));
+            for alias in &conflicts {
+                crate::fault_events::record_and_log(
+                    "navigationAliasConflict",
+                    "host.shell",
+                    "projectAlias",
+                    &format!("{}:{alias}", record.source_id),
+                    true,
+                );
+            }
             let mut bindings = Vec::new();
             let mut aliases = BTreeSet::new();
             for registration in current {
@@ -2153,6 +2200,9 @@ impl Migration {
                     .iter()
                     .find(|binding| binding.project_id == registration.project_id);
                 let (alias, owned) = record.navigation_alias(registration, binding)?;
+                if conflicts.contains(&alias) {
+                    continue;
+                }
                 ensure!(
                     aliases.insert(alias.clone()),
                     "sourceConflict: navigation alias collision"
@@ -2181,6 +2231,7 @@ impl Migration {
             sources.push(NavigationSource {
                 source_id: record.source_id,
                 core_home: record.source.core_home,
+                conflicting_aliases: conflicts,
                 bindings,
             });
         }
@@ -3890,12 +3941,27 @@ mod tests {
                     source: f.source.clone(),
                 },
                 "connection",
-                &[other],
+                std::slice::from_ref(&other),
                 &f.journal,
             )
             .unwrap();
         assert_eq!(result["kind"], "ready");
         let record = f.migration.read(&f.request).unwrap();
+        let mut current = f.migration.published().unwrap();
+        current.push(other);
+        for _ in 0..2 {
+            let navigation = f.migration.navigation_sources(&current).unwrap();
+            let workbench = f
+                .migration
+                .workbench_bindings(&record.source_id, &current)
+                .unwrap();
+            assert!(navigation[0].bindings.iter().all(|b| b.alias != f.ids[0]));
+            assert!(workbench.iter().all(|(_, alias)| alias != &f.ids[0]));
+            assert!(workbench.iter().any(|(_, alias)| alias == &f.ids[1]));
+            let view = crate::shell::snapshot(&[], &navigation).unwrap();
+            assert!(view.navigation[0].bindings.is_empty());
+            current.reverse();
+        }
         assert_ne!(record.bindings[0].project_id, f.ids[0]);
         assert_eq!(record.bindings[0].alias.legacy_project_id, f.ids[0]);
         assert_eq!(

@@ -19,6 +19,7 @@ const MAX_ENTRIES: usize = 65_536;
 pub(crate) struct NavigationSource {
     pub source_id: String,
     pub core_home: PathBuf,
+    pub conflicting_aliases: BTreeSet<String>,
     pub bindings: Vec<NavigationBinding>,
 }
 
@@ -414,6 +415,18 @@ fn apply_navigation_source(
         "sourceConflict: duplicate navigation project"
     );
     let mut bindings = source.bindings.clone();
+    // 逻辑项目被隔离时，依附它的工作树也不能作为独立项目发布。
+    if !source.conflicting_aliases.is_empty() {
+        bindings.retain(|binding| {
+            !index.iter().any(|row| {
+                row.id == binding.alias
+                    && row
+                        .logical_project_id
+                        .as_ref()
+                        .is_some_and(|alias| source.conflicting_aliases.contains(alias))
+            })
+        });
+    }
     for binding in &mut bindings {
         if let Some(metadata) = index.iter().find(|item| item.id == binding.alias) {
             if let Some(logical_alias) = &metadata.logical_project_id {
@@ -921,6 +934,7 @@ mod tests {
         NavigationSource {
             source_id: "approved-source".into(),
             core_home: home.into(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "canonical".into(),
                 alias: "legacy".into(),
@@ -1401,6 +1415,7 @@ mod tests {
         let healthy_source = NavigationSource {
             source_id: "source-healthy".into(),
             core_home: healthy_root.path().to_path_buf(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "proj-healthy".into(),
                 alias: "healthy-alias".into(),
@@ -1412,6 +1427,7 @@ mod tests {
         let broken_source = NavigationSource {
             source_id: "source-broken".into(),
             core_home: broken_root.path().to_path_buf(),
+            conflicting_aliases: Default::default(),
             bindings: vec![NavigationBinding {
                 project_id: "proj-broken".into(),
                 alias: "broken-alias".into(),
