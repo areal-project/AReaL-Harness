@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PINNED_NODE_VERSION = "24.22.1";
-const ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const ROOT = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repair = {
