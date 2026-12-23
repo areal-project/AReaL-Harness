@@ -746,6 +746,10 @@ impl Store {
             }
         }
         if let Some(data) = &mut record.thread.desktop {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
             for process in &mut data.processes {
                 if !process.cleanup_confirmed {
                     // 旧代 Runtime 租约已在本代取得 owner.lock 前结束；保留 state/error 供历史审计，
@@ -765,10 +769,6 @@ impl Store {
             }
             for interaction in &mut data.interactions {
                 if interaction.status == "pending" {
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs() as i64;
                     if interaction.expires_at <= now {
                         interaction.status = "expired".into();
                         interaction.settlement_reason = Some("timeout".into());
@@ -1300,6 +1300,73 @@ pub(crate) fn write_metadata_after_replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reload_settles_pending_interactions_by_deadline_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let interaction = |request_id: &str, kind: &str, expires_at| {
+            serde_json::json!({
+                "requestId": request_id, "threadId": id, "turnId": "turn", "callId": request_id,
+                "kind": kind, "status": "pending", "expiresAt": expires_at, "questions": if kind == "question" { serde_json::json!([{"id":"q","title":"Question","options":[],"allowFreeText":true}]) } else { serde_json::json!([]) },
+                "tool": if kind == "approval" { serde_json::json!("run_command") } else { serde_json::Value::Null },
+                "effectiveArguments": null, "argumentsDigest": null, "response": null
+            })
+        };
+        let mut desktop =
+            serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+        desktop["interactions"] = serde_json::json!([
+            interaction("expired", "approval", now - 1),
+            interaction("approval", "approval", now + 3600),
+            interaction("question", "question", now + 3600)
+        ]);
+        let thread = serde_json::json!({
+            "id": id, "sessionId": id, "parentThreadId": null, "preview": "interactions",
+            "modelProvider": "test", "createdAt": 0, "updatedAt": 0,
+            "status": {"type":"idle"}, "cwd": "/tmp", "cliVersion":"test",
+            "source":"appServer", "ephemeral":false, "turns":[], "desktop":desktop
+        });
+        let path = directory.path().join(format!("{id}.json"));
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"version":STATE_VERSION,"thread":thread}))
+                .unwrap(),
+        )
+        .unwrap();
+        let first = {
+            let store = Store::open(directory.path()).unwrap();
+            store.load(10, 1024 * 1024).unwrap().remove(0)
+        };
+        let first_desktop = first.desktop.unwrap();
+        let first_revision = first_desktop.interaction_revision;
+        let interactions = &first_desktop.interactions;
+        assert_eq!(interactions[0].status, "expired");
+        assert_eq!(
+            interactions[0].settlement_reason.as_deref(),
+            Some("timeout")
+        );
+        assert_eq!(interactions[1].status, "cancelled");
+        assert_eq!(
+            interactions[1].settlement_reason.as_deref(),
+            Some("hostRestart")
+        );
+        assert_eq!(interactions[2].status, "cancelled");
+        assert_eq!(
+            interactions[2].settlement_reason.as_deref(),
+            Some("hostRestart")
+        );
+        let bytes = std::fs::read(&path).unwrap();
+        let second = {
+            let store = Store::open(directory.path()).unwrap();
+            store.load(10, 1024 * 1024).unwrap().remove(0)
+        };
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(second.desktop.unwrap().interaction_revision, first_revision);
+    }
 
     #[test]
     fn recovery_observes_only_new_repairs_after_their_durable_write() {

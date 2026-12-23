@@ -729,4 +729,37 @@ mod tests {
         }
         engine.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn natural_interaction_expiry_records_timeout_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(Pending::default());
+        let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let cell = engine.cell(&thread.id).await.unwrap();
+        let _turn = engine
+            .start(&thread.id, vec![Input::text("question")])
+            .await
+            .unwrap();
+        model.0.notified().await;
+        let result = engine
+            .await_interaction(
+                &cell,
+                "question-call",
+                vec![Question {
+                    id: "q".into(),
+                    title: "Question".into(),
+                    options: vec![],
+                    allow_free_text: true,
+                }],
+                None,
+                &CancellationToken::new(),
+                1,
+            )
+            .await;
+        assert!(result.is_err());
+        let interaction = engine.interactions(&thread.id).await.unwrap()["data"][0].clone();
+        assert_eq!(interaction["status"], "expired");
+        assert_eq!(interaction["settlementReason"], "timeout");
+    }
 }

@@ -29,6 +29,8 @@ mod theme;
 mod transport;
 mod ui;
 
+type ReconnectTask = tokio::task::JoinHandle<Result<(Client, Option<local::InstanceIdentity>)>>;
+
 #[derive(Parser)]
 #[command(version, about = "AReaL-Harness terminal workspace")]
 pub struct Args {
@@ -288,7 +290,8 @@ async fn run_connected(
     app.agent_profile = agent_profile;
     app.monitor_configuration = args.host_project.is_some();
     if let Some(project) = args.host_project.as_ref() {
-        app.set_connection_identity(Some(project.instance_identity().await?), false);
+        let (_, identity) = project.observe_service_with_identity().await?;
+        app.set_connection_identity(Some(identity), false);
     }
     app.bootstrap(args.resume.clone(), true)?;
     let mut terminal = ratatui::init();
@@ -325,7 +328,7 @@ async fn interactive(
     let mut refresh = tokio::time::interval(Duration::from_secs(3));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut clock = tokio::time::interval(Duration::from_secs(1));
-    let mut reconnect: Option<tokio::task::JoinHandle<Result<Client>>> = None;
+    let mut reconnect: Option<ReconnectTask> = None;
     let mut updating: Option<tokio::task::JoinHandle<Result<()>>> = None;
     let mut host_updates: Option<tokio::task::JoinHandle<Result<Option<String>>>> = None;
     let mut next_retry = Instant::now();
@@ -367,10 +370,15 @@ async fn interactive(
             let host_project = args.host_project.clone();
             reconnect = Some(tokio::spawn(async move {
                 if let Some(project) = host_project {
-                    let service = project.observe_service().await?;
-                    Client::connect(&service.endpoint, Some(&service.auth_file)).await
+                    let (service, identity) = project.observe_service_with_identity().await?;
+                    let client =
+                        Client::connect(&service.endpoint, Some(&service.auth_file)).await?;
+                    Ok((client, Some(identity)))
                 } else {
-                    Client::connect(&endpoint, auth_file.as_deref()).await
+                    Ok((
+                        Client::connect(&endpoint, auth_file.as_deref()).await?,
+                        None,
+                    ))
                 }
             }));
         }
@@ -407,13 +415,10 @@ async fn interactive(
             result = async { reconnect.as_mut().unwrap().await }, if reconnect.is_some() => {
                 reconnect = None;
                 match result {
-                    Ok(Ok(new_client)) => {
+                    Ok(Ok((new_client, identity))) => {
                         std::mem::replace(client, new_client).close().await;
-                        if let Some(project) = args.host_project.as_ref()
-                            && let Ok(identity) = project.instance_identity().await
-                        {
-                            app.set_connection_identity(Some(identity), true);
-                        }
+                        app.set_connection_identity(identity, true);
+                        app.restart_notice = None;
                         app.status = "Reconnected · rebuilding snapshots".into();
                         app.bootstrap(app.selected.clone(), false)?;
                         retry_seconds = 1;

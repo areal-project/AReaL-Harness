@@ -7,6 +7,7 @@ pub use areal_local_service::LocalArgs;
 pub(crate) struct InstanceIdentity {
     pub(crate) host: Option<(String, String)>,
     pub(crate) service: Option<(String, String)>,
+    pub(crate) runtime_epoch: Option<String>,
 }
 
 #[derive(Clone)]
@@ -16,15 +17,23 @@ pub(crate) struct HostProject {
 }
 
 impl HostProject {
-    pub(crate) async fn instance_identity(&self) -> Result<InstanceIdentity> {
-        let service = self.observe_service().await?;
-        Ok(InstanceIdentity {
-            host: Some((
-                self.client.identity().host_id.clone(),
-                self.client.identity().generation.clone(),
-            )),
-            service: Some((service.identity.service_id, service.identity.generation)),
-        })
+    pub(crate) async fn observe_service_with_identity(
+        &self,
+    ) -> Result<(areal_protocol::service::Service, InstanceIdentity)> {
+        let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
+        let host = client.identity().clone();
+        let opened = client.reconnect(&self.project_id).await?;
+        let service = opened.service()?.clone();
+        let service_identity = (
+            service.identity.service_id.clone(),
+            service.identity.generation.clone(),
+        );
+        let identity = InstanceIdentity {
+            host: Some((host.host_id, host.generation)),
+            service: Some(service_identity),
+            runtime_epoch: None,
+        };
+        Ok((service, identity))
     }
     pub(crate) async fn update_notice(&self) -> Result<Option<String>> {
         let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
@@ -54,9 +63,7 @@ impl HostProject {
         Ok(version_notice)
     }
     pub(crate) async fn observe_service(&self) -> Result<areal_protocol::service::Service> {
-        let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
-        let opened = client.reconnect(&self.project_id).await?;
-        Ok(opened.service()?.clone())
+        Ok(self.observe_service_with_identity().await?.0)
     }
 }
 
