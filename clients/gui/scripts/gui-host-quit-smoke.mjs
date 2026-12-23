@@ -153,14 +153,14 @@ const thread = (value) =>
   project(value)?.state?.threads[
     value.activeThreadId ?? Object.keys(project(value)?.state?.threads ?? {})[0]
   ];
-const quit = () =>
-  app.evaluate(({ Menu }) => {
-    const item = Menu.getApplicationMenu().items[0].submenu.items.find(
-      (item) => item.accelerator === "CmdOrCtrl+Q",
+const quit = (stop = false) =>
+  app.evaluate(({ Menu }, stop) => {
+    const item = Menu.getApplicationMenu().items[0].submenu.items.find((item) =>
+      stop ? item.id === "host-stop-and-quit" : item.accelerator === "CmdOrCtrl+Q",
     );
     if (!item) throw new Error("Missing quit menu");
     item.click();
-  });
+  }, stop);
 const launch = async () => {
   app = await electron.launch({
     executablePath: require("electron"),
@@ -287,15 +287,18 @@ try {
   await quit();
   await exited();
   assert.equal((await events()).filter((e) => e.event === "dialog").length, 0);
-  assert.throws(() => process.kill(hostPid, 0), { code: "ESRCH" });
-  host.close();
+  assert.equal((await host.status()).generation, host.generation);
+  assert.equal(
+    (await events()).some((e) => e.event === "stop-held"),
+    false,
+  );
   checks.push(
     "startup ignores obsolete stop intent, interrupted upgrade, cached build and runtime bundles",
   );
-  checks.push("idle quit releases the original Host without confirmation");
+  checks.push("ordinary quit disconnects while another client holds the same generation");
   await launch();
-  await host.connect(env.AREAL_HARNESS_SERVICE_HOME);
-  hostPid = host.identity.pid;
+  assert.equal((await host.status()).generation, host.generation);
+  assert.equal(host.identity.pid, hostPid);
   hostPids.push(hostPid);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.locator(".provider-catalog button").filter({ hasText: "Fixture" }).click();
@@ -313,7 +316,7 @@ try {
   await name.fill("Fixture");
   await page.getByRole("button", { name: "常规", exact: true }).click();
   await page.getByRole("button", { name: "打开高级诊断", exact: true }).click();
-  const quitDescription = page.getByText("退出将停止后台。有活动对话或终端任务时会请你确认。", {
+  const quitDescription = page.getByText("退出只断开桌面连接。后台任务可继续运行。", {
     exact: true,
   });
   await quitDescription.waitFor();
@@ -331,7 +334,7 @@ try {
   await app.evaluate(() => {
     globalThis.holdReady = true;
   });
-  await quit();
+  await quit(true);
   await until(
     async () => (await events()).filter((e) => e.event === "ready-held").length === 1,
     "quit readiness held",
@@ -342,8 +345,8 @@ try {
   } finally {
     await page.screenshot({ path: join(scratch, "quit-checking.png") });
   }
-  await quit();
-  await quit();
+  await quit(true);
+  await quit(true);
   assert.equal(
     (await events()).filter((e) => e.event === "ready-held").length,
     1,
@@ -403,6 +406,19 @@ try {
   await app.evaluate(({ app }) => app.emit("activate"));
   await until(async () => thread(await snapshot())?.id === first, "same thread restored");
   assert.equal(thread(await snapshot()).turns.at(-1).status, "inProgress");
+  await quit();
+  await exited();
+  assert.equal(
+    (await events()).some((e) => e.event === "stop-held" || e.event === "dialog"),
+    false,
+  );
+  assert.ok((await activity()).projects.some((p) => p.state === "observed" && p.activeTurns > 0));
+  await launch();
+  await until(
+    async () => thread(await snapshot())?.id === first,
+    "original turn after normal quit",
+  );
+  checks.push("normal quit during a turn does not stop the Host or cancel work");
   streams[0].end(
     `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
   );
@@ -459,7 +475,8 @@ try {
       JSON.stringify(remoteBefore, null, 2),
     );
   }
-  await quit();
+  await responses([1]);
+  await quit(true);
   await exited();
   const completed = (await events()).find((event) => event.event === "stop-receipt");
   assert.equal(completed?.result.receipt.generation, oldGeneration);
@@ -532,11 +549,12 @@ try {
       .filter(Boolean),
   );
   checks.push(
-    "application quit releases the original Host; relaunch restores the project on a successor generation",
+    "explicit stop and quit releases the original Host; relaunch restores the project on a successor generation",
   );
+  await writeFile(eventsPath, "");
   await send("Stop this running turn.");
   await responses([0]);
-  await quit();
+  await quit(true);
   await until(
     async () => (await events()).filter((e) => e.event === "dialog").length === 1,
     "stop canceled",
@@ -549,9 +567,9 @@ try {
   await app.evaluate(() => {
     globalThis.holdStop = true;
   });
-  await quit();
+  await quit(true);
   await until(
-    async () => (await events()).filter((e) => e.event === "stop-held").length === 2,
+    async () => (await events()).filter((e) => e.event === "stop-held").length === 1,
     "stop progress visible",
   );
   await page.getByRole("dialog", { name: "正在退出 AReaL Harness", exact: true }).waitFor();

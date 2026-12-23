@@ -239,23 +239,19 @@ impl Session {
             .host
             .migration
             .shared_credential_source(&registration, self.host.uses_shared_host_config(&inputs))?;
-        let references = source
-            .as_deref()
-            .map(|source| self.host.migration.vault.provider_references(source))
-            .transpose()?
-            .unwrap_or_default()
-            .into_iter()
-            .collect::<Vec<_>>();
         // 目录只用凭据来源元数据；不解锁钥匙串，也不把“保存过”当成当前可用。
         let credentials = self.host.gateway.workbench.project_environment_credentials(
             &registration,
             source.as_deref(),
             &mut inputs.credential_names,
         );
-        let config = areal_config::models::read(
-            &crate::launch::config_inputs(&self.host.home, &inputs, &credentials),
-            &references,
-        )?;
+        let config_inputs = crate::launch::config_inputs(&self.host.home, &inputs, &credentials);
+        let providers = self
+            .host
+            .migration
+            .provider_bindings(&config_inputs, source.as_deref())?;
+        let references = providers.references(&self.host.migration, source.as_deref())?;
+        let config = areal_config::models::read(&config_inputs, &references)?;
         let effective_source = if self.local {
             source.as_deref().unwrap_or("")
         } else {
@@ -713,12 +709,8 @@ pub(crate) async fn projectless_models(
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
     }
-    let references: Vec<_> = host
-        .migration
-        .vault
-        .provider_references(source)?
-        .into_iter()
-        .collect();
+    let providers = host.migration.provider_bindings(&inputs, Some(source))?;
+    let references = providers.references(&host.migration, Some(source))?;
     for name in &references {
         inputs.env.remove(std::ffi::OsStr::new(name));
     }

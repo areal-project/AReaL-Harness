@@ -167,6 +167,9 @@ pub(super) fn transport_key(config: &Value, kind: TransportKind) -> String {
     storage::digest(&serde_json::to_vec(&transport).unwrap())
 }
 impl Gateway {
+    pub(super) fn has_direct(&self) -> bool {
+        self.direct.borrow().is_some()
+    }
     pub fn current(&self, generation: &str) -> bool {
         self.generation.borrow().as_str() == generation
     }
@@ -604,6 +607,10 @@ async fn prepare_direct(
     })
 }
 fn asset_root(host: &Host) -> Result<PathBuf> {
+    if let Some(resources) = crate::staged_runtime::resources() {
+        crate::staged_runtime::verify_group("areal-gui")?;
+        return Ok(resources.join("areal-gui"));
+    }
     if host.stop_admission.app_run_id.is_some()
         && host.bin.ends_with("Contents/Resources/areal-core/bin")
     {

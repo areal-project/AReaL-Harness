@@ -4,7 +4,7 @@
 
 **仅供隔离验证的浏览器部署。** Host 启动时读取私有目录下的 `host/browser-candidate.json`，固定 projectId、principal、generation 和同用户监督端 `browser-provider.sock`。部署方在私有 `browser-grant.json` 中绑定主体、本代 Host、provider、目标及 view、browse、capture 和针对具体命令的 intent。验证入口为 `scripts/shared-host-schedule-smoke.mjs`。默认安装不配置此入口。Unix 协商 `browserServiceV1` 后将 context 和写入 commandId 放在 params 内。Unix 和 Noise 均拒绝 frames=true。
 
-Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
+Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。
 
 底层服务已支持 `{kind:"host",hostId,generation}` owner 和 `OwnerLifetime`。可信宿主独占生命期写端，通过 `AREAL_SERVICE_OWNER` 与 `AREAL_SERVICE_LIFETIME_FD` 向服务启动入口传递身份与读端。旧 GUI 环境入口仍可用，两组环境不能混用。描述中的 Host owner 是扩展类型，旧严格客户端必须拒绝未知类型，不能据此接管或停止服务。真实进程检查使用 `python3 scripts/host-lifetime-smoke.py`，验证 owner 匹配、管理客户端退出后服务存活及写端 EOF 后的整链清理。
 
@@ -109,7 +109,7 @@ Host 在 drain 前原子保存并 fsync 回执，目录位于私有 registry 的
 
 模型配置默认共用 `~/.areal/config.toml`，共享文件不代表共享执行实例、历史或全部认证状态。不带 `--endpoint` 的 `areal exec` 为每个 run 使用 `<home>/cli/runs/<runId>/state`，会话映射位于 `<home>/cli/sessions/`，`--resume` 复用原 run；其中 home 为 `AREAL_HARNESS_HOME` 或 `~/.areal`。直接使用独占 `serve`／launcher 时，通用配置的数据默认值才是配置 home 的 `state/`。公共 `areal service` 默认 registry 为 `~/.areal`（可由 `AREAL_HARNESS_SERVICE_HOME` 选择），默认 dataDir 为 `<registry>/instances/<workspace-hash>/state`，已有 bind 映射及显式配置优先。
 
-当前 GUI 按配置连接共享 Host registry；项目和 dataDir 归持久 ProjectRegistration，GUI profile 和旧项目别名保留在 source 绑定中，Core 服务 owner 为 `{kind:"host",hostId,generation}`。关闭窗口保留这些项目，退出应用停止本代 Host 监督的项目。旧 GUI 的独立 registry 默认路径是 `~/.areal/gui/<GUI Core home 摘要>`，每项目 dataDir 为 `<GUI Core home>/<projectId>/state`，描述符 owner 为 `{kind:"gui",appRunId,profile}`，其中 profile 是规范绝对 userData 路径。该 owner 仅用于旧应用兼容和显式迁移；新的 GUI 不静默认领旧 Desktop 或其他 appRunId。恢复保留原项目 ID、工作区及 dataDir，不按路径替换历史身份。
+当前 GUI 按配置连接共享 Host registry；项目和 dataDir 归持久 ProjectRegistration，GUI profile 和旧项目别名保留在 source 绑定中，Core 服务 owner 为 `{kind:"host",hostId,generation}`。关窗和普通退出保留后台项目。旧 GUI 的独立 registry 默认路径是 `~/.areal/gui/<GUI Core home 摘要>`，每项目 dataDir 为 `<GUI Core home>/<projectId>/state`，描述符 owner 为 `{kind:"gui",appRunId,profile}`，其中 profile 是规范绝对 userData 路径。该 owner 仅用于旧应用兼容和显式迁移；新的 GUI 不静默认领旧 Desktop 或其他 appRunId。恢复保留原项目 ID、工作区及 dataDir，不按路径替换历史身份。
 
 显式连接同一服务（例如 CLI 的 `--endpoint` 和 `--auth-file`）才共享该实例的执行与历史；仅使用相同模型配置、同一源码目录，甚至仅指定相同 registry 都不等价。同一 dataDir 的 Store 单写锁始终有效，不能以另一个进程或入口绕过。不同 dataDir 也不会隔离同一源码工作区的文件修改：多个入口仍可读到彼此修改，写入需要协调，或选择不同 Git worktree。
 
@@ -170,7 +170,9 @@ Store 当前写入版本、`areal/server/status.stateVersion` 与发行 `manifes
 
 Host 在启动门内按原 `requestId` 持久记录服务代际、目标和锁身份，先写 `ungranted`，提交启动输入后再写 `granted`，随后才可创建服务子进程并交付代际。核对缺失描述时按 `start.lock`、`service.lock`、`owner.lock` 顺序独占已有锁，核对目录、工作树和锁的 UID、inode 与规范路径，不创建缺失目录或锁。已授权的启动须有同代、同 owner、相同组件且确认清理的退出凭证。三锁空闲不足以证明子树已清理。
 
-Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。
+Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appRunId` 持有的 Host 仍随原 Main 退出，菜单标明这一限制。旧客户端仍可能请求停机接管。当前客户端不会以锁忙、认证失败、父进程变化或未知状态推断缺席。
+
+显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
 
 停止监听时，Core 会通知所有已升级的 WebSocket 断开，并等待已受理的请求以及连接资源的清理任务退出。两秒内连接处理任务仍未退出时，停止返回错误；这不证明原操作未执行，不能据此重放。
 

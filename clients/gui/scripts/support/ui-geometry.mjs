@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 
 export async function measureFocusRing(shell) {
   // 普通模式用无模糊外阴影，强制色用 outline。等过渡完成后再读实际扩展距离。
-  await Promise.all(
+  // 强制颜色和其他媒体变化可能取消 CSS 过渡。Animation.finished 中止时仍以最终计算样式为准。
+  await Promise.allSettled(
     shell
       .getAnimations()
       .filter((animation) => animation.transitionProperty === "box-shadow")

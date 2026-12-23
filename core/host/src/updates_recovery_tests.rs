@@ -1,0 +1,204 @@
+use super::*;
+use crate::{server::schedules, service_run::ServiceRun};
+
+fn record(host: &Host, id: &str, action: &str, state: &str, dispatch: &str, target: &Value) {
+    host.write_operation(id,&Operation{
+        digest:"fixture".into(),
+        receipt:json!({"version":VERSION,"method":"host.update","requestId":id,"action":action,"state":state,
+        "hostId":host.identity.host_id,"generation":host.identity.generation,"targetVersion":target["version"],"stopRequestId":"stop"}),
+        evidence:json!({"stopDispatch":dispatch,"target":target})
+    }).unwrap();
+}
+fn pointer(host: &Host, apply: bool) {
+    storage::write(
+        &host.home.join("host/update.json"),
+        &Pending {
+            prepare_request_id: "prepare".into(),
+            apply_request_id: apply.then(|| "apply".into()),
+        },
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_prepare_or_refused_apply_allows_stop_and_staged_restart() {
+    for apply in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let mut host = schedules::tests::fixture(root.path());
+        host.slots.borrow_mut().clear();
+        let target = json!({"version":"99.0.0"});
+        record(
+            &host,
+            "prepare",
+            "prepare",
+            "prepared",
+            "notStarted",
+            &target,
+        );
+        if apply {
+            record(&host, "apply", "apply", "blocked", "notStarted", &target);
+        }
+        pointer(&host, apply);
+        let stop = host
+            .stop_host_new(Stop {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                expected_generation: host.identity.generation.clone(),
+                strategy: StopStrategy::Cancel,
+                suppress_scheduling: true,
+                project_id: None,
+                service_generation: None,
+            })
+            .await
+            .unwrap();
+        assert!(super::super::completed_stop(&stop));
+        assert!(!unsettled_update(&host.home).unwrap(), "apply={apply}");
+        crate::staged_runtime::eligible(&host.home).unwrap();
+        host.identity.generation = uuid::Uuid::new_v4().to_string();
+        host.identity.executable_version = "1.0.0".into();
+        host.settle_update_start().unwrap();
+        assert!(!host.home.join("host/update.json").exists());
+    }
+}
+
+#[tokio::test]
+async fn controlled_target_survives_crash_after_service_prepare() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = schedules::tests::fixture(root.path());
+    let home = &host.home;
+    let upgrade = crate::staged_runtime::fixture_upgrade(home);
+    let exe = upgrade.executable();
+    let bundle = exe.ancestors().nth(2).unwrap().to_owned();
+    let target = serde_json::to_value(Target {
+        installation: bundle.clone(),
+        entry: exe.clone(),
+        bundle,
+        version: "1.2.3".into(),
+        manifest_digest: String::new(),
+        homebrew: false,
+        staged: Some(upgrade),
+    })
+    .unwrap();
+    record(
+        &host,
+        "prepare",
+        "prepare",
+        "prepared",
+        "notStarted",
+        &target,
+    );
+    record(
+        &host,
+        "apply",
+        "apply",
+        "acceptedPending",
+        "started",
+        &target,
+    );
+    pointer(&host, true);
+    let lock = crate::service_run::acquire_host_lock(home, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let publication = crate::publication::Publication::new(home, &lock).unwrap();
+    ServiceRun::prepare(home, false, &publication, false).unwrap();
+    let stop = json!({"version":VERSION,"requestId":"stop","hostId":host.identity.host_id,"generation":host.identity.generation,"state":"completed","strategy":"cancel","projects":[]});
+    storage::write(&home.join("host/identity.json"), &host.identity.host_id).unwrap();
+    storage::write(&home.join("host/stop.json"), &stop).unwrap();
+    host.write_operation(
+        "stop",
+        &Operation {
+            digest: "fixture".into(),
+            receipt: stop.clone(),
+            evidence: Value::Null,
+        },
+    )
+    .unwrap();
+    ServiceRun::finish(
+        &publication,
+        home,
+        &host.identity.host_id,
+        &host.identity.generation,
+    )
+    .unwrap();
+    ServiceRun::acknowledge_controlled_stop(home, "stop").unwrap();
+    ServiceRun::verify_controlled_exit(home, &stop).unwrap();
+    let candidate = controlled_start(home).unwrap().unwrap();
+    assert!(candidate.clone().activate(home).is_err());
+    assert!(unsettled_update(home).unwrap());
+    assert_eq!(candidate.executable(), exe);
+    ServiceRun::prepare(home, false, &publication, true).unwrap();
+    drop(publication);
+    drop(lock);
+    crate::staged_runtime::exercise_reentry(home, &exe).await;
+    let lock = crate::service_run::acquire_host_lock(home, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let publication = crate::publication::Publication::new(home, &lock).unwrap();
+    let recovered = controlled_start(home).unwrap().unwrap();
+    recovered.verify(&exe, "1.2.3").unwrap();
+    assert!(
+        recovered
+            .verify(&std::env::current_exe().unwrap(), "1.2.3")
+            .is_err()
+    );
+    ServiceRun::prepare(home, false, &publication, true).unwrap();
+    ServiceRun::verify_controlled_exit(home, &stop).unwrap();
+    host.identity.generation = uuid::Uuid::new_v4().to_string();
+    host.identity.executable_version = "1.2.3".into();
+    host.settle_update_start_at(&exe).unwrap();
+    assert!(!home.join("host/update.json").exists());
+    assert_eq!(
+        host.receipt("apply").unwrap().unwrap().receipt["state"],
+        "completed"
+    );
+}
+
+#[tokio::test]
+async fn pointer_diagnosis_rejects_bad_stop_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    for (key, bad) in [
+        ("requestId", ""),
+        ("hostId", ""),
+        ("generation", ""),
+        ("strategy", "force"),
+        ("state", "bad"),
+    ] {
+        let mut value = json!({"version":VERSION,"hostId":"h","generation":"g","requestId":"s","state":"completed","strategy":"cancel","projects":[]});
+        value[key] = json!(bad);
+        storage::write(&host.home.join("host/stop.json"), &value).unwrap();
+        assert_eq!(
+            recover_pointer(&host.home, "stop", None).await.unwrap()["corrupt"],
+            true,
+            "{key}"
+        );
+    }
+}
+#[tokio::test]
+async fn pointer_recovery_refuses_spoofed_terminal_operations() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    storage::write_bytes(&host.home.join("host/update.json"), b"{").unwrap();
+    let diagnosis = recover_pointer(&host.home, "update", None).await.unwrap();
+    for receipt in [
+        json!({"method":"host.update","state":"completed"}),
+        json!({"method":"host.stop","state":"completed","projects":[]}),
+        json!({"method":"host.update","requestId":"other","action":"apply","state":"completed","hostId":"h","generation":"g"}),
+    ] {
+        host.write_operation(
+            "id",
+            &Operation {
+                digest: "fixture".into(),
+                receipt,
+                evidence: Value::Null,
+            },
+        )
+        .unwrap();
+        assert!(
+            recover_pointer(&host.home, "update", diagnosis["sha256"].as_str())
+                .await
+                .is_err()
+        );
+    }
+}

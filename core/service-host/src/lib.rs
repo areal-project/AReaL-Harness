@@ -36,6 +36,29 @@ struct StopState {
     operation: Option<storage::StopReceipt>,
 }
 
+fn remove_startup_cleanup(directory: &std::path::Path) -> Result<()> {
+    match std::fs::remove_file(directory.join("startup-cleanup.json")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// 仅在当前代尚未发布描述符时接受启动清理证明。旧代描述符可保留，
+/// 但必须是已停止状态，避免把 Ready 或损坏的描述符误判为可恢复。
+fn startup_cleanup_generation_unpublished(
+    directory: &std::path::Path,
+    identity: &Identity,
+) -> bool {
+    match storage::read_optional::<Service>(&directory.join("service.json")) {
+        Ok(None) => true,
+        Ok(Some(previous)) => {
+            previous.identity.generation != identity.generation && previous.state == State::Stopped
+        }
+        Err(_) => false,
+    }
+}
+
 pub async fn run() -> Result<()> {
     let lifetime = OwnerLifetime::from_env()?;
     if let Some(lifetime) = &lifetime {
@@ -221,6 +244,7 @@ async fn run_host(
             && proof.runtime_cleanup_confirmed
     });
     if cleanup_proof.is_some() {
+        remove_startup_cleanup(&directory)?;
         storage::write(
             &directory.join("cleanup.json"),
             &storage::CleanupReceipt {
@@ -232,6 +256,37 @@ async fn run_host(
             },
         )?;
     }
+    let startup_cleanup = if result.is_err() && launcher_exited && process_cleanup.is_ok() {
+        storage::read::<storage::LauncherStartupCleanup>(&run.join("startup-cleanup.json"))
+            .ok()
+            .filter(|proof| {
+                spec.launch_grant
+                    .as_ref()
+                    .is_some_and(|(request, _)| !request.is_empty() && proof.request_id == *request)
+                    && proof.identity == identity
+                    && proof.child_exit_confirmed
+                    && proof.runtime_cleanup_confirmed
+                    && startup_cleanup_generation_unpublished(&directory, &identity)
+            })
+    } else {
+        None
+    };
+    if let Some(proof) = startup_cleanup {
+        storage::write(
+            &directory.join("startup-cleanup.json"),
+            &storage::StartupCleanup {
+                version: VERSION,
+                request_id: proof.request_id,
+                identity: proof.identity,
+                owner: spec.owner.clone(),
+                components: spec.components.clone(),
+                child_exit_confirmed: true,
+                cleanup_confirmed: true,
+            },
+        )?;
+    } else if result.is_ok() {
+        remove_startup_cleanup(&directory)?;
+    }
     if result.is_err()
         && !shutdown.is_cancelled()
         && let Some(proof) = cleanup_proof
@@ -241,6 +296,7 @@ async fn run_host(
         && record.identity == identity
         && record.state == State::Ready
     {
+        remove_startup_cleanup(&directory)?;
         storage::write(
             &directory.join("crash.json"),
             &storage::CrashReceipt {
@@ -313,6 +369,8 @@ async fn serve(
         std::fs::remove_file(socket)?;
     }
     let listener = UnixListener::bind(socket)?;
+    // 新代发布前清理旧代的 pre-publish 证明，避免后续退役读取到过期身份。
+    remove_startup_cleanup(&directory)?;
     storage::write(&directory.join("components.json"), &spec.components)?;
     storage::write(&directory.join("service.json"), &service)?;
     let service = Arc::new(Mutex::new(service));
@@ -421,6 +479,9 @@ async fn start_launcher(spec: &LaunchSpec, launch: LaunchContext<'_>) -> Result<
         .stderr(Stdio::inherit())
         .kill_on_drop(false);
     command.parent_pid_arg();
+    if let Some((request, _)) = &spec.launch_grant {
+        command.arg("--launch-request-id").arg(request);
+    }
     command
         .spawn()
         .await
@@ -893,5 +954,46 @@ mod tests {
         .unwrap();
         assert_eq!(drop_calls.load(Ordering::SeqCst), 1);
         assert_eq!(drop_op.state, StopOperationState::AdmissionUnknown);
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_accepts_only_absent_or_stopped_prior_generation_descriptor() {
+        let (service, _, directory) = mock_core(Value::Null).await;
+        assert!(startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        let mut previous = service.clone();
+        previous.identity.generation = uuid::Uuid::new_v4().to_string();
+        previous.state = State::Stopped;
+        storage::write(&directory.path().join("service.json"), &previous).unwrap();
+        assert!(startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        for state in [State::Ready, State::Stopping, State::Unavailable] {
+            previous.state = state;
+            storage::write(&directory.path().join("service.json"), &previous).unwrap();
+            assert!(!startup_cleanup_generation_unpublished(
+                directory.path(),
+                &service.identity
+            ));
+        }
+
+        previous.state = State::Stopped;
+        previous.identity.generation = service.identity.generation.clone();
+        storage::write(&directory.path().join("service.json"), &previous).unwrap();
+        assert!(!startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
+
+        std::fs::write(directory.path().join("service.json"), b"{").unwrap();
+        assert!(!startup_cleanup_generation_unpublished(
+            directory.path(),
+            &service.identity
+        ));
     }
 }

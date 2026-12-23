@@ -1200,8 +1200,8 @@ export const remoteMessages = {
     en: "Quit application",
   },
   "settings.serviceStatusSettings.stopsDesktopHostOnQuit": {
-    "zh-CN": "退出将停止后台。有活动对话或终端任务时会请你确认。",
-    en: "Quitting stops the Host. Active turns or terminal tasks require confirmation.",
+    "zh-CN": "退出只断开桌面连接。后台任务可继续运行。",
+    en: "Quitting disconnects this desktop. Background work can continue.",
   },
   "settings.serviceStatusSettings.quitAReaLHarness": {
     "zh-CN": "退出 AReaL Harness",

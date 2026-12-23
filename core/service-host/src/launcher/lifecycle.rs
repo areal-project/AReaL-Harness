@@ -155,6 +155,31 @@ impl<'a> Lifecycle<'a> {
         })
     }
 
+    /// 启动阶段的失败只在所有受管子进程均已得到 wait 状态、且 Runtime
+    /// 通过专用 FD 证明清理完成时才可形成一次性 recovery proof。
+    pub fn permits_startup_cleanup_receipt(&self) -> bool {
+        let core_settled = self
+            .cleanup
+            .iter()
+            .find(|(role, _)| *role == "core")
+            .is_some_and(|(_, settlement)| settlement.status.is_some());
+        let runtime_settled = self
+            .cleanup
+            .iter()
+            .find(|(role, _)| *role == "runtime")
+            .is_some_and(|(_, settlement)| settlement.status.is_some());
+        self.first.as_ref().is_some_and(|v| {
+            v.phase == "startup"
+                && v.trigger == "childExit"
+                && v.unconfirmed.is_empty()
+                && self
+                    .runtime_settlement
+                    .is_some_and(|s| s.cleanup_confirmed())
+                && core_settled
+                && runtime_settled
+        })
+    }
+
     pub fn unexpected_core_exit(&self) -> bool {
         self.first.as_ref().is_some_and(|v| {
             v.phase == "running"
@@ -333,6 +358,35 @@ mod tests {
         );
         assert!(lifecycle.unexpected_core_exit());
         assert!(!lifecycle.permits_cleanup_receipt());
+
+        let mut startup = Lifecycle::new(None).unwrap();
+        startup.observe(
+            "startup",
+            [
+                ("core", Ok(Some(clean))),
+                ("runtime", Ok(Some(clean))),
+                ("tui", Ok(None)),
+            ],
+            None,
+            false,
+            false,
+        );
+        startup.settled(
+            "core",
+            Settlement {
+                status: Some(clean),
+                requested_signals: vec![],
+            },
+        );
+        startup.settled(
+            "runtime",
+            Settlement {
+                status: Some(clean),
+                requested_signals: vec![],
+            },
+        );
+        startup.finish_observation(RuntimeSettlement::CleanExit);
+        assert!(startup.permits_startup_cleanup_receipt());
 
         let mut lifecycle = Lifecycle::new(None).unwrap();
         lifecycle.observe(

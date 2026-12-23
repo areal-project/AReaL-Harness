@@ -837,6 +837,348 @@ async fn proof_fixture(
     (host, request.request_id, dir, lease)
 }
 
+fn startup_cleanup_from_operation(op: &Operation, request_id: &str) -> storage::StartupCleanup {
+    let registration: ProjectRegistration =
+        serde_json::from_value(op.evidence["registration"].clone()).unwrap();
+    let handoff = &op.evidence["launchHandoff"];
+    let identity = areal_protocol::service::Identity {
+        protocol_version: VERSION,
+        service_id: handoff["serviceId"].as_str().unwrap().into(),
+        generation: handoff["serviceGeneration"].as_str().unwrap().into(),
+        workspace: registration.workspace,
+        data_dir: registration.data_dir,
+        config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+    };
+    storage::StartupCleanup {
+        version: VERSION,
+        request_id: request_id.into(),
+        identity,
+        owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+        components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+        child_exit_confirmed: true,
+        cleanup_confirmed: true,
+    }
+}
+
+fn write_startup_cleanup(dir: &std::path::Path, op: &Operation, request_id: &str) {
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &startup_cleanup_from_operation(op, request_id),
+    )
+    .unwrap();
+}
+
+fn sibling_slot(host: &Host, project_id: &str) -> Slot {
+    let mut registration = host.slots.borrow()["project"].registration.clone();
+    registration.project_id = project_id.into();
+    Slot::imported(registration)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_a_same_generation_cleanup_keeps_blocked_receipt_and_stop_completes() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    host.identity.generation = op.receipt["generation"].as_str().unwrap().into();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    host.rebuild_recovery().unwrap();
+    host.slots
+        .borrow_mut()
+        .get_mut("project")
+        .unwrap()
+        .uncertain_start = true;
+
+    host.reconcile(&request).await.unwrap();
+    let digest = op.digest.clone();
+    let _ = host.finish_mutation(
+        &request,
+        &digest,
+        Err(error("internalError", "late ensure failure")),
+    );
+    host.slots
+        .borrow_mut()
+        .get_mut("project")
+        .unwrap()
+        .uncertain_start = false;
+    let receipt = host.receipt(&request).unwrap().unwrap().receipt;
+    assert_eq!(receipt["state"], "blocked");
+    assert_eq!(receipt["error"]["code"], "activationInterrupted");
+    let (uncertain_start, writer_none) = {
+        let slots = host.slots.borrow();
+        (
+            slots["project"].uncertain_start,
+            slots["project"].writer.is_none(),
+        )
+    };
+    assert!(!uncertain_start);
+    assert!(writer_none);
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "completed"
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, _dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let (writer, lifetime) = OwnerLifetime::pair().unwrap();
+    let lifetime = Rc::new(lifetime);
+    let mut previous = cleaned_service(&host);
+    previous.state = State::Ready;
+    {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut("project").unwrap();
+        slot.state = "ready".into();
+        slot.writer = Some(writer);
+        slot.lifetime = Some(lifetime.clone());
+        slot.service = Some(previous);
+    }
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    let digest = op.digest.clone();
+    let _ = host.finish_mutation(
+        &request,
+        &digest,
+        Err(error("internalError", "failed re-activation")),
+    );
+    let slot = host.slots.borrow();
+    assert!(slot["project"].writer.is_some());
+    assert!(slot["project"].lifetime.is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_b_cross_project_cleanup_reconciles_under_write_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let sibling = sibling_slot(&host, "sibling");
+    let registration = sibling.registration.clone();
+    host.slots.borrow_mut().insert("sibling".into(), sibling);
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    op.receipt["projectId"] = json!("sibling");
+    op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
+    op.evidence["serviceId"] = json!(Host::service_id(&registration));
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    host.rebuild_recovery().unwrap();
+
+    let result = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(result["state"], "completed", "{result}");
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_b_inflight_related_ensure_is_never_reconciled_or_bypassed() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, _dir, _lease) = proof_fixture(root.path(), Some(false)).await;
+    let sibling = sibling_slot(&host, "sibling");
+    let registration = sibling.registration.clone();
+    host.slots.borrow_mut().insert("sibling".into(), sibling);
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    op.receipt["projectId"] = json!("sibling");
+    op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
+    op.evidence["serviceId"] = json!(Host::service_id(&registration));
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    host.rebuild_recovery().unwrap();
+    let _live = host.install_scoped_live_ensure("sibling", &id()).unwrap();
+
+    let stopped = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stopped["state"], "blocked", "{stopped}");
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
+    let admission = host.admit_ensure(&input(&host), false, None, None).await;
+    assert!(admission.is_err());
+    let error = admission.unwrap_err();
+    assert!(error.to_string().contains("admissionUnknown"));
+    assert!(host.slots.borrow()["sibling"].live_ensure.is_some());
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_b_removed_related_target_is_skipped_without_project_not_found() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, _dir, _lease) = proof_fixture(root.path(), Some(false)).await;
+    let mut registration = host.slots.borrow()["project"].registration.clone();
+    registration.project_id = "removed".into();
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    op.receipt["projectId"] = json!("removed");
+    op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
+    op.evidence["serviceId"] = json!(Host::service_id(&registration));
+    storage::write(&path, &op).unwrap();
+    host.rebuild_recovery().unwrap();
+
+    let admission = host.admit_ensure(&input(&host), false, None, None).await;
+    assert!(admission.is_err());
+    let error = admission.unwrap_err();
+    assert!(error.to_string().contains("admissionUnknown"));
+    assert!(!error.to_string().contains("projectNotFound"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_c_stopped_previous_generation_reconciles_new_startup_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    let mut previous = cleaned_service(&host);
+    previous.owner = Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap());
+    previous.state = State::Stopped;
+    storage::write(&dir.join("service.json"), &previous).unwrap();
+    op.evidence["previousService"] = serde_json::to_value(&previous).unwrap();
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    host.rebuild_recovery().unwrap();
+
+    assert_eq!(
+        host.reconcile(&request).await.unwrap().unwrap()["state"],
+        "blocked"
+    );
+    assert_eq!(
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "completed"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_c_corrupt_startup_cleanup_fails_closed_and_start_lock_blocks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    for case in ["corrupt", "symlink", "badMode"] {
+        let root = tempfile::tempdir().unwrap();
+        let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+        let path = wire::operation_path(&host.home, &request);
+        let mut op: Operation = storage::read(&path).unwrap();
+        op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+        storage::write(&path, &op).unwrap();
+        std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+        write_startup_cleanup(&dir, &op, &request);
+        match case {
+            "corrupt" => std::fs::write(dir.join("startup-cleanup.json"), b"{").unwrap(),
+            "symlink" => {
+                let proof = dir.join("proof.json");
+                std::fs::rename(dir.join("startup-cleanup.json"), &proof).unwrap();
+                symlink(&proof, dir.join("startup-cleanup.json")).unwrap();
+            }
+            "badMode" => std::fs::set_permissions(
+                dir.join("startup-cleanup.json"),
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .unwrap(),
+            _ => unreachable!(),
+        }
+        host.rebuild_recovery().unwrap();
+        let reconciled = host.reconcile(&request).await.unwrap().unwrap();
+        assert_eq!(reconciled["state"], "admissionUnknown", "{case}");
+        let stopped = host.stop_host(quit(&host)).await.unwrap();
+        assert_eq!(stopped["state"], "blocked", "{case}: {stopped}");
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    host.rebuild_recovery().unwrap();
+    let held = storage::open_private(&dir.join("start.lock"), false).unwrap();
+    held.try_lock_exclusive().unwrap();
+    assert_eq!(
+        host.reconcile(&request).await.unwrap().unwrap()["state"],
+        "admissionUnknown"
+    );
+    let stopped = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stopped["state"], "blocked", "{stopped}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_d_retirement_accepts_startup_cleanup_and_ignores_stale_proof() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    host.rebuild_recovery().unwrap();
+    let _stopping = host.stop_admission.begin();
+    let _host_gate = host.host_stop_gate.lock().await;
+    let _project_gate = host.gate("project").unwrap().write_owned().await;
+    let reg = host.slots.borrow()["project"].registration.clone();
+    let guards = retirement::Guards::default();
+    assert!(matches!(
+        host.verify_missing(&op, &reg, &request, Some(&guards))
+            .unwrap(),
+        retirement::Retirement::Verified
+    ));
+    assert_eq!(guards.first().unwrap()["proof"], "startup-cleanup.json");
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    let cleanup: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("crash.json"),
+        &storage::CrashReceipt {
+            version: VERSION,
+            unexpected_core_exit: true,
+            identity: cleanup.identity.clone(),
+            owner: cleanup.owner.clone(),
+            components: cleanup.components.clone(),
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    let mut stale = startup_cleanup_from_operation(&op, &request);
+    stale.identity.generation = id();
+    storage::write(&dir.join("startup-cleanup.json"), &stale).unwrap();
+    host.rebuild_recovery().unwrap();
+    let _stopping = host.stop_admission.begin();
+    let _host_gate = host.host_stop_gate.lock().await;
+    let _project_gate = host.gate("project").unwrap().write_owned().await;
+    let reg = host.slots.borrow()["project"].registration.clone();
+    let guards = retirement::Guards::default();
+    assert!(matches!(
+        host.verify_missing(&op, &reg, &request, Some(&guards))
+            .unwrap(),
+        retirement::Retirement::Verified
+    ));
+    assert_eq!(guards.first().unwrap()["proof"], "crash.json");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn r2_group_d_ungranted_launch_handoff_rejects_startup_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(false)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    write_startup_cleanup(&dir, &op, &request);
+    host.rebuild_recovery().unwrap();
+    let stopped = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stopped["state"], "blocked", "{stopped}");
+    assert_eq!(stopped["blocker"]["blockerRequestId"], request);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
     for grant in [false, true] {
@@ -882,6 +1224,119 @@ async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
             "blocked"
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn startup_cleanup_proof_reconciles_prepublication_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let mut op: Operation = storage::read(&path).unwrap();
+    let identity = areal_protocol::service::Identity {
+        protocol_version: VERSION,
+        service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+        generation: op.evidence["launchHandoff"]["serviceGeneration"]
+            .as_str()
+            .unwrap()
+            .into(),
+        workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+            .unwrap(),
+        data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone()).unwrap(),
+        config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+    };
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: request.clone(),
+            identity,
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
+    storage::write(&path, &op).unwrap();
+    assert!(host.verified_startup_cleanup(&op, "project").unwrap());
+    host.reconcile(&request).await.unwrap();
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+    let stop = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stop["state"], "completed", "{stop}");
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    let identity = areal_protocol::service::Identity {
+        protocol_version: VERSION,
+        service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+        generation: op.evidence["launchHandoff"]["serviceGeneration"]
+            .as_str()
+            .unwrap()
+            .into(),
+        workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+            .unwrap(),
+        data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone()).unwrap(),
+        config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+    };
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            identity,
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    host.reconcile(&request).await.unwrap();
+    assert_eq!(
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
+    let path = wire::operation_path(&host.home, &request);
+    let op: Operation = storage::read(&path).unwrap();
+    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
+    storage::write(
+        &dir.join("startup-cleanup.json"),
+        &storage::StartupCleanup {
+            version: VERSION,
+            request_id: request,
+            identity: areal_protocol::service::Identity {
+                protocol_version: VERSION,
+                service_id: op.evidence["serviceId"].as_str().unwrap().into(),
+                generation: op.evidence["launchHandoff"]["serviceGeneration"]
+                    .as_str()
+                    .unwrap()
+                    .into(),
+                workspace: serde_json::from_value(op.evidence["registration"]["workspace"].clone())
+                    .unwrap(),
+                data_dir: serde_json::from_value(op.evidence["registration"]["dataDir"].clone())
+                    .unwrap(),
+                config_fingerprint: op.evidence["fingerprint"].as_str().unwrap().into(),
+            },
+            owner: Some(serde_json::from_value(op.evidence["owner"].clone()).unwrap()),
+            components: serde_json::from_value(op.evidence["components"].clone()).unwrap(),
+            child_exit_confirmed: true,
+            cleanup_confirmed: true,
+        },
+    )
+    .unwrap();
+    let stop = host.stop_host(quit(&host)).await.unwrap();
+    assert_eq!(stop["state"], "completed", "{stop}");
 }
 
 #[tokio::test(flavor = "current_thread")]

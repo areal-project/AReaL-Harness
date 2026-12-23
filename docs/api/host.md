@@ -40,6 +40,16 @@ Host 启动初始化兼容旧配置创建的 0755 home：只对当前用户拥�
 
 正常停止在释放 `host.lock` 前移除本代运行描述 `host/host.json` 与 socket；稳定 `host/identity.json` 和原操作回执继续保留。
 
+Host 持有原 home 的锁时，只有同属主、权限 0600、两次连接均被拒绝且 inode 不变的旧 socket 可回收。短临时名和终点在同一目录，编码长度均小于 104 字节。先设置权限再发布 socket，轮换认证文件，最后发布发现描述。清理和写入干净退出证明前重新核对 home、发布目录与锁的文件身份。目录被替换时，原代不得清理新代。
+
+### 可选的运行包试运行
+
+将 `AREAL_STAGED_RUNTIME_CACHE` 设为用户私有缓存的绝对路径，可让 Electron 或 `host run` 通过内容摘要选择运行包。完整桌面包提供 Core、Runtime、浏览器与 Node、Relay、Web 和 Remote 资源。S1 仅支持 macOS，其他平台显式拒绝暂存启动。发行入口、桌面应用和暂存组件须通过同一团队的 Developer ID 签名验证。仅保留 Browser.app 内部的相对框架链接。资源不齐时拒绝登记。仅有 CLI 时可使用已登记的包。已安装服务优先，待处理的更新阻止试运行。关闭该环境变量后下次恢复原入口，不改变桌面退出或数据版本。
+
+每个服务 home 的 `runtime-selector.json` 分别保存 `AREAL_STAGED_RUNTIME_CHANNEL` 指定的 stable（默认）、beta 或 dev 选择。仅更高版本可替换，同版本保留首个登记的摘要。缓存中 `revoked/<digest>` 阻止后续启动。各 home 在 `leases/<digest>/<home-hash>.lease` 保留引用，不自动回收。
+
+仅当已认证的本地 `hello` 提供 `runtimeMetadataV1` 时，支持该能力的 Host 才回送能力名、`runtimeVersion` 和 `stagedRuntime`。暂存运行时还返回清单的 SHA-256 `bundleDigest`。`executableDigest` 仍只标识可执行文件。发现描述和未协商的 v1 响应保持原有形状。
+
 ## 回环 WebSocket 与共享读路径
 
 Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选择随机端口，私有 `host/web-bind.json` 保留本 Host 的端口以维持浏览器 origin；端口被占用时重新选择。`host/endpoint.json` 保存本代 `{version,hostId,generation,origin,websocketUrl}`，正常退出移除。地址来自运行时发现，不写入 Renderer 构建。
@@ -48,7 +58,7 @@ Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选�
 
 NSH 在同 UID、令牌认证的持久 `control.sock` 连接上协商 `nativeNshDesktopV1`，以 `{expectedGeneration}` 调用 `web.nativeNshTicket`。返回同一票据结构，限定 `areal-nsh://app` 来源且禁止 Cookie。Host 绑定签发连接、Host 代际及兑换后的 WebSocket 连接 ID。来源或能力声明均不能代替票据。父连接断开或在原连接调用 `web.nativeNshRevoke({expectedGeneration})` 时，Host 作废全部未使用的派生票据并关闭对应 WebSocket。显式撤销成功返回当前回环端点。旧 Host 未协商此能力时，NSH 使用普通 HTTP 来源票据，关闭交互输入和混合帧。
 
-Electron 申请票据时只连接现有 Host。Electron Main 持有其启动的 Host 的生命周期。关闭最后一个窗口时，同一 Host 和 Remote 连接继续工作。退出应用会停止这一代 Host 并断开 Remote。重新启动会创建新的 Host 代际并恢复已保存的设备授权。
+Electron 申请票据时只连接现有 Host。Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。
 
 WS 只接受 `/host/socket`，拒绝 query，精确校验 Host authority 与单个 Origin。首帧为 `{version:1,id,method:"hello",params:{protocolVersions:[1],capabilities,ticket,expectedGeneration}}`。未协商时仅支持 `host.status`；加入 `gui-read-v1` 后返回协商能力、连接身份、方法与资源上限。Unix 的既有 hello 和未协商 Remote 客户端的方法、字段和限制保持原样。HTTP header 上限 8 KiB，升级、首帧和发送各限时 10 秒，连接最多 32 个，帧和消息最多 1 MiB。
 
@@ -265,11 +275,11 @@ Host 在排空前保存并 fsync 汇总目标集合与各子操作身份。停�
 
 `UpdateReceipt` 包含 `version:1`、`requestId`、`hostId`、`generation`、`targetVersion`、`action`、`state`，以及可选 `stopRequestId`、`message`。状态为 `prepared`、`acceptedPending`、`blocked`、`partial`、`admissionUnknown`、`settlementIncomplete` 或 `completed`。apply 沿用逐项目停止回执与证明要求。新 Host 保留稳定 `hostId`、更新 `generation`，并暴露原升级回执。运行中的 Turn 不原地切换二进制。
 
-受控更新只识别当前安装器的版本目录与 Homebrew 同 formula、同 tap/channel 的已安装目标。安装器稳定入口或 `opt/<formula>/bin/areal` 必须已经指向目标，完整 manifest、平台、文件清单、摘要和实际版本均校验通过；开发构建布局返回 `updateUnavailable`。执行前再次校验目标字节，按保存的规范路径执行，避免入口改变后执行另一份文件。
+受控更新支持由原桌面签名团队签署、已登记且清单和摘要匹配的 macOS 暂存运行包。非暂存方式支持当前安装器的版本目录与 Homebrew 同 formula、同 tap/channel 的已安装目标。安装器稳定入口或 `opt/<formula>/bin/areal` 必须已经指向目标，完整 manifest、平台、文件清单、摘要和实际版本均校验通过；开发构建布局返回 `updateUnavailable`。执行前再次校验目标字节，按保存的规范路径执行，避免入口改变后执行另一份文件。
 
 准备登记写入中断后，只查询原准备 ID 补齐本地登记；存在另一个准备指针时，尚未完成的原请求结算为 `blocked`，历史 `prepared` 不回退。未派发停止的 apply 在原调用退出后按原 ID 结算为 `blocked`，不重新执行停止。新 Host 必须完成必要恢复并发布可连接描述符后，才将原 apply 结算为 `completed`。
 
-`apply` 在排空前保存原升级回执、唯一 `stopRequestId` 及派发阶段。只有该原停止请求的 `completed` 证明、当前停止意图及目标身份全部匹配才进行同 PID 受控 exec，保留受管身份与崩溃预算；新 Host 按原请求结算。忙碌的 `ifIdle` 在停止受理前返回 `blocked`。GUI 当前提供 `ifIdle`。CLI 的 `cancel` 需要显式 `--confirm-cancel`，并先核对原 `prepared` 回执、目标版本及代际；不以旧失败的 apply 重放取消。GUI 将原升级请求身份写入现有控制引用；回复丢失后只按同 `hostId`、原 ID 与原代际核查，`null` 保持 UNKNOWN。登录开关读取真实安装状态；卸载先结算原停止，再以 `--stopped-only` 注销，遇到新启动的 Host 则拒绝。
+`apply` 在排空前保存原升级回执、唯一 `stopRequestId` 及派发阶段。只有该原停止请求的 `completed` 证明、当前停止意图及目标身份全部匹配才进行同 PID 受控 exec，保留受管身份与崩溃预算；新 Host 按原请求结算。忙碌的 `ifIdle` 在停止受理前返回 `blocked`。GUI 显式重启暂存运行包前会提示中断所有客户端的工作，确认后按 `cancel` 提交。桌面安装更新需要停服时使用 `ifIdle`。CLI 的 `cancel` 需要显式 `--confirm-cancel`，并先核对原 `prepared` 回执、目标版本及代际；不以旧失败的 apply 重放取消。GUI 将原升级请求身份写入现有控制引用；回复丢失后只按同 `hostId`、原 ID 与原代际核查，`null` 保持 UNKNOWN。登录开关读取真实安装状态；卸载先结算原停止，再以 `--stopped-only` 注销，遇到新启动的 Host 则拒绝。
 
 ## 项目登记与迁移
 
@@ -430,6 +440,14 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 离线查询优先使用已持久化的提交证据，包括原子 journal、vault 槽和 Remote 状态内的最终回执。独立回执文件缺失或仍为 pending 时，已存在的最终证据仍可返回 completed。只写入秘密 entry 而未提交状态的操作保持 acceptedPending，等待在线 owner 核查。未提交 journal slot 保持 prepared，不因离线查询而过期。`null` 始终表示缺少证据，不证明未受理，也不授权重放。Remote 状态在线恢复仍依据原稳定 vault entry 与 revision 核查，不使用新 requestId。
 
+## 本地供应商设置
+
+双方在同用户、已认证的 Unix 连接上协商 `providerSetupV1`。客户端未提供该能力时，严格 v1 握手不增加字段或能力。旧 Host 未回送能力时，客户端停止保存。远程网关和桌面 IPC 不转发这些请求。
+
+- `setup.commit` 接收 `requestId`（规范 UUID）、`expectedGeneration`、`expectedConfigRevision`、`expectedSlotRevision`、`providerId`、`modelId` 和完整 `endpoint`。首次创建默认域槽的预期版本是 0。可选的 `apiKey` 与 `apiKeyEnv` 互斥。前者通过私有连接一次提交，后者仅配置环境变量名。新建免认证供应商可省略两者。保存密钥时可指定已就绪的 `sourceId`，多个来源时必填。
+- `setup.receipt` 只接收原 `requestId`。成功的响应带 `requestId`、原 `generation`、`state: completed`、`configRevision`、`slotRevision`。已结算拒绝带 `state: rejected` 和 `code`。证据不足返回 `state: unknown`，未查到操作时没有代际。回执不含秘密。
+- 受理前可能返回 `generationMismatch`、`sourceConflict`、`sourceNotFound` 或 `revisionConflict`。重复提交已受理的 ID 返回 `requestConflict`。超时或断连后只查原回执。发布、恢复和作用域见 [ADR 0018](../adr/0018-detached-host-and-unified-vault.md)。
+
 ## 固定凭据槽
 
 `credentialVault` 只服务已发布 GUI 来源。槽位为 `{kind:"providerCredential",sourceId,reference}`、`{kind:"subscriptionAccount",sourceId,providerId}` 、`{kind:"subscriptionTransport",sourceId}` 或 `{kind:"cloudAccount",sourceId}`。`reference` 使用原 `AREAL_CREDENTIAL_*` 名称。不同来源的同名引用独立。Cloud 槽把服务地址与 token 保存在同一修订中，设置页只接收地址和是否已配置；连接时 Host 校验目标与原凭据修订，再发布远端 lease。Vault 修订为零且 `cloud.json` 仍含密文时，Host 阻止 Cloud 配置读写。用户确认并归档原文件后可重新配置。Remote 身份仍归 `remote.read/replace`；通过 vault 访问 `remoteIdentity` 返回 `remoteStateRequired`。
@@ -501,9 +519,15 @@ Host 离线时，`areal host status` 读取持久服务状态，标记 `live:fal
 
 Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、Core、Runtime 清理链仍是权威。后继等待清理证明与旧锁。上述保证仅适用于 Host-owned generation，不适用于 `legacyPending`。注销、关机与休眠不保证可达。安装包、launchd、systemd、真机验收均需独立证据。
 
-## 桌面持有的 Host
+## 桌面附着与显式停机
 
-Electron Main 以 `areal host run --desktop-owner <appRunId> --desktop-generation <generation>` 启动子进程，独占生命周期管道的写端。Main 核对认证握手的 `appRunId`、PID 和代际。若独立 Host 正在运行，先按观察到的代际请求 `ifIdle`。忙碌时须确认后才能取消该代任务。窗口关闭保留后台，退出、覆盖重启和安装更新等待原代停止回执、进程退出及租约释放。Main 异常退出时管道 EOF 触发清理。
+Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appRunId` 持有的 Host 仍随原 Main 退出，菜单标明这一限制。旧客户端仍可能请求停机接管。当前客户端不会以锁忙、认证失败、父进程变化或未知状态推断缺席。
+
+写入要求各连接的身份、代际与必需能力一致，`host.stopState` 为 `attachable` 且没有待核查的更新。协议不兼容时用原版本管理，不打开活 Store。仅协商 `runtimeMetadataV1` 后传递运行包元数据。macOS 暂存运行包有可用新版本时，菜单可显式重启。候选登记不改选择器，切换沿用 `host.update` 的 prepare、apply、原停止回执和受控换代。
+
+显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
+
+离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。有效的指针仍须走原回执恢复。
 
 ## 浏览器操作验收
 

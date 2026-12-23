@@ -69,6 +69,20 @@ pub enum HostCommand {
         #[command(subcommand)]
         action: WebCommand,
     },
+    #[command(hide = true)]
+    StageRuntime,
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    ExecutablePaths {
+        #[arg(required=true, num_args=1..)]
+        pids: Vec<i32>,
+    },
+    #[command(hide = true)]
+    LaunchStatus,
+    #[command(hide = true)]
+    StageUpdate,
+    #[command(hide = true)]
+    VerifyRuntime,
     Run {
         #[arg(long)]
         managed: bool,
@@ -79,8 +93,19 @@ pub enum HostCommand {
     },
     #[command(hide = true)]
     WaitReleased {
+        #[arg(long, requires = "host_id")]
+        stop_request_id: Option<uuid::Uuid>,
+        #[arg(long)]
+        host_id: Option<uuid::Uuid>,
         #[arg(long)]
         generation: uuid::Uuid,
+    },
+    /// 离线核对损坏的停止或更新指针。提供核对过的摘要后才会归档。
+    RecoverPointer {
+        #[arg(value_parser=["stop","update"])]
+        kind: String,
+        #[arg(long)]
+        confirm_sha256: Option<String>,
     },
     Install,
     Uninstall {
@@ -133,8 +158,44 @@ pub enum HostCommand {
         json: bool,
     },
 }
+// macOS 的 ps comm 可能只有进程名。只返回内核报告的可执行路径，不读取命令行或环境。
+#[cfg(target_os = "macos")]
+fn executable_path(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut bytes = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, bytes.as_mut_ptr().cast(), bytes.len() as u32) };
+    if length <= 0 {
+        return None;
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&bytes)
+        .ok()?
+        .to_str()
+        .ok()?;
+    path.starts_with('/').then(|| path.to_owned())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn process_path_is_kernel_executable_and_unknown_for_invalid_pid() {
+    assert_eq!(
+        std::path::Path::new(&executable_path(std::process::id() as i32).unwrap())
+            .canonicalize()
+            .unwrap(),
+        std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
+    assert_eq!(executable_path(-1), None);
+}
+
 pub async fn execute(command: HostCommand) -> Result<()> {
     let value = match command {
+        #[cfg(target_os = "macos")]
+        HostCommand::ExecutablePaths { pids } => serde_json::to_value(
+            pids.into_iter()
+                .map(|pid| (pid, executable_path(pid)))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )?,
         HostCommand::HistorySnapshot {
             service,
             thread,
@@ -162,6 +223,25 @@ pub async fn execute(command: HostCommand) -> Result<()> {
         HostCommand::Web {
             action: WebCommand::Revoke { device_id },
         } => serde_json::to_value(Client::connect().await?.revoke_browser(&device_id).await?)?,
+        HostCommand::StageUpdate => areal_host::stage_update(&areal_local_service::home()?).await?,
+        HostCommand::VerifyRuntime => {
+            areal_host::verify_runtime(&areal_local_service::home()?).await?
+        }
+        HostCommand::LaunchStatus => {
+            serde_json::json!({"available":areal_host::launch_available(&areal_local_service::home()?).await?})
+        }
+        HostCommand::StageRuntime => {
+            let options = areal_host::RunOptions::current()?;
+            match areal_host::prepare_staged_runtime(&options).await? {
+                areal_host::StageLaunch::Disabled => anyhow::bail!("staged runtime not configured"),
+                areal_host::StageLaunch::AlreadyRunning => {
+                    serde_json::json!({"alreadyRunning":true})
+                }
+                areal_host::StageLaunch::Selected(digest) => {
+                    serde_json::json!({"bundleDigest":digest})
+                }
+            }
+        }
         HostCommand::Run {
             managed,
             desktop_owner,
@@ -174,7 +254,14 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             {
                 return Ok(());
             }
-            let exit = if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
+            let staged_exit = if managed {
+                None
+            } else {
+                areal_host::stage_host_launch(areal_host::prepare_staged_runtime(&options).await?)?
+            };
+            let exit = if let Some(exit) = staged_exit {
+                exit
+            } else if let Some((owner, generation)) = desktop_owner.zip(desktop_generation) {
                 areal_host::run_desktop(options, owner, generation).await?
             } else if managed {
                 areal_host::run_managed(options).await?
@@ -186,8 +273,34 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             }
             return Ok(());
         }
-        HostCommand::WaitReleased { generation } => {
-            areal_host::wait_released(&areal_local_service::home()?, generation).await?;
+        HostCommand::RecoverPointer {
+            kind,
+            confirm_sha256,
+        } => {
+            areal_host::recover_pointer(
+                &areal_local_service::home()?,
+                &kind,
+                confirm_sha256.as_deref(),
+            )
+            .await?
+        }
+        HostCommand::WaitReleased {
+            stop_request_id,
+            generation,
+            host_id,
+        } => {
+            let home = areal_local_service::home()?;
+            if let Some(id) = host_id {
+                areal_host::wait_released_for_stop(
+                    &home,
+                    generation,
+                    &id.to_string(),
+                    stop_request_id.map(|id| id.to_string()).as_deref(),
+                )
+                .await?;
+            } else {
+                areal_host::wait_released(&home, generation).await?;
+            }
             serde_json::json!({"generation":generation,"released":true})
         }
         HostCommand::Install => {

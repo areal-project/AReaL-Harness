@@ -253,7 +253,11 @@ test("updater invokes dedicated recoverAfterInstallFailure instead of recoverIns
     arch: "arm64",
     onState: () => {},
     hasWork: () => false,
-    prepareInstall: async () => {},
+    prepareInstall: async () => ({
+      clientQuitPrepared: true,
+      packageUsersReleased: true,
+      hostStopped: false,
+    }),
     prepareNativeInstall: async () => {
       throw new Error("squirrel validate failed");
     },
@@ -601,7 +605,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
     dialog: /** @type {any} */ ({ showMessageBox: async () => ({ response: 1 }) }),
     diagnostics: /** @type {any} */ ({ record() {} }),
     showMessageBox: async () => /** @type {any} */ ({ response: 0 }),
-    confirmHostQuit: /** @type {any} */ (async () => ({ stopped: false })),
     confirmHostStop: /** @type {any} */ (async () => ({ stopped: true })),
     sendDesktopEvent: /** @type {any} */ (
       /** @param {unknown} _wc @param {string} channel @param {any} [payload] */

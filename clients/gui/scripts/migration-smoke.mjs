@@ -582,7 +582,8 @@ async function quit() {
       );
     } finally {
       // 退出先等待已受理操作（20s），再核查停服和原进程退出；不能共用单阶段 20s 预算。
-      await closeSmokeApplication(current, 60000);
+      await current.evaluate(({ app }) => app.quit());
+      await closeSmokeApplication(current, 60000, { graceful: true });
     }
   } finally {
     app = null;
@@ -1819,20 +1820,28 @@ try {
       ).thread;
       assert.equal(beforeQuitThread.turns.length, turnCount + 1);
       const requestsBeforeQuit = received.length;
-      // 桌面退出绑定拥有本代 Host 的 Main：退出后等待本代 Host 与 Core 全部停止并释放描述符。
+      // 桌面普通退出先记录 release 请求，等同代 Host 完成 ifIdle 停止后再继续冷启动。
       await input().fill("冷启动保留草稿");
       await quit();
       await waitForApplicationStop(beforeQuit);
-      await assert.rejects(
-        () => readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "host.json")),
-        { code: "ENOENT" },
-        "GUI exit removes the stopped Host descriptor",
+      const release = JSON.parse(
+        await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host", "release.json"), "utf8"),
       );
-      assert.throws(
-        () => process.kill(beforeQuitHostRecord.pid, 0),
-        { code: "ESRCH" },
-        "GUI exit stops the Desktop-owned Host process",
+      assert.equal(release.generation, beforeQuitHost.generation);
+      assert.match(release.stopRequestId, /^[0-9a-f-]{36}$/);
+      await waitForSnapshotAfterQuit(
+        async () => !(await readFixtureHost(env)),
+        "GUI exit removes the completed Host descriptor",
       );
+      await waitForSnapshotAfterQuit(() => {
+        try {
+          process.kill(beforeQuitHostRecord.pid, 0);
+          return false;
+        } catch (error) {
+          if (error.code === "ESRCH") return true;
+          throw error;
+        }
+      }, "GUI exit stops the Desktop-owned Host process");
       await launch();
       await waitForSnapshot(
         (s) => project(s)?.state?.connected,
@@ -1863,7 +1872,7 @@ try {
       );
       assert.equal(await input().textContent(), "冷启动保留草稿");
       checks.push(
-        "application exit stops its owned Host and Core generations; cold reopen starts a new Host generation and restores history and draft without replay",
+        "application exit releases and stops its idle Host generation; cold reopen starts a new Host generation and restores history and draft without replay",
       );
       const scheduledOwner = await call("projectless", {
         operation: "prepare",

@@ -1,4 +1,4 @@
-import { HostClient } from "@areal/client/node";
+import { assertAttachable, HostClient } from "@areal/client/node";
 import { HostClient as ReadClient, readHostBootstrap, type ShellView } from "@areal/client";
 import { connectWebSocket } from "../../../packages/client/src/websocket.js";
 import WebSocket from "ws";
@@ -150,6 +150,7 @@ export async function createNativeHostTransport(options: {
       options.assertOwned?.(client);
       client.desktopCoreClosed = close;
     }
+    if (options.assertOwned) await assertAttachable(calls);
     const handleEvent = (value: unknown) => {
       if (!record(value) || value.attachmentId !== attachment || !record(value.event))
         return close();
@@ -259,6 +260,7 @@ export async function createNativeHostTransport(options: {
     return {
       hostId: events.hostId,
       generation: events.generation,
+      pid: events.identity?.pid,
       call: (call: string, params: unknown) => {
         if (closed) return Promise.reject(new Error("Native desktop attachment disconnected"));
         return calls.request("desktop.core.call", { attachmentId: attachment, call, params });
@@ -282,7 +284,7 @@ export async function createNativeHostTransport(options: {
 }
 
 /** 只连接既有Host，退出前撤销原GUI来源的终端连接。 */
-export async function closeGuiHostTerminals(options: Fields) {
+export async function closeGuiHostTerminals(options: Fields): Promise<boolean> {
   if (
     typeof options.hostHome !== "string" ||
     typeof options.guiProfile !== "string" ||
@@ -290,19 +292,20 @@ export async function closeGuiHostTerminals(options: Fields) {
     typeof options.home !== "string" ||
     typeof options.harnessHome !== "string"
   )
-    return;
+    return false;
   const client = new HostClient();
   try {
     await client.connect(options.hostHome);
-    if (client.generation !== options.generation || client.hostId !== options.hostId) return;
+    if (client.generation !== options.generation || client.hostId !== options.hostId) return false;
     const state: unknown = await client.sourceState({
       profile: options.guiProfile,
       coreHome: options.home,
       // 过渡：到 0.2.0 删；停机导入仍按原来源摘要核对旧目录。
       legacyServiceHome: options.harnessHome,
     });
-    if (record(state) && typeof state.sourceId === "string")
-      await client.request("desktop.core.terminals.close", { sourceId: state.sourceId });
+    if (!record(state) || typeof state.sourceId !== "string") return false;
+    await client.request("desktop.core.terminals.close", { sourceId: state.sourceId });
+    return true;
   } finally {
     client.close();
   }

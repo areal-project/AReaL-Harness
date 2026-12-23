@@ -18,6 +18,10 @@ const nativeMessages = {
     "zh-CN": "尚未确认工作是否停止。请在高级诊断中核对原操作，再重新打开应用。",
     en: "It’s unclear whether work stopped. Check the original action in Advanced diagnostics before reopening the app.",
   },
+  "update.stageUnconfirmed": {
+    "zh-CN": "安装结果待确认，后台任务可能仍在运行。请在重新打开应用后检查版本，勿重复安装。",
+    en: "Installation is unconfirmed. Background work may still be running. Check the version when the app reopens and avoid repeating the installation.",
+  },
   "update.stageFailed": {
     "zh-CN":
       "已停止当前工作，安装结果待确认。请退出并重新打开应用检查版本。如果应用自动重启，请勿重复打开。",
@@ -47,6 +51,10 @@ const nativeMessages = {
   "common.quit": { "zh-CN": "退出", en: "Quit" },
   "quit.question": { "zh-CN": "退出 AReaL Harness？", en: "Quit AReaL Harness?" },
   "quit.returnToApp": { "zh-CN": "返回应用", en: "Return to app" },
+  "quit.cleanupIncomplete": {
+    "zh-CN": "应用尚未完成退出准备，请稍后重试。",
+    en: "The app has not finished preparing to quit. Try again shortly.",
+  },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
   "quit.forceQuestion": {
     "zh-CN": "后台仍有资源未完成停止，要强制退出应用吗？",
@@ -81,6 +89,18 @@ const nativeMessages = {
     en: "Canceled taking over the existing background service. Click Reconnect to try again.",
   },
   "host.stopAndQuit": { "zh-CN": "停止任务并退出", en: "Stop tasks and quit" },
+  "host.stopAndQuitMenu": {
+    "zh-CN": "退出并停止后台服务…",
+    en: "Quit and Stop Background Service…",
+  },
+  "host.version": { "zh-CN": "后台版本", en: "Service version" },
+  "host.versionPending": { "zh-CN": "后台版本待确认", en: "Service version unconfirmed" },
+  "host.originalOwner": {
+    "zh-CN": "后台受旧版桌面控制，原应用退出时会停止",
+    en: "An earlier desktop app controls this service. The service stops when that app quits.",
+  },
+  "host.restartUpgrade": { "zh-CN": "重启后台并升级至", en: "Restart and upgrade service to" },
+  "host.restart": { "zh-CN": "重启后台", en: "Restart service" },
   "host.stopQuestion": { "zh-CN": "停止所有项目的任务？", en: "Stop work in all projects?" },
   "host.stopImpact": {
     "zh-CN":

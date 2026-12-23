@@ -367,6 +367,7 @@ pub(crate) fn prepare_activation(
     inputs: &LaunchInputs,
     credentials: &BTreeMap<String, String>,
 ) -> Result<PreparedLaunch> {
+    crate::staged_runtime::verify_group("areal-core")?;
     validate(inputs, registration)?;
     // 撤销仅准备证明必须先落盘，不能在启动受理后因Host重启重新宣称从未尝试启动。
     let marker = initial_marker(home, registration);
@@ -589,37 +590,15 @@ pub(crate) struct SkillTreeSnapshot {
 
 /// 扫描、刷新与启动打包共用同一套技能目录树校验与内容摘要（覆盖相对路径、文件内容与可执行位）。
 pub(crate) fn inspect_skill_tree(source: &Path) -> Result<SkillTreeSnapshot> {
-    let canonical = source.canonicalize()?;
-    ensure!(
-        canonical.is_dir(),
-        "deployment skill root must be a directory"
-    );
     let mut entries = Vec::new();
-    let mut pending = vec![canonical.clone()];
-    while let Some(parent) = pending.pop() {
-        for entry in std::fs::read_dir(&parent)? {
-            let path = entry?.path();
-            let resolved = path.canonicalize()?;
-            ensure!(
-                resolved.starts_with(&canonical),
-                "skill reference escapes its root"
-            );
-            if resolved.is_dir() {
-                ensure!(
-                    !path.symlink_metadata()?.file_type().is_symlink(),
-                    "skill directory symlinks are unsupported"
-                );
-                pending.push(path);
-            } else {
-                ensure!(resolved.is_file(), "skill resources must be regular files");
-                entries.push((
-                    path.strip_prefix(&canonical)?.to_path_buf(),
-                    storage::file_digest(&resolved)?,
-                    resolved.metadata()?.permissions().mode() & 0o111,
-                ));
-            }
-        }
-    }
+    areal_config::skills::visit_skill_tree(source, |relative, resolved, _| {
+        entries.push((
+            relative.to_path_buf(),
+            storage::file_digest(resolved)?,
+            resolved.metadata()?.permissions().mode() & 0o111,
+        ));
+        Ok(())
+    })?;
     entries.sort();
     let content_digest = storage::digest(&serde_json::to_vec(&entries)?);
     Ok(SkillTreeSnapshot {

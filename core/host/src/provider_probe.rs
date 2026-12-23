@@ -112,6 +112,30 @@ pub(super) async fn saved_key(
     let Some(reference) = provider["apiKeyEnv"].as_str() else {
         return Ok(String::new());
     };
+    if crate::migration::setup::setup_id(reference).is_some() {
+        let options = host.gateway.workbench.utility_options(source)?;
+        let inputs = super::workbench_utility::inputs(&options)?;
+        let view = host.migration.provider_bindings(&inputs, Some(source))?;
+        if let Some(slot) = view.slots.get(reference) {
+            let current = snapshot(host, source)?;
+            ensure!(
+                current["data"]
+                    .as_array()
+                    .is_some_and(|rows| rows.contains(provider)),
+                "TARGET_CHANGED"
+            );
+            let value = slot
+                .read_with_interaction(&host.migration.vault, interaction_allowed)
+                .await
+                .map_err(storage_failure)?;
+            ensure!(
+                view == host.migration.provider_bindings(&inputs, Some(source))?,
+                "TARGET_CHANGED"
+            );
+            return credential(value.as_str().context("PROVIDER_CREDENTIAL_UNAVAILABLE")?);
+        }
+        ensure!(!view.unavailable.contains_key(reference), "TARGET_CHANGED");
+    }
     let references = host.migration.vault.provider_references(source)?;
     if reference.starts_with("AREAL_CREDENTIAL_") && !references.contains(reference) {
         return Err(failure(
@@ -206,6 +230,11 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
                     .iter()
                     .find(|provider| provider["id"] == input["credential"]["providerId"])
                     .context("TARGET_CHANGED")?;
+                // 草稿目标独立于已保存配置的 revision，先核对授权目标再读取密钥。
+                ensure!(
+                    provider["endpoint"] == endpoint && provider["protocol"] == protocol,
+                    "TARGET_CHANGED"
+                );
                 key(host, source, provider).await?
             }
             _ => bail!("INVALID_PARAMS"),

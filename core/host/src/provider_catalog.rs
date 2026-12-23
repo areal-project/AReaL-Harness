@@ -46,9 +46,36 @@ struct Target {
     running: bool,
     identity: Option<(String, String, String)>,
 }
+// 默认域的条目由发布记录授权。即使引用失效也不能将它回退成 GUI 的旧槽。
+fn storage_targets(
+    host: &Host,
+    source: &str,
+    options: &Value,
+    catalog: &Value,
+) -> Result<crate::vault::ProviderStorage> {
+    let inputs = workbench_utility::inputs(options)?;
+    let bindings = host.migration.provider_bindings(&inputs, Some(source))?;
+    let mut selected = crate::vault::ProviderStorage::default();
+    for name in catalog["data"]
+        .as_array()
+        .context("INVALID_RESPONSE")?
+        .iter()
+        .filter_map(|p| p["apiKeyEnv"].as_str())
+    {
+        if crate::migration::setup::setup_id(name).is_some() {
+            if let Some(entry) = bindings.slots.get(name).and_then(|b| b.entry()) {
+                selected.setup_entries.insert(entry.to_owned());
+            }
+        } else if name.starts_with("AREAL_CREDENTIAL_") {
+            selected.references.insert(name.to_owned());
+        }
+    }
+    Ok(selected)
+}
+
 fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     let home = super::library_store::source_home(host, source)?;
-    let profile = host.migration.source_profile(source)?;
+
     let mut targets: BTreeMap<_, _> = super::worktree_catalog::saved_projects(&home)?
         .into_iter()
         .map(|row| {
@@ -83,19 +110,11 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         .into_iter()
         .collect();
     for (registration, state) in registrations {
-        let owned = match &registration.source {
-            crate::ProjectSource::Gui { profile: owner, .. } if *owner == profile => true,
-            _ if host.project_uses_shared_config(&registration)
-                && host
-                    .migration
-                    .shared_credential_source(&registration, true)?
-                    .as_deref()
-                    == Some(source) =>
-            {
-                true
-            }
-            _ => false,
-        };
+        let owned = host.migration.project_uses_source(
+            &registration,
+            host.project_uses_shared_config(&registration),
+            source,
+        )?;
         if !owned {
             continue;
         }
@@ -323,19 +342,10 @@ impl Providers {
         let options = host.gateway.workbench.utility_options(source)?;
         super::provider_config::import_saved_configuration(host, source, &options)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
-        let references: Vec<String> = catalog["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|provider| provider["apiKeyEnv"].as_str())
-            .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let targets = storage_targets(host, source, &options, &catalog)?;
         host.migration
             .vault
-            .authorize_provider_storage(source, &references, &host.migration)
+            .authorize_provider_storage(source, targets, &host.migration)
             .await
             .map_err(super::provider_probe::storage_failure)?;
         *self.checked.borrow_mut() = None;
@@ -356,27 +366,18 @@ impl Providers {
             .reset_plan_path(scope, command)
             .try_exists()
             .map_err(|_| anyhow::anyhow!("SUBMISSION_UNKNOWN"))?;
-        let references = if replay {
-            vec![]
+        let targets = if replay {
+            Default::default()
         } else {
             host.admission()?;
             let options = host.gateway.workbench.utility_options(source)?;
             super::provider_config::import_saved_configuration(host, source, &options)?;
             let catalog = workbench_utility::models_catalog(host, source, &options)?;
             ensure!(catalog["revision"] == expected_revision, "TARGET_CHANGED");
-            catalog["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|provider| provider["apiKeyEnv"].as_str())
-                .filter(|reference| reference.starts_with("AREAL_CREDENTIAL_"))
-                .map(str::to_owned)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
+            storage_targets(host, source, &options, &catalog)?
         };
         vault
-            .reset_provider_storage(source, &references, scope, command, &host.migration)
+            .reset_provider_storage(source, targets, scope, command, &host.migration)
             .await
             .map_err(|cause| {
                 if replay
@@ -389,7 +390,7 @@ impl Providers {
                     anyhow::anyhow!("SUBMISSION_UNKNOWN")
                 } else if cause
                     .downcast_ref::<crate::wire::Error>()
-                    .is_some_and(|e| e.code == "storageBusy")
+                    .is_some_and(|e| matches!(e.code, "storageBusy" | "operationPending"))
                 {
                     super::provider_probe::failure(
                         "RESOURCE_BUSY",
@@ -446,6 +447,11 @@ impl Providers {
         let config = areal_config::models::config_path(&workbench_utility::inputs(&options)?)?;
         files.watch(config)?;
         files.watch(super::library_store::source_home(host, source)?.join("projects.json"))?;
+        let publications = host.home.join("host/provider-setups");
+        files.watch(publications.clone())?;
+        for path in storage::json_records(&publications, false)? {
+            files.watch(path)?;
+        }
         let slots = host.home.join("host/vault-slots");
         files.watch(slots.clone())?;
         for path in storage::json_records(&slots, false)? {

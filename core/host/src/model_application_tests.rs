@@ -505,3 +505,127 @@ async fn missing_environment_key_does_not_reapply_the_loaded_revision_on_catalog
         })
         .await;
 }
+
+impl Fixture {
+    async fn with_setup() -> Self {
+        let f = Self::new().await;
+        f.runner.abort();
+        tokio::task::yield_now().await;
+        let mut launch = inputs(&f.host, "project").unwrap();
+        launch.config_home = f.host.home.clone();
+        storage::write(
+            &f.host
+                .home
+                .join("host/launch")
+                .join(storage::digest(b"project"))
+                .join("inputs.json"),
+            &launch,
+        )
+        .unwrap();
+        f
+    }
+    async fn add_setup(&self, provider: &str, source: Option<String>) {
+        let mut op = crate::migration::setup::tests::commit(&self.host.migration);
+        op.provider_id = provider.into();
+        op.source_id = source;
+        self.host.migration.commit_setup(op).await.unwrap();
+    }
+    async fn check_setup(&mut self, revision: &str) -> Result<()> {
+        let host = self.host.clone();
+        let session = self.session.clone();
+        let job = tokio::task::spawn_local(async move { pass(&host, &session).await });
+        let read = self.call("areal/server/modelConfiguration/read").await;
+        let mut proof = self.proof(revision, 1);
+        proof["credentialStates"]["prov_b"] = json!("available");
+        read.reply(proof);
+        job.await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::with_setup().await;
+            let b = desired(&f.host, &f.session).unwrap().unwrap().source;
+            let a = crate::migration::setup::tests::source(&f.host.migration);
+            f.add_setup("prov_a", Some(a)).await;
+            f.add_setup("unused", Some(b.clone())).await;
+            f.add_setup("prov_b", Some(b)).await;
+            let launch = inputs(&f.host, "project").unwrap();
+            let config = crate::launch::config_inputs(&f.host.home, &launch, &BTreeMap::new());
+            let mut doc = areal_config::models::read(&config, &[]).unwrap();
+            let unused = doc.data.iter_mut().find(|p| p.id == "unused").unwrap();
+            unused.enabled = false;
+            unused.endpoint = "https://example.org/changed/chat/completions".into();
+            let name = unused.api_key_env.clone().unwrap();
+            let doc = areal_config::models::write(
+                &config,
+                areal_config::models::ModelConfigurationUpdate {
+                    expected_revision: doc.revision,
+                    data: doc.data,
+                    default_model: doc.default_model,
+                },
+                &[],
+            )
+            .unwrap();
+            let d = desired(&f.host, &f.session).unwrap().unwrap();
+            assert_eq!(d.providers.unavailable.len(), 2);
+            assert_eq!(
+                d.providers.unavailable[&name],
+                crate::CredentialBinding::TargetChanged
+            );
+            f.check_setup(&doc.revision).await.unwrap();
+            assert_eq!(f.session.model_application.read()["kind"], "applied");
+            f.host
+                .slots
+                .borrow_mut()
+                .get_mut("project")
+                .unwrap()
+                .credentials
+                .insert(name.clone(), "held".into());
+            assert!(desired(&f.host, &f.session).is_err());
+            f.host
+                .slots
+                .borrow_mut()
+                .get_mut("project")
+                .unwrap()
+                .credentials
+                .remove(&name);
+            let mut update = areal_config::models::ModelConfigurationUpdate {
+                expected_revision: doc.revision,
+                data: doc.data,
+                default_model: doc.default_model,
+            };
+            update
+                .data
+                .iter_mut()
+                .find(|p| p.id == "unused")
+                .unwrap()
+                .enabled = true;
+            areal_config::models::write(&config, update, &[]).unwrap();
+            assert!(desired(&f.host, &f.session).is_err());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_hot_apply_propagates_vault_error() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::with_setup().await;
+            f.add_setup("prov_b", None).await;
+            let revision = desired(&f.host, &f.session)
+                .unwrap()
+                .unwrap()
+                .document
+                .revision;
+            f.host.migration.vault.locked.set(true);
+            let err = f.check_setup(&revision).await.unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<crate::wire::Error>().unwrap().code,
+                "storageLocked"
+            );
+        })
+        .await;
+}

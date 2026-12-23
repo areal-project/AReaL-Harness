@@ -10,6 +10,7 @@ pub enum CredentialBinding {
     MigrationPending,
     InvalidMetadata,
     MissingEnv,
+    TargetChanged,
 }
 
 impl Serialize for CredentialBinding {
@@ -27,6 +28,7 @@ impl CredentialBinding {
             Self::MultiSourceConflict => "multi_source_conflict",
             Self::MigrationPending => "migration_pending",
             Self::InvalidMetadata => "invalid_metadata",
+            Self::TargetChanged => "target_changed",
             Self::MissingEnv => "missing_env",
         }
     }
@@ -41,12 +43,14 @@ impl CredentialBinding {
 
 pub struct OfflineBindings {
     migration: Migration,
+    providers: Result<setup::ProviderBindings, CredentialBinding>,
     source: Result<String, CredentialBinding>,
 }
 
 pub(crate) fn shared_config(home: &Path, config_home: &Path, path: Option<&Path>) -> bool {
     let same = |p: &Path| p == home || p.canonicalize().is_ok_and(|v| v == home);
-    same(config_home)
+    !std::fs::symlink_metadata(home.join("config.toml")).is_ok_and(|m| m.is_symlink())
+        && same(config_home)
         && path.is_none_or(|p| {
             p.file_name().is_some_and(|n| n == "config.toml") && p.parent().is_some_and(same)
         })
@@ -80,7 +84,14 @@ impl OfflineBindings {
                 Err(_) => Err(CredentialBinding::InvalidMetadata),
             }
         };
-        Self { migration, source }
+        let providers = migration
+            .provider_bindings(inputs, source.as_deref().ok())
+            .map_err(|_| CredentialBinding::InvalidMetadata);
+        Self {
+            migration,
+            source,
+            providers,
+        }
     }
 
     pub fn resolve(
@@ -95,6 +106,17 @@ impl OfflineBindings {
         }
         if !name.starts_with("AREAL_CREDENTIAL_") {
             return MissingEnv;
+        }
+        if setup::setup_id(name).is_some() {
+            match &self.providers {
+                Err(state) => return *state,
+                Ok(view) if view.slots.contains_key(name) => return VaultBoundUnverified,
+                Ok(view) => {
+                    if let Some(reason) = view.unavailable.get(name) {
+                        return *reason;
+                    }
+                }
+            }
         }
         let source = match &self.source {
             Ok(id) => id,

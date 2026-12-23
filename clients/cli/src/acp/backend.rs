@@ -1809,6 +1809,9 @@ models = [{ id = "beta" }]
         let lock_dir = dir.path().join("host-home");
         std::fs::create_dir_all(lock_dir.join("host")).unwrap();
         let gen_uuid = uuid::Uuid::new_v4();
+        let host_id = uuid::Uuid::new_v4().to_string();
+        areal_local_service::storage::write(&lock_dir.join("host/identity.json"), &host_id)
+            .unwrap();
         let lock_file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1845,6 +1848,7 @@ models = [{ id = "beta" }]
                         "acknowledgedStopRequestId": null,
                         "crashes": [],
                         "crashLoopStopped": false,
+                        "lastCleanExitHostId": host_id,
                         "lastCleanExitGeneration": gen_uuid.to_string()
                     }))
                     .unwrap(),

@@ -161,6 +161,56 @@ pub struct ModelConfigurationUpdate {
     pub default_model: Option<ModelRef>,
 }
 
+impl ModelConfiguration {
+    /// 共享配置与独立配置使用同一份非敏感草案。调用者负责确认是否允许轮换已有供应商。
+    pub fn setup_update(
+        mut self,
+        provider_id: String,
+        endpoint: String,
+        model_id: String,
+        api_key_env: Option<String>,
+    ) -> ModelConfigurationUpdate {
+        let model = ModelConfig {
+            id: model_id.clone(),
+            display_name: None,
+            enabled: true,
+            parameters: Default::default(),
+            capabilities: None,
+            reported_context_window_tokens: None,
+        };
+        if let Some(provider) = self.data.iter_mut().find(|p| p.id == provider_id) {
+            provider.endpoint = endpoint;
+            provider.protocol = ModelProtocolConfig::ChatCompletions;
+            provider.api_key_env = api_key_env;
+            provider.enabled = true;
+            if let Some(existing) = provider.models.iter_mut().find(|m| m.id == model_id) {
+                existing.enabled = true;
+            } else {
+                provider.models.push(model);
+            }
+        } else {
+            self.data.push(ProviderConfig {
+                id: provider_id.clone(),
+                name: provider_id.clone(),
+                endpoint,
+                protocol: ModelProtocolConfig::ChatCompletions,
+                enabled: true,
+                api_key_env,
+                parameters: Default::default(),
+                models: vec![model],
+            });
+        }
+        ModelConfigurationUpdate {
+            expected_revision: self.revision,
+            data: self.data,
+            default_model: Some(ModelRef {
+                provider_id,
+                model_id,
+            }),
+        }
+    }
+}
+
 fn invalid(at: &ConfigSource, message: &'static str) -> crate::ConfigError {
     error(Kind::InvalidValue, "model.providers", at, message)
 }
@@ -579,6 +629,23 @@ pub fn write(
     update: ModelConfigurationUpdate,
     stored_credential_envs: &[String],
 ) -> Result<ModelConfiguration> {
+    prepare_write(inputs, update, stored_credential_envs)?.commit()
+}
+
+/// 保持配置锁直到发布，供 Host 在同一 CAS 窗口内准备不可变凭据。
+pub struct PreparedWrite {
+    _lock: fs::File,
+    temporary: tempfile::NamedTempFile,
+    result: ModelConfiguration,
+    expected_revision: String,
+    explicit: bool,
+}
+
+pub fn prepare_write(
+    inputs: &ConfigInputs,
+    update: ModelConfigurationUpdate,
+    stored_credential_envs: &[String],
+) -> Result<PreparedWrite> {
     let location = resolve::location(inputs)?;
     let path = &location.selected;
     let at = file::source(path, "", 0);
@@ -656,18 +723,48 @@ pub fn write(
         .write_all(text.as_bytes())
         .and_then(|_| temporary.as_file().sync_all())
         .map_err(|_| io_error())?;
-    // 外部编辑器未参与此锁；再次检查可检测已发生的编辑，不宣称文件系统原子 CAS。
-    if revision(path, &file::read(path, location.explicit)?) != update.expected_revision {
-        return Err(error(
-            Kind::Conflict,
-            "config_file",
-            &at,
-            "configuration changed; refresh before saving",
-        ));
+    Ok(PreparedWrite {
+        _lock: lock,
+        temporary,
+        result,
+        expected_revision: update.expected_revision,
+        explicit: location.explicit,
+    })
+}
+
+impl PreparedWrite {
+    pub fn revision(&self) -> &str {
+        &self.result.revision
     }
-    temporary.persist(path).map_err(|_| io_error())?;
-    fs::File::open(parent)
-        .and_then(|file| file.sync_all())
-        .map_err(|_| io_error())?;
-    Ok(result)
+    pub fn commit(self) -> Result<ModelConfiguration> {
+        self.commit_keeping_lock().map(|(document, _)| document)
+    }
+    /// Host 在发布配置后仍需持锁写入原请求的终态回执。
+    pub fn commit_keeping_lock(self) -> Result<(ModelConfiguration, fs::File)> {
+        let path = &self.result.path;
+        let at = file::source(path, "", 0);
+        let io_error = || {
+            error(
+                Kind::Io,
+                "config_file",
+                &at,
+                "cannot safely write model configuration",
+            )
+        };
+        let parent = path.parent().ok_or_else(io_error)?;
+        // 外部编辑器未参与此锁；再次检查可检测已发生的编辑，不宣称文件系统原子 CAS。
+        if revision(path, &file::read(path, self.explicit)?) != self.expected_revision {
+            return Err(error(
+                Kind::Conflict,
+                "config_file",
+                &at,
+                "configuration changed; refresh before saving",
+            ));
+        }
+        self.temporary.persist(path).map_err(|_| io_error())?;
+        fs::File::open(parent)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| io_error())?;
+        Ok((self.result, self._lock))
+    }
 }

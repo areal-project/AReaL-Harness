@@ -20,6 +20,8 @@ use std::{
 mod bindings;
 pub use bindings::*;
 mod progressive;
+pub(crate) mod setup;
+pub use setup::{setup_shared_config, setup_versions};
 pub(crate) mod retirement;
 
 pub(crate) const FENCE: &str = "AREAL_HOST_MIGRATED\n";
@@ -1987,15 +1989,21 @@ impl Migration {
         }
         Ok(sources)
     }
-    pub fn credential_source(&self, project: &ProjectRegistration) -> Result<Option<String>> {
+    fn explicit_project_source(&self, project: &ProjectRegistration) -> Result<Option<String>> {
         for r in self.records()? {
-            if self.source_ready(&r)?
-                && r.bindings
-                    .iter()
-                    .any(|b| b.project_id == project.project_id)
+            if r.bindings
+                .iter()
+                .any(|b| b.project_id == project.project_id)
+                && self.source_ready(&r)?
             {
                 return Ok(Some(r.source_id));
             }
+        }
+        Ok(None)
+    }
+    pub fn credential_source(&self, project: &ProjectRegistration) -> Result<Option<String>> {
+        if let Some(source) = self.explicit_project_source(project)? {
+            return Ok(Some(source));
         }
         if let ProjectSource::Gui { profile, .. } = &project.source {
             return Ok(Some(self.profile_source(profile)?.source_id));
@@ -2011,6 +2019,25 @@ impl Migration {
             return Ok(Some(source));
         }
         self.fallback_credential_source(project, shared)
+    }
+    // 目录和管理操作只对相同的已发布来源生效。默认 provider 域不授予插件或订阅权限。
+    pub(crate) fn project_uses_source(
+        &self,
+        project: &ProjectRegistration,
+        shared: bool,
+        source: &str,
+    ) -> Result<bool> {
+        if !shared && !matches!(project.source, ProjectSource::Gui { .. }) {
+            return Ok(false);
+        }
+        if let Some(bound) = self.explicit_project_source(project)? {
+            return Ok(bound == source);
+        }
+        // 目录只验证当前来源，其他 Profile 尚未完成导入不影响本来源。
+        if let ProjectSource::Gui { profile, .. } = &project.source {
+            return Ok(*profile == self.source_profile(source)?);
+        }
+        Ok(self.fallback_credential_source(project, shared)?.as_deref() == Some(source))
     }
     pub(crate) fn fallback_credential_source(
         &self,

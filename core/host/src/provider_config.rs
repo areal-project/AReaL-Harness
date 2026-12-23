@@ -292,6 +292,19 @@ pub(super) async fn write(
                 request["authentication"] != "apiKey" || reference.is_some(),
                 "PROVIDER_CREDENTIAL_REQUIRED"
             );
+            if let Some(previous) = &previous
+                && previous.api_key_env == reference
+                && reference
+                    .as_deref()
+                    .and_then(crate::migration::setup::setup_id)
+                    .is_some()
+            {
+                ensure!(
+                    previous.endpoint == endpoint
+                        && serde_json::to_value(previous.protocol)? == protocol,
+                    "PROVIDER_CREDENTIAL_REQUIRED"
+                );
+            }
             if auto_discover && previous.is_none() && raw["enabled"] != false && models.is_empty() {
                 let key = credential.as_ref().map(|(_, key)| key.clone());
                 let discovered = host.gateway.workbench.discover_provider(host,source,json!({"baseUrl":base,

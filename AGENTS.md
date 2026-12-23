@@ -17,9 +17,10 @@
 ## 架构与交付
 
 - 依赖从 Runtime 经 Core、Host 到客户端。Runtime 负责工具执行、隔离与清理。Core 持有项目内 Thread、Turn、Task 和回执。项目服务监督进程、锁和退出。每系统用户一个 Host，负责认证、凭据、跨项目业务和调度唤醒，是客户端的统一入口。过渡期跨项目业务可留在 Host 监督的工作台服务。
-- 跨层改动先确定读写所有者、目标身份、代际及完成信号。调用方通过现有适配器消费权威状态。协议改动先改 [areal-host-protocol-v1.json](schemas/areal-host-protocol-v1.json) 并运行 `python3 scripts/generate-host-protocol.py` 同步 Rust/TS，再用 `make host-protocol-fast` 快检。恢复查原操作的权威回执，保留 UNKNOWN。停止受理后仍要核实退出与清理。桌面关闭窗口保留 Host，退出应用等待本代 Host 停止并释放锁。
+- 跨层改动先确定读写所有者、目标身份、代际及完成信号。调用方通过现有适配器消费权威状态。协议改动先改 [areal-host-protocol-v1.json](schemas/areal-host-protocol-v1.json) 并运行 `python3 scripts/generate-host-protocol.py` 同步 Rust/TS，再用 `make host-protocol-fast` 快检。恢复查原操作的权威回执，保留 UNKNOWN。停止受理后仍要核实退出与清理。桌面关窗与普通退出只清理本端。显式停机或换代须核对原请求、原代退出、锁释放与后继身份。安装前另查待替换包占用。
 - 按实际支持的入口与连接方式验证共享行为，状态和撤销由服务层提供。
 - 前期 Beta 不支持降级。需要迁移时使用一次停机导入，长期只保留一套实现。按 `make check-transitional` 为 `legacy`、`compat` 命名和过渡开关标记“过渡：到 <版本> 删”，随旧实现删除其测试。
+- 独立 Host 寿命、暂存运行包和默认供应商凭据域见 [ADR 0018](docs/adr/0018-detached-host-and-unified-vault.md)。
 - 职责或依赖变化查 [架构](docs/design/architecture.md) 与 [ADR 0017](docs/adr/0017-one-protocol-one-ui.md)。Host 或协议变化查 [Host API](docs/api/host.md) 与 [本地服务契约](docs/api/local-service.md)。工具、提示词、上下文、预算或调度行为改动查 [Agent 改进方法](docs/development/agent-improvement.md)。
 - Agent 改进根据公开任务和可复现失败修复共享边界。保持评测隔离与隐藏评分断言，重试变更须显式、完整计量，并按 Agent 改进方法验证。不按题号、答案、基准或隐藏评分器切换策略。
 

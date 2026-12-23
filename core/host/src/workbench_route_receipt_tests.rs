@@ -439,11 +439,30 @@ fn launch_validation_uses_the_gui_profile_and_host_core_without_an_app_archive()
         },
     )
     .unwrap();
+    let mut expected_options = options(root.path(), &bin);
+    expected_options["binary"] = json!(bin.join("areal").canonicalize().unwrap());
     assert_eq!(
         serde_json::from_str::<Value>(&accepted.0).unwrap(),
-        options(root.path(), &bin)
+        expected_options
     );
-    assert_eq!(accepted.1.options, options(root.path(), &bin));
+    assert_eq!(accepted.1.options, expected_options);
+
+    let mut omitted_binary = options(root.path(), &bin);
+    omitted_binary.as_object_mut().unwrap().remove("binary");
+    let accepted_omitted = launch_at(
+        &bin,
+        &host_home,
+        Ensure {
+            profile: profile.clone(),
+            options: omitted_binary,
+            environment_credentials: Default::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        accepted_omitted.1.options["binary"],
+        json!(bin.join("areal").canonicalize().unwrap())
+    );
 
     let mut other_core = options(root.path(), &bin);
     other_core["binary"] = json!(root.path().join("other/bin/areal"));
@@ -476,6 +495,50 @@ fn launch_validation_uses_the_gui_profile_and_host_core_without_an_app_archive()
         )),
         "invalidRequest"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn omitted_backend_binary_deserializes_and_saved_launch_uses_host_core() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let base = root.path().canonicalize().unwrap();
+            let options = json!({
+                "home": base.join("profile/areal-core"),
+                "guiProfile": base.join("profile"),
+                "hostHome": base.join("host"),
+                "harnessHome": base.join("legacy"),
+            });
+            let backend: areal_protocol::host::LocalBackendEnsureParams = serde_json::from_value(
+                json!({"profile": base.join("profile"), "options": options}),
+            )
+            .unwrap();
+            assert_eq!(backend.options.binary, None);
+            let subscribe: areal_protocol::host::LocalDesktopCoreSubscribeParams =
+                serde_json::from_value(json!({"sourceId":"source", "options": backend.options}))
+                    .unwrap();
+            assert_eq!(subscribe.options.binary, None);
+
+            let (host, source, server, close) =
+                setup_archive_fixture(root.path(), |_, _| Some(json!({"result": {}}))).await;
+            std::fs::write(host.bin.join("areal"), b"host-core").unwrap();
+            let input = json!({
+                "home": base.join("data"),
+                "guiProfile": base.join("profile"),
+                "hostHome": host.home.clone(),
+                "harnessHome": base.join("legacy"),
+            });
+            let returned = frontend_options(&host, &source, input, None).unwrap();
+            assert_eq!(
+                returned["binary"],
+                json!(host.bin.join("areal").canonicalize().unwrap())
+            );
+            let saved = saved_launch(&host).unwrap().unwrap();
+            assert_eq!(saved.options["binary"], returned["binary"]);
+            close();
+            server.abort();
+        })
+        .await;
 }
 
 #[test]

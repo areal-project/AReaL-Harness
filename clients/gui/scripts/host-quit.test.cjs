@@ -1,11 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {
-  confirmHostQuit,
-  confirmHostStop,
-  hostActivityLabel,
-} = require("../app/src/core/host-quit.cjs");
+const { confirmHostStop, hostActivityLabel } = require("../app/src/core/host-quit.cjs");
 const { setNativeLocale } = require("@areal/workbench/node/native-i18n");
 const { validateShellResponse } = require("@areal/workbench/shell-ipc");
 
@@ -18,6 +14,7 @@ function fixture(activity, choices = []) {
     dialogs,
     stops,
     backend: {
+      desktopOwner: { target: { home: "home", hostId: "id", generation: "gen" } },
       readHostActivity: async () => {
         if (activity instanceof Error) throw activity;
         return activity;
@@ -118,7 +115,6 @@ function quitFixture(overrides = {}) {
       return { response: overrides.dialogResponse ?? 2 };
     },
     diagnostics: { record: () => {} },
-    confirmHostQuit: overrides.confirmHostQuit ?? confirmHostQuit,
     confirmHostStop: overrides.confirmHostStop ?? confirmHostStop,
     sendDesktopEvent: (target, channel, value) => {
       events.push({ channel, value });
@@ -155,15 +151,12 @@ function quitFixture(overrides = {}) {
       overrides.noBackend
         ? undefined
         : {
-            desktopOwner: { running: !overrides.starting, authenticated: !overrides.starting },
+            desktopOwner: {
+              target: overrides.target ?? { home: "home", hostId: "id", generation: "gen" },
+            },
             connecting: overrides.starting ? ready : undefined,
-            get takeoverEpoch() {
-              return overrides.epoch;
-            },
-            get takeoverPending() {
-              return overrides.takeoverPending;
-            },
-            requestHostStop: async () => ({ stopped: true, operation }),
+            releaseWhenUnused: overrides.releaseWhenUnused ?? (async () => {}),
+            requestHostStop: overrides.stop ?? (async () => ({ stopped: true, operation })),
             waitForApplicationReady: () => (overrides.immediateReady ? Promise.resolve() : ready),
             readHostActivity: async () => overrides.activity ?? active,
             prepareQuit: async () => {
@@ -224,36 +217,23 @@ function quitFixture(overrides = {}) {
   };
 }
 
-test("settings quit publishes the original blocker through Main and leaves the application running", async () => {
+test("explicit stop publishes the original blocker and leaves the application running", async () => {
   const failures = [];
-  const operation = {
-    kind: "stopHost",
-    phase: "blocked",
-    requestId: "stop",
-    blocker: { blockerRequestId: "original" },
-  };
+  const refusal = { ...operation, phase: "blocked", blocker: { blockerRequestId: "original" } };
   const f = quitFixture({
-    activity: idle,
     immediateReady: true,
-    confirmHostQuit: (backend, notify, onStopping) =>
-      confirmHostQuit(
-        {
-          ...backend,
-          requestHostStop: async () => ({ stopped: false, operation }),
-        },
-        notify,
-        onStopping,
-      ),
+    dialogResponse: 1,
+    stop: async () => ({ stopped: false, operation: refusal }),
     reportLifecycleError: (error) => failures.push(error.operation),
   });
-  await assert.rejects(f.coordinator.requestQuit(), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.deepEqual(failures, [operation]);
+  await assert.rejects(f.coordinator.requestQuit("stop"), { code: "LIFECYCLE_INCOMPLETE" });
+  assert.deepEqual(failures, [refusal]);
   assert.equal(f.coordinator.isQuitting(), false);
   assert.equal(f.counts().shutdownCalls, 0);
-  assert.equal(f.dialogs.length, 0);
+  assert.equal(f.dialogs.length, 1);
 });
 
-test("quit reports checking before backend readiness and cancels back to idle", async () => {
+test("quit reports checking before backend readiness and disconnects after readiness", async () => {
   const f = quitFixture();
   const pending = f.context.requestQuit();
   await new Promise(setImmediate);
@@ -263,10 +243,8 @@ test("quit reports checking before backend readiness and cancels back to idle", 
   );
   assert.equal(f.context.requestQuit(), pending, "repeated quit joins the same attempt");
   f.release();
-  assert.equal((await pending).canceled, true);
-  assert.equal(f.events.at(-1).value.state, "idle");
-  assert.equal(f.context.quitting, false);
-  assert.equal(f.context.quitAttempt, null);
+  assert.deepEqual(await pending, { stopped: false, quitting: true });
+  assert.equal(f.counts().shutdownCalls, 1);
 });
 
 test("quit shows feedback before window cleanup and restores presentation on failure", async () => {
@@ -286,28 +264,36 @@ test("quit shows feedback before window cleanup and restores presentation on fai
   assert.equal(f.context.quitAttempt, null);
 });
 
-test("idle quit stops the Host even when schedules prevent hibernation", async () => {
-  const f = fixture({ ...idle, projects: [{ ...idle.projects[0], idleAllowed: false }] });
-  assert.deepEqual(await confirmHostQuit(f.backend, f.notify), { stopped: true, operation });
-  assert.deepEqual(f.dialogs, []);
-  assert.deepEqual(f.stops, [{ strategy: "cancel" }]);
-});
-for (const work of [active, { ...idle, totalActiveTasks: 1 }]) {
-  test(`quit asks once for active work with ${work.totalActiveTasks} terminal tasks`, async () => {
-    const cancel = fixture(work, [0]);
-    assert.deepEqual(await confirmHostQuit(cancel.backend, cancel.notify), { canceled: true });
-    assert.equal(cancel.dialogs[0].buttons.length, 2);
-    assert.deepEqual(cancel.stops, []);
-    const accept = fixture(work, [1]);
-    const result = await confirmHostQuit(accept.backend, accept.notify);
-    validateShellResponse("hostLifecycle", { operation: "stopAndQuit" }, result);
-    assert.deepEqual(accept.stops, [{ strategy: "cancel" }]);
+for (const [name, activity] of Object.entries({
+  idle,
+  active,
+  tasks: { ...idle, totalActiveTasks: 1 },
+  unknown: { ...idle, complete: false },
+})) {
+  test("ordinary quit disconnects without a stop or prompt: " + name, async () => {
+    let releases = 0;
+    const f = quitFixture({
+      activity,
+      immediateReady: true,
+      stop: assert.fail,
+      releaseWhenUnused: async () => {
+        releases++;
+      },
+    });
+    assert.deepEqual(await f.context.requestQuit(), { stopped: false, quitting: true });
+    assert.equal(f.counts().shutdownCalls, 1);
+    assert.equal(releases, 1);
+    assert.deepEqual(f.dialogs, []);
   });
 }
-test("unknown activity leaves Host running", async () => {
-  const f = fixture({ ...idle, complete: false });
-  await assert.rejects(confirmHostQuit(f.backend, f.notify), { code: "LIFECYCLE_INCOMPLETE" });
-  assert.deepEqual(f.stops, []);
+test("explicit stop keeps the generation shown before confirmation", async () => {
+  const f = fixture(active);
+  const expectedTarget = f.backend.desktopOwner.target;
+  await confirmHostStop(f.backend, async () => {
+    f.backend.desktopOwner.target = { ...expectedTarget, generation: "other" };
+    return { response: 1 };
+  });
+  assert.deepEqual(f.stops, [{ strategy: "cancel", expectedTarget }]);
 });
 test("confirmed stop returns a validated quit operation", async () => {
   const f = fixture(active, [1]);
@@ -348,7 +334,7 @@ test("quit succeeds when preload reports noSubscriber before React mounts quit g
     activity: idle,
   });
   const result = await f.context.requestQuit("application");
-  assert.deepEqual(result, { stopped: true, quitting: true });
+  assert.deepEqual(result, { stopped: false, quitting: true });
   assert.equal(f.context.exitReady, true);
   assert.equal(f.counts().settleWindowCalls, 0, "noSubscriber skips renderer window-close gate");
   assert.equal(f.counts().prepareQuitCalls, 1);
@@ -375,7 +361,7 @@ test("quit asks native Wait vs Discard on unresponsive renderer instead of silen
   // 第二次显式选“放弃未保存修改并退出”，才允许覆盖 unload 阻止并退出。
   f.win.emit("unresponsive");
   const result = await pending;
-  assert.deepEqual(result, { stopped: true, quitting: true });
+  assert.deepEqual(result, { stopped: false, quitting: true });
   assert.equal(f.context.exitReady, true);
   assert.equal(f.coordinator.shouldPreventUnload(f.owner), true);
 });
@@ -424,7 +410,7 @@ test("relaunch preserves unsaved draft cancellation and never exits on cleanup f
     "relaunch",
     "/Applications/AReaL Harness GUI.app/Contents/MacOS/AReaL Harness GUI",
   );
-  assert.deepEqual(ok, { stopped: true, quitting: true });
+  assert.deepEqual(ok, { stopped: false, quitting: true });
   assert.deepEqual(succeeded.relaunched, [
     { execPath: "/Applications/AReaL Harness GUI.app/Contents/MacOS/AReaL Harness GUI" },
   ]);
@@ -497,7 +483,7 @@ test("bundle guard ignores transient missing files and relaunches only when new 
   assert.equal(requestedExecPaths.length, 2);
 });
 
-test("bundle replacement relaunch waits for the same stop-completion boundary as quit", async () => {
+test("bundle replacement relaunch waits for the same local cleanup boundary as quit", async () => {
   const { createBundleGuard } = require("../app/src/core/generated/bundle-guard.cjs");
   let identity = "a".repeat(64);
   const guard = createBundleGuard({
@@ -528,7 +514,7 @@ test("bundle replacement relaunch waits for the same stop-completion boundary as
   assert.deepEqual(fixture.relaunched, []);
   assert.equal(fixture.counts().completeQuitCalls.length, 1);
   release.resolve();
-  assert.deepEqual(await result, { stopped: true, quitting: true });
+  assert.deepEqual(await result, { stopped: false, quitting: true });
   assert.deepEqual(fixture.relaunched, [{ execPath: "/installed/MacOS/App" }]);
 });
 
@@ -594,7 +580,6 @@ test("committed main frame survives aborted navigation did-fail-load and keeps d
     dialog: { showMessageBox: async () => ({ response: 0 }) },
     diagnostics: { record: () => {} },
     showMessageBox: async () => ({ response: 0 }),
-    confirmHostQuit,
     confirmHostStop,
     sendDesktopEvent: (_owner, channel, value) => sent.push({ channel, value }),
     getWindow: () => controller.getWindow(),
@@ -666,7 +651,7 @@ test("startup load failure awaits in-flight relaunch and handles transient bundl
       return new Promise((resolve) => {
         finishRelaunch = () => {
           exitReady = true;
-          resolve({ stopped: true, quitting: true });
+          resolve({ stopped: false, quitting: true });
         };
       });
     },
@@ -704,7 +689,7 @@ test("startup load failure awaits in-flight relaunch and handles transient bundl
       getPendingQuit: () => null,
       requestRelaunchQuit: async () => {
         exitReady2 = true;
-        return { stopped: true, quitting: true };
+        return { stopped: false, quitting: true };
       },
     },
     { maxAttempts: 4, retryDelayMs: 5 },
@@ -732,7 +717,7 @@ test("repeated quit reprompts sustained unresponsive window and handles preload 
   assert.equal(secondPromise, firstPromise);
   const result = await firstPromise;
   assert.equal(hung.dialogs.length, 2);
-  assert.deepEqual(result, { stopped: true, quitting: true });
+  assert.deepEqual(result, { stopped: false, quitting: true });
   assert.equal(hung.context.exitReady, true);
   assert.equal(hung.coordinator.shouldPreventUnload(hung.owner), true);
 
@@ -753,7 +738,7 @@ test("repeated quit reprompts sustained unresponsive window and handles preload 
   assert.equal(brokenPreload.dialogs.length, 1);
   assert.equal(brokenPreload.context.exitReady, false);
   assert.equal(brokenPreload.context.requestQuit("application"), preloadQuit);
-  assert.deepEqual(await preloadQuit, { stopped: true, quitting: true });
+  assert.deepEqual(await preloadQuit, { stopped: false, quitting: true });
   assert.equal(brokenPreload.dialogs.length, 2);
   assert.equal(brokenPreload.context.exitReady, true);
 });
@@ -829,9 +814,7 @@ test("handleBeforeQuit failure with unresponsive renderer shows quit.failed inst
     responsive: false,
     immediateReady: true,
     assertIdleBeforeDialog: false,
-    confirmHostQuit: async () => {
-      throw new Error("QUIT_BOOM");
-    },
+    prepareQuitError: new Error("QUIT_BOOM"),
   });
   let prevented = false;
   coordinator.handleBeforeQuit({
@@ -843,7 +826,7 @@ test("handleBeforeQuit failure with unresponsive renderer shows quit.failed inst
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(dialogs.length, 1);
   assert.equal(dialogs[0].message, "退出 AReaL Harness 时出错");
-  assert.equal(dialogs[0].detail, "应用后台停止尚未完成，请检查原请求与阻塞事项。");
+  assert.equal(dialogs[0].detail, "应用尚未完成退出准备，请稍后重试。");
 });
 
 test("forceQuit only exits during an active quit attempt and is rejected when idle", async () => {
@@ -861,43 +844,19 @@ test("forceQuit only exits during an active quit attempt and is rejected when id
   validateShellResponse("hostLifecycle", { operation: "forceQuit" }, res);
 });
 
-test("application quit offers force-quit fallback when graceful drain returns settlementIncomplete", async () => {
-  setNativeLocale("zh-CN");
-  const incompleteError = () =>
-    Object.assign(new Error("stop incomplete"), {
-      code: "LIFECYCLE_INCOMPLETE",
-      operation: { phase: "settlementIncomplete" },
-    });
-
-  const keepOpen = quitFixture({
-    alive: false,
+test("an incomplete explicit stop never forces quit or consumes a later ordinary quit", async () => {
+  const f = quitFixture({
     immediateReady: true,
-    assertIdleBeforeDialog: false,
-    dialogResponses: [0],
-    confirmHostQuit: async () => {
-      throw incompleteError();
-    },
+    dialogResponse: 1,
+    stop: async () => ({
+      stopped: false,
+      operation: { ...operation, phase: "settlementIncomplete" },
+    }),
   });
-  await assert.rejects(() => keepOpen.coordinator.requestQuit("application"), {
-    code: "LIFECYCLE_INCOMPLETE",
-  });
-  assert.equal(keepOpen.dialogs.length, 1);
-  assert.equal(keepOpen.dialogs[0].message, "后台仍有资源未完成停止，要强制退出应用吗？");
-  assert.equal(keepOpen.counts().completeQuitCalls.length, 0);
-
-  const forced = quitFixture({
-    alive: false,
-    immediateReady: true,
-    assertIdleBeforeDialog: false,
-    dialogResponses: [1],
-    confirmHostQuit: async () => {
-      throw incompleteError();
-    },
-  });
-  const result = await forced.coordinator.requestQuit("application");
-  assert.equal(forced.dialogs.length, 1);
-  assert.deepEqual(result, { stopped: true, quitting: true });
-  assert.equal(forced.counts().completeQuitCalls.length, 1);
+  await assert.rejects(f.context.requestQuit("stop"), { code: "LIFECYCLE_INCOMPLETE" });
+  assert.equal(f.counts().shutdownCalls, 0);
+  assert.deepEqual(await f.context.requestQuit(), { stopped: false, quitting: true });
+  assert.equal(f.dialogs.length, 1);
 });
 
 test("desktop startup respects browser preparation opt-out and isolated test profiles", () => {
@@ -914,35 +873,46 @@ test("desktop startup respects browser preparation opt-out and isolated test pro
     assert.deepEqual(browserPrefetchArguments(env), ["--disable-browser-prefetch"]);
 });
 
-test("cold takeover supersedes a racing quit before readiness", async () => {
-  const state = { takeoverPending: true };
-  const f = quitFixture(state);
-  const result = f.context.requestQuit("application");
-  await new Promise((resolve) => setImmediate(resolve));
-  f.release();
-  assert.deepEqual(await result, { canceled: true });
-  assert.ok(!f.events.some((e) => e.value?.state === "quitting"));
-  assert.equal(f.context.exitReady, false);
-});
-
-test("takeover beginning during startup cancels a queued quit even if the owner could not connect", async () => {
-  const state = { starting: true, epoch: 0 };
-  const f = quitFixture(state);
-  const result = f.context.requestQuit("application");
-  await new Promise((resolve) => setImmediate(resolve));
-  state.epoch++;
-  f.release();
-  assert.deepEqual(await result, { canceled: true });
-  assert.ok(!f.events.some((e) => e.value?.state === "quitting"));
+test("quit during startup waits for source handoff before disconnect", async () => {
+  const f = quitFixture({ starting: true, stop: assert.fail });
+  const result = f.context.requestQuit();
+  await new Promise(setImmediate);
   assert.equal(f.counts().shutdownCalls, 0);
+  f.release();
+  assert.deepEqual(await result, { stopped: false, quitting: true });
+  assert.equal(f.counts().shutdownCalls, 1);
 });
-
+test("external runtime can be handed off only after package proof and draft approval", async () => {
+  const opts = { immediateReady: true, target: { bundleDigest: "digest" }, stop: assert.fail };
+  const f = quitFixture({ ...opts, releasePackageForInstall: async () => {} });
+  assert.deepEqual(await f.context.requestQuit("install"), {
+    stopped: false,
+    quitting: true,
+    clientQuitPrepared: true,
+    packageUsersReleased: true,
+    hostStopped: false,
+  });
+  const blocked = quitFixture({
+    ...opts,
+    releasePackageForInstall: async () => {
+      throw new Error("other profile");
+    },
+  });
+  await assert.rejects(blocked.context.requestQuit("install"), /other profile/);
+  assert.equal(blocked.counts().shutdownCalls, 0);
+  const drafts = quitFixture({
+    ...opts,
+    rendererReply: { allowed: false },
+    releasePackageForInstall: assert.fail,
+  });
+  assert.deepEqual(await drafts.context.requestQuit("install"), { canceled: true });
+});
 test("install cannot borrow a regular quit while renderer approval is pending", async () => {
   const f = quitFixture({ activity: idle, immediateReady: true });
   const quit = f.coordinator.requestQuit();
   const install = f.coordinator.requestQuit("install");
   assert.deepEqual(await install, { canceled: true });
-  assert.deepEqual(await quit, { stopped: true, quitting: true });
+  assert.deepEqual(await quit, { stopped: false, quitting: true });
   assert.equal(f.counts().shutdownCalls, 1);
 });
 
@@ -957,5 +927,7 @@ test("only install reports preparation after package users are released", async 
   });
   const result = await f.coordinator.requestQuit("install");
   assert.equal(released, true);
-  assert.equal(result.installPrepared, true);
+  assert.equal(result.clientQuitPrepared, true);
+  assert.equal(result.packageUsersReleased, true);
+  assert.equal(result.hostStopped, true);
 });

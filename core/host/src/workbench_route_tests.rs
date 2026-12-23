@@ -1592,6 +1592,15 @@ async fn provider_save_discovers_models_natively_before_canonical_write() {
         assert_eq!(discovered["receipt"]["models"],json!(["discovered"]));
         server.await.unwrap();
         assert_eq!(backend_command(&host,"web:fixture",&discover).await.unwrap(),discovered);
+        // 即使配置版本正确，草稿也不能借已保存的凭据切换目标或协议。
+        let reads=host.migration.vault.backend_read_count();
+        for (field,value) in [("baseUrl",format!("{url}/other")),("protocol","chatCompletions".to_owned())] {
+            let mut changed=discover.clone();
+            changed["commandId"]=json!(uuid::Uuid::new_v4().to_string());
+            changed["params"]["connection"][field]=json!(value);
+            assert_eq!(backend_command(&host,"web:fixture",&changed).await.unwrap_err().to_string(),"TARGET_CHANGED");
+            assert_eq!(host.migration.vault.backend_read_count(),reads);
+        }
         let mut stale=discover;stale["commandId"]=json!(uuid::Uuid::new_v4().to_string());stale["params"]["connection"]["credential"]["expectedRevision"]=initial["revision"].clone();
         assert_eq!(backend_command(&host,"web:fixture",&stale).await.unwrap_err().to_string(),"TARGET_CHANGED");
     }).await;
@@ -5188,4 +5197,141 @@ fn saved_source_recovers_electron_profiles_and_preserves_external_config() {
             assert_eq!(options["desktopConfig"], input.options["desktopConfig"]);
         }
     }
+}
+
+async fn setup_storage_host(root: &Path) -> (Rc<Host>, String, String) {
+    let (mut host, mut input, source) = resumable_host(root);
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+        .unwrap()
+        .vault = crate::vault::Vault::isolated_files(&host.home);
+    input.options["configHome"] = json!(host.home);
+    storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
+    storage::write(&launch_record(&host), &input).unwrap();
+    host.gateway.workbench.restore_source(&host).unwrap();
+    let op = crate::migration::setup::tests::commit(&host.migration);
+    let path = host
+        .home
+        .join("host/provider-setups")
+        .join(format!("{}.json", op.request_id));
+    host.migration.commit_setup(op).await.unwrap();
+    let record: Value = storage::read(&path).unwrap();
+    (host, source, record["entryId"].as_str().unwrap().into())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_foreign_unready_gui_does_not_block_list() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let (host, source, _) = setup_storage_host(&root).await;
+            host.slots
+                .borrow_mut()
+                .get_mut("project")
+                .unwrap()
+                .registration
+                .source = crate::ProjectSource::Gui {
+                profile: root.join("other"),
+                legacy_project_id: "other".into(),
+            };
+            let list = backend_read(
+                &host,
+                "web:fixture",
+                &json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(list["data"][0]["id"], "fixture");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_interactive_read_only_when_requested() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (host, source, _) = setup_storage_host(&dir.path().canonicalize().unwrap()).await;
+            let catalog = crate::server::workbench_utility::models_catalog(
+                &host,
+                &source,
+                &host.gateway.workbench.utility_options(&source).unwrap(),
+            )
+            .unwrap();
+            let reads = || {
+                host.migration
+                    .vault
+                    .interactive_reads
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            };
+            let before = reads();
+            for interactive in [false, true] {
+                let key = crate::server::provider_probe::saved_key(
+                    &host,
+                    &source,
+                    &catalog["data"][0],
+                    interactive,
+                )
+                .await
+                .unwrap();
+                assert_eq!(key, "temporary-fixture");
+                assert_eq!(reads(), before + usize::from(interactive));
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_authorize_entry_without_creating_provider_slots() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (host, source, entry) =
+                setup_storage_host(&dir.path().canonicalize().unwrap()).await;
+            backend_command(
+                &host,
+                "web:fixture",
+                &json!({"method":"providers.command","commandId":uuid::Uuid::new_v4(),"params":{
+            "sourceId":source,"operation":"authorizeStorage"}}),
+            )
+            .await
+            .unwrap();
+            assert!(
+                storage::json_records(&host.home.join("host/vault-slots"), false)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                *host.migration.vault.authorized.lock().unwrap(),
+                vec![entry]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
+    tokio::task::LocalSet::new().run_until(async {
+        let dir=tempfile::tempdir().unwrap();
+        let (host,source,entry)=setup_storage_host(&dir.path().canonicalize().unwrap()).await;
+        let mut op=crate::migration::setup::tests::commit(&host.migration);
+        op.provider_id="healthy".into();
+        op.expected_slot_revision=0;
+        host.migration.commit_setup(op).await.unwrap();
+        let options=host.gateway.workbench.utility_options(&source).unwrap();
+        let catalog=crate::server::workbench_utility::models_catalog(&host,&source,&options).unwrap();
+        let path=host.home.join("host/vault").join(format!("{entry}.json"));
+        storage::write_bytes(&path,b"{").unwrap();
+        let request=json!({"method":"providers.command","commandId":uuid::Uuid::new_v4(),"params":{
+            "sourceId":source,"operation":"resetStorage","expectedRevision":catalog["revision"]}});
+        let reply=backend_command(&host,"web:fixture",&request).await.unwrap();
+        assert_eq!(reply["submissionUnknown"],false);
+        assert!(!path.exists());
+        assert!(storage::json_records(&host.home.join("host/vault-slots"),false).unwrap().is_empty());
+        let inputs=crate::server::workbench_utility::inputs(&options).unwrap();
+        let view=host.migration.provider_bindings(&inputs,Some(&source)).unwrap();
+        assert_eq!(view.slots.len(),1);
+        assert_eq!(view.unavailable.len(),1);
+        assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reply);
+    }).await;
 }

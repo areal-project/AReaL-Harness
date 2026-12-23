@@ -214,6 +214,7 @@
     "lint:workbench-boundary": "node scripts/workbench-boundary.mjs",
     "report:knip": "knip --no-progress --no-exit-code --reporter compact",
     "test:host-activation": "vp run client-node-build && node scripts/host-activation-smoke.mjs",
+    "test:host-setup-coexistence": "vp run client-node-build && node scripts/host-scheduled-hibernation-smoke.mjs --setup",
     "test:host-scheduled-hibernation": "vp run client-node-build && node scripts/host-scheduled-hibernation-smoke.mjs",
     "test:cockpit": "node scripts/support/cockpit/test-fixtures/cli.mts",
     "test:cockpit-layout": "node scripts/support/cockpit/test-fixtures/cli.mts --mode projection --case shell-side-pane --mutation",

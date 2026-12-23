@@ -3,7 +3,7 @@
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { realpath } = require("node:fs/promises");
-const { join } = require("node:path");
+const { join, dirname, basename } = require("node:path");
 const execute = promisify(execFile);
 const psOptions = { maxBuffer: 4 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } };
 /** @param {string} path */
@@ -15,7 +15,16 @@ const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
 /** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>}} options */
 async function releasePackageForInstall({ backend, ...options }) {
-  await assertPackageUsersReleased({ home: backend.home, ...options });
+  const runtime = backend.serviceExited ? undefined : await backend.packageRuntime();
+  if (!backend.serviceExited && !runtime) throw blocked("无法确认后台及延迟加载资源已迁出安装包。");
+  const recheck = () => assertPackageUsersReleased({ home: backend.home, ...options, runtime });
+  await recheck();
+  if (
+    runtime &&
+    (!backend.status.connected || backend.desktopOwner.target?.generation !== runtime.generation)
+  )
+    throw blocked("后台已换代，请重新核查安装包占用。");
+  return recheck;
 }
 /** @param {string} stdout */
 function processes(stdout) {
@@ -55,6 +64,44 @@ async function ownsReporter(child, database) {
     return false;
   }
 }
+/** @param {string} bundle @param {number[]} pids @returns {Promise<Record<string,unknown>>} */
+async function kernelPaths(bundle, pids) {
+  if (!pids.length) return {};
+  const binary = join(bundle, "Contents/Resources/areal-core/bin/areal");
+  const { stdout } = await execute(binary, ["host", "executable-paths", ...pids.map(String)], {
+    ...psOptions,
+    timeout: 5000,
+  });
+  return JSON.parse(stdout);
+}
+
+/** @param {number} pid @param {string} comm @param {string} bundle */
+async function deletedExecutableOutside(pid, comm, bundle) {
+  // 已 unlink 的可执行文件可能没有 proc_pidpath。必须找到对应文本映射，单独的 dyld 映射不能证明来源。
+  if (!comm.startsWith("/") || comm.startsWith(bundle + "/")) return false;
+  try {
+    const { stdout } = await execute(
+      "/usr/sbin/lsof",
+      ["-nP", "-a", "-p", String(pid), "-d", "txt", "-F0pn"],
+      { ...psOptions, timeout: 5000 },
+    );
+    const fields = stdout.split("\0").map((value) => value.replace(/^\n/, ""));
+    if (fields[0] !== "p" + pid) return false;
+    const parent = await canonical(dirname(comm));
+    const expected = parent && join(parent, basename(comm));
+    let matched = false;
+    for (const entry of fields) {
+      if (!entry.startsWith("n")) continue;
+      const path = entry.slice(1);
+      if (!path.startsWith("/") || path.startsWith(bundle + "/")) return false;
+      if (path === expected) matched = true;
+    }
+    return matched;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 针对总览 `ps` 输出中未能严格解析的行，按 PID 二次精确查询 `stat=` 与完整可执行路径并核对归属：
  * - 只有该 PID 已退出、确认为僵尸进程（stat 以 Z 开头）或已解析出真实路径且不在当前安装包目录内时才允许跳过；
@@ -63,12 +110,16 @@ async function ownsReporter(child, database) {
  * @param {string} bundle
  * @param {(args: string[]) => Promise<string>} [queryProcess]
  * @param {(path: string) => Promise<string|null>} [resolveCanonical]
+ * @param {Record<string,unknown>} [kernel]
+ * @param {ReturnType<typeof processes>[number]} [expected]
  */
 async function isProvablyUnrelatedPsLine(
   line,
   bundle,
   queryProcess = processList,
   resolveCanonical = canonical,
+  kernel,
+  expected,
 ) {
   const trimmed = line.trim();
   if (!trimmed) return true;
@@ -104,18 +155,38 @@ async function isProvablyUnrelatedPsLine(
       detailLine,
     );
   if (!parsed) return false;
-  const [, detailPid, detailPpid, , stat, , rawComm] = parsed;
+  const [, detailPid, detailPpid, uid, stat, started, rawComm] = parsed;
   if (Number(detailPid) !== pid) return false;
   // 真实内核态/僵尸态无法持有活动应用包执行句柄。
   if (stat.startsWith("Z")) return true;
+  if (
+    expected &&
+    (expected.started !== started ||
+      expected.parent !== Number(detailPpid) ||
+      expected.uid !== Number(uid) ||
+      expected.executable !== rawComm)
+  )
+    return false;
   const comm = rawComm.trim();
   if (Number(detailPpid) === 0 && !comm.startsWith("/")) return true;
-  if (!comm.startsWith("/")) return false;
-  const resolved = await resolveCanonical(comm);
-  if (!resolved) return false;
-  return resolved !== bundle && !resolved.startsWith(bundle + "/");
+  if (comm.startsWith(bundle + "/")) return false;
+  const resolved = comm.startsWith("/") && (await resolveCanonical(comm));
+  if (resolved) return resolved !== bundle && !resolved.startsWith(bundle + "/");
+  /** @type {Record<string,unknown>} */
+  const paths =
+    kernel ??
+    (await kernelPaths(bundle, [pid]).catch((error) => {
+      console.warn("kernel process path lookup failed, treating path as unknown", error);
+      return {};
+    }));
+  const path = paths[String(pid)];
+  if (typeof path !== "string" || !path.startsWith("/"))
+    return deletedExecutableOutside(pid, comm, bundle);
+  const actual = await resolveCanonical(path);
+  if (!actual) return deletedExecutableOutside(pid, comm, bundle);
+  return actual !== bundle && !actual.startsWith(bundle + "/");
 }
-/** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string}} PackageOptions */
+/** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
 /** @param {PackageOptions} [options] */
 async function assertPackageUsersReleased(options = {}) {
   const { packaged, executable = process.execPath, profile, home } = options;
@@ -134,28 +205,64 @@ async function assertPackageUsersReleased(options = {}) {
     );
     if (checks.some((safe) => !safe)) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
   }
+  // 只豁免本端 Electron 及其标准渲染/辅助进程。独立服务即使是 Main 的直接子进程也必须核对。
   const current = new Set([process.pid]);
-  for (;;) {
-    const before = current.size;
-    for (const child of running) if (current.has(child.parent)) current.add(child.pid);
-    if (current.size === before) break;
-  }
   const paths = new Map();
   for (const child of running)
     if (!current.has(child.pid) && child.executable.startsWith("/") && !paths.has(child.executable))
       paths.set(child.executable, canonical(child.executable));
   await Promise.all([...paths].map(async ([path, actual]) => paths.set(path, await actual)));
+  const runtime = options.runtime;
+  if (
+    runtime &&
+    (runtime.executable.startsWith(bundle + "/") ||
+      !running.some(
+        (child) =>
+          child.pid === runtime.pid &&
+          child.uid === process.getuid?.() &&
+          paths.get(child.executable) === runtime.executable,
+      ))
+  )
+    throw blocked("运行中的后台与已验证的外部运行包不一致。");
   const unknown = running.filter(
-    (child) =>
-      !current.has(child.pid) &&
-      child.executable.startsWith(bundle + "/") &&
-      paths.get(child.executable) === null,
+    (child) => child.pid > 0 && !current.has(child.pid) && !paths.get(child.executable),
   );
-  if (unknown.length)
-    throw blocked(
-      "无法核对部分运行程序的安装来源，请先退出这些程序再重试安装。进程 " +
-        unknown.map((child) => child.pid).join("、"),
-    );
+  const kernel = await kernelPaths(
+    bundle,
+    unknown.map((child) => child.pid),
+  ).catch((error) => {
+    console.warn("kernel process path lookup failed, treating paths as unknown", error);
+    return {};
+  });
+  for (const child of unknown) {
+    if (
+      !(await isProvablyUnrelatedPsLine(
+        child.pid + " " + child.executable,
+        bundle,
+        processList,
+        canonical,
+        kernel,
+        child,
+      ))
+    )
+      throw blocked("无法核对运行程序的安装来源。进程 " + child.pid);
+  }
+  for (;;) {
+    const before = current.size;
+    for (const child of running) {
+      const path = paths.get(child.executable);
+      if (
+        current.has(child.parent) &&
+        child.uid === process.getuid?.() &&
+        path?.startsWith(bundle + "/Contents/Frameworks/") &&
+        /^[^/]+ Helper( \([^)]+\))?\.app\/Contents\/MacOS\/[^/]+ Helper( \([^)]+\))?$/.test(
+          path.slice((bundle + "/Contents/Frameworks/").length),
+        )
+      )
+        current.add(child.pid);
+    }
+    if (current.size === before) break;
+  }
   const reporters = new Map();
   const reporter = "Electron Framework.framework/Helpers/chrome_crashpad_handler";
   /** @type {Array<[string, string|undefined]>} */

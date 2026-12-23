@@ -173,6 +173,20 @@ pub(crate) async fn discover_bundle(
     unavailable: &'static str,
 ) -> Result<Bundle> {
     let fail = |detail: String| crate::wire::error(unavailable, detail);
+    if let Some(resources) = crate::staged_runtime::resources() {
+        if bin != resources.join("areal-core/bin") {
+            return Err(fail("staged Host mismatch".into()));
+        }
+        let root = resources.join(name);
+        let manifest = verified_manifest(&root, required).map_err(|e| fail(e.to_string()))?;
+        return Ok(Bundle {
+            runtime: resources.join("areal-browser/node"),
+            runner: root.join(runner),
+            root,
+            assets: None,
+            version: manifest.version,
+        });
+    }
     if !cfg!(target_os = "macos") {
         return Err(fail("local Relay requires macOS".into()));
     }
@@ -213,6 +227,13 @@ pub(crate) async fn discover_bundle(
         assets: None,
         version: manifest.version,
     })
+}
+pub(crate) fn verify_runtime(root: &Path) -> Result<()> {
+    verified_manifest(
+        root,
+        &["src/host-runner.mjs", "node_modules/ws/package.json"],
+    )?;
+    Ok(())
 }
 fn verified_manifest(root: &Path, required: &[&str]) -> Result<Manifest> {
     use std::io::Read;
@@ -679,6 +700,13 @@ async fn start_runners(
         tokio::task::spawn_blocking(move || takeover::acquire(&target, source.as_ref())).await??;
     let (reader, writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
+    tokio::task::spawn_blocking(|| -> Result<()> {
+        crate::staged_runtime::verify_group("areal-browser/node")?;
+        crate::staged_runtime::verify_group("areal-relay")?;
+        crate::staged_runtime::verify_group("areal-gui")
+    })
+    .await?
+    .map_err(|e| crate::wire::error("localRelayUnavailable", e.to_string()))?;
     let mut command = TrustedCommand::supervised(&bundle.runtime, &[lease.as_raw_fd()])?;
     command
         .arg(&bundle.runner)

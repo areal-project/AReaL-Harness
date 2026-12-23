@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
 
@@ -29,7 +30,13 @@ def check(binary):
         (workspace / "src/main.rs").write_text('fn main() { println!("RUST_RUNTIME_OK"); }\n')
         (root / "private").write_text("PRIVATE_SENTINEL")
         environment = os.environ.copy()
-        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        # 保留调用方的 Cargo 安装，同时维持本冒烟测试的受限系统搜索路径。
+        # 隔离 HOME 不能隐藏 ~/.cargo/bin 下的工具链。
+        cargo = shutil.which("cargo", path=environment.get("PATH"))
+        cargo_bin = str(Path(cargo).resolve().parent) if cargo else None
+        environment["PATH"] = os.pathsep.join(
+            [path for path in (cargo_bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin") if path]
+        )
         runtime = runtime_smoke.Runtime(
             binary,
             workspace,

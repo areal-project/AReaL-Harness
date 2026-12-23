@@ -116,6 +116,8 @@ struct Args {
     agent: Option<String>,
     #[arg(long)]
     service_info: Option<PathBuf>,
+    #[arg(long)]
+    launch_request_id: Option<String>,
     #[arg(long, default_value_t = 30.0)]
     startup_timeout: f64,
     #[arg(long)]
@@ -1032,6 +1034,24 @@ async fn launch(
             lifecycle.settled("core", core_status);
             lifecycle.settled("runtime", runtime_status);
             lifecycle.finish_observation(runtime_settlement);
+            if lifecycle.permits_startup_cleanup_receipt()
+                && let (Some(info), Some(request_id)) =
+                    (&args.service_info, args.launch_request_id.as_deref())
+            {
+                let identity = areal_local_service::storage::read(info)?;
+                areal_local_service::storage::write(
+                    &info
+                        .parent()
+                        .context("missing service generation")?
+                        .join("startup-cleanup.json"),
+                    &areal_local_service::storage::LauncherStartupCleanup {
+                        request_id: request_id.to_owned(),
+                        identity,
+                        child_exit_confirmed: true,
+                        runtime_cleanup_confirmed: true,
+                    },
+                )?;
+            }
             result?;
             if lifecycle.permits_cleanup_receipt()
                 && runtime_settlement.cleanup_confirmed()

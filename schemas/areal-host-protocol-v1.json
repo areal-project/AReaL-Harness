@@ -1586,7 +1586,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access."
+          "description": "Offer runtimeMetadataV1 for runtimeVersion, stagedRuntime and optional bundleDigest. Offer browserServiceV1 for the isolated Host browser candidate. Optional groups (off by default): browserPageV1, browserAnnotationV1, browserTransferV1, browserProfileV1. browserNativeV1 is restricted to authenticated same-user Unix connections. Offer workbenchSourceV1 for one diagnostic capability workbenchSourceV1/ready, /none, /ambiguous, /invalid or /shutdownBlocked. It grants no access. Offer providerSetupV1 for authenticated local setup.commit and setup.receipt. No setup capability or fields are sent without the offer."
         },
         "authToken": {
           "type": "string"
@@ -1618,6 +1618,17 @@
         "executableDigest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "bundleDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 of the staged runtime manifest, only with runtimeMetadataV1."
+        },
+        "runtimeVersion": {
+          "type": "string"
+        },
+        "stagedRuntime": {
+          "type": "boolean"
         },
         "capabilities": {
           "type": "array",
@@ -12797,6 +12808,12 @@
         },
         {
           "$ref": "#/$defs/LocalProjectRuntimeDrainRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalSetupCommitRequest"
+        },
+        {
+          "$ref": "#/$defs/LocalSetupReceiptRequest"
         }
       ]
     },
@@ -12981,6 +12998,12 @@
         },
         {
           "$ref": "#/$defs/RuntimeDrainReceipt"
+        },
+        {
+          "$ref": "#/$defs/LocalSetupCommitResult"
+        },
+        {
+          "$ref": "#/$defs/LocalSetupReceiptResult"
         }
       ]
     },
@@ -18186,7 +18209,6 @@
         }
       },
       "required": [
-        "binary",
         "home",
         "guiProfile",
         "hostHome",
@@ -63314,7 +63336,7 @@
         },
         "features": {
           "type": "object",
-          "description": "Core \u5728\u5f53\u524d\u8fde\u63a5\u4e0a\u516c\u5f00\u58f0\u660e\u3001\u754c\u9762\u636e\u6b64\u663e\u793a\u5165\u53e3\u7684\u529f\u80fd\uff1b\u53ea\u505a\u6295\u5f71\uff0c\u4e0d\u6388\u4e88\u6743\u9650\u3002",
+          "description": "Core 在当前连接上公开声明、界面据此显示入口的功能；只做投影，不授予权限。",
           "properties": {
             "conversation": {
               "type": "boolean"
@@ -63428,6 +63450,246 @@
           "context": {
             "projectId": "example"
           }
+        }
+      ]
+    },
+    "LocalSetupCommitParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedConfigRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedSlotRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "apiKey": {
+          "type": "string",
+          "minLength": 1,
+          "x-sensitive": true
+        },
+        "apiKeyEnv": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedGeneration",
+        "expectedConfigRevision",
+        "expectedSlotRevision",
+        "providerId",
+        "modelId",
+        "endpoint"
+      ],
+      "additionalProperties": false
+    },
+    "LocalSetupCommitRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "setup.commit"
+        },
+        "params": {
+          "$ref": "#/$defs/LocalSetupCommitParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "setup.commit",
+          "params": {
+            "requestId": "11111111-1111-4111-8111-111111111111",
+            "expectedGeneration": "example",
+            "expectedConfigRevision": "example",
+            "expectedSlotRevision": 0,
+            "providerId": "demo",
+            "modelId": "demo",
+            "endpoint": "https://example.org/v1/chat/completions"
+          }
+        }
+      ]
+    },
+    "LocalSetupCommitResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "rejected",
+            "unknown"
+          ]
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slotRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "state"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "11111111-1111-4111-8111-111111111111",
+          "state": "unknown"
+        }
+      ]
+    },
+    "LocalSetupReceiptParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "LocalSetupReceiptRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "setup.receipt"
+        },
+        "params": {
+          "$ref": "#/$defs/LocalSetupReceiptParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "example",
+          "method": "setup.receipt",
+          "params": {
+            "requestId": "11111111-1111-4111-8111-111111111111"
+          }
+        }
+      ]
+    },
+    "LocalSetupReceiptResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "rejected",
+            "unknown"
+          ]
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slotRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "state"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "11111111-1111-4111-8111-111111111111",
+          "state": "unknown"
         }
       ]
     }
@@ -63922,6 +64184,16 @@
           "request": "#/$defs/LocalProjectRuntimeDrainRequest",
           "result": "#/$defs/RuntimeDrainReceipt",
           "source": "core/host/src/server.rs"
+        },
+        "setup.commit": {
+          "request": "#/$defs/LocalSetupCommitRequest",
+          "result": "#/$defs/LocalSetupCommitResult",
+          "source": "core/host/src/migration/setup.rs"
+        },
+        "setup.receipt": {
+          "request": "#/$defs/LocalSetupReceiptRequest",
+          "result": "#/$defs/LocalSetupReceiptResult",
+          "source": "core/host/src/migration/setup.rs"
         }
       },
       "framing": {

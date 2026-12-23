@@ -226,6 +226,18 @@ fn terminal_setup_accepts_appended_and_replacement_args_and_saves_only_a_referen
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let stop = invoke_areal(
+            root.path(),
+            &home,
+            &["host", "stop", "--cancel", "--json"],
+            None,
+            &[],
+        );
+        assert!(
+            stop.status.success(),
+            "{}",
+            String::from_utf8_lossy(&stop.stderr)
+        );
         let config = fs::read_to_string(home.join("config.toml")).unwrap();
         assert!(config.contains("TEST_MODEL_KEY"));
         assert!(!config.contains("synthetic-model-credential"));
@@ -378,5 +390,85 @@ fn help_exposes_acp_and_models_subcommands() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    assert!(!home.exists());
+}
+
+fn local_setup_without_vault(external: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let home = root.join("home");
+    let config = if external {
+        root.join("external.toml")
+    } else {
+        home.join("config.toml")
+    };
+    let args = if external {
+        fs::write(&config, "schema_version=1\n").unwrap();
+        &["setup", "--config", "external.toml"][..]
+    } else {
+        &["acp", "--data-dir", "state", "--setup"][..]
+    };
+    let env = &[("TEST_LOCAL_KEY", "synthetic-env-only")];
+    let result = invoke_areal(
+        root,
+        &home,
+        args,
+        Some("local\nhttps://example.org/v1/chat/completions\nfixture\nTEST_LOCAL_KEY\n"),
+        env,
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let saved = fs::read_to_string(config).unwrap();
+    assert!(saved.contains("TEST_LOCAL_KEY") && !saved.contains("synthetic-env-only"));
+    assert!(!home.join("host").exists() && !root.join("state").exists());
+    if external {
+        assert!(!home.exists());
+    }
+}
+
+#[test]
+fn setup_r1_external_config_env_only() {
+    local_setup_without_vault(true);
+}
+#[test]
+fn setup_r1_acp_isolated_env_only() {
+    local_setup_without_vault(false);
+}
+
+#[test]
+fn setup_r1_external_vault_refused_before_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let home = root.join("home");
+    fs::write(root.join("external.toml"), "schema_version=1\n").unwrap();
+    let result = invoke_areal(
+        root,
+        &home,
+        &[
+            "setup",
+            "--config",
+            "external.toml",
+            "--save-key-env",
+            "TEST_LOCAL_KEY",
+            "--provider",
+            "fixture",
+            "--model",
+            "test",
+            "--endpoint",
+            "https://example.org/v1/chat/completions",
+        ],
+        None,
+        &[],
+    );
+    let text = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success()
+            && text.contains("shared config.toml")
+            && !text.contains("New provider ID"),
+        "{text}"
+    );
     assert!(!home.exists());
 }

@@ -5,12 +5,23 @@ const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const { randomUUID } = require("node:crypto");
 const { join, resolve, sep } = require("node:path");
 const { lstat, mkdir, readdir, realpath, rename, stat } = require("node:fs/promises");
-const { DesktopHostOwner, HostClient, executeHost } = require("@areal/client/node");
+const {
+  DesktopHostOwner,
+  HostClient,
+  executeHost,
+  DesktopIntentStore,
+  processInstance,
+  assertAttachable,
+  stagedExecutable,
+  hostEnvironment,
+} = require("@areal/client/node");
 const {
   inspectBlocker,
+  waitReleased,
   readHostReceipt,
   projectHostReceipt,
   readOfflineHostReceipt,
+  readOfflineOperation,
   isSettledHostRefusal,
 } = require("./host-lifecycle.cjs");
 /** @type {typeof import("./native-host-transport")} */
@@ -48,12 +59,33 @@ function canRetryConnection(error) {
       (failure.code === "TIMEOUT" && failure.recovery?.kind === "retryRead"))
   );
 }
+/** @param {{pid?:number}|undefined} previousTarget @param {{pid?:number}} transport */
+function previousHostExited(previousTarget, transport) {
+  const previousPid = previousTarget?.pid;
+  const transportPid = transport.pid;
+  if (typeof previousPid !== "number" || !Number.isSafeInteger(previousPid) || previousPid <= 1)
+    return false;
+  if (
+    typeof transportPid !== "number" ||
+    !Number.isSafeInteger(transportPid) ||
+    transportPid <= 1 ||
+    previousPid === transportPid
+  )
+    return false;
+  try {
+    process.kill(previousPid, 0);
+    return false;
+  } catch (error) {
+    if (desktopError(error).code === "ESRCH") return true;
+    return false;
+  }
+}
 /** @param {unknown} value @returns {value is string} */
 const uuid = (value) =>
   typeof value === "string" &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
-/** @param {number} pid */
-async function waitForProcessExit(pid) {
+/** @param {number} pid @param {string} [instance] */
+async function waitForProcessExit(pid, instance) {
   const deadline = Date.now() + 15000;
   for (;;) {
     try {
@@ -62,6 +94,7 @@ async function waitForProcessExit(pid) {
       if (desktopError(error).code === "ESRCH") return;
       throw error;
     }
+    if (instance && (await processInstance(pid).catch(() => instance)) !== instance) return;
     if (Date.now() >= deadline) throw new Error("后台进程尚未退出，请稍后重试");
     await sleep(50);
   }
@@ -70,7 +103,7 @@ async function waitForProcessExit(pid) {
 /** @typedef {import('./host-quit.cjs').Notify} Notify */
 /** @typedef {{projectId:string,threadId:string,id:string,epoch:object}} GuiTerminal */
 /** @typedef {{stopped:boolean,operation:import('@areal/workbench/desktop-contract/shared').LifecycleViewOperation,receipt?:import('./host-lifecycle.cjs').HostReceipt}} HostLifecycleResult */
-/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,configHome?:string,canStartHost?:()=>boolean,showMessageBox?:Notify,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
+/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,configHome?:string,canStartHost?:()=>boolean,showMessageBox?:Notify,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onConnected?:(backend:SharedCoreBackend)=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
 class SharedCoreBackend {
   /** @param {SharedBackendOptions} options */
   constructor({
@@ -109,6 +142,8 @@ class SharedCoreBackend {
     /** @type {object|undefined} */
     this.nativeHostEpoch = undefined;
     /** @type {string|undefined} */
+    this.nativeHostGeneration = undefined;
+    /** @type {string|undefined} */
     this.nativeHostSource = undefined;
     /** @type {Record<string,unknown>} */
     this.nativeNetworkSettings = {};
@@ -145,8 +180,14 @@ class SharedCoreBackend {
     /** @type {string|undefined} */
     this.startupStage = undefined;
     this.revision = 0;
-    this.takeoverPending = false;
-    this.takeoverEpoch = 0;
+    this.intents = new DesktopIntentStore(options.guiProfile ?? this.home);
+    this.restored = false;
+    this.restoredRequests = new Set();
+    this.restarting = false;
+    /** @type {{version:string,digest:string,target:import("@areal/client/node").HostTarget}|undefined} */
+    this.runtimeUpdate = undefined;
+    /** @type {Set<Promise<void>>} */
+    this.handoffs = new Set();
     this.initializing = false;
     /** @type {Promise<void>|undefined} */
     this.archiving = undefined;
@@ -165,6 +206,7 @@ class SharedCoreBackend {
     this.unavailableWorkspaceIds = [];
     /** @type {Map<string,import('./host-lifecycle.cjs').HostReceipt>} */
     this.hostReceipts = new Map();
+    this.verifiedExits = new WeakSet();
     /** @type {Map<string,InstanceType<typeof NativeTerminalOwners>>} */
     this.hostStopResources = new Map();
     /** @type {Promise<HostLifecycleResult>|undefined} */
@@ -196,9 +238,14 @@ class SharedCoreBackend {
     this.nativeShell = undefined;
     original?.close();
   }
-  /** @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
-   * @param {Record<string,unknown>} options */
-  async connectNativeHost(source, options) {
+  /**
+   * @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
+   * @param {Record<string,unknown>} options
+   * @param {import('@areal/client/node').HostTarget|undefined} previousTarget
+   */
+  async connectNativeHost(source, options, previousTarget) {
+    const previousGeneration = this.nativeHostGeneration;
+    const originalTarget = previousTarget ?? this.desktopOwner.target;
     this.closeNativeHost();
     const epoch = {};
     this.nativeHostEpoch = epoch;
@@ -230,6 +277,24 @@ class SharedCoreBackend {
     }
     this.nativeHost = transport;
     this.nativeHostConnecting = undefined;
+    if (
+      previousGeneration &&
+      previousGeneration !== transport.generation &&
+      this.guiTerminals.size
+    ) {
+      if (!previousHostExited(originalTarget, transport)) {
+        throw Object.assign(new Error("旧 Host 代际退出未确认，拒绝清理 GUI 终端"), {
+          code: "LIFECYCLE_INCOMPLETE",
+        });
+      }
+      this.guiTerminals.clear();
+    } else if (previousGeneration === transport.generation) {
+      // 同一 Host 代际的瞬态重连保留终端句柄，但绑定到新传输 epoch。
+      for (const terminal of this.guiTerminals.values()) terminal.epoch = epoch;
+    }
+    if (this.terminalConnections.closed)
+      this.terminalConnections = NativeTerminalOwners.forOwner(this);
+    this.nativeHostGeneration = transport.generation;
   }
   /** @param {{home:string,sourceId:string}} source */
   async connectNativeShell(source) {
@@ -483,7 +548,7 @@ class SharedCoreBackend {
   async init({ automatic = false } = {}) {
     if (this.archiving) throw new Error("GUI archive in progress");
     if (this.disposed) throw new Error("GUI 连接已关闭");
-    if (this.hostStopInFlight)
+    if (this.hostStopInFlight || this.restarting)
       throw Object.assign(new Error("Host 停止操作仍在处理中，请完成后重新连接"), {
         code: "LIFECYCLE_BLOCKED",
       });
@@ -491,6 +556,7 @@ class SharedCoreBackend {
     this.connecting = Promise.resolve()
       .then(async () => {
         if (this.disposed) throw new Error("GUI 连接已关闭");
+        await this.restoreIntents();
         if (this.status.connected && !this.hostReferences.size) return;
         this.clearReconnect();
         this.initializing = true;
@@ -520,30 +586,24 @@ class SharedCoreBackend {
         this.reconnectBlocked = false;
         await this.initialize({ recover: automatic });
         if (reconnectHost) {
+          await this.intents.save([]);
           this.hostReferences.clear();
+          this.restoredRequests.clear();
           this.hostReceipts.clear();
           this.hostStopResources.clear();
         }
+        if (this.status.connected) this.options.onConnected?.(this);
       })
       .catch(
         /** @param {unknown} error */ (error) => {
           const failure = desktopError(error);
           const { nativeText } = require("@areal/workbench/node/native-i18n");
-          // 独立或旧版后台拒绝停止时直接展示带 PID 的可操作提示，避免用户只看到泛化失败。
-          const takeoverMessage =
-            record(error) &&
-            error.reason === "HOST_TAKEOVER_BLOCKED" &&
-            typeof error.pid === "number" &&
-            Number.isSafeInteger(error.pid)
-              ? nativeText("host.takeoverBlocked", { pid: error.pid })
-              : failure.code === "LIFECYCLE_CANCELED"
-                ? nativeText("host.takeoverCanceled")
-                : failure.code === "HOST_IDENTITY_CHANGED"
-                  ? nativeText("host.identityChanged")
-                  : failure.message;
           this.connectionState = {
             state: "unavailable",
-            message: takeoverMessage,
+            message:
+              failure.code === "HOST_IDENTITY_CHANGED"
+                ? nativeText("host.identityChanged")
+                : failure.message,
             ...(typeof failure.code === "string" ? { code: failure.code } : {}),
             ...(this.pendingGuiHome && !this.hostReferences.size
               ? { recovery: "archiveGuiData" }
@@ -561,7 +621,6 @@ class SharedCoreBackend {
         },
       )
       .finally(() => {
-        this.takeoverPending = false;
         this.initializing = false;
         this.connecting = null;
         this.onChange();
@@ -610,28 +669,28 @@ class SharedCoreBackend {
       source: rawSource,
       encryption: require("electron").safeStorage,
       singletonHeld: true,
+      requireAttached: true,
     });
+    const previousHostTarget = this.desktopOwner.target;
     try {
       this.setStartupStage("host");
       trace?.advance("ensure_host");
-      await this.desktopOwner.connect(source.client, options.hostHome, binary, async () => {
-        const { nativeText } = require("@areal/workbench/node/native-i18n");
-        this.takeoverEpoch++;
-        this.takeoverPending = true;
-        const answer = await this.showMessageBox({
-          type: "warning",
-          message: nativeText("host.takeoverQuestion"),
-          buttons: [nativeText("common.cancel"), nativeText("host.takeoverConfirm")],
-          defaultId: 0,
-          cancelId: 0,
-          noLink: true,
-        });
-        return answer.response === 1;
-      });
-      this.takeoverPending = false;
+      await this.desktopOwner.connect(source.client, options.hostHome, binary);
+      // 先附着的 Host 对 Core 可执行文件拥有权威。打包应用路径可能与暂存 Host 不同。
+      // 在发出任何 workbench 请求前核验暂存和旧版 Host 身份。
+      // 无法安全映射到应用包路径时省略 binary，由已附着的 Host 使用自身 Core。
+      source.options.binary = await this.desktopOwner.authoritativeExecutable(binary);
       // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
         await source.init({ deferCredentials: true });
+        const handoff = source.migrating;
+        if (handoff) {
+          this.handoffs.add(handoff);
+          void handoff.then(
+            () => this.handoffs.delete(handoff),
+            () => this.handoffs.delete(handoff),
+          );
+        }
       } catch (error) {
         if (desktopError(error).code === "migrationPending") {
           const pending = await lstat(this.home).catch(() => undefined);
@@ -644,8 +703,10 @@ class SharedCoreBackend {
       const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
-      await this.connectNativeHost(source, prepared.options);
+      await this.connectNativeHost(source, prepared.options, previousHostTarget);
       await this.connectNativeShell(source);
+      this.desktopOwner.assertOwned(source.client);
+      await assertAttachable(source.client);
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
       this.clearReconnect();
@@ -653,6 +714,7 @@ class SharedCoreBackend {
       this.lifecycleError = null;
     } catch (error) {
       this.closeNativeHost();
+      this.desktopOwner.target = previousHostTarget;
       this.status.connected = false;
       throw error;
     } finally {
@@ -870,40 +932,369 @@ class SharedCoreBackend {
     if (operation !== "status") return this.hostInstallation("status");
     return JSON.parse(stdout);
   }
+  async restoreIntents() {
+    if (this.restored || !this.options.hostHome) return;
+    const pending = await this.intents.load(this.options.hostHome);
+    for (const reference of pending) {
+      this.hostReferences.set(reference.requestId, reference);
+      this.restoredRequests.add(reference.requestId);
+    }
+    this.restored = true;
+  }
+  async persistIntents() {
+    const pending = [];
+    for (const reference of this.hostReferences.values()) {
+      const receipt = this.hostReceipts.get(reference.requestId);
+      if (
+        (receipt?.state === "completed" && this.verifiedExits.has(reference)) ||
+        isSettledHostRefusal(receipt)
+      )
+        continue;
+      const { pid, processInstance, blocker: _, ...identity } = reference;
+      if (!pid || !processInstance) throw new Error("后台进程实例未确认");
+      pending.push({ ...identity, pid, processInstance });
+    }
+    await this.intents.save(pending);
+  }
+  /** @param {InstanceType<typeof HostClient>} client @param {import('./host-lifecycle.cjs').HostReference} reference */
+  async registerIntent(client, reference) {
+    const check = async () => {
+      if (!reference.pid || (await processInstance(reference.pid)) !== reference.processInstance)
+        throw new Error("后台进程实例已变化");
+      this.desktopOwner.assertOwned(client);
+      if (
+        this.disposed ||
+        client.generation !== reference.generation ||
+        client.hostId !== reference.hostId ||
+        client.home !== reference.home ||
+        client.identity?.pid !== reference.pid
+      )
+        throw new Error("后台已换代，请重新确认");
+    };
+    await check();
+    this.hostReferences.set(reference.requestId, reference);
+    try {
+      await this.persistIntents();
+      await check();
+    } catch (error) {
+      // 尚未发出 RPC。保存可能已完成 rename，故目录同步失败也须撤回磁盘引用。
+      this.hostReferences.delete(reference.requestId);
+      await this.persistIntents();
+      throw error;
+    }
+  }
+  /** @param {import('./host-lifecycle.cjs').HostReference} reference */
+  async verifyExit(reference) {
+    if (!reference.pid || !reference.processInstance || !this.options.binary)
+      throw new Error("后台退出证据不足");
+    if (!reference.update) await waitForProcessExit(reference.pid, reference.processInstance);
+    await waitReleased(this.options.binary, reference);
+  }
   get serviceExited() {
     const original = [...this.hostReferences.values()].at(-1);
+    return (
+      !this.status.connected &&
+      !!original &&
+      !original.update &&
+      this.verifiedExits.has(original) &&
+      this.hostReceipts.get(original.requestId)?.state === "completed"
+    );
+  }
+  async packageRuntime() {
+    const target = this.desktopOwner.target;
     if (
-      this.status.connected ||
-      !original?.pid ||
-      this.hostReceipts.get(original.requestId)?.state !== "completed"
+      this.hostReferences.size ||
+      !this.status.connected ||
+      !target ||
+      !this.options.binary ||
+      !target.bundleDigest ||
+      this.hostStopInFlight ||
+      this.restarting
     )
-      return false;
+      return;
+    const executable = await stagedExecutable(target, this.options.binary);
+    const client = new HostClient();
     try {
-      process.kill(original.pid, 0);
-    } catch (error) {
-      return desktopError(error).code === "ESRCH";
+      await client.connect(target.home);
+      this.desktopOwner.assertOwned(client);
+      await assertAttachable(client);
+      if (this.desktopOwner.target !== target || !this.status.connected)
+        throw new Error("后台已换代");
+      return { pid: target.pid, executable, generation: target.generation };
+    } finally {
+      client.close();
     }
-    return false;
   }
   async hasUpdateWork() {
+    if (this.hostStopInFlight || this.restarting || this.connecting) return true;
     if (this.serviceExited) return false;
-    const original = [...this.hostReferences.values()].at(-1);
-    if (
-      !this.status.connected &&
-      original?.pid &&
-      this.hostReceipts.get(original.requestId)?.state === "completed"
-    ) {
-      try {
-        await waitForProcessExit(original.pid);
-        return this.status.connected || !this.serviceExited;
-      } catch {
-        return true;
-      }
-    }
     try {
+      if (this.desktopOwner.target?.bundleDigest) return !(await this.packageRuntime());
       return (await this.serviceStatus()).canStop !== true;
     } catch {
       return true;
+    }
+  }
+
+  /** @param {string} version */
+  async checkRuntimeUpdate(version) {
+    const target = this.desktopOwner.target;
+    this.runtimeUpdate = undefined;
+    if (
+      !target ||
+      target.managed ||
+      target.appRunId ||
+      !this.options.binary ||
+      !target.bundleDigest ||
+      !process.env.AREAL_STAGED_RUNTIME_CACHE ||
+      !require("../update/config.cjs").newer(version, target.version)
+    )
+      return;
+    const { stdout } = await executeHost(this.options.binary, ["host", "stage-update"], {
+      env: hostEnvironment(target.home),
+      timeout: 120000,
+    });
+    const offer = JSON.parse(stdout);
+    if (
+      target === this.desktopOwner.target &&
+      offer?.version === version &&
+      /^[a-f0-9]{64}$/.test(offer.bundleDigest) &&
+      offer.bundleDigest !== target.bundleDigest
+    ) {
+      this.runtimeUpdate = { version, digest: String(offer.bundleDigest), target };
+      this.onChange();
+    }
+  }
+  async restartHost() {
+    const offer = this.runtimeUpdate;
+    if (
+      !offer ||
+      this.restarting ||
+      this.hostStopInFlight ||
+      this.connecting ||
+      this.hostReferences.size ||
+      this.disposed
+    )
+      return;
+    this.restarting = true;
+    const client = new HostClient();
+    let verified = false;
+    let submissionError;
+    try {
+      const { nativeText } = require("@areal/workbench/node/native-i18n");
+      const answer = await this.showMessageBox({
+        type: "warning",
+        message: nativeText("host.restartUpgrade") + " " + offer.version + "?",
+        detail: nativeText("host.stopImpact"),
+        buttons: [nativeText("common.cancel"), nativeText("host.restart")],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (answer.response !== 1) return;
+      const { home, hostId, generation, pid } = offer.target;
+      await client.connect(home);
+      this.desktopOwner.assertOwned(client);
+      await assertAttachable(client);
+      if (this.desktopOwner.target !== offer.target || this.disposed)
+        throw new Error("后台已换代，请重新确认");
+      const prepareId = randomUUID();
+      const instance = await processInstance(pid);
+      this.desktopOwner.assertOwned(client);
+      const prepared = await client.request("host.update", {
+        action: "prepare",
+        requestId: prepareId,
+        expectedGeneration: generation,
+        targetVersion: offer.version,
+      });
+      if (
+        prepared.requestId !== prepareId ||
+        prepared.hostId !== hostId ||
+        prepared.generation !== generation ||
+        prepared.action !== "prepare" ||
+        prepared.targetVersion !== offer.version ||
+        prepared.state !== "prepared"
+      )
+        throw new Error("后台升级准备未完成，请核查原请求 " + prepareId);
+      const requestId = randomUUID();
+      await this.registerIntent(client, {
+        kind: "stopHost",
+        requestId,
+        home,
+        hostId,
+        generation,
+        pid,
+        processInstance: instance,
+        strategy: "cancel",
+        update: { version: offer.version, digest: offer.digest, prepareId, action: "apply" },
+      });
+      const receipt = await client.request("host.update", {
+        action: "apply",
+        requestId,
+        expectedGeneration: generation,
+        targetVersion: offer.version,
+        strategy: "cancel",
+      });
+      if (
+        receipt.requestId !== requestId ||
+        receipt.hostId !== hostId ||
+        receipt.generation !== generation ||
+        receipt.action !== "apply" ||
+        receipt.targetVersion !== offer.version ||
+        receipt.state !== "acceptedPending"
+      )
+        throw new Error("后台升级未完成，请核查原请求 " + requestId);
+    } catch (error) {
+      submissionError = error;
+    } finally {
+      client.close();
+      const pending = [...this.hostReferences.values()].at(-1);
+      try {
+        if (pending?.update) {
+          this.runtimeUpdate = undefined;
+          this.disconnected();
+          this.connectionState = this.hostRecoveryState();
+          verified = await this.waitForRestart(pending);
+        }
+      } finally {
+        this.restarting = false;
+        this.onChange();
+        if (verified && !this.disposed) await this.init();
+      }
+    }
+    if (submissionError && !verified) throw submissionError;
+  }
+  /** @param {import('./host-lifecycle.cjs').HostReference} pending */
+  async waitForRestart(pending) {
+    // 只轮询原回执。即使 apply 的响应丢失也不重发，不能另起后继进程。
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      try {
+        const result = await this.readRestart(pending);
+        if (isSettledHostRefusal(result.receipt))
+          throw Object.assign(new Error(result.receipt?.message ?? "后台升级被拒绝"), {
+            code: "LIFECYCLE_BLOCKED",
+          });
+        return result.stopped;
+      } catch (error) {
+        if (
+          pending.update?.action !== "apply" ||
+          desktopError(error).code === "LIFECYCLE_BLOCKED" ||
+          Date.now() >= deadline
+        )
+          throw error;
+        await sleep(250);
+      }
+    }
+  }
+  /** @param {import('./host-lifecycle.cjs').HostReference} reference */
+  async readRestart(reference) {
+    const update = reference.update;
+    if (!update) throw new Error("原升级引用缺失");
+    const client = new HostClient({ stopBlockers: true });
+    try {
+      const connected = await client.connect(reference.home).then(
+        () => true,
+        (error) => {
+          if (!["ENOENT", "ECONNREFUSED"].includes(String(desktopError(error).code))) throw error;
+          return false;
+        },
+      );
+      if (connected && client.hostId !== reference.hostId) throw new Error("后台身份已变化");
+      const operation = async (/** @type {string} */ id) => {
+        if (connected) return (await client.operation(id)).operation;
+        if (!this.options.binary) throw new Error("缺少原操作查询程序");
+        return readOfflineOperation(this.options.binary, { ...reference, requestId: id });
+      };
+      const result = await operation(reference.requestId);
+      if (
+        result == null &&
+        update.action === "prepare" &&
+        connected &&
+        client.generation === reference.generation
+      ) {
+        const status = await client.request("host.updateStatus", {});
+        if (
+          status.prepareRequestId === update.prepareId &&
+          status.operation?.state === "prepared" &&
+          status.operation.requestId === update.prepareId &&
+          status.targetVersion === update.version
+        )
+          throw new Error(
+            "升级仅完成准备。核对原目录后可显式继续，命令为 areal host update apply --request-id " +
+              reference.requestId +
+              " --expected-generation " +
+              reference.generation +
+              " --target-version " +
+              update.version +
+              " --strategy cancel --confirm-cancel",
+          );
+      }
+      if (
+        !record(result) ||
+        result.version !== 1 ||
+        result.method !== "host.update" ||
+        result.action !== "apply" ||
+        result.requestId !== reference.requestId ||
+        result.generation !== reference.generation ||
+        result.hostId !== reference.hostId ||
+        result.targetVersion !== update.version
+      )
+        throw new Error("升级回执未确认，请核查 host operation " + reference.requestId);
+      if (!uuid(result.stopRequestId)) throw new Error("升级停机引用未确认");
+      const originalStop = await operation(result.stopRequestId);
+      // apply 可能在停机派发前被拒绝，或在原代停稳后因目标失效而被拒绝。
+      // 拒绝只证明未完成切换，绝不能伪造一条停机成功回执。
+      if (
+        result.state === "blocked" &&
+        (originalStop == null || (record(originalStop) && originalStop.state === "completed"))
+      ) {
+        if (originalStop != null) {
+          const original = { ...reference, requestId: result.stopRequestId, update: undefined };
+          readHostReceipt(original, originalStop);
+          await this.verifyExit(original);
+        }
+        return this.acceptHostStop(reference, {
+          version: 1,
+          requestId: reference.requestId,
+          hostId: reference.hostId,
+          generation: reference.generation,
+          strategy: reference.strategy,
+          state: "blocked",
+          hostBlocked: true,
+          projects: [],
+          message: "后台升级已被拒绝，请核查 host operation " + reference.requestId,
+        });
+      }
+      const stop = readHostReceipt({ ...reference, requestId: result.stopRequestId }, originalStop);
+      if (stop.state === "blocked" || stop.state === "partial")
+        return this.acceptHostStop(reference, stop, result.stopRequestId);
+      if (
+        !connected ||
+        result.state !== "completed" ||
+        stop.state !== "completed" ||
+        client.generation === reference.generation ||
+        client.hello?.runtimeVersion !== update.version ||
+        client.hello.bundleDigest !== update.digest ||
+        !client.hello.stagedRuntime
+      )
+        throw new Error("原后台升级尚未结算，请核查 host operation " + reference.requestId);
+      await assertAttachable(client);
+      if (
+        !reference.pid ||
+        !reference.processInstance ||
+        !client.identity ||
+        client.identity.pid !== client.hello.pid ||
+        client.identity.executableDigest !== client.hello.executableDigest ||
+        !client.hello.executableDigest ||
+        client.hello.executableVersion !== update.version ||
+        !client.hello.capabilities.includes("runtimeMetadataV1")
+      )
+        throw new Error("新后台身份未确认");
+      if (client.identity.pid !== reference.pid)
+        await waitForProcessExit(reference.pid, reference.processInstance);
+      return this.acceptHostStop(reference, stop, result.stopRequestId);
+    } finally {
+      client.close();
     }
   }
   lifecycleProjection() {
@@ -973,9 +1364,21 @@ class SharedCoreBackend {
       client.close();
     }
   }
-  /** @param {import('./host-lifecycle.cjs').HostReference} reference @param {unknown} value @returns {Promise<HostLifecycleResult>} */
-  async acceptHostStop(reference, value) {
-    const receipt = readHostReceipt(reference, value);
+  /** @param {import('./host-lifecycle.cjs').HostReference} reference @param {unknown} value @param {string} [stopId] @returns {Promise<HostLifecycleResult>} */
+  async acceptHostStop(reference, value, stopId) {
+    let receipt = readHostReceipt(stopId ? { ...reference, requestId: stopId } : reference, value);
+    if (receipt.state === "completed") {
+      try {
+        await this.verifyExit(stopId ? { ...reference, requestId: stopId } : reference);
+        this.verifiedExits.add(reference);
+      } catch {
+        receipt = {
+          ...receipt,
+          state: "settlementIncomplete",
+          message: "原代退出及租约释放未确认",
+        };
+      }
+    }
     if (receipt.blocker && !reference.blocker) {
       const { projectId, method, blockerRequestId, generation, stage } = receipt.blocker;
       reference.blocker = {
@@ -989,6 +1392,11 @@ class SharedCoreBackend {
       };
     }
     this.hostReceipts.set(reference.requestId, receipt);
+    if (
+      this.hostReferences.get(reference.requestId) === reference &&
+      (receipt.state === "completed" || isSettledHostRefusal(receipt))
+    )
+      await this.persistIntents();
     if (
       receipt.state === "completed" &&
       this.hostStopResources.get(reference.requestId) === this.terminalConnections
@@ -1015,6 +1423,7 @@ class SharedCoreBackend {
   }
   /** @param {import('./host-lifecycle.cjs').HostReference} reference @returns {Promise<HostLifecycleResult>} */
   async readHostStop(reference) {
+    if (reference.update) return this.readRestart(reference);
     const client = new HostClient({ stopBlockers: true });
     let value;
     try {
@@ -1030,13 +1439,7 @@ class SharedCoreBackend {
         ) {
           // 已确认未派发的停止准备交给轻量 Host 结算；不唤醒 Core，也不另发停止。
           client.close();
-          await this.desktopOwner.connect(
-            client,
-            reference.home,
-            this.options.binary,
-            async () => false,
-            false,
-          );
+          await this.desktopOwner.connect(client, reference.home, this.options.binary);
           if (client.hostId !== reference.hostId) throw new Error("Host identity changed");
           value = (await client.operation(reference.requestId)).operation;
         }
@@ -1046,7 +1449,7 @@ class SharedCoreBackend {
     }
     if (value != null) return this.acceptHostStop(reference, value);
     const known = this.hostReceipts.get(reference.requestId);
-    if (known)
+    if (known && (known.state !== "completed" || this.verifiedExits.has(reference)))
       return {
         stopped: known.state === "completed",
         operation: projectHostReceipt(reference, known),
@@ -1057,7 +1460,7 @@ class SharedCoreBackend {
   }
   /** @param {{strategy:'ifIdle'|'cancel',requestId?:string,expectedTarget?:{home:string,hostId:string,generation:string}}} options @returns {Promise<HostLifecycleResult>} */
   async requestHostStop({ strategy, requestId, expectedTarget }) {
-    if (this.initializing || this.connecting || this.archiving)
+    if (this.initializing || this.connecting || this.archiving || this.restarting || this.disposed)
       throw Object.assign(new Error("后台连接或更新仍在处理中，请完成后停止 Host"), {
         code: "LIFECYCLE_BLOCKED",
       });
@@ -1073,8 +1476,13 @@ class SharedCoreBackend {
   }
   /** @param {'ifIdle'|'cancel'} strategy @param {string} [requestId] @param {{home:string,hostId:string,generation:string}} [expectedTarget] @returns {Promise<HostLifecycleResult>} */
   async submitHostStop(strategy, requestId, expectedTarget) {
+    await this.restoreIntents();
     if (requestId && !uuid(requestId)) throw new Error("Host 请求身份无效");
     const latest = [...this.hostReferences.values()].at(-1);
+    if (requestId && !this.hostReferences.has(requestId) && this.restoredRequests.size)
+      throw Object.assign(new Error("请先核查已登记的原后台操作"), {
+        code: "LIFECYCLE_INCOMPLETE",
+      });
     const original = requestId
       ? this.hostReferences.get(requestId)
       : latest && !isSettledHostRefusal(this.hostReceipts.get(latest.requestId))
@@ -1086,11 +1494,14 @@ class SharedCoreBackend {
           code: "LIFECYCLE_REQUEST_CONFLICT",
         });
       const result = await this.readHostStop(original);
-      if (requestId || !result.stopped) return result;
+      if (requestId || !result.stopped || original.update) return result;
       const current = new HostClient();
       try {
         await current.connect(this.options.hostHome ?? original.home);
-        if (current.hostId === original.hostId && current.generation === original.generation)
+        if (
+          !expectedTarget ||
+          (current.hostId === original.hostId && current.generation === original.generation)
+        )
           return result;
       } catch (error) {
         if (["ENOENT", "ECONNREFUSED"].includes(String(desktopError(error).code))) return result;
@@ -1114,6 +1525,7 @@ class SharedCoreBackend {
           code: "HOST_IDENTITY_CHANGED",
         });
       this.desktopOwner.assertOwned(client);
+      if (!client.identity) throw new Error("后台进程身份未确认");
       const reference = {
         kind: /** @type {const} */ ("stopHost"),
         requestId: requestId ?? randomUUID(),
@@ -1121,9 +1533,10 @@ class SharedCoreBackend {
         hostId: client.hostId,
         generation: client.generation,
         strategy,
-        ...(this.nativeHostEpoch && client.identity ? { pid: client.identity.pid } : {}),
+        pid: client.identity.pid,
+        processInstance: await processInstance(client.identity.pid),
       };
-      this.hostReferences.set(reference.requestId, reference);
+      await this.registerIntent(client, reference);
       this.hostStopResources.set(reference.requestId, this.terminalConnections);
       this.clearReconnect();
       this.onChange();
@@ -1151,6 +1564,7 @@ class SharedCoreBackend {
               this.hostReferences.delete(reference.requestId);
               this.hostReceipts.delete(reference.requestId);
               this.hostStopResources.delete(reference.requestId);
+              await this.persistIntents();
               this.onChange();
               throw cause;
             }
@@ -1230,15 +1644,20 @@ class SharedCoreBackend {
             operation,
             ...(mutation ? { requestId: randomUUID() } : {}),
           });
-        const before = readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id);
+        const readTerminal = async () =>
+          readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id);
+        const before = await readTerminal();
         if (!before) throw new Error("找不到 GUI 终端，无法确认资源清理");
         if (!before.cleanupConfirmed) {
           await call("processTerminate", true);
-          if (
-            !readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id)
-              ?.cleanupConfirmed
-          )
-            throw new Error("GUI 终端资源清理尚未确认");
+          const deadline = Date.now() + 15000;
+          for (;;) {
+            const current = await readTerminal();
+            if (!current) throw new Error("找不到 GUI 终端，无法确认资源清理");
+            if (current.cleanupConfirmed) break;
+            if (Date.now() >= deadline) throw new Error("GUI 终端资源清理尚未确认");
+            await sleep(100);
+          }
         }
         this.guiTerminals.delete(terminal.id);
         results.push({ status: "fulfilled", value: undefined });
@@ -1250,20 +1669,30 @@ class SharedCoreBackend {
     if (failed) throw failed.reason;
   }
   async completeApplicationQuit() {
-    for (const reference of this.hostReferences.values()) {
-      if (
-        this.hostReceipts.get(reference.requestId)?.state !== "completed" &&
-        !isSettledHostRefusal(this.hostReceipts.get(reference.requestId))
-      )
-        throw Object.assign(new Error("原 Host 停止请求尚未完成"), {
-          code: "LIFECYCLE_INCOMPLETE",
-        });
+    await Promise.all(this.handoffs);
+  }
+  async releaseWhenUnused() {
+    const target = this.desktopOwner.target;
+    if (!target || target.managed || target.appRunId || this.hostReferences.size || this.restarting)
+      return;
+    const client = new HostClient();
+    try {
+      await client.connect(target.home);
+      this.desktopOwner.assertOwned(client);
+      await client.releaseWhenUnused(randomUUID());
+    } finally {
+      client.close();
     }
-    await this.desktopOwner.finish();
   }
   async waitForHostTicketOwner() {
     await this.waitForApplicationReady();
-    if (!this.desktopOwner.authenticated) {
+    if (
+      !this.status.connected ||
+      !this.desktopOwner.authenticated ||
+      this.restarting ||
+      this.hostStopInFlight ||
+      this.hostReferences.size
+    ) {
       const { nativeText } = require("@areal/workbench/node/native-i18n");
       throw Object.assign(new Error(nativeText("host.notReady")), { code: "SERVICE_NOT_READY" });
     }
@@ -1285,6 +1714,7 @@ class SharedCoreBackend {
       } finally {
         this.closeNativeHost();
         this.terminalConnections.close();
+        await this.desktopOwner.finish();
       }
     })());
   }

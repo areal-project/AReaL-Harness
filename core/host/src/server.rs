@@ -105,7 +105,6 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -113,7 +112,7 @@ use std::{
 };
 use tokio::{
     io::BufReader,
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     sync::{Mutex, Notify, OwnedRwLockWriteGuard, RwLock, watch},
 };
 
@@ -322,6 +321,7 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    managed: bool,
     stopping: Cell<bool>,
     exiting: Cell<bool>,
     update_reserved: Cell<bool>,
@@ -474,6 +474,73 @@ struct Hello {
     capabilities: Vec<String>,
     auth_token: String,
 }
+#[cfg(test)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(test)]
+use tokio::net::UnixListener;
+
+fn local_hello(
+    identity: &HostIdentity,
+    app_run_id: Option<String>,
+    offered: &[String],
+    digest: Option<&str>,
+) -> areal_protocol::host::LocalHelloResult {
+    let negotiated = offered.iter().any(|v| v == "runtimeMetadataV1");
+    let mut capabilities: Vec<_> = CAPABILITIES.iter().map(|v| (*v).to_owned()).collect();
+    if offered.iter().any(|v| v == "providerSetupV1") {
+        capabilities.push("providerSetupV1".into());
+    }
+    if negotiated {
+        capabilities.push("runtimeMetadataV1".into());
+    }
+    areal_protocol::host::LocalHelloResult {
+        version: VERSION.into(),
+        host_id: identity.host_id.clone(),
+        generation: identity.generation.clone(),
+        capabilities,
+        executable_version: identity.executable_version.clone(),
+        executable_digest: identity.executable_digest.clone(),
+        app_run_id,
+        pid: Some(identity.pid.into()),
+        browser_methods: None,
+        runtime_version: negotiated.then(|| identity.executable_version.clone()),
+        staged_runtime: negotiated.then_some(digest.is_some()),
+        bundle_digest: digest.filter(|_| negotiated).map(str::to_owned),
+    }
+}
+
+#[test]
+fn strict_v1_hello_never_receives_unsolicited_fields() {
+    let identity = HostIdentity {
+        version: 1,
+        host_id: "host".into(),
+        generation: "gen".into(),
+        socket_path: "s".into(),
+        auth_file: "a".into(),
+        pid: 5,
+        executable_version: "0.1.35".into(),
+        executable_digest: Some("a".repeat(64)),
+    };
+    let digest = "b".repeat(64);
+    let old = json!(local_hello(&identity, None, &[], Some(&digest)));
+    assert_eq!(
+        old,
+        json!({"version":1,"hostId":"host","generation":"gen","pid":5,"executableVersion":"0.1.35","executableDigest":"a".repeat(64),"capabilities":CAPABILITIES})
+    );
+    serde_json::from_value::<areal_protocol::host::LocalHelloResult>(old).unwrap();
+    for staged in [None, Some(digest.as_str())] {
+        let value = json!(local_hello(
+            &identity,
+            None,
+            &["runtimeMetadataV1".into()],
+            staged
+        ));
+        assert_eq!(value["bundleDigest"].as_str(), staged);
+        assert_eq!(value["stagedRuntime"], staged.is_some());
+        assert_eq!(value["runtimeVersion"], "0.1.35");
+        serde_json::from_value::<areal_protocol::host::LocalHelloResult>(value).unwrap();
+    }
+}
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Register {
@@ -600,48 +667,29 @@ async fn run_local_mode_inner(
         return Ok(HostExit::AlreadyRunning);
     };
     let lock = Arc::new(lock);
+    let controlled = crate::staged_runtime::activate(&home, managed)?;
     let directory = home.join("host");
     storage::private_dir(&directory)?;
-    let Some(delay) = crate::service_run::ServiceRun::prepare(&home, managed)? else {
+    let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
+    let Some(delay) =
+        crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?
+    else {
         return Ok(HostExit::Stopped);
     };
     tokio::time::sleep(delay).await;
+    discovery_guard.check()?;
     for sub in ["operations", "projects", "launch"] {
         storage::private_dir(&directory.join(sub))?;
     }
     let host_id = storage::read_optional::<String>(&directory.join("identity.json"))?
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    storage::write(&directory.join("identity.json"), &host_id)?;
+    discovery_guard.write("identity.json", &host_id)?;
     let token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    // 本代已独占 host.lock，在重绑 control.sock 与写入新 auth.json 前先移除上代崩溃残留的 host.json，
-    // 防止客户端在初始化窗口内用旧 host.json 配对新 socket/auth 触发身份不匹配错误。
-    let discovery_path = directory.join("host.json");
-    if let Ok(meta) = std::fs::symlink_metadata(&discovery_path) {
-        ensure!(
-            meta.file_type().is_file() && meta.uid() == unsafe { libc::geteuid() },
-            "invalid previous host discovery file"
-        );
-        std::fs::remove_file(&discovery_path)?;
-    }
-    let socket = storage::control_socket(&directory)?;
-    storage::private_dir(socket.parent().unwrap())?;
-    if let Ok(meta) = std::fs::symlink_metadata(&socket) {
-        ensure!(
-            std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type())
-                && meta.uid() == unsafe { libc::geteuid() },
-            "invalid previous host socket"
-        );
-        std::fs::remove_file(&socket)?;
-    }
-    let listener = UnixListener::bind(&socket)?;
-    let bound = crate::service_run::socket_identity(&socket)?;
-    let mut discovery_guard =
-        StartupDiscoveryGuard::new(socket.clone(), bound, directory.join("host.json"));
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let (listener, socket) = discovery_guard.bind().await?;
     let identity = HostIdentity {
         version: VERSION,
         host_id,
@@ -654,7 +702,7 @@ async fn run_local_mode_inner(
         executable_version: env!("CARGO_PKG_VERSION").into(),
         executable_digest: Some(storage::digest(&std::fs::read(std::env::current_exe()?)?)),
     };
-    storage::write(&identity.auth_file, &token)?;
+    discovery_guard.write("auth.json", &token)?;
     let mut slots = BTreeMap::new();
     for path in storage::json_records(&directory.join("projects"), true)? {
         let registration: ProjectRegistration = match storage::read(&path) {
@@ -681,7 +729,23 @@ async fn run_local_mode_inner(
         );
     }
     let mut migration = crate::migration::Migration::new(&home)?;
+    #[cfg(test)]
+    if tests::SETUP_VAULT
+        .try_with(|root| root == &home)
+        .unwrap_or(false)
+    {
+        migration.vault = crate::vault::Vault::isolated_files(&home);
+    }
     migration.vault.hold_owner(lock.clone(), &identity, &token);
+    if migration.recover_setups().is_err() {
+        crate::fault_events::record_and_log(
+            "providerSetupUnknown",
+            "host.startup",
+            "provider",
+            "setup",
+            true,
+        );
+    }
     for registration in migration.published()? {
         if slots
             .get(&registration.project_id)
@@ -704,10 +768,12 @@ async fn run_local_mode_inner(
         // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
         None
     } else {
-        match storage::read_optional(&directory.join("stop.json")) {
-            Ok(stop) => stop
-                .filter(|v| !ReceiptState::is(v, ReceiptState::Completed) && !settled_refusal(v)),
-            Err(_) => {
+        match storage::read_optional::<Value>(&directory.join("stop.json")) {
+            Ok(None) => None,
+            Ok(Some(stop)) if valid_stop_pointer(&stop) => {
+                Some(stop).filter(|v| !completed_stop(v) && !settled_refusal(v))
+            }
+            _ => {
                 // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
                 crate::fault_events::record_and_log(
                     "stopPointerCorrupt",
@@ -737,6 +803,7 @@ async fn run_local_mode_inner(
         recovery: recovery_index::Recovery::new(&lock),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
+            managed,
             app_run_id: desktop.map(|d| d.app_run_id.to_string()),
             ..Default::default()
         },
@@ -881,8 +948,7 @@ async fn run_local_mode_inner(
             .as_secs()
             .try_into()?,
     );
-    storage::write(&directory.join("host.json"), &host.identity)?;
-    discovery_guard.mark_discovery_written();
+    discovery_guard.publish(&host.identity)?;
     host.settle_update_start()?;
     host.refresh_update_stop_reservation();
     let active_stop_id = host
@@ -1004,62 +1070,23 @@ async fn run_local_mode_inner(
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
     host.migration.vault.close().await;
     if orphaned {
-        crate::service_run::remove_own_socket(&socket, bound);
+        let _ = discovery_guard.cleanup();
         return Ok(HostExit::Stopped);
     }
-    std::fs::remove_file(socket)?;
-    std::fs::remove_file(directory.join("host.json"))?;
+    discovery_guard.cleanup()?;
     owner_cleanup?;
     crate::service_run::ServiceRun::finish(
+        &discovery_guard,
         &host.home,
         &host.identity.host_id,
         &host.identity.generation,
     )?;
+    host.record_clean_stop_exit()?;
     if desktop.is_none() {
         host.exec_update(managed)?;
     }
     drop(lock);
     Ok(HostExit::Stopped)
-}
-
-/// 启动阶段 RAII 清理守卫：在进入主循环前若因晚阶段失败返回错误，自动清理本代次写入的 socket 与 host.json，避免残留脏发现文件。
-struct StartupDiscoveryGuard {
-    socket: PathBuf,
-    bound: (u64, u64),
-    discovery: PathBuf,
-    discovery_written: bool,
-    armed: bool,
-}
-
-impl StartupDiscoveryGuard {
-    fn new(socket: PathBuf, bound: (u64, u64), discovery: PathBuf) -> Self {
-        Self {
-            socket,
-            bound,
-            discovery,
-            discovery_written: false,
-            armed: true,
-        }
-    }
-
-    fn mark_discovery_written(&mut self) {
-        self.discovery_written = true;
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for StartupDiscoveryGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            if self.discovery_written {
-                let _ = std::fs::remove_file(&self.discovery);
-            }
-            crate::service_run::remove_own_socket(&self.socket, self.bound);
-        }
-    }
 }
 
 /// 跨目录引用保护的过期回执清理：必须在 `settle_update_start()` 之后调用，
@@ -1337,7 +1364,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         true,
     );
     let mut response = if hello.protocol_versions.contains(&VERSION) {
-        json!({"version":VERSION,"id":request.id,"result":areal_protocol::host::LocalHelloResult { browser_methods:None, version: VERSION.into(), host_id: host.identity.host_id.clone(), generation: host.identity.generation.clone(), capabilities: CAPABILITIES.iter().map(|value| (*value).to_owned()).collect(), executable_version: host.identity.executable_version.clone(), executable_digest: host.identity.executable_digest.clone(), app_run_id: host.stop_admission.app_run_id.clone(), pid: Some(host.identity.pid.into()) }})
+        json!({"version":VERSION,"id":request.id,"result":local_hello(&host.identity,host.stop_admission.app_run_id.clone(),&hello.capabilities,crate::staged_runtime::digest())})
     } else {
         json!({"version":VERSION,"id":request.id,"error":{"code":"versionMismatch","message":"Host requires protocol version 1"}})
     };
@@ -1440,6 +1467,30 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let Some(value)=value? else {return Ok(());};
                 let request:wire::Request=serde_json::from_value(value)?;
                 // 仅此入口具有经 peer_cred 和令牌认证的控制连接身份，不能经网关转发。
+                if request.method == "setup.commit" || request.method == "setup.receipt" {
+                    let result = async {
+                        ensure!(request.version == VERSION && !request.id.is_empty()
+                            && hello.capabilities.iter().any(|v| v == "providerSetupV1"),
+                            error("forbidden", "providerSetupV1 negotiation required"));
+                        if request.method == "setup.receipt" {
+                            let query: areal_protocol::host::LocalSetupReceiptParams = serde_json::from_value(request.params)?;
+                            return host.migration.setup_receipt(&query.request_id);
+                        }
+                        let input: areal_protocol::host::LocalSetupCommitParams = serde_json::from_value(request.params)
+                            .map_err(|_| error("invalidRequest","invalid setup parameters"))?;
+                        host.generation(&input.expected_generation)?;
+                        host.admission()?;
+                        let result = host.migration.commit_setup(input).await;
+                        host.changed();
+                        result
+                    }.await;
+                    let reply = match result {
+                        Ok(value) => json!({"version":VERSION,"id":request.id,"result":value}),
+                        Err(e) => json!({"version":VERSION,"id":request.id,"error":local_command_error(&e)}),
+                    };
+                    wire::write(&mut writer,&reply).await?;
+                    continue;
+                }
                 if request.method=="web.nativeNshTicket" || request.method=="web.nativeNshRevoke" {
                     let result = (|| -> Result<Value> {
                         ensure!(nsh && request.version == VERSION && !request.id.is_empty(),error("forbidden","Native desktop channel required"));
@@ -2917,8 +2968,12 @@ impl Host {
             }
             Err(e) => {
                 // 受理不等于派发。即使错误类型相同，也只能按持久阶段决定是否允许后继。
+                let verified_startup_cleanup = receipt["method"] == "project.ensure"
+                    && receipt["state"] == json!(ReceiptState::Blocked)
+                    && receipt["error"]["code"] == "activationInterrupted";
                 let uncertain = if receipt["method"] == "project.ensure" {
-                    record.evidence["stage"] != "preparing"
+                    !verified_startup_cleanup
+                        && record.evidence["stage"] != "preparing"
                         && !self.restart_refused(&receipt, &record.evidence)
                 } else {
                     e.downcast_ref::<std::io::Error>().is_some()
@@ -2928,7 +2983,9 @@ impl Host {
                 } else {
                     "blocked"
                 });
-                receipt["error"] = json!({"code":e.downcast_ref::<wire::Error>().map(|e|e.code).unwrap_or("internalError"),"message":format!("{e:#}")});
+                if !verified_startup_cleanup {
+                    receipt["error"] = json!({"code":e.downcast_ref::<wire::Error>().map(|e|e.code).unwrap_or("internalError"),"message":format!("{e:#}")});
+                }
                 self.save(id, digest, &receipt)?;
                 self.changed();
                 Err(e)
@@ -3356,6 +3413,8 @@ impl Host {
             )?;
         }
         if self.receipt(&input.request_id)?.is_none() {
+            self.reconcile_related_idle_locked(&input.project_id, &input.request_id)
+                .await?;
             self.reconcile_pending_blockers_locked(&input.project_id, &input.request_id)
                 .await?;
             self.check_pending(
@@ -3623,11 +3682,52 @@ impl Host {
             "invalidRequest: credentials must be named by launch inputs"
         );
 
+        let provider_inputs = launch::config_inputs(&self.home, &inputs, &BTreeMap::new());
+        let bindings = || {
+            if uses_shared_host_config {
+                self.migration
+                    .provider_bindings(&provider_inputs, credential_source.as_deref())
+            } else {
+                Ok(Default::default())
+            }
+        };
+        let providers = bindings()?;
         let mut issues = BTreeMap::new();
         let mut deferred_credentials = BTreeSet::new();
         let mut imported_credentials = BTreeMap::new();
         let mut pending_credentials = Vec::new();
         for name in &inputs.credential_names {
+            if let Some(slot) = providers.slots.get(name) {
+                if !overrides.contains_key(name) {
+                    match slot.read(&self.migration.vault).await {
+                        Ok(value) => {
+                            imported_credentials
+                                .insert(name.clone(), value.as_str().map(str::to_owned));
+                        }
+                        Err(e) => {
+                            issues.insert(
+                                name.clone(),
+                                e.downcast_ref::<wire::Error>()
+                                    .map_or("unknown", |e| e.code),
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(reason) = providers.unavailable.get(name) {
+                use crate::CredentialBinding::*;
+                let code = match reason {
+                    TargetChanged => "targetChanged",
+                    MultiSourceConflict => "multiSourceConflict",
+                    MigrationPending => "migrationPending",
+                    InvalidMetadata => "invalidMetadata",
+                    MissingEnv => "credentialMissing",
+                    NotRequired | Env | VaultBoundUnverified => "unknown",
+                };
+                issues.insert(name.clone(), code);
+                continue;
+            }
             if let Some(source) = &credential_source
                 && name.starts_with("AREAL_CREDENTIAL_")
             {
@@ -3673,7 +3773,21 @@ impl Host {
             };
             imported_credentials.insert(name, credential);
         }
+        let check_bindings = || -> Result<()> {
+            ensure!(
+                providers == bindings()?,
+                error(
+                    "configurationConflict",
+                    "provider binding changed during activation"
+                )
+            );
+            Ok(())
+        };
+        check_bindings()?;
         for (name, value) in environment_credentials {
+            if providers.slots.contains_key(&name) || providers.unavailable.contains_key(&name) {
+                continue;
+            }
             imported_credentials.insert(name, Some(value));
         }
         let mut credentials: BTreeMap<_, _> = {
@@ -3862,6 +3976,7 @@ impl Host {
         let activation_checked = std::cell::Cell::new(false);
         let inputs_committed = std::cell::Cell::new(false);
         let before_launch = || -> Result<()> {
+            check_bindings()?;
             self.slots
                 .borrow_mut()
                 .get_mut(&input.project_id)
@@ -3899,7 +4014,41 @@ impl Host {
             &before_launch,
         )
         .await;
+        let startup_cleanup = if result.is_err() {
+            if let Some(record) = self.receipt(&input.request_id)? {
+                self.verified_startup_cleanup(&record, &input.project_id)?
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if startup_cleanup {
+            let mut record = self
+                .receipt(&input.request_id)?
+                .context("missing activation receipt after startup cleanup")?;
+            record.receipt["state"] = json!(ReceiptState::Blocked);
+            record.receipt["error"] = json!({
+                "code":"activationInterrupted",
+                "message":"launcher failed before service publication; child cleanup is confirmed"
+            });
+            self.save(&input.request_id, &record.digest, &record.receipt)?;
+        }
+        if startup_cleanup
+            && current
+                .as_ref()
+                .is_none_or(|previous| previous.state != State::Ready)
+        {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots.get_mut(&input.project_id).unwrap();
+            slot.uncertain_start = false;
+            if new_writer {
+                slot.writer = None;
+                slot.lifetime = None;
+            }
+        }
         if !activation_checked.get()
+            && !startup_cleanup
             && current
                 .as_ref()
                 .is_none_or(|previous| previous.state != State::Ready)
@@ -3909,7 +4058,7 @@ impl Host {
                 && result.is_err()
                 && self
                     .receipt(&input.request_id)?
-                    .is_some_and(|op| op.evidence["stage"] == "preparing");
+                    .is_some_and(|op| op.evidence["stage"] == "preparing" || startup_cleanup);
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(&input.project_id).unwrap();
             slot.uncertain_start = false;
@@ -4229,6 +4378,71 @@ impl Host {
         }
         Ok(None)
     }
+
+    /// 关联项目只有在能够立即取得其写锁且没有活跃 ensure 时才允许结算。
+    /// 失败时保持原记录不变，由准入检查返回结构化 blocker。
+    async fn reconcile_related_idle_locked(&self, project_id: &str, current: &str) -> Result<()> {
+        for (path, mut record) in self.pending_operations(project_id)? {
+            if record.settled()
+                || record.receipt["requestId"] == current
+                || record.receipt["method"] != "project.ensure"
+            {
+                continue;
+            }
+            let Some(target) = record.receipt["projectId"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            if target == project_id || wire::operation_path(&self.home, &id) != path {
+                continue;
+            }
+            let Ok(gate) = self.gate(&target) else {
+                continue;
+            };
+            let Ok(_guard) = gate.try_write_owned() else {
+                continue;
+            };
+            if self
+                .slots
+                .borrow()
+                .get(&target)
+                .is_none_or(|slot| slot.live_ensure.is_some())
+            {
+                continue;
+            }
+            self.reconcile_ensure_locked(&id, &mut record).await?;
+        }
+        Ok(())
+    }
+
+    async fn reconcile_pending_blockers_all_locked(
+        &self,
+        projects: &[String],
+        current: &str,
+    ) -> Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        for project in projects {
+            for (path, mut record) in self.pending_operations(project)? {
+                let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let target = record.receipt["projectId"].as_str();
+                if !seen.insert(id.clone())
+                    || id == current
+                    || record.settled()
+                    || record.receipt["method"] != "project.ensure"
+                    || target.is_none_or(|id| !projects.iter().any(|project| project == id))
+                    || wire::operation_path(&self.home, &id) != path
+                {
+                    continue;
+                }
+                self.reconcile_ensure_locked(&id, &mut record).await?;
+            }
+        }
+        Ok(())
+    }
     /// 调用方已持有项目写锁，复用原启动和停止的权威证据，不再次获取项目锁。
     async fn reconcile_pending_blockers_locked(
         &self,
@@ -4526,15 +4740,26 @@ impl Host {
         self.verify_stop_coverage()?;
         let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
         for id in &projects {
-            if self
+            if let Some(blocker) = self
                 .find_pending_blocker(id, &input.request_id, PendingIntent::Stop(input.strategy))
                 .await?
-                .is_some()
             {
-                // 活跃的激活操作也先记 pending；等原操作释放锁后再区分完成与遗留 UNKNOWN。
-                let _guard = self.gate(id)?.write_owned().await;
-                if let Some(rejection) = self.reject_unsafe_stop_locked(id, &input, None).await? {
-                    return Ok(rejection);
+                let confirmed_cleanup = blocker["requestId"]
+                    .as_str()
+                    .and_then(|request| self.receipt(request).ok().flatten())
+                    .and_then(|record| {
+                        let project = record.receipt["projectId"].as_str()?;
+                        self.verified_startup_cleanup(&record, project).ok()
+                    })
+                    .unwrap_or(false);
+                if !confirmed_cleanup {
+                    // 活跃的激活操作也先记 pending；等原操作释放锁后再区分完成与遗留 UNKNOWN。
+                    let _guard = self.gate(id)?.write_owned().await;
+                    if let Some(rejection) =
+                        self.reject_unsafe_stop_locked(id, &input, None).await?
+                    {
+                        return Ok(rejection);
+                    }
                 }
             }
         }
@@ -4592,6 +4817,8 @@ impl Host {
         self.verify_stop_coverage()?;
         let retirement_guards = retirement::Guards::default();
         eprintln!("Host stop preparation: project gates acquired");
+        self.reconcile_pending_blockers_all_locked(&ids, &input.request_id)
+            .await?;
         for id in &ids {
             if let Some(rejection) = self
                 .reject_unsafe_stop_locked(id, &input, Some(&retirement_guards))
@@ -4716,6 +4943,22 @@ impl Host {
         } else {
             "settlementIncomplete"
         });
+    }
+    // 在 finish 成功且仍持有命名锁时给原停止回执补充离线退出证据。沿用原操作的保留期。
+    fn record_clean_stop_exit(&self) -> Result<()> {
+        let stop = self.stop.borrow();
+        let Some(stop) = stop.as_ref().filter(|s| {
+            completed_stop(s)
+                && s["hostId"] == self.identity.host_id
+                && s["generation"] == self.identity.generation
+        }) else {
+            return Ok(());
+        };
+        let id = stop["requestId"].as_str().context("missing stop id")?;
+        let mut operation = self.read_operation(id)?.context("missing stop receipt")?;
+        ensure!(operation.receipt == *stop, "stop receipt changed");
+        operation.evidence["cleanExit"] = json!({"hostId":self.identity.host_id,"generation":self.identity.generation,"requestId":id});
+        self.write_operation(id, &operation)
     }
     fn save_host_stop(&self, id: &str, digest: &str, receipt: &Value) -> Result<()> {
         self.save(id, digest, receipt)?;
@@ -5051,6 +5294,51 @@ pub fn settled_refusal(receipt: &Value) -> bool {
                     && ReceiptState::is(&target["receipt"], ReceiptState::Blocked))
         })
 }
+pub(crate) fn clean_stop_exit(
+    home: &std::path::Path,
+    host_id: &str,
+    generation: &str,
+    id: &str,
+) -> bool {
+    storage::read::<Operation>(&wire::operation_path(home, id)).is_ok_and(|op| {
+        let stop = &op.receipt;
+        valid_stop_pointer(stop)
+            && completed_stop(stop)
+            && stop["requestId"] == id
+            && stop["hostId"] == host_id
+            && stop["generation"] == generation
+            && op.evidence["cleanExit"]
+                == json!({"hostId":host_id,"generation":generation,"requestId":id})
+    })
+}
+
+fn valid_stop_pointer(stop: &Value) -> bool {
+    stop["version"] == VERSION
+        && ["requestId", "hostId", "generation"]
+            .iter()
+            .all(|&key| stop[key].as_str().is_some_and(|s| !s.trim().is_empty()))
+        && stop["projects"].is_array()
+        && matches!(stop["strategy"].as_str(), Some("cancel" | "ifIdle"))
+        && ReceiptState::of(stop).is_some()
+}
+
+pub fn completed_stop(receipt: &Value) -> bool {
+    receipt["state"] == "completed"
+        && receipt["preparationPending"] != true
+        && receipt["projects"].as_array().is_some_and(|targets| {
+            targets.iter().all(|target| {
+                target["dispatch"] == "started"
+                    && ["projectId", "serviceId", "serviceGeneration", "requestId"]
+                        .iter()
+                        .all(|&key| {
+                            target[key].is_string() && target[key] == target["receipt"][key]
+                        })
+                    && target["receipt"]["strategy"] == receipt["strategy"]
+            })
+        })
+        && matches!(aggregate(receipt), ReceiptState::Completed)
+}
+
 fn all_projects_completed(receipt: &Value) -> bool {
     receipt["projects"].as_array().is_some_and(|targets| {
         targets

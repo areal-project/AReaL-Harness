@@ -6,6 +6,8 @@ pub(super) struct State {
     pub(super) revision: Cell<u64>,
     value: RefCell<Value>,
     settled: RefCell<Option<Value>>,
+    // 派发结果可能未知，本代已提交过的引用也按 Core 仍可能持有处理。
+    supplied: RefCell<BTreeSet<String>>,
     retry: RefCell<Option<(Value, tokio::time::Instant)>>,
 }
 impl State {
@@ -127,6 +129,7 @@ pub(super) fn intent(
 
 struct Desired {
     source: String,
+    providers: crate::migration::setup::ProviderBindings,
     document: areal_config::models::ModelConfiguration,
     stamp: Value,
 }
@@ -141,28 +144,55 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .registration
         .clone();
     let mut launch = inputs(host, &session.project_id)?;
-    let Some(source) = host
+    let source = host
         .migration
-        .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?
-    else {
-        return Ok(None);
-    };
+        .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?;
     let credentials = host.gateway.workbench.project_environment_credentials(
         &registration,
-        Some(&source),
+        source.as_deref(),
         &mut launch.credential_names,
     );
     let mut config = crate::launch::config_inputs(&host.home, &launch, &credentials);
-    let references = host
+    let providers = host
         .migration
-        .vault
-        .provider_references(&source)?
-        .into_iter()
-        .collect::<Vec<_>>();
+        .provider_bindings(&config, source.as_deref())?;
+    // 其他来源的凭据不可用不影响本项目。已交给本代的引用即使现在已禁用也不能换目标。
+    let changed = |name: &str| {
+        providers.unavailable.get(name) == Some(&crate::CredentialBinding::TargetChanged)
+    };
+    {
+        let slots = host.slots.borrow();
+        let slot = &slots[&session.project_id];
+        let held = session.model_application.supplied.borrow();
+        ensure!(
+            !slot
+                .credentials
+                .keys()
+                .chain(slot.active_overrides.keys())
+                .chain(held.iter())
+                .any(|name| changed(name)),
+            "provider binding requires confirmation"
+        );
+    }
+    if source.is_none() && providers.slots.is_empty() && providers.unavailable.is_empty() {
+        return Ok(None);
+    }
+    let references = providers.references(&host.migration, source.as_deref())?;
+    let source = source.unwrap_or_default();
     for reference in &references {
         config.env.remove(std::ffi::OsStr::new(reference));
     }
     let document = areal_config::models::read(&config, &references)?;
+    ensure!(
+        !document
+            .data
+            .iter()
+            .any(|p| p.enabled && p.api_key_env.as_deref().is_some_and(changed)),
+        "provider binding requires confirmation"
+    );
+    if source.is_empty() && providers.slots.is_empty() {
+        return Ok(None);
+    }
     let (_, journal) = host.journal.native_snapshot(&scope(&session.project_id))?;
     let intent = journal["outcomes"]
         .as_object()
@@ -176,8 +206,9 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .max_by_key(|entry| entry["intentRevision"].as_u64().unwrap_or(0))
         .map(|entry| entry["params"]["requestId"].clone());
     let stamp = json!({"revision":document.revision,"credentials":host.migration.vault.provider_stamp(&source)?,
-        "models":session.model_revision.get(),"intent":intent});
+        "models":session.model_revision.get(),"intent":intent,"providerBindings":providers.stamp()});
     Ok(Some(Desired {
+        providers,
         source,
         document,
         stamp,
@@ -279,6 +310,12 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
             desired.document.credential_sources.get(&provider.id),
             Some(areal_config::models::CredentialSource::Stored)
         ) {
+            continue;
+        }
+        if let Some(slot) = desired.providers.slots.get(reference) {
+            let value = slot.read(&host.migration.vault).await?;
+            let key = value.as_str().context("provider credential unavailable")?;
+            credentials.insert(reference.clone(), key.to_owned());
             continue;
         }
         let stored = host.migration.vault.dispatch_async("vault.read", json!({"slot":{
@@ -387,6 +424,11 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
     host.journal
         .native_admit(&journal_scope, revision, snapshot, entry.clone(), false)?;
     let mut params = params;
+    session
+        .model_application
+        .supplied
+        .borrow_mut()
+        .extend(credentials.keys().cloned());
     params["credentials"] = serde_json::to_value(credentials)?;
     let _ = request(session, "areal/server/modelConfiguration/apply", params).await;
     session.require_current(host)?;

@@ -2,9 +2,11 @@
 
 # 0016: One shared Host per user; every client is a projection
 
-Status: accepted target design, in progress. This supersedes the lifecycle ownership statements in [ADR 0008](0008-remote-host-ownership.en.md). The current GUI-owned background follows the application lifetime pipe. Closing a window and quitting the application have different guarantees; a separate process alone does not survive GUI quit.
+Status: accepted target design, in progress. This supersedes the lifecycle ownership statements in [ADR 0008](0008-remote-host-ownership.en.md).
 
-Electron Main owns the lifetime of the Host it starts. Closing the last window keeps the same Host and Remote connection. Quitting stops that generation and disconnects Remote. Relaunch starts a new generation and restores the saved device grants.
+Electron checks service ownership first and attaches to a compatible authenticated Host. Only confirmed absence permits a detached launch. Window close keeps the app available. Ordinary quit releases local resources and connections. Other clients, running turns, schedules and Remote can continue on the same generation.
+
+Main never takes over the lifetime of an existing Host. The menu identifies older Hosts bound to their original Main through fd 3 and `appRunId`. Losing that owner can stop the Host. Old clients can still request a takeover. A busy lock, authentication failure, changed parent or unknown state cannot authorize a launch.
 
 One Rust Host per OS user owns the top of the project service supervision chain. CLI, TUI, GUI, Web, and the phone are clients; Core retains authority over Threads, Turns, Tasks, and execution receipts. A single owner avoids transitions between GUI-owned and background-owned lifecycles. Electron still owns native windows and desktop-only tools; the Host does not depend on GUI modules.
 

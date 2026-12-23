@@ -1,7 +1,7 @@
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
@@ -55,7 +55,6 @@ require('electron').dialog.showMessageBox = async (...args) => {
  const options = args.at(-1);
  const expected = [
    {id:'host.stopQuestion', type:'warning', buttons:['host.keepRunningAndReturn','lifecycle.cancelAndStop'], cancel:0, response:1},
-   {id:'quit.question', type:'question', buttons:['common.cancel','host.stopAndQuit'], cancel:0, response:1},
  ].find(entry => options.message === nativeText(entry.id));
  try {
    assert.ok(expected, 'Unexpected fixture dialog: ' + options.message);
@@ -169,7 +168,7 @@ const launch = async () => {
 const quit = async () => {
   await app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
-      .items[0].submenu.items.find((item) => item.accelerator === "CmdOrCtrl+Q")
+      .items[0].submenu.items.find((item) => item.id === "host-stop-and-quit")
       .click(),
   );
   await until(() => child.exitCode !== null || child.signalCode !== null, "GUI exit");
@@ -195,8 +194,15 @@ try {
   assert.equal(receipt.result.stopped, true);
   const stopEvents = await events();
   const requests = stopEvents.filter((event) => event.event === "stop-request");
-  assert.equal(stopEvents.filter((event) => event.event === "dialog").length, 0);
+  assert.deepEqual(
+    stopEvents.filter((event) => event.event === "dialog").map((event) => event.dialogId),
+    ["host.stopQuestion"],
+  );
   assert.equal(requests.length, 1);
+  const target = requests[0].request.expectedTarget;
+  assert.equal(target.hostId, firstHost.hostId);
+  assert.equal(target.generation, firstHost.generation);
+  assert.equal(target.home, env.AREAL_HARNESS_SERVICE_HOME);
   const requestId = receipt.result.operation.requestId;
   originalStop = {
     kind: "stopHost",
@@ -216,6 +222,25 @@ try {
   assert.deepEqual(authoritative, receipt.result.receipt);
   await assertApplicationStopped(binary, env, { pid: child.pid, hostPid: firstHost.pid });
   result.reached.push("original Host and project processes exited");
+  const pending = JSON.parse(
+    await readFile(join(env.AREAL_GUI_USER_DATA, "host-intents.json"), "utf8"),
+  );
+  assert.deepEqual(pending, { version: 1, pending: [] });
+  const intermediate = new HostClient();
+  try {
+    await intermediate.connectOrStart(env.AREAL_HARNESS_SERVICE_HOME, binary);
+    const second = await observeHost();
+    assert.equal(second.hostId, firstHost.hostId);
+    assert.notEqual(second.generation, firstHost.generation);
+    const stopped = await intermediate.stop(randomUUID(), second.generation, "cancel");
+    assert.equal(stopped.state, "completed");
+    intermediate.close();
+    await assertApplicationStopped(binary, env, { pid: child.pid, hostPid: second.pid });
+    result.intermediate = second;
+    result.reached.push("intermediate Host started and stopped");
+  } finally {
+    intermediate.close();
+  }
   await launch();
   result.reached.push("GUI reopened ready");
   await capture("after-reopen");
@@ -274,6 +299,7 @@ try {
     "stop receipt completed",
     "GUI exited",
     "original Host and project processes exited",
+    "intermediate Host started and stopped",
     "GUI reopened ready",
     "successor Host observed",
   ];

@@ -274,7 +274,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop", "remote"],
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"],
-    "notes": "Desktop-owned Host quit and reconnect with obsolete upgrade files on disk. Remote identity recovery is opt-in and requires authorization for test Keychain writes on macOS."
+    "notes": "Ordinary quit, detached reattachment and explicit stop with obsolete upgrade files on disk. Remote identity recovery is opt-in and requires authorization for test Keychain writes on macOS."
   },
   {
     "script": "test:stop-reopen",
@@ -282,7 +282,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop"],
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"],
-    "notes": "Isolated real GUI startup, application menu quit, original Host exit and reopen with a new Host generation."
+    "notes": "Isolated real GUI startup, explicit stop-and-quit menu, original Host exit and reopen with a new Host generation."
   },
   {
     "script": "test:crash-recovery",
@@ -1198,7 +1198,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop"],
     "requires": ["core-binary"],
-    "notes": "Checks desktop child identity, standalone takeover and owner EOF in an isolated home."
+    "notes": "Checks authenticated attachment, detached lifetime, Main crash, old desktop takeover and legacy owner EOF in an isolated home."
   },
   {
     "script": "test:host-idle",
@@ -1279,6 +1279,16 @@
     "areas": ["lifecycle", "conversation"],
     "requires": ["core-binary"],
     "notes": "Host-native cold activation without Workbench, ready-generation reuse, explicit-stop preservation and Host cleanup."
+  },
+  {
+    "script": "test:host-setup-coexistence",
+    "testFiles": ["scripts/support/provider-setup.mjs"],
+    "layer": "e2e",
+    "platforms": ["darwin"],
+    "platformReason": "Runs Electron, Core and the isolated Rust test Host on macOS.",
+    "areas": ["lifecycle", "tasks"],
+    "requires": ["core-binary", "native-runtime", "gui-build"],
+    "notes": "CLI setup, Electron and a scheduled run share one detached Host. Builds the isolated Host fixture unless AREAL_SETUP_TEST_HOST selects the test executable."
   },
   {
     "script": "test:host-scheduled-hibernation",

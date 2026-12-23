@@ -707,11 +707,6 @@ async fn register_plugin_credentials(
             .values()
             .map(|slot| slot.registration.clone())
             .collect();
-        let source_profile = if source != "host" {
-            host.migration.source_profile(source).ok()
-        } else {
-            None
-        };
         registrations
             .into_iter()
             .filter(|reg| {
@@ -729,21 +724,9 @@ async fn register_plugin_credentials(
                 if source == "host" {
                     return true;
                 }
-                match &reg.source {
-                    crate::ProjectSource::Gui { profile, .. } => {
-                        source_profile.as_ref() == Some(profile)
-                    }
-                    _ => {
-                        host.project_uses_shared_config(reg)
-                            && host
-                                .migration
-                                .shared_credential_source(reg, true)
-                                .ok()
-                                .flatten()
-                                .as_deref()
-                                == Some(source)
-                    }
-                }
+                host.migration
+                    .project_uses_source(reg, host.project_uses_shared_config(reg), source)
+                    .unwrap_or(false)
             })
             .map(|reg| reg.project_id)
             .collect()
