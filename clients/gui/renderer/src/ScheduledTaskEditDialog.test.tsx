@@ -62,3 +62,25 @@ it("carries the conflict message into the remounted dialog with the authoritativ
     state.updated = undefined;
   }
 });
+
+it("keeps both task update and readback failures and never repeats the write", async () => {
+  const write = new Error("write rejected");
+  const read = new Error("read unavailable");
+  const action = vi.fn().mockRejectedValueOnce(write).mockRejectedValueOnce(read);
+  const model = { providerId: "local", modelId: "fixture" };
+  const dialog = ScheduledTaskEditDialog({
+    task: { id: "task", revision: 2, objective: "original", model },
+    project: { id: "project" },
+    action,
+    onClose: vi.fn(),
+  });
+  await expect(
+    dialog.props.onSubmit({
+      objective: "edited",
+      delivery: "newThread",
+      model,
+      reasoningEffort: null,
+    }),
+  ).rejects.toMatchObject({ errors: [write, read] });
+  expect(action.mock.calls.map(([, params]) => params.operation)).toEqual(["taskUpdate", "task"]);
+});

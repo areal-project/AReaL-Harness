@@ -70,6 +70,15 @@ export function MobileDevices({
   error?: string;
 }) {
   const { t, intl } = useI18n();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(reconnectUrl);
+      setCopyFailed(false);
+    } catch {
+      setCopyFailed(true);
+    }
+  };
   const failure = error ? (
     <p className="remote-error" role="alert">
       {error}
@@ -135,6 +144,11 @@ export function MobileDevices({
           <small>{t("settings.mobileConnect.activeCount", { count: active.length })}</small>
         )}
       </header>
+      {copyFailed && (
+        <p role="alert" className="remote-error">
+          {t("settings.themeSharing.copyFailedCheckClipboardPermissionsAndTry")}
+        </p>
+      )}
       <SettingsGroupCard>
         {active.map((device) => (
           <DeviceRow
@@ -167,11 +181,7 @@ export function MobileDevices({
                     {t("settings.mobileConnect.rename")}
                   </DropdownMenuItem>
                   {reconnectUrl && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        void navigator.clipboard.writeText(reconnectUrl).catch(() => {})
-                      }
-                    >
+                    <DropdownMenuItem onClick={() => void copyLink()}>
                       {t("settings.mobileConnect.copyReconnectLink")}
                     </DropdownMenuItem>
                   )}

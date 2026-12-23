@@ -12,8 +12,6 @@ import { EmptySettings } from "./common.js";
 
 import { useDraftBlocker } from "./UnsavedChanges.js";
 
-const storageKeyFor = (projectId?: string, threadId?: string) =>
-  `areal-gui:thread-config:${projectId}:${threadId}`;
 const skillKey = (skill: Data) => `${skill.id}/${skill.revision}`;
 const parseSkill = (value: string) => {
   const slash = value.indexOf("/");
@@ -67,19 +65,35 @@ export const wireParameters = (parameters: Data, clear: boolean) =>
       };
 
 /** 会话配置只影响 Core 接受后的后续轮次。草稿和未知结果留在本页，不自动重发。 */
-export function SessionSettings({
-  project,
-  thread,
-  action,
-}: {
+type SessionProps = {
   project?: Data;
   thread?: Data;
   action: Action;
-}) {
+};
+
+export function SessionSettings(props: SessionProps) {
+  const { project, thread } = props;
+  const storageKey =
+    "areal-gui:thread-config:" +
+    JSON.stringify([
+      project?.dataDir,
+      project?.root,
+      project?.hostProjectId,
+      project?.id,
+      thread?.id,
+    ]);
+  return <SessionEditor key={storageKey} {...props} storageKey={storageKey} />;
+}
+
+function SessionEditor({
+  project,
+  thread,
+  action,
+  storageKey,
+}: SessionProps & { storageKey: string }) {
   const { t, locale } = useI18n();
   const configuration = thread && project?.configurations?.[thread.id];
-  const storageKey = storageKeyFor(project?.id, thread?.id);
-  const ready = useRef(false);
+  const observedRevision = useRef<number | null>(null);
   const clean = useRef("");
   const saveRef = useRef<(revision: number, overrides?: Data) => Promise<void>>(async () => {
     throw new UiMessageError({ id: "settings.sessionSettings.selectATaskToEditItsSession" });
@@ -100,26 +114,40 @@ export function SessionSettings({
   const unknown = !!draft?.unknown || pendingConfig;
   const running = !!thread?.turns?.some((turn: Data) => turn.status === "inProgress");
   const fieldsDisabled = busy || !!thread?.desktop?.archived || running || threadPending.length > 0;
-  useEffect(() => {
-    if (ready.current || !configuration) return;
-    ready.current = true;
-    const stored = readStored(storageKey);
-    const opened = sessionConfigurationDraft(configuration);
-    clean.current = JSON.stringify(opened);
-    if (stored && (stored.unknown || stored.baseRevision !== configuration.revision)) {
-      setDraft(stored);
-      setConflict(stored.baseRevision !== configuration.revision);
-      return;
-    }
-    setDraft(stored ?? opened);
-  }, [configuration, storageKey]);
-  useEffect(() => {
-    if (draft) localStorage.setItem(storageKey, JSON.stringify(draft));
-  }, [draft, storageKey]);
   const dirty =
     !!draft &&
     clean.current !== "" &&
     JSON.stringify({ ...draft, unknown: false }) !== clean.current;
+  useEffect(() => {
+    if (!configuration || busy || observedRevision.current === configuration.revision) return;
+    observedRevision.current = configuration.revision;
+    // 写后 inspect 可能先于快照到达。已确认的较新配置不能被旧快照替换。
+    if (draft && draft.baseRevision === configuration.revision) return;
+    if (draft && (dirty || unknown)) {
+      setConflict(true);
+      setRereadRevision(null);
+      setReadback(null);
+      setMessage("");
+      setError({
+        id: "settings.sessionSettings.sessionSettingsChangedReloadBeforeDecidingWhether",
+      });
+      return;
+    }
+    const stored = readStored(storageKey);
+    const opened = sessionConfigurationDraft(configuration);
+    clean.current = JSON.stringify(opened);
+    setDraft(stored?.baseRevision === configuration.revision ? stored : opened);
+    setConflict(false);
+    setMessage("");
+    setError("");
+    setReadback(null);
+  }, [configuration, storageKey, busy, dirty, draft, unknown]);
+  useEffect(() => {
+    if (!draft) return;
+    if (dirty || draft.unknown) localStorage.setItem(storageKey, JSON.stringify(draft));
+    else if (readStored(storageKey)?.baseRevision === draft.baseRevision)
+      localStorage.removeItem(storageKey);
+  }, [dirty, draft, storageKey]);
   useDraftBlocker({
     label: { id: "settings.sessionSettings.sessionSettings" },
     dirty,
@@ -158,6 +186,7 @@ export function SessionSettings({
   const selectedSkills =
     draft.skillMode === "profile" ? [] : (draft.skills as string[]).map(parseSkill);
   const applyLatest = (latest: Data, notice: UiMessage) => {
+    localStorage.removeItem(storageKey);
     const next = sessionConfigurationDraft(latest);
     clean.current = JSON.stringify(next);
     setDraft(next);

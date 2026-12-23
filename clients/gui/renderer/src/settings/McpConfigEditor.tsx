@@ -19,7 +19,10 @@ export function McpConfigEditor({
   try {
     const parsed = JSON.parse(value);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) config = parsed;
-  } catch {}
+  } catch (cause) {
+    // 输入中的 JSON 可能尚未闭合，保留原文并在下方提示修正。
+    if (!(cause instanceof SyntaxError)) throw cause;
+  }
   const update = (patch: Data) => {
     const next: Data = { ...config, ...patch };
     for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];

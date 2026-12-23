@@ -125,6 +125,16 @@ export function GeneralSettings({
   const { t } = useI18n();
   const prefs = useApplicationPreferences();
   const shortcuts = useWorkspaceShortcuts();
+  const [shortcutFailed, setShortcutFailed] = useState(false);
+  const saveShortcut = (key: keyof typeof shortcuts, combo?: string) => {
+    try {
+      if (combo === undefined) resetWorkspaceShortcut(key);
+      else setWorkspaceShortcut(key, combo);
+      setShortcutFailed(false);
+    } catch {
+      setShortcutFailed(true);
+    }
+  };
   const [powerSaving, setPowerSaving] = useState(false),
     [powerError, setPowerError] = useState<string | UiMessage>("");
   const powerSavePending = useRef(false);
@@ -254,6 +264,7 @@ export function GeneralSettings({
         </SettingsGroupCard>
       </SettingsSection>
       <SettingsSection title={t("settings.displaySettings.shortcuts")}>
+        {shortcutFailed && <p role="alert">{t("settings.unsavedChanges.saveFailedTryAgain")}</p>}
         <SettingsGroupCard>
           <SettingsRow
             label={
@@ -269,8 +280,8 @@ export function GeneralSettings({
               <ShortcutCapture
                 label={t("settings.displaySettings.pinSummaryShortcutLabel")}
                 value={shortcuts.pinSummary}
-                onChange={(combo) => setWorkspaceShortcut("pinSummary", combo)}
-                onReset={() => resetWorkspaceShortcut("pinSummary")}
+                onChange={(combo) => saveShortcut("pinSummary", combo)}
+                onReset={() => saveShortcut("pinSummary")}
               />
             }
           />
@@ -288,8 +299,8 @@ export function GeneralSettings({
               <ShortcutCapture
                 label={t("settings.displaySettings.threadFindShortcutLabel")}
                 value={shortcuts.threadFind}
-                onChange={(combo) => setWorkspaceShortcut("threadFind", combo)}
-                onReset={() => resetWorkspaceShortcut("threadFind")}
+                onChange={(combo) => saveShortcut("threadFind", combo)}
+                onReset={() => saveShortcut("threadFind")}
               />
             }
           />

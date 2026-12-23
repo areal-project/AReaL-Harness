@@ -1,4 +1,5 @@
 import {
+  FeedbackNotice,
   TitleTooltip,
   DropdownMenu,
   DropdownMenuContent,
@@ -385,6 +386,9 @@ export function PluginCenter(options: PluginCenterProps) {
             </>
           )}
 
+          {!isDetail && catalogView.syncError && (
+            <FeedbackNotice layout="stacked" tone="error" message={catalogView.syncError} />
+          )}
           <PluginCatalogFeedback
             session={session}
             operations={operations}

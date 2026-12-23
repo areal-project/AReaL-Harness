@@ -132,12 +132,19 @@ test("activity appearing at admission is deferred without native replacement", a
 
 test("download interruption or checksum error preserves Core and supports retry", async () => {
   for (const message of ["connection interrupted", "SHA-512 mismatch"]) {
-    const { updater, controller, calls } = fixture();
+    const { updater, controller, calls, states } = fixture();
     updater.downloadUpdate = async () => {
       throw new Error(message);
     };
     await controller.check();
-    assert.equal((await controller.download()).detail, message);
+    const failed = await controller.download();
+    assert.equal(failed.status, "error");
+    assert.equal(failed.detail, "更新下载未完成，请重试。");
+    assert.equal(
+      failed.diagnosticCode,
+      message === "SHA-512 mismatch" ? "UPDATE_CHECKSUM" : "UPDATE_DOWNLOAD",
+    );
+    assert.doesNotMatch(JSON.stringify(states), new RegExp(message));
     assert.deepEqual(calls.slice(1), []);
     updater.downloadUpdate = async () => calls.push("download");
     await downloadAndRestart(controller);
@@ -158,7 +165,9 @@ test("failed native staging after safe shutdown requires manual reconciliation",
   });
   await controller.check();
   assert.equal((await downloadAndRestart(controller)).status, "error");
-  assert.match(controller.state().detail, /已停止当前工作.*native signature rejected/);
+  assert.match(controller.state().detail, /已停止当前工作.*安装结果待确认/);
+  assert.equal(controller.state().diagnosticCode, "UPDATE_SIGNATURE");
+  assert.doesNotMatch(JSON.stringify([controller.state(), notices]), /native signature rejected/);
   assert.equal(notices.length, 1);
   assert.equal(notices[0].message, "更新安装尚未完成");
   assert.match(notices[0].detail, /已停止当前工作.*退出并重新打开/);
@@ -229,7 +238,8 @@ test("check errors are visible and a successful retry clears them", async () => 
   assert.equal((await controller.setChannel(true)).status, "idle");
   assert.equal(controller.state().detail, "");
   assert.equal((await controller.check()).status, "error");
-  assert.equal(controller.state().detail, "feed unavailable");
+  assert.equal(controller.state().detail, "暂时无法检查更新，请稍后重试。");
+  assert.equal(controller.state().diagnosticCode, "UPDATE_CHECK");
   updater.checkForUpdates = async () => ({ updateInfo: offer("0.1.12") });
   assert.equal((await controller.check()).status, "available");
   assert.equal(controller.state().detail, "");
@@ -424,7 +434,11 @@ for (const failure of ["async error", "non-exit", "late native success"]) {
     assert.equal(controller.state().status, "error");
     assert.equal(notices.length, 1);
     assert.match(notices[0].buttons[1], /退出/);
-    if (failure === "async error") assert.match(notices[0].detail, /Squirrel failed/);
+    if (failure === "async error") {
+      assert.match(notices[0].detail, /安装结果待确认/);
+      assert.equal(controller.state().diagnosticCode, "UPDATE_INSTALL");
+      assert.doesNotMatch(JSON.stringify(notices), /Squirrel failed/);
+    }
     assert.deepEqual(recovered, ["exit"]);
     await controller.install();
     assert.equal(
@@ -573,4 +587,23 @@ test("a profile reopening the package during native validation prevents handoff"
   assert.match(controller.state().detail, /安装结果待确认/);
   assert.doesNotMatch(controller.state().detail, /已停止当前工作/);
   assert.deepEqual(calls.slice(1), ["download", "native-ready", "rescan"]);
+});
+
+test("manual checks publish only safe diagnostics and clear them on retry", async () => {
+  const notices = [],
+    logs = [];
+  const { controller, updater, states } = fixture({
+    notify: async (options) => notices.push(options),
+    log: { warn: (...args) => logs.push(args) },
+  });
+  updater.checkForUpdates = async () => {
+    throw new Error("net::ERR_NETWORK_CHANGED at /private/secret?token=private");
+  };
+  const failed = await controller.check(true);
+  assert.equal(failed.diagnosticCode, "ERR_NETWORK_CHANGED");
+  assert.equal(notices[0].detail, "暂时无法检查更新，请稍后重试。");
+  assert.doesNotMatch(JSON.stringify([states, notices, logs]), /private|secret|token/);
+  updater.checkForUpdates = async () => ({ updateInfo: offer("0.1.12") });
+  assert.equal((await controller.check()).status, "available");
+  assert.equal(controller.state().diagnosticCode, undefined);
 });

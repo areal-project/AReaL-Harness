@@ -29,6 +29,8 @@ import {
 import type { Action, Data } from "./services.js";
 import { sortReasoningEfforts } from "./lib/draftModelSelection.js";
 
+class ScheduleReadbackError extends AggregateError {}
+
 const weekdayIds: MessageId[] = [
   "operations.schedules.monday",
   "operations.schedules.tuesday",
@@ -177,7 +179,15 @@ export function ScheduledTaskDialog({
       );
       onClose();
     } catch (cause) {
-      setError(currentErrorText(cause));
+      setError(
+        cause instanceof ScheduleReadbackError
+          ? [
+              currentErrorText(cause.errors[0]),
+              t("operations.schedules.readFailed"),
+              currentErrorText(cause.errors[1]),
+            ].join(" · ")
+          : currentErrorText(cause),
+      );
     } finally {
       setSaving(false);
     }
@@ -507,7 +517,9 @@ export function ScheduledTaskEditDialog({
             projectId: project.id,
             operation: "task",
             taskId: base.id,
-          }).catch(() => null);
+          }).catch((failure) => {
+            throw new ScheduleReadbackError([cause, failure]);
+          });
           if (latest && latest.revision !== base.revision) {
             // 版本变化会重建表单，新表单也需要显示这次冲突。
             const conflict = new UiMessageError({ id: "operations.schedules.conflict" });

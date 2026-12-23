@@ -35,9 +35,7 @@ function readShortcuts(): Record<WorkspaceShortcutKey, string> {
 
 export function setWorkspaceShortcut(key: WorkspaceShortcutKey, value: string) {
   const next = { ...readShortcuts(), [key]: value };
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {}
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   cachedRaw = null;
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

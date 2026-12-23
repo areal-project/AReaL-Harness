@@ -904,6 +904,34 @@ describe("no-silent-catch-fallback", () => {
   ])("accepts %s", (source) => {
     expect(lint(rule, source).status).toBe(0);
   });
+  test.each(["try { load(); } catch {}", "try { load(); } catch (error) { /* ignored */ }"])(
+    "rejects empty handlers %s",
+    (source) => {
+      const result = lint(rule, source, "renderer/src/settings/Example.tsx");
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("areal(no-silent-catch-fallback)");
+    },
+  );
+  test.each([
+    "settings/WorktreesSettings.tsx",
+    "settings/HostServiceSettings.tsx",
+    "settings/MobileSettings.tsx",
+    "settings/MobileDevices.tsx",
+    "settings/ScopedSettingsWorkspace.tsx",
+    "settings/plugin-center/usePluginCatalog.ts",
+    "ScheduledTasks.tsx",
+    "ScheduledTaskEditDialog.tsx",
+    "UpdateIndicator.tsx",
+  ])("keeps %s free of both kinds of silent handler", (file) => {
+    const result = lint(
+      rule,
+      "load().catch(() => {}); try { save(); } catch {}",
+      "renderer/src/" + file,
+    );
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("silently convert a rejection");
+    expect(result.output).toContain("silently ignore an exception");
+  });
   test("tightens a baseline when old fallbacks are removed", () => {
     const result = lint(
       rule,

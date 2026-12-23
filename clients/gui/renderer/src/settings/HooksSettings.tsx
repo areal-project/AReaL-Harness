@@ -49,8 +49,12 @@ export function HooksSettings({
   const { t, intl } = useI18n();
   const state = useResource(() => action("resources", { operation: "hooks" }), String(connected));
   const value = state.value as Hooks | undefined;
-  const [draft, setDraft] = useState<Draft | null>(savedDraft),
+  const [candidate, setDraft] = useState<Draft | null>(savedDraft),
     [busy, setBusy] = useState(false);
+  const draft =
+    value && candidate && candidate.source === value.path && candidate.revision === value.revision
+      ? candidate
+      : null;
   const [error, setError] = useState<UiMessage | string>(""),
     [notice, setNotice] = useState<UiMessage | string>("");
   const [deleting, setDeleting] = useState(false);

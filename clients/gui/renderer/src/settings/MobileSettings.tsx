@@ -1,6 +1,6 @@
 import { Button, Input } from "@areal/ui-web";
 import { SettingsGroupCard } from "@areal/harness-ui/compositions";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import { errorCode, presentError } from "../errors/errorCopy.js";
 import { Smartphone } from "lucide-react";
@@ -63,6 +63,43 @@ export function MobileSettings({
   const mountedRef = useRef(true);
   const hostedWaitSeqRef = useRef(0);
   const directUrl = useRef("");
+  const statusRevision = useRef(0);
+  const acceptStatus = useCallback((value: Data) => {
+    statusRevision.current++;
+    if (value.directUrl !== directUrl.current) setInvite(null);
+    setState(value);
+    setStatusError("");
+    setStatusErrorDetail("");
+    directUrl.current = value.directUrl ?? "";
+  }, []);
+  const read = useCallback(
+    (afterMutation = false) => {
+      if (afterMutation) statusRevision.current++;
+      const ticket = statusRevision.current;
+      return action("remoteControl", { operation: "status" })
+        .then((value) => {
+          if (ticket !== statusRevision.current) return;
+          acceptStatus(value);
+        })
+        .catch((error) => {
+          if (ticket !== statusRevision.current) return;
+          const code = errorCode(error);
+          const presented = presentError(t, error);
+          setStatusErrorDetail(presented.detail ?? "");
+          setStatusError(
+            code && !connectionStatusErrors.has(code)
+              ? presented.message
+              : credentialErrors.has(code ?? "")
+                ? currentErrorText(error)
+                : {
+                    id: "settings.mobileSettings.theHostIsOfflineOrTheBackground",
+                    values: { value0: presented.message },
+                  },
+          );
+        });
+    },
+    [acceptStatus, action, t],
+  );
   const run = async (request: CommandParams<"remoteControl">): Promise<Data | undefined> => {
     if (
       request.operation === "relayServiceStartLocal" ||
@@ -80,8 +117,6 @@ export function MobileSettings({
     setErrorDetail("");
     try {
       const result = await action("remoteControl", request);
-      setStatusError("");
-      setStatusErrorDetail("");
       setCredentialError("");
       if (request.operation === "pair") {
         setInvite(result);
@@ -91,25 +126,16 @@ export function MobileSettings({
       } else if (request.operation === "relayRoomRevoke") {
         const payload = result as Data | undefined;
         if (payload && typeof payload.enabled === "boolean") {
-          setState(payload);
-          if (payload.directUrl !== directUrl.current) setInvite(null);
-          directUrl.current = payload.directUrl ?? "";
+          acceptStatus(payload);
         } else {
-          void action("remoteControl", { operation: "status" })
-            .then((latest) => {
-              setState(latest);
-              directUrl.current = latest.directUrl ?? "";
-            })
-            .catch(() => {});
+          await read(true);
         }
       } else if (
         request.operation !== "networkPropose" &&
         request.operation !== "networkProposeScope"
       ) {
         const status = result as Data;
-        setState(status);
-        if (status.directUrl !== directUrl.current) setInvite(null);
-        directUrl.current = status.directUrl ?? "";
+        acceptStatus(status);
       }
       return result ?? {};
     } catch (error) {
@@ -131,14 +157,7 @@ export function MobileSettings({
       setErrorDetail(presented.detail ?? "");
       // 变更出错后补拉一次权威状态，避免后台已启动或已记录诊断但界面停留在旧状态。
       if (request.operation !== "status") {
-        void action("remoteControl", { operation: "status" })
-          .then((latest) => {
-            setState(latest);
-            setStatusError("");
-            setStatusErrorDetail("");
-            directUrl.current = latest.directUrl ?? "";
-          })
-          .catch(() => {});
+        await read(true);
       }
       return undefined;
     } finally {
@@ -146,32 +165,7 @@ export function MobileSettings({
     }
   };
   useEffect(() => {
-    let live = true;
-    const read = () =>
-      action("remoteControl", { operation: "status" })
-        .then((value) => {
-          if (!live) return;
-          setState(value);
-          setStatusError("");
-          setStatusErrorDetail("");
-          directUrl.current = value.directUrl ?? "";
-        })
-        .catch((error) => {
-          if (!live) return;
-          const code = errorCode(error);
-          const presented = presentError(t, error);
-          setStatusErrorDetail(presented.detail ?? "");
-          setStatusError(
-            code && !connectionStatusErrors.has(code)
-              ? presented.message
-              : credentialErrors.has(code ?? "")
-                ? currentErrorText(error)
-                : {
-                    id: "settings.mobileSettings.theHostIsOfflineOrTheBackground",
-                    values: { value0: presented.message },
-                  },
-          );
-        });
+    mountedRef.current = true;
     void read();
     const timer = setInterval(() => {
       void read();
@@ -183,14 +177,13 @@ export function MobileSettings({
         return old;
       });
     }, 2000);
-    mountedRef.current = true;
     return () => {
-      live = false;
+      statusRevision.current++;
       mountedRef.current = false;
       clearInterval(timer);
       clearTimeout(doneTimer.current);
     };
-  }, [action, t]);
+  }, [read]);
 
   const transport = state.enabled ? "relay" : "direct";
   const credentialHint = credentialError || state.migrationError;
@@ -347,10 +340,11 @@ export function MobileSettings({
         try {
           const latest = await action("remoteControl", { operation: "status" });
           if (!mountedRef.current || hostedWaitSeqRef.current !== seq) return false;
-          setState(latest);
-          directUrl.current = latest.directUrl ?? "";
+          acceptStatus(latest);
           if (latest.enabled && latest["connected"] && latest.relay === base) return true;
-        } catch {
+        } catch (cause) {
+          if (mountedRef.current && hostedWaitSeqRef.current === seq)
+            setStatusError(currentErrorText(cause));
           return false;
         }
         return waitHostedReady(attempt + 1);
@@ -392,8 +386,7 @@ export function MobileSettings({
       setSignInOpen(false);
       const latest = await action("remoteControl", { operation: "status" });
       if (!mountedRef.current) return;
-      setState(latest);
-      directUrl.current = latest.directUrl ?? "";
+      acceptStatus(latest);
       const nextBase = latest.relayService?.botGateway?.relayBase;
       if (typeof nextBase === "string" && nextBase) {
         await enableHostedAndAdd(nextBase);
@@ -626,7 +619,8 @@ export function MobileSettings({
       </SettingsGroupCard>
       {!adding && !credentialHint && (error || state.directError || statusError) && (
         <div className="remote-error" role="alert">
-          <p>{formatUiMessage(t, error) || state.directError || formatUiMessage(t, statusError)}</p>
+          {(error || state.directError) && <p>{formatUiMessage(t, error) || state.directError}</p>}
+          {statusError && <p>{formatUiMessage(t, statusError)}</p>}
           {(errorDetail || (!error && !state.directError && statusErrorDetail)) && (
             <Disclosure variant="text-action" title={t("recovery.details")}>
               <code className="remote-muted">{errorDetail || statusErrorDetail}</code>

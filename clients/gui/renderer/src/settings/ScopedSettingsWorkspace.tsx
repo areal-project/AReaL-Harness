@@ -2103,6 +2103,8 @@ export function ScopedSettingsWorkspace({
   );
 
   // 外观状态提升到工作台根部，切换设置子页绝不重置，且全程不写 localStorage（由原生外壳持久化并同步）。
+  const [themeError, setThemeError] = useState("");
+  const [themeRetry, setThemeRetry] = useState(0);
   const [appearanceTheme, setAppearanceTheme] = useState<ScopedThemeId>("system");
   const [uiFontSize, setUiFontSize] = useState(14);
   const [nativeSchemeHint, setNativeSchemeHint] = useState<"light" | "dark" | null>(null);
@@ -2124,14 +2126,17 @@ export function ScopedSettingsWorkspace({
           dark: effectiveDark,
           id: effectiveDark ? "data-dense" : "soft-glass",
         };
+        setThemeError("");
         setDark(applied.dark);
         applyScopedTheme(applied);
       })
-      .catch(() => {});
+      .catch((cause) => {
+        if (active) setThemeError(currentErrorText(cause));
+      });
     return () => {
       active = false;
     };
-  }, [appearanceTheme, nativeSchemeHint, services]);
+  }, [appearanceTheme, nativeSchemeHint, services, themeRetry]);
 
   useEffect(
     () =>
@@ -2342,12 +2347,26 @@ export function ScopedSettingsWorkspace({
               }
             />
           ) : activeTab === "appearance" ? (
-            <ScopedAppearancePage
-              theme={appearanceTheme}
-              fontSize={uiFontSize}
-              setTheme={handleAppearanceThemeChange}
-              setFontSize={handleAppearanceFontSizeChange}
-            />
+            <>
+              {themeError && (
+                <FeedbackNotice
+                  layout="stacked"
+                  tone="error"
+                  message={themeError}
+                  actions={
+                    <Button size="sm" variant="outline" onClick={() => setThemeRetry((n) => n + 1)}>
+                      {t("review.error.retry")}
+                    </Button>
+                  }
+                />
+              )}
+              <ScopedAppearancePage
+                theme={appearanceTheme}
+                fontSize={uiFontSize}
+                setTheme={handleAppearanceThemeChange}
+                setFontSize={handleAppearanceFontSizeChange}
+              />
+            </>
           ) : activeTab === "usage" ? (
             <Suspense fallback={<div className="settings-empty">{t("common.loading")}</div>}>
               <UsageDashboard action={action} readOnly />

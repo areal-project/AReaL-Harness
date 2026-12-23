@@ -262,6 +262,7 @@ export function WorktreesSettings({
   ) => {
     setPage((previous) => (previous.view === "editor" ? change(previous) : previous));
   };
+  const reportFailure = (cause: unknown) => setError(currentErrorText(cause));
   const perform = async (next: Operation, work: () => Promise<void>) => {
     if (locked.current) throw new UiMessageError({ id: "worktree.saving" });
     locked.current = true;
@@ -269,9 +270,6 @@ export function WorktreesSettings({
     setError("");
     try {
       await work();
-    } catch (cause) {
-      setError(currentErrorText(cause));
-      throw cause;
     } finally {
       locked.current = false;
       setOperation(undefined);
@@ -568,7 +566,7 @@ export function WorktreesSettings({
                       setTab("environments");
                       setPage({ view: "project", projectId: id });
                     }
-                  }).catch(() => {});
+                  }).catch(reportFailure);
                 }}
               >
                 <Plus />
@@ -666,7 +664,7 @@ export function WorktreesSettings({
                 <Button
                   disabled={disabled || !validDefaults}
                   onClick={() => {
-                    void save().catch(() => {});
+                    void save().catch(reportFailure);
                   }}
                 >
                   {t(operation?.kind === "save" ? "worktree.saving" : "worktree.save")}
@@ -772,7 +770,7 @@ export function WorktreesSettings({
                     const id = await onAddProject();
                     await refresh();
                     if (id) setPage({ view: "project", projectId: id });
-                  }).catch(() => {});
+                  }).catch(reportFailure);
                 }}
               >
                 <Plus />
@@ -1044,7 +1042,7 @@ export function WorktreesSettings({
                 className="mr-auto"
                 disabled={busy}
                 onClick={() => {
-                  void deleteEnvironment().catch(() => {});
+                  void deleteEnvironment().catch(reportFailure);
                 }}
               >
                 {t(
@@ -1061,7 +1059,7 @@ export function WorktreesSettings({
             <Button
               disabled={disabled || !validEnvironment || !environmentDirty}
               onClick={() => {
-                void save().catch(() => {});
+                void save().catch(reportFailure);
               }}
             >
               {t(operation?.kind === "save" ? "worktree.saving" : "worktree.save")}

@@ -30,49 +30,91 @@ export function UpdateIndicator({
   const [dismissed, setDismissed] = useState("");
   const [update, setUpdate] = useState<UpdateState | null>(null);
   const updateRevision = useRef(0);
+  const [readFailed, setReadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    setReadFailed(false);
+    setUpdate(null);
     if (!services.updateState || !services.onUpdate) return;
+    const revision = updateRevision.current;
     const off = services.onUpdate((state) => {
       updateRevision.current++;
+      setReadFailed(false);
       setUpdate(state);
       if (state.status === "idle") setOpen(false);
     });
-    const revision = updateRevision.current;
     void services
       .updateState()
       .then((state) => {
         if (updateRevision.current === revision) setUpdate(state);
       })
-      .catch(() => {});
-    return off;
-  }, [services]);
+      .catch(() => {
+        if (updateRevision.current === revision) setReadFailed(true);
+      });
+    return () => {
+      updateRevision.current++;
+      off();
+    };
+  }, [services, retry]);
+  if (readFailed && !reminder)
+    return (
+      <FeedbackNotice
+        layout={settings ? "stacked" : "inline"}
+        tone="error"
+        message={t("common.update.checkFailed")}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => setRetry((n) => n + 1)}>
+            {t("common.update.retryCheck")}
+          </Button>
+        }
+      />
+    );
   if (!update) return null;
+  const code = "diagnosticCode" in update ? update.diagnosticCode : undefined;
   const installationError =
-    update.status === "error" && Boolean(update.downloaded || update.installing);
+    update.status === "error" &&
+    Boolean(
+      update.downloaded ||
+      update.installing ||
+      code === "UPDATE_INSTALL" ||
+      code === "UPDATE_STOP_UNKNOWN",
+    );
   const canDownload =
     update.status === "available" ||
     update.status === "ready" ||
     (update.status === "error" && !installationError);
   const needsResources = update.status === "deferred" && Boolean(update.downloaded);
-  const errorDetail =
-    !update.installing && !update.downloaded && update.detail?.includes("ERR_NETWORK_CHANGED")
+  const diagnostic =
+    typeof code === "string" &&
+    /^(ERR_NETWORK_CHANGED|UPDATE_(CHECK|DOWNLOAD|INSTALL|SIGNATURE|CHECKSUM|TIMEOUT|BLOCKED|BUSY|STOP_UNKNOWN|RECOVERY))$/.test(
+      code,
+    )
+      ? code
+      : undefined;
+  const errorDetail = installationError
+    ? t("common.update.reopenHelp")
+    : diagnostic === "ERR_NETWORK_CHANGED" || update.detail?.includes("ERR_NETWORK_CHANGED")
       ? t("common.update.networkChanged")
-      : update.detail;
+      : update.checkFailed || diagnostic === "UPDATE_CHECK"
+        ? t("common.update.settingsRetry")
+        : t("common.update.downloadFailed");
   const percent =
     typeof update.percent === "number" && Number.isFinite(update.percent)
       ? Math.max(0, Math.min(100, Math.round(update.percent)))
       : null;
-  const performUpdate = async (action: () => Promise<UpdateState>, failureDetail: string) => {
+  const performUpdate = async (action: () => Promise<UpdateState>, diagnosticCode: string) => {
     const revision = updateRevision.current;
     try {
       const state = await action();
       // 操作回包可能晚于后续状态事件到达，不能把安装状态退回下载中。
       if (updateRevision.current === revision) setUpdate(state);
-    } catch (error) {
-      console.warn("Update action failed", error);
+    } catch {
       if (updateRevision.current === revision)
-        setUpdate((current) => current && { ...current, status: "error", detail: failureDetail });
+        setUpdate(
+          (current) =>
+            current && { ...current, status: "error", detail: undefined, diagnosticCode },
+        );
     }
   };
   const titles = {
@@ -87,7 +129,14 @@ export function UpdateIndicator({
   const run = (action: "check" | "download" | "install") => {
     const submit = services.downloadUpdate;
     if (submit)
-      void performUpdate(() => submit(action, update.version), t("common.update.downloadFailed"));
+      void performUpdate(
+        () => submit(action, update.version),
+        action === "check"
+          ? "UPDATE_CHECK"
+          : action === "install"
+            ? "UPDATE_INSTALL"
+            : "UPDATE_DOWNLOAD",
+      );
   };
   const ready = update.status === "ready";
   const offered = update.status === "available" || ready;
@@ -136,7 +185,7 @@ export function UpdateIndicator({
         aria-label={t("common.update.recoverLabel")}
         onClick={() => {
           if (services.recoverUpdateResources)
-            void performUpdate(services.recoverUpdateResources, t("common.update.recoveryFailed"));
+            void performUpdate(services.recoverUpdateResources, "UPDATE_RECOVERY");
         }}
       >
         {t("common.update.recover")}
@@ -191,6 +240,7 @@ export function UpdateIndicator({
             )}
             {update.enabled &&
               services.downloadUpdate &&
+              !installationError &&
               !update.downloaded &&
               !update.installing &&
               update.status !== "downloading" && (
@@ -218,11 +268,16 @@ export function UpdateIndicator({
           </div>
         }
         detail={
-          installationError
-            ? t("common.update.reopenHelp")
-            : needsResources
-              ? t("common.update.deferredHelp")
-              : update.status === "error" && t("common.update.settingsRetry")
+          update.status === "error" ? (
+            <FeedbackNotice
+              tone="error"
+              layout="stacked"
+              message={errorDetail}
+              detail={diagnostic}
+            />
+          ) : (
+            needsResources && t("common.update.deferredHelp")
+          )
         }
       />
     );
@@ -363,18 +418,13 @@ export function UpdateIndicator({
               </div>
             </div>
           )}
-          {update.status === "deferred" && update.detail && (
-            <p className="m-0 text-ui-sm leading-normal wrap-anywhere text-muted-foreground">
-              {update.detail}
-            </p>
-          )}
-          {update.status === "error" && errorDetail && (
-            <p
-              className="m-0 text-ui-sm leading-normal wrap-anywhere text-destructive"
-              role="alert"
-            >
-              {errorDetail}
-            </p>
+          {update.status === "error" && !installationError && (
+            <FeedbackNotice
+              tone="error"
+              layout="stacked"
+              message={errorDetail}
+              detail={diagnostic}
+            />
           )}
           {canDownload && services.downloadUpdate ? (
             <Button
