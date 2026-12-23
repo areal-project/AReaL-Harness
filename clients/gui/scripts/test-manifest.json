@@ -10,6 +10,15 @@
     "notes": "Check native token projection, primitive interaction, accessibility, theme changes, target geometry and packed consumers in Chromium."
   },
   {
+    "script": "test:host-matrix",
+    "layer": "contract",
+    "platforms": ["darwin", "linux"],
+    "areas": ["service", "testing"],
+    "requires": ["core-binary", "native-runtime"],
+    "testFiles": ["scripts/host-matrix.test.mjs"],
+    "notes": "Headless Node and Rust Host attachment, generation fencing, lock contention and clean release. Cached staged runtime is macOS-only."
+  },
+  {
     "script": "test:core-observation",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
