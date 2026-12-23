@@ -6,13 +6,15 @@ import {
   access,
   constants,
   copyFile,
+  lstat,
   mkdir,
+  realpath,
   readFile,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -20,8 +22,9 @@ import { promisify } from "node:util";
 import { DesktopHostOwner, HostClient } from "@areal/client/node";
 import { GuiSourceSession } from "@areal/client/gui-source";
 import { readOfflineHostReceipt, waitReleased } from "../app/src/core/host-lifecycle.cjs";
-import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
+import { PINNED_NODE_VERSION } from "./browser-preflight.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
+import { lockVerificationSlot } from "./verification-build.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
 function timer(t, label) {
@@ -167,7 +170,27 @@ class V1Client extends HostClient {
   }
 }
 
-async function generation({ t, home, executable, packaged, verifier, managed, previous, source }) {
+async function assertUnmanaged(home) {
+  await assert.rejects(
+    lstat(join(home, "host/service-install.json")),
+    { code: "ENOENT" },
+    "Unmanaged Host must not invoke the system service manager",
+  );
+}
+
+async function generation({
+  t,
+  home,
+  executable,
+  packaged,
+  verifier,
+  cache,
+  managed,
+  previous,
+  source,
+}) {
+  if (cache) process.env.AREAL_STAGED_RUNTIME_CACHE = cache;
+  if (!managed) await assertUnmanaged(home);
   const tick = timer(t, managed ? "managed" : verifier ? "staged" : "cli");
   const env = { ...process.env, AREAL_HARNESS_HOME: home, AREAL_HARNESS_SERVICE_HOME: home };
   const child = spawn(executable, ["host", "run", ...(managed ? ["--managed"] : [])], {
@@ -252,6 +275,7 @@ async function generation({ t, home, executable, packaged, verifier, managed, pr
       }
       const lock = await exec(packaged, ["host", "launch-status"], { env, timeout: 5000 });
       assert.equal(JSON.parse(lock.stdout).available, false);
+      await assertUnmanaged(home);
       const contender = exec(packaged, ["host", "run"], { env, timeout: 5000 });
       if (process.platform === "linux") await assert.rejects(contender, { code: 73 });
       else await contender;
@@ -288,11 +312,57 @@ async function generation({ t, home, executable, packaged, verifier, managed, pr
   }
 }
 
+// 预构建路径只需要 Core/Runtime 闭包。先核验整套文件，再执行 CLI 核对嵌入的源码身份。
+async function prebuiltHost(t, env) {
+  const repo = fileURLToPath(new URL("../../../", import.meta.url));
+  const binary = resolve(env.AREAL_CORE_BIN || join(repo, "target/debug/areal"));
+  const directory = await realpath(dirname(binary));
+  assert.equal(basename(binary), "areal", "Expected an areal build");
+  if (env.AREAL_RUNTIME_BIN)
+    assert.equal(
+      await realpath(env.AREAL_RUNTIME_BIN),
+      join(directory, "areal-runtime"),
+      "Runtime must belong to the selected Core build",
+    );
+  const receipt = join(directory, "verification-build.json");
+  if ((await read(receipt)).deploymentDirectory !== undefined)
+    t.after(await lockVerificationSlot(binary));
+  const { stdout } = await exec(
+    "python3",
+    [
+      "-I",
+      "-B",
+      "-c",
+      `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+import verification as v
+directory = Path(sys.argv[1])
+receipt = json.loads((directory / v.RECEIPT).read_text())
+v.check_files(directory, receipt)
+print(json.dumps([v.source_input_hash(v.ROOT), receipt["inputHash"]]))
+`,
+      directory,
+    ],
+    { cwd: join(repo, "scripts") },
+  );
+  const [expected, recorded] = JSON.parse(stdout);
+  assert.match(expected, /^[a-f0-9]{64}$/, "Missing checkout input hash");
+  assert.equal(recorded, expected, "Core/Runtime inputs differ from checkout");
+  const checked = await resolveAcceptanceBinary(repo, binary);
+  const info = await exec(checked, ["build-info"], { timeout: 10000 });
+  assert.equal(
+    JSON.parse(info.stdout).inputHash,
+    expected,
+    "Embedded Core inputs differ from checkout",
+  );
+  return checked;
+}
+
 test("Node attaches across directories to the authoritative Rust Host", async (t) => {
   const tick = timer(t, "setup");
-  const preflight = await checkBrowserPreflight({ mode: "electron" });
-  assert.ok(preflight.passed, formatBrowserPreflight(preflight));
-  tick("preflight");
+  assert.equal(process.versions.node, PINNED_NODE_VERSION);
   const root = await makeTempDir("ah-matrix-");
   t.after(async () => {
     const start = performance.now();
@@ -303,7 +373,7 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
   t.after(() => {
     process.env = original;
   });
-  const override = original.AREAL_CORE_BIN;
+
   const source = {
     profile: join(root, "profile"),
     coreHome: join(root, "core"),
@@ -319,16 +389,20 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
     AREAL_HARNESS_HOME: source.legacyServiceHome,
     AREAL_HARNESS_SERVICE_HOME: join(root, "host"),
   };
-  const binary = await resolveAcceptanceBinary(
-    fileURLToPath(new URL("../../../", import.meta.url)),
-    override,
-  );
-  tick("resolve");
+  const binary = await prebuiltHost(t, original);
+  tick("preflight");
+  await matrix({ t, root, binary, source, tick, launch: generation });
+});
+
+async function matrix({ t, root, binary, source, tick, launch, platform = process.platform }) {
   const home = join(root, "host");
   await privateDir(join(home, "host"));
   const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url))).version;
+  // 未托管的 host run 会根据安装标记调用系统服务管理器。暂存场景不能依赖前一场景清理。
+  const stagedHome = join(root, "staged");
+  await privateDir(join(stagedHome, "host"));
   const cached =
-    process.platform === "darwin" ? await staged(root, home, binary, version) : undefined;
+    platform === "darwin" ? await staged(root, stagedHome, binary, version) : undefined;
   // 前两代从原始目录启动，第三代交换目录，复用同一份调试程序副本。
   const executable = binary;
   const packaged = cached?.executable ?? (await copyCore(binary, join(root, "B")));
@@ -337,17 +411,16 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
   const fixture = { t, home, executable, packaged, source };
   let previous;
   await t.test("managed service owns A", async () => {
-    previous = await generation({ ...fixture, managed: true });
+    previous = await launch({ ...fixture, managed: true });
   });
   await t.test("CLI successor fences stale and legacy clients and competing launches", async () => {
     assert.ok(previous);
     await rm(join(home, "host/service-install.json"));
-    await generation({ ...fixture, managed: false, previous });
+    await launch({ ...fixture, managed: false, previous });
   });
-  if (process.platform === "darwin") {
+  if (cached) {
     await t.test("staged Host owns its cached executable", async () => {
-      process.env.AREAL_STAGED_RUNTIME_CACHE = cached.cache;
-      await generation({ ...fixture, ...cached, packaged: binary, managed: false });
+      await launch({ ...fixture, ...cached, home: stagedHome, packaged: binary, managed: false });
     });
   } else {
     await t.test("non-macOS Hosts reject staged runtime selection", async () => {
@@ -359,4 +432,41 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
       );
     });
   }
-});
+}
+
+for (const failFirst of [false, true]) {
+  test(`staged isolation with ${failFirst ? "failed" : "unselected"} managed sibling`, async (t) => {
+    const root = await makeTempDir("ah-inert-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const binary = join(root, "areal");
+    await writeFile(binary, "inert");
+    const failure = new Error("injected managed failure");
+    const launches = [];
+    const runner = {
+      async test(name, run) {
+        if (name.startsWith("managed") && failFirst) await assert.rejects(run(), failure);
+        if (name.startsWith("staged")) await run();
+      },
+    };
+    await matrix({
+      t: runner,
+      root,
+      binary,
+      source: {},
+      tick: () => {},
+      platform: "darwin",
+      async launch({ home, managed }) {
+        launches.push(managed);
+        if (managed) {
+          await assert.rejects(assertUnmanaged(home), { code: "ERR_ASSERTION" });
+          await access(join(home, "host/service-install.json"));
+          await save(join(home, "host/host.json"), { pid: 42 });
+          throw failure;
+        }
+        for (const path of ["host/service-install.json", "service", "host/host.json"])
+          await assert.rejects(access(join(home, path)), { code: "ENOENT" }, path);
+      },
+    });
+    assert.deepEqual(launches, failFirst ? [true, false] : [false]);
+  });
+}
