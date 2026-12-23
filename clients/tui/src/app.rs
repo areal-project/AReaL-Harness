@@ -651,6 +651,14 @@ impl App {
         };
         if let Some(pending) = self.pending_connection_identity.as_mut() {
             pending.runtime_epoch = Some(epoch.into());
+            let changed = self
+                .connection_identity
+                .as_ref()
+                .and_then(|identity| identity.runtime_epoch.as_deref())
+                .is_some_and(|previous| previous != epoch);
+            if changed {
+                self.finish_connection_identity();
+            }
             return;
         }
         let Some(current) = self.connection_identity.as_mut() else {
@@ -662,25 +670,9 @@ impl App {
                 let mut next = current.clone();
                 next.runtime_epoch = Some(epoch.into());
                 self.pending_connection_identity = Some(next);
+                self.finish_connection_identity();
             }
             Some(_) => {}
-        }
-    }
-
-    fn observe_snapshot_identity(&mut self) {
-        let same_host_service = self
-            .pending_connection_identity
-            .as_ref()
-            .zip(self.connection_identity.as_ref())
-            .is_some_and(|(pending, current)| {
-                pending.host == current.host
-                    && pending.service == current.service
-                    && (pending.runtime_epoch.is_none()
-                        || pending.runtime_epoch == current.runtime_epoch)
-            });
-        if same_host_service {
-            self.pending_connection_identity = None;
-            self.restart_notice = None;
         }
     }
 
@@ -693,9 +685,25 @@ impl App {
             }
             return;
         };
-        let previous = self.connection_identity.clone();
-        let changed = previous.as_ref() != Some(&next);
-        self.connection_identity = Some(next.clone());
+        let Some(previous) = self.connection_identity.clone() else {
+            self.connection_identity = Some(next);
+            self.restart_notice = None;
+            return;
+        };
+        let host_changed = previous.host != next.host;
+        let service_changed = previous.service != next.service;
+        let epoch_changed = matches!(
+            (&previous.runtime_epoch, &next.runtime_epoch),
+            (Some(previous), Some(next)) if previous != next
+        );
+        let same_instance_without_epoch =
+            !host_changed && !service_changed && next.runtime_epoch.is_none();
+        let mut stored = next;
+        if same_instance_without_epoch {
+            stored.runtime_epoch = previous.runtime_epoch.clone();
+        }
+        let changed = host_changed || service_changed || epoch_changed;
+        self.connection_identity = Some(stored.clone());
         if !changed {
             self.restart_notice = None;
             return;
@@ -704,24 +712,20 @@ impl App {
         self.approval_choice = 0;
         self.interaction_scroll = 0;
         let mut changed_pairs = Vec::new();
-        if previous.as_ref().and_then(|i| i.host.as_ref()) != next.host.as_ref()
-            && let Some((host, generation)) = next.host
-        {
+        if host_changed && let Some((host, generation)) = stored.host {
             changed_pairs.push(format!("(hostId={host}, generation={generation})"));
         }
-        if previous.as_ref().and_then(|i| i.service.as_ref()) != next.service.as_ref()
-            && let Some((service, generation)) = next.service
-        {
+        if service_changed && let Some((service, generation)) = stored.service {
             changed_pairs.push(format!(
                 "(serviceId={service}, serviceGeneration={generation})"
             ));
         }
-        if changed_pairs.is_empty()
-            && previous.as_ref().and_then(|i| i.runtime_epoch.as_ref())
-                != next.runtime_epoch.as_ref()
-            && let Some(epoch) = next.runtime_epoch
-        {
+        if epoch_changed && let Some(epoch) = stored.runtime_epoch {
             changed_pairs.push(format!("(runtimeEpoch={epoch})"));
+        }
+        if changed_pairs.is_empty() {
+            self.restart_notice = None;
+            return;
         }
         self.restart_notice = Some(format!(
             "服务已重启、旧确认已结算、草稿已保留 · {}",
@@ -2062,7 +2066,7 @@ impl App {
             self.view = View::Conversation;
         }
         self.threads.insert(id, thread);
-        self.observe_snapshot_identity();
+        self.finish_connection_identity();
     }
     pub fn receive(&mut self, value: Value) -> Result<()> {
         self.dirty = true;
@@ -3032,14 +3036,25 @@ pub(crate) mod tests {
             runtime_epoch: None,
         };
         app.set_connection_identity(Some(second), true);
+        app.subscriptions.insert("root".into());
+        app.approval_request = Some("old".into());
         app.snapshot(thread("root", None));
-        app.receive(json!({"method":"areal/interaction/resolved","params":{"interaction":{"requestId":"r","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"cancelled","expiresAt":1,"questions":[],"tool":null,"effectiveArguments":null,"argumentsDigest":null,"response":null},"revision":1}})).unwrap();
         assert!(
             app.status_notice()
                 .contains("服务已重启、旧确认已结算、草稿已保留")
         );
         assert!(app.status_notice().contains("hostId=h2"));
         assert_eq!(app.input, "draft");
+        assert_eq!(app.approval_request, None);
+        assert!(app.pending_connection_identity.is_none());
+        assert!(app.pending_approval().is_none());
+        let new_request = json!({"requestId":"new","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","effectiveArguments":null,"argumentsDigest":null,"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":new_request}})).unwrap();
+        assert_eq!(
+            app.pending_approval()
+                .map(|interaction| interaction.request_id.as_str()),
+            Some("new")
+        );
         let notice = app.status_notice().to_owned();
         app.snapshot(thread("root", None));
         assert_eq!(app.status_notice(), notice);
@@ -3064,11 +3079,17 @@ pub(crate) mod tests {
         );
         app.connected = true;
         app.selected = Some("root".into());
-        app.snapshot(thread("root", None));
         app.subscriptions.insert("root".into());
-        app.receive(json!({"method":"areal/interaction/resolved","params":{"interaction":{"requestId":"r","threadId":"missing","turnId":"turn","callId":"call","kind":"approval","status":"cancelled","expiresAt":1,"questions":[],"tool":null,"effectiveArguments":null,"argumentsDigest":null,"response":null},"revision":1}})).unwrap();
+        app.snapshot(thread("root", None));
         assert!(app.status_notice().contains("hostId=h2"));
         assert!(!app.status_notice().contains("serviceId="));
+        let new_request = json!({"requestId":"new","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","effectiveArguments":null,"argumentsDigest":null,"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":new_request}})).unwrap();
+        assert_eq!(
+            app.pending_approval()
+                .map(|interaction| interaction.request_id.as_str()),
+            Some("new")
+        );
         app.input = "new action".into();
         app.submit().unwrap();
         assert!(!app.status_notice().contains("服务已重启"));
@@ -3081,9 +3102,28 @@ pub(crate) mod tests {
             Some(crate::local::InstanceIdentity {
                 host: Some(("h1".into(), "g1".into())),
                 service: Some(("s1".into(), "sg1".into())),
-                runtime_epoch: Some("e1".into()),
+                runtime_epoch: None,
             }),
             false,
+        );
+        app.pending.insert(
+            1,
+            Request {
+                method: "areal/server/status".into(),
+                params: json!({}),
+                purpose: Purpose::Configuration,
+                submitted_input: None,
+            },
+        );
+        app.receive(
+            json!({"id":1,"result":{"runtime":{"runtimeEpoch":"e1"},"configuration":null}}),
+        )
+        .unwrap();
+        assert_eq!(
+            app.connection_identity
+                .as_ref()
+                .and_then(|identity| identity.runtime_epoch.as_deref()),
+            Some("e1")
         );
         app.set_connection_identity(
             Some(crate::local::InstanceIdentity {
@@ -3093,14 +3133,29 @@ pub(crate) mod tests {
             }),
             true,
         );
-        app.observe_runtime_epoch(Some("e2"));
+        app.connected = true;
+        app.subscriptions.insert("root".into());
+        app.snapshot(thread("root", None));
+        assert!(app.restart_notice.is_none());
         assert_eq!(
-            app.pending_connection_identity
+            app.connection_identity
                 .as_ref()
                 .and_then(|identity| identity.runtime_epoch.as_deref()),
-            Some("e2")
+            Some("e1")
         );
-        app.finish_connection_identity();
+        app.pending.insert(
+            2,
+            Request {
+                method: "areal/server/status".into(),
+                params: json!({}),
+                purpose: Purpose::Configuration,
+                submitted_input: None,
+            },
+        );
+        app.receive(
+            json!({"id":2,"result":{"runtime":{"runtimeEpoch":"e2"},"configuration":null}}),
+        )
+        .unwrap();
         assert!(app.status_notice().contains("runtimeEpoch=e2"));
     }
 
