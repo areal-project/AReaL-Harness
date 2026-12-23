@@ -53,10 +53,23 @@ struct OperationId {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
-fn claim_cleanup_report() -> Result<Option<File>> {
+struct CleanupReport {
+    file: File,
+    // 保持认领锁直到回执文件释放，避免同一进程中的并行 Runtime
+    // 共同读取并写入一个继承描述符。
+    _claim_lock: tokio::sync::OwnedMutexGuard<()>,
+}
+
+static CLAIM_LOCK: std::sync::OnceLock<Arc<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+
+async fn claim_cleanup_report() -> Result<Option<CleanupReport>> {
+    let claim_lock = CLAIM_LOCK
+        .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+        .lock_owned()
+        .await;
     match std::env::var("AREAL_RUNTIME_CLEANUP_FD") {
         Ok(value) => {
-            use std::os::fd::FromRawFd;
             let fd: i32 = value.parse().map_err(|_| {
                 Error::new(ErrorCode::InvalidArgument, "invalid cleanup descriptor")
             })?;
@@ -66,15 +79,30 @@ fn claim_cleanup_report() -> Result<Option<File>> {
                     "invalid cleanup descriptor",
                 ));
             }
-            let inherited = unsafe { File::from_raw_fd(fd) };
-            // try_clone 的新描述符为 close-on-exec，工具不能继承清理证明的写端。
-            let owned = inherited
-                .try_clone()
-                .map_err(|_| Error::new(ErrorCode::Unavailable, "claim cleanup descriptor"))?;
-            drop(inherited);
-            Ok(Some(owned))
+            // 该描述符只属于当前 Runtime。先撤掉进程环境变量，避免后续
+            // 重启或并发初始化再次认领同一个描述符。
+            unsafe { std::env::remove_var("AREAL_RUNTIME_CLEANUP_FD") };
+            // 先 dup 再手动关闭继承描述符。环境变量可能在并行测试或重入
+            // 初始化中被同时读取，不能用 `from_raw_fd` 让多个 `File` 共同
+            // 认为自己拥有同一个原始描述符，否则二次 drop 会触发 IO Safety。
+            let owned_fd = unsafe { libc::dup(fd) };
+            unsafe { libc::close(fd) };
+            if owned_fd < 0 {
+                return Err(Error::new(
+                    ErrorCode::Unavailable,
+                    "claim cleanup descriptor",
+                ));
+            }
+            use std::os::fd::FromRawFd;
+            Ok(Some(CleanupReport {
+                file: unsafe { File::from_raw_fd(owned_fd) },
+                _claim_lock: claim_lock,
+            }))
         }
-        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotPresent) => {
+            drop(claim_lock);
+            Ok(None)
+        }
         Err(_) => Err(Error::new(
             ErrorCode::InvalidArgument,
             "invalid cleanup descriptor",
@@ -82,12 +110,13 @@ fn claim_cleanup_report() -> Result<Option<File>> {
     }
 }
 
-fn persist_cleanup_report(report: &mut Option<File>) -> Result<()> {
+fn persist_cleanup_report(report: &mut Option<CleanupReport>) -> Result<()> {
     if let Some(report) = report {
         use std::io::Write;
         report
+            .file
             .write_all(b"{\"cleanupConfirmed\":true}\n")
-            .and_then(|_| report.sync_all())
+            .and_then(|_| report.file.sync_all())
             .map_err(|_| Error::new(ErrorCode::Unavailable, "persist Runtime cleanup proof"))?;
     }
     Ok(())
@@ -100,7 +129,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let cleaned = error.code != ErrorCode::CleanupFailed;
-    let mut cleanup_report = claim_cleanup_report()?;
+    let mut cleanup_report = claim_cleanup_report().await?;
     error.details = Some(json!({"initializationFailed":true,"cleanupConfirmed":cleaned}));
     let reported = tokio::time::timeout(Duration::from_secs(4), async {
         let mut frames = FramedRead::new(read, LinesCodec::new_with_max_length(MAX_FRAME_BYTES));
@@ -175,7 +204,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let mut cleanup_report = claim_cleanup_report()?;
+    let mut cleanup_report = claim_cleanup_report().await?;
     let runtime = host.supervisor();
     let (responses, mut outgoing) = mpsc::channel::<Value>(64);
     let transport_abort = CancellationToken::new();

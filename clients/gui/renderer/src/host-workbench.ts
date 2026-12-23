@@ -558,6 +558,7 @@ export function createWorkbenchRoutes(
   for (const name of ["pointerdown", "pointermove", "keydown", "wheel"])
     events?.addEventListener(name, () => (lastInput = Date.now()), { passive: true });
   const report = () => {
+    if (typeof client.writable !== "function") return;
     if (!client.writable("analytics.activity")) return;
     const focused = document
       ? document.hasFocus() && document.visibilityState === "visible"
@@ -565,7 +566,7 @@ export function createWorkbenchRoutes(
     const idleSeconds = Math.min(IDLE_CAP_SECONDS, Math.floor((Date.now() - lastInput) / 1000));
     void client.workbench("analytics.activity", { focused, idleSeconds }).catch(() => {});
   };
-  setInterval(report, ACTIVITY_MS);
+  if (events) setInterval(report, ACTIVITY_MS);
   for (const name of ["focus", "blur"]) events?.addEventListener(name, report);
   return {
     async call(name, params) {

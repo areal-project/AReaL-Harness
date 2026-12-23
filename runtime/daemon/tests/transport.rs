@@ -15,7 +15,26 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-static CLEANUP_ENV_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static CLEANUP_ENV_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
+
+struct CleanupEnvGuard {
+    _lock: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Drop for CleanupEnvGuard {
+    fn drop(&mut self) {
+        unsafe { std::env::remove_var("AREAL_RUNTIME_CLEANUP_FD") };
+    }
+}
+
+async fn claim_cleanup_env() -> CleanupEnvGuard {
+    let lock = CLEANUP_ENV_LOCK
+        .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+        .lock_owned()
+        .await;
+    CleanupEnvGuard { _lock: lock }
+}
 
 struct NoExecution;
 
@@ -54,10 +73,7 @@ async fn initialization_failure_preserves_cleanup_evidence_through_client_handsh
 
 #[tokio::test]
 async fn reject_startup_persists_cleanup_fd_only_after_confirmed_rollback() {
-    let _guard = CLEANUP_ENV_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
+    let _guard = claim_cleanup_env().await;
     for (code, expected) in [
         (ErrorCode::Unavailable, Some(true)),
         (ErrorCode::CleanupFailed, None),
@@ -100,7 +116,6 @@ async fn reject_startup_persists_cleanup_fd_only_after_confirmed_rollback() {
             _ => unreachable!(),
         }
     }
-    unsafe { std::env::remove_var("AREAL_RUNTIME_CLEANUP_FD") };
 }
 
 #[tokio::test]
