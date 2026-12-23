@@ -283,7 +283,7 @@ export async function createNativeHostTransport(options: {
 }
 
 /** 只连接既有Host，退出前撤销原GUI来源的终端连接。 */
-export async function closeGuiHostTerminals(options: Fields) {
+export async function closeGuiHostTerminals(options: Fields): Promise<boolean> {
   if (
     typeof options.hostHome !== "string" ||
     typeof options.guiProfile !== "string" ||
@@ -291,19 +291,20 @@ export async function closeGuiHostTerminals(options: Fields) {
     typeof options.home !== "string" ||
     typeof options.harnessHome !== "string"
   )
-    return;
+    return false;
   const client = new HostClient();
   try {
     await client.connect(options.hostHome);
-    if (client.generation !== options.generation || client.hostId !== options.hostId) return;
+    if (client.generation !== options.generation || client.hostId !== options.hostId) return false;
     const state: unknown = await client.sourceState({
       profile: options.guiProfile,
       coreHome: options.home,
       // 过渡：到 0.2.0 删；停机导入仍按原来源摘要核对旧目录。
       legacyServiceHome: options.harnessHome,
     });
-    if (record(state) && typeof state.sourceId === "string")
-      await client.request("desktop.core.terminals.close", { sourceId: state.sourceId });
+    if (!record(state) || typeof state.sourceId !== "string") return false;
+    await client.request("desktop.core.terminals.close", { sourceId: state.sourceId });
+    return true;
   } finally {
     client.close();
   }

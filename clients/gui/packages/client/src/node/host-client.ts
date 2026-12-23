@@ -8,7 +8,7 @@ import type {
   Source,
 } from "@areal/client/protocol";
 import { constants } from "node:fs";
-import { open, lstat, realpath, mkdir } from "node:fs/promises";
+import { open, lstat, realpath, mkdir, readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { once } from "node:events";
 import { spawn, execFile } from "node:child_process";
@@ -40,6 +40,12 @@ async function privateJson(path: string) {
   } finally {
     await file.close();
   }
+}
+
+async function executableSha256(path: string) {
+  return createHash("sha256")
+    .update(await readFile(path))
+    .digest("hex");
 }
 
 async function prepareHostHome(home: string) {
@@ -716,6 +722,8 @@ export type HostTarget = {
   managed: boolean;
   version: string;
   bundleDigest?: string;
+  runtimeMetadata?: boolean;
+  executableDigest?: string;
 };
 
 export async function assertAttachable(client: HostClient) {
@@ -846,6 +854,64 @@ export class DesktopHostOwner {
     )
       throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
   }
+  async authoritativeExecutable(binary: string) {
+    const target = this.target;
+    if (!target)
+      throw Object.assign(new Error("Desktop Host is not attached"), {
+        code: "HOST_IDENTITY_CHANGED",
+      });
+    if (target.bundleDigest) return stagedExecutable(target, binary);
+    if (!target.runtimeMetadata)
+      throw Object.assign(
+        new Error("Desktop Host is from an older release; restart it before attaching this GUI"),
+        { code: "HOST_IDENTITY_CHANGED" },
+      );
+    // 过渡期 Host 可能声明运行时元数据却省略可执行文件摘要。
+    // 保持附着兼容，并继续由 Host 自身的 workbench 校验作为权威。
+    if (!target.executableDigest) return binary;
+    if (target.managed) {
+      let installation: Awaited<ReturnType<typeof privateJson>> | undefined;
+      try {
+        installation = await privateJson(join(target.home, "host/service-install.json"));
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            "code" in error &&
+            ["ENOENT", "ENOTDIR"].includes(String(error.code))
+          )
+        )
+          throw error;
+      }
+      if (typeof installation?.executable === "string" && isAbsolute(installation.executable)) {
+        let executable: string | undefined;
+        try {
+          executable = await realpath(installation.executable);
+        } catch (error) {
+          if (
+            !(
+              error instanceof Error &&
+              "code" in error &&
+              ["ENOENT", "ENOTDIR"].includes(String(error.code))
+            )
+          )
+            throw error;
+        }
+        if (
+          executable &&
+          (!target.executableDigest ||
+            (await executableSha256(executable)) === target.executableDigest)
+        )
+          return executable;
+      }
+    }
+    if (target.executableDigest && (await executableSha256(binary)) === target.executableDigest)
+      return binary;
+    throw Object.assign(
+      new Error("Desktop Host executable differs from this GUI; restart it before attaching"),
+      { code: "HOST_IDENTITY_CHANGED" },
+    );
+  }
   private requireStart() {
     if (!this.canStart())
       throw Object.assign(new Error("Restart Desktop to use the replacement build"), {
@@ -858,7 +924,6 @@ export class DesktopHostOwner {
     const cache = managed ? undefined : process.env.AREAL_STAGED_RUNTIME_CACHE;
     let deadline = Date.now() + 20000;
     let child: ReturnType<typeof spawn> | undefined;
-    let waiting = false;
     let selected: string | undefined;
     try {
       while (!(await discover(client, home))) {
@@ -868,7 +933,7 @@ export class DesktopHostOwner {
           });
         if (child && (child.signalCode || (child.exitCode !== null && child.exitCode !== 0)))
           throw new Error("后台启动失败，请检查 host status 及 host recover-pointer");
-        if (!child && !waiting) {
+        if (!child) {
           this.requireStart();
           let executable = binary;
           if (cache) {
@@ -881,7 +946,7 @@ export class DesktopHostOwner {
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
               throw new Error("Invalid staged runtime response");
             if ("alreadyRunning" in parsed && parsed.alreadyRunning === true) {
-              waiting = true;
+              await pause();
               continue;
             }
             const digest = "bundleDigest" in parsed ? parsed.bundleDigest : undefined;
@@ -902,7 +967,7 @@ export class DesktopHostOwner {
             const status = JSON.parse(stdout);
             if (typeof status?.available !== "boolean") throw new Error("Host lock state unknown");
             if (status.available !== true) {
-              waiting = true;
+              await pause();
               continue;
             }
           }
@@ -964,6 +1029,8 @@ export class DesktopHostOwner {
         appRunId: hello.appRunId,
         version: hello.executableVersion,
         bundleDigest: hello.stagedRuntime ? hello.bundleDigest : undefined,
+        runtimeMetadata: client.capabilities.includes("runtimeMetadataV1"),
+        executableDigest: client.identity.executableDigest,
       };
       this.assertOwned(client);
     } catch (error) {

@@ -1179,7 +1179,7 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     fontFamily: "monospace",
     fontFamilySource: "system",
   };
-  let closed = false;
+  let cleanupReads = 0;
   const operations = [];
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
@@ -1197,9 +1197,8 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     if (params.operation === "processSubmission")
       return { confirmed: true, result: { id: "wrong-terminal" } };
     if (params.operation === "processes")
-      return { data: [{ id: "native-terminal", cleanupConfirmed: closed }] };
+      return { data: [{ id: "native-terminal", cleanupConfirmed: ++cleanupReads >= 3 }] };
     if (params.operation === "processTerminate") {
-      closed = true;
       return {};
     }
     assert.fail(`unexpected native terminal operation ${params.operation}`);
@@ -1233,6 +1232,7 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
     "processStart",
     "processes",
     "processTerminate",
+    "processes",
     "processes",
   ]);
   assert.equal(f.backend.guiTerminals.size, 0);
@@ -1558,6 +1558,15 @@ test("Main startup prepares the source and attaches native Host without Node sta
   patch(f.backend.desktopOwner, "connect", async (client) => {
     steps.push("owner");
     await client.connect(f.hostHome);
+    f.backend.desktopOwner.target = {
+      home: f.hostHome,
+      hostId: client.hostId,
+      generation: client.generation,
+      pid: client.identity.pid,
+      managed: false,
+      version: client.hello.executableVersion,
+      runtimeMetadata: true,
+    };
   });
   patch(GuiSourceSession.prototype, "init", async function () {
     steps.push("source");
@@ -2086,7 +2095,17 @@ async function archiveFixture(t, scenario = "") {
   const { GuiSourceSession } = require("node:module").createRequire(
     require.resolve("../app/package.json"),
   )("@areal/client/gui-source");
-  backend.desktopOwner.connect = async () => {};
+  backend.desktopOwner.connect = async () => {
+    backend.desktopOwner.target = {
+      home: hostHome,
+      hostId: "fixture-host",
+      generation: "fixture-generation",
+      pid: 42,
+      managed: false,
+      version: "0.1.33",
+      runtimeMetadata: true,
+    };
+  };
   if (scenario === "credentials") t.mock.method(GuiSourceSession.prototype, "init", async () => {});
   t.mock.method(
     GuiSourceSession.prototype,

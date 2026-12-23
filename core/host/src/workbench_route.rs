@@ -1315,11 +1315,11 @@ fn launch_at(bin: &Path, host_home: &Path, input: Ensure) -> Result<(String, Lau
         .canonicalize()
         .map_err(|_| invalid("profile is not a directory"))?;
     ensure!(profile.is_dir(), invalid("profile is not a directory"));
-    let options = input.options;
+    let mut options = input.options;
     let object = options
         .as_object()
         .context(invalid("options must be an object"))?;
-    for key in ["binary", "home", "guiProfile", "hostHome"] {
+    for key in ["home", "guiProfile", "hostHome"] {
         ensure!(
             object.get(key).is_some_and(Value::is_string),
             invalid("options are incomplete")
@@ -1339,12 +1339,21 @@ fn launch_at(bin: &Path, host_home: &Path, input: Ensure) -> Result<(String, Lau
         reported_host == host_home,
         invalid("backend belongs to another Host")
     );
-    let binary = path("binary")?;
+    let binary = match object.get("binary") {
+        None => bin
+            .join("areal")
+            .canonicalize()
+            .map_err(|_| invalid("Host Core is unavailable"))?,
+        Some(value) if value.is_string() => path("binary")?,
+        Some(_) => return Err(invalid("options are incomplete")),
+    };
     ensure!(
         binary.parent() == Some(bin.as_path())
             && binary.file_name().is_some_and(|name| name == "areal"),
         invalid("Core executable is not the Host Core")
     );
+    // Electron 可能配置了另一个安装包路径。Host 完成认证后，以 Host 自身的可执行文件为权威。
+    options["binary"] = json!(binary);
     Ok((
         serde_json::to_string(&options)?,
         Launch {

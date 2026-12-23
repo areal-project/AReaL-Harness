@@ -514,7 +514,12 @@ export class GuiSourceSession {
     options: Record<string, unknown> & { guiProfile?: string },
     environment: NodeJS.ProcessEnv,
   ) {
-    const backendOptions = { ...options, applicationOwner: undefined };
+    // 附着后由 Host 持有可执行文件。Host 来自暂存运行包时不能重放应用配置的路径。
+    const backendOptions = {
+      ...options,
+      binary: this.options.binary,
+      applicationOwner: undefined,
+    };
     const params = { profile: options.guiProfile, options: backendOptions };
     const result = await this.client.request("backend.credentialNames", params);
     if (

@@ -556,7 +556,9 @@ try {
         return;
       }
       res.write(chunk(`CONFIRMED_PROGRESS_${requests.length}`));
-      if (text.startsWith("HOLD_")) {
+      // 编辑带有 HOLD_ 前缀的 steer 输入时，Core 会把修订文本拼进同一条消息。
+      // 该请求必须结束，否则编辑后的新 Turn 会一直保持 inProgress。
+      if (text.startsWith("HOLD_") && !text.includes("REVISED_STEER_")) {
         held.add(res);
         res.on("close", () => held.delete(res));
         return;

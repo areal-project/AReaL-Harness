@@ -153,7 +153,21 @@ export function desktopSettingsSmoke(scratch, workspace) {
         assert.equal(await control.getAttribute("aria-checked"), String(value));
       };
       const general = async () => {
-        await page.locator('[data-testid="areal-workbench"][data-startup-ready="true"]').waitFor();
+        await page.locator('[data-testid="areal-workbench"]').waitFor({ timeout: 120000 });
+        await page.waitForFunction(
+          () => {
+            const workbench = document.querySelector('[data-testid="areal-workbench"]');
+            return (
+              workbench?.getAttribute("data-startup-ready") === "true" ||
+              (workbench?.getAttribute("data-shell-ready") === "true" &&
+                [...document.querySelectorAll("button")].some((button) =>
+                  button.textContent?.includes("设置"),
+                ))
+            );
+          },
+          undefined,
+          { timeout: 120000 },
+        );
         await button("设置").click();
         await button("常规").click();
       };

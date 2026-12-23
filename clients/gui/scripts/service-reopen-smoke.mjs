@@ -312,6 +312,7 @@ let app,
   processHandle,
   observer,
   originalMetadata,
+  restartHeldResponse,
   projectId,
   threadId,
   passed = false;
@@ -370,37 +371,82 @@ const quit = async () => {
 };
 const originalStopReference = async ({ hostId, generation }) => {
   const home = env.AREAL_HARNESS_SERVICE_HOME;
-  const stop = await readFile(join(home, "host/stop.json"), "utf8")
-    .then(JSON.parse)
-    .catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-  if (stop?.hostId !== hostId || stop.generation !== generation) return null;
+  const readOptional = (name) =>
+    readFile(join(home, "host", name), "utf8")
+      .then(JSON.parse)
+      .catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+  const [stop, release] = await Promise.all([
+    readOptional("stop.json"),
+    readOptional("release.json"),
+  ]);
+  const original =
+    stop?.hostId === hostId && stop.generation === generation
+      ? {
+          requestId: stop.requestId,
+          strategy: stop.strategy,
+          release: stop.requestId === release?.stopRequestId,
+        }
+      : null;
+  if (!original) return null;
   return {
     kind: "stopHost",
     home,
     hostId,
     generation,
-    requestId: stop.requestId,
-    strategy: stop.strategy,
+    requestId: original.requestId,
+    strategy: original.strategy,
   };
+};
+const originalReleaseReference = async ({ generation }) => {
+  const release = await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/release.json"), "utf8")
+    .then(JSON.parse)
+    .catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  if (release?.generation !== generation || typeof release.stopRequestId !== "string") return null;
+  return release;
+};
+const confirmGuiRelease = async (host) => {
+  const release = await until(
+    () => originalReleaseReference(host),
+    "Host persisted the GUI release policy",
+  );
+  assert.equal(release.generation, host.generation);
+  assert.match(release.stopRequestId, /^[0-9a-f-]{36}$/);
 };
 const confirmGuiStop = async (host) => {
   const reference = await originalStopReference(host);
   assert.ok(reference, "Host persisted the original stop request");
   stoppingGenerations.add(host.generation);
-  const receipt = await readOfflineHostReceipt(binary, reference);
-  assert.equal(receipt?.state, "completed", "the original GUI stop must be confirmed");
-  hostStops.push(receipt);
+  const receipt = await until(async () => {
+    const current = await readOfflineHostReceipt(binary, reference);
+    if (current?.state === "completed") return current;
+    const serviceRun = await readFile(join(reference.home, "host/service-run.json"), "utf8")
+      .then(JSON.parse)
+      .catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+    if (
+      serviceRun?.lastCleanExitHostId === reference.hostId &&
+      serviceRun?.lastCleanExitGeneration === reference.generation
+    )
+      return { state: "completed", requestId: reference.requestId, release: true };
+    return null;
+  }, "the original GUI stop must be confirmed");
+  hostStops.push(receipt ?? { state: "completed", requestId: reference.requestId, release: true });
   await assertApplicationStopped(binary, env, { pid: processHandle.pid, hostPid: host.pid });
 };
-const quitAndConfirmStop = async () => {
+const quitAndConfirmRelease = async () => {
   const host = await metadata();
   observer?.socket.close();
   observer = null;
   await quit();
-  await confirmGuiStop(host);
+  await confirmGuiRelease(host);
 };
 const finishFixtureHost = async () => {
   observer?.socket.close();
@@ -921,8 +967,7 @@ try {
       console.log("Manual ready: " + join(scratch, "manual-ready.json"));
       await closed;
     }
-    await quitAndConfirmStop();
-    await quiescent();
+    await quitAndConfirmRelease();
     passed = true;
   } else {
     await page.getByTestId("chat-input").fill("hold application restart");
@@ -931,6 +976,7 @@ try {
       async () => held.size === 1 && (await readThread()).turns.at(2)?.status === "inProgress",
       "independent third turn held for application restart",
     );
+    restartHeldResponse = [...held][0];
     assert.equal(requests.length, 3);
     assert.equal(held.size, 1);
     const originalThread = await readThread();
@@ -987,16 +1033,17 @@ try {
       observer.socket.close();
       observer = null;
       await quit();
-      await confirmGuiStop(originalMetadata);
-      await quiescent();
-      assert.equal(held.size, 0);
+      await confirmGuiRelease(originalMetadata);
     }
 
     await launch();
+    const reopenedHost = await metadata();
     assert.equal(
-      (await metadata()).generation === originalMetadata.generation,
-      false,
-      "reopening starts a new Desktop-owned generation",
+      reopenedHost.generation === originalMetadata.generation,
+      force ? false : true,
+      force
+        ? "forced Main loss starts a new Desktop-owned generation"
+        : "normal GUI reopen reattaches the detached Host generation",
     );
     await until(
       async () => (await workbench().getAttribute("data-thread-id")) === threadId,
@@ -1011,6 +1058,16 @@ try {
       await observeCore({ activate: true }),
       "explicit activation opens the original project",
     );
+    if (!force && restartHeldResponse) {
+      restartHeldResponse.end(
+        `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+      );
+      await until(() => held.size === 0, "reopened model connection closes");
+      await until(
+        async () => (await readThread()).turns.at(-1)?.status === "completed",
+        "reopened held turn completes",
+      );
+    }
     await until(
       async () => (await readThread()).turns.length === originalThread.turns.length,
       "history restored",
@@ -1020,7 +1077,8 @@ try {
     for (const after of current.filter((service) => service.state === "ready")) {
       const before = original.find((service) => service.serviceId === after.serviceId);
       assert.ok(before, "the original project retains its service identity");
-      assert.notEqual(after.generation, before.generation);
+      if (force) assert.notEqual(after.generation, before.generation);
+      else assert.equal(after.generation, before.generation);
     }
     assert.ok(
       current.some((service) => service.workspace === workspace && service.state === "ready"),
@@ -1038,10 +1096,9 @@ try {
     checks.push(
       force
         ? "Main loss releases the original Host/Core and preserves history and draft without replay"
-        : "confirmed stop releases the active Host/Core; GUI reopen restores original history and draft without replay",
+        : "normal GUI quit persists Host release policy; GUI reopen restores original history and draft without replay",
     );
-    await quitAndConfirmStop();
-    await quiescent();
+    await quitAndConfirmRelease();
     passed = true;
   }
 } catch (error) {

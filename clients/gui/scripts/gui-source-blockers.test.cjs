@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { mkdtemp, rm } = require("node:fs/promises");
+const { mkdtemp, mkdir, realpath, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { GuiSourceAdapter, GuiSourceSession } = require("node:module").createRequire(
@@ -41,6 +41,75 @@ test("native source preparation sends only configured environment credentials wi
     calls.map((call) => call.method),
     ["backend.credentialNames"],
   );
+});
+
+test("native source preparation uses the attached staged Host executable", async (t) => {
+  const { DesktopHostOwner } = require("@areal/client/node");
+  const root = await mkdtemp(join(tmpdir(), "areal-staged-binary-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const digest = "a".repeat(64);
+  const cache = join(root, "cache");
+  const staged = join(cache, digest, "Contents/Resources/areal-core/bin");
+  const packaged = join(root, "packaged/bin");
+  await mkdir(staged, { recursive: true, mode: 0o700 });
+  await mkdir(packaged, { recursive: true, mode: 0o700 });
+  const stagedBinary = join(staged, "areal");
+  const packagedBinary = join(packaged, "areal");
+  await writeFile(stagedBinary, "staged", { mode: 0o700 });
+  const canonicalStagedBinary = await realpath(stagedBinary);
+  await writeFile(
+    packagedBinary,
+    `#!/bin/sh\necho '{"bundleDigest":"${digest}","version":"0.1.33"}'\n`,
+    { mode: 0o700 },
+  );
+  const previousCache = process.env.AREAL_STAGED_RUNTIME_CACHE;
+  process.env.AREAL_STAGED_RUNTIME_CACHE = cache;
+  t.after(() => {
+    if (previousCache === undefined) delete process.env.AREAL_STAGED_RUNTIME_CACHE;
+    else process.env.AREAL_STAGED_RUNTIME_CACHE = previousCache;
+  });
+
+  const owner = new DesktopHostOwner();
+  owner.target = {
+    home: root,
+    hostId: "host",
+    generation: "generation",
+    pid: 42,
+    managed: false,
+    version: "0.1.33",
+    bundleDigest: digest,
+  };
+  const authoritative = await owner.authoritativeExecutable(packagedBinary);
+  assert.equal(authoritative, canonicalStagedBinary);
+
+  const legacyOwner = new DesktopHostOwner();
+  legacyOwner.target = {
+    home: root,
+    hostId: "old-host",
+    generation: "old-generation",
+    pid: 43,
+    managed: false,
+    version: "0.1.32",
+  };
+  await assert.rejects(legacyOwner.authoritativeExecutable(packagedBinary), {
+    code: "HOST_IDENTITY_CHANGED",
+  });
+
+  const session = new GuiSourceSession({
+    // 模拟已附着 Host 的 dir_A 权威可执行文件，prepareNative 请求仍携带 Electron 的 dir_B 路径。
+    binary: canonicalStagedBinary,
+    home: join(root, "home"),
+    singletonHeld: true,
+    source: { profile: "/profile", coreHome: "/core", legacyServiceHome: "/legacy" },
+  });
+  let request;
+  session.client.request = async (method, params) => {
+    request = { method, params };
+    return { names: [] };
+  };
+  await session.prepareNative({ binary: packagedBinary, guiProfile: "/profile" }, {});
+  assert.equal(request.method, "backend.credentialNames");
+  assert.equal(request.params.options.binary, canonicalStagedBinary);
 });
 
 test("published source startup does not wait for credential handoff and close leaves the original task alive", async (t) => {

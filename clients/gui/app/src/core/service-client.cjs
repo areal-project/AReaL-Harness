@@ -27,6 +27,7 @@ const {
 /** @type {typeof import("./native-host-transport")} */
 const {
   NativeTerminalOwners,
+  closeGuiHostTerminals,
   createNativeHostTransport,
   createNativeShellTransport,
 } = require("./generated/native-host-transport.cjs");
@@ -120,6 +121,8 @@ class SharedCoreBackend {
     this.nativeHostConnecting = undefined;
     /** @type {object|undefined} */
     this.nativeHostEpoch = undefined;
+    /** @type {string|undefined} */
+    this.nativeHostGeneration = undefined;
     /** @type {string|undefined} */
     this.nativeHostSource = undefined;
     /** @type {Record<string,unknown>} */
@@ -215,9 +218,13 @@ class SharedCoreBackend {
     this.nativeShell = undefined;
     original?.close();
   }
-  /** @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
-   * @param {Record<string,unknown>} options */
-  async connectNativeHost(source, options) {
+  /**
+   * @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
+   * @param {Record<string,unknown>} options
+   * @param {import('@areal/client/node').HostTarget|undefined} previousTarget
+   */
+  async connectNativeHost(source, options, previousTarget) {
+    const previousGeneration = this.nativeHostGeneration;
     this.closeNativeHost();
     const epoch = {};
     this.nativeHostEpoch = epoch;
@@ -249,6 +256,26 @@ class SharedCoreBackend {
     }
     this.nativeHost = transport;
     this.nativeHostConnecting = undefined;
+    if (
+      previousGeneration &&
+      previousGeneration !== transport.generation &&
+      this.guiTerminals.size
+    ) {
+      const terminalTarget = previousTarget ?? this.desktopOwner.target;
+      const closed = await closeGuiHostTerminals({
+        ...this.options,
+        ...terminalTarget,
+        home: this.home,
+      });
+      if (closed !== true) throw new Error("旧 Host 代的 GUI 终端清理未确认，请从后台资源入口检查");
+      this.guiTerminals.clear();
+    } else if (previousGeneration === transport.generation) {
+      // 同一 Host 代际的瞬态重连保留终端句柄，但绑定到新传输 epoch。
+      for (const terminal of this.guiTerminals.values()) terminal.epoch = epoch;
+    }
+    if (this.terminalConnections.closed)
+      this.terminalConnections = NativeTerminalOwners.forOwner(this);
+    this.nativeHostGeneration = transport.generation;
   }
   /** @param {{home:string,sourceId:string}} source */
   async connectNativeShell(source) {
@@ -628,7 +655,13 @@ class SharedCoreBackend {
     try {
       this.setStartupStage("host");
       trace?.advance("ensure_host");
+      const previousHostTarget = this.desktopOwner.target;
       await this.desktopOwner.connect(source.client, options.hostHome, binary);
+      // 先附着的 Host 对 Core 可执行文件拥有权威。打包应用路径可能与暂存 Host 不同。
+      // 在发出任何 workbench 请求前核验暂存和旧版 Host 身份。
+      // 省略 binary 时由已附着的 Host 提供可执行文件。
+      // 将 Host 可执行文件传递给后续来源请求，避免 dir_A 暂存 Host 选定后仍跨边界使用 dir_B。
+      source.options.binary = await this.desktopOwner.authoritativeExecutable(binary);
       // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
         await source.init({ deferCredentials: true });
@@ -652,7 +685,7 @@ class SharedCoreBackend {
       const prepared = await source.prepareNative(options, process.env);
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
-      await this.connectNativeHost(source, prepared.options);
+      await this.connectNativeHost(source, prepared.options, previousHostTarget);
       await this.connectNativeShell(source);
       this.desktopOwner.assertOwned(source.client);
       await assertAttachable(source.client);
@@ -1592,15 +1625,20 @@ class SharedCoreBackend {
             operation,
             ...(mutation ? { requestId: randomUUID() } : {}),
           });
-        const before = readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id);
+        const readTerminal = async () =>
+          readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id);
+        const before = await readTerminal();
         if (!before) throw new Error("找不到 GUI 终端，无法确认资源清理");
         if (!before.cleanupConfirmed) {
           await call("processTerminate", true);
-          if (
-            !readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id)
-              ?.cleanupConfirmed
-          )
-            throw new Error("GUI 终端资源清理尚未确认");
+          const deadline = Date.now() + 15000;
+          for (;;) {
+            const current = await readTerminal();
+            if (!current) throw new Error("找不到 GUI 终端，无法确认资源清理");
+            if (current.cleanupConfirmed) break;
+            if (Date.now() >= deadline) throw new Error("GUI 终端资源清理尚未确认");
+            await sleep(100);
+          }
         }
         this.guiTerminals.delete(terminal.id);
         results.push({ status: "fulfilled", value: undefined });
