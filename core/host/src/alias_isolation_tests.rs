@@ -4,7 +4,7 @@ use crate::{ProjectRegistration, ProjectSource, RunOptions, StopStrategy, server
 async fn request(socket: &mut ClientSocket, method: &str, params: Value) -> Value {
     let id = uuid::Uuid::new_v4().to_string();
     let mut frame = json!({"version":1,"id":id,"method":method,"params":params});
-    if method == "library.command" {
+    if matches!(method, "library.command" | "worktree.command") {
         frame["commandId"] = json!(uuid::Uuid::new_v4());
     }
     write(socket, frame).await;
@@ -32,6 +32,9 @@ async fn check_restart() {
     let profile = base.join("profile");
     let workspace = base.join("workspace");
     let healthy = base.join("healthy");
+    let child = "c".repeat(24);
+    let checkout = base.join("checkout");
+    let creation = uuid::Uuid::new_v4().to_string();
     for p in [
         &home.join("host/projects"),
         &home.join("workbench"),
@@ -39,6 +42,8 @@ async fn check_restart() {
         &core,
         &workspace,
         &healthy,
+        &checkout,
+        &core.join("worktree-requests"),
     ] {
         storage::private_dir(p).unwrap();
     }
@@ -85,6 +90,7 @@ async fn check_restart() {
             default_binding: false,
         },
         gui(&good, &healthy),
+        gui(&child, &checkout),
     ];
     // 模拟旧版登记落盘。两份 Store 各有一条真实历史，升级与拒写均不得触碰。
     let mut preserved = Vec::new();
@@ -110,10 +116,21 @@ async fn check_restart() {
     }
     storage::write(
         &core.join("projects.json"),
-        &json!([{"id":alias,"root":workspace},{"id":good,"root":healthy}]),
+        &json!([{"id":alias,"root":workspace},{"id":good,"root":healthy},
+            {"id":child,"root":checkout,"logicalProjectId":alias,"worktreeRequestId":creation}]),
     )
     .unwrap();
     preserved.push(core.join("projects.json"));
+    let ready = core
+        .join("worktree-requests")
+        .join(format!("{creation}.json"));
+    storage::write(
+        &ready,
+        &json!({"requestId":creation,"projectId":alias,"executionProjectId":child,
+        "state":"ready","threadId":"thread","record":{"directory":checkout,"branch":"child"}}),
+    )
+    .unwrap();
+    preserved.push(ready);
     let library = core.join("library.json");
     storage::write(
         &library,
@@ -150,7 +167,7 @@ async fn check_restart() {
         assert_ne!(last_generation, client.identity().generation);
         last_generation = client.identity().generation.clone();
         let current = client.list().await.unwrap();
-        assert_eq!(current.len(), 3);
+        assert_eq!(current.len(), 4);
         assert!(registrations.iter().all(|r| current.contains(r)));
         let ticket = client.web_ticket(ELECTRON_ORIGIN).await.unwrap();
         let mut socket = browser_socket(&ticket).await;
@@ -187,8 +204,59 @@ async fn check_restart() {
         );
         assert_eq!(refused["error"]["submissionUnknown"], false);
         assert_eq!(std::fs::read(&library).unwrap(), before);
+        let list = request(
+            &mut socket,
+            "worktree.read",
+            json!({"sourceId":source,"operation":"worktreeList"}),
+        )
+        .await;
+        let snapshot = request(
+            &mut socket, "worktree.read",
+            json!({"sourceId":source,"operation":"worktreeRead","projectId":alias,"snapshotOnly":true,"requestId":creation}),
+        ).await;
+        let save = |id: &str| {
+            json!({"sourceId":source,"operation":"worktreeEnvironmentSave",
+            "projectId":id,"expectedRevision":round,"environment":{"id":"dev","name":"dev","setup":{"default":""},"cleanup":{"default":""},"actions":[]}})
+        };
+        let child_rename = request(&mut socket, "library.command", rename(&child)).await;
+        let denied = request(&mut socket, "worktree.command", save(&alias)).await;
+        let denied_child = request(&mut socket, "worktree.command", save(&child)).await;
+        assert_eq!(
+            list["result"]["projects"].as_array().unwrap().len(),
+            1,
+            "{list}"
+        );
+        assert_eq!(list["result"]["projects"][0]["id"], good);
+        assert_eq!(list["result"]["worktrees"], json!([]));
+        assert_eq!(snapshot["error"]["code"], "RESOURCE_UNAVAILABLE");
+        let delete = request(
+            &mut socket,
+            "worktree.command",
+            json!({"sourceId":source,"operation":"worktreeEnvironmentDelete","projectId":alias,
+                "expectedRevision":0,"environmentId":"dev"}),
+        )
+        .await;
+        for refusal in [child_rename, denied, denied_child, delete] {
+            assert_eq!(
+                refusal["error"]["code"], "RESOURCE_UNAVAILABLE",
+                "{refusal}"
+            );
+            assert_eq!(refusal["error"]["submissionUnknown"], false);
+        }
+        assert_eq!(std::fs::read(&library).unwrap(), before);
+        let accepted = request(&mut socket, "worktree.command", save(&good)).await;
+        assert_eq!(accepted["result"]["submissionUnknown"], false, "{accepted}");
+        assert_eq!(
+            accepted["result"]["receipt"]["environmentRevision"],
+            round + 1
+        );
         let result = request(&mut socket, "library.command", rename(&good)).await;
         assert_eq!(result["result"]["submissionUnknown"], false, "{result}");
+        assert!(
+            result["result"]["receipt"]["projects"]
+                .get(&alias)
+                .is_none()
+        );
         let saved: Value = storage::read(&library).unwrap();
         assert_eq!(saved["projects"][&good]["title"], "updated");
         assert_eq!(saved["projects"][&alias]["title"], "original");

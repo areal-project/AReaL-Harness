@@ -76,7 +76,9 @@ fn storage_targets(
 fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     let home = super::library_store::source_home(host, source)?;
 
-    let mut targets: BTreeMap<_, _> = super::worktree_catalog::saved_projects(&home)?
+    let isolation = super::worktree_catalog::Isolation::load(host, source)?;
+    let mut targets: BTreeMap<_, _> = isolation
+        .projects(&home)?
         .into_iter()
         .map(|row| {
             let alias = row["id"].as_str().unwrap().to_owned();
@@ -98,18 +100,11 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         .values()
         .map(|slot| (slot.registration.clone(), slot.state.clone()))
         .collect();
-    let aliases: BTreeMap<_, _> = host
-        .migration
-        .workbench_bindings(
-            source,
-            &registrations
-                .iter()
-                .map(|(registration, _)| registration.clone())
-                .collect::<Vec<_>>(),
-        )?
-        .into_iter()
-        .collect();
+    let aliases: BTreeMap<_, _> = isolation.bindings(host, source)?.into_iter().collect();
     for (registration, state) in registrations {
+        if isolation.canonical.contains(&registration.project_id) {
+            continue;
+        }
         let owned = host.migration.project_uses_source(
             &registration,
             host.project_uses_shared_config(&registration),
@@ -311,26 +306,26 @@ impl Providers {
         request: &Value,
     ) -> Result<Value> {
         let _guard = self.writing.lock().await;
+        // 写前验证当前投影；凭据处理可让出执行权，配置落盘后重新核对目标。
+        targets(host, source)?;
         let target = super::provider_config::write(host, source, command, request).await?;
         if matches!(request["operation"].as_str(), Some("save" | "apply"))
             || request["operation"]
                 .as_str()
                 .is_some_and(|op| op.ends_with("AndApply"))
         {
-            for target_project in targets(host, source)?
+            for target_project in targets(host, source)
+                .context("SUBMISSION_UNKNOWN")?
                 .iter()
                 .filter(|target| !target.id.is_empty())
             {
-                host.schedules.connections.request_model_application(
-                    host,
-                    &target_project.id,
-                    source,
-                    command,
-                    &target,
-                )?;
+                host.schedules
+                    .connections
+                    .request_model_application(host, &target_project.id, source, command, &target)
+                    .context("SUBMISSION_UNKNOWN")?;
             }
         }
-        self.read(host, source)
+        self.read(host, source).context("SUBMISSION_UNKNOWN")
     }
     pub(super) async fn authorize_storage(
         self: &Rc<Self>,
@@ -482,10 +477,10 @@ impl Providers {
         self.read(host, source)
     }
     pub(super) fn read(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
+        let targets = targets(host, source)?;
         let options = host.gateway.workbench.utility_options(source)?;
         super::provider_config::import_saved_configuration(host, source, &options)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
-        let targets = targets(host, source)?;
         let stamp = stamp(host, source, &catalog)?;
         let execution = execution_stamp(host, &targets);
         let project_executions = project_execution_stamps(host, &targets);

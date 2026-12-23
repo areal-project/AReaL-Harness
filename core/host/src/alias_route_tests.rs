@@ -1,0 +1,246 @@
+use super::*;
+use crate::{
+    ProjectRegistration, ProjectSource,
+    server::{Slot, library_service, session_commands, worktree_catalog},
+};
+
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
+const C: &str = "cccccccccccccccccccccccc";
+const H: &str = "bbbbbbbbbbbbbbbbbbbbbbbb";
+const REQUEST: &str = "11111111-1111-4111-8111-111111111111";
+
+fn twins(root: &Path) -> (Rc<Host>, String) {
+    let (mut host, mut input, source) = resumable_host(root);
+    input.options["configHome"] = json!(root.join(".areal"));
+    let vault = crate::vault::Vault::isolated_files(&host.home);
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+        .unwrap()
+        .vault = vault;
+    host.gateway
+        .workbench
+        .set_test_source_and_options(&source, input.options);
+    let home = root.join("data");
+    let mut rows = Vec::new();
+    let mut slots = host.slots.borrow_mut();
+    slots.clear();
+    for (id, alias) in [("gui", A), (A, A), ("child", C), ("healthy", H)] {
+        let workspace = root.join(alias);
+        let gui = id != A;
+        let registration = ProjectRegistration {
+            project_id: id.into(),
+            workspace: workspace.clone(),
+            data_dir: home.join(id).join("state"),
+            source: if gui {
+                ProjectSource::Gui {
+                    profile: root.join("profile"),
+                    legacy_project_id: alias.into(),
+                }
+            } else {
+                ProjectSource::Cli
+            },
+            default_binding: gui,
+        };
+        storage::private_dir(&workspace).unwrap();
+        storage::private_dir(&registration.data_dir).unwrap();
+        slots.insert(id.into(), Slot::imported(registration));
+        if gui {
+            let mut row = json!({"id":alias,"root":workspace});
+            if alias == C {
+                row["logicalProjectId"] = json!(A);
+                row["worktreeRequestId"] = json!(REQUEST);
+            }
+            rows.push(row);
+        }
+    }
+    drop(slots);
+    storage::write(&home.join("projects.json"), &rows).unwrap();
+    storage::private_dir(&home.join("worktree-requests")).unwrap();
+    storage::write(
+        &home
+            .join("worktree-requests")
+            .join(format!("{REQUEST}.json")),
+        &json!({
+            "kind":"thread","requestId":REQUEST,"projectId":A,"executionProjectId":C,
+            "threadId":"t","state":"ready","record":{"directory":root.join(C),"branch":"child"}
+        }),
+    )
+    .unwrap();
+    storage::write(
+        &home.join("library.json"),
+        &json!({"projects":{A:{"title":"original"},C:{"title":"child"},H:{"title":"healthy"}},
+        "projectOrder":[A,H],"sidebarThreadOrder":[format!("{A}:t"),format!("{H}:u")],
+        "threads":{format!("{A}:t"):{"unread":true},format!("{H}:u"):{"unread":true}}}),
+    )
+    .unwrap();
+    (host, source)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn catalog_keeps_only_healthy_model_targets_and_intents() {
+    tokio::task::LocalSet::new()
+        .run_until(check_model_targets())
+        .await;
+}
+
+async fn check_model_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    storage::private_dir(&root.join(".areal")).unwrap();
+    std::fs::write(root.join(".areal/config.toml"),"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/custom/'\nprotocol='responses'\napi_key_env='CLI_FIXTURE_KEY'\nmodels=[{id='fixture'}]\n").unwrap();
+    let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
+    let initial = backend_read(&host, "web:fixture", &list).await.unwrap();
+    assert_eq!(initial["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["projects"][0]["projectId"], H);
+    let command = uuid::Uuid::new_v4().to_string();
+    let save = json!({"method":"providers.command","commandId":command,"params":{"sourceId":source,
+            "operation":"saveAndApply","expectedRevision":initial["revision"],
+            "provider":{"id":"fixture","name":"Updated","baseUrl":"https://example.invalid/custom/","protocol":"responses",
+                "models":[{"id":"fixture","enabled":true}],"enabled":true}}});
+    let result = backend_command(&host, "web:fixture", &save).await.unwrap();
+    assert_eq!(result["submissionUnknown"], false);
+    assert_eq!(result["receipt"]["data"][0]["name"], "Updated");
+    assert_eq!(
+        backend_command(&host, "web:fixture", &save).await.unwrap(),
+        result
+    );
+    for id in ["gui", A, "child", "healthy"] {
+        let (_, intents) = host
+            .journal
+            .native_snapshot(&format!(
+                "model-configuration-{}",
+                storage::digest(id.as_bytes())
+            ))
+            .unwrap();
+        assert_eq!(intents["outcomes"][&command].is_object(), id == "healthy");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn hooks_validate_projection_before_replacing_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let home = root.join("data");
+    let path = home.join("tool-extensions.json");
+    let revision = storage::digest(&serde_json::to_vec(&json!([path, "{}", true])).unwrap());
+    let save = json!({"operation":"hooksSave","expectedRevision":revision,"hooks":[]});
+    let resources = &host.gateway.workbench.resources;
+    let projects = home.join("projects.json");
+    let mut rows: Vec<Value> = storage::read(&projects).unwrap();
+    rows.push(json!({"id":"unknown","root":root}));
+    storage::write(&projects, &rows).unwrap();
+    assert!(resources.command(&host, &source, &save).await.is_err());
+    assert!(!path.exists(), "failed hooksSave replaced the file");
+    rows.pop();
+    storage::write(&projects, &rows).unwrap();
+    let saved = resources.command(&host, &source, &save).await.unwrap();
+    assert_eq!(saved["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["projects"][0]["projectId"], H);
+    assert_eq!(
+        resources
+            .command(&host, &source, &json!({"operation":"hooks"}))
+            .await
+            .unwrap(),
+        saved
+    );
+    assert!(path.is_file());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ready_child_cannot_recover_a_quarantined_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let (host, source) = twins(&temp.path().canonicalize().unwrap());
+    for request in [
+        json!({"projectId":A,"executionProjectId":C}),
+        json!({"projectId":C}),
+        json!({"projectId":A,"threadId":"t"}),
+        json!({"projectId":A,"requestId":REQUEST}),
+    ] {
+        let result =
+            session_commands::resolve_project_scope(&host, &source, &request, true, false).await;
+        assert_eq!(
+            result.err().map(|e| e.to_string()).as_deref(),
+            Some("RESOURCE_UNAVAILABLE"),
+            "{request}"
+        );
+    }
+    assert!(
+        worktree_catalog::bind_thread_target(&host, &source, A, REQUEST, json!({}))
+            .await
+            .is_err()
+    );
+    let connect = session_commands::connect(
+        &host,
+        &source,
+        &json!({"projectId":C,"resumeScheduling":true}),
+        true,
+    )
+    .await;
+    assert_eq!(connect.unwrap_err().to_string(), "RESOURCE_UNAVAILABLE");
+    assert_eq!(host.slots.borrow()["child"].state, "stopped");
+    let healthy = session_commands::resolve_project_scope(
+        &host,
+        &source,
+        &json!({"projectId":H}),
+        true,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(healthy.canonical_id, "healthy");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn callbacks_leave_quarantined_metadata_untouched() {
+    tokio::task::LocalSet::new()
+        .run_until(check_callbacks())
+        .await;
+}
+
+async fn check_callbacks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let path = root.join("data/library.json");
+    let before = std::fs::read(&path).unwrap();
+    library_service::core_event(
+        &host,
+        "child",
+        &json!({"method":"turn/completed","params":{"threadId":"t","turnId":"late"}}),
+    )
+    .unwrap();
+    library_service::record_summaries(&host, &source, C, &[json!({"id":"t"})]).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    library_service::record_scheduled_baseline(
+        &host,
+        "child",
+        &[json!({"mode":"scheduled","runs":[{"status":"completed","id":"run","threadId":"t"}]})],
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let visible = library_service::command(&host, &source, json!({"operation":"markAllRead"}))
+        .await
+        .unwrap();
+    assert!(visible["projects"].get(A).is_none());
+    assert!(visible["projects"].get(C).is_none());
+    assert!(visible["threads"].get(format!("{A}:t")).is_none());
+    assert_eq!(visible["projects"][H]["title"], "healthy");
+    assert_eq!(visible["projectOrder"], json!([H]));
+    assert_eq!(visible["sidebarThreadOrder"], json!([format!("{H}:u")]));
+    library_service::command(
+        &host,
+        &source,
+        json!({"operation":"orderProject","projectId":H}),
+    )
+    .await
+    .unwrap();
+    let saved: Value = storage::read(&path).unwrap();
+    assert_eq!(saved["projectOrder"], json!([A, H]));
+    assert_eq!(saved["threads"][format!("{A}:t")]["unread"], true);
+    assert_eq!(saved["threads"][format!("{H}:u")]["unread"], false);
+    library_service::record_summaries(&host, &source, H, &[json!({"id":"u"})]).unwrap();
+    let saved: Value = storage::read(&path).unwrap();
+    assert_eq!(saved["projects"][H]["navigationSummaries"][0]["id"], "u");
+}

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(super) struct ContextView {
     pub projects: Vec<Value>,
+    pub isolated: std::collections::BTreeSet<String>,
     pub summaries: BTreeMap<String, Vec<String>>,
     pub readable: Vec<(String, String)>,
 }
@@ -210,8 +211,14 @@ pub(super) fn apply(state: &mut Value, request: &Value, view: &ContextView) -> R
                 .remove(section.unwrap())["id"]
                 .clone();
             for field in ["projects", "threads"] {
-                for entry in state[field].as_object_mut().unwrap().values_mut() {
+                for (key, entry) in state[field].as_object_mut().unwrap() {
                     if entry["sectionId"] == id {
+                        let project = if field == "threads" {
+                            key.split_once(':').map_or(key.as_str(), |(p, _)| p)
+                        } else {
+                            key
+                        };
+                        ensure!(!view.isolated.contains(project), "RESOURCE_UNAVAILABLE");
                         remove(entry, "sectionId");
                     }
                 }
@@ -254,7 +261,13 @@ pub(super) fn apply(state: &mut Value, request: &Value, view: &ContextView) -> R
             }
         }
         "markAllRead" => {
-            for entry in state["threads"].as_object_mut().unwrap().values_mut() {
+            for (key, entry) in state["threads"].as_object_mut().unwrap() {
+                if key
+                    .split_once(':')
+                    .is_some_and(|(id, _)| view.isolated.contains(id))
+                {
+                    continue;
+                }
                 entry["unread"] = json!(false);
             }
         }
@@ -262,12 +275,19 @@ pub(super) fn apply(state: &mut Value, request: &Value, view: &ContextView) -> R
             meta(state, "projects", project.unwrap())["hidden"] = json!(request["hidden"] == true)
         }
         "orderProject" => {
-            state["projectOrder"] = reorder(
-                ids(&state["projectOrder"])?,
-                view.projects(),
-                project.unwrap(),
-                before,
-            )?
+            let current = ids(&state["projectOrder"])?;
+            let mut available = view.projects();
+            ensure!(
+                before.is_none_or(|id| !view.isolated.contains(id)),
+                "RESOURCE_UNAVAILABLE"
+            );
+            available.extend(
+                current
+                    .iter()
+                    .filter(|id| view.isolated.contains(*id))
+                    .cloned(),
+            );
+            state["projectOrder"] = reorder(current, available, project.unwrap(), before)?
         }
         "orderThread" => {
             let current = state["projects"][project.unwrap()]

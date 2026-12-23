@@ -116,6 +116,113 @@ fn stable_id(value: &str) -> String {
         &hash[20..32]
     )
 }
+#[derive(Default)]
+pub(super) struct Isolation {
+    pub aliases: BTreeSet<String>,
+    pub canonical: BTreeSet<String>,
+}
+
+impl Isolation {
+    pub(super) fn load(host: &Host, source: &str) -> Result<Self> {
+        if source == "host" {
+            return Ok(Self::default());
+        }
+        let registrations = host.registrations();
+        let Some(nav) = host
+            .migration
+            .navigation_sources(&registrations)?
+            .into_iter()
+            .find(|nav| nav.source_id == source && !nav.conflicting_aliases.is_empty())
+        else {
+            return Ok(Self::default());
+        };
+        let rows = saved_projects(&nav.core_home)?;
+        let aliases = nav.isolated_aliases(
+            rows.iter()
+                .filter_map(|row| Some((row["id"].as_str()?, row["logicalProjectId"].as_str()?))),
+        );
+        // 来源投影覆盖全部当前登记；冲突双方在绑定阶段就已移除，不能再由设备别名旁路选中。
+        let visible: BTreeSet<_> = nav
+            .bindings
+            .iter()
+            .filter(|b| !aliases.contains(&b.alias))
+            .map(|b| &b.project_id)
+            .collect();
+        let canonical = registrations
+            .into_iter()
+            .map(|r| r.project_id)
+            .filter(|id| !visible.contains(id))
+            .collect();
+        Ok(Self { aliases, canonical })
+    }
+
+    pub(super) fn check(&self, alias: &str) -> Result<()> {
+        ensure!(!self.aliases.contains(alias), "RESOURCE_UNAVAILABLE");
+        Ok(())
+    }
+
+    fn allows(&self, record: &Value) -> bool {
+        ["projectId", "executionProjectId"].iter().all(|key| {
+            record[*key]
+                .as_str()
+                .is_none_or(|alias| !self.aliases.contains(alias))
+        })
+    }
+
+    pub(super) fn projects(&self, home: &Path) -> Result<Vec<Value>> {
+        Ok(saved_projects(home)?
+            .into_iter()
+            .filter(|row| !self.aliases.contains(row["id"].as_str().unwrap()))
+            .collect())
+    }
+
+    pub(super) fn bindings(&self, host: &Host, source: &str) -> Result<Vec<(String, String)>> {
+        let mut bindings = host
+            .migration
+            .workbench_bindings(source, &host.registrations())?;
+        bindings
+            .retain(|(id, alias)| !self.canonical.contains(id) && !self.aliases.contains(alias));
+        Ok(bindings)
+    }
+
+    pub(super) fn resolve(
+        &self,
+        host: &Host,
+        source: &str,
+        alias: &str,
+    ) -> Result<ProjectRegistration> {
+        if source == "host" {
+            return host
+                .slots
+                .borrow()
+                .get(alias)
+                .map(|slot| slot.registration.clone())
+                .context("RESOURCE_UNAVAILABLE");
+        }
+        self.check(alias)?;
+        let registrations = host.registrations();
+        // 设备授权和已落盘的引用仍使用来源别名；原生 CLI 工作区同时可用其登记 ID 定位。
+        let bindings = if registrations
+            .iter()
+            .any(|r| r.project_id == alias && matches!(r.source, ProjectSource::Cli))
+        {
+            host.migration.workbench_bindings(source, &registrations)?
+        } else {
+            host.migration.remote_bindings(source, &registrations)?
+        };
+        let mut matches = bindings.iter().filter(|(_, name)| name == alias);
+        let (id, _) = matches.next().context("RESOURCE_UNAVAILABLE")?;
+        ensure!(
+            matches.next().is_none() && !self.canonical.contains(id),
+            "RESOURCE_UNAVAILABLE"
+        );
+        registrations
+            .into_iter()
+            .find(|r| &r.project_id == id)
+            .context("RESOURCE_UNAVAILABLE")
+    }
+}
+
 fn source_projects(host: &Host, source: &str, home: &Path) -> Result<Vec<Value>> {
     let mut saved = saved_projects(home)?;
     if source == "host" {
@@ -180,12 +287,11 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
             && slot.registration.default_binding
             && slot.registration.project_id != project_id
     });
-    let registrations: Vec<_> = host
-        .slots
-        .borrow()
-        .values()
-        .map(|slot| slot.registration.clone())
-        .collect();
+    let registrations = host.registrations();
+    ensure!(
+        !Isolation::load(host, source)?.aliases.contains(&alias),
+        crate::wire::error("aliasConflict", "project alias is isolated")
+    );
     let matching: Vec<_> = host
         .migration
         .workbench_bindings(source, &registrations)?
@@ -246,36 +352,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
     Ok(json!({"projectId":alias}))
 }
 pub(super) fn project(host: &Host, source: &str, alias: &str) -> Result<ProjectRegistration> {
-    if source == "host" {
-        return host
-            .slots
-            .borrow()
-            .get(alias)
-            .map(|slot| slot.registration.clone())
-            .context("RESOURCE_UNAVAILABLE");
-    }
-    let registrations: Vec<_> = host
-        .slots
-        .borrow()
-        .values()
-        .map(|slot| slot.registration.clone())
-        .collect();
-    // 设备授权和已落盘的引用仍使用来源别名；原生 CLI 工作区同时可用其登记 ID 定位。
-    let bindings = if registrations
-        .iter()
-        .any(|r| r.project_id == alias && matches!(r.source, ProjectSource::Cli))
-    {
-        host.migration.workbench_bindings(source, &registrations)?
-    } else {
-        host.migration.remote_bindings(source, &registrations)?
-    };
-    let mut matches = bindings.iter().filter(|(_, name)| name == alias);
-    let (id, _) = matches.next().context("RESOURCE_UNAVAILABLE")?;
-    ensure!(matches.next().is_none(), "RESOURCE_UNAVAILABLE");
-    registrations
-        .into_iter()
-        .find(|r| &r.project_id == id)
-        .context("RESOURCE_UNAVAILABLE")
+    Isolation::load(host, source)?.resolve(host, source, alias)
 }
 
 /// 会话操作沿既有归属索引与创建记录定位执行工作树，不把逻辑项目当成执行实例。
@@ -286,6 +363,8 @@ pub(super) async fn thread_project(
     thread: &str,
 ) -> Result<String> {
     let home = super::library_store::source_home(host, source)?;
+    let isolation = Isolation::load(host, source)?;
+    isolation.check(requested)?;
     let rows = saved_projects(&home)?;
     let original = rows
         .iter()
@@ -346,6 +425,7 @@ pub(super) async fn thread_project(
     }
     ensure!(matches.len() <= 1, "RESOURCE_UNAVAILABLE");
     if let Some(alias) = matches.into_iter().next() {
+        isolation.check(&alias)?;
         return Ok(alias);
     }
     ensure!(
@@ -564,7 +644,9 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
     }
     let home = super::library_store::source_home(host, source)?;
     let library = library(&home)?;
-    let rows = source_projects(host, source, &home)?;
+    let isolation = Isolation::load(host, source)?;
+    let mut rows = source_projects(host, source, &home)?;
+    rows.retain(|row| !isolation.aliases.contains(row["id"].as_str().unwrap()));
     let default_root = host.home.join("worktrees");
     match required(&params, "operation")? {
         "worktreeList" => {
@@ -574,7 +656,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
             }).collect();
             let worktrees: Vec<_> = operations(&home)?
                 .into_iter()
-                .filter(|row| row.get("record").is_some())
+                .filter(|row| row.get("record").is_some() && isolation.allows(row))
                 .map(|mut row| {
                     row["directory"] = row["record"]["directory"].clone();
                     row["branch"] = row["record"]["branch"].clone();
@@ -588,6 +670,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
         }
         "worktreeRead" => {
             let logical = required(&params, "projectId")?;
+            isolation.check(logical)?;
             let id = required(&params, "requestId")?;
             let canonical = uuid::Uuid::parse_str(id)?.to_string();
             if !home
@@ -598,6 +681,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, mut params: Value) -> Re
                 return Ok(json!({"state":"missing"}));
             }
             let mut value = record(&home, id, logical)?;
+            ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
             if params["snapshotOnly"] == true {
                 return Ok(value);
             }
@@ -717,6 +801,9 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
     let home = super::library_store::source_home(host, source)?;
     let operation = required(&params, "operation")?.to_owned();
     if operation == "worktreeSettings" || operation.starts_with("worktreeEnvironment") {
+        if operation != "worktreeSettings" {
+            project(host, source, required(&params, "projectId")?)?;
+        }
         let value =
             super::library_store::change(host, source, |state| preference_change(state, &params))?;
         return Ok(if operation == "worktreeSettings" {
@@ -726,8 +813,14 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
         });
     }
     let alias = required(&params, "projectId")?.to_owned();
-    let source_project = project(host, source, &alias)?;
+    let isolation = Isolation::load(host, source)?;
+    let source_project = isolation.resolve(host, source, &alias)?;
     let id = uuid::Uuid::parse_str(required(&params, "requestId")?)?.to_string();
+    let existing = |creation: &str| -> Result<Value> {
+        let value = record(&home, creation, &alias)?;
+        ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
+        Ok(value)
+    };
     match operation.as_str() {
         "worktreeCreate" => {
             let library = library(&home)?;
@@ -742,7 +835,12 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
             {
                 parameters["ref"] = value.clone();
             }
-            if let Ok(original) = record(&home, &id, &alias) {
+            if home
+                .join("worktree-requests")
+                .join(format!("{id}.json"))
+                .try_exists()?
+            {
+                let original = existing(&id)?;
                 ensure!(original["parameters"] == parameters, "COMMAND_CONFLICT");
                 return Ok(original);
             }
@@ -820,7 +918,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
         "worktreeCancel" => {
             let creation = required(&params, "worktreeRequestId")
                 .or_else(|_| required(&params, "requestId"))?;
-            let mut value = record(&home, creation, &alias)?;
+            let mut value = existing(creation)?;
             if !begin_cancel(&mut value) {
                 return Ok(value);
             }
@@ -833,7 +931,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
         "worktreeOpen" => {
             let creation = required(&params, "worktreeRequestId")
                 .or_else(|_| required(&params, "requestId"))?;
-            let mut value = record(&home, creation, &alias)?;
+            let mut value = existing(creation)?;
             if value["state"] == "ready" {
                 return Ok(
                     json!({"projectId":alias,"threadId":value["threadId"],"root":value["record"]["directory"]}),
@@ -849,7 +947,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
                 binding["agentProfile"] = serde_json::to_value(reference)?;
             }
             let result = bind_thread_target(host, source, &alias, creation, binding).await?;
-            let mut finished = record(&home, creation, &alias)?;
+            let mut finished = existing(creation)?;
             if finished["state"] != "ready" {
                 return Ok(finished);
             }
@@ -862,7 +960,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
 
         "worktreeDelete" => {
             let creation = required(&params, "worktreeRequestId")?.to_owned();
-            let mut value = record(&home, &creation, &alias)?;
+            let mut value = existing(&creation)?;
             if value["deleted"] == true {
                 return Ok(value);
             }
@@ -1053,7 +1151,7 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, mut params: Value) ->
         }
         "worktreeAction" => {
             let creation = required(&params, "worktreeRequestId")?;
-            let mut value = record(&home, creation, &alias)?;
+            let mut value = existing(creation)?;
             ensure!(
                 value["state"] == "ready" && value["deleted"] != true,
                 "worktree environment unavailable"
@@ -1526,6 +1624,7 @@ async fn register_target(
     } else {
         execution_alias.as_str()
     };
+    Isolation::load(host, source)?.check(saved_alias)?;
     let existing_rows = saved_projects(home)?;
     if let Some(existing) = existing_rows.iter().find(|row| row["id"] == saved_alias) {
         ensure!(
@@ -1763,6 +1862,8 @@ pub(super) async fn prepare_thread_target(
     input: Value,
 ) -> Result<Value> {
     host.admission()?;
+    let isolation = Isolation::load(host, source)?;
+    isolation.check(logical)?;
     let home = super::library_store::source_home(host, source)?;
     let id = uuid::Uuid::parse_str(required(&input, "requestId")?)?.to_string();
     let signature = thread_signature(&input);
@@ -1780,6 +1881,7 @@ pub(super) async fn prepare_thread_target(
     }
     let mut value = match record(&home, &id, logical) {
         Ok(value) => {
+            ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
             ensure!(
                 value["kind"] == "thread" && value["parameters"] == signature,
                 "COMMAND_CONFLICT"
@@ -1885,8 +1987,11 @@ pub(super) async fn bind_thread_target_with_lease(
     browser_lease: Option<&str>,
     pending: Option<super::browser_service::PendingPageBind>,
 ) -> Result<Value> {
+    let isolation = Isolation::load(host, source)?;
+    isolation.check(logical)?;
     let home = super::library_store::source_home(host, source)?;
     let mut value = record(&home, id, logical)?;
+    ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
     if value["state"] == "ready" {
         return Ok(json!({"threadId":value["threadId"],"requestId":id}));
     }
@@ -2055,12 +2160,15 @@ pub(super) async fn read_thread_target(
     logical: &str,
     input: Value,
 ) -> Result<Value> {
+    let isolation = Isolation::load(host, source)?;
+    isolation.check(logical)?;
     let home = super::library_store::source_home(host, source)?;
     let id = uuid::Uuid::parse_str(required(&input, "requestId")?)?.to_string();
     let mut value = match record(&home, &id, logical) {
         Ok(value) => value,
         Err(_) => return Ok(json!({"state":"unknown"})),
     };
+    ensure!(isolation.allows(&value), "RESOURCE_UNAVAILABLE");
     if value["kind"] != "thread" || value["parameters"] != thread_signature(&input) {
         return Ok(json!({"state":"unknown"}));
     }
@@ -2100,8 +2208,10 @@ pub(super) async fn auto_cleanup(host: &Rc<Host>, source: &str) -> Result<()> {
     if config["autoCleanup"] != true {
         return Ok(());
     }
+    let isolation = Isolation::load(host, source)?;
     let mut retained: Vec<_> = operations(&home)?
         .into_iter()
+        .filter(|value| isolation.allows(value))
         .filter(|value| value.get("record").is_some() && value["deleted"] != true)
         .collect();
     let mut excess = retained
