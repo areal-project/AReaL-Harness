@@ -3539,7 +3539,11 @@ async fn gui_ensure_keeps_historical_managed_revisions_and_refreshes_saved_envir
         initial.options.desktop_config = Some(historical);
         let (_, mut old) = crate::launch::prepare(&host.home,&host.bin,&registration,&initial,&Default::default()).unwrap();
         old.schedule_preparation = None;
-        old.environment.insert("SSL_CERT_FILE".into(),root.join("expired.pem").display().to_string());
+        // 宿主可能继承有效 CA，先从当前网络配置独立取得预期值。
+        let network = host.gateway.workbench.model_network(&host, &source).await.unwrap();
+        let expected = crate::network::launch_environment(network, path.parent().unwrap()).unwrap();
+        let expired = root.join("expired.pem").display().to_string();
+        old.environment.insert("SSL_CERT_FILE".into(), expired.clone());
         storage::write(&path,&old).unwrap();
         let original = std::fs::read(old.deployment_path.as_ref().unwrap()).unwrap();
         assert_eq!(prior["skills"].as_array().unwrap().len(),2);
@@ -3555,7 +3559,10 @@ async fn gui_ensure_keeps_historical_managed_revisions_and_refreshes_saved_envir
         assert_eq!(std::fs::read(saved.deployment_path.as_ref().unwrap()).unwrap(),original);
         let hooks:Value = storage::read(Path::new(&saved.environment["AREAL_HARNESS_TOOL_EXTENSIONS"])).unwrap();
         assert_eq!(hooks,current);
-        assert!(!saved.environment.contains_key("SSL_CERT_FILE"));
+        assert!(!saved.environment.values().any(|value| value == &expired), "stale TLS path retained");
+        for key in areal_config::TLS_ENV_VARS {
+            assert!(saved.environment.get(key) == expected.get(key), "unexpected TLS setting for {key}");
+        }
         let refreshed = crate::schedule_resources::materialize(&host.home,&registration,&saved).unwrap();
         let deployment:Value = storage::read(&refreshed.deployment_path).unwrap();
         assert_eq!(deployment["skills"].as_array().unwrap().len(),2);
