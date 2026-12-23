@@ -166,11 +166,13 @@ export function PluginCenter(options: PluginCenterProps) {
       : route.kind === "skill"
         ? route.skill.name
         : t("settings.pluginCenter.plugins");
-  const projectName = project?.name || project?.root?.split(/[\\/]/).pop();
+  const projectName = project?.projectless
+    ? t("common.conversation.projectless")
+    : project?.name || project?.root?.split(/[\\/]/).pop();
   const projectContext = project && (
-    <TitleTooltip title={project.root}>
+    <TitleTooltip title={project.projectless ? projectName : project.root}>
       <span className="plugin-management-context">
-        {workspace
+        {workspace || project.projectless
           ? projectName
           : t("settings.pluginCenter.managedProjectName", { name: projectName })}
       </span>

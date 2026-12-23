@@ -2,7 +2,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { realpathSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const { basename, dirname, join, resolve } = require("node:path");
 const { homedir } = require("node:os");
 const bootstrap = require("./space-bootstrap.cjs");
 // 独立应用身份避免接管旧安装；开发版按工作树隔离。
@@ -23,6 +23,19 @@ function configureUserData(app, env = process.env) {
 function serviceHome(app) {
   return process.env.AREAL_CORE_HOME || join(app.getPath("userData"), "areal-core");
 }
+/** 首次启动时目录可能尚未创建，预检和后续启动必须使用同一路径。
+ * @param {string} path @returns {string}
+ */
+function canonicalHome(path) {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT") || parent === path)
+      throw error;
+    return join(canonicalHome(parent), basename(path));
+  }
+}
 /** @param {import('electron').App} app */
 function serviceOptions(app) {
   // 配置文件参与后台身份；环境变量选择也必须固定，避免新窗口复用另一份配置的后台。
@@ -40,7 +53,9 @@ function serviceOptions(app) {
             .slice(0, 12),
         )
       : join(process.env.AREAL_CORE_USER_HOME || homedir(), ".areal");
-  const configHome = resolve(process.env.AREAL_HARNESS_HOME || defaultHostHome);
+  const configHome = process.env.AREAL_HARNESS_HOME
+    ? resolve(process.env.AREAL_HARNESS_HOME)
+    : canonicalHome(resolve(defaultHostHome));
   return {
     binary: bootstrap.resolveCoreBinary({
       explicit:
@@ -51,9 +66,7 @@ function serviceOptions(app) {
     }),
     home: serviceHome(app),
     guiProfile: app.getPath("userData"),
-    hostHome: resolve(
-      process.env.AREAL_HARNESS_SERVICE_HOME || process.env.AREAL_HARNESS_HOME || defaultHostHome,
-    ),
+    hostHome: resolve(process.env.AREAL_HARNESS_SERVICE_HOME || configHome),
     applicationOwner: process.env.AREAL_GUI_OWNER
       ? require("@areal/workbench/node/application-owner").parseOwner(process.env.AREAL_GUI_OWNER)
       : undefined,
@@ -62,7 +75,7 @@ function serviceOptions(app) {
       process.env.AREAL_HARNESS_SERVICE_HOME ||
       process.env.AREAL_HARNESS_HOME ||
       (app.isPackaged === false
-        ? defaultHostHome
+        ? configHome
         : join(
             app.getPath("home"),
             ".areal",
