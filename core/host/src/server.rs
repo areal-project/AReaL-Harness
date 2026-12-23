@@ -3793,11 +3793,26 @@ impl Host {
         inputs
             .credential_names
             .retain(|name| !deferred_credentials.contains(name) || overrides.contains_key(name));
-        if using_saved_inputs
-            && current
-                .as_ref()
-                .is_none_or(|service| service.state == State::Stopped)
+        let stopped = current
+            .as_ref()
+            .is_none_or(|service| service.state == State::Stopped);
+        if inputs.schedule_preparation.is_none()
+            && matches!(registration.source, crate::ProjectSource::Gui { .. })
         {
+            // 只有原请求决定启动权限，补全调度描述失败不能拒绝原本合法的启动。
+            if let Err(cause) = gui_project::recover_schedule_preparation(
+                self,
+                &registration,
+                &mut inputs,
+                stopped,
+                using_saved_inputs,
+            )
+            .await
+            {
+                execution_preparation::trace_failure("gui.schedule.recovery", &cause);
+            }
+            self.admission()?;
+        } else if using_saved_inputs && stopped {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
         let mut prepared = launch::prepare_activation(
