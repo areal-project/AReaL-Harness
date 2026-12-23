@@ -329,13 +329,63 @@ class CiContracts(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             scope.git(root, "commit", "-qam", "staged Host")
             sha = scope.git(root, "rev-parse", "HEAD").decode().strip()
-            tests = [
-                i
-                for i in local.candidate_plan(root, sha)["items"]
-                if "test:host-matrix" in i["command"]
-            ]
+            plan = local.candidate_plan(root, sha)
+            tests = [i for i in plan["items"] if "test:host-matrix" in i["command"]]
             self.assertEqual(len(tests), 1)
             self.assertIn("gui-core-build", tests[0]["dependsOn"])
+
+            # 固定三个实际计划项，避免其他未运行的检查掩盖此处的门禁结果。
+            selected = {"portable:desktop", "gui-core-build", "staged-host"}
+            plan["items"] = [item for item in plan["items"] if item["id"] in selected]
+            plan["planHash"] = scope.canonical_plan_hash(plan)
+            desktop = next(i for i in plan["items"] if i["id"] == "portable:desktop")
+            core = root / "target/debug/areal"
+            core.parent.mkdir(parents=True)
+            core.touch(mode=0o755)
+            dist = root / "clients/gui/packages/client/dist/node/host-client.cjs"
+            dist.parent.mkdir(parents=True)
+            for exit_code in (1, 0):
+                dist.write_text("previous")
+                observed = []
+
+                def run(command, **kwargs):
+                    if command == desktop["command"]:
+                        if not exit_code:
+                            dist.write_text("current")
+                        return subprocess.CompletedProcess(command, exit_code)
+                    if command == tests[0]["command"]:
+                        observed.append(dist.read_text())
+                    return subprocess.CompletedProcess(command, 0)
+
+                with (
+                    self.subTest(desktop_exit=exit_code),
+                    patch.dict(os.environ, AREAL_CORE_BIN=str(core)),
+                    patch.object(local.preflight, "artifacts", return_value={}),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    report = local.preflight.run_plan(
+                        plan,
+                        root,
+                        plan["items"],
+                        Path(directory) / f"out-{exit_code}",
+                        platform="darwin",
+                        runner=run,
+                        capability_probe=lambda *_: {"python3", "native-runtime", "node-24.22.1"},
+                        input_probe=lambda: plan["source"]["inputHash"],
+                    )
+                    rows = {r["id"]: r for r in report["results"]}
+                    self.assertEqual(rows["gui-core-build"]["status"], "passed")
+                    self.assertEqual(rows["portable:desktop"]["exitCode"], exit_code)
+                    if exit_code:
+                        self.assertEqual(report["status"], "failed")
+                        self.assertTrue(local.failures(plan, report))
+                        self.assertEqual(observed, [])
+                        self.assertEqual(rows["staged-host"]["status"], "blocked")
+                        self.assertEqual(rows["staged-host"]["blockedBy"], ["portable:desktop"])
+                    else:
+                        self.assertEqual(observed, ["current"])
+                        self.assertEqual(rows["staged-host"]["status"], "passed")
+                        self.assertEqual(local.failures(plan, report), [])
 
     def test_ci_reverse_dependencies_and_nextest(self):
         paths = ["core/engine/src/lib.rs"]

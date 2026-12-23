@@ -88,7 +88,7 @@ def candidate_plan(root, sha):
                 **extra(
                     "staged-host",
                     ["pnpm", "--dir", "clients/gui", "run", "test:host-matrix"],
-                    ("gui-core-build",),
+                    ("gui-core-build", "portable:desktop"),
                 ),
                 "group": "gui-native-checks",
                 "requires": ["native-runtime", "node-24.22.1"],
