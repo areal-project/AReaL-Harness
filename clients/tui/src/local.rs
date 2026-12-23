@@ -2,6 +2,13 @@ use anyhow::Result;
 
 pub use areal_local_service::LocalArgs;
 
+/// 本地连接可由 Host 与 service 共同证明实例归属。远端连接不构造该值。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InstanceIdentity {
+    pub(crate) host: Option<(String, String)>,
+    pub(crate) service: Option<(String, String)>,
+}
+
 #[derive(Clone)]
 pub(crate) struct HostProject {
     pub(crate) client: areal_host::Client,
@@ -9,6 +16,16 @@ pub(crate) struct HostProject {
 }
 
 impl HostProject {
+    pub(crate) async fn instance_identity(&self) -> Result<InstanceIdentity> {
+        let service = self.observe_service().await?;
+        Ok(InstanceIdentity {
+            host: Some((
+                self.client.identity().host_id.clone(),
+                self.client.identity().generation.clone(),
+            )),
+            service: Some((service.identity.service_id, service.identity.generation)),
+        })
+    }
     pub(crate) async fn update_notice(&self) -> Result<Option<String>> {
         let client = areal_host::Client::connect_at(self.client.home().to_path_buf()).await?;
         let version_notice = client.version_notice();

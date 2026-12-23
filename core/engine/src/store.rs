@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail};
 use areal_protocol::{Item, MediaRef, Thread, ThreadStatus, ToolOutcome, ToolStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
@@ -764,7 +765,17 @@ impl Store {
             }
             for interaction in &mut data.interactions {
                 if interaction.status == "pending" {
-                    interaction.status = "expired".into();
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs() as i64;
+                    if interaction.expires_at <= now {
+                        interaction.status = "expired".into();
+                        interaction.settlement_reason = Some("timeout".into());
+                    } else {
+                        interaction.status = "cancelled".into();
+                        interaction.settlement_reason = Some("hostRestart".into());
+                    }
                     data.interaction_revision += 1;
                     repaired = true;
                 }

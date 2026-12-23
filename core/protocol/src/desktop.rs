@@ -656,6 +656,9 @@ pub struct Interaction {
     pub call_id: String,
     pub kind: String,
     pub status: String,
+    /// 交互由用户、自然超时或实例重启结算时的原因。
+    #[serde(default)]
+    pub settlement_reason: Option<String>,
     pub expires_at: i64,
     pub questions: Vec<Question>,
     pub tool: Option<String>,

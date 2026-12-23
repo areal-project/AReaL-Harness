@@ -109,6 +109,7 @@ pub struct App {
     pub host_update_notice: Option<String>,
     pub trajectory_notice: Option<String>,
     pub release_notice: Option<String>,
+    pub restart_notice: Option<String>,
     configuration: Value,
     pub threads: BTreeMap<String, Thread>,
     pub selected: Option<String>,
@@ -155,6 +156,8 @@ pub struct App {
     pub dirty: bool,
     pub nav_offset: usize,
     pub capabilities: BTreeSet<String>,
+    connection_identity: Option<crate::local::InstanceIdentity>,
+    pending_connection_identity: Option<crate::local::InstanceIdentity>,
     pending: BTreeMap<u64, Request>,
     outbox: VecDeque<Request>,
     releasing: BTreeSet<String>,
@@ -179,6 +182,7 @@ impl App {
             host_update_notice: None,
             trajectory_notice: None,
             release_notice: None,
+            restart_notice: None,
             configuration: Value::Null,
             threads: BTreeMap::new(),
             selected: None,
@@ -228,6 +232,8 @@ impl App {
             dirty: true,
             nav_offset: 0,
             capabilities: BTreeSet::new(),
+            connection_identity: None,
+            pending_connection_identity: None,
             pending: BTreeMap::new(),
             outbox: VecDeque::new(),
             releasing: BTreeSet::new(),
@@ -624,10 +630,54 @@ impl App {
         }
     }
 
+    /// 首次连接只记录基线。重连等收到首个权威 thread snapshot 或 resolved event 后再比较。
+    pub(crate) fn set_connection_identity(
+        &mut self,
+        identity: Option<crate::local::InstanceIdentity>,
+        reconnect: bool,
+    ) {
+        if !reconnect || self.connection_identity.is_none() {
+            self.connection_identity = identity;
+            return;
+        }
+        self.pending_connection_identity = identity;
+    }
+
+    fn finish_connection_identity(&mut self) {
+        let Some(next) = self.pending_connection_identity.take() else {
+            return;
+        };
+        let changed = self.connection_identity.as_ref() != Some(&next);
+        self.connection_identity = Some(next.clone());
+        if !changed {
+            return;
+        }
+        if self.pending_approval().is_none() {
+            self.approval_request = None;
+            self.approval_choice = 0;
+            self.interaction_scroll = 0;
+        }
+        let mut changed_pairs = Vec::new();
+        if let Some((host, generation)) = next.host {
+            changed_pairs.push(format!("(hostId={host}, generation={generation})"));
+        }
+        if let Some((service, generation)) = next.service {
+            changed_pairs.push(format!(
+                "(serviceId={service}, serviceGeneration={generation})"
+            ));
+        }
+        self.restart_notice = Some(format!(
+            "服务已重启、旧确认已结算、草稿已保留 · {}",
+            changed_pairs.join(" ")
+        ));
+        self.dirty = true;
+    }
+
     pub fn status_notice(&self) -> &str {
         self.configuration_notice
             .as_deref()
             .or(self.host_update_notice.as_deref())
+            .or(self.restart_notice.as_deref())
             .unwrap_or(&self.status)
     }
 
@@ -1419,6 +1469,9 @@ impl App {
         }
     }
     pub fn pending_approval(&self) -> Option<&areal_protocol::desktop::Interaction> {
+        if !self.connected {
+            return None;
+        }
         fn pending(thread: &Thread) -> Option<&areal_protocol::desktop::Interaction> {
             thread.desktop.as_ref().and_then(|d| {
                 d.interactions
@@ -1945,6 +1998,7 @@ impl App {
             self.view = View::Conversation;
         }
         self.threads.insert(id, thread);
+        self.finish_connection_identity();
     }
     pub fn receive(&mut self, value: Value) -> Result<()> {
         self.dirty = true;
@@ -2331,6 +2385,7 @@ impl App {
             method,
             "areal/interaction/requested" | "areal/interaction/resolved"
         ) {
+            self.finish_connection_identity();
             let interaction: areal_protocol::desktop::Interaction =
                 serde_json::from_value(p["interaction"].clone())?;
             if let Some(thread) = self.threads.get_mut(&interaction.thread_id) {
@@ -2825,6 +2880,54 @@ pub(crate) mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
             .unwrap();
         assert_eq!(app.outbox.back().unwrap().params["decision"], "deny");
+    }
+
+    #[test]
+    fn disconnected_approval_is_hidden_and_cannot_emit_response() {
+        let mut app = App::new(Preferences::default());
+        app.selected = Some("root".into());
+        app.snapshot(thread("root", None));
+        let request = json!({"requestId":"r1","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","argumentsDigest":"digest1","generation":null,"effectivePermissions":{"rememberAllowed":true},"effectiveArguments":{"argv":["echo"]},"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":request}})).unwrap();
+        app.disconnect("transport closed");
+        assert!(app.pending_approval().is_none());
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(
+            !app.outbox
+                .iter()
+                .any(|r| r.method == "areal/interaction/respond")
+        );
+    }
+
+    #[test]
+    fn reconnect_identity_notice_is_once_and_keeps_draft() {
+        let mut app = App::new(Preferences::default());
+        let first = crate::local::InstanceIdentity {
+            host: Some(("h1".into(), "g1".into())),
+            service: Some(("s1".into(), "sg1".into())),
+        };
+        app.set_connection_identity(Some(first.clone()), false);
+        app.input = "draft".into();
+        app.set_connection_identity(Some(first), true);
+        app.connected = true;
+        app.snapshot(thread("root", None));
+        assert!(app.restart_notice.is_none());
+        let second = crate::local::InstanceIdentity {
+            host: Some(("h2".into(), "g2".into())),
+            service: Some(("s2".into(), "sg2".into())),
+        };
+        app.set_connection_identity(Some(second), true);
+        app.snapshot(thread("root", None));
+        assert!(
+            app.status_notice()
+                .contains("服务已重启、旧确认已结算、草稿已保留")
+        );
+        assert!(app.status_notice().contains("hostId=h2"));
+        assert_eq!(app.input, "draft");
+        let notice = app.status_notice().to_owned();
+        app.snapshot(thread("root", None));
+        assert_eq!(app.status_notice(), notice);
     }
 
     #[test]

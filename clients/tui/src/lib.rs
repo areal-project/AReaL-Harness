@@ -287,6 +287,9 @@ async fn run_connected(
     let mut app = App::new(prefs.unwrap());
     app.agent_profile = agent_profile;
     app.monitor_configuration = args.host_project.is_some();
+    if let Some(project) = args.host_project.as_ref() {
+        app.set_connection_identity(Some(project.instance_identity().await?), false);
+    }
     app.bootstrap(args.resume.clone(), true)?;
     let mut terminal = ratatui::init();
     let _guard = TerminalGuard;
@@ -406,6 +409,11 @@ async fn interactive(
                 match result {
                     Ok(Ok(new_client)) => {
                         std::mem::replace(client, new_client).close().await;
+                        if let Some(project) = args.host_project.as_ref()
+                            && let Ok(identity) = project.instance_identity().await
+                        {
+                            app.set_connection_identity(Some(identity), true);
+                        }
                         app.status = "Reconnected · rebuilding snapshots".into();
                         app.bootstrap(app.selected.clone(), false)?;
                         retry_seconds = 1;

@@ -268,7 +268,7 @@ impl Engine {
             }
             let interaction = Interaction {
                 request_id:request_id.clone(),thread_id:state.thread.id.clone(),turn_id:active.id.clone(),call_id:call_id.into(),
-                kind:if approval.is_some() {"approval"} else {"question"}.into(),status:"pending".into(),expires_at:now()+timeout_seconds as i64,
+                kind:if approval.is_some() {"approval"} else {"question"}.into(),status:"pending".into(),settlement_reason:None,expires_at:now()+timeout_seconds as i64,
                 questions,tool:approval.as_ref().map(|(tool,_,_)| tool.to_string()),
                 arguments_digest:approval.as_ref().map(|(tool,args,_)| digest(&json!({"threadId":state.thread.id,"turnId":active.id,"callId":call_id,"tool":tool,"arguments":args,"generation":generation,"permissions":permissions}))).transpose()?,
                 generation,effective_permissions:Some(permissions),
@@ -344,6 +344,7 @@ impl Engine {
                     .unwrap();
                 // Stop 优先于尚未消费的答案，防止已取消工具继续提交副作用。
                 interaction.status = status.into();
+                interaction.settlement_reason = (status == "expired").then_some("timeout".into());
                 let resolved = interaction.clone();
                 data.interaction_revision += 1;
                 let revision = data.interaction_revision;
