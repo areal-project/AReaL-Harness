@@ -72,6 +72,50 @@ class ArchitectureTests(unittest.TestCase):
         source = 'const save = fs.promises.writeFile; save(join(home, "host/stop.json"), data);'
         self.assertEqual(list(architecture.lifecycle_writes(source)), [(1, "writeFile")])
 
+    def test_host_lifecycle_tracks_types_destructuring_and_path_helpers(self):
+        examples = [
+            'const p: string = join(home, "host", "stop.json"); writeFile(p, bytes)',
+            'const n = 0, p: string = join(home, "host", "stop.json"); writeFile(p, bytes)',
+            'let p: ReturnType<typeof join> = resolve(home, "host", "lifecycle.json"); writeFile(p, bytes)',
+            'const [p]: [string] = [join(home, "host")]; writeFile(p, bytes)',
+            'let p; [p] = [join(home, "host")]; writeFile(p, bytes)',
+            'let p; ({dest: p} = {dest: join(home, "host")}); writeFile(p, bytes)',
+            'const {p} = {p: join(home, "host")}; writeFile(p, bytes)',
+            'const {p}: {p:string} = {p: join(home, "host")}; writeFile(p, bytes)',
+            'const {path: p}: Paths = {path: join(home, "host")}; writeFile(p, bytes)',
+            'function dest(home: string): string { return join(home, "host", "stop.json"); } writeFile(dest(home), bytes)',
+            'class Store { dest() { return resolve(home, "host"); } save() { writeFile(this.dest(), bytes); } }',
+            'const dir = join(home, "host"); function dest() { return join(dir, "x"); } writeFile(dest(), bytes)',
+            'const p: string = join(home, "host"); const flags = O_RDONLY | O_CREAT; open(p, flags)',
+            'let mode = O_WRONLY; open(join(home, "host"), mode); mode = O_RDONLY;',
+            'const save: typeof writeFile = fs.writeFile; save(join(home, "host"), bytes)',
+        ]
+        for source in examples:
+            with self.subTest(source=source):
+                self.assertEqual(len(list(architecture.lifecycle_writes(source))), 1)
+        self.write("clients/gui/packages/workbench/node/paths.ts", examples[0])
+        self.assertEqual(
+            [r["rule"] for r in architecture.lifecycle_violations(self.root)],
+            ["host-lifecycle-writer"],
+        )
+
+    def test_host_lifecycle_does_not_taint_types_labels_or_read_only_flags(self):
+        source = """
+        const p: string = join(home, "host", "host.json");
+        const n = 0, q: string = resolve(home, "host", "update.json");
+        const flags: number = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+        const readFlags = flags | constants.O_CLOEXEC;
+        openSync(p, flags);
+        open(p, readFlags);
+        writeFile(other as string, bytes);
+        const role = "host";
+        writeFile(role, bytes);
+        const message = format("host", home);
+        writeFile(message, bytes);
+        writeFile(format(join(home, "other"), "host"), bytes);
+        """
+        self.assertEqual(list(architecture.lifecycle_writes(source)), [])
+
     def test_import_boundaries(self):
         cases = [
             (

@@ -1,7 +1,8 @@
 //! 唯一写者是 Rust 生命周期入口。独立锁仅保护请求引用，不能授权修改 Host 回执或数据库。
 use super::*;
 use fs2::FileExt;
-use std::fs::File;
+use rustix::fs::{self, AtFlags, Mode, OFlags};
+use std::{fs::File, os::unix::fs::MetadataExt};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -121,11 +122,13 @@ pub(super) fn previous(home: &Path, id: Uuid) -> Result<Option<Anchor>> {
     Ok(item)
 }
 
-pub(super) async fn last_stop(home: &Path) -> Result<Option<Anchor>> {
-    let Some(lock) = crate::service_run::acquire_host_lock(home, false).await? else {
-        return Ok(None);
+pub(super) fn last_stop(home: &Path) -> Result<Option<Anchor>> {
+    let _lock = match offline_lock(home) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(None),
+        Err(e) if would_block(&e) => return Ok(None),
+        Err(e) => return Err(e),
     };
-    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
     let Some(stop) = storage::read_optional::<Value>(&home.join("host/stop.json"))? else {
         return Ok(None);
     };
@@ -152,7 +155,11 @@ impl<'a> Writer<'a> {
         let lock = storage::open_private(&home.join("host/lifecycle.lock"), true)?;
         loop {
             match lock.try_lock_exclusive() {
-                Ok(()) => return Ok(Self { home, lock }),
+                Ok(()) => {
+                    let writer = Self { home, lock };
+                    writer.check()?;
+                    return Ok(writer);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     tokio::time::sleep(Duration::from_millis(40)).await
                 }
@@ -171,7 +178,7 @@ impl<'a> Writer<'a> {
             item.validate(self.home)?;
         }
         ensure!(
-            serde_json::to_vec(items)?.len() <= 256 * 1024,
+            serde_json::to_vec(items)?.len() < 256 * 1024,
             "too many pending lifecycle requests"
         );
         storage::write(&self.home.join("host/lifecycle.json"), &items)
@@ -196,19 +203,11 @@ impl<'a> Writer<'a> {
 
     // 过渡：到 0.2.0 删。旧配置只读一次，引用同步落盘后才移除原文件。
     pub fn import(&self, profile: &Path) -> Result<()> {
-        let path = profile.join("host-intents.json");
-        let Some(mut old) = storage::read_optional::<Value>(&path)? else {
+        let Some(mut old) = DesktopIntents::open(profile)? else {
             return Ok(());
         };
-        ensure!(
-            profile.is_absolute() && profile.symlink_metadata()?.is_dir() && old["version"] == 1,
-            "invalid Desktop profile"
-        );
         let mut items = pending(self.home)?;
-        for value in old["pending"]
-            .as_array_mut()
-            .context("missing Desktop intents")?
-        {
+        for value in &mut old.pending {
             let object = value.as_object_mut().context("invalid Desktop intent")?;
             ensure!(
                 object.remove("kind") == Some(json!("stopHost")) && !object.contains_key("intent"),
@@ -233,8 +232,57 @@ impl<'a> Writer<'a> {
         }
         self.save(&items)?;
         self.check()?;
-        std::fs::remove_file(path)?;
-        File::open(profile)?.sync_all()?;
+        old.remove()
+    }
+}
+
+// 过渡：到 0.2.0 删。整个读取、删除和同步过程绑定同一个用户目录。
+pub(super) struct DesktopIntents {
+    directory: File,
+    file: File,
+    pub pending: Vec<Value>,
+}
+
+impl DesktopIntents {
+    const NAME: &'static str = "host-intents.json";
+
+    pub fn open(profile: &Path) -> Result<Option<Self>> {
+        ensure!(profile.is_absolute(), "invalid Desktop profile");
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let directory = File::from(fs::open(profile, flags | OFlags::DIRECTORY, Mode::empty())?);
+        ensure!(
+            directory.metadata()?.uid() == unsafe { libc::geteuid() },
+            "invalid Desktop owner"
+        );
+        let file = match fs::openat(
+            &directory,
+            Self::NAME,
+            flags | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(fd) => File::from(fd),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut old: Value = storage::read_private_json(&file)?;
+        ensure!(old["version"] == 1, "invalid Desktop profile");
+        let pending = serde_json::from_value(old["pending"].take())?;
+        Ok(Some(Self {
+            directory,
+            file,
+            pending,
+        }))
+    }
+
+    pub fn remove(self) -> Result<()> {
+        let held = fs::fstat(&self.file)?;
+        let named = fs::statat(&self.directory, Self::NAME, AtFlags::SYMLINK_NOFOLLOW)?;
+        ensure!(
+            named.st_dev == held.st_dev && named.st_ino == held.st_ino,
+            "Desktop intents replaced"
+        );
+        fs::unlinkat(&self.directory, Self::NAME, AtFlags::empty())?;
+        self.directory.sync_all()?;
         Ok(())
     }
 }

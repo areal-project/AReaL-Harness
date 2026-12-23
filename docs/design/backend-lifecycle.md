@@ -40,7 +40,9 @@ Main 只在启动、连接断开和明确的生命周期操作时异步调用以
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 
-用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
+`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。只读命令在完成一次性导入后、联系 Host 前释放 `lifecycle.lock`。
+
+用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。派发前先持久化 `apply` 阶段。若仍处于 `prepare` 且无应用回执，匹配的准备回执为已准备或已阻止时，按拒绝结算。缺少准备回执时，须确认原代可附着、已认证后继代或已取得离线独占锁，才可按拒绝结算。变更意图或策略须使用新的请求编号。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
 
 恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 

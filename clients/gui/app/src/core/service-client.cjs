@@ -553,6 +553,10 @@ class SharedCoreBackend {
           await this.checkLifecycle();
           if (this.lifecyclePending) return;
         }
+        if (automatic && this.serviceExited) {
+          this.connectionState = this.hostRecoveryState();
+          return;
+        }
         this.reconnectBlocked = false;
         await this.initialize({ recover: automatic });
         this.lifecycleViews.clear();
@@ -906,7 +910,7 @@ class SharedCoreBackend {
   }
   get lifecyclePending() {
     const view = this.latestLifecycle;
-    return !!view && (!view.settled || view.stopped);
+    return !!view && !view.settled;
   }
   get serviceExited() {
     return !this.status.connected && this.latestLifecycle?.stopped === true;
@@ -944,7 +948,7 @@ class SharedCoreBackend {
       return;
     const view = await this.lifecycleCommand(
       "settle",
-      ["--intent", "prepare-install", "--check-only"],
+      ["--intent", "prepare-install", "--check-only", "--verify-runtime"],
       target,
       120000,
     );
@@ -1181,6 +1185,8 @@ class SharedCoreBackend {
       requestId: id,
       operation,
       outcome: view.outcome,
+      intent: view.intent,
+      strategy: view.strategy,
       settled: view.settled,
       stopped: view.stopped,
       code: view.code,
@@ -1215,20 +1221,33 @@ class SharedCoreBackend {
     if (this.hostStopInFlight) return this.hostStopInFlight;
     const target = expectedTarget ?? this.desktopOwner.target;
     const previous = this.latestLifecycle;
+    const intent = install ? "prepare-install" : "stop-host";
+    const same =
+      previous?.intent === intent &&
+      previous.strategy === strategy &&
+      (!target ||
+        (previous.targetHostId === target.hostId &&
+          previous.targetGeneration === target.generation));
+    if (
+      !requestId &&
+      !expectedTarget &&
+      same &&
+      previous.stopped &&
+      previous.settled &&
+      previous.requestId
+    )
+      return this.presentLifecycle(
+        await this.lifecycleCommand("status", ["--request-id", previous.requestId]),
+      );
     const id =
-      requestId ??
-      (this.lifecyclePending &&
-      (!expectedTarget || previous?.targetGeneration === expectedTarget.generation)
-        ? previous?.requestId
-        : undefined) ??
-      randomUUID();
+      requestId ?? (same && !previous.settled ? previous.requestId : undefined) ?? randomUUID();
     this.clearReconnect();
     const connections = this.terminalConnections;
     const submission = this.lifecycleCommand(
       "settle",
       [
         "--intent",
-        install ? "prepare-install" : "stop-host",
+        intent,
         "--strategy",
         strategy === "ifIdle" ? "if-idle" : "cancel",
         "--request-id",
@@ -1352,6 +1371,7 @@ class SharedCoreBackend {
   async shutdown({ offlineInstall = false } = {}) {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.disposed = true;
+    this.abortLifecycle();
     this.clearReconnect();
     return (this.shutdownPromise = (async () => {
       try {

@@ -704,6 +704,8 @@ export type HostTarget = {
 
 export type LifecycleReply = {
   outcome: string;
+  intent?: "stop-host" | "prepare-install" | "quit-interface";
+  strategy?: "ifIdle" | "cancel";
   code?: string;
   target?: HostTarget;
   requestId?: string;

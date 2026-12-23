@@ -8,6 +8,7 @@ use admission::Live;
 use anchor::{Anchor, Update, Writer};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -35,6 +36,7 @@ pub enum Command {
         intent: Intent,
         strategy: StopStrategy,
         check_only: bool,
+        verify_runtime: bool,
     },
 }
 
@@ -125,12 +127,14 @@ async fn run(
         intent,
         strategy,
         check_only,
+        verify_runtime,
     } = request.command
     {
         ensure!(
             (intent == Intent::StopHost
                 || (strategy == StopStrategy::IfIdle && request.update.is_none()))
-                && (!check_only || intent == Intent::PrepareInstall),
+                && (!check_only || intent == Intent::PrepareInstall)
+                && (!verify_runtime || check_only),
             "invalid lifecycle strategy"
         );
     }
@@ -150,27 +154,38 @@ async fn run(
     let import = request.profile.as_ref().filter(|p| {
         !matches!(p.join("host-intents.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     });
-    if !host.try_exists()? && !ensure && import.is_none() {
-        return Ok(absent_status(
-            request.request_id.is_some() || !matches!(request.command, Command::Status),
-        ));
+    if !host.try_exists()? && !ensure {
+        let old = import
+            .map(|p| anchor::DesktopIntents::open(p))
+            .transpose()?
+            .flatten();
+        if old.as_ref().is_none_or(|old| old.pending.is_empty()) {
+            if let Some(old) = old {
+                old.remove()?;
+            }
+            return offline_probe(
+                &home,
+                request.request_id.is_some() || !matches!(request.command, Command::Status),
+            );
+        }
     }
+    let read_only = matches!(
+        request.command,
+        Command::Status
+            | Command::Settle {
+                check_only: true,
+                ..
+            }
+    );
     let mut writer = None;
-    if import.is_some()
-        || !matches!(
-            request.command,
-            Command::Status
-                | Command::Settle {
-                    check_only: true,
-                    ..
-                }
-        )
-    {
+    if import.is_some() || !read_only {
         let lock = Writer::acquire(&home).await?;
         if let Some(profile) = import {
             lock.import(profile)?;
         }
-        writer = Some(lock);
+        if !read_only {
+            writer = Some(lock);
+        }
     }
     let pending = anchor::pending(&home)?;
     let requested = if let Some(id) = request.request_id {
@@ -236,7 +251,7 @@ async fn run(
                     ..
                 }
         )
-        && let Some(item) = anchor::last_stop(&home).await?
+        && let Some(item) = anchor::last_stop(&home)?
         && request
             .expected
             .is_none_or(|pair| pair == (item.target_host_id, item.target_generation))
@@ -282,6 +297,13 @@ async fn run(
                 .await?,
             );
             result = receipt::reconcile(item, live.as_ref(), None).await?;
+        }
+        if read_only
+            && result["outcome"] == "blocked"
+            && matches!(request.command, Command::Settle { .. })
+        {
+            result["readiness"] = json!("blocked");
+            return Ok(result);
         }
         if result["settled"] == true
             && let Some(lock) = &writer
@@ -366,44 +388,68 @@ async fn settle(
         intent,
         strategy,
         check_only,
+        verify_runtime,
     } = request.command
     else {
         unreachable!()
     };
     let Some(live) = live else {
-        return Ok(
-            json!({"live":false,"outcome":"UNKNOWN","settled":false,"stopped":false,"readiness":"offline"}),
-        );
+        return offline_probe(home, true);
     };
     live.expected(&request.expected)?;
     if intent == Intent::PrepareInstall {
-        let activity = live.client.activity().await?;
+        let activity = if live.supports("activity") {
+            Some(live.client.activity().await?)
+        } else {
+            None
+        };
         *probing = false;
-        live.attachable().await?;
-        if let Some(executable) = live.runtime().await? {
+        let admission = live.lifecycle_admission().await?;
+        if admission["attachable"] != true {
+            return Ok(
+                json!({"readiness":"blocked","outcome":"blocked","blocker":admission["blocker"]}),
+            );
+        }
+        if live.staged()? {
+            // 四秒探测只验证对端元数据。完整签名与内容核查属于安装交接。
+            if !verify_runtime {
+                return Ok(json!({"readiness":"ready","outcome":"external"}));
+            }
+            let executable = live
+                .runtime()
+                .await?
+                .context("missing runtime executable")?;
             return Ok(
                 json!({"readiness":"ready","outcome":"external","stopped":false,
                 "runtime":{"executable":executable,"pid":live.client.identity().pid,"generation":live.client.identity().generation}}),
             );
         }
-        if !activity.complete
-            || activity.total_active_tasks != 0
-            || !activity.projects.iter().all(|p| {
-                matches!(
-                    p,
-                    crate::ProjectActivity::Observed {
-                        idle_allowed: true,
-                        ..
-                    }
-                )
-            })
+        ensure!(
+            live.supports("stopOperations"),
+            wire::error("CAPABILITY_UNAVAILABLE", "Host lacks stop capability")
+        );
+        if let Some(activity) = &activity
+            && (!activity.complete
+                || activity.total_active_tasks != 0
+                || !activity.projects.iter().all(|p| {
+                    matches!(
+                        p,
+                        crate::ProjectActivity::Observed {
+                            idle_allowed: true,
+                            ..
+                        }
+                    )
+                }))
         {
             return Ok(
                 json!({"readiness":"blocked","outcome":"blocked","stopped":false,"blocker":{"reason":"activeWork","activity":activity}}),
             );
         }
         if check_only {
-            return Ok(json!({"readiness":"ready","outcome":"idle","stopped":false}));
+            // 老 Host 缺少活动快照时，只有后续 ifIdle 的原子准入可以证明空闲。
+            return Ok(
+                json!({"readiness":"ready","outcome":if activity.is_some() {"idle"} else {"ifIdleRequired"},"stopped":false}),
+            );
         }
     }
     let writer = writer.context("lifecycle write not admitted")?;
@@ -470,12 +516,17 @@ async fn settle(
         Ok(value) if item.update.is_none() => {
             receipt::reconcile(&item, Some(&live), Some(value)).await?
         }
+        Ok(value) if item.update.as_ref().is_some_and(|u| u.action == "prepare") => {
+            receipt::preparation_refusal(&item, &value)
+        }
         Err(e)
             if e.downcast_ref::<crate::client::RemoteError>()
                 .is_some_and(|e| {
                     matches!(
                         e.code.as_str(),
                         "stopInProgress"
+                            | "requestConflict"
+                            | "methodNotFound"
                             | "generationMismatch"
                             | "invalidRequest"
                             | "invalidUpdateTarget"
@@ -486,30 +537,35 @@ async fn settle(
                 && live
                     .client
                     .operation(&item.request_id.to_string())
-                    .await?
-                    .is_none() =>
+                    .await
+                    .is_ok_and(|receipt| receipt.is_none()) =>
         {
             receipt::refusal(&item)
         }
-        _ => loop {
-            // 切代中仅等待原回执和后继。断线后绝不重新调用 stop 或 apply。
-            let next = Live::connect(home).await.ok();
-            let recovered = receipt::reconcile(&item, next.as_ref(), None).await;
-            if item.update.is_none() {
-                break recovered?;
-            }
-            if let Ok(result) = recovered
-                && result["settled"] == true
-            {
-                break result;
-            }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        },
+        _ => recover_dispatch(&item).await?,
     };
     if view["settled"] == true {
         writer.retire(&item)?;
     }
     Ok(view)
+}
+
+async fn recover_dispatch(item: &Anchor) -> Result<Value> {
+    loop {
+        // 切代中仅等待原回执和后继。断线后绝不重新调用 stop 或 apply。
+        let next = Live::connect(&item.home).await.ok();
+        let recovered = receipt::reconcile(item, next.as_ref(), None).await;
+        if item.update.is_none() && !(next.is_none() && recovered.as_ref().is_err_and(would_block))
+        {
+            return recovered;
+        }
+        if let Ok(result) = recovered
+            && result["settled"] == true
+        {
+            return Ok(result);
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
 }
 
 async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result<Value> {
@@ -523,9 +579,12 @@ async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result
         .prepare_update(&update.prepare_id.to_string(), &generation, &update.version)
         .await?;
     ensure!(
-        receipt::prepared(item, update, &result),
+        receipt::matches_preparation(item, update, &result),
         "update preparation unconfirmed"
     );
+    if result["state"] == "blocked" {
+        return Ok(result);
+    }
     let version = update.version.clone();
     item.recheck(live).await?;
     let mut applying = item.clone();
@@ -535,6 +594,42 @@ async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result
     live.client
         .apply_update(&id, &generation, &version, item.strategy)
         .await
+}
+
+fn would_block(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+// 只读探测不能创建命名锁。无锁与锁忙必须区分，后者可能是正在启动的 Host。
+fn offline_lock(home: &Path) -> Result<Option<std::fs::File>> {
+    let path = home.join("host.lock");
+    let lock = match storage::open_private(&path, false) {
+        Ok(lock) => lock,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    lock.try_lock_exclusive()?;
+    storage::check_lock_identity(&lock, &path)?;
+    Ok(Some(lock))
+}
+
+fn offline_probe(home: &Path, unconfirmed: bool) -> Result<Value> {
+    match offline_lock(home) {
+        Ok(_) => Ok(absent_status(unconfirmed)),
+        Err(e) if would_block(&e) => Ok(busy_status()),
+        Err(e) => Err(e),
+    }
+}
+
+fn busy_status() -> Value {
+    json!({"outcome":"UNKNOWN","settled":false,"stopped":false,"readiness":"blocked","blocker":{"reason":"hostLockBusy"}})
 }
 
 fn absent_status(unconfirmed: bool) -> Value {
@@ -554,7 +649,11 @@ async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
         status["executableVersion"] = json!(id.executable_version);
         status["target"] = live.target();
         let admission = live.admission().await?;
-        status["activity"] = json!(live.client.activity().await?);
+        status["activity"] = if live.supports("activity") {
+            json!(live.client.activity().await?)
+        } else {
+            Value::Null
+        };
         status["outcome"] = json!(if admission["attachable"] == true {
             "running"
         } else {
@@ -564,10 +663,12 @@ async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
         status["admission"] = admission;
         return Ok(status);
     }
-    let Some(lock) = crate::service_run::acquire_host_lock(home, false).await? else {
-        return Ok(unknown(None));
+    let _lock = match offline_lock(home) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(absent_status(false)),
+        Err(e) if would_block(&e) => return Ok(busy_status()),
+        Err(e) => return Err(e),
     };
-    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
     if !home.join("host/service-run.json").try_exists()?
         && !home.join("host/stop.json").try_exists()?
     {

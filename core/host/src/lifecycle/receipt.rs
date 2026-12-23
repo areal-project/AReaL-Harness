@@ -1,6 +1,5 @@
 //! 同一次核查只向已认证 Host 查询，或独占原目录锁读取操作文件。绝不重发写入。
 use super::*;
-use fs2::FileExt;
 
 enum Source<'a> {
     Live(&'a Live),
@@ -13,10 +12,7 @@ impl<'a> Source<'a> {
             ensure!(item.same_host(live), "Host identity changed");
             return Ok(Self::Live(live));
         }
-        let path = item.home.join("host.lock");
-        let lock = storage::open_private(&path, false)?;
-        lock.try_lock_exclusive()?;
-        storage::check_lock_identity(&lock, &path)?;
+        let lock = offline_lock(&item.home)?.context("missing Host lock")?;
         ensure!(
             storage::read::<String>(&item.home.join("host/identity.json"))?
                 == item.target_host_id.to_string(),
@@ -184,12 +180,21 @@ pub(super) fn view(item: &Anchor, receipt: &Value, outcome: &str) -> Value {
         "operation":operation,"receipt":receipt})
 }
 
-pub(super) fn prepared(item: &Anchor, update: &Update, op: &Value) -> bool {
+pub(super) fn matches_preparation(item: &Anchor, update: &Update, op: &Value) -> bool {
     matches_identity(item, op, &update.prepare_id.to_string())
         && op["method"] == "host.update"
         && op["action"] == "prepare"
         && op["targetVersion"] == update.version
-        && op["state"] == "prepared"
+        && matches!(op["state"].as_str(), Some("prepared" | "blocked"))
+}
+
+pub(super) fn preparation_refusal(item: &Anchor, receipt: &Value) -> Value {
+    let mut result = refusal(item);
+    result["receipt"] = receipt.clone();
+    if let Some(blocker) = receipt.get("blocker") {
+        result["blocker"] = blocker.clone();
+    }
+    result
 }
 
 pub(super) async fn reconcile(
@@ -208,7 +213,19 @@ pub(super) async fn reconcile(
     let receipt = if let Some(update) = &item.update {
         if op.is_null() && update.action == "prepare" {
             let result = source.read(&update.prepare_id.to_string()).await?;
-            ensure!(prepared(item, update, &result), "preparation unconfirmed");
+            // apply 前必须先持久化阶段。原代仍在线且没有回执时，还须确认停止门未关闭。
+            if matches_preparation(item, update, &result) {
+                return Ok(preparation_refusal(item, &result));
+            }
+            ensure!(result.is_null(), "preparation mismatch");
+            if let Some(live) = live
+                && live.client.identity().generation == item.target_generation.to_string()
+            {
+                ensure!(
+                    live.stop_state().await? == "attachable",
+                    "preparation unconfirmed"
+                );
+            }
             return Ok(refusal(item));
         }
         ensure!(

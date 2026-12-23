@@ -2748,3 +2748,248 @@ test("one transport loss authorizes one automatic reconnect without CLI polling"
   assert.equal(backend.connectionState.state, "unavailable");
   assert.ok(!backend.reconnectTimer);
 });
+
+for (const failure of [
+  "requestConflict",
+  "methodNotFound",
+  "internalError",
+  "blocked",
+  "disconnect",
+  "lost follow-up",
+]) {
+  test("pre-apply refusal retires its anchor after " + failure, async (t) => {
+    const f = await fixture(t);
+    let lost = false;
+    f.setHandler(({ method, params }, socket) => {
+      if (method === "host.operation") {
+        if (failure === "lost follow-up" && !lost) {
+          lost = true;
+          socket.destroy();
+          return;
+        }
+        return { operation: f.operations.get(params.requestId) ?? null };
+      }
+      assert.equal(method, "host.update");
+      assert.equal(params.action, "prepare");
+      if (failure === "disconnect") return socket.destroy();
+      if (failure !== "blocked")
+        return {
+          __rpcError: {
+            code: failure === "lost follow-up" ? "requestConflict" : failure,
+            message: "refused",
+          },
+        };
+      const receipt = {
+        version: 1,
+        method,
+        action: "prepare",
+        requestId: params.requestId,
+        hostId: f.hostId,
+        generation: f.generation,
+        targetVersion: "0.2.0",
+        state: "blocked",
+        blocker: { reason: "otherOffer" },
+      };
+      f.operations.set(params.requestId, receipt);
+      return receipt;
+    });
+    const id = randomUUID();
+    const result = await f.backend.lifecycleCommand(
+      "settle",
+      [
+        "--intent",
+        "stop-host",
+        "--request-id",
+        id,
+        "--target-version",
+        "0.2.0",
+        "--target-digest",
+        "f".repeat(64),
+      ],
+      f.backend.desktopOwner.target,
+      2000,
+    );
+    assert.equal(result.outcome, "blocked", JSON.stringify(result));
+    assert.equal(result.requestId, id);
+    if (failure === "blocked") assert.equal(result.receipt.blocker.reason, "otherOffer");
+    if (failure === "lost follow-up") assert.equal(lost, true);
+    assert.deepEqual(await f.active(), []);
+    assert.equal((await f.backend.lifecycleCommand("status", [])).outcome, "running");
+    await expectReopen(f);
+    assert.equal(
+      (await f.backend.lifecycleCommand("settle", ["--intent", "quit-interface"])).outcome,
+      "released",
+    );
+    assert.deepEqual(
+      f.calls.filter((r) => r.method === "host.update").map((r) => r.params.action),
+      ["prepare"],
+    );
+  });
+}
+
+test("staged readiness is cache-free and only package handoff requests full verification", async (t) => {
+  const f = await fixture(t, [], {
+    bundleDigest: "a".repeat(64),
+    executableDigest: "b".repeat(64),
+    runtimeVersion: "0.1.0",
+    stagedRuntime: true,
+  });
+  f.backend.desktopOwner.target.bundleDigest = "a".repeat(64);
+  f.backend.status.connected = true;
+  f.setHandler(({ method }) => {
+    assert.equal(method, "host.activity");
+    return { complete: true, projects: [], totalActiveTasks: 1 };
+  });
+  const calls = [];
+  const command = f.backend.lifecycleCommand.bind(f.backend);
+  f.backend.lifecycleCommand = (...args) => {
+    calls.push(args[1]);
+    return command(...args);
+  };
+  assert.equal(await f.backend.installReadiness(), "ready");
+  assert.equal(await f.backend.hasUpdateWork(), false);
+  const admission = await f.backend.lifecycleCommand("settle", ["--intent", "prepare-install"]);
+  assert.equal(admission.outcome, "external");
+  assert.equal(admission.runtime, undefined, "only verified handoff may expose an executable");
+  await assert.rejects(f.backend.packageRuntime());
+  assert.deepEqual(
+    calls.map((args) => args.includes("--verify-runtime")),
+    [false, false, false, true],
+  );
+  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
+});
+
+for (const activity of [true, false]) {
+  test(
+    "N-1 install uses only negotiated stop capabilities with activity " + activity,
+    async (t) => {
+      const f = await fixture(t, [], {}, true, (name, result) =>
+        name === "hello"
+          ? { ...result, capabilities: ["stopOperations", ...(activity ? ["activity"] : [])] }
+          : result,
+      );
+      f.setHandler(({ method, params }) => {
+        assert.equal(method, "host.stop");
+        assert.equal(params.strategy, "ifIdle");
+        return { ...f.receipt(params.requestId), strategy: "ifIdle" };
+      });
+      const status = await f.backend.lifecycleCommand("status", []);
+      assert.equal(status.live, true);
+      assert.equal(status.activity?.complete ?? null, activity ? true : null);
+      const probe = await f.backend.lifecycleCommand("settle", [
+        "--intent",
+        "prepare-install",
+        "--check-only",
+      ]);
+      assert.equal(probe.readiness, "ready", JSON.stringify(probe));
+      const result = await f.backend.requestHostStop({ strategy: "ifIdle", install: true });
+      assert.equal(result.stopped, true);
+      assert.equal(f.calls.filter((q) => q.method === "host.activity").length, activity ? 3 : 0);
+      assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
+    },
+  );
+}
+
+for (const [install, strategy, settled] of [
+  [false, "cancel", false],
+  [false, "cancel", true],
+  [true, "cancel", false],
+  [true, "ifIdle", false],
+]) {
+  test(`stop ${strategy} uses a fresh ID after ifIdle, install=${install}, settled=${settled}`, async (t) => {
+    const f = await fixture(t, [], {}, true);
+    f.setHandler(({ method, params }) => {
+      if (method === "host.activity") return { complete: true, projects: [], totalActiveTasks: 0 };
+      if (method === "host.operation") return { operation: f.operations.get(params.requestId) };
+      assert.equal(method, "host.stop");
+      if (f.operations.size) return { ...f.receipt(params.requestId), strategy };
+      const receipt = { ...f.receipt(params.requestId, "blocked"), strategy: "ifIdle" };
+      f.operations.set(params.requestId, { ...receipt, hostBlocked: true });
+      return settled ? f.operations.get(params.requestId) : receipt;
+    });
+    const first = await f.backend.requestHostStop({ strategy: "ifIdle", install });
+    assert.equal(f.backend.latestLifecycle.intent, install ? "prepare-install" : "stop-host");
+    assert.equal(f.backend.latestLifecycle.strategy, "ifIdle");
+    assert.equal(f.backend.lifecyclePending, !settled);
+    const second = await f.backend.requestHostStop({ strategy });
+    assert.notEqual(first.operation.requestId, second.operation.requestId);
+    assert.equal(second.stopped, true);
+    assert.equal(f.backend.lifecyclePending, false);
+    assert.deepEqual(
+      f.calls.filter((q) => q.method === "host.stop").map((q) => q.params.strategy),
+      ["ifIdle", strategy],
+    );
+    assert.deepEqual(await f.active(), []);
+  });
+}
+
+for (const offlineInstall of [false, true]) {
+  test("shutdown aborts an in-flight lifecycle child, offline " + offlineInstall, async (t) => {
+    const f = await fixture(t);
+    const started = Promise.withResolvers();
+    f.setHandler(async ({ method }, socket) => {
+      assert.equal(method, "host.stop");
+      started.resolve();
+      await once(socket, "close");
+    });
+    const stop = f.backend.requestHostStop({ strategy: "cancel" });
+    const aborted = assert.rejects(stop, { name: "AbortError" });
+    await Promise.race([started.promise, stop]);
+    await f.backend.shutdown({ offlineInstall });
+    await aborted;
+    assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
+  });
+}
+
+test("missing preparation stays unknown while stopping but a successor can retire it", async (t) => {
+  const f = await fixture(t, [], {}, false, (method, result) =>
+    method === "host.stopState" && result.generation === f.generation
+      ? { ...result, state: "stopping" }
+      : result,
+  );
+  const requestId = randomUUID();
+  await f.importIntent(requestId, {
+    update: {
+      prepareId: randomUUID(),
+      action: "prepare",
+      version: "0.2.0",
+      digest: "f".repeat(64),
+    },
+  });
+  const status = () => f.backend.lifecycleCommand("status", ["--request-id", requestId]);
+  const pending = await status();
+  assert.equal(pending.outcome, "UNKNOWN");
+  assert.equal(pending.settled, false);
+  assert.equal((await f.active())[0].requestId, requestId);
+  await f.setGeneration(randomUUID());
+  const rejected = await status();
+  assert.equal(rejected.outcome, "blocked");
+  assert.equal(rejected.targetGeneration, f.generation);
+  assert.equal((await f.active())[0].requestId, requestId);
+  await expectReopen(f);
+  assert.ok(!f.calls.some((r) => ["host.update", "host.stop"].includes(r.method)));
+});
+
+test("staged install still requires negotiated runtime metadata", async (t) => {
+  const f = await fixture(
+    t,
+    [],
+    {
+      bundleDigest: "a".repeat(64),
+      executableDigest: "b".repeat(64),
+      runtimeVersion: "0.1.0",
+      stagedRuntime: true,
+    },
+    false,
+    (method, result) =>
+      method === "hello" ? { ...result, capabilities: ["stopOperations"] } : result,
+  );
+  const probe = await f.backend.lifecycleCommand("settle", [
+    "--intent",
+    "prepare-install",
+    "--check-only",
+  ]);
+  assert.equal(probe.outcome, "UNKNOWN");
+  assert.equal(probe.code, "CAPABILITY_UNAVAILABLE");
+  assert.ok(f.calls.every((q) => q.method === "hello"));
+});

@@ -14,8 +14,22 @@ use tokio::{
 };
 use uuid::Uuid;
 
-fn run(home: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_areal"))
+fn host_command(home: &Path) -> Command {
+    // 与配置、ACP 测试共用 macOS 启动方式，避免 Rust 直接拉起的新构建在进入 main 前被终止。
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/python3");
+        command.args([
+            "-I",
+            "-c",
+            "import subprocess,sys; rc=subprocess.call(sys.argv[1:]); sys.exit(rc if rc >= 0 else 128-rc)",
+            env!("CARGO_BIN_EXE_areal"),
+        ]);
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = Command::new(env!("CARGO_BIN_EXE_areal"));
+    command
         .env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
@@ -23,14 +37,20 @@ fn run(home: &Path, args: &[&str]) -> Value {
         .env("AREAL_HARNESS_SERVICE_HOME", home)
         .env("AREAL_GUI_USER_DATA", home.join("profile"))
         .env("AREAL_CORE_HOME", home.join("core"))
-        .arg("host")
+        .arg("host");
+    command
+}
+
+fn run(home: &Path, args: &[&str]) -> Value {
+    let output = host_command(home)
         .args(args)
         .arg("--json")
         .output()
         .unwrap();
     assert!(
         output.status.success(),
-        "{}",
+        "{}: {}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
@@ -195,12 +215,8 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
 fn install_and_quit_reject_cancel_before_discovery() {
     for intent in ["prepare-install", "quit-interface"] {
         let root = tempfile::tempdir().unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_areal"))
-            .env_clear()
-            .env("HOME", root.path())
-            .env("AREAL_HARNESS_SERVICE_HOME", root.path().join("home"))
+        let output = host_command(&root.path().join("home"))
             .args([
-                "host",
                 "settle",
                 "--json",
                 "--intent",
@@ -210,7 +226,32 @@ fn install_and_quit_reject_cancel_before_discovery() {
             ])
             .output()
             .unwrap();
-        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("only stop-host"));
         assert!(!root.path().join("home").exists());
+    }
+}
+
+#[test]
+fn runtime_verification_requires_an_install_probe_before_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    for (intent, extra, code, message) in [
+        ("prepare-install", None, 2, "--check-only"),
+        (
+            "stop-host",
+            Some("--check-only"),
+            1,
+            "check-only requires prepare-install",
+        ),
+    ] {
+        let output = host_command(&home)
+            .args(["settle", "--intent", intent, "--verify-runtime", "--json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert!(!home.exists());
     }
 }

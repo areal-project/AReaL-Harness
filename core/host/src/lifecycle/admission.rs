@@ -91,18 +91,44 @@ impl Live {
                 );
             }
         }
-        let update = self.client.update_status().await?;
+        self.lifecycle_admission().await
+    }
+
+    pub async fn stop_state(&self) -> Result<Value> {
+        ensure!(
+            self.supports("stopStateV1"),
+            wire::error("CAPABILITY_UNAVAILABLE", "missing stop state")
+        );
         let state: Value = self.client.call("host.stopState", json!({})).await?;
         let id = self.client.identity();
         ensure!(
             state["hostId"] == id.host_id && state["generation"] == id.generation,
             wire::error("HOST_IDENTITY_CHANGED", "Host state changed")
         );
-        let mut result = json!({"attachable":true,"stopState":state["state"],"update":update});
-        if state["state"] != "attachable" || !inactive_update(&update, &id.host_id, &id.generation)
+        Ok(state["state"].clone())
+    }
+
+    // 安装只检查对端实际提供的停止和更新状态，不要求完整的桌面连接能力。
+    pub async fn lifecycle_admission(&self) -> Result<Value> {
+        let update = if self.supports("updates") {
+            self.client.update_status().await?
+        } else {
+            Value::Null
+        };
+        let state = if self.supports("stopStateV1") {
+            self.stop_state().await?
+        } else {
+            Value::Null
+        };
+        let id = self.client.identity();
+        let mut result = json!({"attachable":true,"stopState":state,"update":update});
+        let stopping = self.supports("stopStateV1") && state != "attachable";
+        if stopping
+            || (self.supports("updates") && !inactive_update(&update, &id.host_id, &id.generation))
         {
             result["attachable"] = json!(false);
-            result["blocker"] = json!({"reason":if state["state"] != "attachable" {"stopPending"} else {"updatePending"}});
+            result["blocker"] =
+                json!({"reason":if stopping {"stopPending"} else {"updatePending"}});
         }
         Ok(result)
     }
@@ -120,23 +146,42 @@ impl Live {
         Ok(())
     }
 
-    pub async fn runtime(&self) -> Result<Option<PathBuf>> {
+    pub fn staged(&self) -> Result<bool> {
         if self.hello["stagedRuntime"] != true {
             ensure!(
                 self.hello["bundleDigest"].is_null(),
                 "invalid runtime metadata"
             );
+            return Ok(false);
+        }
+        ensure!(
+            self.supports("runtimeMetadataV1"),
+            wire::error("CAPABILITY_UNAVAILABLE", "missing staged metadata")
+        );
+        let id = self.client.identity();
+        ensure!(
+            !self.managed
+                && self.hello["appRunId"].is_null()
+                && self.hello["runtimeVersion"] == id.executable_version
+                && ["bundleDigest", "executableDigest"].iter().all(|key| {
+                    self.hello[*key]
+                        .as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                }),
+            wire::error("HOST_IDENTITY_CHANGED", "invalid staged metadata")
+        );
+        Ok(true)
+    }
+
+    pub async fn runtime(&self) -> Result<Option<PathBuf>> {
+        if !self.staged()? {
             return Ok(None);
         }
         let checked = crate::verify_runtime(self.client.home()).await?;
         let id = self.client.identity();
         ensure!(
-            !self.managed
-                && self.hello["appRunId"].is_null()
-                && self.supports("runtimeMetadataV1")
-                && checked["bundleDigest"] == self.hello["bundleDigest"]
-                && checked["version"] == id.executable_version
-                && self.hello["runtimeVersion"] == id.executable_version,
+            checked["bundleDigest"] == self.hello["bundleDigest"]
+                && checked["version"] == id.executable_version,
             wire::error("HOST_IDENTITY_CHANGED", "staged Host changed")
         );
         let path = PathBuf::from(

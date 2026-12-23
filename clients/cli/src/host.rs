@@ -215,6 +215,9 @@ pub enum HostCommand {
         target_digest: Option<String>,
         #[arg(long)]
         check_only: bool,
+        /// 安装交接前完整校验暂存运行包及签名。
+        #[arg(long, requires = "check_only")]
+        verify_runtime: bool,
     },
     List {
         #[arg(long)]
@@ -505,6 +508,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             target_version,
             target_digest,
             check_only,
+            verify_runtime,
         } => {
             let intent = match intent {
                 Settlement::QuitInterface => Intent::QuitInterface,
@@ -530,6 +534,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
                         intent,
                         strategy,
                         check_only,
+                        verify_runtime,
                     },
                     request_id,
                     expected_host_id.zip(expected_generation),

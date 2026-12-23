@@ -179,7 +179,7 @@ LIFECYCLE_RULE = {
     "owner": "core/host",
     "reason": "Desktop delegates Host lifecycle writes to areal host",
 }
-HOST_PATH = re.compile(r"""host-intents\.json|host\.lock|(?:['"`/])host(?:['"`/])""")
+HOST_PATH = re.compile(r"""host-intents\.json|host\.lock|/host(?:['"`/])|['"`]host/""")
 WRITE_CALL = re.compile(
     r"(?:writeFile|appendFile|createWriteStream|open|rename|unlink|truncate|rm|rmdir|mkdir|"
     r"copyFile|cp|link|symlink|chmod|chown|writeJson|atomicWrite)(?:Sync)?$"
@@ -205,48 +205,155 @@ def lifecycle_writes(source, retirement=False):
             depth += (word in ("(", "{", "[", "${")) - (word in (")", "}", "]"))
         return "", len(tokens) - 1
 
-    def protected(expr):
-        return HOST_PATH.search(JS_ESCAPE.sub(decode_escape, expr)) or paths.intersection(
-            re.findall(r"[\w$]+", expr)
-        )
+    @cache
+    def host_path(expr):
+        if HOST_PATH.search(JS_ESCAPE.sub(decode_escape, expr)):
+            return True
+        if "join" not in expr and "resolve" not in expr:
+            return False
+        # 只在路径函数的参数内识别独立的 host 段，不能跨过右括号匹配外层业务标签。
+        stack = []
+        previous = ""
+        for token, _ in js_tokens(expr):
+            if token == "(":
+                stack.append(previous)
+            elif token == ")" and stack:
+                stack.pop()
+            elif stack and stack[-1] in ("join", "resolve") and token.startswith(("'", '"', "`")):
+                if JS_ESCAPE.sub(decode_escape, token[1:-1]) == "host":
+                    return True
+            previous = token
+        return False
 
-    # 旧账本通过 this.path getter 加随机后缀后写临时文件，再 rename 回原路径。
-    for i, (word, _) in enumerate(tokens[:-3]):
-        if word == "get" and [t for t, _ in tokens[i + 2 : i + 6]] == ["(", ")", "{", "return"]:
-            body, _ = expression(i + 6)
-            if protected(body):
-                paths.add(tokens[i + 1][0])
-    for i, (word, offset) in enumerate(tokens[:-3]):
-        following = tokens[i + 1][0]
-        if following == "=" and tokens[i + 2][0] not in ("=", ">"):
-            expr, _ = expression(i + 2)
+    def protected(expr):
+        # 读取路径得到的元数据和 JSON 内容不是路径，不能沿业务投影继续传播。
+        if re.match(
+            r"(?:await\s+)?(?:[\w$]+\.)*(?:l?stat|readFile|privateJson|json|probeRegularFileNoFollow)(?:Sync)?\s*\(",
+            expr,
+        ):
+            return False
+        return host_path(expr) or paths.intersection(re.findall(r"[\w$]+", expr))
+
+    words = [word for word, _ in tokens]
+    readonly = {"O_RDONLY"}
+
+    def read_flags(expr):
+        if expr.strip() in ('"r"', "'r'"):
+            return True
+        flags = {
+            field.strip().split(".")[-1]
+            for field in expr.replace("(", "").replace(")", "").split("|")
+        }
+        return bool(readonly & flags) and flags <= readonly | {
+            "O_CLOEXEC",
+            "O_NOFOLLOW",
+            "O_NONBLOCK",
+            "O_DIRECTORY",
+            "O_NOCTTY",
+        }
+
+    # 对齐绑定模式和参数列表，跳过 TS 类型而不把 string 等类型名当作路径变量。
+    pairs = {}
+    stack = []
+    for i, word in enumerate(words):
+        if word in ("(", "[", "{", "${"):
+            stack.append(i)
+        elif word in (")", "]", "}") and stack:
+            start = stack.pop()
+            pairs[start] = i
+
+    def bindings(i):
+        if words[i] not in ("[", "{"):
+            return {words[i]}, i + 1
+        end = pairs.get(i, i)
+        names = {
+            words[j]
+            for j in range(i + 1, end)
+            if re.fullmatch(r"[\w$]+", words[j]) and words[j + 1] != ":"
+        }
+        return names, end + 1
+
+    def after_type(i):
+        if words[i] == ":":
+            i += 1
+            if words[i] == "{" and i in pairs:
+                i = pairs[i] + 1
+            while words[i] not in ("", "=", ";", "{", "}", ")"):
+                i = pairs.get(i, i) + 1
+        return i
+
+    declarations = {}
+    flag_values = {}
+    assigned = []
+    for i, word in enumerate(words[:-3]):
+        if word in ("const", "let", "var") or (word == "," and words[i + 2] == ":"):
+            names, end = bindings(i + 1)
+            end = after_type(end)
+            if words[end] == "=":
+                declarations[end] = names
+        if word in ("[", "{") and i in pairs and words[pairs[i] + 1] == "=":
+            # 无声明的解构赋值也要跟踪，排除 obj[key] = ... 的属性写入。
+            if i == 0 or words[i - 1] in (";", "(", ",", "{", "}"):
+                names, end = bindings(i)
+                declarations[end] = names
+        if (
+            word == "="
+            and words[i + 1] != "="
+            and (i in declarations or words[i - 1] not in ("=", "!", "<", ">"))
+        ):
+            names = declarations.get(i, {words[i - 1]})
+            if not all(re.fullmatch(r"[\w$]+", name) for name in names):
+                continue
+            expr, _ = expression(i + 1)
             # 过渡：到 0.2.0 删。仅保留原凭据清退的备份和衍生文件路径。
             if (
                 retirement
-                and word == "importRoot"
+                and names == {"importRoot"}
                 and expr.strip() == 'join(this.hostHome, "host", "imports", progress.migrationId)'
             ):
                 continue
-            if protected(expr):
-                paths.add(word)
+            assigned.append((names, expr))
             alias = re.fullmatch(r"(?:[\w$]+\.)*([\w$]+)", expr.strip())
             if alias and WRITE_CALL.fullmatch(alias[1]):
-                calls[word] = alias[1]
-        if WRITE_CALL.fullmatch(word) and following in ("as", ":"):
-            calls[tokens[i + 2][0]] = word
+                calls.update(dict.fromkeys(names, alias[1]))
+            flag_values[i] = names, expr
+        if WRITE_CALL.fullmatch(word) and words[i + 1] in ("as", ":"):
+            calls[words[i + 2]] = word
+        # getter、方法或普通函数可以先于调用方或路径常量定义。
+        if (
+            re.fullmatch(r"[\w$]+", word)
+            and word not in ("if", "for", "while", "switch", "catch")
+            and words[i + 1] == "("
+            and i + 1 in pairs
+        ):
+            body = after_type(pairs[i + 1] + 1)
+            if words[body] == "{":
+                for j in range(body + 1, pairs.get(body, body)):
+                    if words[j] == "return":
+                        assigned.append(({word}, expression(j + 1)[0]))
+
+    while True:
+        before = len(paths)
+        for names, expr in assigned:
+            if protected(expr):
+                paths.update(names)
+        if len(paths) == before:
+            break
+
+    for i, (word, offset) in enumerate(tokens[:-3]):
+        if i in flag_values:
+            names, expr = flag_values[i]
+            if read_flags(expr):
+                readonly.update(names)
+            else:
+                readonly.difference_update(names)
+        following = words[i + 1]
         call = calls.get(word, word)
         if following != "(" or not WRITE_CALL.fullmatch(call):
             continue
         first, end = expression(i + 2)
         second = expression(end + 1)[0] if tokens[end][0] == "," else ""
-        if call.startswith("open") and (
-            not second
-            or second.strip() in ('"r"', "'r'")
-            or (
-                "O_RDONLY" in second
-                and not re.search("O_CREAT|O_TRUNC|O_APPEND|O_RDWR|O_WRONLY", second)
-            )
-        ):
+        if call.startswith("open") and (not second or read_flags(second)):
             continue
         if protected(first) or (
             call.startswith(("rename", "copyFile", "cp", "link", "symlink")) and protected(second)
@@ -255,7 +362,11 @@ def lifecycle_writes(source, retirement=False):
 
 
 def lifecycle_violations(root):
-    for directory in ("clients/gui/app/src", "clients/gui/packages/client/src/node"):
+    for directory in (
+        "clients/gui/app/src",
+        "clients/gui/packages/client/src/node",
+        "clients/gui/packages/workbench/node",
+    ):
         for path in sorted((root / directory).rglob("*")):
             if (
                 path.suffix not in JS_EXTENSIONS
