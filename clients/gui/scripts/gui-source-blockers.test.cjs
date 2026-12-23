@@ -112,6 +112,46 @@ test("native source preparation uses the attached staged Host executable", async
   assert.equal(request.params.options.binary, canonicalStagedBinary);
 });
 
+test("unmanaged detached Host omits a packaged binary after identity verification", async (t) => {
+  const { createHash } = require("node:crypto");
+  const { DesktopHostOwner } = require("@areal/client/node");
+  const root = await mkdtemp(join(tmpdir(), "areal-detached-binary-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hostBinary = join(root, "dir-a/bin/areal");
+  const packagedBinary = join(root, "dir-b/bin/areal");
+  await mkdir(join(root, "dir-a/bin"), { recursive: true, mode: 0o700 });
+  await mkdir(join(root, "dir-b/bin"), { recursive: true, mode: 0o700 });
+  await writeFile(hostBinary, "same-core", { mode: 0o700 });
+  await writeFile(packagedBinary, "same-core", { mode: 0o700 });
+  const digest = createHash("sha256").update("same-core").digest("hex");
+  const owner = new DesktopHostOwner();
+  owner.target = {
+    home: root,
+    hostId: "detached-host",
+    generation: "detached-generation",
+    pid: 42,
+    managed: false,
+    version: "0.1.33",
+    runtimeMetadata: true,
+    executableDigest: digest,
+  };
+  assert.equal(await owner.authoritativeExecutable(packagedBinary), undefined);
+
+  const session = new GuiSourceSession({
+    home: join(root, "host"),
+    singletonHeld: true,
+    source: { profile: "/profile", coreHome: "/core", legacyServiceHome: "/legacy" },
+  });
+  let request;
+  session.client.request = async (method, params) => {
+    request = { method, params };
+    return { names: [] };
+  };
+  await session.prepareNative({ binary: packagedBinary, guiProfile: "/profile" }, {});
+  assert.equal(request.method, "backend.credentialNames");
+  assert.equal("binary" in request.params.options, false);
+});
+
 test("published source startup does not wait for credential handoff and close leaves the original task alive", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "areal-source-deferred-"));
   t.after(() => rm(root, { recursive: true, force: true }));

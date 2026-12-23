@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { join, resolve } = require("node:path");
-const { writeFile, mkdir, realpath, rm } = require("node:fs/promises");
+const { writeFile, mkdir, realpath, rm, chmod } = require("node:fs/promises");
 const { randomUUID } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -80,6 +80,40 @@ test("Desktop attaches to a standalone Host without takeover and disconnects ind
   await f.client.connect(f.home);
   assert.equal(f.client.generation, f.original.generation);
   assert.equal(alive(f.original.pid), true);
+});
+
+test("DesktopHostOwner retries after a transient unavailable launch status", async (t) => {
+  const { DesktopHostOwner } = require("@areal/client/node");
+  const f = await fixture(t);
+  const wrapper = join(f.home, "launch-status-wrapper.sh");
+  await writeFile(
+    wrapper,
+    `#!/bin/sh
+if [ "$1" = host ] && [ "$2" = service-status ]; then
+  printf '{"installed":false}\n'
+  exit 0
+fi
+if [ "$1" = host ] && [ "$2" = launch-status ]; then
+  printf '{"available":false}\n'
+  exit 0
+fi
+exec ${JSON.stringify(binary)} "$@"
+`,
+    { mode: 0o700 },
+  );
+  await chmod(wrapper, 0o700);
+  const originalConnect = f.client.connect.bind(f.client);
+  let attempts = 0;
+  f.client.connect = async (home) => {
+    attempts++;
+    if (attempts === 1)
+      throw Object.assign(new Error("Host is temporarily unavailable"), { code: "ENOENT" });
+    return originalConnect(home);
+  };
+  const owner = new DesktopHostOwner();
+  await owner.connect(f.client, f.home, wrapper);
+  assert.ok(attempts >= 2);
+  assert.equal(owner.target.generation, f.original.generation);
 });
 
 test("desktop refusal settlement matches the Host lifecycle vectors", () => {

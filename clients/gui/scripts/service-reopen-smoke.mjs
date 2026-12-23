@@ -378,16 +378,12 @@ const originalStopReference = async ({ hostId, generation }) => {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-  const [stop, release] = await Promise.all([
-    readOptional("stop.json"),
-    readOptional("release.json"),
-  ]);
+  const stop = await readOptional("stop.json");
   const original =
     stop?.hostId === hostId && stop.generation === generation
       ? {
           requestId: stop.requestId,
           strategy: stop.strategy,
-          release: stop.requestId === release?.stopRequestId,
         }
       : null;
   if (!original) return null;
@@ -424,7 +420,7 @@ const confirmGuiStop = async (host) => {
   stoppingGenerations.add(host.generation);
   const receipt = await until(async () => {
     const current = await readOfflineHostReceipt(binary, reference);
-    if (current?.state === "completed") return current;
+    if (current?.state === "completed" && current.requestId === reference.requestId) return current;
     const serviceRun = await readFile(join(reference.home, "host/service-run.json"), "utf8")
       .then(JSON.parse)
       .catch((error) => {
@@ -432,13 +428,16 @@ const confirmGuiStop = async (host) => {
         throw error;
       });
     if (
+      serviceRun?.active === false &&
+      serviceRun?.lastExitKind === "clean" &&
       serviceRun?.lastCleanExitHostId === reference.hostId &&
-      serviceRun?.lastCleanExitGeneration === reference.generation
+      serviceRun?.lastCleanExitGeneration === reference.generation &&
+      serviceRun?.acknowledgedStopRequestId === reference.requestId
     )
-      return { state: "completed", requestId: reference.requestId, release: true };
+      return { state: "completed", requestId: reference.requestId };
     return null;
   }, "the original GUI stop must be confirmed");
-  hostStops.push(receipt ?? { state: "completed", requestId: reference.requestId, release: true });
+  hostStops.push(receipt);
   await assertApplicationStopped(binary, env, { pid: processHandle.pid, hostPid: host.pid });
 };
 const quitAndConfirmRelease = async () => {

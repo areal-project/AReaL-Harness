@@ -18209,7 +18209,6 @@
         }
       },
       "required": [
-        "binary",
         "home",
         "guiProfile",
         "hostHome",

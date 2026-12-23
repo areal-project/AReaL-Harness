@@ -260,6 +260,7 @@ export async function createNativeHostTransport(options: {
     return {
       hostId: events.hostId,
       generation: events.generation,
+      pid: events.identity?.pid,
       call: (call: string, params: unknown) => {
         if (closed) return Promise.reject(new Error("Native desktop attachment disconnected"));
         return calls.request("desktop.core.call", { attachmentId: attachment, call, params });

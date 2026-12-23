@@ -48,6 +48,26 @@ async function executableSha256(path: string) {
     .digest("hex");
 }
 
+function hostIdentityChanged(message: string, cause?: unknown) {
+  const error = Object.assign(new Error(message), { code: "HOST_IDENTITY_CHANGED" });
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
+async function checkedExecutableSha256(path: string) {
+  try {
+    return await executableSha256(path);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      ["ENOENT", "ENOTDIR"].includes(String(error.code))
+    )
+      throw hostIdentityChanged("Desktop Host executable disappeared", error);
+    throw error;
+  }
+}
+
 async function prepareHostHome(home: string) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const directory = await open(
@@ -802,20 +822,38 @@ async function installed(home: string, binary: string) {
 export async function stagedExecutable(target: HostTarget, binary: string) {
   const cache = process.env.AREAL_STAGED_RUNTIME_CACHE;
   if (!cache || !target.bundleDigest || target.appRunId || target.managed)
-    throw new Error("后台运行包来源未确认");
+    throw hostIdentityChanged("后台运行包来源未确认");
   const { stdout } = await executeHost(binary, ["host", "verify-runtime"], {
     env: hostEnvironment(target.home),
     timeout: 120000,
   });
   const checked = JSON.parse(stdout);
   if (checked?.bundleDigest !== target.bundleDigest || checked.version !== target.version)
-    throw new Error("后台运行包已变化");
-  const path = join(
-    await privateCache(cache),
-    target.bundleDigest,
-    "Contents/Resources/areal-core/bin/areal",
-  );
-  if ((await realpath(path)) !== path) throw new Error("后台运行包路径已变化");
+    throw hostIdentityChanged("后台运行包已变化");
+  let cacheRoot: string;
+  try {
+    cacheRoot = await privateCache(cache);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      ["ENOENT", "ENOTDIR"].includes(String(error.code))
+    )
+      throw hostIdentityChanged("后台运行包缓存已消失", error);
+    throw error;
+  }
+  const path = join(cacheRoot, target.bundleDigest, "Contents/Resources/areal-core/bin/areal");
+  try {
+    if ((await realpath(path)) !== path) throw hostIdentityChanged("后台运行包路径已变化");
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      ["ENOENT", "ENOTDIR"].includes(String(error.code))
+    )
+      throw hostIdentityChanged("后台运行包路径已变化", error);
+    throw error;
+  }
   return path;
 }
 
@@ -868,7 +906,7 @@ export class DesktopHostOwner {
       );
     // 过渡期 Host 可能声明运行时元数据却省略可执行文件摘要。
     // 保持附着兼容，并继续由 Host 自身的 workbench 校验作为权威。
-    if (!target.executableDigest) return binary;
+    if (!target.executableDigest) return target.managed ? binary : undefined;
     if (target.managed) {
       let installation: Awaited<ReturnType<typeof privateJson>> | undefined;
       try {
@@ -900,13 +938,16 @@ export class DesktopHostOwner {
         if (
           executable &&
           (!target.executableDigest ||
-            (await executableSha256(executable)) === target.executableDigest)
+            (await checkedExecutableSha256(executable)) === target.executableDigest)
         )
           return executable;
       }
     }
-    if (target.executableDigest && (await executableSha256(binary)) === target.executableDigest)
-      return binary;
+    if (
+      target.executableDigest &&
+      (await checkedExecutableSha256(binary)) === target.executableDigest
+    )
+      return target.managed ? binary : undefined;
     throw Object.assign(
       new Error("Desktop Host executable differs from this GUI; restart it before attaching"),
       { code: "HOST_IDENTITY_CHANGED" },
@@ -1030,7 +1071,7 @@ export class DesktopHostOwner {
         version: hello.executableVersion,
         bundleDigest: hello.stagedRuntime ? hello.bundleDigest : undefined,
         runtimeMetadata: client.capabilities.includes("runtimeMetadataV1"),
-        executableDigest: client.identity.executableDigest,
+        executableDigest: client.identity!.executableDigest,
       };
       this.assertOwned(client);
     } catch (error) {

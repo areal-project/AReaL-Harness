@@ -486,7 +486,7 @@ export const requestIdFor = (value: string) => {
 
 // 来源登记与原凭据交接；项目投影和执行由Host持有。
 type SessionOptions = {
-  binary: string;
+  binary?: string;
   home: string;
   source: GuiSource;
   encryption?: SafeStorage;
@@ -515,11 +515,12 @@ export class GuiSourceSession {
     environment: NodeJS.ProcessEnv,
   ) {
     // 附着后由 Host 持有可执行文件。Host 来自暂存运行包时不能重放应用配置的路径。
-    const backendOptions = {
+    const backendOptions: Record<string, unknown> = {
       ...options,
-      binary: this.options.binary,
       applicationOwner: undefined,
     };
+    if (this.options.binary) backendOptions.binary = this.options.binary;
+    else delete backendOptions.binary;
     const params = { profile: options.guiProfile, options: backendOptions };
     const result = await this.client.request("backend.credentialNames", params);
     if (
@@ -545,6 +546,7 @@ export class GuiSourceSession {
     if (!this.client.socket) {
       if (this.options.requireAttached)
         throw new Error("Desktop Host disconnected during registration");
+      if (!this.options.binary) throw new Error("Desktop Host executable is unavailable");
       await this.client.connectOrStart(this.home, this.options.binary);
     }
     this.client.requireCapability("scheduledActivation");

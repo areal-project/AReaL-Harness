@@ -1412,7 +1412,14 @@ pub(super) fn frontend_options(
     });
     // 只持久化经校验的路径；环境凭据只留在Host内存，不写入启动记录。
     storage::private_dir(launch_record(host).parent().unwrap())?;
-    storage::write(&launch_record(host), &input)?;
+    storage::write(
+        &launch_record(host),
+        &Ensure {
+            profile: input.profile.clone(),
+            options: launch.options.clone(),
+            environment_credentials: None,
+        },
+    )?;
     host.retain_for_gui()?;
     *backend.source.borrow_mut() = Some(source.into());
     *backend.utility_options.borrow_mut() = Some(launch.options.clone());

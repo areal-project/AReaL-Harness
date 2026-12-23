@@ -931,6 +931,50 @@ test("initial workspace registers through the native Host without a Node project
   assert.equal(await f.backend.addProject(f.root), "a".repeat(24));
 });
 
+test("cross-generation native reconnect clears GUI terminals only after the old Host exited", async (t) => {
+  const f = await fixture(t);
+  f.setHandler(async (request) => {
+    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
+    throw new Error(`unexpected ${request.method}`);
+  });
+  const oldGeneration = f.generation;
+  const oldTarget = { ...f.backend.desktopOwner.target, generation: oldGeneration, pid: 999999 };
+  f.backend.desktopOwner.target = oldTarget;
+  f.backend.nativeHostGeneration = oldGeneration;
+  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
+  const nextGeneration = randomUUID();
+  await f.setGeneration(nextGeneration);
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget);
+  t.after(() => f.backend.closeNativeHost());
+  assert.equal(f.backend.nativeHostGeneration, nextGeneration);
+  assert.equal(f.backend.guiTerminals.size, 0);
+});
+
+test("cross-generation native reconnect fails closed when old Host exit is unconfirmed", async (t) => {
+  const f = await fixture(t);
+  f.setHandler(async (request) => {
+    if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
+    throw new Error(`unexpected ${request.method}`);
+  });
+  const oldGeneration = f.generation;
+  const oldTarget = {
+    ...f.backend.desktopOwner.target,
+    generation: oldGeneration,
+    pid: process.pid,
+  };
+  f.backend.desktopOwner.target = oldTarget;
+  f.backend.nativeHostGeneration = oldGeneration;
+  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
+  const nextGeneration = randomUUID();
+  await f.setGeneration(nextGeneration);
+  await assert.rejects(
+    f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget),
+    { code: "LIFECYCLE_INCOMPLETE" },
+  );
+  assert.equal(f.backend.guiTerminals.size, 1);
+  assert.equal(f.backend.desktopOwner.target.generation, oldGeneration);
+});
+
 test("projectless preparations use the native source without a Node connection", async (t) => {
   const f = await fixture(t);
   const request = { operation: "prepare", requestId: randomUUID() };

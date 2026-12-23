@@ -27,7 +27,6 @@ const {
 /** @type {typeof import("./native-host-transport")} */
 const {
   NativeTerminalOwners,
-  closeGuiHostTerminals,
   createNativeHostTransport,
   createNativeShellTransport,
 } = require("./generated/native-host-transport.cjs");
@@ -59,6 +58,27 @@ function canRetryConnection(error) {
     ) ||
       (failure.code === "TIMEOUT" && failure.recovery?.kind === "retryRead"))
   );
+}
+/** @param {{pid?:number}|undefined} previousTarget @param {{pid?:number}} transport */
+function previousHostExited(previousTarget, transport) {
+  const previousPid = previousTarget?.pid;
+  const transportPid = transport.pid;
+  if (typeof previousPid !== "number" || !Number.isSafeInteger(previousPid) || previousPid <= 1)
+    return false;
+  if (
+    typeof transportPid !== "number" ||
+    !Number.isSafeInteger(transportPid) ||
+    transportPid <= 1 ||
+    previousPid === transportPid
+  )
+    return false;
+  try {
+    process.kill(previousPid, 0);
+    return false;
+  } catch (error) {
+    if (desktopError(error).code === "ESRCH") return true;
+    return false;
+  }
 }
 /** @param {unknown} value @returns {value is string} */
 const uuid = (value) =>
@@ -225,6 +245,7 @@ class SharedCoreBackend {
    */
   async connectNativeHost(source, options, previousTarget) {
     const previousGeneration = this.nativeHostGeneration;
+    const originalTarget = previousTarget ?? this.desktopOwner.target;
     this.closeNativeHost();
     const epoch = {};
     this.nativeHostEpoch = epoch;
@@ -261,13 +282,11 @@ class SharedCoreBackend {
       previousGeneration !== transport.generation &&
       this.guiTerminals.size
     ) {
-      const terminalTarget = previousTarget ?? this.desktopOwner.target;
-      const closed = await closeGuiHostTerminals({
-        ...this.options,
-        ...terminalTarget,
-        home: this.home,
-      });
-      if (closed !== true) throw new Error("旧 Host 代的 GUI 终端清理未确认，请从后台资源入口检查");
+      if (!previousHostExited(originalTarget, transport)) {
+        throw Object.assign(new Error("旧 Host 代际退出未确认，拒绝清理 GUI 终端"), {
+          code: "LIFECYCLE_INCOMPLETE",
+        });
+      }
       this.guiTerminals.clear();
     } else if (previousGeneration === transport.generation) {
       // 同一 Host 代际的瞬态重连保留终端句柄，但绑定到新传输 epoch。
@@ -652,15 +671,14 @@ class SharedCoreBackend {
       singletonHeld: true,
       requireAttached: true,
     });
+    const previousHostTarget = this.desktopOwner.target;
     try {
       this.setStartupStage("host");
       trace?.advance("ensure_host");
-      const previousHostTarget = this.desktopOwner.target;
       await this.desktopOwner.connect(source.client, options.hostHome, binary);
       // 先附着的 Host 对 Core 可执行文件拥有权威。打包应用路径可能与暂存 Host 不同。
       // 在发出任何 workbench 请求前核验暂存和旧版 Host 身份。
-      // 省略 binary 时由已附着的 Host 提供可执行文件。
-      // 将 Host 可执行文件传递给后续来源请求，避免 dir_A 暂存 Host 选定后仍跨边界使用 dir_B。
+      // 无法安全映射到应用包路径时省略 binary，由已附着的 Host 使用自身 Core。
       source.options.binary = await this.desktopOwner.authoritativeExecutable(binary);
       // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
@@ -696,6 +714,7 @@ class SharedCoreBackend {
       this.lifecycleError = null;
     } catch (error) {
       this.closeNativeHost();
+      this.desktopOwner.target = previousHostTarget;
       this.status.connected = false;
       throw error;
     } finally {

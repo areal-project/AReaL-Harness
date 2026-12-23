@@ -497,6 +497,50 @@ fn launch_validation_uses_the_gui_profile_and_host_core_without_an_app_archive()
     );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn omitted_backend_binary_deserializes_and_saved_launch_uses_host_core() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let base = root.path().canonicalize().unwrap();
+            let options = json!({
+                "home": base.join("profile/areal-core"),
+                "guiProfile": base.join("profile"),
+                "hostHome": base.join("host"),
+                "harnessHome": base.join("legacy"),
+            });
+            let backend: areal_protocol::host::LocalBackendEnsureParams = serde_json::from_value(
+                json!({"profile": base.join("profile"), "options": options}),
+            )
+            .unwrap();
+            assert_eq!(backend.options.binary, None);
+            let subscribe: areal_protocol::host::LocalDesktopCoreSubscribeParams =
+                serde_json::from_value(json!({"sourceId":"source", "options": backend.options}))
+                    .unwrap();
+            assert_eq!(subscribe.options.binary, None);
+
+            let (host, source, server, close) =
+                setup_archive_fixture(root.path(), |_, _| Some(json!({"result": {}}))).await;
+            std::fs::write(host.bin.join("areal"), b"host-core").unwrap();
+            let input = json!({
+                "home": base.join("data"),
+                "guiProfile": base.join("profile"),
+                "hostHome": host.home.clone(),
+                "harnessHome": base.join("legacy"),
+            });
+            let returned = frontend_options(&host, &source, input, None).unwrap();
+            assert_eq!(
+                returned["binary"],
+                json!(host.bin.join("areal").canonicalize().unwrap())
+            );
+            let saved = saved_launch(&host).unwrap().unwrap();
+            assert_eq!(saved.options["binary"], returned["binary"]);
+            close();
+            server.abort();
+        })
+        .await;
+}
+
 #[test]
 fn manage_operations_that_admit_or_stop_work_need_their_own_capability() {
     let capability = |params: Value| manage_capability("manage.command", &params);
