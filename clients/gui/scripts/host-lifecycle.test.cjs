@@ -219,6 +219,7 @@ async function fixture(
     backend,
     receipt,
     prove,
+    exit,
     active: () => read(join(hostHome, "host/lifecycle.json")),
     importIntent: async (requestId, fields = {}) => {
       const pid = helloFields.pid ?? process.pid;
@@ -1263,8 +1264,15 @@ test("native attachment verifies Host and settings without a second shell subscr
     httpProxyCaCertPath: "",
     showInMenuBar: false,
     betaUpdates: true,
+    taskNotifications: false,
+    permissionNotifications: false,
+    questionNotifications: false,
+    turnNotifications: "never",
+    notificationSound: "silent",
   };
-  f.setHandler(async (frame) => {
+  let events;
+  f.setHandler(async (frame, socket) => {
+    events = socket;
     assert.equal(frame.method, "desktop.core.subscribe");
     return { attachmentId: "native", networkSettings: settings };
   });
@@ -1273,6 +1281,18 @@ test("native attachment verifies Host and settings without a second shell subscr
   const snapshot = f.backend.snapshot();
   assert.equal(snapshot.networkSettingsVerified, true);
   assert.deepEqual(snapshot.library.settings, settings);
+  const changed = Promise.withResolvers();
+  f.backend.onChange = changed.resolve;
+  const next = { ...settings, taskNotifications: true, turnNotifications: "always" };
+  events.write(
+    JSON.stringify({
+      version: 1,
+      method: "desktop.core.event",
+      params: { attachmentId: "native", event: { event: "host.networkSettings", settings: next } },
+    }) + "\n",
+  );
+  await changed.promise;
+  assert.deepEqual(f.backend.snapshot().library.settings, next);
   assert.deepEqual(snapshot.verifiedDesktopHost, { hostId: f.hostId, generation: f.generation });
   assert.equal("projects" in snapshot, false);
   assert.equal(
@@ -2149,7 +2169,10 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
     await f.setGeneration(randomUUID());
     socket.destroy();
   });
+  const stopped = [];
+  backend.windowLeases = { stopped: (...target) => stopped.push(target) };
   await backend.restartHost();
+  assert.deepEqual(stopped, [[f.hostId, f.generation]]);
   assert.equal(reattached, 1);
   assert.deepEqual(
     f.calls.filter((q) => q.method === "host.update").map((q) => q.params.action),
@@ -2729,9 +2752,7 @@ test("staged install still requires negotiated runtime metadata", async (t) => {
   assert.ok(f.calls.every((q) => q.method === "hello"));
 });
 
-test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
-  const f = await fixture(t);
-  const { EventEmitter } = require("node:events");
+async function windowTickets(f) {
   const module = { exports: {} };
   let ticket;
   const ipcMain = {
@@ -2776,6 +2797,21 @@ test("Main binds tickets to WebContents across hide and reload, then settles onl
     settled.push(params.windowEpoch);
     return { ...params, cleanupConfirmed: valid, terminals: 1 };
   });
+  return {
+    ticket,
+    leases,
+    issued,
+    settled,
+    setValid: (value) => {
+      valid = value;
+    },
+  };
+}
+
+test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
+  const f = await fixture(t);
+  const { EventEmitter } = require("node:events");
+  const { ticket, leases, issued, settled, setValid } = await windowTickets(f);
   const first = new EventEmitter(),
     second = new EventEmitter();
   await assert.rejects(ticket({ sender: first }, { windowEpoch: 2 }), /takes no arguments/);
@@ -2793,9 +2829,75 @@ test("Main binds tickets to WebContents across hide and reload, then settles onl
   await leases.settle();
   assert.deepEqual(settled.sort(), [1, 2]);
   await ticket({ sender: second });
-  valid = false;
+  setValid(false);
   await assert.rejects(leases.settle(), /清理尚未确认/);
-  valid = true;
+  setValid(true);
   await leases.settle();
   assert.deepEqual(settled, [1, 2, 3, 3]);
+});
+
+for (const unavailable of ["missing descriptor", "changed generation"]) {
+  test("window quit requires original PID exit with " + unavailable, async (t) => {
+    const f = await fixture(t, [], {}, true);
+    const { ticket, leases, settled } = await windowTickets(f);
+    f.backend.windowLeases = leases;
+    await ticket({ sender: new (require("node:events").EventEmitter)() });
+    if (unavailable === "missing descriptor") {
+      await require("node:fs/promises").unlink(join(f.hostHome, "host/host.json"));
+      await assert.rejects(f.backend.prepareQuit(), { code: "ENOENT" });
+      await f.exit();
+    } else {
+      await f.setGeneration(randomUUID());
+    }
+    await f.backend.prepareQuit();
+    await leases.settle();
+    assert.deepEqual(settled, []);
+  });
+}
+
+test("Main applies verified Host settings while no renderer is subscribed", async () => {
+  const source = await readFile(join(__dirname, "../app/src/core/main.cjs"), "utf8");
+  const effects = [];
+  const settings = {
+    showInMenuBar: false,
+    betaUpdates: true,
+    snapShot: { enabled: true },
+    httpProxy: "http://localhost:8123",
+  };
+  const context = {
+    setImmediate,
+    console,
+    publishPending: false,
+    diagnosticTopology: undefined,
+    appliedNetworkPolicyKey: undefined,
+    backend: {
+      snapshot: () => ({
+        connection: { state: "ready" },
+        networkSettingsVerified: true,
+        library: { settings },
+      }),
+    },
+    quitCoordinator: { isQuitting: () => false },
+    diagnostics: { record() {} },
+    refreshHostMenu() {},
+    menuBar: { sync: (v) => effects.push(["menu", v]), snapshot() {} },
+    snapShots: { configure: (v) => effects.push(["snap", v]) },
+    updates: { setChannel: (v) => effects.push(["channel", v]) },
+    syncDesktopNetworkPolicies: async (v) => effects.push(["network", v]),
+    networkPolicyCoordinator: { snapshot() {} },
+    windowController: { getWindow() {}, publishNativeState() {} },
+    recallCoordinator: { getState() {} },
+  };
+  const functions = source.slice(
+    source.indexOf("  function desktopSnapshot()"),
+    source.indexOf("  app\n    .whenReady()"),
+  );
+  require("node:vm").runInNewContext(functions + "\npublish()", context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(effects.sort(), [
+    ["channel", true],
+    ["menu", false],
+    ["network", settings],
+    ["snap", settings.snapShot],
+  ]);
 });

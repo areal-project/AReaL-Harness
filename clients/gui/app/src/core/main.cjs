@@ -460,7 +460,9 @@ function startDesktop() {
     setImmediate(() => {
       publishPending = false;
       if (!backend) return;
-      windowController.publishNativeState(nativeState);
+      // 原生偏好随 Host 更新，即使窗口已关闭或恢复页尚未订阅。
+      const snapshot = nativeState();
+      windowController.publishNativeState(() => snapshot);
     });
   }
 

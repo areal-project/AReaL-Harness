@@ -106,6 +106,18 @@ async fn summaries(host: &Host, project: &str) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+const NATIVE_SETTINGS: [&str; 9] = [
+    "showInMenuBar",
+    "betaUpdates",
+    "snapShot",
+    "fileOpenTarget",
+    "taskNotifications",
+    "turnNotifications",
+    "permissionNotifications",
+    "questionNotifications",
+    "notificationSound",
+];
+
 pub(super) fn desktop_network_settings(library: &Value) -> Value {
     let settings = &library["settings"];
     let setting = |key| settings[key].as_str().unwrap_or("");
@@ -124,7 +136,7 @@ pub(super) fn desktop_network_settings(library: &Value) -> Value {
         ""
     };
     let mut native = json!({"httpProxy":proxy,"httpProxyNoProxy":bypass,"httpProxyCaCertPath":ca});
-    for key in ["showInMenuBar", "betaUpdates", "snapShot", "fileOpenTarget"] {
+    for key in NATIVE_SETTINGS {
         if let Ok(value) = library_commands::validate_non_navigation_setting(key, &settings[key]) {
             native[key] = value;
         }
@@ -145,6 +157,23 @@ fn desktop_network_settings_only_publish_supported_fields() {
         desktop_network_settings(&library),
         json!({"httpProxy":"","httpProxyNoProxy":"127.0.0.1,localhost","httpProxyCaCertPath":"/fixture/root.pem"})
     );
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_notification_settings_preserve_mutes_and_reject_invalid_values() {
+    let settings = json!({"taskNotifications":false,"turnNotifications":"never","permissionNotifications":false,
+        "questionNotifications":false,"notificationSound":"silent"});
+    let projected = desktop_network_settings(&json!({"settings":settings}));
+    for (key, value) in settings.as_object().unwrap() {
+        assert!(NATIVE_SETTINGS.contains(&key.as_str()));
+        assert_eq!(&projected[key], value);
+        assert!(
+            desktop_network_settings(&json!({"settings":{(key):42}}))
+                .get(key)
+                .is_none()
+        );
+    }
 }
 
 // 事务始终写回完整资料库，只有发给客户端的回执沿用当前来源的隔离范围。
@@ -185,18 +214,12 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         let value = library_store::change(host, source, |state| {
             library_commands::apply(state, &params, &ContextView::default())
         })?;
-        if matches!(
-            params["key"].as_str(),
-            Some(
-                "httpProxy"
-                    | "httpProxyNoProxy"
-                    | "httpProxyCaCertPath"
-                    | "showInMenuBar"
-                    | "betaUpdates"
-                    | "snapShot"
-                    | "fileOpenTarget"
-            )
-        ) {
+        if params["key"].as_str().is_some_and(|key| {
+            matches!(
+                key,
+                "httpProxy" | "httpProxyNoProxy" | "httpProxyCaCertPath"
+            ) || NATIVE_SETTINGS.contains(&key)
+        }) {
             host.schedules
                 .connections
                 .frontend_network_settings(source, desktop_network_settings(&value));

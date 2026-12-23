@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { HostClient } from "@areal/client/node";
+import { previousHostExited } from "../core/native-host-transport.js";
 import { readHostBootstrap } from "../../../packages/client/src/bootstrap.js";
 
 export const hostTicketChannel = "areal-native:host-ticket";
@@ -18,14 +19,34 @@ export function registerHostTicket(options: {
 }) {
   const clientInstanceId = randomUUID();
   let nextEpoch = 0;
-  type Lease = { windowEpoch: number; hostId: string; generation: string; pending?: Promise<void> };
+  type Lease = {
+    windowEpoch: number;
+    hostId: string;
+    generation: string;
+    pid?: number;
+    pending?: Promise<void>;
+  };
   const windows = new Map<IpcMainInvokeEvent["sender"], Lease>();
   async function settle(lease: Lease) {
     const client = new HostClient({ desktopCore: true });
     try {
-      await client.connect(options.home);
-      if (client.hostId !== lease.hostId || client.generation !== lease.generation)
+      try {
+        await client.connect(options.home);
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error.code === "ENOENT" || error.code === "ECONNREFUSED") &&
+          previousHostExited(lease)
+        )
+          return;
+        throw error;
+      }
+      if (client.hostId !== lease.hostId || client.generation !== lease.generation) {
+        if (client.identity && previousHostExited(lease, client.identity)) return;
         throw new Error("Original Host changed");
+      }
       options.assertOwned(client);
       const receipt: unknown = await client.request("desktop.core.terminals.settle", {
         clientInstanceId,
@@ -82,7 +103,12 @@ export function registerHostTicket(options: {
                 console.warn("Window terminal cleanup unconfirmed"),
               );
           });
-        lease = { windowEpoch: ++nextEpoch, hostId: client.hostId, generation: client.generation };
+        lease = {
+          windowEpoch: ++nextEpoch,
+          hostId: client.hostId,
+          generation: client.generation,
+          pid: client.identity?.pid,
+        };
         windows.set(sender, lease);
       }
       if (lease.pending) throw new Error("Window is closing");

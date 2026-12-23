@@ -14,7 +14,10 @@ const {
   hostEnvironment,
 } = require("@areal/client/node");
 /** @type {typeof import("./native-host-transport")} */
-const { createNativeHostTransport } = require("./generated/native-host-transport.cjs");
+const {
+  createNativeHostTransport,
+  previousHostExited,
+} = require("./generated/native-host-transport.cjs");
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
 // 仅限安装前的只读探测。已提交的停机操作必须按原请求核实，不能用超时作离线授权。
 /** @template T @param {Promise<T>} read */
@@ -54,27 +57,6 @@ function canRetryConnection(error) {
     ) ||
       (failure.code === "TIMEOUT" && failure.recovery?.kind === "retryRead"))
   );
-}
-/** @param {{pid?:number}|undefined} previousTarget @param {{pid?:number}} transport */
-function previousHostExited(previousTarget, transport) {
-  const previousPid = previousTarget?.pid;
-  const transportPid = transport.pid;
-  if (typeof previousPid !== "number" || !Number.isSafeInteger(previousPid) || previousPid <= 1)
-    return false;
-  if (
-    typeof transportPid !== "number" ||
-    !Number.isSafeInteger(transportPid) ||
-    transportPid <= 1 ||
-    previousPid === transportPid
-  )
-    return false;
-  try {
-    process.kill(previousPid, 0);
-    return false;
-  } catch (error) {
-    if (desktopError(error).code === "ESRCH") return true;
-    return false;
-  }
 }
 /** @typedef {import('./host-quit.cjs').Notify} Notify */
 /** @typedef {import('@areal/client/node').LifecycleReply} LifecycleReply */
@@ -890,6 +872,7 @@ class SharedCoreBackend {
           code: view.code ?? "LIFECYCLE_INCOMPLETE",
           requestId: view.requestId,
         });
+      this.windowLeases?.stopped(offer.target.hostId, offer.target.generation);
       verified = true;
       this.runtimeUpdate = undefined;
       this.disconnected();

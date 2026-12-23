@@ -1,19 +1,67 @@
+import { kill } from "node:process";
 import { HostClient } from "@areal/client/node";
 type Fields = Record<string, unknown>;
 const record = (value: unknown): value is Fields =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const networkKeys = ["httpProxy", "httpProxyNoProxy", "httpProxyCaCertPath"] as const;
-type NetworkSettings = Record<(typeof networkKeys)[number], string>;
+const toggles = [
+  "showInMenuBar",
+  "betaUpdates",
+  "taskNotifications",
+  "permissionNotifications",
+  "questionNotifications",
+] as const;
+type NetworkSettings = Record<(typeof networkKeys)[number], string> &
+  Partial<Record<(typeof toggles)[number], boolean>> & {
+    turnNotifications?: "always" | "unfocused" | "never";
+    notificationSound?: "default" | "silent";
+  };
 const networkSettings = (value: unknown): value is NetworkSettings =>
   record(value) &&
   Object.keys(value).every((key) =>
-    [...networkKeys, "showInMenuBar", "betaUpdates", "snapShot", "fileOpenTarget"].includes(key),
+    [
+      ...networkKeys,
+      ...toggles,
+      "turnNotifications",
+      "notificationSound",
+      "snapShot",
+      "fileOpenTarget",
+    ].includes(key),
   ) &&
-  (value.showInMenuBar === undefined || typeof value.showInMenuBar === "boolean") &&
-  (value.betaUpdates === undefined || typeof value.betaUpdates === "boolean") &&
+  toggles.every((key) => value[key] === undefined || typeof value[key] === "boolean") &&
+  (value.turnNotifications === undefined ||
+    value.turnNotifications === "always" ||
+    value.turnNotifications === "never" ||
+    value.turnNotifications === "unfocused") &&
+  (value.notificationSound === undefined ||
+    value.notificationSound === "default" ||
+    value.notificationSound === "silent") &&
   (value.snapShot === undefined || record(value.snapShot)) &&
   (value.fileOpenTarget === undefined || typeof value.fileOpenTarget === "string") &&
   networkKeys.every((key) => typeof value[key] === "string" && value[key].length <= 4096);
+
+// 失联本身不能证明原进程已退出。PID 被复用或没有访问权限时继续等待原回执。
+export function previousHostExited(
+  previous: { pid?: number } | undefined,
+  successor?: { pid?: number },
+) {
+  const pid = previous?.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return false;
+  if (
+    successor &&
+    (typeof successor.pid !== "number" ||
+      !Number.isSafeInteger(successor.pid) ||
+      successor.pid <= 1 ||
+      successor.pid === pid)
+  )
+    return false;
+  try {
+    kill(pid, 0);
+    return false;
+  } catch (error) {
+    return record(error) && error.code === "ESRCH";
+  }
+}
 
 export type DesktopCallback = {
   sourceId: string;
