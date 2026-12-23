@@ -5335,3 +5335,6 @@ async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reply);
     }).await;
 }
+
+#[path = "alias_route_tests.rs"]
+mod alias_route_tests;

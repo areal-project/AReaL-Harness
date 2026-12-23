@@ -1014,6 +1014,7 @@ mod tests {
             .map(|(id, home)| shell::NavigationSource {
                 source_id: id.into(),
                 core_home: home,
+                conflicting_aliases: Default::default(),
                 bindings: vec![shell::NavigationBinding {
                     project_id: "project".into(),
                     alias: "alias".into(),

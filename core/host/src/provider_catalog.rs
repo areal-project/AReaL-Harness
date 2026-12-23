@@ -76,7 +76,9 @@ fn storage_targets(
 fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
     let home = super::library_store::source_home(host, source)?;
 
-    let mut targets: BTreeMap<_, _> = super::worktree_catalog::saved_projects(&home)?
+    let isolation = super::worktree_catalog::Isolation::load(host, source)?;
+    let mut targets: BTreeMap<_, _> = isolation
+        .projects(&home)?
         .into_iter()
         .map(|row| {
             let alias = row["id"].as_str().unwrap().to_owned();
@@ -98,18 +100,11 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         .values()
         .map(|slot| (slot.registration.clone(), slot.state.clone()))
         .collect();
-    let aliases: BTreeMap<_, _> = host
-        .migration
-        .workbench_bindings(
-            source,
-            &registrations
-                .iter()
-                .map(|(registration, _)| registration.clone())
-                .collect::<Vec<_>>(),
-        )?
-        .into_iter()
-        .collect();
+    let aliases: BTreeMap<_, _> = isolation.bindings(host, source)?.into_iter().collect();
     for (registration, state) in registrations {
+        if isolation.canonical.contains(&registration.project_id) {
+            continue;
+        }
         let owned = host.migration.project_uses_source(
             &registration,
             host.project_uses_shared_config(&registration),
@@ -302,6 +297,27 @@ fn credentials_ready(proof: &Value, snapshot: &Value, errors: &Value) -> bool {
                 && proof["credentialStates"][id] == "available"
         })
 }
+fn attach_definitions(snapshot: &mut Value) -> Result<()> {
+    let definitions: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../schemas/provider-config/definitions.json"
+    ))?;
+    let sources = snapshot["credentialSources"].clone();
+    for provider in snapshot["data"]
+        .as_array_mut()
+        .context("INVALID_RESPONSE")?
+    {
+        provider["connection"] = connection(provider, &sources, &definitions)?;
+        provider["baseUrl"] = json!(base_url(
+            provider["endpoint"].as_str().context("INVALID_RESPONSE")?
+        ));
+        if provider["protocol"] == "chat-completions" {
+            provider["protocol"] = json!("chatCompletions");
+        }
+    }
+    snapshot["definitions"] = json!(definitions);
+    Ok(())
+}
+
 impl Providers {
     pub(super) async fn write(
         self: &Rc<Self>,
@@ -311,26 +327,66 @@ impl Providers {
         request: &Value,
     ) -> Result<Value> {
         let _guard = self.writing.lock().await;
-        let target = super::provider_config::write(host, source, command, request).await?;
-        if matches!(request["operation"].as_str(), Some("save" | "apply"))
-            || request["operation"]
-                .as_str()
-                .is_some_and(|op| op.ends_with("AndApply"))
-        {
-            for target_project in targets(host, source)?
-                .iter()
-                .filter(|target| !target.id.is_empty())
-            {
+        let before = targets(host, source).context("RESOURCE_UNAVAILABLE")?;
+        let mut saved = super::provider_config::write(host, source, command, request).await?;
+        let revision = saved["revision"].as_str().context("INVALID_RESPONSE")?;
+        let mut recorded = 0;
+        let mut apply = |projects: Vec<Target>| {
+            for project in projects.iter().filter(|project| !project.id.is_empty()) {
                 host.schedules.connections.request_model_application(
                     host,
-                    &target_project.id,
+                    &project.id,
                     source,
                     command,
-                    &target,
+                    revision,
                 )?;
+                recorded += 1;
             }
+            Ok::<_, anyhow::Error>(())
+        };
+        let operation = request["operation"].as_str().context("INVALID_PARAMS")?;
+        let intents = if operation == "apply" {
+            apply(before)
+        } else if operation == "save" || operation.ends_with("AndApply") {
+            // 凭据处理可能让出执行权，提交后只向仍可见的项目发布。
+            targets(host, source).and_then(apply)
+        } else {
+            Ok(())
+        };
+        if intents.is_ok()
+            && let Ok(snapshot) = self.read(host, source)
+            && snapshot["revision"] == revision
+        {
+            return Ok(snapshot);
         }
-        self.read(host, source)
+        let diagnostic = crate::fault_events::record_and_log(
+            if intents.is_err() {
+                "providerIntentUnavailable"
+            } else {
+                "providerProjectionUnavailable"
+            },
+            "host.providers",
+            "command",
+            command,
+            false,
+        );
+        if operation == "apply"
+            && let Err(cause) = intents
+        {
+            // 首个目标明确拒绝可直接结算；部分意图已落盘时不能用后续拒绝代表整批。
+            if recorded == 0 {
+                return Err(cause);
+            }
+            return Err(cause.context(format!(
+                "model application interrupted after {recorded} recorded intents ({diagnostic})"
+            )));
+        }
+        // 保留原命令已提交的版本，不能用后续配置或过期项目列表证明已应用。
+        saved["application"] = json!({"kind":"unknown","revision":revision});
+        saved["pendingApply"] = json!(true);
+        saved["projects"] = json!([]);
+        attach_definitions(&mut saved)?;
+        Ok(saved)
     }
     pub(super) async fn authorize_storage(
         self: &Rc<Self>,
@@ -482,10 +538,10 @@ impl Providers {
         self.read(host, source)
     }
     pub(super) fn read(self: &Rc<Self>, host: &Rc<Host>, source: &str) -> Result<Value> {
+        let targets = targets(host, source)?;
         let options = host.gateway.workbench.utility_options(source)?;
         super::provider_config::import_saved_configuration(host, source, &options)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
-        let targets = targets(host, source)?;
         let stamp = stamp(host, source, &catalog)?;
         let execution = execution_stamp(host, &targets);
         let project_executions = project_execution_stamps(host, &targets);
@@ -560,23 +616,7 @@ impl Providers {
         snapshot["projects"] = json!(projects);
         snapshot["credentialErrors"] = errors;
         snapshot["refreshing"] = json!(current.is_none());
-        let definitions: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../schemas/provider-config/definitions.json"
-        ))?;
-        let sources = snapshot["credentialSources"].clone();
-        for provider in snapshot["data"]
-            .as_array_mut()
-            .context("INVALID_RESPONSE")?
-        {
-            provider["connection"] = connection(provider, &sources, &definitions)?;
-            provider["baseUrl"] = json!(base_url(
-                provider["endpoint"].as_str().context("INVALID_RESPONSE")?
-            ));
-            if provider["protocol"] == "chat-completions" {
-                provider["protocol"] = json!("chatCompletions");
-            }
-        }
-        snapshot["definitions"] = json!(definitions);
+        attach_definitions(&mut snapshot)?;
         let refresh =
             proof_current.is_none_or(|checked| checked.at.elapsed() >= Duration::from_secs(30));
         drop(checked);

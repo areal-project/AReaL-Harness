@@ -123,6 +123,8 @@ pub(super) async fn resolve_project_scope(
 ) -> Result<ResolvedScope> {
     let project_id = identifier(request.get("projectId"))?;
     let home = library_store::source_home(host, source)?;
+    let isolation = worktree_catalog::Isolation::load(host, source)?;
+    isolation.check(project_id)?;
     let saved = worktree_catalog::saved_projects(&home)?;
     let original = saved.iter().find(|row| row["id"] == project_id);
     let (logical, alias) = if let Some(original) = original {

@@ -417,6 +417,36 @@ impl Drop for PairSlot {
         }
     }
 }
+// 同时接受 Host ID 与设备别名的入口必须检查两种解释，不能按枚举顺序选择写入目标。
+fn unique_project_alias(bindings: Vec<(String, String)>, supplied: &str) -> Result<String> {
+    let mut matches = bindings
+        .into_iter()
+        .filter(|(id, alias)| id == supplied || alias == supplied);
+    let (_, alias) = matches.next().context("FORBIDDEN")?;
+    ensure!(matches.next().is_none(), "FORBIDDEN");
+    Ok(alias)
+}
+
+#[test]
+fn mixed_project_identity_rejects_cross_project_aliases() {
+    let mut bindings = vec![
+        ("gui".into(), "shared".into()),
+        ("shared".into(), "cli".into()),
+    ];
+    for _ in 0..2 {
+        assert!(unique_project_alias(bindings.clone(), "shared").is_err());
+        assert_eq!(
+            unique_project_alias(bindings.clone(), "gui").unwrap(),
+            "shared"
+        );
+        assert_eq!(
+            unique_project_alias(bindings.clone(), "cli").unwrap(),
+            "cli"
+        );
+        bindings.reverse();
+    }
+}
+
 fn exact(value: &Value, keys: &[&str]) -> bool {
     value
         .as_object()
@@ -1785,11 +1815,7 @@ impl Session {
         } else if self.gui_write {
             // 共享清单给出 Host ID；旧远程调用仍可用别名，授权和 journal 统一回到来源别名。
             let supplied = text(&request["context"], "projectId")?;
-            self.bindings()?
-                .into_iter()
-                .find(|(id, alias)| id == supplied || alias == supplied)
-                .map(|(_, alias)| alias)
-                .context("FORBIDDEN")?
+            unique_project_alias(self.bindings()?, supplied)?
         } else {
             text(&request["context"], "projectId")?.to_owned()
         };

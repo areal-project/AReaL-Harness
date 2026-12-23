@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Client, ProjectSource};
 use fs2::FileExt;
 #[test]
 fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
@@ -11,7 +12,292 @@ fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
         json!({"code":"TASK_REJECTED","message":"Core rejected task request","coreCode":-32009,"coreError":{"code":-32009,"message":"Core rejected task request","data":{"outcome":{"kind":"rejected"}}}})
     );
 }
-use crate::{Client, ProjectSource};
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_before_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    storage::private_dir(&host.home.join("host/projects")).unwrap();
+    let registration = ProjectRegistration {
+        project_id: "canonical-project".into(),
+        workspace: root.path().join("workspace"),
+        data_dir: host.home.join("data/canonical-project"),
+        source: ProjectSource::Cli,
+        default_binding: true,
+    };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let first = host
+        .register(Register {
+            request_id: request_id.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(first["created"], true);
+
+    // 同一 requestId 和同一 registration 必须返回原始结果，不得重复写入。
+    assert_eq!(
+        host.register(Register {
+            request_id: request_id.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap(),
+        first
+    );
+    // 新 requestId 也必须复用已登记身份，而不是创建第二个 project。
+    let repeated = host
+        .register(Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration: registration.clone(),
+            bind_existing: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(repeated["created"], false);
+    assert_eq!(host.registrations().len(), 2);
+
+    // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
+    let duplicate = ProjectRegistration {
+        project_id: "duplicate-store".into(),
+        source: ProjectSource::Cli,
+        ..registration.clone()
+    };
+    let duplicate_request = uuid::Uuid::new_v4().to_string();
+    let error = host
+        .register(Register {
+            request_id: duplicate_request.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: duplicate,
+            bind_existing: true,
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("dataDirConflict"), "{error:#}");
+    assert_eq!(
+        host.receipt(&duplicate_request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+
+    let default_conflict = ProjectRegistration {
+        project_id: "default-twin".into(),
+        data_dir: host.home.join("data/default-twin"),
+        ..registration
+    };
+    let default_request = uuid::Uuid::new_v4().to_string();
+    let error = host
+        .register(Register {
+            request_id: default_request.clone(),
+            expected_generation: host.identity.generation.clone(),
+            registration: default_conflict,
+            bind_existing: false,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("defaultBindingConflict"),
+        "{error:#}"
+    );
+    assert_eq!(
+        host.receipt(&default_request).unwrap().unwrap().receipt["state"],
+        "blocked"
+    );
+    assert_eq!(host.registrations().len(), 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() {
+    for gui_first in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(schedules::tests::fixture(root.path()));
+        host.slots.borrow_mut().clear();
+        let base = root.path().canonicalize().unwrap();
+        let profile = base.join("profile");
+        let core = base.join("core");
+        for path in [&profile, &core, &host.home.join("host/projects")] {
+            storage::private_dir(path).unwrap();
+        }
+        host.migration.register_source(serde_json::from_value(json!({
+            "requestId":uuid::Uuid::new_v4(),
+            "expectedGeneration":host.identity.generation,
+            "source":{"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")}
+        })).unwrap()).unwrap();
+        let alias =
+            storage::digest(base.join("workspace").as_os_str().as_encoded_bytes())[..24].to_owned();
+        let cli = ProjectRegistration {
+            project_id: alias.clone(),
+            workspace: base.join("workspace"),
+            data_dir: host.home.join("cli-state"),
+            source: ProjectSource::Cli,
+            default_binding: false,
+        };
+        let gui = ProjectRegistration {
+            project_id: uuid::Uuid::new_v4().to_string(),
+            data_dir: core.join(&alias).join("state"),
+            source: ProjectSource::Gui {
+                profile,
+                legacy_project_id: alias,
+            },
+            default_binding: true,
+            ..cli.clone()
+        };
+        let (first, second) = if gui_first { (gui, cli) } else { (cli, gui) };
+        let request = |registration| Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration,
+            bind_existing: false,
+        };
+        assert_eq!(
+            host.register(request(first.clone())).await.unwrap()["created"],
+            true
+        );
+        assert_eq!(
+            host.register(request(first.clone())).await.unwrap()["created"],
+            false
+        );
+        for bind_existing in [false, true] {
+            let mut conflict = request(second.clone());
+            conflict.registration.default_binding |= bind_existing;
+            conflict.bind_existing = bind_existing;
+            let id = conflict.request_id.clone();
+            let err = host.register(conflict).await.unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "aliasConflict"
+            );
+            let receipt = host.receipt(&id).unwrap().unwrap().receipt;
+            assert_eq!(receipt["state"], "blocked");
+            assert_eq!(receipt["error"]["code"], "aliasConflict");
+        }
+        assert!(!host.record_path(&second.project_id).exists());
+        assert!(!second.data_dir.exists());
+        assert!(!host.home.join("workspaces").exists());
+        assert_eq!(host.registrations(), vec![first]);
+        let navigation = host
+            .migration
+            .navigation_sources(&host.registrations())
+            .unwrap();
+        assert_eq!(navigation[0].bindings.len(), 1);
+        if gui_first {
+            // 工作树创建已完成，恢复登记时若目标别名被占用，不能继续准备或改写原回执。
+            let target = base.join("checkout");
+            storage::private_dir(&target).unwrap();
+            let target_alias =
+                storage::digest(target.as_os_str().as_encoded_bytes())[..24].to_owned();
+            host.register(request(ProjectRegistration {
+                project_id: target_alias.clone(),
+                workspace: target.clone(),
+                ..second
+            }))
+            .await
+            .unwrap();
+            let logical = &navigation[0].bindings[0].alias;
+            let id = uuid::Uuid::new_v4().to_string();
+            let directory = core.join("worktree-requests");
+            storage::private_dir(&directory).unwrap();
+            let path = directory.join(format!("{id}.json"));
+            let original = json!({"kind":"thread","requestId":id,"projectId":logical,
+                "parameters":{"worktree":{"mode":"worktree"}},"state":"created",
+                "record":{"cwd":target},"usesSource":false});
+            storage::write(&path, &original).unwrap();
+            let err = worktree_catalog::prepare_thread_target(
+                &host,
+                &navigation[0].source_id,
+                logical,
+                json!({"requestId":id,"worktree":{"mode":"worktree"}}),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "aliasConflict"
+            );
+            assert_eq!(storage::read::<Value>(&path).unwrap(), original);
+            assert!(!core.join(target_alias).exists());
+            assert_eq!(host.registrations().len(), 2);
+        } else {
+            // 选择相同目录时不能把 CLI 回退 ID 当成已登记的 GUI 绑定。
+            let result = worktree_catalog::add_project(
+                &host,
+                &navigation[0].source_id,
+                json!({"root":base.join("workspace")}),
+            )
+            .await;
+            assert_eq!(
+                result
+                    .unwrap_err()
+                    .downcast_ref::<wire::Error>()
+                    .unwrap()
+                    .code,
+                "aliasConflict"
+            );
+            assert!(!core.join("projects.json").exists());
+            assert!(!core.join("library.json").exists());
+            assert!(!second.data_dir.exists());
+            assert_eq!(host.registrations().len(), 1);
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_competing_binds_leave_only_the_winners_mapping() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    host.slots.borrow_mut().clear();
+    storage::private_dir(&host.home.join("host/projects")).unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let request = |id: &str| {
+        let workspace = base.join(id);
+        storage::private_dir(&workspace).unwrap();
+        Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration: ProjectRegistration {
+                project_id: id.to_owned(),
+                workspace,
+                data_dir: host.home.join("shared-store"),
+                source: ProjectSource::Cli,
+                default_binding: true,
+            },
+            bind_existing: true,
+        }
+    };
+    let a = request("a");
+    let b = request("b");
+    let ids = [a.request_id.clone(), b.request_id.clone()];
+    let (a, b) = tokio::join!(host.register(a), host.register(b));
+    assert_ne!(a.is_ok(), b.is_ok());
+    for ((result, id), project) in [a, b].into_iter().zip(ids).zip(["a", "b"]) {
+        let mapping = host.home.join("workspaces").join(format!(
+            "{}.json",
+            storage::digest(base.join(project).as_os_str().as_encoded_bytes())
+        ));
+        let receipt = host.receipt(&id).unwrap().unwrap().receipt;
+        assert_eq!(host.record_path(project).exists(), result.is_ok());
+        if let Err(err) = result {
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "dataDirConflict"
+            );
+            assert_eq!(receipt["state"], "blocked");
+            assert!(!mapping.exists());
+        } else {
+            assert_eq!(receipt["state"], "completed");
+            assert_eq!(
+                storage::read::<PathBuf>(&mapping).unwrap(),
+                host.home.join("shared-store")
+            );
+            assert_eq!(host.registrations()[0].project_id, project);
+        }
+    }
+    assert_eq!(host.registrations().len(), 1);
+}
 
 #[tokio::test(flavor = "current_thread")]
 async fn stop_state_stays_bounded_on_authenticated_connection_with_large_status_and_stop() {

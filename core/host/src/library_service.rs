@@ -6,7 +6,10 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 #[cfg(test)]
 tokio::task_local! {
@@ -36,15 +39,26 @@ async fn ensure_owner(host: &Rc<Host>, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn bindings(host: &Host, source: &str) -> Result<Vec<(String, String)>> {
-    let registrations: Vec<_> = host
-        .slots
-        .borrow()
-        .values()
-        .map(|s| s.registration.clone())
-        .collect();
-    host.migration.workbench_bindings(source, &registrations)
+fn project_route(host: &Host, source: &str, project: &str) -> Result<Option<(String, String)>> {
+    let isolation = worktree_catalog::Isolation::load(host, source)?;
+    let Some((_, alias)) = isolation
+        .bindings(host, source)?
+        .into_iter()
+        .find(|(id, _)| id == project)
+    else {
+        return Ok(None);
+    };
+    let home = library_store::source_home(host, source)?;
+    let projects = worktree_catalog::saved_projects(&home)?;
+    let logical = projects
+        .iter()
+        .find(|p| p["id"] == alias)
+        .and_then(|p| p["logicalProjectId"].as_str())
+        .unwrap_or(&alias)
+        .to_owned();
+    Ok(Some((alias, logical)))
 }
+
 async fn rpc(host: &Host, project: &str, method: &str, params: Value) -> Result<Value> {
     let scope = host.schedules.connections.shared_identity(host, project)?;
     host.schedules
@@ -127,11 +141,36 @@ fn desktop_network_settings_only_publish_supported_fields() {
     );
 }
 
+// 事务始终写回完整资料库，只有发给客户端的回执沿用当前来源的隔离范围。
+fn visible_library(mut value: Value, isolated: &BTreeSet<String>) -> Value {
+    if !isolated.is_empty() {
+        let visible =
+            |key: &str| !isolated.contains(key.split_once(':').map_or(key, |(project, _)| project));
+        for field in ["projects", "threads"] {
+            value[field]
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| visible(key));
+        }
+        for field in ["projectOrder", "sidebarThreadOrder"] {
+            value[field]
+                .as_array_mut()
+                .unwrap()
+                .retain(|key| key.as_str().is_none_or(visible));
+        }
+    }
+    value
+}
+
 pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Result<Value> {
     ensure!(
         host.gateway.workbench.backend_has_source(source),
         "CAPABILITY_UNAVAILABLE"
     );
+    let isolation = worktree_catalog::Isolation::load(host, source)?;
+    if let Some(project) = params["projectId"].as_str() {
+        isolation.check(project)?;
+    }
     if params["operation"] == "settings"
         && !params["key"]
             .as_str()
@@ -148,13 +187,20 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
                 .connections
                 .frontend_network_settings(source, desktop_network_settings(&value));
         }
-        return Ok(value);
+        return Ok(visible_library(value, &isolation.aliases));
     }
     let home = library_store::source_home(host, source)?;
-    let projects = worktree_catalog::saved_projects(&home)?;
-    let aliases = bindings(host, source)?;
+    let mut projects = worktree_catalog::saved_projects(&home)?;
+    let aliases = isolation.bindings(host, source)?;
+    // 旧目录中的行不能恢复已被来源隔离的别名。
+    let available: BTreeSet<_> = aliases.iter().map(|(_, alias)| alias.as_str()).collect();
+    if let Some(id) = params["projectId"].as_str() {
+        ensure!(available.contains(id), "RESOURCE_UNAVAILABLE");
+    }
+    projects.retain(|row| row["id"].as_str().is_some_and(|id| available.contains(id)));
     let current = library_store::read_source(host, source)?;
     let mut context = ContextView {
+        isolated: isolation.aliases,
         projects,
         ..Default::default()
     };
@@ -164,6 +210,9 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         let mut ids = Vec::new();
         for owner in worktree_catalog::owners(&home, id)? {
             let owner = owner["id"].as_str().context("INVALID_RESPONSE")?;
+            if context.isolated.contains(owner) {
+                continue;
+            }
             let live = shell.projects.iter().find(|p| {
                 p.alias
                     .as_ref()
@@ -287,10 +336,14 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         host.gateway.workbench.backend_has_source(source),
         "RESYNC_REQUIRED"
     );
+    ensure!(
+        worktree_catalog::Isolation::load(host, source)?.aliases == context.isolated,
+        "RESOURCE_UNAVAILABLE"
+    );
     let value = library_store::change(host, source, |state| {
         library_commands::apply(state, &params, &context)
     })?;
-    Ok(value)
+    Ok(visible_library(value, &context.isolated))
 }
 
 pub(super) fn record_summaries(
@@ -299,6 +352,12 @@ pub(super) fn record_summaries(
     alias: &str,
     summaries: &[Value],
 ) -> Result<()> {
+    if worktree_catalog::Isolation::load(host, source)?
+        .aliases
+        .contains(alias)
+    {
+        return Ok(());
+    }
     let rows: Vec<_> = summaries.iter().map(|summary| {
         let mut row = json!({"id":summary["id"],"desktop":{"archived":summary["desktop"]["archived"]==true}});
         for key in ["parentThreadId","name","preview"] { if summary[key].is_string() { row[key] = summary[key].clone(); } }
@@ -320,7 +379,10 @@ pub(super) fn record_summaries(
 
 pub(super) fn core_event(host: &Rc<Host>, project: &str, event: &Value) -> Result<()> {
     if event["method"] == "areal/task/updated" {
-        if host.gateway.workbench.active_source().is_none() {
+        let Some(source) = host.gateway.workbench.active_source() else {
+            return Ok(());
+        };
+        if project_route(host, &source, project)?.is_none() {
             return Ok(());
         }
         let host = host.clone();
@@ -374,22 +436,14 @@ pub(super) fn record_thread_activity(
     let Some(source) = host.gateway.workbench.active_source() else {
         return Ok(());
     };
-    let aliases = bindings(host, &source)?;
-    let Some((_, alias)) = aliases.iter().find(|(canonical, _)| canonical == project) else {
+    let Some((alias, logical)) = project_route(host, &source, project)? else {
         return Ok(());
     };
-    let home = library_store::source_home(host, &source)?;
-    let projects = worktree_catalog::saved_projects(&home)?;
-    let logical = projects
-        .iter()
-        .find(|p| p["id"] == *alias)
-        .and_then(|p| p["logicalProjectId"].as_str())
-        .unwrap_or(alias);
     library_store::change(host, &source, |state| {
         let meta = state["projects"]
             .as_object_mut()
             .unwrap()
-            .entry(logical)
+            .entry(&logical)
             .or_insert_with(|| json!({}));
         let mut order = vec![json!(thread)];
         order.extend(
@@ -416,7 +470,6 @@ pub(super) fn record_thread_activity(
     })?;
     let host = host.clone();
     let canonical = project.to_owned();
-    let alias = alias.clone();
     let thread = thread.to_owned();
     tokio::task::spawn_local(async move {
         let result: Result<()> = async {
@@ -431,6 +484,9 @@ pub(super) fn record_thread_activity(
                 host.gateway.workbench.backend_has_source(&source),
                 "RESYNC_REQUIRED"
             );
+            if !project_route(&host, &source, &canonical)?.is_some_and(|(id, _)| id == alias) {
+                return Ok(());
+            }
             let current = library_store::read_source(&host, &source)?;
             let mut rows = current["projects"][&alias]["navigationSummaries"]
                 .as_array()
@@ -464,18 +520,9 @@ pub(super) async fn record_scheduled_baseline(
     let Some(source) = host.gateway.workbench.active_source() else {
         return Ok(());
     };
-    let aliases = bindings(host, &source)?;
-    let Some((_, alias)) = aliases.iter().find(|(canonical, _)| canonical == project) else {
+    let Some((_, logical)) = project_route(host, &source, project)? else {
         return Ok(());
     };
-    let home = library_store::source_home(host, &source)?;
-    let projects = worktree_catalog::saved_projects(&home)?;
-    let logical = projects
-        .iter()
-        .find(|p| p["id"] == *alias)
-        .and_then(|p| p["logicalProjectId"].as_str())
-        .unwrap_or(alias)
-        .to_owned();
     let mut library_threads = library_store::read_source(host, &source)?["threads"].clone();
     for row in scheduled {
         // 目录行已明确无任何运行记录时跳过逐条 RPC，避免无谓阻塞目录观察。
@@ -546,6 +593,9 @@ async fn record_scheduled_with_context(
             host.gateway.workbench.backend_has_source(source),
             "RESYNC_REQUIRED"
         );
+        if !project_route(host, source, project)?.is_some_and(|(_, id)| id == logical) {
+            return Ok(());
+        }
         library_store::change(host, source, |state| {
             let meta = state["threads"]
                 .as_object_mut()
@@ -574,17 +624,10 @@ async fn record_scheduled(host: &Rc<Host>, project: &str, task: &Value) -> Resul
     let Some(source) = host.gateway.workbench.active_source() else {
         return Ok(());
     };
-    let aliases = bindings(host, &source)?;
-    let Some((_, alias)) = aliases.iter().find(|(canonical, _)| canonical == project) else {
+    let Some((_, logical)) = project_route(host, &source, project)? else {
         return Ok(());
     };
-    let home = library_store::source_home(host, &source)?;
-    let projects = worktree_catalog::saved_projects(&home)?;
-    let logical = projects
-        .iter()
-        .find(|p| p["id"] == *alias)
-        .and_then(|p| p["logicalProjectId"].as_str())
-        .unwrap_or(alias);
     let mut library_threads = library_store::read_source(host, &source)?["threads"].clone();
-    record_scheduled_with_context(host, project, &source, logical, &mut library_threads, task).await
+    record_scheduled_with_context(host, project, &source, &logical, &mut library_threads, task)
+        .await
 }
