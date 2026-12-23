@@ -2614,3 +2614,65 @@ test("cold start consumes a persisted blocked apply without submitting another s
   await expectReopen(f);
   assert.ok(f.calls.every((q) => q.method === "hello" || q.method === "host.operation"));
 });
+
+test("install distinguishes unreachable Host from live activity and identity failures", async (t) => {
+  const f = await fixture(t);
+  const backend = f.backend;
+  const socket = join(backend.options.hostHome, "host/control.sock");
+  assert.equal(await backend.installReadiness(), "blocked", "live but not attached");
+  backend.status.connected = true;
+  backend.serviceStatus = async () => ({ canStop: false });
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = async () => {
+    throw Object.assign(new Error(), { code: "HOST_IDENTITY_CHANGED" });
+  };
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = async () => ({ canStop: true });
+  assert.equal(await backend.installReadiness(), "ready");
+  backend.status.connected = false;
+  await require("node:fs/promises").unlink(socket);
+  assert.equal(await backend.installReadiness(), "offline");
+  assert.equal(await backend.hasUpdateWork(), false);
+  assert.equal(backend.serviceExited, false);
+  assert.ok(f.calls.every((call) => call.method === "hello"));
+});
+
+test("install bounds a hung Host read without replaying or canceling it", async (t) => {
+  const f = await fixture(t);
+  f.backend.status.connected = true;
+  const pending = Promise.withResolvers();
+  f.backend.serviceStatus = () => pending.promise;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const admission = f.backend.installReadiness();
+  t.mock.timers.tick(4000);
+  assert.equal(await admission, "offline");
+  pending.resolve({ canStop: false });
+  assert.deepEqual(f.calls, []);
+});
+
+test("a replacement generation or pending stop cannot inherit offline admission", async (t) => {
+  const { backend } = await fixture(t);
+  backend.status.connected = true;
+  backend.serviceStatus = async () => {
+    backend.desktopOwner.target = { ...backend.desktopOwner.target, generation: randomUUID() };
+    throw Object.assign(new Error(), { code: "ETIMEDOUT" });
+  };
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = assert.fail;
+  backend.hostReferences.set(randomUUID(), {});
+  assert.equal(await backend.installReadiness(), "blocked");
+});
+
+test("offline shutdown releases local connections without reconnecting to revoke terminals", async (t) => {
+  const { backend } = await fixture(t);
+  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
+  backend.terminalConnections = new NativeTerminalOwners({ options: assert.fail });
+  backend.settleGuiTerminals = assert.fail;
+  const closed = [];
+  backend.nativeHost = { close: () => closed.push("host") };
+  backend.nativeShell = { close: () => closed.push("shell") };
+  await backend.shutdown({ offlineInstall: true });
+  assert.deepEqual(closed, ["shell", "host"]);
+  assert.equal(backend.terminalConnections.closed, true);
+  assert.equal(backend.desktopOwner.target, undefined);
+});

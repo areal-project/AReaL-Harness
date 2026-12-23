@@ -324,8 +324,9 @@ export class NativeTerminalOwners {
     });
   }
   constructor(private options: { options: () => Fields }) {}
-  close() {
+  close({ localOnly = false } = {}) {
     this.closed = true;
+    if (localOnly) return;
     void closeGuiHostTerminals(this.options.options()).catch(() => {});
   }
 }

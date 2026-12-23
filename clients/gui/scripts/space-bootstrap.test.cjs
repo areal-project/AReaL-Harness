@@ -206,3 +206,72 @@ test("development defaults never share installed Host or configuration homes", (
     "/tmp/explicit-isolated-host",
   );
 });
+
+test("bundle resolution failure is caught before Electron readiness", () => {
+  const env = {};
+  assert.equal(
+    selectActiveSpace({ isPackaged: true }, env, () => {
+      throw new Error("bundle corrupt");
+    }),
+    undefined,
+  );
+  assert.equal(env.AREAL_SPACE_BOOTSTRAP_ERROR, "1");
+});
+
+for (const scenario of ["missing", "crash", "normal", "blocked", "upgradeRequired"]) {
+  test("startup gate handles preflight " + scenario, async (t) => {
+    const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
+    const root = await realpath(await trackedMkdtemp(join(tmpdir(), "areal-startup-")));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const binary = join(root, "areal");
+    if (scenario !== "missing")
+      await writeFile(
+        binary,
+        scenario === "crash"
+          ? "#!/bin/sh\nexit 1\n"
+          : `#!/bin/sh\n[ "$2" = preflight ] || exit 1\necho '{"kind":"${scenario}"}'\n`,
+        { mode: 0o700 },
+      );
+    const options = { binary, home: root, guiProfile: root, hostHome: root };
+    const events = [];
+    const repair = scenario === "missing" || scenario === "crash";
+    const result = await prepareStartup({
+      app: {
+        isPackaged: true,
+        getLocale: () => "en",
+        relaunch: () => events.push("retry"),
+        exit: (code) => events.push(code),
+        quit: () => events.push("quit"),
+      },
+      cfg: { serviceOptions: () => options, prepareUpgrade },
+      dialog: {
+        showMessageBox: async ({ message }) => {
+          events.push(message);
+          return { response: scenario === "missing" ? 2 : 1 };
+        },
+      },
+      retryNetworkPolicy: async () => {
+        events.push("network");
+        return { ok: true };
+      },
+      setupUpdater: () => {
+        events.push("updater");
+        return { state: () => ({ enabled: true }) };
+      },
+    });
+    assert.equal(result, repair ? undefined : options);
+    assert.deepEqual(
+      events,
+      repair
+        ? [
+            "network",
+            "updater",
+            "Repair Mode",
+            ...(scenario === "missing" ? ["quit"] : ["retry", 0]),
+          ]
+        : scenario === "normal"
+          ? []
+          : ["Start using the new version"],
+    );
+  });
+}

@@ -13,15 +13,29 @@ const blocked = (message) => Object.assign(new Error(message), { code: "LIFECYCL
 /** @param {string[]} args */
 const processList = (args) =>
   execute("/bin/ps", ["-ww", ...args], psOptions).then(({ stdout }) => stdout);
-/** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>}} options */
-async function releasePackageForInstall({ backend, ...options }) {
-  const runtime = backend.serviceExited ? undefined : await backend.packageRuntime();
-  if (!backend.serviceExited && !runtime) throw blocked("无法确认后台及延迟加载资源已迁出安装包。");
-  const recheck = () => assertPackageUsersReleased({ home: backend.home, ...options, runtime });
+/** @param {Parameters<typeof assertPackageUsersReleased>[0] & {backend?:InstanceType<typeof import('../core/service-client.cjs').SharedCoreBackend>,offline?:boolean}} options */
+async function releasePackageForInstall({ backend, offline = false, ...options }) {
+  const target = backend?.desktopOwner.target;
+  const epoch = backend?.nativeHostEpoch;
+  const runtime = offline || backend?.serviceExited ? undefined : await backend?.packageRuntime();
+  if (!offline && !backend?.serviceExited && !runtime)
+    throw blocked("无法确认后台及延迟加载资源已迁出安装包。");
+  const recheck = () => assertPackageUsersReleased({ home: backend?.home, ...options, runtime });
   await recheck();
   if (
+    offline &&
+    backend &&
+    (backend.desktopOwner.target !== target ||
+      backend.nativeHostEpoch !== epoch ||
+      backend.hostStopInFlight ||
+      backend.restarting ||
+      backend.hostReferences.size ||
+      backend.handoffs.size)
+  )
+    throw blocked("后台状态已变化，请重新核查安装包占用。");
+  if (
     runtime &&
-    (!backend.status.connected || backend.desktopOwner.target?.generation !== runtime.generation)
+    (!backend?.status.connected || backend.desktopOwner.target?.generation !== runtime.generation)
   )
     throw blocked("后台已换代，请重新核查安装包占用。");
   return recheck;
@@ -64,14 +78,42 @@ async function ownsReporter(child, database) {
     return false;
   }
 }
-/** @param {string} bundle @param {number[]} pids @returns {Promise<Record<string,unknown>>} */
-async function kernelPaths(bundle, pids) {
+// 修复模式不能执行损坏或校验未通过的程序。用系统 JXA 调用同一个只读内核接口，PID 仅作参数。
+const processPathsScript = `ObjC.import("Foundation")
+ObjC.bindFunction("proc_pidpath", ["int", ["int", "void *", "uint32"]])
+function run(args) {
+  const paths = {}
+  for (const pid of args) {
+    const data = $.NSMutableData.dataWithLength(4096)
+    const length = $.proc_pidpath(Number(pid), data.mutableBytes, 4096)
+    if (length <= 0) continue
+    data.length = length
+    paths[pid] = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding))
+  }
+  return JSON.stringify(paths)
+}`;
+/** @param {string} bundle @param {number[]} pids @param {boolean} [repair] @returns {Promise<Record<string,unknown>>} */
+async function kernelPaths(bundle, pids, repair = false) {
   if (!pids.length) return {};
   const binary = join(bundle, "Contents/Resources/areal-core/bin/areal");
-  const { stdout } = await execute(binary, ["host", "executable-paths", ...pids.map(String)], {
-    ...psOptions,
-    timeout: 5000,
-  });
+  const options = { ...psOptions, timeout: 5000, killSignal: /** @type {const} */ ("SIGKILL") };
+  if (!repair) {
+    try {
+      const { stdout } = await execute(
+        binary,
+        ["host", "executable-paths", ...pids.map(String)],
+        options,
+      );
+      return JSON.parse(stdout);
+    } catch {
+      console.warn("Bundled process lookup unavailable, using macOS process paths");
+    }
+  }
+  const { stdout } = await execute(
+    "/usr/bin/osascript",
+    ["-l", "JavaScript", "-e", processPathsScript, ...pids.map(String)],
+    options,
+  );
   return JSON.parse(stdout);
 }
 
@@ -112,6 +154,7 @@ async function deletedExecutableOutside(pid, comm, bundle) {
  * @param {(path: string) => Promise<string|null>} [resolveCanonical]
  * @param {Record<string,unknown>} [kernel]
  * @param {ReturnType<typeof processes>[number]} [expected]
+ * @param {boolean} [repair]
  */
 async function isProvablyUnrelatedPsLine(
   line,
@@ -120,6 +163,7 @@ async function isProvablyUnrelatedPsLine(
   resolveCanonical = canonical,
   kernel,
   expected,
+  repair,
 ) {
   const trimmed = line.trim();
   if (!trimmed) return true;
@@ -175,7 +219,7 @@ async function isProvablyUnrelatedPsLine(
   /** @type {Record<string,unknown>} */
   const paths =
     kernel ??
-    (await kernelPaths(bundle, [pid]).catch((error) => {
+    (await kernelPaths(bundle, [pid], repair).catch((error) => {
       console.warn("kernel process path lookup failed, treating path as unknown", error);
       return {};
     }));
@@ -186,7 +230,7 @@ async function isProvablyUnrelatedPsLine(
   if (!actual) return deletedExecutableOutside(pid, comm, bundle);
   return actual !== bundle && !actual.startsWith(bundle + "/");
 }
-/** @typedef {{packaged?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
+/** @typedef {{packaged?:boolean,repair?:boolean,executable?:string,profile?:string,home?:string,runtime?:{pid:number,executable:string,generation:string}}} PackageOptions */
 /** @param {PackageOptions} [options] */
 async function assertPackageUsersReleased(options = {}) {
   const { packaged, executable = process.execPath, profile, home } = options;
@@ -201,7 +245,17 @@ async function assertPackageUsersReleased(options = {}) {
   if (running.length !== nonEmptyLines.length) {
     const unparsed = nonEmptyLines.filter((line) => processes(line).length === 0);
     const checks = await Promise.all(
-      unparsed.map((line) => isProvablyUnrelatedPsLine(line, bundle)),
+      unparsed.map((line) =>
+        isProvablyUnrelatedPsLine(
+          line,
+          bundle,
+          processList,
+          canonical,
+          undefined,
+          undefined,
+          options.repair,
+        ),
+      ),
     );
     if (checks.some((safe) => !safe)) throw blocked("无法完整核对运行程序信息，请稍后重试安装。");
   }
@@ -230,6 +284,7 @@ async function assertPackageUsersReleased(options = {}) {
   const kernel = await kernelPaths(
     bundle,
     unknown.map((child) => child.pid),
+    options.repair,
   ).catch((error) => {
     console.warn("kernel process path lookup failed, treating paths as unknown", error);
     return {};

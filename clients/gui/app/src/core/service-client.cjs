@@ -2,6 +2,7 @@
 "use strict";
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
+const timers = require("node:timers");
 const { randomUUID } = require("node:crypto");
 const { join, resolve, sep } = require("node:path");
 const { lstat, mkdir, readdir, realpath, rename, stat } = require("node:fs/promises");
@@ -36,6 +37,24 @@ const {
   readGuiProcessResponse,
 } = require("./gui-resource-contract.cjs");
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
+// 仅限安装前的只读探测。已提交的停机操作必须按原请求核实，不能用超时作离线授权。
+/** @template T @param {Promise<T>} read */
+async function installRead(read) {
+  /** @type {NodeJS.Timeout|undefined} */
+  let timer;
+  /** @type {Promise<never>} */
+  const timeout = new Promise((_, reject) => {
+    timer = timers.setTimeout(
+      () => reject(Object.assign(new Error("Host unavailable"), { code: "ETIMEDOUT" })),
+      4000,
+    );
+  });
+  try {
+    return await Promise.race([read, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 /** @param {string} path */
 async function pathExists(path) {
   try {
@@ -1025,15 +1044,68 @@ class SharedCoreBackend {
       client.close();
     }
   }
-  async hasUpdateWork() {
-    if (this.hostStopInFlight || this.restarting || this.connecting) return true;
-    if (this.serviceExited) return false;
+  /** @returns {Promise<"ready"|"offline"|"blocked">} */
+  async installReadiness() {
+    if (this.hostStopInFlight || this.restarting || this.archiving || this.handoffs.size)
+      return "blocked";
+    if (this.serviceExited) return "ready";
+    if (this.hostReferences.size) return "blocked";
+    const target = this.desktopOwner.target;
+    const epoch = this.nativeHostEpoch;
     try {
-      if (this.desktopOwner.target?.bundleDigest) return !(await this.packageRuntime());
-      return (await this.serviceStatus()).canStop !== true;
-    } catch {
-      return true;
+      if (!this.status.connected || target?.bundleDigest) {
+        // 本端断连不能证明服务离线。只探测现有 socket，不调用 connectOrStart。
+        const attached = this.status.connected;
+        if (!this.options.hostHome) return "blocked";
+        const probe = new HostClient();
+        try {
+          await installRead(probe.connect(this.options.hostHome));
+          if (!attached) return "blocked";
+          // 外置运行包可继续工作。原生交接前仍须验证清单、签名和进程路径。
+          this.desktopOwner.assertOwned(probe);
+          await installRead(probe.activity());
+        } finally {
+          probe.close();
+        }
+      } else if ((await installRead(this.serviceStatus())).canStop !== true) return "blocked";
+      return this.desktopOwner.target === target &&
+        this.nativeHostEpoch === epoch &&
+        this.status.connected &&
+        !this.hostStopInFlight &&
+        !this.restarting &&
+        !this.hostReferences.size &&
+        !this.connecting
+        ? "ready"
+        : "blocked";
+    } catch (error) {
+      const code = record(error) ? error.code : undefined;
+      const unreachable =
+        [
+          "ENOENT",
+          "ECONNREFUSED",
+          "ECONNRESET",
+          "EPIPE",
+          "ETIMEDOUT",
+          "DISCONNECTED",
+          "TIMEOUT",
+        ].includes(String(code)) ||
+        (error instanceof Error &&
+          /^(Host connection closed;|Host request timed out;|Host is disconnected$)/.test(
+            error.message,
+          ));
+      return unreachable &&
+        !this.hostStopInFlight &&
+        !this.restarting &&
+        !this.hostReferences.size &&
+        !this.handoffs.size &&
+        this.desktopOwner.target === target &&
+        (!this.nativeHostEpoch || this.nativeHostEpoch === epoch)
+        ? "offline"
+        : "blocked";
     }
+  }
+  async hasUpdateWork() {
+    return (await this.installReadiness()) === "blocked";
   }
 
   /** @param {string} version */
@@ -1704,16 +1776,17 @@ class SharedCoreBackend {
   async prepareQuit() {
     await this.settleGuiTerminals();
   }
-  async shutdown() {
+  async shutdown({ offlineInstall = false } = {}) {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.disposed = true;
     this.clearReconnect();
     return (this.shutdownPromise = (async () => {
       try {
-        await this.settleGuiTerminals();
+        // 离线安装只断开本端，不伪造远端终端清理回执。
+        if (!offlineInstall) await this.settleGuiTerminals();
       } finally {
         this.closeNativeHost();
-        this.terminalConnections.close();
+        this.terminalConnections.close({ localOnly: offlineInstall });
         await this.desktopOwner.finish();
       }
     })());

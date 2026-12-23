@@ -100,7 +100,7 @@ function startDesktop() {
   }
   const diagnosticsRoots = {
     mainRoot: join(applicationOwner.profile, "diagnostics", "main"),
-    hostRoot: cfg.serviceOptions(app).hostHome,
+    hostRoot: cfg.hostHome(app),
   };
   diagnostics.start({
     role: "main",
@@ -204,7 +204,7 @@ function startDesktop() {
     isPreloadActive: () => windowController.isPreloadActive(),
     revealWindow: (opts) => windowController.revealWindow(opts),
     announceWindowOpened: () => windowController.announceWindowOpened(),
-    settleWindow: (owner) => windowController.settleWindow(owner),
+    settleWindow: windowController.settleWindow,
     getBackend: () => backend,
   });
 
@@ -475,7 +475,19 @@ function startDesktop() {
         {},
         async () => {
           startupTraceMain.advance("upgrade");
-          if (await cfg.upgrade(app, dialog, cfg.serviceOptions, settingsError)) return;
+          const { prepareStartup } = /** @type {typeof import("./repair-mode.js")} */ (
+            require("./generated/repair-mode.cjs")
+          );
+          const serviceOptions = await prepareStartup({
+            app,
+            dialog,
+            cfg,
+            settingsError,
+            setupUpdater,
+            retryNetworkPolicy: retryDesktopNetworkPolicies,
+            releasePackage: require("../update/package-users.cjs").releasePackageForInstall,
+          });
+          if (!serviceOptions) return;
           startupTraceMain.advance("snapshots");
           snapShots = startSnapShots({
             window: () => windowController.getWindow() ?? null,
@@ -507,7 +519,7 @@ function startDesktop() {
             require("../ipc/generated/host-ticket.cjs")
           );
           registerHostTicket({
-            home: cfg.serviceOptions(app).hostHome,
+            home: serviceOptions.hostHome,
             profile: app.getPath("userData"),
             waitForOwner: () => serviceBackend.waitForHostTicketOwner(),
             assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
@@ -520,7 +532,7 @@ function startDesktop() {
 
           const serviceBackend = new SharedCoreBackend({
             app,
-            ...cfg.serviceOptions(app),
+            ...serviceOptions,
             applicationOwner,
             canStartHost: bundleGuard.canStartHost,
             showMessageBox,
@@ -563,14 +575,14 @@ function startDesktop() {
           };
 
           let recoveryPending = 0;
-          const hasUpdateWork = async () => {
+          const installBlocked = () => {
             const lifecycle = serviceBackend.snapshot().lifecycle;
             const unsettled =
               (lifecycle && "phase" in lifecycle && lifecycle.phase === "admissionUnconfirmed") ||
               lifecycle?.operations?.some(
                 (operation) => !["completed", "blocked"].includes(operation.phase),
               );
-            return recoveryPending > 0 || unsettled || (await serviceBackend.hasUpdateWork());
+            return recoveryPending > 0 || unsettled;
           };
           const recoverInstall = async () => {
             recoveryPending++;
@@ -591,7 +603,7 @@ function startDesktop() {
             waitForNetwork: async () => {
               await networkRefresh;
             },
-            hasWork: hasUpdateWork,
+            hasWork: () => installBlocked() || serviceBackend.hasUpdateWork(),
             onState: (state) => {
               if (state?.status === "error") {
                 diagnostics.record({
@@ -606,7 +618,7 @@ function startDesktop() {
                 sendDesktopEvent(window.webContents, "areal-core:update-changed", state);
             },
             prepareInstall: async () => {
-              if (quitCoordinator.isBusy() || (await hasUpdateWork()))
+              if (quitCoordinator.isBusy() || installBlocked())
                 throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
                   code: "LIFECYCLE_BLOCKED",
                 });

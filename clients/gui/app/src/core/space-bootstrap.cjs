@@ -37,6 +37,7 @@ function command(binary, args, env) {
     env,
     encoding: "utf8",
     timeout: 10000,
+    killSignal: "SIGKILL",
     maxBuffer: 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -49,6 +50,7 @@ async function commandAsync(binary, args, env) {
     env,
     encoding: "utf8",
     timeout: 10000,
+    killSignal: "SIGKILL",
     maxBuffer: 1024 * 1024,
   });
   return JSON.parse(stdout);
@@ -78,15 +80,22 @@ function selectActiveSpace(app, env, resolveBinary = resolveCoreBinary) {
         env.AREAL_HARNESS_SERVICE_HOME))
   )
     return;
-  const binary = resolveBinary({
-    explicit: env.AREAL_CORE_BIN,
-    packaged: app.isPackaged,
-    resourcesPath: process.resourcesPath,
-  });
   let space;
   try {
+    const binary = resolveBinary({
+      explicit: env.AREAL_CORE_BIN,
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+    });
     const active = command(binary, ["active"], env);
-    if (active?.spaceId == null) return;
+    if (active?.spaceId === null) return;
+    if (
+      typeof active?.spaceId !== "string" ||
+      !active.spaceId ||
+      typeof active.manifestDigest !== "string" ||
+      !active.manifestDigest
+    )
+      throw new Error("Active space identity is unavailable");
     space = command(binary, ["resolve", "--space-id", active.spaceId], env);
     if (
       space?.spaceId !== active.spaceId ||
@@ -132,6 +141,13 @@ async function prepareUpgrade(options) {
         process.env.AREAL_HARNESS_SERVICE_HOME)) ||
     (!options.app.isPackaged && !test)
   ) {
+    // 自定义目录跳过空间查询时，仍在打开工作台前确认安装包内的 CLI 能执行。
+    if (!process.env.AREAL_SPACE_ID && options.app.isPackaged)
+      await execFileAsync(options.binary, ["--version"], {
+        timeout: 10000,
+        killSignal: "SIGKILL",
+        maxBuffer: 4096,
+      });
     // 启动设置读取失败由主窗口以降级态展示并引导修复，不再于升级预检阶段直接阻断启动。
     return false;
   }
@@ -143,12 +159,8 @@ async function prepareUpgrade(options) {
     "--source-host-home",
     options.hostHome,
   ];
-  let status;
-  try {
-    status = await commandAsync(options.binary, ["preflight", ...source], process.env);
-  } catch {
-    status = { kind: "blocked" };
-  }
+  // 只有 CLI 明确返回 blocked 才能邀请创建空间。执行失败不能冒充升级建议。
+  const status = await commandAsync(options.binary, ["preflight", ...source], process.env);
   if (status?.kind === "normal") {
     return false;
   }
@@ -200,17 +212,4 @@ async function prepareUpgrade(options) {
   options.app.exit(0);
   return true;
 }
-/** @param {import('electron').App} app @param {typeof import('electron').dialog} dialog @param {(app:import('electron').App)=>{binary:string,guiProfile:string,home:string,hostHome:string}} getOptions @param {unknown} startupError */
-function upgrade(app, dialog, getOptions, startupError) {
-  const options = getOptions(app);
-  return prepareUpgrade({
-    app,
-    dialog,
-    binary: options.binary,
-    profile: options.guiProfile,
-    coreHome: options.home,
-    hostHome: options.hostHome,
-    startupError,
-  });
-}
-module.exports = { selectActiveSpace, prepareUpgrade, resolveCoreBinary, upgrade };
+module.exports = { selectActiveSpace, prepareUpgrade, resolveCoreBinary };

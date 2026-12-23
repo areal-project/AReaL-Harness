@@ -24,22 +24,33 @@ function serviceHome(app) {
   return process.env.AREAL_CORE_HOME || join(app.getPath("userData"), "areal-core");
 }
 /** @param {import('electron').App} app */
+function defaultHostDirectory(app) {
+  // 开发工作树的 Host 与凭据命名空间独立，不能接管安装版后台。
+  return app.isPackaged === false
+    ? join(
+        process.env.AREAL_CORE_USER_HOME || homedir(),
+        ".areal-dev",
+        createHash("sha256")
+          .update(resolve(app.getPath("userData")))
+          .digest("hex")
+          .slice(0, 12),
+      )
+    : join(process.env.AREAL_CORE_USER_HOME || homedir(), ".areal");
+}
+/** @param {import('electron').App} app */
+function hostHome(app) {
+  return resolve(
+    process.env.AREAL_HARNESS_SERVICE_HOME ||
+      process.env.AREAL_HARNESS_HOME ||
+      defaultHostDirectory(app),
+  );
+}
+/** @param {import('electron').App} app */
 function serviceOptions(app) {
   // 配置文件参与后台身份；环境变量选择也必须固定，避免新窗口复用另一份配置的后台。
   const config = process.env.AREAL_CORE_CONFIG || process.env.AREAL_HARNESS_CONFIG;
   const bundledProfile = require("@areal/workbench/desktop-profile").profiles[0];
-  // 开发工作树的 Host 与凭据命名空间独立，不能接管安装版后台。
-  const defaultHostHome =
-    app.isPackaged === false
-      ? join(
-          process.env.AREAL_CORE_USER_HOME || homedir(),
-          ".areal-dev",
-          createHash("sha256")
-            .update(resolve(app.getPath("userData")))
-            .digest("hex")
-            .slice(0, 12),
-        )
-      : join(process.env.AREAL_CORE_USER_HOME || homedir(), ".areal");
+  const defaultHostHome = defaultHostDirectory(app);
   const configHome = resolve(process.env.AREAL_HARNESS_HOME || defaultHostHome);
   return {
     binary: bootstrap.resolveCoreBinary({
@@ -51,9 +62,7 @@ function serviceOptions(app) {
     }),
     home: serviceHome(app),
     guiProfile: app.getPath("userData"),
-    hostHome: resolve(
-      process.env.AREAL_HARNESS_SERVICE_HOME || process.env.AREAL_HARNESS_HOME || defaultHostHome,
-    ),
+    hostHome: hostHome(app),
     applicationOwner: process.env.AREAL_GUI_OWNER
       ? require("@areal/workbench/node/application-owner").parseOwner(process.env.AREAL_GUI_OWNER)
       : undefined,
@@ -87,4 +96,4 @@ function serviceOptions(app) {
       : undefined,
   };
 }
-module.exports = { ...bootstrap, configureUserData, serviceHome, serviceOptions };
+module.exports = { ...bootstrap, configureUserData, serviceHome, hostHome, serviceOptions };

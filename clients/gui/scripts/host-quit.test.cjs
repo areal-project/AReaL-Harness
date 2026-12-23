@@ -78,6 +78,7 @@ function quitFixture(overrides = {}) {
     ? [...overrides.dialogResponses]
     : null;
   const coordinator = createQuitCoordinator({
+    now: overrides.now,
     releasePackageForInstall: overrides.releasePackageForInstall,
     app: {
       isPackaged: false,
@@ -95,6 +96,7 @@ function quitFixture(overrides = {}) {
     dialog: {
       showMessageBox: async (opts) => {
         dialogs.push(opts);
+        if (overrides.onDialog) return overrides.onDialog(opts);
         if (dialogResponses?.length) return { response: dialogResponses.shift() };
         if (overrides.assertIdleBeforeDialog !== false) {
           assert.equal(
@@ -108,6 +110,7 @@ function quitFixture(overrides = {}) {
     },
     showMessageBox: async (opts) => {
       dialogs.push(opts);
+      if (overrides.onDialog) return overrides.onDialog(opts);
       if (dialogResponses?.length) return { response: dialogResponses.shift() };
       if (overrides.assertIdleBeforeDialog !== false) {
         assert.equal(events.at(-1)?.value?.state, "idle", "native confirmation replaces progress");
@@ -146,7 +149,7 @@ function quitFixture(overrides = {}) {
       overrides.onReveal?.(opts);
     },
     announceWindowOpened: () => events.push({ channel: "opened" }),
-    settleWindow: async (ownerWin) => customSettleWindow(ownerWin),
+    settleWindow: async (ownerWin, deadline) => customSettleWindow(ownerWin, deadline),
     getBackend: () =>
       overrides.noBackend
         ? undefined
@@ -154,6 +157,7 @@ function quitFixture(overrides = {}) {
             desktopOwner: {
               target: overrides.target ?? { home: "home", hostId: "id", generation: "gen" },
             },
+            installReadiness: overrides.installReadiness ?? (async () => "ready"),
             connecting: overrides.starting ? ready : undefined,
             releaseWhenUnused: overrides.releaseWhenUnused ?? (async () => {}),
             requestHostStop: overrides.stop ?? (async () => ({ stopped: true, operation })),
@@ -167,7 +171,8 @@ function quitFixture(overrides = {}) {
               completeQuitCalls.push(opts);
               await overrides.releaseBoundary?.();
             },
-            shutdown: async () => {
+            shutdown: async (options) => {
+              overrides.onShutdown?.(options);
               shutdownCalls++;
             },
             reportLifecycleError: overrides.reportLifecycleError ?? (() => {}),
@@ -930,4 +935,141 @@ test("only install reports preparation after package users are released", async 
   assert.equal(result.clientQuitPrepared, true);
   assert.equal(result.packageUsersReleased, true);
   assert.equal(result.hostStopped, true);
+});
+
+function quitClock(t) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  return async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+}
+
+for (const stage of ["draft", "window", "release"]) {
+  test("quit offers a bounded native escape during " + stage, async (t) => {
+    const tick = quitClock(t);
+    const stalled = Promise.withResolvers();
+    const f = quitFixture({
+      now: Date.now,
+      autoAllowRenderer: stage !== "draft",
+      immediateReady: true,
+      releaseWhenUnused: stage === "release" ? () => stalled.promise : undefined,
+      stop: assert.fail,
+      dialogResponses: [0, 1],
+    });
+    if (stage === "window") {
+      const { WindowCloseGate } = require("../app/src/ipc/generated/window-close.cjs");
+      const gate = new WindowCloseGate(() => {});
+      f.context.settleWindow = (win, deadline) => gate.request(win.webContents, deadline);
+    }
+    const quit = f.context.requestQuit();
+    await tick(3999);
+    assert.equal(f.dialogs.length, 0);
+    await tick(1);
+    assert.equal(f.dialogs.length, 1);
+    assert.equal(f.dialogs[0].defaultId, 0);
+    assert.deepEqual(f.exited, []);
+    await tick(4000);
+    assert.deepEqual(f.exited, [0]);
+    assert.deepEqual(await quit, { stopped: false, quitting: true });
+    stalled.resolve();
+    await tick(4000);
+    assert.equal(f.counts().quitCalls, 0);
+    assert.equal(f.dialogs.length, 2);
+  });
+}
+
+test("window settlement and backend share one deadline and native dwell pauses completion", async (t) => {
+  const tick = quitClock(t);
+  const answer = Promise.withResolvers();
+  const window = Promise.withResolvers();
+  const f = quitFixture({ now: Date.now, onDialog: () => answer.promise });
+  f.context.settleWindow = () => window.promise;
+  const pending = f.context.requestQuit();
+  await tick(3000);
+  window.resolve();
+  await tick(999);
+  assert.equal(f.dialogs.length, 0);
+  await tick(1);
+  assert.equal(f.dialogs.length, 1);
+  f.release();
+  await tick(60000);
+  assert.equal(f.dialogs.length, 1);
+  assert.equal(f.context.exitReady, false);
+  answer.resolve({ response: 0 });
+  assert.deepEqual(await pending, { stopped: false, quitting: true });
+});
+
+test("explicit stop confirmation excludes human time and preserves the remaining budget", async (t) => {
+  const tick = quitClock(t);
+  const answer = Promise.withResolvers();
+  const f = quitFixture({
+    now: Date.now,
+    onDialog: () => (f.dialogs.length === 1 ? answer.promise : { response: 1 }),
+    stop: () => new Promise(() => {}),
+  });
+  const pending = f.context.requestQuit("stop");
+  await tick(1500);
+  f.release();
+  await tick(0);
+  await tick(60000);
+  assert.equal(f.dialogs.length, 1);
+  assert.deepEqual(f.exited, []);
+  answer.resolve({ response: 1 });
+  await tick(0);
+  await tick(2499);
+  assert.equal(f.dialogs.length, 1);
+  await tick(1);
+  assert.deepEqual(f.exited, [0]);
+  assert.deepEqual(await pending, { stopped: false, quitting: true });
+});
+
+test("offline install still requires draft approval and bundle checks, never claims a Host stop", async () => {
+  const calls = [];
+  const opts = {
+    installReadiness: async () => "offline",
+    stop: assert.fail,
+    releaseWhenUnused: assert.fail,
+    releasePackageForInstall: async ({ offline }) => {
+      assert.equal(offline, true);
+      calls.push("package");
+      return async () => calls.push("recheck");
+    },
+    onShutdown: (options) => calls.push(options),
+  };
+  const canceled = quitFixture({ ...opts, rendererReply: { allowed: false } });
+  assert.deepEqual(await canceled.context.requestQuit("install"), { canceled: true });
+  assert.deepEqual(calls, []);
+  const f = quitFixture(opts);
+  const admission = await f.context.requestQuit("install");
+  assert.equal(admission.hostStopped, false);
+  assert.equal(f.counts().settleWindowCalls, 0);
+  await admission.recheckPackage();
+  assert.deepEqual(calls, ["package", { offlineInstall: true }, "recheck"]);
+  const busy = quitFixture({ ...opts, installReadiness: async () => "blocked" });
+  await assert.rejects(busy.context.requestQuit("install"), { code: "LIFECYCLE_BLOCKED" });
+  assert.equal(busy.counts().shutdownCalls, 0);
+});
+
+test("quit takes over the outstanding window close timer while the native dialog is open", async (t) => {
+  const tick = quitClock(t);
+  const answer = Promise.withResolvers();
+  const f = quitFixture({ now: Date.now, immediateReady: true, onDialog: () => answer.promise });
+  const { WindowCloseGate } = require("../app/src/ipc/generated/window-close.cjs");
+  const requests = [];
+  const gate = new WindowCloseGate((_owner, id) => requests.push(id));
+  const closing = gate.request(f.owner);
+  f.context.settleWindow = (win, deadline) => gate.request(win.webContents, deadline);
+  const quitting = f.context.requestQuit();
+  await tick(0);
+  await tick(4000);
+  await tick(60000);
+  assert.equal(f.dialogs.length, 1);
+  assert.deepEqual(requests, [1]);
+  assert.deepEqual(f.coordinator.forceQuit(), { canceled: true });
+  gate.decide({ sender: f.owner, senderFrame: f.frame }, { id: 1, allowed: true });
+  assert.equal(await closing, true);
+  assert.equal(f.counts().prepareQuitCalls, 0);
+  answer.resolve({ response: 0 });
+  assert.deepEqual(await quitting, { stopped: false, quitting: true });
 });

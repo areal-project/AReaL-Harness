@@ -5,6 +5,7 @@ type Attempt = {
   owner: WebContents;
   frame: WebFrameMain;
   promise: Promise<boolean>;
+  cancelTimeout(): void;
   finish(allowed: boolean): void;
 };
 
@@ -19,9 +20,13 @@ export class WindowCloseGate {
     private readonly trustedOrigin = "areal-ui://app/",
   ) {}
 
-  request(owner: WebContents): Promise<boolean> {
-    if (this.pending)
-      return this.pending.owner === owner ? this.pending.promise : Promise.resolve(false);
+  request(owner: WebContents, quitDeadline = false): Promise<boolean> {
+    // ⌘Q 接管已发出的普通关窗请求，沿用同一个回执。原 30 秒超时不能打断用户选择。
+    if (this.pending) {
+      if (this.pending.owner !== owner) return Promise.resolve(false);
+      if (quitDeadline) this.pending.cancelTimeout();
+      return this.pending.promise;
+    }
     if (owner.isDestroyed() || !owner.mainFrame.url.startsWith(this.trustedOrigin))
       return Promise.resolve(false);
     const frame = owner.mainFrame;
@@ -38,6 +43,7 @@ export class WindowCloseGate {
       owner,
       frame,
       promise,
+      cancelTimeout: () => clearTimeout(timer),
       finish: (allowed) => {
         if (this.pending !== attempt) return;
         this.pending = undefined;
@@ -49,7 +55,7 @@ export class WindowCloseGate {
       },
     };
     this.pending = attempt;
-    const timer = setTimeout(cancel, this.timeout);
+    const timer = quitDeadline ? undefined : setTimeout(cancel, this.timeout);
     owner.once("destroyed", cancel);
     owner.once("render-process-gone", cancel);
     owner.on("did-start-navigation", navigate);

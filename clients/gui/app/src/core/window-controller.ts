@@ -296,11 +296,11 @@ export function createWindowController(options: WindowControllerOptions) {
       options.sendDesktopEvent(window.webContents, "areal-core:window-opened");
   }
 
-  async function settleWindow(owner: BrowserWindow) {
+  async function settleWindow(owner: BrowserWindow, quitDeadline = false) {
     // 普通关窗必须保留 window-closing 结算（确认 Host side.closeOwned），
     // 只有没有已提交存活主 frame 时才能跳过。
     if (!isRendererAlive()) return;
-    if (!(await windowCloseGate.request(owner.webContents)))
+    if (!(await windowCloseGate.request(owner.webContents, quitDeadline)))
       throw new Error("窗口资源尚未确认清理，请保留窗口并核对原操作");
   }
 

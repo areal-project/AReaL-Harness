@@ -6,7 +6,7 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
-/** @typedef {{hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
+/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
@@ -16,6 +16,7 @@ function createUpdater({
   arch = process.arch,
   notify,
   onState,
+  repairMode = false,
   hasWork,
   prepareInstall,
   prepareNativeInstall,
@@ -162,9 +163,12 @@ function createUpdater({
         "warning",
         nativeText("update.incomplete"),
         [detail, disk].filter(Boolean).join(" "),
-        [nativeText("update.reopenLater"), nativeText("common.quit")],
+        repairMode
+          ? [nativeText("common.quit")]
+          : [nativeText("update.reopenLater"), nativeText("common.quit")],
       );
-      if (recovery?.response === 1) await recoverAfterInstallFailure?.();
+      // 修复模式没有可返回的工作台，交接不明后只能退出，不允许重试或重拉。
+      if (recovery?.response === (repairMode ? 0 : 1)) await recoverAfterInstallFailure?.();
     } catch (cause) {
       diagnose(cause, "UPDATE_RECOVERY");
     } finally {
@@ -205,7 +209,9 @@ function createUpdater({
         !("packageUsersReleased" in admission) ||
         admission.packageUsersReleased !== true ||
         !("hostStopped" in admission) ||
-        typeof admission.hostStopped !== "boolean"
+        typeof admission.hostStopped !== "boolean" ||
+        (repairMode &&
+          (!("recheckPackage" in admission) || typeof admission.recheckPackage !== "function"))
       )
         throw Object.assign(new Error(nativeText("lifecycle.installCanceled")), {
           code: "LIFECYCLE_BLOCKED",

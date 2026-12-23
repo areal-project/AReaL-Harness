@@ -607,3 +607,165 @@ test("manual checks publish only safe diagnostics and clear them on retry", asyn
   assert.equal((await controller.check()).status, "available");
   assert.equal(controller.state().diagnosticCode, undefined);
 });
+
+test("broken startup uses the disk proxy and CA before checking, downloading and handing off", async (t) => {
+  const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
+  const {
+    createDesktopNetworkPolicyCoordinator,
+  } = require("@areal/workbench/node/desktop-network");
+  const { readLibraryStartupSettings } = require("@areal/workbench/node/library-startup");
+  const { mkdtemp, writeFile, rm } = require("node:fs/promises");
+  const { join } = require("node:path");
+  const home = await mkdtemp(join(require("node:os").tmpdir(), "repair-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const ca = join(home, "root.pem");
+  await writeFile(ca, require("node:tls").rootCertificates[0]);
+  await writeFile(
+    join(home, "library.json"),
+    JSON.stringify({
+      settings: { httpProxy: "http://proxy.invalid:3128", httpProxyCaCertPath: ca },
+    }),
+  );
+  const events = [];
+  const session = {
+    webRequest: { onBeforeRequest() {} },
+    setProxy: async (rules) => events.push(rules.proxyRules),
+    closeAllConnections: async () => {},
+    setCertificateVerifyProc: (proc) => events.push(typeof proc),
+  };
+  const network = createDesktopNetworkPolicyCoordinator(() => [{ session }]);
+  const buttons = ["Check for Updates", "Download Update", "Restart and Install Update"];
+  const result = await prepareStartup({
+    app: { isPackaged: true, getLocale: () => "en", getPath: () => home, quit: assert.fail },
+    dialog: {
+      async showMessageBox(options) {
+        assert.equal(options.message, "Repair Mode");
+        assert.doesNotMatch(JSON.stringify(options), /deadbeef|\.cjs|Error:/);
+        assert.deepEqual(options.buttons, [buttons.shift(), "Retry Startup", "Quit"]);
+        return { response: 0 };
+      },
+    },
+    cfg: {
+      serviceOptions() {
+        throw new Error("deadbeef at bootstrap.cjs");
+      },
+      prepareUpgrade: assert.fail,
+      serviceHome: () => home,
+    },
+    retryNetworkPolicy: () => network.apply(readLibraryStartupSettings(home)),
+    setupUpdater(options) {
+      assert.equal(options.repairMode, true);
+      events.push("setup");
+      const { controller, updater } = fixture({
+        ...options,
+        prepareNativeInstall: async () => events.push("native"),
+      });
+      t.after(controller.stopObservingExit);
+      updater.checkForUpdates = async () => {
+        events.push("check");
+        return { updateInfo: offer("0.1.12") };
+      };
+      updater.downloadUpdate = async () => events.push("download");
+      updater.quitAndInstall = () => events.push("handoff");
+      return controller;
+    },
+    releasePackage: async (options) => {
+      assert.deepEqual(options, {
+        offline: true,
+        repair: true,
+        packaged: true,
+        profile: home,
+        home,
+      });
+      events.push("scan");
+      return async () => events.push("rescan");
+    },
+  });
+  assert.equal(result, undefined);
+  const policy = ["http://proxy.invalid:3128", "function"];
+  assert.deepEqual(events, [
+    ...policy,
+    "setup",
+    ...policy,
+    "check",
+    ...policy,
+    "download",
+    "scan",
+    "native",
+    "rescan",
+    "handoff",
+  ]);
+});
+
+test("repair requires the second scan and offers only quit after an ambiguous native handoff", async () => {
+  const notices = [];
+  let quits = 0;
+  const admission = { clientQuitPrepared: true, packageUsersReleased: true, hostStopped: false };
+  const { controller, calls } = fixture({
+    repairMode: true,
+    prepareInstall: async () => admission,
+    notify: async (options) => {
+      notices.push(options);
+      return { response: 0 };
+    },
+    recoverAfterInstallFailure: async () => {
+      quits++;
+    },
+  });
+  await controller.check();
+  await controller.download();
+  assert.equal((await controller.install()).status, "deferred");
+  assert.deepEqual(calls.slice(1), ["download"]);
+  admission.recheckPackage = async () => {
+    throw new Error("late holder");
+  };
+  await controller.install();
+  await controller.install();
+  assert.equal(quits, 1);
+  assert.equal(notices[0].buttons.length, 1);
+  assert.deepEqual(calls.slice(1), ["download", "native-ready"]);
+});
+
+test("a stalled repair update check keeps quit available and never starts a duplicate", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
+  const prompts = [];
+  let checks = 0;
+  let quit = false;
+  const result = prepareStartup({
+    cfg: {
+      serviceOptions() {
+        throw Error("failed");
+      },
+    },
+    app: {
+      getLocale: () => "en",
+      quit: () => {
+        quit = true;
+      },
+    },
+    dialog: {
+      showMessageBox: async (options) => {
+        prompts.push(options.buttons[0]);
+        return { response: prompts.length === 3 ? options.cancelId : 0 };
+      },
+    },
+    retryNetworkPolicy: async () => ({ ok: true }),
+    setupUpdater(options) {
+      const { controller, updater } = fixture(options);
+      updater.checkForUpdates = () => {
+        checks++;
+        return new Promise(() => {});
+      };
+      return controller;
+    },
+  });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(4000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(4000);
+  await result;
+  assert.deepEqual(prompts, ["Check for Updates", "Keep Waiting", "Keep Waiting"]);
+  assert.equal(checks, 1);
+  assert.equal(quit, true);
+});

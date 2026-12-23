@@ -39,6 +39,10 @@ A preparation or a refusal before stop dispatch leaves no stop reservation. The 
 
 Installation records `clientQuitPrepared`, `packageUsersReleased` and `hostStopped` separately. An external staged Host may continue active work after inventory, signature, digest, executable and late-loaded assets are verified and no other process uses the old bundle. In-bundle runtimes must stop safely. Unknown paths and other profiles using the bundle defer installation. A native handoff timeout never authorizes another install attempt. For ambiguous macOS process names, Main uses the bundled CLI to query kernel executable paths. For deleted executables, it checks the corresponding text mappings.
 
+If binary verification or space preflight fails, Main enters Repair Mode before attaching. It applies the local network policy before allowing updates. Retry launches a fresh process. A valid upgrade prompt still requires the user’s choice. In Repair Mode or after a failed transport probe, installation detaches locally without claiming a Host stop. Both package scans remain mandatory, before native preparation and before handoff. When the CLI cannot be used, macOS supplies executable paths through the same kernel API. Unknown ownership still blocks installation.
+
+Ordinary quit and explicit stop share a four-second budget across draft approval, window settlement and backend cleanup. Native confirmation pauses the clock. Waiting renews the budget for the same attempt. Forced exit only detaches this desktop and may discard unsaved changes.
+
 ## Blocked explicit stop
 
 NSH uses optional `stopDiagnosticsV1` to distinguish active work, unresolved startup, missing cleanup proof, pending global stop and unknown legacy blockers. Manual retry uses `ifIdle`. NSH verifies the original stop receipt, process exit and lease release before connecting to a new generation and resubscribing without replaying prompts.
