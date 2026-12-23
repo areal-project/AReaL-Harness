@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "vite-plus/test";
 import { desktopFileReader } from "./desktop-file-reader.js";
 
 test("media uses a fresh desktop ticket per HTTP read and never invokes file IPC", async () => {

@@ -368,9 +368,6 @@ function startDesktop() {
     const topology = {
       type: /** @type {const} */ ("service-topology"),
       state: state.connection?.state,
-      projects: state.projects.length,
-      connectedProjects: state.projects.filter((project) => project.state?.connected === true)
-        .length,
     };
     const topologyKey = JSON.stringify(topology);
     if (diagnosticTopology !== topologyKey) {
@@ -379,7 +376,11 @@ function startDesktop() {
     }
     // Wait for the authoritative saved Library before applying the default.
     // A temporary disconnect must not reset the native preference.
-    if (state.connection?.state === "ready" && state.library && !quitCoordinator.isQuitting()) {
+    if (
+      state.connection?.state === "ready" &&
+      state.networkSettingsVerified &&
+      !quitCoordinator.isQuitting()
+    ) {
       menuBar?.sync(state.library.settings?.showInMenuBar !== false);
       void Promise.resolve()
         .then(() => snapShots?.configure(state.library.settings?.snapShot))
@@ -432,10 +433,9 @@ function startDesktop() {
     const snapshot = desktopSnapshot();
     const settings = snapshot.library.settings;
     return {
-      projects: [],
       windowVisible: workbenchVisible(),
       verifiedDesktopHost: snapshot.verifiedDesktopHost,
-      unavailableWorkspaceIds: snapshot.unavailableWorkspaceIds,
+
       connection: snapshot.connection,
       desktopCapabilities: snapshot.desktopCapabilities,
       serviceSummary: snapshot.serviceSummary,
@@ -443,9 +443,6 @@ function startDesktop() {
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
       diagnosticsRecall: recallCoordinator.getState(),
-      projectless: snapshot.projectless,
-      power: snapshot.power,
-      subscription: snapshot.subscription,
       library: {
         settings: {
           httpProxy: settings.httpProxy,

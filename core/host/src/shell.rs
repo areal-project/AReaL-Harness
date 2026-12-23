@@ -94,6 +94,10 @@ pub(crate) struct ShellProject {
     pub worktree: Option<WorktreeDisplay>,
     pub projectless: bool,
     pub workspace: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_available: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_ready: Option<bool>,
     pub state: String,
     pub schedule_activation_suppressed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -380,6 +384,8 @@ fn snapshot_with_isolation(
                     worktree: None,
                     projectless: false,
                     workspace: status.registration.workspace.clone(),
+                    workspace_available: None,
+                    execution_ready: None,
                     state: status.state.clone(),
                     schedule_activation_suppressed: status.schedule_activation_suppressed,
                     service_generation: status

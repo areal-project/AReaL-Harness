@@ -586,6 +586,8 @@ impl CloudSessions {
                     worktree: None,
                     projectless: false,
                     schedule_activation_suppressed: false,
+                    workspace_available: None,
+                    execution_ready: None,
                     workspace: row["binding"]["cwd"]
                         .as_str()
                         .map(std::path::PathBuf::from)

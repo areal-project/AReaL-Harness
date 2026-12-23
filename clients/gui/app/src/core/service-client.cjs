@@ -5,7 +5,7 @@ const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const timers = require("node:timers");
 const { randomUUID } = require("node:crypto");
 const { join, resolve, sep } = require("node:path");
-const { lstat, mkdir, readdir, realpath, rename, stat } = require("node:fs/promises");
+const { lstat, mkdir, readdir, realpath, rename } = require("node:fs/promises");
 const {
   DesktopHostOwner,
   HostClient,
@@ -17,7 +17,6 @@ const {
 const {
   NativeTerminalOwners,
   createNativeHostTransport,
-  createNativeShellTransport,
 } = require("./generated/native-host-transport.cjs");
 const {
   readGuiProcesses,
@@ -123,8 +122,6 @@ class SharedCoreBackend {
     this.shutdownPromise = undefined;
     /** @type {Awaited<ReturnType<typeof createNativeHostTransport>>|undefined} */
     this.nativeHost = undefined;
-    /** @type {Awaited<ReturnType<typeof createNativeShellTransport>>|undefined} */
-    this.nativeShell = undefined;
     /** @type {ReturnType<typeof createNativeHostTransport>|undefined} */
     this.nativeHostConnecting = undefined;
     /** @type {object|undefined} */
@@ -136,7 +133,6 @@ class SharedCoreBackend {
     /** @type {Record<string,unknown>} */
     this.nativeNetworkSettings = {};
     this.nativeNetworkSettingsVerified = false;
-    this.libraryAvailable = false;
     this.prerequisiteCheck = prerequisiteCheck;
     this.onNotification = onNotification;
     /** @type {Notify} */
@@ -148,19 +144,6 @@ class SharedCoreBackend {
     this.desktopOwner = new DesktopHostOwner(options.applicationOwner?.appRunId, canStartHost);
     this.home = options.home;
     this.onChange = onChange;
-    /** @type {import("@areal/workbench/desktop-contract/shared").DesktopSnapshot} */
-    this.value = {
-      library: {
-        projects: {},
-        threads: {},
-        projectOrder: [],
-        settings: {},
-        sections: [],
-        sidebarThreadOrder: [],
-        sidebarRevision: 0,
-      },
-      projects: [],
-    };
     /** @type {{connected:boolean,busy?:boolean}} */
     this.status = { connected: false };
     /** @type {{state:string,stage?:string,code?:string,message?:string,recovery?:string,prerequisite?:unknown}} */
@@ -188,17 +171,10 @@ class SharedCoreBackend {
     // 只保留界面投影与本次连接资源。跨进程恢复始终查询 Rust 持有的原意图。
     /** @type {Map<string, LifecycleReply>} */
     this.lifecycleViews = new Map();
-    /** @type {Map<string,{workspace:string,projectName?:string,hidden?:boolean}>} */
-    this.shellProjects = new Map();
-    /** @type {string[]} */
-    this.unavailableWorkspaceIds = [];
     /** @type {Map<string,InstanceType<typeof NativeTerminalOwners>>} */
     this.hostStopResources = new Map();
     /** @type {Promise<HostLifecycleResult>|undefined} */
     this.hostStopInFlight = undefined;
-  }
-  get saved() {
-    return this.value.projects;
   }
   /** @param {string} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
   async nativeHostCall(method, params) {
@@ -209,18 +185,39 @@ class SharedCoreBackend {
     return transport.call(method, params);
   }
 
+  /** @param {string} projectId @param {unknown} [threadId] @param {boolean} [canonical] */
+  async resolveWorkspace(projectId, threadId, canonical = false) {
+    const epoch = this.nativeHostEpoch;
+    if (!epoch || !this.status.connected || this.disposed) throw new Error("请先打开项目");
+    const info = await this.nativeHostCall("workspace.resolve", { projectId, threadId, canonical });
+    if (
+      epoch !== this.nativeHostEpoch ||
+      this.disposed ||
+      !info ||
+      typeof info !== "object" ||
+      !("root" in info) ||
+      typeof info.root !== "string" ||
+      !require("node:path").isAbsolute(info.root) ||
+      !("executionProjectId" in info) ||
+      typeof info.executionProjectId !== "string"
+    )
+      throw new Error("工作树绑定尚未确认");
+    return {
+      root: info.root,
+      executionProjectId: info.executionProjectId,
+      projectName: "projectName" in info ? info.projectName : undefined,
+      hidden: "hidden" in info && info.hidden === true,
+    };
+  }
   closeNativeHost() {
     this.verifiedDesktopHost = undefined;
     this.nativeHostEpoch = undefined;
     this.nativeHostSource = undefined;
     this.nativeNetworkSettings = {};
     this.nativeNetworkSettingsVerified = false;
-    this.libraryAvailable = false;
     const original = this.nativeHost;
     this.nativeHost = undefined;
     this.nativeHostConnecting = undefined;
-    this.nativeShell?.close();
-    this.nativeShell = undefined;
     original?.close();
   }
   /**
@@ -280,95 +277,8 @@ class SharedCoreBackend {
     if (this.terminalConnections.closed)
       this.terminalConnections = NativeTerminalOwners.forOwner(this);
     this.nativeHostGeneration = transport.generation;
-  }
-  /** @param {{home:string,sourceId:string}} source */
-  async connectNativeShell(source) {
-    const epoch = this.nativeHostEpoch;
-    const transport = this.nativeHost;
-    if (!epoch || !transport || !this.options.guiProfile)
-      throw new Error("Native source attachment unavailable");
-    const shell = await createNativeShellTransport({
-      home: source.home,
-      profile: this.options.guiProfile,
-      hostId: transport.hostId,
-      generation: transport.generation,
-      onShell: (value) => this.acceptNativeShell(value, source.sourceId, epoch),
-      onClosed: () => {
-        if (this.nativeHostEpoch === epoch && !this.disposed) this.disconnected();
-      },
-    });
-    if (this.nativeHostEpoch !== epoch || this.disposed) {
-      shell.close();
-      throw new Error("Original native source changed");
-    }
-    this.nativeShell = shell;
-    // 仅在连接时异步检查登记目录。停止的项目也可有完整历史，不能用运行状态推断目录存在。
-    const unavailable = await Promise.all(
-      [...this.shellProjects].map(async ([id, { workspace }]) =>
-        (await stat(workspace).catch(() => undefined))?.isDirectory() ? [] : [id],
-      ),
-    );
-    if (this.nativeHostEpoch !== epoch || this.disposed || this.nativeShell !== shell)
-      throw new Error("Original native source changed");
-    const unavailableIds = new Set(unavailable.flat());
-    for (const project of this.value.projects) {
-      if (typeof project.hostProjectId === "string" && unavailableIds.has(project.hostProjectId))
-        unavailableIds.add(project.id);
-    }
-    this.unavailableWorkspaceIds = [...unavailableIds];
     this.verifiedDesktopHost = { hostId: transport.hostId, generation: transport.generation };
     this.identity = `${transport.hostId}:${transport.generation}`;
-  }
-  /** @param {import('@areal/client').ShellView} shell @param {string} sourceId @param {object} epoch */
-  acceptNativeShell(shell, sourceId, epoch) {
-    if (this.disposed || this.nativeHostEpoch !== epoch || this.nativeHostSource !== sourceId)
-      return;
-    const navigation = shell.navigation.find((source) => source.sourceId === sourceId);
-    if (!navigation) throw new Error("Original native GUI navigation unavailable");
-    this.libraryAvailable = navigation.state === "available";
-    this.shellProjects.clear();
-    const bindings = new Map(navigation.bindings.map((item) => [item.projectId, item]));
-    for (const project of shell.projects) {
-      if (project.kind === "cloud" || project.projectId.startsWith("cloud-session:")) continue;
-      const alias = bindings.get(project.projectId)?.alias;
-      const metadata =
-        alias && navigation.state === "available" ? navigation.projects[alias] : undefined;
-      this.shellProjects.set(project.projectId, {
-        workspace: project.workspace,
-        projectName: metadata?.title || project.workspace.split(/[\\/]/).filter(Boolean).at(-1),
-        hidden: metadata?.hidden === true,
-      });
-    }
-    this.value = {
-      library:
-        navigation.state === "available"
-          ? {
-              projects: navigation.projects,
-              threads: navigation.threads,
-              projectOrder: navigation.projectOrder,
-              settings: navigation.settings,
-              sections: navigation.sections,
-              sidebarThreadOrder: navigation.sidebarThreadOrder,
-              sidebarRevision: navigation.sidebarRevision,
-            }
-          : this.value.library,
-      projects: shell.projects.flatMap((project) => {
-        const binding = bindings.get(project.projectId);
-        if (!binding) return [];
-        return [
-          {
-            id: binding.alias,
-            hostProjectId: project.projectId,
-            root: project.workspace,
-            state: null,
-            summaries: project.summaries.items,
-            projectless: binding.projectless,
-            ...(binding.logicalProjectId ? { logicalProjectId: binding.logicalProjectId } : {}),
-          },
-        ];
-      }),
-    };
-    this.onChange();
   }
   /** @param {string|undefined} stage */
   setStartupStage(stage) {
@@ -389,20 +299,14 @@ class SharedCoreBackend {
         ? { ...baseConnection, stage: this.startupStage }
         : baseConnection;
     return {
-      ...this.value,
       verifiedDesktopHost: this.verifiedDesktopHost,
-      unavailableWorkspaceIds: this.unavailableWorkspaceIds,
-      library: {
-        ...this.value.library,
-        settings: { ...this.value.library.settings, ...this.nativeNetworkSettings },
-      },
-      networkSettingsVerified: this.nativeNetworkSettingsVerified && this.libraryAvailable,
+      library: { settings: this.nativeNetworkSettings },
+      networkSettingsVerified: this.nativeNetworkSettingsVerified,
       desktopCapabilities,
       serviceSummary: {
         state: this.status.connected ? "running" : this.serviceExited ? "stopped" : "unknown",
         busy: this.status.busy === true,
       },
-      projects: this.value.projects.map((project) => ({ ...project, desktopCapabilities })),
       lifecycle: this.lifecycleProjection(),
       revision: ++this.revision,
       connection,
@@ -415,14 +319,6 @@ class SharedCoreBackend {
     const message = "后台服务已断开，请重新连接";
     this.connectionState = { state: "unavailable", message };
     this.status = { ...this.status, connected: false };
-    this.value = {
-      ...this.value,
-      projects: this.value.projects.map((p) => ({
-        ...p,
-        error: message,
-        state: p.state ? { ...p.state, connected: false, error: message } : null,
-      })),
-    };
     this.scheduleReconnect();
     this.onChange();
   }
@@ -682,7 +578,6 @@ class SharedCoreBackend {
       if (this.disposed) throw new Error("GUI 连接已关闭");
       this.setStartupStage("attach");
       await this.connectNativeHost(source, prepared.options, previousHostTarget);
-      await this.connectNativeShell(source);
       this.desktopOwner.assertOwned(source.client);
       this.status = { connected: true };
       this.connectionState = { state: "ready" };
@@ -1178,8 +1073,17 @@ class SharedCoreBackend {
         code: view.code ?? "LIFECYCLE_INCOMPLETE",
         requestId: view.requestId,
       });
-    if (operation.blocker)
-      Object.assign(operation.blocker, this.shellProjects.get(operation.blocker.projectId));
+    if (operation.blocker && this.verifiedDesktopHost?.generation === view.targetGeneration) {
+      const info = await this.resolveWorkspace(operation.blocker.projectId, undefined, true).catch(
+        () => undefined,
+      );
+      if (info)
+        Object.assign(operation.blocker, {
+          workspace: info.root,
+          projectName: info.projectName,
+          hidden: info.hidden,
+        });
+    }
     const id = operation.requestId;
     const projection = {
       requestId: id,

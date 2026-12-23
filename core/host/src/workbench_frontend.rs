@@ -539,6 +539,56 @@ impl Connections {
         host.migration.source_profile(&source)?;
         let input = &params["params"];
         match call {
+            "workspace.resolve" => {
+                exact(input, &["projectId", "threadId", "canonical"])?;
+                let id = input["projectId"].as_str().context("INVALID_PARAMS")?;
+                let canonical = input["canonical"] == true;
+                let alias = if canonical {
+                    super::super::workbench_route::backend_project_alias(host, &source, id)?
+                } else {
+                    id.into()
+                };
+                let mut request = json!({"projectId":alias});
+                if let Some(thread) = input.get("threadId") {
+                    ensure!(
+                        thread.as_str().is_some_and(|id| !id.is_empty()),
+                        "INVALID_PARAMS"
+                    );
+                    request["threadId"] = thread.clone();
+                }
+                let scope = super::super::session_commands::resolve_project_scope(
+                    host, &source, &request, true, false,
+                )
+                .await?;
+                ensure!(
+                    self.frontends
+                        .borrow()
+                        .get(attachment)
+                        .is_some_and(|f| f.source == source),
+                    "RESYNC_REQUIRED"
+                );
+                ensure!(!canonical || scope.canonical_id == id, "FORBIDDEN");
+                let mut result =
+                    json!({"root":scope.workspace,"executionProjectId":scope.canonical_id});
+                if canonical {
+                    let library = super::super::library_store::read_source(host, &source)?;
+                    let item = &library["projects"][&alias];
+                    result["hidden"] = json!(item["hidden"] == true);
+                    if let Some(title) = item["title"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .or_else(|| scope.workspace.file_name()?.to_str())
+                    {
+                        result["projectName"] = json!(title);
+                    }
+                } else {
+                    ensure!(
+                        tokio::fs::metadata(&scope.workspace).await?.is_dir(),
+                        "RESOURCE_UNAVAILABLE"
+                    );
+                }
+                return Ok(result);
+            }
             "lifecycle.read" => {
                 let _: areal_protocol::host::LocalDesktopLifecycleReadParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;

@@ -123,7 +123,13 @@ pub(super) fn desktop_network_settings(library: &Value) -> Value {
     } else {
         ""
     };
-    json!({"httpProxy":proxy,"httpProxyNoProxy":bypass,"httpProxyCaCertPath":ca})
+    let mut native = json!({"httpProxy":proxy,"httpProxyNoProxy":bypass,"httpProxyCaCertPath":ca});
+    for key in ["showInMenuBar", "betaUpdates", "snapShot", "fileOpenTarget"] {
+        if let Ok(value) = library_commands::validate_non_navigation_setting(key, &settings[key]) {
+            native[key] = value;
+        }
+    }
+    native
 }
 
 #[cfg(test)]
@@ -181,7 +187,15 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         })?;
         if matches!(
             params["key"].as_str(),
-            Some("httpProxy" | "httpProxyNoProxy" | "httpProxyCaCertPath")
+            Some(
+                "httpProxy"
+                    | "httpProxyNoProxy"
+                    | "httpProxyCaCertPath"
+                    | "showInMenuBar"
+                    | "betaUpdates"
+                    | "snapShot"
+                    | "fileOpenTarget"
+            )
         ) {
             host.schedules
                 .connections

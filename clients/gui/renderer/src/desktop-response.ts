@@ -79,7 +79,14 @@ const snapshotSchema: z.ZodType<Snapshot> = z.object({
   serviceSummary: z
     .object({ state: z.enum(["running", "stopped", "unknown"]), busy: z.boolean() })
     .optional(),
-  unavailableWorkspaceIds: z.array(z.string()).optional(),
+  networkPolicy: z
+    .object({
+      blocked: z.boolean(),
+      code: z.enum(["ca_cert_invalid", "network_policy_failed", "config_unreadable"]).nullable(),
+      message: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   lifecycle: z
     .object({
       supported: z.boolean(),
@@ -100,6 +107,8 @@ function isSnapshot(value: unknown): value is Snapshot {
   return snapshotSchema.safeParse(value).success;
 }
 export function readSnapshot(value: unknown): Snapshot {
+  if (value && typeof value === "object" && "windowVisible" in value && !("projects" in value))
+    value = { ...value, projects: [] };
   if (!isSnapshot(value)) throw new Error("Invalid Desktop snapshot envelope");
   return value;
 }

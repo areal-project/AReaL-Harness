@@ -13,34 +13,7 @@ const editors = [
   { id: "cursor", label: "Cursor", bundle: "Cursor.app" },
 ];
 
-/** @param {Pick<InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>,"snapshot">} backend @param {Record<string,unknown>} request @returns {import("@areal/workbench/desktop-contract/shared").ServiceProject} */
-function fileWorkspace(backend, request) {
-  /** @type {import("@areal/workbench/desktop-contract/shared").ServiceProject|undefined} */
-  const project = backend.snapshot().projects.find((value) => value.id === request.projectId);
-  if (!project) throw new Error("未知工作区");
-  if (request.threadId === undefined) return project;
-  if (typeof request.threadId !== "string" || !request.threadId) throw new Error("无效会话身份");
-  const thread =
-    project.state?.threads?.[request.threadId] ??
-    (Array.isArray(project.summaries)
-      ? project.summaries.filter(modelRecord).find((value) => value.id === request.threadId)
-      : undefined);
-  if (!modelRecord(thread)) throw new Error("会话工作目录尚未确认，请先打开会话");
-  if (!thread.worktree) return project;
-  if (
-    !modelRecord(thread.worktree) ||
-    thread.worktree.state !== "ready" ||
-    typeof thread.worktree.directory !== "string"
-  )
-    throw new Error("工作树绑定尚未确认");
-  return {
-    ...project,
-    root: thread.worktree.directory,
-    executionProjectId: thread.executionProjectId,
-  };
-}
-
-/** @param {{backend:Pick<InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>,"snapshot">,shell:Pick<typeof import("electron").shell,"showItemInFolder"|"openPath">,home:string,authorize:()=>void,chooseSave:(options:import("electron").SaveDialogOptions)=>Promise<import("electron").SaveDialogReturnValue>}} options @param {unknown} request */
+/** @param {{backend:Pick<InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>,"snapshot"|"resolveWorkspace">,shell:Pick<typeof import("electron").shell,"showItemInFolder"|"openPath">,home:string,authorize:()=>void,chooseSave:(options:import("electron").SaveDialogOptions)=>Promise<import("electron").SaveDialogReturnValue>}} options @param {unknown} request */
 async function fileOpen({ backend, shell, home, authorize, chooseSave }, request) {
   if (!modelRecord(request)) throw new Error("无效文件打开请求");
   /** @type {Array<{id:string,label:string,application?:string}>} */
@@ -61,7 +34,8 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave }, request
       }
     }
   }
-  const preferred = backend.snapshot().library.settings.fileOpenTarget ?? "system";
+  const preference = backend.snapshot().library.settings.fileOpenTarget;
+  const preferred = typeof preference === "string" ? preference : "system";
   if (request.operation === "targets")
     return {
       targets: targets.map(({ id, label }) => ({ id, label })),
@@ -83,7 +57,7 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave }, request
       typeof request.target !== "string")
   )
     throw new Error("无效文件打开请求");
-  const project = fileWorkspace(backend, request);
+  const project = await backend.resolveWorkspace(request.projectId, request.threadId);
   const root = await realpath(project.root),
     path = await realpath(resolve(root, request.path));
   if (path !== root && !path.startsWith(root + sep)) throw new Error("文件不在当前工作区内");
@@ -106,7 +80,7 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave }, request
       const result = await chooseSave({ title: "另存文件", defaultPath: basename(path) });
       if (result.canceled || !result.filePath) return { saved: false };
       authorize();
-      const current = fileWorkspace(backend, request);
+      const current = await backend.resolveWorkspace(request.projectId, request.threadId);
       if (
         current.root !== project.root ||
         current.executionProjectId !== project.executionProjectId ||
@@ -182,4 +156,4 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave }, request
   });
   return {};
 }
-module.exports = { fileOpen, fileWorkspace };
+module.exports = { fileOpen };

@@ -122,7 +122,7 @@ export const SHELL_SNAPSHOT_KEYS = [
   "diagnosticsRecall",
   "serviceSummary",
   "verifiedDesktopHost",
-  "unavailableWorkspaceIds",
+
   "lifecycle",
   "subscription",
   "projectless",
@@ -596,6 +596,9 @@ export function createHostSnapshotProjector(
       const localExecutionReady = desktop
         ? desktopSnapshot?.connection?.state === "ready" &&
           connection.connection === "ready" &&
+          desktopSnapshot.networkPolicy?.blocked !== true &&
+          project.workspaceAvailable !== false &&
+          project.executionReady !== false &&
           desktopSnapshot.verifiedDesktopHost?.hostId === connection.identity.hostId &&
           desktopSnapshot.verifiedDesktopHost?.generation === connection.identity.hostGeneration &&
           fresh &&
@@ -1064,6 +1067,13 @@ export function createHostSnapshotProjector(
       sourceId,
       snapshot: {
         ...shellState,
+        unavailableWorkspaceIds: [
+          ...new Set(
+            (shell?.snapshot.projects ?? []).flatMap((p) =>
+              p.workspaceAvailable === false ? [p.projectId, canonical(p.projectId)] : [],
+            ),
+          ),
+        ],
         projects,
         providerRevision: navigation?.providerRevision,
         revision: ++revision,

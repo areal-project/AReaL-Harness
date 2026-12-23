@@ -14793,6 +14793,12 @@
             "local",
             "cloud"
           ]
+        },
+        "workspaceAvailable": {
+          "type": "boolean"
+        },
+        "executionReady": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -45676,6 +45682,18 @@
         "httpProxyCaCertPath": {
           "type": "string",
           "maxLength": 4096
+        },
+        "showInMenuBar": {
+          "type": "boolean"
+        },
+        "betaUpdates": {
+          "type": "boolean"
+        },
+        "snapShot": {
+          "$ref": "#/$defs/WorkbenchSnapShotSettings"
+        },
+        "fileOpenTarget": {
+          "type": "string"
         }
       },
       "required": [
@@ -46315,6 +46333,45 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "attachmentId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "call": {
+              "type": "string",
+              "const": "workspace.resolve"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "threadId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "canonical": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "attachmentId",
+            "call",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -46376,6 +46433,31 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string",
+              "minLength": 1
+            },
+            "executionProjectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "projectName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "root",
+            "executionProjectId"
+          ],
+          "additionalProperties": false
         }
       ],
       "examples": [

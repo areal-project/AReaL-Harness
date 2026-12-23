@@ -62,6 +62,12 @@ test("native file handoff follows selected thread checkout and rejects source/fo
       },
     };
     const backend = {
+      resolveWorkspace: async (id, thread) => {
+        assert.equal(id, project.id);
+        const current = project.state.threads[thread];
+        if (!current || current.worktree.state !== "ready") throw new Error("工作树绑定尚未确认");
+        return { root: current.worktree.directory, executionProjectId: current.executionProjectId };
+      },
       snapshot: () => ({
         library: { settings: { fileOpenTarget: "previously-installed-editor" } },
         projects: [project],

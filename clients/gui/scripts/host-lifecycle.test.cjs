@@ -1037,6 +1037,11 @@ test("a selected plugin archive imports on the persistent native source without 
   const requestId = randomUUID();
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
+    if (frame.method === "desktop.core.call") {
+      assert.equal(frame.params.call, "workspace.resolve");
+      assert.equal(frame.params.params.projectId, "project");
+      return { root: f.root, executionProjectId: "project" };
+    }
     assert.equal(frame.method, "desktop.command");
     assert.equal(frame.params.attachmentId, "attachment");
     assert.deepEqual(frame.params.command, {
@@ -1054,7 +1059,7 @@ test("a selected plugin archive imports on the persistent native source without 
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  f.backend.value.projects = [{ id: "project", root: f.root }];
+
   const archives = new PluginArchives({
     backend: f.backend,
     choose: async () => ({ canceled: false, filePaths: [join(f.root, "plugin.zip")] }),
@@ -1317,234 +1322,48 @@ test("GUI terminals use native Host commands and confirm cleanup without a Node 
   assert.equal(f.backend.guiTerminals.size, 0);
 });
 
-test("native shell uses the shared Host read contract and never starts a Node backend", async (t) => {
+test("native attachment verifies Host and settings without a second shell subscription", async (t) => {
   const f = await fixture(t);
-  const { WebSocketServer } = require("node:module").createRequire(
-    require.resolve("../app/package.json"),
-  )("ws");
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await once(server, "listening");
-  t.after(() => {
-    for (const socket of server.clients) socket.terminate();
-    server.close();
-  });
-  const methods = [];
-  const shell = {
-    projects: [
-      {
-        projectId: "canonical",
-        workspace: f.root,
-        projectless: false,
-        state: "stopped",
-        summaries: { state: "unknown", items: [] },
-        attention: { state: "unknown" },
-      },
-    ],
-    navigation: [
-      {
-        sourceId: "source",
-        state: "available",
-        bindings: [{ projectId: "canonical", alias: "alias", projectless: false }],
-        preferences: {},
-        settings: { showInMenuBar: false },
-        projects: {},
-        threads: {},
-        projectOrder: ["alias"],
-        sections: [],
-        sidebarThreadOrder: [],
-        sidebarRevision: 0,
-      },
-    ],
+  const settings = {
+    httpProxy: "",
+    httpProxyNoProxy: "localhost",
+    httpProxyCaCertPath: "",
+    showInMenuBar: false,
+    betaUpdates: true,
   };
-  const identity = {
-    connectionId: "read",
-    gatewayGeneration: f.generation,
-    subscriptionId: "shell",
-    sequence: 0,
-  };
-  let socket;
-  server.on("connection", (ws, request) => {
-    assert.equal(request.headers.origin, "areal-ui://app");
-    socket = ws;
-    ws.on("message", (raw) => {
-      const q = JSON.parse(String(raw));
-      methods.push(q.method);
-      const result =
-        q.method === "hello"
-          ? {
-              hostId: f.hostId,
-              generation: f.generation,
-              negotiatedCapabilities: ["gui-read-v1"],
-              connectionId: "read",
-              gatewayGeneration: f.generation,
-            }
-          : q.method === "host.status"
-            ? {
-                hostId: f.hostId,
-                generation: f.generation,
-                state: "running",
-                restartPending: false,
-                stopIntent: false,
-                capabilities: [],
-                projects: [],
-              }
-            : { ...identity, snapshot: shell };
-      ws.send(JSON.stringify({ version: 1, id: q.id, result }));
-    });
+  f.setHandler(async (frame) => {
+    assert.equal(frame.method, "desktop.core.subscribe");
+    return { attachmentId: "native", networkSettings: settings };
   });
-  f.setHandler(async (q) => {
-    assert.equal(q.method, "web.ticket");
-    assert.equal(q.params.profile, f.profile);
-    return {
-      version: 1,
-      hostId: f.hostId,
-      generation: f.generation,
-      origin: "areal-ui://app",
-      websocketUrl: `ws://127.0.0.1:${server.address().port}/`,
-      ticket: "synthetic",
-      expiresAt: Date.now() + 30000,
-    };
-  });
-  const updates = [];
-  let changed;
-  const change = new Promise((resolve) => {
-    changed = resolve;
-  });
-  let disconnected;
-  const disconnect = new Promise((resolve) => {
-    disconnected = resolve;
-  });
-  const {
-    createNativeShellTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  const owner = await createNativeShellTransport({
-    home: f.hostHome,
-    profile: f.profile,
-    hostId: f.hostId,
-    generation: f.generation,
-    onShell: (value) => {
-      updates.push(value);
-      if (updates.length === 2) changed();
-    },
-    onClosed: () => disconnected(),
-  });
-  t.after(() => owner.close());
-  assert.deepEqual(updates[0], shell);
-  const navigation = { ...shell.navigation[0], settings: { showInMenuBar: true } };
-  socket.send(
-    JSON.stringify({
-      version: 1,
-      method: "shell.updated",
-      params: {
-        ...identity,
-        event: "shell.updated",
-        sequence: 1,
-        delta: {
-          projects: { upsert: [], remove: [] },
-          navigation: { upsert: [navigation], remove: [] },
-        },
-      },
-    }),
-  );
-  await Promise.race([
-    change,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("native shell delta missing")), 2000).unref(),
-    ),
-  ]);
-  assert.equal(updates[1].navigation[0].settings.showInMenuBar, true);
-  assert.deepEqual(methods, ["hello", "host.status", "shell.subscribe"]);
-  assert.equal(
-    f.calls.some((q) => q.method === "backend.ensure"),
-    false,
-  );
-  const serverClosed = once(socket, "close");
-  socket.close();
-  await Promise.race([
-    Promise.all([disconnect, serverClosed]),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("native shell disconnect missing")), 2000).unref(),
-    ),
-  ]);
-  assert.equal(server.clients.size, 0);
-
-  shell.projects.push(
-    { ...shell.projects[0], projectId: "missing", workspace: join(f.root, "removed") },
-    { ...shell.projects[0], projectId: "file", workspace: join(f.hostHome, "host", "host.json") },
-    { ...shell.projects[0], projectId: "cloud-session:1", workspace: "cloud-session:1" },
-  );
-  f.backend.options.guiProfile = f.profile;
-  f.backend.nativeHost = { hostId: f.hostId, generation: f.generation, close() {} };
-  f.backend.nativeHostEpoch = {};
-  f.backend.nativeHostSource = "source";
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
-  await f.backend.connectNativeShell({ home: f.hostHome, sourceId: "source" });
-  assert.deepEqual(f.backend.snapshot().unavailableWorkspaceIds, ["missing", "file"]);
+  const snapshot = f.backend.snapshot();
+  assert.equal(snapshot.networkSettingsVerified, true);
+  assert.deepEqual(snapshot.library.settings, settings);
+  assert.deepEqual(snapshot.verifiedDesktopHost, { hostId: f.hostId, generation: f.generation });
+  assert.equal("projects" in snapshot, false);
   assert.equal(
-    f.calls.some((q) => q.method === "project.ensure"),
+    f.calls.some((q) =>
+      ["web.ticket", "shell.subscribe", "project.ensure", "backend.ensure"].includes(q.method),
+    ),
     false,
   );
+  f.backend.closeNativeHost();
+  assert.equal(f.backend.snapshot().verifiedDesktopHost, undefined);
+  assert.equal(f.backend.snapshot().networkSettingsVerified, false);
 });
 
-test("native shell metadata stays bound to the original GUI source and attachment", async (t) => {
+test("workspace resolution refuses a late reply after attachment replacement", async (t) => {
   const f = await fixture(t);
-  const epoch = {};
-  f.backend.nativeHostEpoch = epoch;
-  f.backend.nativeHostSource = "source";
-  const navigation = {
-    sourceId: "source",
-    state: "available",
-    settings: { showInMenuBar: false },
-    projects: { alias: { title: "Native project" } },
-    threads: {},
-    projectOrder: ["alias"],
-    sections: [],
-    sidebarThreadOrder: [],
-    sidebarRevision: 2,
-    bindings: [{ projectId: "canonical", alias: "alias", projectless: false }],
+  f.backend.status.connected = true;
+  f.backend.nativeHostEpoch = {};
+  f.backend.nativeHostCall = async (method, params) => {
+    assert.equal(method, "workspace.resolve");
+    assert.equal(params.projectId, "original");
+    f.backend.nativeHostEpoch = {};
+    return { root: f.root, executionProjectId: "original" };
   };
-  const shell = {
-    navigation: [navigation],
-    projects: [
-      {
-        projectId: "canonical",
-        workspace: f.root,
-        projectless: false,
-        state: "stopped",
-        summaries: { state: "fresh", items: [{ id: "thread", desktop: { archived: false } }] },
-        attention: { state: "unknown" },
-      },
-      {
-        projectId: "foreign",
-        workspace: "/foreign",
-        state: "ready",
-        summaries: { state: "unknown", items: [] },
-        attention: { state: "unknown" },
-      },
-    ],
-  };
-  f.backend.acceptNativeShell(shell, "source", epoch);
-  const snapshot = f.backend.snapshot();
-  assert.equal(snapshot.library.settings.showInMenuBar, false);
-  assert.deepEqual(
-    snapshot.projects.map((p) => p.id),
-    ["alias"],
-  );
-  assert.equal(snapshot.projects[0].root, f.root);
-  assert.equal(snapshot.projects[0].summaries[0].id, "thread");
-  f.backend.acceptNativeShell(
-    { ...shell, navigation: [{ ...navigation, state: "unknown", settings: {} }] },
-    "source",
-    epoch,
-  );
-  assert.equal(f.backend.snapshot().library.settings.showInMenuBar, false);
-  assert.equal(f.backend.snapshot().projects[0].summaries[0].id, "thread");
-  f.backend.acceptNativeShell(
-    { ...shell, navigation: [{ ...navigation, settings: { showInMenuBar: true } }] },
-    "source",
-    {},
-  );
-  assert.equal(f.backend.snapshot().library.settings.showInMenuBar, false);
+  await assert.rejects(f.backend.resolveWorkspace("original"), /尚未确认/);
 });
 
 test("Main resource and service status reads use native Host without a Node connection", async (t) => {
@@ -1668,25 +1487,21 @@ test("Main startup prepares the source and attaches native Host without Node sta
     assert.equal(options.prepared, true);
     steps.push("native");
   };
-  f.backend.connectNativeShell = async (source) => {
-    assert.equal(source.sourceId, "source");
-    steps.push("shell");
-  };
   await f.backend.initializeHostBackend();
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
   assert.equal(f.backend.connectionState.state, "ready");
   assert.equal(f.backend.status.connected, true);
   steps.length = 0;
   await f.backend.initializeHostBackend({ recover: true });
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
   let revoked = 0;
   f.backend.closeNativeHost = () => {
     revoked++;
   };
-  f.backend.connectNativeShell = async () => {
-    throw new Error("synthetic shell observation failure");
+  f.backend.connectNativeHost = async () => {
+    throw new Error("synthetic native attachment failure");
   };
-  await assert.rejects(f.backend.initializeHostBackend(), /synthetic shell observation failure/);
+  await assert.rejects(f.backend.initializeHostBackend(), /synthetic native attachment failure/);
   assert.equal(revoked, 1);
   assert.equal(f.backend.status.connected, false);
 });
@@ -1839,22 +1654,12 @@ for (const stage of ["preparing", "dispatchStarted"]) {
     f.backend.nativeHostEpoch = epoch;
     f.backend.nativeHostSource = "desktop";
     const workspace = join(f.root, "book-demo");
-    f.backend.acceptNativeShell(
-      {
-        navigation: [
-          {
-            sourceId: "desktop",
-            state: "available",
-            projects: { alias: { hidden: true } },
-            settings: {},
-            bindings: [{ alias: "alias", projectId: blocker.projectId }],
-          },
-        ],
-        projects: [{ projectId: blocker.projectId, workspace, summaries: { items: [] } }],
-      },
-      "desktop",
-      epoch,
-    );
+    f.backend.verifiedDesktopHost = { hostId: f.hostId, generation: f.generation };
+    f.backend.resolveWorkspace = async (id, thread, canonical) => {
+      assert.equal(id, blocker.projectId);
+      assert.equal(canonical, true);
+      return { root: workspace, projectName: "book-demo", hidden: true };
+    };
     const refusal = { ...f.receipt(requestId, "blocked"), hostBlocked: true, blocker };
     let original = null;
     f.setHandler(async (request) => {
@@ -1978,7 +1783,7 @@ test("named shell handlers authorize the sender and import only the selected pro
     },
     showOpenDialog: async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] }),
     serviceBackend: {
-      snapshot: () => ({ projects: [{ id: "original" }, { id: "other" }] }),
+      resolveWorkspace: async (id) => ({ executionProjectId: id }),
       command: async (name, request) => {
         writes.push({ name, request });
         return { id: "imported" };
@@ -2645,9 +2450,9 @@ test("offline shutdown releases local connections without reconnecting to revoke
   backend.settleGuiTerminals = assert.fail;
   const closed = [];
   backend.nativeHost = { close: () => closed.push("host") };
-  backend.nativeShell = { close: () => closed.push("shell") };
+
   await backend.shutdown({ offlineInstall: true });
-  assert.deepEqual(closed, ["shell", "host"]);
+  assert.deepEqual(closed, ["host"]);
   assert.equal(backend.terminalConnections.closed, true);
   assert.equal(backend.desktopOwner.target, undefined);
 });

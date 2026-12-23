@@ -37,6 +37,7 @@ test("Main refuses HTML browser requests and confines the generic opener to the 
     const opened = [];
     const dependencies = {
       backend: {
+        resolveWorkspace: async () => ({ root: directory, executionProjectId: "t" }),
         snapshot: () => ({
           library: { settings: { fileOpenTarget: "finder" } },
           projects: [{ id: "p", root, state: { threads: { t: thread } } }],
