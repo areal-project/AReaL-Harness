@@ -1287,6 +1287,10 @@ export const commonMessages = {
     en: "The service returned no models. You can add one manually.",
   },
   "settings.modelProvider.baseUrl": { "zh-CN": "Base URL", en: "Base URL" },
+  "settings.modelProvider.invalidBaseUrl": {
+    "zh-CN": "请输入有效的 Base URL，使用 HTTP 或 HTTPS，去掉认证信息、查询参数和片段。",
+    en: "Enter a valid Base URL using HTTP or HTTPS without credentials, query parameters or fragments.",
+  },
   "settings.modelProvider.baseUrlPlaceholder": {
     "zh-CN": "https://api.example.com/v1",
     en: "https://api.example.com/v1",

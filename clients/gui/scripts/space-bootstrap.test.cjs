@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { symlinkSync } = require("node:fs");
 const { mkdir, writeFile, chmod, readFile, realpath, rm } = require("node:fs/promises");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
@@ -47,6 +48,43 @@ console.log(JSON.stringify(args[1] === 'preflight' ? {kind:'upgradeRequired'} : 
   );
   assert.equal(calls[1][3], calls[4][3]);
   assert.equal(calls[2][3], calls[1][3]);
+});
+
+test("preflight directory conflicts stop startup, but blocked Hosts still offer upgrade", async (t) => {
+  const root = await trackedMkdtemp(join(tmpdir(), "areal-preflight-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const binary = join(root, "areal");
+  await writeFile(
+    binary,
+    `#!/usr/bin/env node
+if (process.argv.includes(process.argv[1] + "-conflict")) {
+  console.log(JSON.stringify({error:{code:"SPACE_IDENTITY_CONFLICT"}}));
+  process.exitCode = 1;
+} else console.log(JSON.stringify({kind:"blocked", reason:"identityChanged"}));
+`,
+    { mode: 0o700 },
+  );
+  const prompts = [];
+  const input = {
+    app: { isPackaged: true, getLocale: () => "en" },
+    dialog: {
+      showMessageBox: async ({ buttons }) => {
+        prompts.push(buttons);
+        return { response: 1 };
+      },
+    },
+    binary,
+    profile: join(root, "profile"),
+    coreHome: join(root, "core"),
+    hostHome: join(root, "host"),
+  };
+  await assert.rejects(
+    prepareUpgrade({ ...input, hostHome: binary + "-conflict" }),
+    /data director/,
+  );
+  assert.deepEqual(prompts, []);
+  assert.equal(await prepareUpgrade(input), false);
+  assert.deepEqual(prompts, [["Create separate space", "Not now"]]);
 });
 
 test("explicit isolated profile bypasses active-space selection", () => {
@@ -170,16 +208,18 @@ test("marked test roots cannot redirect preflight to a real user profile", async
   );
 });
 
-test("development defaults never share installed Host or configuration homes", (t) => {
-  const { serviceOptions } = require("../app/src/core/service-config.cjs");
+function useDefaultHomes(t) {
   const variables = [
     "AREAL_HARNESS_SERVICE_HOME",
     "AREAL_HARNESS_HOME",
     "AREAL_CORE_USER_HOME",
     "AREAL_CORE_BIN",
+    "HOME",
   ];
   const previous = Object.fromEntries(variables.map((key) => [key, process.env[key]]));
-  for (const key of variables) delete process.env[key];
+  for (const key of variables) {
+    if (key !== "HOME") delete process.env[key];
+  }
   t.after(() => {
     for (const key of variables) {
       if (previous[key] === undefined) delete process.env[key];
@@ -187,6 +227,27 @@ test("development defaults never share installed Host or configuration homes", (
     }
   });
   process.env.AREAL_CORE_BIN = "/tmp/areal-fixture";
+}
+
+test("packaged Host home is canonical before and after first launch through a symlink", async (t) => {
+  const { serviceOptions } = require("../app/src/core/service-config.cjs");
+  const root = await realpath(await trackedMkdtemp(join(tmpdir(), "areal-home-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  useDefaultHomes(t);
+  const home = join(root, "user");
+  await mkdir(home);
+  process.env.HOME = join(root, "alias");
+  symlinkSync(home, process.env.HOME, "dir");
+  const app = { isPackaged: true, getPath: () => home };
+  const first = serviceOptions(app).hostHome;
+  await mkdir(join(home, ".areal"));
+  const second = serviceOptions(app).hostHome;
+  assert.deepEqual([first, second], [join(home, ".areal"), join(home, ".areal")]);
+});
+
+test("development defaults never share installed Host or configuration homes", (t) => {
+  const { serviceOptions } = require("../app/src/core/service-config.cjs");
+  useDefaultHomes(t);
   const app = (profile, isPackaged) => ({
     isPackaged,
     getPath: (name) => (name === "userData" ? profile : "/tmp/areal-user"),
