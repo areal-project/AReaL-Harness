@@ -109,6 +109,7 @@ pub struct App {
     pub host_update_notice: Option<String>,
     pub trajectory_notice: Option<String>,
     pub release_notice: Option<String>,
+    pub restart_notice: Option<String>,
     configuration: Value,
     pub threads: BTreeMap<String, Thread>,
     pub selected: Option<String>,
@@ -155,6 +156,8 @@ pub struct App {
     pub dirty: bool,
     pub nav_offset: usize,
     pub capabilities: BTreeSet<String>,
+    connection_identity: Option<crate::local::InstanceIdentity>,
+    pending_connection_identity: Option<crate::local::InstanceIdentity>,
     pending: BTreeMap<u64, Request>,
     outbox: VecDeque<Request>,
     releasing: BTreeSet<String>,
@@ -179,6 +182,7 @@ impl App {
             host_update_notice: None,
             trajectory_notice: None,
             release_notice: None,
+            restart_notice: None,
             configuration: Value::Null,
             threads: BTreeMap::new(),
             selected: None,
@@ -228,6 +232,8 @@ impl App {
             dirty: true,
             nav_offset: 0,
             capabilities: BTreeSet::new(),
+            connection_identity: None,
+            pending_connection_identity: None,
             pending: BTreeMap::new(),
             outbox: VecDeque::new(),
             releasing: BTreeSet::new(),
@@ -418,6 +424,8 @@ impl App {
     pub fn disconnect(&mut self, reason: &str) {
         self.connected = false;
         self.restart_ready = false;
+        self.restart_notice = None;
+        self.pending_connection_identity = None;
         self.status =
             format!("Disconnected · {reason} · reconnecting; submitted actions are not replayed");
         for request in self.pending.values().chain(self.outbox.iter()) {
@@ -624,10 +632,113 @@ impl App {
         }
     }
 
+    /// 首次连接只记录基线。重连等收到首个权威 thread snapshot 或 resolved event 后再比较。
+    pub(crate) fn set_connection_identity(
+        &mut self,
+        identity: Option<crate::local::InstanceIdentity>,
+        reconnect: bool,
+    ) {
+        if !reconnect || self.connection_identity.is_none() {
+            self.connection_identity = identity;
+            return;
+        }
+        self.pending_connection_identity = identity;
+    }
+
+    fn observe_runtime_epoch(&mut self, epoch: Option<&str>) {
+        let Some(epoch) = epoch else {
+            return;
+        };
+        if let Some(pending) = self.pending_connection_identity.as_mut() {
+            pending.runtime_epoch = Some(epoch.into());
+            let changed = self
+                .connection_identity
+                .as_ref()
+                .and_then(|identity| identity.runtime_epoch.as_deref())
+                .is_some_and(|previous| previous != epoch);
+            if changed {
+                self.finish_connection_identity();
+            }
+            return;
+        }
+        let Some(current) = self.connection_identity.as_mut() else {
+            return;
+        };
+        match current.runtime_epoch.as_deref() {
+            None => current.runtime_epoch = Some(epoch.into()),
+            Some(previous) if previous != epoch => {
+                let mut next = current.clone();
+                next.runtime_epoch = Some(epoch.into());
+                self.pending_connection_identity = Some(next);
+                self.finish_connection_identity();
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn finish_connection_identity(&mut self) {
+        let Some(next) = self.pending_connection_identity.take() else {
+            if self.pending_approval().is_none() {
+                self.approval_request = None;
+                self.approval_choice = 0;
+                self.interaction_scroll = 0;
+            }
+            return;
+        };
+        let Some(previous) = self.connection_identity.clone() else {
+            self.connection_identity = Some(next);
+            self.restart_notice = None;
+            return;
+        };
+        let host_changed = previous.host != next.host;
+        let service_changed = previous.service != next.service;
+        let epoch_changed = matches!(
+            (&previous.runtime_epoch, &next.runtime_epoch),
+            (Some(previous), Some(next)) if previous != next
+        );
+        let same_instance_without_epoch =
+            !host_changed && !service_changed && next.runtime_epoch.is_none();
+        let mut stored = next;
+        if same_instance_without_epoch {
+            stored.runtime_epoch = previous.runtime_epoch.clone();
+        }
+        let changed = host_changed || service_changed || epoch_changed;
+        self.connection_identity = Some(stored.clone());
+        if !changed {
+            self.restart_notice = None;
+            return;
+        }
+        self.approval_request = None;
+        self.approval_choice = 0;
+        self.interaction_scroll = 0;
+        let mut changed_pairs = Vec::new();
+        if host_changed && let Some((host, generation)) = stored.host {
+            changed_pairs.push(format!("(hostId={host}, generation={generation})"));
+        }
+        if service_changed && let Some((service, generation)) = stored.service {
+            changed_pairs.push(format!(
+                "(serviceId={service}, serviceGeneration={generation})"
+            ));
+        }
+        if epoch_changed && let Some(epoch) = stored.runtime_epoch {
+            changed_pairs.push(format!("(runtimeEpoch={epoch})"));
+        }
+        if changed_pairs.is_empty() {
+            self.restart_notice = None;
+            return;
+        }
+        self.restart_notice = Some(format!(
+            "服务已重启、旧确认已结算、草稿已保留 · {}",
+            changed_pairs.join(" ")
+        ));
+        self.dirty = true;
+    }
+
     pub fn status_notice(&self) -> &str {
         self.configuration_notice
             .as_deref()
             .or(self.host_update_notice.as_deref())
+            .or(self.restart_notice.as_deref())
             .unwrap_or(&self.status)
     }
 
@@ -829,6 +940,7 @@ impl App {
         if input.is_empty() {
             return Ok(false);
         }
+        self.restart_notice = None;
         match input.as_str() {
             "/goal" => {
                 let id = self.selected.clone().context("Create a thread first")?;
@@ -1419,6 +1531,9 @@ impl App {
         }
     }
     pub fn pending_approval(&self) -> Option<&areal_protocol::desktop::Interaction> {
+        if !self.connected || self.pending_connection_identity.is_some() {
+            return None;
+        }
         fn pending(thread: &Thread) -> Option<&areal_protocol::desktop::Interaction> {
             thread.desktop.as_ref().and_then(|d| {
                 d.interactions
@@ -1426,14 +1541,20 @@ impl App {
                     .find(|i| i.kind == "approval" && i.status == "pending")
             })
         }
-        if let Some(thread) = self.current()
+        if let Some(thread) = self
+            .current()
+            .filter(|t| self.subscriptions.contains(&t.id) && self.freshness.contains_key(&t.id))
             && let Some(i) = pending(thread)
         {
             return Some(i);
         }
         self.threads
             .values()
-            .filter(|t| Some(&t.id) != self.selected.as_ref())
+            .filter(|t| {
+                Some(&t.id) != self.selected.as_ref()
+                    && self.subscriptions.contains(&t.id)
+                    && self.freshness.contains_key(&t.id)
+            })
             .find_map(pending)
     }
     pub fn approval_selection(&self) -> usize {
@@ -1945,6 +2066,7 @@ impl App {
             self.view = View::Conversation;
         }
         self.threads.insert(id, thread);
+        self.finish_connection_identity();
     }
     pub fn receive(&mut self, value: Value) -> Result<()> {
         self.dirty = true;
@@ -1953,6 +2075,7 @@ impl App {
                 return Ok(());
             };
             if let Some(error) = value.get("error") {
+                self.restart_notice = None;
                 if let Purpose::Create(generation) = &request.purpose {
                     if *generation != self.generation {
                         return Ok(());
@@ -2048,6 +2171,7 @@ impl App {
                     )?;
                 }
                 Purpose::Configuration => {
+                    self.observe_runtime_epoch(result["runtime"]["runtimeEpoch"].as_str());
                     self.restart_ready = result["configuration"]["restartRequired"] == true
                         && result["restartSafe"] == true
                         && result["activeGoals"] == json!([])
@@ -2173,8 +2297,12 @@ impl App {
                     page.loaded = true;
                     page.cursor = result["nextCursor"].as_str().map(str::to_owned);
                     if let Some(data) = result["data"].as_array() {
+                        let empty = data.is_empty();
                         for entry in data {
                             self.merge_summary(serde_json::from_value(entry.clone())?);
+                        }
+                        if empty {
+                            self.finish_connection_identity();
                         }
                     }
                 }
@@ -2345,6 +2473,9 @@ impl App {
                     desktop.interactions.push(interaction);
                     self.histories.entry(thread_id).or_default().invalidate();
                 }
+            }
+            if method == "areal/interaction/resolved" {
+                self.finish_connection_identity();
             }
             return Ok(());
         }
@@ -2776,6 +2907,7 @@ pub(crate) mod tests {
         let mut app = App::new(Preferences::default());
         app.connected = true;
         app.selected = Some("root".into());
+        app.subscriptions.insert("root".into());
         app.snapshot(thread("root", None));
         app.paste("draft");
         app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE))
@@ -2825,6 +2957,241 @@ pub(crate) mod tests {
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
             .unwrap();
         assert_eq!(app.outbox.back().unwrap().params["decision"], "deny");
+    }
+
+    #[test]
+    fn disconnected_approval_is_hidden_and_cannot_emit_response() {
+        let mut app = App::new(Preferences::default());
+        app.selected = Some("root".into());
+        app.snapshot(thread("root", None));
+        let request = json!({"requestId":"r1","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","argumentsDigest":"digest1","generation":null,"effectivePermissions":{"rememberAllowed":true},"effectiveArguments":{"argv":["echo"]},"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":request}})).unwrap();
+        app.disconnect("transport closed");
+        assert!(app.pending_approval().is_none());
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(
+            !app.outbox
+                .iter()
+                .any(|r| r.method == "areal/interaction/respond")
+        );
+    }
+
+    #[test]
+    fn pending_approval_requires_authoritative_subscription_snapshot() {
+        let mut app = App::new(Preferences::default());
+        app.selected = Some("root".into());
+        app.snapshot(thread("root", None));
+        app.threads.get_mut("root").unwrap().desktop.get_or_insert_with(Default::default).interactions.push(
+            serde_json::from_value(json!({"requestId":"old","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","effectiveArguments":null,"argumentsDigest":null,"response":null})).unwrap()
+        );
+        app.connected = true;
+        assert!(app.pending_approval().is_none());
+        app.subscriptions.insert("root".into());
+        app.freshness.clear();
+        assert!(app.pending_approval().is_none());
+        app.snapshot(thread("root", None));
+        assert!(app.pending_approval().is_none());
+    }
+
+    #[test]
+    fn resolved_event_clears_approval_modal_state_after_projection() {
+        let mut app = App::new(Preferences::default());
+        app.connected = true;
+        app.selected = Some("root".into());
+        app.subscriptions.insert("root".into());
+        app.snapshot(thread("root", None));
+        let request = json!({"requestId":"r1","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","argumentsDigest":"digest","effectiveArguments":null,"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":request}})).unwrap();
+        app.approval_request = Some("r1".into());
+        app.approval_choice = 1;
+        app.interaction_scroll = 20;
+        let mut resolved = request;
+        resolved["status"] = json!("cancelled");
+        resolved["settlementReason"] = json!("hostRestart");
+        app.receive(json!({"method":"areal/interaction/resolved","params":{"revision":2,"interaction":resolved}})).unwrap();
+        assert!(app.pending_approval().is_none());
+        assert_eq!(app.approval_request, None);
+        assert_eq!(app.approval_choice, 0);
+        assert_eq!(app.interaction_scroll, 0);
+    }
+
+    #[test]
+    fn reconnect_identity_notice_is_once_and_keeps_draft() {
+        let mut app = App::new(Preferences::default());
+        let first = crate::local::InstanceIdentity {
+            host: Some(("h1".into(), "g1".into())),
+            service: Some(("s1".into(), "sg1".into())),
+            runtime_epoch: None,
+        };
+        app.set_connection_identity(Some(first.clone()), false);
+        app.input = "draft".into();
+        app.set_connection_identity(Some(first), true);
+        app.connected = true;
+        app.snapshot(thread("root", None));
+        assert!(app.restart_notice.is_none());
+        let second = crate::local::InstanceIdentity {
+            host: Some(("h2".into(), "g2".into())),
+            service: Some(("s2".into(), "sg2".into())),
+            runtime_epoch: None,
+        };
+        app.set_connection_identity(Some(second), true);
+        app.subscriptions.insert("root".into());
+        app.approval_request = Some("old".into());
+        app.snapshot(thread("root", None));
+        assert!(
+            app.status_notice()
+                .contains("服务已重启、旧确认已结算、草稿已保留")
+        );
+        assert!(app.status_notice().contains("hostId=h2"));
+        assert_eq!(app.input, "draft");
+        assert_eq!(app.approval_request, None);
+        assert!(app.pending_connection_identity.is_none());
+        assert!(app.pending_approval().is_none());
+        let new_request = json!({"requestId":"new","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","effectiveArguments":null,"argumentsDigest":null,"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":new_request}})).unwrap();
+        assert_eq!(
+            app.pending_approval()
+                .map(|interaction| interaction.request_id.as_str()),
+            Some("new")
+        );
+        let notice = app.status_notice().to_owned();
+        app.snapshot(thread("root", None));
+        assert_eq!(app.status_notice(), notice);
+    }
+
+    #[test]
+    fn reconnect_notice_lists_only_changed_identity_pair_and_clears_on_input() {
+        let mut app = App::new(Preferences::default());
+        let first = crate::local::InstanceIdentity {
+            host: Some(("h1".into(), "g1".into())),
+            service: Some(("s1".into(), "sg1".into())),
+            runtime_epoch: None,
+        };
+        app.set_connection_identity(Some(first.clone()), false);
+        app.set_connection_identity(
+            Some(crate::local::InstanceIdentity {
+                host: Some(("h2".into(), "g2".into())),
+                service: first.service.clone(),
+                runtime_epoch: None,
+            }),
+            true,
+        );
+        app.connected = true;
+        app.selected = Some("root".into());
+        app.subscriptions.insert("root".into());
+        app.snapshot(thread("root", None));
+        assert!(app.status_notice().contains("hostId=h2"));
+        assert!(!app.status_notice().contains("serviceId="));
+        let new_request = json!({"requestId":"new","threadId":"root","turnId":"turn","callId":"call","kind":"approval","status":"pending","expiresAt":9999999999_i64,"questions":[],"tool":"run_command","effectiveArguments":null,"argumentsDigest":null,"response":null});
+        app.receive(json!({"method":"areal/interaction/requested","params":{"revision":1,"interaction":new_request}})).unwrap();
+        assert_eq!(
+            app.pending_approval()
+                .map(|interaction| interaction.request_id.as_str()),
+            Some("new")
+        );
+        app.input = "new action".into();
+        app.submit().unwrap();
+        assert!(!app.status_notice().contains("服务已重启"));
+    }
+
+    #[test]
+    fn runtime_epoch_is_supplemental_identity_evidence() {
+        let mut app = App::new(Preferences::default());
+        app.set_connection_identity(
+            Some(crate::local::InstanceIdentity {
+                host: Some(("h1".into(), "g1".into())),
+                service: Some(("s1".into(), "sg1".into())),
+                runtime_epoch: None,
+            }),
+            false,
+        );
+        app.pending.insert(
+            1,
+            Request {
+                method: "areal/server/status".into(),
+                params: json!({}),
+                purpose: Purpose::Configuration,
+                submitted_input: None,
+            },
+        );
+        app.receive(
+            json!({"id":1,"result":{"runtime":{"runtimeEpoch":"e1"},"configuration":null}}),
+        )
+        .unwrap();
+        assert_eq!(
+            app.connection_identity
+                .as_ref()
+                .and_then(|identity| identity.runtime_epoch.as_deref()),
+            Some("e1")
+        );
+        app.set_connection_identity(
+            Some(crate::local::InstanceIdentity {
+                host: Some(("h1".into(), "g1".into())),
+                service: Some(("s1".into(), "sg1".into())),
+                runtime_epoch: None,
+            }),
+            true,
+        );
+        app.connected = true;
+        app.subscriptions.insert("root".into());
+        app.snapshot(thread("root", None));
+        assert!(app.restart_notice.is_none());
+        assert_eq!(
+            app.connection_identity
+                .as_ref()
+                .and_then(|identity| identity.runtime_epoch.as_deref()),
+            Some("e1")
+        );
+        app.pending.insert(
+            2,
+            Request {
+                method: "areal/server/status".into(),
+                params: json!({}),
+                purpose: Purpose::Configuration,
+                submitted_input: None,
+            },
+        );
+        app.receive(
+            json!({"id":2,"result":{"runtime":{"runtimeEpoch":"e2"},"configuration":null}}),
+        )
+        .unwrap();
+        assert!(app.status_notice().contains("runtimeEpoch=e2"));
+    }
+
+    #[test]
+    fn empty_project_list_consumes_reconnect_identity() {
+        let mut app = App::new(Preferences::default());
+        let first = crate::local::InstanceIdentity {
+            host: Some(("h1".into(), "g1".into())),
+            service: Some(("s1".into(), "sg1".into())),
+            runtime_epoch: None,
+        };
+        app.set_connection_identity(Some(first), false);
+        app.set_connection_identity(
+            Some(crate::local::InstanceIdentity {
+                host: Some(("h2".into(), "g2".into())),
+                service: Some(("s2".into(), "sg2".into())),
+                runtime_epoch: None,
+            }),
+            true,
+        );
+        app.pending.insert(
+            1,
+            Request {
+                method: "thread/list".into(),
+                params: json!({}),
+                purpose: Purpose::List {
+                    parent: None,
+                    generation: 0,
+                },
+                submitted_input: None,
+            },
+        );
+        app.receive(json!({"id":1,"result":{"data":[],"nextCursor":null}}))
+            .unwrap();
+        assert!(app.pending_connection_identity.is_none());
+        assert!(app.restart_notice.is_some());
     }
 
     #[test]

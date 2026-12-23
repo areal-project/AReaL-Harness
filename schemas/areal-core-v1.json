@@ -675,6 +675,14 @@
         "type": "string"
       },
       "response": true,
+      "settlementReason": {
+        "default": null,
+        "description": "交互由用户、自然超时或实例重启结算时的原因。",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "status": {
         "type": "string"
       },
@@ -1660,6 +1668,14 @@
               "type": "string"
             },
             "response": true,
+            "settlementReason": {
+              "default": null,
+              "description": "交互由用户、自然超时或实例重启结算时的原因。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "type": "string"
             },
@@ -1772,6 +1788,14 @@
               "type": "string"
             },
             "response": true,
+            "settlementReason": {
+              "default": null,
+              "description": "交互由用户、自然超时或实例重启结算时的原因。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "type": "string"
             },
@@ -7873,6 +7897,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -14243,6 +14275,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -36714,6 +36754,14 @@
                     "type": "string"
                   },
                   "response": true,
+                  "settlementReason": {
+                    "default": null,
+                    "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "status": {
                     "type": "string"
                   },
@@ -40731,6 +40779,14 @@
                       "type": "string"
                     },
                     "response": true,
+                    "settlementReason": {
+                      "default": null,
+                      "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "status": {
                       "type": "string"
                     },
@@ -50663,6 +50719,14 @@
                     "type": "string"
                   },
                   "response": true,
+                  "settlementReason": {
+                    "default": null,
+                    "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "status": {
                     "type": "string"
                   },
@@ -60283,6 +60347,14 @@
                 "type": "string"
               },
               "response": true,
+              "settlementReason": {
+                "default": null,
+                "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "status": {
                 "type": "string"
               },
@@ -60406,6 +60478,14 @@
               "type": "string"
             },
             "response": true,
+            "settlementReason": {
+              "default": null,
+              "description": "交互由用户、自然超时或实例重启结算时的原因。",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "status": {
               "type": "string"
             },
@@ -68148,6 +68228,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -84398,6 +84486,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -90520,6 +90616,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -102154,6 +102258,14 @@
                       "type": "string"
                     },
                     "response": true,
+                    "settlementReason": {
+                      "default": null,
+                      "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "status": {
                       "type": "string"
                     },
@@ -116419,6 +116531,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -121599,6 +121719,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -126702,6 +126830,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -145269,6 +145405,14 @@
                     "type": "string"
                   },
                   "response": true,
+                  "settlementReason": {
+                    "default": null,
+                    "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "status": {
                     "type": "string"
                   },
@@ -149274,6 +149418,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -153371,6 +153523,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -158425,6 +158585,14 @@
                   "type": "string"
                 },
                 "response": true,
+                "settlementReason": {
+                  "default": null,
+                  "description": "交互由用户、自然超时或实例重启结算时的原因。",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "status": {
                   "type": "string"
                 },
@@ -164876,6 +165044,14 @@
             "type": "string"
           },
           "response": true,
+          "settlementReason": {
+            "default": null,
+            "description": "交互由用户、自然超时或实例重启结算时的原因。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string"
           },

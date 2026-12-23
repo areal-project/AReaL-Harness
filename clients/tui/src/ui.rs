@@ -1363,6 +1363,9 @@ mod tests {
             "effectiveArguments":{"command":"echo fixture"},"effectivePermissions":{"rememberAllowed":true,"runtime":{"capabilities":{"fullAccess":true}}},"response":null
         })).unwrap());
         app.threads.insert("root".into(), t);
+        app.subscriptions.insert("root".into());
+        app.freshness
+            .insert("root".into(), std::time::Instant::now());
         for (width, height) in [(60, 18), (120, 36)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut app)).unwrap();

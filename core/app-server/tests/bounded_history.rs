@@ -1694,7 +1694,7 @@ async fn conversation_observe_survives_legacy_oversized_interactions_grants_and_
     let queue_items = desktop["queue"]["items"].as_array().unwrap();
     assert_eq!(queue_items.len(), 1);
     assert_eq!(queue_items[0]["id"], "active-q");
-    // Store 重启恢复会将冷启动磁盘上的未决审批结算为 expired，conversation 观察必须过滤终态交互。
+    // Store 重启恢复会将冷启动磁盘上的未决审批结算为 cancelled + hostRestart，conversation 观察必须过滤终态交互。
     let interactions = desktop["interactions"].as_array().unwrap();
     assert_eq!(interactions.len(), 0);
     // 历史权威记录仍保留，可通过 areal/interaction/read 按 16 KiB 分片完整点查与 maxBytes=0 零负载元信息查询。
@@ -1713,7 +1713,11 @@ async fn conversation_observe_survives_legacy_oversized_interactions_grants_and_
         .await;
     assert!(meta_only.get("error").is_none(), "{meta_only}");
     assert_eq!(meta_only["result"]["chunk"], "");
-    assert_eq!(meta_only["result"]["interaction"]["status"], "expired");
+    assert_eq!(meta_only["result"]["interaction"]["status"], "cancelled");
+    assert_eq!(
+        meta_only["result"]["interaction"]["settlementReason"],
+        "hostRestart"
+    );
     let expected_version = meta_only["result"]["bodyVersion"]
         .as_str()
         .unwrap()
