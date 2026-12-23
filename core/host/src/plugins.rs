@@ -453,7 +453,16 @@ fn standalone_server(config: &Value) -> Result<Value> {
 pub(super) fn backend_project_id(host: &Host, project: &str) -> Result<String> {
     let workbench = &host.gateway.workbench;
     workbench.restore_source(host)?;
-    let Some(source) = workbench.backend_source() else {
+    // GUI 来源可能已提交但还没有工作台启动记录。只有确无来源时才可直接按登记 ID 访问。
+    let source = match workbench.backend_source() {
+        Some(source) => Some(source),
+        None => {
+            let sources = host.migration.power_sources()?;
+            ensure!(sources.len() <= 1, "RESYNC_REQUIRED");
+            sources.into_keys().next()
+        }
+    };
+    let Some(source) = source else {
         ensure!(
             host.slots.borrow().contains_key(project),
             "RESOURCE_UNAVAILABLE"
