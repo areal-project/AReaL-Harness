@@ -25,14 +25,27 @@ impl Drop for Boundary {
 }
 
 async fn boundary(first_status_delay: Duration) -> Boundary {
+    boundary_with_launch(first_status_delay, |_| None).await
+}
+
+async fn boundary_with_launch(
+    first_status_delay: Duration,
+    prepare: impl FnOnce(&Host) -> Option<areal_local_service::LaunchSpec>,
+) -> Boundary {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let host = Rc::new(super::schedules::tests::fixture(root.path()));
     host.schedules.suppress("project", true).unwrap();
+    let spec = prepare(&host);
     let registration = host.slots.borrow()["project"].registration.clone();
     storage::private_dir(&registration.data_dir).unwrap();
     let id = Host::service_id(&registration);
     let directory = storage::registry(&host.home, &id).unwrap();
     storage::private_dir(&directory).unwrap();
+    let mut model = None;
+    if let Some(spec) = &spec {
+        storage::write(&directory.join("components.json"), &spec.components).unwrap();
+        model = spec.components.get("model").cloned();
+    }
     let locks = ["service.lock", "owner.lock"]
         .map(|name| {
             let file = storage::open_private(&registration.data_dir.join(name), true).unwrap();
@@ -56,7 +69,7 @@ async fn boundary(first_status_delay: Duration) -> Boundary {
             generation: uuid::Uuid::new_v4().to_string(),
             workspace: registration.workspace,
             data_dir: registration.data_dir,
-            config_fingerprint: "recovery-boundary".into(),
+            config_fingerprint: spec.map_or_else(|| "recovery-boundary".into(), |s| s.fingerprint),
         },
         owner: Some(host.owner()),
         endpoint: format!("ws://{}/", tcp.local_addr().unwrap()),
@@ -88,6 +101,7 @@ async fn boundary(first_status_delay: Duration) -> Boundary {
             let (mut stream, _) = tcp.accept().await.unwrap();
             let initialized = connections.clone();
             let identity = identity.clone();
+            let model = model.clone();
             clients.spawn_local(async move {
                 let mut bytes=[0u8;8192];
                 let count=loop {
@@ -110,6 +124,7 @@ async fn boundary(first_status_delay: Duration) -> Boundary {
                     if value["method"]=="initialized" {continue;}
                     let result=match value["method"].as_str().unwrap() {
                         "initialize"=>{initialized.set(initialized.get()+1);json!({"capabilities":{}})},
+                        "areal/server/status" if model.is_some()=>json!({"configuration":{"modelRevision":model}}),
                         "areal/model/list"=>json!({"data":[{"providerId":"fixture","modelId":"fixture"}]}),
                         other=>panic!("unexpected shared request {other}"),
                     };
@@ -333,6 +348,56 @@ async fn controlled_status_recovery_respects_lifecycle_authority() {
             }
         })
         .await;
+}
+
+#[tokio::test]
+async fn ready_cli_launch_reuses_fingerprint_after_gui_attaches() {
+    tokio::task::LocalSet::new().run_until(async {
+        let fixture = boundary_with_launch(Duration::ZERO, |host| {
+            let profile = host.home.join("profile");
+            let home = host.home.join("gui");
+            for directory in [&profile, &home, &host.bin] {
+                storage::private_dir(directory).unwrap();
+            }
+            for name in ["areal","areal-runtime","areal-runtime-fs","areal-runtime-reaper"] {
+                std::fs::write(host.bin.join(name), b"fixture").unwrap();
+            }
+            let source = host.migration.register_source(serde_json::from_value(json!({
+                "requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,
+                "source":{"profile":profile,"coreHome":home,"legacyServiceHome":host.home.join("old")}
+            })).unwrap()).unwrap();
+            let alias = "0123456789abcdef01234567";
+            let registration = {
+                let mut slots = host.slots.borrow_mut();
+                let project = &mut slots.get_mut("project").unwrap().registration;
+                project.source = crate::ProjectSource::Gui { profile:profile.clone(),legacy_project_id:alias.into() };
+                project.data_dir = home.join(alias).join("state");
+                project.clone()
+            };
+            let cli = LaunchInputs {
+                workspace:registration.workspace.clone(),cwd:registration.workspace.clone(),config_home:host.home.clone(),
+                homedir:Some(host.home.clone()),config_path:None,deployment_path:None,schedule_preparation:None,
+                environment:Default::default(),credential_names:vec![],options:Default::default(),
+            };
+            let (spec, _) = crate::launch::prepare(&host.home,&host.bin,&registration,&cli,&Default::default()).unwrap();
+            host.schedules.connections.frontend_subscribe(host,"attached",source["sourceId"].as_str().unwrap(),
+                json!({"binary":host.bin.join("areal"),"home":home,"guiProfile":profile,"hostHome":host.home,"userHome":host.home}),None).unwrap();
+            host.schedules.suppress("project",false).unwrap();
+            Some(spec)
+        }).await;
+        let host = &fixture.host;
+        for explicit in [false,true] {
+            let request = Ensure {
+                request_id:uuid::Uuid::new_v4().to_string(),expected_generation:host.identity.generation.clone(),
+                project_id:"project".into(), no_auto_restart:true,resume_scheduling:false,
+                launch_inputs:explicit.then(||inputs(host,"project").unwrap()),credentials:Default::default(),
+            };
+            let status = host.ensure_generation(request,false,None).await.unwrap();
+            assert_eq!(status["service"]["generation"],fixture.service.identity.generation);
+            let saved = inputs(host,"project").unwrap();
+            assert!(saved.deployment_path.is_none() && saved.schedule_preparation.is_none());
+        }
+    }).await;
 }
 
 #[tokio::test]

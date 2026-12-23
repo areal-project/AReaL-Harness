@@ -361,6 +361,13 @@ impl Credentials for CredentialSnapshot {
         Ok(self.seed.clone())
     }
 }
+#[derive(Default)]
+struct ReceiptHistory {
+    source_id: Option<String>,
+    revision: u64,
+    pending: bool,
+}
+
 struct Projection {
     state: State,
     config: Value,
@@ -466,10 +473,11 @@ impl RemoteState {
         id: &str,
         migration: &Migration,
     ) -> Result<Option<Value>> {
-        let Some(receipt) = Self::operation_offline(&self.home, id)? else {
+        let (Some(receipt), recoverable) = self.operation_snapshot(id)? else {
             return Ok(None);
         };
-        if receipt["state"] != "acceptedPending"
+        if !recoverable
+            || receipt["state"] != "acceptedPending"
             || migration
                 .vault
                 .slot_in_flight(&crate::vault::Slot::RemoteIdentity)
@@ -483,56 +491,50 @@ impl RemoteState {
         .await
     }
     pub(crate) fn operation_offline(home: &Path, id: &str) -> Result<Option<Value>> {
+        Ok(Self::new(home).operation_snapshot(id)?.0)
+    }
+    // 状态损坏时仍可读取独立回执，但不能据此恢复或重放未决写入。
+    fn operation_snapshot(&self, id: &str) -> Result<(Option<Value>, bool)> {
         wire::request_id(id)?;
-        let remote = Self::new(home);
-        if let Some(receipt) = remote.native_owner()?
+        if let Some(receipt) = self.native_owner()?
             && receipt["requestId"] == id
         {
-            return Ok(Some(receipt));
+            return Ok((Some(receipt), false));
         }
-        if let Some(state) = storage::read_json::<State>(&remote.path())?
-            && let Some(receipt) = state.receipt.filter(|value| value["requestId"] == id)
-        {
-            return Ok(Some(receipt));
-        }
-        storage::read_json(
-            &home
-                .join("host/remote-operations")
-                .join(format!("{id}.json")),
-        )
+        let recoverable = match storage::read_json::<State>(&self.path()) {
+            Ok(Some(state)) => {
+                if let Some(receipt) = state.receipt.filter(|value| value["requestId"] == id) {
+                    return Ok((Some(receipt), true));
+                }
+                true
+            }
+            Ok(None) => true,
+            Err(cause) if cause.is::<serde_json::Error>() => false,
+            Err(cause) => return Err(cause),
+        };
+        let path = self
+            .home
+            .join("host/remote-operations")
+            .join(format!("{id}.json"));
+        Ok((storage::read_json(&path)?, recoverable))
     }
     pub fn selected_source(home: &Path) -> Result<Option<String>> {
-        if let Some(state) = storage::read_json::<State>(&home.join("host/remote-state.json"))? {
-            return Ok(Some(state.source_id));
-        }
-        for path in storage::json_records(&home.join("host/remote-operations"), false)? {
-            let receipt: Value = match storage::read(&path) {
-                Ok(receipt) => receipt,
-                Err(_) => {
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("unknown");
-                    crate::fault_events::record_and_log(
-                        "remoteOperationCorrupt",
-                        "host.remote",
-                        "remoteOperation",
-                        name,
-                        true,
-                    );
-                    continue;
-                }
-            };
-            if receipt["state"] == "acceptedPending" {
-                return Ok(Some(
-                    receipt["sourceId"]
-                        .as_str()
-                        .context("missing pending Remote source")?
-                        .to_owned(),
-                ));
+        match storage::read_json::<State>(&home.join("host/remote-state.json")) {
+            Ok(Some(state)) => return Ok(Some(state.source_id)),
+            Ok(None) => {}
+            // 来源探测不持有写锁。延迟到 Remote 槽内隔离，不能在这里移动文件。
+            Err(cause) if cause.is::<serde_json::Error>() => {
+                crate::fault_events::record(
+                    "remoteStateCorrupt",
+                    "host.remote",
+                    "remoteState",
+                    "remote-state.json",
+                    false,
+                );
             }
+            Err(cause) => return Err(cause),
         }
-        Ok(None)
+        Ok(Self::new(home).receipt_history(None)?.source_id)
     }
     pub fn new(home: &Path) -> Self {
         Self {
@@ -565,8 +567,13 @@ impl RemoteState {
         }
     }
     fn state(&self, migration: &impl Credentials) -> Result<Option<State>> {
-        if let Some(state) = storage::read_json(&self.path())? {
-            return Ok(Some(state));
+        match storage::read_json(&self.path()) {
+            Ok(Some(state)) => return Ok(Some(state)),
+            Ok(None) => {}
+            Err(cause) if cause.is::<serde_json::Error>() => {
+                return self.quarantine_state(migration, None);
+            }
+            Err(cause) => return Err(cause),
         }
         let Some((source_id, entry_id, allowed_projects)) = migration.remote_seed()? else {
             return Ok(None);
@@ -583,11 +590,150 @@ impl RemoteState {
         storage::write(&self.path(), &state)?;
         Ok(Some(state))
     }
+    fn receipt_history(&self, enrollment: Option<&str>) -> Result<ReceiptHistory> {
+        let mut history = ReceiptHistory::default();
+        if let Some(owner) = self.native_owner()? {
+            history.source_id = Some(
+                owner["sourceId"]
+                    .as_str()
+                    .context("missing native Remote source")?
+                    .to_owned(),
+            );
+            history.revision = owner["revision"]
+                .as_u64()
+                .context("missing native Remote revision")?;
+        }
+        for path in storage::json_records(&self.home.join("host/remote-operations"), false)? {
+            let receipt: Value = match storage::read(&path) {
+                Ok(receipt) => receipt,
+                Err(_) => {
+                    // 来源探测仍可使用其他回执，写入和隔离则必须等待原回执可读。
+                    crate::fault_events::record_and_log(
+                        "remoteOperationCorrupt",
+                        "host.remote",
+                        "remoteOperation",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("unknown"),
+                        false,
+                    );
+                    history.pending = true;
+                    continue;
+                }
+            };
+            let source = receipt["sourceId"]
+                .as_str()
+                .context("missing Remote receipt source")?;
+            ensure!(
+                history.source_id.get_or_insert_with(|| source.to_owned()) == source,
+                error("migrationConflict", "Remote receipts disagree on source")
+            );
+            for field in ["revision", "previousRevision"] {
+                if let Some(value) = receipt.get(field) {
+                    history.revision = history
+                        .revision
+                        .max(value.as_u64().context("invalid Remote receipt revision")?);
+                }
+            }
+            // 只有通过原意图校验的同一配对提交，才可以结算自己的 UNKNOWN。
+            history.pending |= match receipt["state"].as_str() {
+                Some("completed" | "blocked") => false,
+                Some("outcomeUnknown") => !enrollment.is_some_and(|id| {
+                    receipt["requestId"] == id
+                        && path.file_stem().and_then(|s| s.to_str()) == Some(id)
+                }),
+                _ => true,
+            };
+        }
+        Ok(history)
+    }
+
+    fn ensure_no_pending_replace(&self, enrollment: Option<&str>) -> Result<ReceiptHistory> {
+        let history = self.receipt_history(enrollment)?;
+        ensure!(
+            !history.pending,
+            error(
+                "operationPending",
+                "an earlier Remote operation has not settled"
+            )
+        );
+        Ok(history)
+    }
+
+    fn quarantine_state(
+        &self,
+        migration: &impl Credentials,
+        state: Option<&State>,
+    ) -> Result<Option<State>> {
+        // 不把无法核实的未决写解释成首次配置，保留原请求和设置快照。
+        let history = self.ensure_no_pending_replace(None)?;
+        let (code, source, revision) = if let Some(state) = state {
+            // Vault 条目也可能被导入清单引用，备份原密文，只撤下 Remote 的引用。
+            if !state.entry_id.is_empty()
+                && state
+                    .secrets_format
+                    .is_none_or(|v| v == SECRETS_FORMAT_VERSION)
+            {
+                migration.vault().backup_remote_entry(&state.entry_id)?;
+            }
+            (
+                "remoteSecretsCorrupt",
+                Some(state.source_id.clone()),
+                state.revision.max(history.revision),
+            )
+        } else {
+            let source = history
+                .source_id
+                .or(migration.remote_seed()?.map(|seed| seed.0));
+            ("remoteStateCorrupt", source, history.revision)
+        };
+        let mut projection = self.projection.lock().unwrap();
+        // 已知来源必须保留绑定并写入禁用状态，否则下次启动会从迁移种子复活旧设备授权。
+        let next = if let Some(source_id) = source {
+            let disabled = State {
+                source_id,
+                revision: revision
+                    .checked_add(1)
+                    .context("Remote revision exhausted")?,
+                settings: Some(json!({"enabled":false,"directEnabled":false})),
+                entry_id: String::new(),
+                allowed_projects: vec![],
+                secrets_format: None,
+                receipt: None,
+            };
+            let bytes = storage::read_bytes(&self.path())?.context("Remote state changed")?;
+            crate::fault_events::backup_corrupt_config(&self.path(), &bytes)?;
+            storage::write(&self.path(), &disabled)?;
+            Some(disabled)
+        } else {
+            storage::quarantine_corrupt_config(&self.path())?.context("Remote state changed")?;
+            None
+        };
+        *projection = None;
+        crate::fault_events::record_and_log(
+            code,
+            "host.remote",
+            "remoteState",
+            "remote-state.json",
+            true,
+        );
+        Ok(next)
+    }
+
     fn load_config_and_secrets(
         &self,
         state: &State,
         migration: &impl Credentials,
     ) -> Result<(Value, RemoteSecrets)> {
+        if state
+            .secrets_format
+            .is_some_and(|version| version != SECRETS_FORMAT_VERSION)
+        {
+            return Err(error(
+                "invalidRemoteSecrets",
+                "unsupported Remote credential format",
+            ));
+        }
         if let Some(settings) = &state.settings {
             if state.entry_id.is_empty() {
                 return Ok((settings.clone(), RemoteSecrets::default()));
@@ -596,14 +742,16 @@ impl RemoteState {
                 .vault()
                 .read(&state.entry_id)?
                 .context("missing Remote vault entry")?;
-            let secrets = RemoteSecrets::from_vault_value(&raw, state.secrets_format)?;
+            let secrets = RemoteSecrets::from_vault_value(&raw, state.secrets_format)
+                .map_err(|_| error("invalidRemoteSecrets", "invalid Remote credential format"))?;
             return Ok((merge_config(settings, &secrets), secrets));
         }
         let raw = migration
             .vault()
             .read(&state.entry_id)?
             .context("missing Remote vault entry")?;
-        let secrets = RemoteSecrets::from_vault_value(&raw, state.secrets_format)?;
+        let secrets = RemoteSecrets::from_vault_value(&raw, state.secrets_format)
+            .map_err(|_| error("invalidRemoteSecrets", "invalid Remote credential format"))?;
         Ok((raw, secrets))
     }
     fn current_secrets(
@@ -887,8 +1035,22 @@ impl RemoteState {
                 let Some(state) = state else {
                     return Ok(json!({"revision":0,"sourceId":null,"config":null}));
                 };
-                let (current, secrets) = self.load_config_and_secrets(&state, migration)?;
-                self.publish_read(&state, current, secrets)
+                match self.load_config_and_secrets(&state, migration) {
+                    Ok((current, secrets)) => self.publish_read(&state, current, secrets),
+                    Err(cause)
+                        if cause.downcast_ref::<wire::Error>().is_some_and(|err| {
+                            matches!(err.code, "invalidRemoteSecrets" | "envelopeCorrupted")
+                        }) =>
+                    {
+                        let disabled = self
+                            .quarantine_state(migration, Some(&state))?
+                            .context("missing Remote source")?;
+                        let (config, secrets) =
+                            self.load_config_and_secrets(&disabled, migration)?;
+                        self.publish_read(&disabled, config, secrets)
+                    }
+                    Err(cause) => Err(cause),
+                }
             }
             "remote.acquire" => {
                 let input: Acquire = serde_json::from_value(params)?;
@@ -1034,36 +1196,7 @@ impl RemoteState {
                 if let Some(receipt) = &state.receipt {
                     self.save_receipt(receipt)?;
                 }
-                for path in storage::json_records(&self.home.join("host/remote-operations"), false)?
-                {
-                    let receipt: Value = match storage::read(&path) {
-                        Ok(receipt) => receipt,
-                        Err(_) => {
-                            // 不可读的回执可能是未结算的 acceptedPending 写入：按 UNKNOWN 保守拒绝覆盖。
-                            let name = path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("unknown");
-                            crate::fault_events::record(
-                                "remoteOperationCorrupt",
-                                "host.remote",
-                                "remoteOperation",
-                                name,
-                                true,
-                            );
-                            return Err(error(
-                                "operationPending",
-                                "an earlier Remote operation receipt is unreadable; inspect before replacing",
-                            ));
-                        }
-                    };
-                    if receipt["state"] == "acceptedPending" {
-                        return Err(error(
-                            "operationPending",
-                            "an earlier Remote replacement has not settled",
-                        ));
-                    }
-                }
+                self.ensure_no_pending_replace(enrollment.then_some(input.request_id.as_str()))?;
                 let digest = config_digest(&input.config);
                 let secrets_changed = (state.revision == 0 && !next_secrets.is_empty())
                     || (state.revision != 0 && next_secrets != current_secrets);
@@ -1260,32 +1393,16 @@ impl RemoteState {
         Ok(())
     }
     pub fn operation(&self, id: &str, migration: &impl Credentials) -> Result<Option<Value>> {
-        wire::request_id(id)?;
-        if migration
-            .vault()
-            .recovery_blocked(&crate::vault::Slot::RemoteIdentity)
+        let (receipt, recoverable) = self.operation_snapshot(id)?;
+        if !recoverable
+            || migration
+                .vault()
+                .recovery_blocked(&crate::vault::Slot::RemoteIdentity)
         {
-            return Self::operation_offline(&self.home, id);
-        }
-        if let Some(receipt) = self.native_owner()?
-            && receipt["requestId"] == id
-        {
-            return Ok(Some(receipt));
+            return Ok(receipt);
         }
         self.recover(migration)?;
-        if let Some(state) = storage::read_json::<State>(&self.path())?
-            && let Some(receipt) = state.receipt
-            && receipt["requestId"] == id
-        {
-            self.save_receipt(&receipt)?;
-            return Ok(Some(receipt));
-        }
-        storage::read_json(
-            &self
-                .home
-                .join("host/remote-operations")
-                .join(format!("{id}.json")),
-        )
+        Self::operation_offline(&self.home, id)
     }
     pub fn disconnect(&self, connection: &str) {
         if self
@@ -1330,6 +1447,228 @@ pub(crate) fn validate(config: &Value, projects: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_v17_remote_state_invalid_json_disables_grants_across_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let mut migration = Migration::new(root.path()).unwrap();
+        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let remote = RemoteState::new(root.path());
+        storage::write_bytes(&remote.path(), b"{broken").unwrap();
+        for _ in 0..2 {
+            let restored = RemoteState::new(root.path());
+            assert!(restored.snapshot_async(&migration).await.unwrap()["config"].is_null());
+            assert!(restored.snapshot(&migration).is_err());
+        }
+        assert!(
+            std::fs::read_dir(root.path().join("host"))
+                .unwrap()
+                .flatten()
+                .any(|file| file
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("remote-state.json.corrupt.")
+                    && std::fs::read(file.path()).unwrap() == b"{broken")
+        );
+        assert!(
+            crate::fault_events::snapshot()
+                .iter()
+                .any(|e| e.code == "remoteStateCorrupt" && e.quarantined)
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_v17_remote_bad_secrets_preserve_other_slots_and_receipts() {
+        for fault in ["stateVersion", "envelopeVersion", "json"] {
+            let root = tempfile::tempdir().unwrap();
+            let mut migration = Migration::new(root.path()).unwrap();
+            migration.vault = crate::vault::Vault::isolated_files(root.path());
+            let remote = RemoteState::new(root.path());
+            let request = uuid::Uuid::new_v4().to_string();
+            let receipt=remote.dispatch_async("remote.replace",json!({"requestId":request,"sourceId":"source",
+                "expectedGeneration":"generation","expectedRevision":0,"config":{"identity":"synthetic","deviceGrants":[{"devicePeerId":"a"}]}}),
+                "fixture","generation",&migration,&[]).await.unwrap();
+            let sibling = uuid::Uuid::new_v4().to_string();
+            migration.vault.write(&sibling, &json!("healthy")).unwrap();
+            let mut state: State = storage::read(&remote.path()).unwrap();
+            let path = root
+                .path()
+                .join(format!("host/vault/{}.json", state.entry_id));
+            match fault {
+                "stateVersion" => {
+                    state.secrets_format = Some(99);
+                    storage::write(&remote.path(), &state).unwrap();
+                }
+                "envelopeVersion" => storage::write(&path, &json!({"formatVersion":99})).unwrap(),
+                _ => storage::write_bytes(&path, b"{broken").unwrap(),
+            }
+            let cold = RemoteState::new(root.path());
+            let result = cold.snapshot_async(&migration).await.unwrap();
+            assert!(
+                result["config"]["identity"].is_null()
+                    && result["config"]["deviceGrants"].is_null()
+            );
+            assert_eq!(result["revision"], state.revision + 1);
+            assert_eq!(result["sourceId"], "source");
+            assert_eq!(result["config"]["enabled"], false);
+            assert_eq!(
+                RemoteState::new(root.path())
+                    .snapshot_async(&migration)
+                    .await
+                    .unwrap(),
+                result
+            );
+            assert!(remote.snapshot(&migration).is_err());
+            if fault != "stateVersion" {
+                assert!(
+                    std::fs::read_dir(path.parent().unwrap())
+                        .unwrap()
+                        .flatten()
+                        .any(|file| file
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(&format!("{}.json.corrupt.", state.entry_id))
+                            && std::fs::read(file.path()).unwrap()
+                                == std::fs::read(&path).unwrap())
+                );
+            }
+            assert_eq!(
+                migration.vault.read(&sibling).unwrap(),
+                Some(json!("healthy"))
+            );
+            assert_eq!(
+                RemoteState::operation_offline(root.path(), &request).unwrap(),
+                Some(receipt)
+            );
+            assert!(
+                crate::fault_events::snapshot()
+                    .iter()
+                    .any(|e| e.code == "remoteSecretsCorrupt" && e.quarantined)
+            );
+            assert!(
+                std::fs::read_dir(root.path().join("host"))
+                    .unwrap()
+                    .flatten()
+                    .any(|file| file
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("remote-state.json.corrupt."))
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_v17_remote_unknown_replace_cannot_recover_as_a_fresh_write() {
+        let root = tempfile::tempdir().unwrap();
+        let mut migration = Migration::new(root.path()).unwrap();
+        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let remote = RemoteState::new(root.path());
+        let request = uuid::Uuid::new_v4().to_string();
+        let entry = uuid::Uuid::new_v4().to_string();
+        let pending = json!({"requestId":request,"method":"remote.replace","entryId":entry,"sourceId":"source","previousRevision":0,"state":"acceptedPending"});
+        remote.save_receipt(&pending).unwrap();
+        storage::write_bytes(&remote.path(), b"{broken").unwrap();
+        let cause = remote.snapshot_async(&migration).await.unwrap_err();
+        assert!(cause.to_string().contains("operationPending"));
+        assert_eq!(
+            RemoteState::operation_offline(root.path(), &request)
+                .unwrap()
+                .unwrap(),
+            pending
+        );
+        assert_eq!(
+            remote
+                .operation_async(&request, &migration)
+                .await
+                .unwrap()
+                .unwrap(),
+            pending
+        );
+        assert_eq!(
+            crate::operation_offline(root.path(), &request)
+                .unwrap()
+                .unwrap(),
+            pending
+        );
+        assert_eq!(std::fs::read(remote.path()).unwrap(), b"{broken");
+        assert_eq!(
+            storage::read::<Value>(
+                &root
+                    .path()
+                    .join(format!("host/remote-operations/{request}.json"))
+            )
+            .unwrap(),
+            pending
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_v17_remote_receipts_fence_source_and_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let mut migration = Migration::new(root.path()).unwrap();
+        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let remote = RemoteState::new(root.path());
+        let record = |source: &str, revision: u64| json!({"requestId":uuid::Uuid::new_v4().to_string(),"method":"remote.replace","state":"completed","sourceId":source,"revision":revision});
+        for rev in [7, 3] {
+            remote.save_receipt(&record("source", rev)).unwrap();
+        }
+        storage::write_bytes(&remote.path(), b"{broken").unwrap();
+        assert_eq!(
+            RemoteState::selected_source(root.path())
+                .unwrap()
+                .as_deref(),
+            Some("source")
+        );
+        let disabled = remote.snapshot_async(&migration).await.unwrap();
+        assert_eq!(disabled["sourceId"], "source");
+        assert_eq!(disabled["revision"], 8);
+        assert_eq!(disabled["config"]["enabled"], false);
+        remote.save_receipt(&record("other", 12)).unwrap();
+        storage::write_bytes(&remote.path(), b"{broken again").unwrap();
+        assert!(RemoteState::selected_source(root.path()).is_err());
+        assert!(remote.snapshot_async(&migration).await.is_err());
+        assert_eq!(std::fs::read(remote.path()).unwrap(), b"{broken again");
+    }
+
+    #[test]
+    fn upgrade_v17_corrupt_remote_snapshot_does_not_revive_seed_grants() {
+        let root = tempfile::tempdir().unwrap();
+        let remote = RemoteState::new(root.path());
+        let credentials = CredentialSnapshot {
+            vault: crate::vault::Vault::isolated_files(root.path()),
+            seed: Some((
+                "seed".into(),
+                uuid::Uuid::new_v4().to_string(),
+                vec!["grant".into()],
+            )),
+        };
+        storage::private_dir(&root.path().join("host")).unwrap();
+        storage::write_bytes(&remote.path(), b"{broken").unwrap();
+        for _ in 0..2 {
+            let state = RemoteState::new(root.path())
+                .state(&credentials)
+                .unwrap()
+                .unwrap();
+            assert_eq!(state.source_id, "seed");
+            assert!(
+                state.revision >= 1
+                    && state.entry_id.is_empty()
+                    && state.allowed_projects.is_empty()
+            );
+            assert_eq!(state.settings.unwrap()["enabled"], false);
+        }
+        assert_eq!(
+            std::fs::read_dir(root.path().join("host"))
+                .unwrap()
+                .flatten()
+                .filter(|f| f
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("remote-state.json.corrupt."))
+                .count(),
+            1
+        );
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn committed_projection_requires_cold_load_and_rejects_unpublished_state() {

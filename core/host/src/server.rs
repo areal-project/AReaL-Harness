@@ -671,6 +671,20 @@ async fn run_local_mode_inner(
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
+    // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
+    storage::private_dir(&directory.join("operations"))?;
+    if !controlled && let Err(cause) = recovery_index::stop_pointer(&home, !managed) {
+        crate::fault_events::record_and_log(
+            "stopPointerUnresolved",
+            "host.startup",
+            "stop",
+            "stop.json",
+            false,
+        );
+        if managed {
+            return Err(cause);
+        }
+    }
     let Some(delay) =
         crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?
     else {
@@ -678,7 +692,7 @@ async fn run_local_mode_inner(
     };
     tokio::time::sleep(delay).await;
     discovery_guard.check()?;
-    for sub in ["operations", "projects", "launch"] {
+    for sub in ["projects", "launch"] {
         storage::private_dir(&directory.join(sub))?;
     }
     let host_id = storage::read_optional::<String>(&directory.join("identity.json"))?
@@ -3783,11 +3797,26 @@ impl Host {
         inputs
             .credential_names
             .retain(|name| !deferred_credentials.contains(name) || overrides.contains_key(name));
-        if using_saved_inputs
-            && current
-                .as_ref()
-                .is_none_or(|service| service.state == State::Stopped)
+        let stopped = current
+            .as_ref()
+            .is_none_or(|service| service.state == State::Stopped);
+        if inputs.schedule_preparation.is_none()
+            && matches!(registration.source, crate::ProjectSource::Gui { .. })
         {
+            // 只有原请求决定启动权限，补全调度描述失败不能拒绝原本合法的启动。
+            if let Err(cause) = gui_project::recover_schedule_preparation(
+                self,
+                &registration,
+                &mut inputs,
+                stopped,
+                using_saved_inputs,
+            )
+            .await
+            {
+                execution_preparation::trace_failure("gui.schedule.recovery", &cause);
+            }
+            self.admission()?;
+        } else if using_saved_inputs && stopped {
             gui_project::refresh_saved_configuration(self, &registration, &mut inputs).await?;
         }
         let mut prepared = launch::prepare_activation(

@@ -60,6 +60,152 @@ pub(super) async fn missing_inputs(
     Ok(prepared)
 }
 
+/// CLI 复用 GUI 登记也可能不带调度描述。只向本次已受理的启动补入同一来源的资源，
+/// 保留调用方模型、权限和凭据，仍由启动交接或同指纹复用确认后提交。
+pub(super) async fn recover_schedule_preparation(
+    host: &Host,
+    project: &ProjectRegistration,
+    inputs: &mut LaunchInputs,
+    stopped: bool,
+    using_saved_inputs: bool,
+) -> Result<()> {
+    let ProjectSource::Gui { profile, .. } = &project.source else {
+        return Ok(());
+    };
+    let id = &project.project_id;
+    if inputs.options.history_only
+        || inputs.schedule_preparation.is_some()
+        || host.schedules.suppressed(id)
+        || host.schedules.import_blocked(id)
+    {
+        return Ok(());
+    }
+    let conflict = || {
+        crate::wire::error(
+            "configurationConflict",
+            "GUI schedule preparation source differs",
+        )
+    };
+    host.migration.assert_scheduling_available(project)?;
+    let source = host
+        .migration
+        .credential_source(project)?
+        .ok_or_else(conflict)?;
+    let alias = workbench_route::backend_project_alias(host, &source, id)?;
+    ensure!(
+        host.migration.source_profile(&source)? == *profile
+            && super::worktree_catalog::project(host, &source, &alias)? == *project
+            && inputs.options.desktop_config == inputs.deployment_path,
+        conflict()
+    );
+    let path = launch_path(host, project);
+    let directory = path.parent().unwrap();
+    let saved: Option<LaunchInputs> = storage::read_optional(&path)?;
+    let previous = saved.as_ref().and_then(|v| v.deployment_path.as_ref());
+    // 运行中服务只允许补全已有部署的描述，增加部署会改变服务指纹。
+    if !stopped && previous.is_none() {
+        return Ok(());
+    }
+    // 与没有任何启动输入的首次 GUI 激活不同，已有启动权限不能依赖 Main 及时上线。
+    let Ok(original) = options(host, &source) else {
+        return Ok(());
+    };
+    ensure!(
+        workbench_utility::inputs(&original)?.homedir == inputs.homedir,
+        conflict()
+    );
+    let (preparation, deployment) = if managed(host, &original)?
+        && let Some(existing) = inputs.deployment_path.as_ref().or(previous)
+    {
+        // 已发布的托管部署可以包含当前种子没有的历史版本。只认领本项目原记录
+        // 指向的完整快照，保留原 profile 和技能，不用当前扫描结果覆盖。
+        let saved = saved.as_ref().ok_or_else(conflict)?;
+        ensure!(
+            previous == Some(existing)
+                && saved.options.desktop_config.as_ref() == Some(existing)
+                && saved.homedir == inputs.homedir
+                && !saved.options.history_only
+                && match &saved.schedule_preparation {
+                    None => true,
+                    Some(SchedulePreparation::Managed {
+                        project_resource_scope,
+                        ..
+                    }) => project_resource_scope == &alias,
+                    Some(SchedulePreparation::External { .. }) => false,
+                }
+                && existing.parent() == Some(directory),
+            conflict()
+        );
+        launch::validate(saved, project)?;
+        let value: Value = storage::read(existing)?;
+        let digest = storage::digest(&serde_json::to_vec(&value)?);
+        ensure!(
+            (*existing == directory.join(format!("deployment-{digest}.json"))
+                || *existing == directory.join(format!("deployment-resources-{digest}.json")))
+                && value["skills"].as_array().is_some_and(|skills| skills
+                    .iter()
+                    .any(|skill| skill["id"] == builtin_skills::ID)),
+            conflict()
+        );
+        let home = library_store::source_home(host, &source)?;
+        let preparation = managed_preparation(&home, &alias, &original)?;
+        let mut candidate = saved.clone();
+        candidate.schedule_preparation = Some(preparation);
+        launch::remote_profile(&candidate)?;
+        let deployment = launch::snapshot_external_deployment(existing, directory)?;
+        (candidate.schedule_preparation, deployment)
+    } else {
+        if let Some(existing) = inputs.deployment_path.as_ref().or(previous) {
+            let external = original["desktopConfig"]
+                .as_str()
+                .map(Path::new)
+                .ok_or_else(conflict)?;
+            ensure!(
+                external == existing
+                    || (previous == Some(existing)
+                        && existing.parent() == Some(directory)
+                        && launch::matches_external_snapshot(external, existing, directory)?),
+                conflict()
+            );
+        }
+        let candidate = prepare(host, &source, project, &original).await?;
+        host.admission()?;
+        ensure!(
+            !host.schedules.suppressed(id) && !host.schedules.import_blocked(id),
+            "RESYNC_REQUIRED"
+        );
+        ensure!(!candidate.options.history_only, conflict());
+        let deployment = candidate.deployment_path.ok_or_else(conflict)?;
+        let snapshot = launch::snapshot_external_deployment(&deployment, directory)?;
+        if let Some(existing) = inputs.deployment_path.as_ref().or(previous) {
+            ensure!(*existing == deployment || *existing == snapshot, conflict());
+        }
+        (candidate.schedule_preparation, snapshot)
+    };
+    ensure!(stopped || previous == Some(&deployment), conflict());
+    let mut recovered = inputs.clone();
+    recovered.schedule_preparation = preparation;
+    recovered.options.desktop_config = Some(deployment.clone());
+    recovered.deployment_path = Some(deployment);
+    if stopped && using_saved_inputs {
+        refresh_saved_configuration(host, project, &mut recovered).await?;
+    }
+    host.admission()?;
+    host.migration.assert_scheduling_available(project)?;
+    ensure!(
+        host.migration.credential_source(project)?.as_deref() == Some(source.as_str())
+            && host.migration.source_profile(&source)? == *profile
+            && options(host, &source)? == original
+            && workbench_route::backend_project_alias(host, &source, id)? == alias
+            && super::worktree_catalog::project(host, &source, &alias)? == *project
+            && !host.schedules.suppressed(id)
+            && !host.schedules.import_blocked(id),
+        "RESYNC_REQUIRED"
+    );
+    *inputs = recovered;
+    Ok(())
+}
+
 pub(super) fn options(host: &Host, source: &str) -> Result<Value> {
     host.schedules
         .connections
@@ -284,13 +430,41 @@ pub(super) async fn refresh_saved_configuration(
         &mut inputs.environment,
     )?;
     match network_environment(host, project, &source).await {
-        Ok(network) => inputs.environment.extend(network),
+        Ok(network) => {
+            // 当前网络配置可能已撤销旧证书，不能只覆盖仍存在的变量。
+            inputs
+                .environment
+                .retain(|key, _| !areal_config::TLS_ENV_VARS.contains(&key.as_str()));
+            inputs.environment.extend(network);
+        }
         Err(_) => {
             inputs.options.history_only = true;
             eprintln!("Host GUI network preparation unavailable; using history-only Core");
         }
     }
     Ok(())
+}
+
+fn managed_preparation(home: &Path, alias: &str, options: &Value) -> Result<SchedulePreparation> {
+    let builtin = builtin_profile()?;
+    let profile = &builtin["profiles"][0];
+    let default_profile = options
+        .get("defaultProfile")
+        .cloned()
+        .unwrap_or_else(|| json!({"id":profile["id"],"revision":profile["revision"]}));
+    Ok(SchedulePreparation::Managed {
+        resource_state_path: home.join("resources.json"),
+        user_managed_skills_root: home.join("resources/user/skills"),
+        project_managed_skills_root: home.join("resources").join(alias).join("skills"),
+        project_resource_scope: alias.to_owned(),
+        default_profile,
+    })
+}
+
+fn builtin_profile() -> Result<Value> {
+    Ok(serde_json::from_str(include_str!(
+        "../../../clients/gui/packages/workbench/assets/desktop-profile.json"
+    ))?)
 }
 
 async fn prepare(
@@ -349,18 +523,8 @@ async fn prepare(
     }
     prepare_tool_extensions(&home, &directory, options, &mut args, &mut environment)?;
     let is_managed = managed(host, options)?;
-    let builtin_profile: Value = serde_json::from_str(include_str!(
-        "../../../clients/gui/packages/workbench/assets/desktop-profile.json"
-    ))?;
-    let default_profile=options.get("defaultProfile").cloned().unwrap_or_else(||json!({"id":builtin_profile["profiles"][0]["id"],"revision":builtin_profile["profiles"][0]["revision"]}));
     let preparation = if is_managed {
-        SchedulePreparation::Managed {
-            resource_state_path: home.join("resources.json"),
-            user_managed_skills_root: home.join("resources/user/skills"),
-            project_managed_skills_root: home.join("resources").join(&alias).join("skills"),
-            project_resource_scope: alias.clone(),
-            default_profile,
-        }
+        managed_preparation(&home, &alias, options)?
     } else {
         SchedulePreparation::External {
             default_profile: options.get("defaultProfile").cloned(),
@@ -404,7 +568,7 @@ async fn prepare(
         let builtin = builtin_skills::materialize(&home)?;
         let seed = home.join(format!("{alias}-desktop.json"));
         if !seed.try_exists()? {
-            let mut value = builtin_profile;
+            let mut value = builtin_profile()?;
             value["skills"] = json!([{"id":builtin_skills::ID,"revision":builtin.revision,"root":builtin.root,"metadata":{"name":builtin.metadata.name,"description":builtin.metadata.description}}]);
             storage::write(&seed, &value)?;
         }

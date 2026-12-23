@@ -551,6 +551,29 @@ pub(crate) fn inputs_identity(inputs: &LaunchInputs) -> Result<serde_json::Value
     Ok(value)
 }
 
+/// 仅比对外部配置与本项目已有快照。来源不同的部署和技能不能在探测时写入启动目录。
+pub(super) fn matches_external_snapshot(
+    source: &Path,
+    snapshot: &Path,
+    directory: &Path,
+) -> Result<bool> {
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(source)?)?;
+    if let Some(skills) = value
+        .get_mut("skills")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for skill in skills {
+            let root = skill["root"]
+                .as_str()
+                .context("deployment skill root missing")?;
+            let tree = inspect_skill_tree(&source.parent().unwrap().join(root))?;
+            skill["root"] = serde_json::json!(directory.join("skills").join(tree.content_digest));
+        }
+    }
+    Ok(snapshot == deployment_snapshot_path(directory, &value)?
+        && storage::read::<serde_json::Value>(snapshot)? == value)
+}
+
 pub(super) fn snapshot_external_deployment(
     source: &Path,
     directory: &Path,
@@ -560,12 +583,19 @@ pub(super) fn snapshot_external_deployment(
     write_deployment_snapshot(directory, &deployment)
 }
 
-fn write_deployment_snapshot(
+fn deployment_snapshot_path(
     directory: &Path,
     deployment: &serde_json::Value,
 ) -> Result<std::path::PathBuf> {
     let digest = storage::digest(&serde_json::to_vec(deployment)?);
-    let target = directory.join(format!("deployment-{digest}.json"));
+    Ok(directory.join(format!("deployment-{digest}.json")))
+}
+
+fn write_deployment_snapshot(
+    directory: &Path,
+    deployment: &serde_json::Value,
+) -> Result<std::path::PathBuf> {
+    let target = deployment_snapshot_path(directory, deployment)?;
     storage::write(&target, deployment)?;
     Ok(target)
 }

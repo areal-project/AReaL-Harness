@@ -282,6 +282,24 @@ async fn workbench_excludes_child_from_aliases_notices_and_leases() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn upgrade_v17_duplicate_rows_cannot_bypass_child_alias_isolation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (host, source) = twins(&root);
+    let path = root.join("data/projects.json");
+    let mut rows: Vec<Value> = storage::read(&path).unwrap();
+    let child = rows.iter().find(|row| row["id"] == C).unwrap().clone();
+    rows.insert(0, child);
+    storage::write(&path, &rows).unwrap();
+    let isolation = worktree_catalog::Isolation::load(&host, &source).unwrap();
+    assert!(isolation.check(C).is_err());
+    assert!(isolation.check(H).is_ok());
+    rows[0]["logicalProjectId"] = json!(H);
+    storage::write(&path, &rows).unwrap();
+    assert!(worktree_catalog::Isolation::load(&host, &source).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn inspections_exclude_child_and_conflicting_alias() {
     let temp = tempfile::tempdir().unwrap();
     let (host, source) = twins(&temp.path().canonicalize().unwrap());

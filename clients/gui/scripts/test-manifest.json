@@ -1194,6 +1194,24 @@
     "notes": "High-frequency journeys in Chromium against headless GuiSourceSession and real Host/Core (no Electron): no model -> settings, send and queue during approval, task summary, with deterministic UX checks."
   },
   {
+    "script": "test:m2-settings-loop",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["desktop", "provider", "settings", "lifecycle"],
+    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git", "python3"],
+    "testFiles": ["scripts/support/real-host-probe.mjs"],
+    "notes": "Isolated Electron settings writes, Host rejection, disk checks and a cold Host/Core restart. Requires Python 3.11+ and AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
+  },
+  {
+    "script": "test:m4-interrupt-resume",
+    "layer": "e2e",
+    "platforms": ["darwin", "linux"],
+    "areas": ["composer", "conversation", "lifecycle"],
+    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git"],
+    "testFiles": ["scripts/support/real-host-probe.mjs"],
+    "notes": "Twenty interrupt and resume pairs in one Chromium thread with a real Host/Core, local streaming model, pending decisions and held stop replies. Requires AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
+  },
+  {
     "script": "test:web-journeys",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
