@@ -24,6 +24,17 @@ import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflig
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 
+function timer(t, label) {
+  const durations = {};
+  t.after(() => t.diagnostic(label + " (ms) " + JSON.stringify(durations)));
+  let start = performance.now();
+  return (step) => {
+    const now = performance.now();
+    durations[step] = Math.round(now - start);
+    start = now;
+  };
+}
+
 const exec = promisify(execFile);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const privateDir = (path) => mkdir(path, { recursive: true, mode: 0o700 });
@@ -33,7 +44,9 @@ const read = async (path) => JSON.parse(await readFile(path, "utf8"));
 async function copyCore(binary, directory) {
   await privateDir(directory);
   const path = join(directory, "areal");
-  await copyFile(binary, path, constants.COPYFILE_FICLONE);
+  // macOS 上 Node 的 FICLONE 仍可能整文件复制。cp -c 优先克隆，跨卷时自动回退。
+  if (process.platform === "darwin") await exec("/bin/cp", ["-c", binary, path]);
+  else await copyFile(binary, path, constants.COPYFILE_FICLONE);
   return path;
 }
 
@@ -154,7 +167,8 @@ class V1Client extends HostClient {
   }
 }
 
-async function generation({ home, executable, packaged, verifier, managed, previous, source }) {
+async function generation({ t, home, executable, packaged, verifier, managed, previous, source }) {
+  const tick = timer(t, managed ? "managed" : verifier ? "staged" : "cli");
   const env = { ...process.env, AREAL_HARNESS_HOME: home, AREAL_HARNESS_SERVICE_HOME: home };
   const child = spawn(executable, ["host", "run", ...(managed ? ["--managed"] : [])], {
     env,
@@ -178,7 +192,9 @@ async function generation({ home, executable, packaged, verifier, managed, previ
         await pause(10);
       }
     }
+    tick("launch");
     await owner.connect(client, home, packaged);
+    tick("connect");
     const { generation, hostId } = client;
     const { socketPath } = await read(descriptor);
     assert.equal(client.hello.pid, child.pid);
@@ -188,6 +204,7 @@ async function generation({ home, executable, packaged, verifier, managed, previ
     assert.equal(binary, managed || verifier ? executable : undefined);
     assert.notEqual(dirname(executable), dirname(packaged));
 
+    tick("authority");
     const session = new GuiSourceSession({
       home,
       source,
@@ -212,6 +229,7 @@ async function generation({ home, executable, packaged, verifier, managed, previ
     assert.equal(prepared.options.binary, binary);
     assert.equal(Object.hasOwn(prepared.options, "binary"), binary !== undefined);
 
+    tick("binding");
     if (previous) {
       assert.equal(hostId, previous.hostId);
       assert.notEqual(generation, previous.generation);
@@ -244,11 +262,13 @@ async function generation({ home, executable, packaged, verifier, managed, previ
     await client.connect(home);
     owner.assertOwned(client);
     assert.equal((await client.stopState()).state, "attachable");
+    tick("fence-reconnect");
     const requestId = randomUUID();
     const reference = { home, hostId, generation, requestId, strategy: "cancel" };
     const receipt = await client.stop(requestId, generation, "cancel");
     assert.equal(receipt.state, "completed");
     assert.deepEqual(await exited, [0, null]);
+    tick("stop-exit");
     await assert.rejects(access(descriptor), { code: "ENOENT" });
     await assert.rejects(access(socketPath), { code: "ENOENT" });
     assert.deepEqual(await readOfflineHostReceipt(packaged, reference), receipt);
@@ -257,6 +277,7 @@ async function generation({ home, executable, packaged, verifier, managed, previ
     assert.equal(run.active, false);
     assert.equal(run.lastCleanExitHostId, hostId);
     assert.equal(run.lastCleanExitGeneration, generation);
+    tick("cleanup");
     return { ...reference, owner, receipt };
   } finally {
     client.close();
@@ -268,10 +289,16 @@ async function generation({ home, executable, packaged, verifier, managed, previ
 }
 
 test("Node attaches across directories to the authoritative Rust Host", async (t) => {
+  const tick = timer(t, "setup");
   const preflight = await checkBrowserPreflight({ mode: "electron" });
   assert.ok(preflight.passed, formatBrowserPreflight(preflight));
+  tick("preflight");
   const root = await makeTempDir("ah-matrix-");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(async () => {
+    const start = performance.now();
+    await rm(root, { recursive: true, force: true });
+    t.diagnostic("remove (ms) " + Math.round(performance.now() - start));
+  });
   const original = process.env;
   t.after(() => {
     process.env = original;
@@ -296,6 +323,7 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
     fileURLToPath(new URL("../../../", import.meta.url)),
     override,
   );
+  tick("resolve");
   const home = join(root, "host");
   await privateDir(join(home, "host"));
   const version = JSON.parse(await readFile(new URL("../package.json", import.meta.url))).version;
@@ -305,7 +333,8 @@ test("Node attaches across directories to the authoritative Rust Host", async (t
   const executable = binary;
   const packaged = cached?.executable ?? (await copyCore(binary, join(root, "B")));
   await install(home, executable);
-  const fixture = { home, executable, packaged, source };
+  tick("fixture");
+  const fixture = { t, home, executable, packaged, source };
   let previous;
   await t.test("managed service owns A", async () => {
     previous = await generation({ ...fixture, managed: true });
