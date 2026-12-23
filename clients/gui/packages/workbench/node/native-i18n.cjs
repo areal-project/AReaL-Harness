@@ -56,6 +56,22 @@ const nativeMessages = {
     en: "The app has not finished preparing to quit. Try again shortly.",
   },
   "quit.failed": { "zh-CN": "退出 AReaL Harness 时出错", en: "Failed to quit AReaL Harness" },
+  "quit.wait": { "zh-CN": "继续等待", en: "Keep Waiting" },
+  "quit.discard": { "zh-CN": "放弃未保存修改并退出", en: "Discard Changes and Quit" },
+  "quit.delayed": { "zh-CN": "退出准备尚未完成", en: "The app is still preparing to quit" },
+  "quit.delayedDetail": {
+    "zh-CN": "现在退出会丢失未保存的修改，后台任务可能继续运行。",
+    en: "Quitting now discards unsaved changes. Background tasks may keep running.",
+  },
+  "quit.unresponsive": { "zh-CN": "界面暂时无响应", en: "The window is not responding" },
+  "quit.noResponse": {
+    "zh-CN": "界面未能响应退出确认",
+    en: "The window could not confirm whether to quit",
+  },
+  "quit.draftDetail": {
+    "zh-CN": "无法核对未保存的修改。可以继续等待，或放弃修改并退出。",
+    en: "Unsaved changes could not be checked. Keep waiting or discard changes and quit.",
+  },
   "quit.forceQuestion": {
     "zh-CN": "后台仍有资源未完成停止，要强制退出应用吗？",
     en: "Some background resources did not finish stopping. Force quit anyway?",

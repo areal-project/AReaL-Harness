@@ -2676,3 +2676,36 @@ test("offline shutdown releases local connections without reconnecting to revoke
   assert.equal(backend.terminalConnections.closed, true);
   assert.equal(backend.desktopOwner.target, undefined);
 });
+
+for (const field of ["connecting", "initializing", "archiving", "handoffs"]) {
+  test(
+    "install blocks " + field + " before and during successful and missing Host probes",
+    async (t) => {
+      const { backend } = await fixture(t);
+      const mark = (active) => {
+        backend[field] =
+          field === "handoffs"
+            ? new Set(active ? [Promise.resolve()] : [])
+            : field === "initializing"
+              ? active
+              : active
+                ? Promise.resolve()
+                : undefined;
+      };
+      await require("node:fs/promises").unlink(join(backend.options.hostHome, "host/control.sock"));
+      mark(true);
+      assert.equal(await backend.installReadiness(), "blocked");
+      mark(false);
+      backend.status.connected = true;
+      for (const failure of [true, false]) {
+        backend.serviceStatus = async () => {
+          mark(true);
+          if (failure) throw Object.assign(new Error(), { code: "ENOENT" });
+          return { canStop: true };
+        };
+        assert.equal(await backend.installReadiness(), "blocked");
+        mark(false);
+      }
+    },
+  );
+}

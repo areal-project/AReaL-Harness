@@ -488,6 +488,7 @@ function startDesktop() {
             releasePackage: require("../update/package-users.cjs").releasePackageForInstall,
           });
           if (!serviceOptions) return;
+          app.on("before-quit", quitCoordinator.handleBeforeQuit);
           startupTraceMain.advance("snapshots");
           snapShots = startSnapShots({
             window: () => windowController.getWindow() ?? null,
@@ -830,5 +831,4 @@ function startDesktop() {
 
   app.on("activate", () => windowController.revealWindow());
   app.on("window-all-closed", () => {});
-  app.on("before-quit", (event) => quitCoordinator.handleBeforeQuit(event));
 }

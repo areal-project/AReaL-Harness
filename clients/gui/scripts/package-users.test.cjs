@@ -185,8 +185,9 @@ async function fixture(t, scenario = "main") {
   return {
     run: (runtime) =>
       assertPackageUsersReleased({ packaged: true, executable, profile, home, runtime }),
-    release: (repair = true) =>
+    release: (repair = true, backend) =>
       releasePackageForInstall({
+        backend,
         offline: true,
         repair,
         packaged: true,
@@ -272,3 +273,23 @@ for (const scenario of ["repair child", "no lookup", "foreign", "child host"])
     const f = await fixture(t, scenario);
     await assert.rejects(f.release(), { code: "LIFECYCLE_BLOCKED" });
   });
+
+test(
+  "repair uses the macOS kernel path of the running process",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { kernelPaths } = require("../app/src/update/package-users.cjs");
+    const paths = await kernelPaths("", [process.pid], true);
+    assert.equal(await realpath(paths[process.pid]), await realpath(process.execPath));
+  },
+);
+
+for (const field of ["connecting", "initializing", "archiving"]) {
+  test("offline package scan rejects concurrent " + field, async (t) => {
+    const f = await fixture(t);
+    const backend = { desktopOwner: {}, hostReferences: new Map(), handoffs: new Set() };
+    const scan = f.release(true, backend);
+    backend[field] = true;
+    await assert.rejects(scan, { code: "LIFECYCLE_BLOCKED" });
+  });
+}

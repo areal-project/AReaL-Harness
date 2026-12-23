@@ -127,6 +127,7 @@
     "owner": "scripts/test-manifest.json"
   },
   "$sourceCaps": {
+    "app/src/core/agent-dialog-presentation.cjs": 0,
     "app/src/core/browser-host-request.cjs": 101,
     "app/src/core/browser-navigation.cjs": 51,
     "app/src/core/browser-network.cjs": 224,
@@ -185,6 +186,7 @@
     "app/src/core/preview/observation-state.cjs": 47,
     "app/src/core/preview/tool-contract.cjs": 0,
     "app/src/core/preview/urls.cjs": 23,
+    "app/src/core/proxy-relay.cjs": 0,
     "app/src/core/relay-legacy-guard.cjs": 0,
     "app/src/core/service-control.cjs": 0,
     "app/src/core/service-client.cjs": 1575,

@@ -1,5 +1,5 @@
 import timers from "node:timers/promises";
-import type { App, Dialog } from "electron";
+import type { App, Dialog, Event as ElectronEvent } from "electron";
 
 type Startup = {
   app: App;
@@ -26,8 +26,18 @@ export async function prepareStartup(input: Startup) {
       startupError: settingsError,
     });
     return handled ? undefined : options;
-  } catch {
-    console.warn("Desktop bootstrap unavailable, entering repair mode");
+  } catch (error) {
+    // 子进程错误可能带有完整参数、私有路径及环境信息，仅记录固定类别。
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    const category =
+      code === "ENOENT"
+        ? "BOOTSTRAP_MISSING"
+        : code === "EACCES" || code === "EPERM" || code === "ENOEXEC"
+          ? "BOOTSTRAP_EXECUTION"
+          : error instanceof SyntaxError
+            ? "BOOTSTRAP_RESPONSE"
+            : "BOOTSTRAP_FAILED";
+    console.warn("Desktop bootstrap unavailable, entering repair mode", category);
     delete process.env.AREAL_SPACE_BOOTSTRAP_ERROR;
     await repair(input);
     return undefined;
@@ -45,7 +55,9 @@ async function repair({
   const zh = app.getLocale().toLowerCase().startsWith("zh");
   const text = (cn: string, en: string) => (zh ? cn : en);
   let network = await retryNetworkPolicy();
-  let handoff = false;
+  let leaving = false;
+  const blockQuit = (event: ElectronEvent) => event.preventDefault();
+  const allowQuit = () => app.removeListener("before-quit", blockQuit);
   const updater = setupUpdater({
     repairMode: true,
     onState: (state) => {
@@ -64,19 +76,48 @@ async function repair({
         profile: app.getPath("userData"),
         home: cfg.serviceHome(app),
       });
-      handoff = true;
+
       return {
         clientQuitPrepared: true,
         packageUsersReleased: true,
         hostStopped: false,
-        recheckPackage,
+        recheckPackage: async () => {
+          await recheckPackage();
+          // 最后一次核查到原生交接之间不能再由普通退出接管。
+          leaving = true;
+          allowQuit();
+        },
       };
     },
-    recoverAfterInstallFailure: async () => app.quit(),
+    recoverAfterInstallFailure: async (quitConfirmed) => {
+      // 可能已有迟到安装。恢复弹窗失败时仍提供明确出口，禁止重试交接。
+      leaving = true;
+      allowQuit();
+      if (!quitConfirmed) {
+        try {
+          await dialog.showMessageBox({
+            type: "warning",
+            message: text("修复模式", "Repair Mode"),
+            detail: text(
+              "安装结果尚未确认，请退出后检查版本。",
+              "Installation is unconfirmed. Quit and check the version on reopening.",
+            ),
+            buttons: [text("退出", "Quit")],
+            defaultId: 0,
+            cancelId: 0,
+          });
+        } catch {
+          console.warn("Repair confirmation unavailable");
+          app.exit(1);
+          return;
+        }
+      }
+      app.quit();
+    },
   });
   // 检查或下载卡住时仍可退出。等待沿用原操作，安装交接则由更新器独占。
   let pending: Promise<unknown> | undefined;
-  while (!handoff) {
+  while (!leaving) {
     if (pending) {
       const timeout = new AbortController();
       try {
@@ -115,8 +156,8 @@ async function repair({
         );
       if (state.status === "deferred")
         return text(
-          "安装包仍在使用或无法核实。请关闭其他实例后重试。",
-          "Package use could not be cleared. Close other instances and retry.",
+          "无法确认安装包空闲。请关闭其他窗口或终端会话后重试。",
+          "Package use could not be cleared. Close other windows or CLI sessions and retry.",
         );
       if (state.status === "error")
         return text("更新未完成，请重试。", "The update did not finish. Try again.");
@@ -151,7 +192,13 @@ async function repair({
       return;
     }
     if (busy) continue;
-    if (install) await updater.install();
-    else pending = download ? updater.download() : updater.check(false, { refresh: true });
+    if (install) {
+      app.on("before-quit", blockQuit);
+      try {
+        await updater.install();
+      } finally {
+        allowQuit();
+      }
+    } else pending = download ? updater.download() : updater.check(false, { refresh: true });
   }
 }

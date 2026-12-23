@@ -94,7 +94,10 @@ function quitFixture(overrides = {}) {
       },
     },
     dialog: {
-      showMessageBox: async (opts) => {
+      showMessageBox: async (parent, options) => {
+        const opts = options ?? parent;
+        if (options) assert.equal(parent, win);
+        overrides.onParent?.(options && parent);
         dialogs.push(opts);
         if (overrides.onDialog) return overrides.onDialog(opts);
         if (dialogResponses?.length) return { response: dialogResponses.shift() };
@@ -157,6 +160,7 @@ function quitFixture(overrides = {}) {
             desktopOwner: {
               target: overrides.target ?? { home: "home", hostId: "id", generation: "gen" },
             },
+            serviceExited: overrides.serviceExited,
             installReadiness: overrides.installReadiness ?? (async () => "ready"),
             connecting: overrides.starting ? ready : undefined,
             releaseWhenUnused: overrides.releaseWhenUnused ?? (async () => {}),
@@ -1072,4 +1076,218 @@ test("quit takes over the outstanding window close timer while the native dialog
   assert.equal(f.counts().prepareQuitCalls, 0);
   answer.resolve({ response: 0 });
   assert.deepEqual(await quitting, { stopped: false, quitting: true });
+});
+
+function reportQuit(f, payload) {
+  f.coordinator.handleQuitDecision(
+    { sender: f.owner, senderFrame: f.frame },
+    { id: f.context.quitAttempt.id, ...payload },
+  );
+}
+
+test("renderer prompt pauses only human dwell and resumes for saving, with English parented escape", async (t) => {
+  setNativeLocale("en");
+  t.after(() => setNativeLocale("zh-CN"));
+  const tick = quitClock(t);
+  let parent;
+  const f = quitFixture({
+    now: Date.now,
+    autoAllowRenderer: false,
+    dialogResponses: [1],
+    onParent: (value) => {
+      parent = value;
+    },
+  });
+  const pending = f.context.requestQuit();
+  await tick(1300);
+  reportQuit(f, { prompting: true });
+  await tick(60000);
+  assert.equal(f.dialogs.length, 0);
+  reportQuit(f, { prompting: false });
+  await tick(2699);
+  assert.equal(f.dialogs.length, 0);
+  await tick(1);
+  assert.equal(parent, f.win);
+  assert.deepEqual(f.dialogs[0].buttons, ["Keep Waiting", "Discard Changes and Quit"]);
+  assert.match(f.dialogs[0].message, /quit/i);
+  assert.match(f.dialogs[0].detail, /unsaved/i);
+  assert.deepEqual(await pending, { stopped: false, quitting: true });
+});
+
+test("renderer prompt cannot hide a crash or an unresponsive window", async (t) => {
+  const tick = quitClock(t);
+  for (const gone of [true, false]) {
+    const f = quitFixture({
+      now: Date.now,
+      autoAllowRenderer: false,
+      immediateReady: true,
+      dialogResponses: [1],
+    });
+    const pending = f.context.requestQuit();
+    reportQuit(f, { prompting: true });
+    if (gone) f.owner.emit("render-process-gone");
+    else f.win.emit("unresponsive");
+    await tick(0);
+    assert.equal(f.dialogs.length, gone ? 0 : 1);
+    assert.deepEqual(await pending, { stopped: false, quitting: true });
+  }
+});
+
+test("stale renderer progress cannot suppress the deadline", async (t) => {
+  const tick = quitClock(t);
+  const f = quitFixture({ now: Date.now, autoAllowRenderer: false, dialogResponses: [1] });
+  const pending = f.context.requestQuit();
+  reportQuit(f, { id: 99, prompting: true });
+  f.coordinator.handleQuitDecision(
+    { sender: f.owner, senderFrame: { ...f.frame } },
+    { id: f.context.quitAttempt.id, prompting: true },
+  );
+  await tick(4000);
+  assert.deepEqual(f.exited, [0]);
+  await pending;
+});
+
+test("keeping an unresponsive draft open renews the full automatic budget", async (t) => {
+  const tick = quitClock(t);
+  const f = quitFixture({ now: Date.now, autoAllowRenderer: false, dialogResponses: [0, 1] });
+  const pending = f.context.requestQuit();
+  await tick(3950);
+  f.win.emit("unresponsive");
+  await tick(0);
+  await tick(3999);
+  assert.equal(f.dialogs.length, 1);
+  await tick(1);
+  assert.equal(f.dialogs.length, 2);
+  await pending;
+});
+
+test("an install cannot be forced through the quit command", async () => {
+  const ready = Promise.withResolvers();
+  const f = quitFixture({ installReadiness: () => ready.promise });
+  const pending = f.context.requestQuit("install");
+  await new Promise(setImmediate);
+  assert.equal(f.context.quitting, true);
+  assert.deepEqual(f.coordinator.forceQuit(), { canceled: true });
+  assert.deepEqual(f.exited, []);
+  ready.resolve("blocked");
+  await assert.rejects(pending, { code: "LIFECYCLE_BLOCKED" });
+});
+
+test("deadline serializes queued confirmations and rejects abandoned requests on close", async (t) => {
+  const { QuitDeadline } = require("../app/src/core/quit-deadline.ts");
+  const tick = quitClock(t);
+  const budget = new QuitDeadline(assert.fail, Date.now);
+  const gates = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const opened = [];
+  const pending = gates.map((gate, i) =>
+    budget.confirm(() => {
+      opened.push(i);
+      return gate.promise;
+    }),
+  );
+  gates[0].resolve();
+  await tick(0);
+  assert.deepEqual(opened, [0, 1]);
+  const closed = assert.rejects(pending[2], /ended/);
+  budget.close();
+  gates[1].resolve();
+  await Promise.all([pending[0], pending[1], closed]);
+  await tick(5000);
+  assert.deepEqual(opened, [0, 1]);
+});
+
+test("preload limits human prompt updates to the active quit subscription and request", async () => {
+  const ipcRenderer = new (require("node:events").EventEmitter)();
+  const sent = [];
+  ipcRenderer.send = (channel, value) => sent.push([channel, { ...value }]);
+  let bridge;
+  const contextBridge = {
+    exposeInMainWorld: (_, value) => {
+      bridge = value;
+    },
+  };
+  require("node:vm").runInNewContext(
+    require("node:fs").readFileSync(require.resolve("../app/src/core/preload.cjs"), "utf8"),
+    { require: () => ({ ipcRenderer, contextBridge }), process: { argv: [] } },
+  );
+  let progress;
+  const answer = Promise.withResolvers();
+  const off = bridge.onQuitRequested((report) => {
+    progress = report;
+    return answer.promise;
+  });
+  ipcRenderer.emit("areal-core:quit-request", {}, 21);
+  await new Promise(setImmediate);
+  progress(true);
+  progress(false);
+  answer.resolve(true);
+  await new Promise(setImmediate);
+  ipcRenderer.emit("areal-core:quit-request", {}, 22);
+  progress(true);
+  off();
+  assert.deepEqual(
+    sent.map(([channel, value]) => {
+      assert.equal(channel, "areal-core:quit-decision");
+      return value;
+    }),
+    [
+      { id: 21, prompting: true },
+      { id: 21, prompting: false },
+      { id: 21, allowed: true },
+      { id: 22, allowed: false },
+    ],
+  );
+});
+
+test("a previous exit receipt cannot bypass admission while a new connection starts", async () => {
+  const f = quitFixture({
+    serviceExited: true,
+    installReadiness: async () => "blocked",
+    releasePackageForInstall: assert.fail,
+  });
+  await assert.rejects(f.context.requestQuit("install"), { code: "LIFECYCLE_BLOCKED" });
+  assert.equal(f.counts().shutdownCalls, 0);
+});
+
+test("renderer recovery restores human dwell and native dialog failures do not wedge the prompt", async (t) => {
+  const tick = quitClock(t);
+  const f = quitFixture({
+    now: Date.now,
+    autoAllowRenderer: false,
+    onDialog: async () => {
+      if (f.dialogs.length === 1) throw new Error("dialog failed");
+      return { response: 0 };
+    },
+  });
+  const pending = f.context.requestQuit();
+  reportQuit(f, { prompting: true });
+  f.win.emit("unresponsive");
+  await tick(0);
+  f.win.emit("unresponsive");
+  await tick(0);
+  assert.equal(f.dialogs.length, 2);
+  f.win.emit("responsive");
+  await tick(5000);
+  assert.equal(f.dialogs.length, 2);
+  reportQuit(f, { allowed: false });
+  assert.deepEqual(await pending, { canceled: true });
+  assert.equal(f.win.listenerCount("responsive"), 0);
+});
+
+test("a rejected escape prompt is observed and a subsequent timeout can still detach", async (t) => {
+  const tick = quitClock(t);
+  const f = quitFixture({
+    now: Date.now,
+    autoAllowRenderer: false,
+    onDialog: async () => {
+      if (f.dialogs.length === 1) throw new Error("dialog failed");
+      return { response: 1 };
+    },
+  });
+  const pending = f.context.requestQuit();
+  await tick(4000);
+  assert.deepEqual(f.exited, []);
+  await tick(4000);
+  assert.deepEqual(f.exited, [0]);
+  await pending;
 });

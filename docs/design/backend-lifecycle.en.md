@@ -41,7 +41,7 @@ Installation records `clientQuitPrepared`, `packageUsersReleased` and `hostStopp
 
 If binary verification or space preflight fails, Main enters Repair Mode before attaching. It applies the local network policy before allowing updates. Retry launches a fresh process. A valid upgrade prompt still requires the user’s choice. In Repair Mode or after a failed transport probe, installation detaches locally without claiming a Host stop. Both package scans remain mandatory, before native preparation and before handoff. When the CLI cannot be used, macOS supplies executable paths through the same kernel API. Unknown ownership still blocks installation.
 
-Ordinary quit and explicit stop share a four-second budget across draft approval, window settlement and backend cleanup. Native confirmation pauses the clock. Waiting renews the budget for the same attempt. Forced exit only detaches this desktop and may discard unsaved changes.
+Ordinary quit and explicit stop share a four-second budget across draft approval, window settlement and backend cleanup. Native confirmations and the unsaved settings dialog pause the clock while awaiting a choice. Saving resumes the clock. An unresponsive window still triggers native confirmation. Waiting renews the budget for the same attempt. Forced exit only detaches this desktop and may discard unsaved changes.
 
 ## Blocked explicit stop
 

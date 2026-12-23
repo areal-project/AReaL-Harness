@@ -23,11 +23,15 @@ type DraftBlocker = {
 };
 type Navigation = () => void;
 type GuardIntent = "navigate" | "quit";
-type PendingNavigation = { navigate: Navigation; resolve: (allowed: boolean) => void };
+type GuardOptions = { intent?: GuardIntent; prompting?: (open: boolean) => void };
+type PendingNavigation = GuardOptions & {
+  navigate: Navigation;
+  resolve: (allowed: boolean) => void;
+};
 type Guard = {
   busy: boolean;
   register: (blocker: DraftBlocker) => () => void;
-  request: (navigation: Navigation, options?: { intent?: GuardIntent }) => Promise<boolean>;
+  request: (navigation: Navigation, options?: GuardOptions) => Promise<boolean>;
 };
 const Context = createContext<Guard | null>(null);
 
@@ -59,24 +63,26 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
-  const request = useCallback(
-    async (navigation: Navigation, options?: { intent?: GuardIntent }) => {
-      if (blocker.current?.busy || savingRef.current || pending.current) return false;
-      if (!blocker.current?.dirty) {
-        navigation();
-        return true;
-      }
-      setIntent(options?.intent ?? "navigate");
-      setError("");
-      setOpen(true);
-      return new Promise<boolean>((resolve) => {
-        pending.current = { navigate: navigation, resolve };
-      });
-    },
-    [],
-  );
+  const request = useCallback(async (navigation: Navigation, options?: GuardOptions) => {
+    if (blocker.current?.busy || savingRef.current || pending.current) return false;
+    if (!blocker.current?.dirty) {
+      navigation();
+      return true;
+    }
+    setIntent(options?.intent ?? "navigate");
+    setError("");
+    setOpen(true);
+    return new Promise<boolean>((resolve) => {
+      pending.current = { navigate: navigation, resolve, prompting: options?.prompting };
+    });
+  }, []);
+  // 只在对话框挂载后暂停。保存过程仍计时，出错后重新等待用户决定。
+  useEffect(() => {
+    if (open) pending.current?.prompting?.(true);
+  }, [open]);
   const cancel = () => {
     if (!savingRef.current) {
+      pending.current?.prompting?.(false);
       pending.current?.resolve(false);
       pending.current = null;
       setOpen(false);
@@ -85,6 +91,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
   };
   const proceed = async (save: boolean) => {
     if (savingRef.current) return;
+    pending.current?.prompting?.(false);
     savingRef.current = true;
     setSaving(true);
     setError("");
@@ -99,6 +106,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
         navigation.resolve(true);
       }
     } catch (cause) {
+      pending.current?.prompting?.(true);
       setError(
         cause instanceof UiMessageError
           ? cause.descriptor
@@ -191,7 +199,10 @@ export function useGuardedQuit(
 ) {
   const requestNavigation = useGuardedNavigation();
   useEffect(
-    () => services.onQuitRequested?.(() => requestNavigation(() => {}, { intent: "quit" })),
+    () =>
+      services.onQuitRequested?.((prompting) =>
+        requestNavigation(() => {}, { intent: "quit", prompting }),
+      ),
     [services, requestNavigation],
   );
   return requestNavigation;

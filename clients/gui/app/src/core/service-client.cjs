@@ -1046,8 +1046,15 @@ class SharedCoreBackend {
   }
   /** @returns {Promise<"ready"|"offline"|"blocked">} */
   async installReadiness() {
-    if (this.hostStopInFlight || this.restarting || this.archiving || this.handoffs.size)
-      return "blocked";
+    // 探测过程中也可能开始连接或交接。无论 RPC 成败，都要重新核对写入者。
+    const changing = () =>
+      this.connecting ||
+      this.initializing ||
+      this.archiving ||
+      this.handoffs.size ||
+      this.hostStopInFlight ||
+      this.restarting;
+    if (changing()) return "blocked";
     if (this.serviceExited) return "ready";
     if (this.hostReferences.size) return "blocked";
     const target = this.desktopOwner.target;
@@ -1071,10 +1078,8 @@ class SharedCoreBackend {
       return this.desktopOwner.target === target &&
         this.nativeHostEpoch === epoch &&
         this.status.connected &&
-        !this.hostStopInFlight &&
-        !this.restarting &&
-        !this.hostReferences.size &&
-        !this.connecting
+        !changing() &&
+        !this.hostReferences.size
         ? "ready"
         : "blocked";
     } catch (error) {
@@ -1094,10 +1099,8 @@ class SharedCoreBackend {
             error.message,
           ));
       return unreachable &&
-        !this.hostStopInFlight &&
-        !this.restarting &&
+        !changing() &&
         !this.hostReferences.size &&
-        !this.handoffs.size &&
         this.desktopOwner.target === target &&
         (!this.nativeHostEpoch || this.nativeHostEpoch === epoch)
         ? "offline"

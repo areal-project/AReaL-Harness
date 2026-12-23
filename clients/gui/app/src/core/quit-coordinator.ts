@@ -40,6 +40,7 @@ export interface QuitAttempt {
   reprompt: (() => void) | null;
   approved: boolean;
   rendererApproved: boolean;
+  rendererPrompting?: boolean;
   forceDiscardUnload: boolean;
   skipWindowSettle: boolean;
   phase: QuitPhase;
@@ -125,25 +126,30 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     );
   }
 
-  function confirmForceDiscard(
-    reason: "unresponsive" | "preloadFailed" | "noResponse",
+  async function confirmForceDiscard(
+    reason: "unresponsive" | "preloadFailed" | "noResponse" | "deadline",
   ): Promise<boolean> {
-    const message = reason === "unresponsive" ? "界面暂时无响应" : "界面未能响应退出确认";
-    const detail =
-      reason === "unresponsive"
-        ? "正在等待界面确认未保存修改。你可以继续等待恢复，或放弃未保存修改并直接退出。"
-        : "桌面桥接脚本未返回退出确认，无法自动核对未保存修改。你可以继续等待，或放弃未保存修改并直接退出。";
-    return options.dialog
-      .showMessageBox({
-        type: "warning",
-        buttons: ["继续等待", "放弃未保存修改并退出"],
-        defaultId: 0,
-        cancelId: 0,
-        message,
-        detail,
-      })
-      .then((answer) => answer.response === 1)
-      .catch(() => false);
+    const parent = options.getWindow();
+    const prompt: MessageBoxOptions = {
+      type: "warning",
+      buttons: [nativeText("quit.wait"), nativeText("quit.discard")],
+      defaultId: 0,
+      cancelId: 0,
+      message: nativeText(
+        reason === "deadline"
+          ? "quit.delayed"
+          : reason === "unresponsive"
+            ? "quit.unresponsive"
+            : "quit.noResponse",
+      ),
+      detail: nativeText(reason === "deadline" ? "quit.delayedDetail" : "quit.draftDetail"),
+    };
+    const answer =
+      parent && !parent.isDestroyed()
+        ? await options.dialog.showMessageBox(parent, prompt)
+        : await options.dialog.showMessageBox(prompt);
+    if (answer.response !== 1) deadline?.renew();
+    return answer.response === 1;
   }
 
   function confirmRendererQuit(attempt: QuitAttempt): Promise<boolean> {
@@ -183,20 +189,30 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         )
           return;
         promptOpen = true;
+        deadline?.setRendererPrompt(false);
         const ask = () => confirmForceDiscard(reason);
-        void (deadline ? deadline.confirm(ask) : ask()).then((discard) => {
-          promptOpen = false;
-          if (attempt.decide !== finish) return;
-          if (discard) {
-            attempt.skipWindowSettle = true;
-            finish({ allowed: true, forced: true });
-          }
-        });
+        void (deadline ? deadline.confirm(ask) : ask())
+          .then((discard) => {
+            if (discard && attempt.decide === finish) {
+              attempt.skipWindowSettle = true;
+              finish({ allowed: true, forced: true });
+            }
+          })
+          .catch(() => {
+            if (attempt.decide === finish) console.warn("Quit confirmation unavailable");
+          })
+          .finally(() => {
+            promptOpen = false;
+          });
       };
       const onUnresponsive = () => promptNativeFallback("unresponsive");
+      const onResponsive = () => {
+        if (attempt.rendererPrompting) deadline?.setRendererPrompt(true);
+      };
       const onNavigate = () => cancel();
       const finish = (decision: { allowed: boolean; forced?: boolean; noSubscriber?: boolean }) => {
         if (attempt.decide !== finish) return;
+        deadline?.setRendererPrompt(false);
         attempt.decide = null;
         attempt.reprompt = null;
         if (noPreloadTimer) {
@@ -207,6 +223,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         owner.removeListener("render-process-gone", onGone);
         owner.removeListener("did-navigate", onNavigate);
         window.removeListener("unresponsive", onUnresponsive);
+        window.removeListener("responsive", onResponsive);
         if (decision.allowed) {
           if (decision.forced) attempt.forceDiscardUnload = true;
           else attempt.rendererApproved = true;
@@ -235,6 +252,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       owner.once("render-process-gone", onGone);
       owner.on("did-navigate", onNavigate);
       window.on("unresponsive", onUnresponsive);
+      window.on("responsive", onResponsive);
       // 退出确认期间的 reveal 不能重入触发 bundleGuard 重拉。
       options.revealWindow({ checkBundle: false });
       options.sendDesktopEvent(owner, "areal-core:quit-request", attempt.id);
@@ -288,13 +306,18 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       !attempt?.decide ||
       !modelRecord(decision) ||
       decision.id !== attempt.id ||
-      typeof decision.allowed !== "boolean" ||
       event.sender !== attempt.owner ||
       event.senderFrame !== attempt.frame ||
       event.senderFrame !== event.sender.mainFrame ||
       !event.senderFrame.url.startsWith(options.rendererUrl ?? "areal-ui://app/")
     )
       return;
+    if (typeof decision.prompting === "boolean" && !("allowed" in decision)) {
+      attempt.rendererPrompting = decision.prompting;
+      deadline?.setRendererPrompt(decision.prompting && options.isRendererResponsive());
+      return;
+    }
+    if (typeof decision.allowed !== "boolean") return;
     const noSubscriber = decision.reason === "noSubscriber";
     if (noSubscriber) {
       attempt.decide({
@@ -342,20 +365,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     quitAttempt = attempt;
 
     const escape = async () => {
-      const discard = await options.dialog
-        .showMessageBox({
-          type: "warning",
-          buttons: ["继续等待", "放弃未保存修改并退出"],
-          defaultId: 0,
-          cancelId: 0,
-          message: "退出准备尚未完成",
-          detail: "可以继续等待，或只退出桌面。未保存的修改会丢失，后台任务可能仍在运行。",
-        })
-        .then((answer) => answer.response === 1)
-        .catch(() => {
-          console.warn("Quit confirmation unavailable");
-          return false;
-        });
+      const discard = await confirmForceDiscard("deadline");
       if (discard && quitAttempt === attempt && !exitReady) {
         attempt.approved = true;
         attempt.forceDiscardUnload = true;
@@ -418,7 +428,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       if (intent === "install") {
         beginQuit("checking");
         recordQuitStage(attempt, "checking");
-        const readiness = backend.serviceExited ? "ready" : await backend.installReadiness();
+        const readiness = await backend.installReadiness();
         if (readiness === "blocked")
           throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
             code: "LIFECYCLE_BLOCKED",
@@ -583,6 +593,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
   function forceQuit(confirmed?: QuitAttempt): QuitResult {
     if (
       exitReady ||
+      quitAttempt?.intent === "install" ||
       (deadline?.paused && confirmed !== quitAttempt) ||
       (!quitting && !hasActiveQuitPhase())
     ) {

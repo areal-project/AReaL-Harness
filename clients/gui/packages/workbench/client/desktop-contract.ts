@@ -137,7 +137,9 @@ export type DesktopBridge = {
   onTheme: (listener: (value: unknown) => void) => () => void;
   onUpdate: (listener: (value: unknown) => void) => () => void;
   onQuitProgress: (listener: (value: QuitProgress) => void) => () => void;
-  onQuitRequested: (listener: () => boolean | Promise<boolean>) => () => void;
+  onQuitRequested: (
+    listener: (prompting: (open: boolean) => void) => boolean | Promise<boolean>,
+  ) => () => void;
   onWindowClosing: (listener: () => boolean | Promise<boolean>) => () => void;
   onWindowOpened: (listener: () => void) => () => void;
   onNotificationOpen: (listener: (value: NotificationTarget) => void) => () => void;

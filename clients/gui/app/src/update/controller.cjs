@@ -6,7 +6,7 @@ const { newer, validateUpdate, channelFeedUrl } = require("./config.cjs");
 // 下载和摘要校验可保持后台运行；重启安装只由用户发起，Squirrel 原生准备只在本端退出准备和包占用检查后触发。
 /** @typedef {'idle'|'available'|'downloading'|'ready'|'validating'|'deferred'|'installing'|'error'} UpdateStatus */
 /** @typedef {{enabled:boolean,channel:'stable'|'beta',checking:boolean,lastCheckedAt?:number,checkFailed:boolean,downloading:boolean,installing:boolean,downloaded?:string,status:UpdateStatus,currentVersion:string,version?:string,percent:number|null,detail:string,diagnosticCode?:string}} UpdateState */
-/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:()=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
+/** @typedef {{repairMode?:boolean,hasWork:()=>boolean|Promise<boolean>,prepareInstall:()=>Promise<unknown>,waitForNetwork?:()=>Promise<void>,recoverInstall?:()=>Promise<unknown>,recoverAfterInstallFailure?:(quitConfirmed?:boolean)=>Promise<unknown>,onState?:(state:UpdateState)=>void}} UpdateLifecycle */
 /** @param {UpdateLifecycle & {updater:import('electron-updater').AppUpdater,config?:import('./config.cjs').UpdateConfig|null,version:string,platform?:NodeJS.Platform,arch?:string,notify?:(options:import('electron').MessageBoxOptions)=>Promise<import('electron').MessageBoxReturnValue>,prepareNativeInstall?:()=>Promise<void>,installedVersion?:()=>string|undefined,exitTimeoutMs?:number,log?:Pick<Console,'warn'>}} options */
 function createUpdater({
   updater,
@@ -156,6 +156,7 @@ function createUpdater({
   async function showNativeRecovery() {
     if (recoveryOpen || !nativeFailure) return;
     recoveryOpen = true;
+    let quitConfirmed = false;
     try {
       const diskVersion = installedVersion?.();
       const disk = diskVersion ? nativeText("update.diskVersion", { value: diskVersion }) : "";
@@ -168,7 +169,13 @@ function createUpdater({
           : [nativeText("update.reopenLater"), nativeText("common.quit")],
       );
       // 修复模式没有可返回的工作台，交接不明后只能退出，不允许重试或重拉。
-      if (recovery?.response === (repairMode ? 0 : 1)) await recoverAfterInstallFailure?.();
+      quitConfirmed = recovery?.response === (repairMode ? 0 : 1);
+    } catch (cause) {
+      diagnose(cause, "UPDATE_RECOVERY");
+    }
+    try {
+      if (repairMode) await recoverAfterInstallFailure?.(quitConfirmed);
+      else if (quitConfirmed) await recoverAfterInstallFailure?.();
     } catch (cause) {
       diagnose(cause, "UPDATE_RECOVERY");
     } finally {

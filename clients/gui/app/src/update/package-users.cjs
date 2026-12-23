@@ -27,6 +27,9 @@ async function releasePackageForInstall({ backend, offline = false, ...options }
     backend &&
     (backend.desktopOwner.target !== target ||
       backend.nativeHostEpoch !== epoch ||
+      backend.connecting ||
+      backend.initializing ||
+      backend.archiving ||
       backend.hostStopInFlight ||
       backend.restarting ||
       backend.hostReferences.size ||
@@ -352,6 +355,7 @@ async function assertPackageUsersReleased(options = {}) {
     );
 }
 module.exports = {
+  kernelPaths,
   assertPackageUsersReleased,
   releasePackageForInstall,
   isProvablyUnrelatedPsLine,

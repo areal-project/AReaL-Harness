@@ -633,6 +633,7 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
       /** @type {any} */ ({
         desktopOwner: { running: false, authenticated: false },
         serviceExited: true,
+        installReadiness: async () => "ready",
         status: { connected: false },
         waitForApplicationReady: async () => {},
         checkLifecycle: async () => {},

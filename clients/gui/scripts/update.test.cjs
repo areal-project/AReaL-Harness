@@ -636,7 +636,12 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
   const network = createDesktopNetworkPolicyCoordinator(() => [{ session }]);
   const buttons = ["Check for Updates", "Download Update", "Restart and Install Update"];
   const result = await prepareStartup({
-    app: { isPackaged: true, getLocale: () => "en", getPath: () => home, quit: assert.fail },
+    app: Object.assign(new EventEmitter(), {
+      isPackaged: true,
+      getLocale: () => "en",
+      getPath: () => home,
+      quit: assert.fail,
+    }),
     dialog: {
       async showMessageBox(options) {
         assert.equal(options.message, "Repair Mode");
@@ -769,3 +774,96 @@ test("a stalled repair update check keeps quit available and never starts a dupl
   assert.equal(checks, 1);
   assert.equal(quit, true);
 });
+
+for (const scenario of [
+  "success",
+  "native dismissed",
+  "rescan dismissed",
+  "rescan threw",
+  "rescan quit",
+  "first blocked",
+]) {
+  test("repair quit ownership through staging and recovery: " + scenario, async (t) => {
+    const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
+    const events = [];
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged: true,
+      getLocale: () => "en",
+      getPath: () => "/fixture",
+      quit: () => attempt("quit"),
+    });
+    function attempt(stage) {
+      let blocked = false;
+      app.emit("before-quit", {
+        preventDefault() {
+          blocked = true;
+        },
+      });
+      events.push([stage, blocked]);
+    }
+    const warnings = [];
+    t.mock.method(console, "warn", (...args) => warnings.push(args));
+    let prompts = 0;
+    await prepareStartup({
+      app,
+      cfg: {
+        serviceOptions() {
+          throw Object.assign(new Error("private/path/deadbeef"), { code: "ENOENT" });
+        },
+        serviceHome: () => "/fixture",
+      },
+      retryNetworkPolicy: async () => ({ ok: true }),
+      dialog: {
+        async showMessageBox(options) {
+          assert.equal(options.message, "Repair Mode");
+          if (++prompts <= 3) return { response: 0 };
+          assert.equal(prompts, 4);
+          if (scenario === "first blocked") {
+            assert.match(options.detail, /other windows/i);
+            attempt("recovered");
+          } else assert.deepEqual(options.buttons, ["Quit"]);
+          return { response: options.cancelId };
+        },
+      },
+      setupUpdater(options) {
+        const { controller, updater } = fixture({
+          ...options,
+          prepareNativeInstall: async () => {
+            attempt("native");
+            if (scenario.startsWith("native")) throw new Error("failed staging");
+          },
+          notify: async () => {
+            events.push(["recovery"]);
+            if (scenario === "rescan threw") throw new Error("unavailable");
+            return { response: scenario === "rescan quit" ? 0 : 1 };
+          },
+        });
+        t.after(controller.stopObservingExit);
+        updater.quitAndInstall = () => attempt("handoff");
+        return controller;
+      },
+      releasePackage: async () => {
+        attempt("scan");
+        if (scenario === "first blocked")
+          throw Object.assign(new Error(), { code: "LIFECYCLE_BLOCKED" });
+        return async () => {
+          attempt("rescan");
+          if (scenario.startsWith("rescan")) throw new Error("late holder");
+        };
+      },
+    });
+    assert.deepEqual(events, [
+      ["scan", true],
+      ...(scenario === "first blocked"
+        ? [["recovered", false]]
+        : [["native", true], ...(scenario.startsWith("native") ? [] : [["rescan", true]])]),
+      ...(scenario === "success"
+        ? [["handoff", false]]
+        : [...(scenario === "first blocked" ? [] : [["recovery"]]), ["quit", false]]),
+    ]);
+    assert.equal(app.listenerCount("before-quit"), 0);
+    assert.equal(prompts, scenario === "success" || scenario === "rescan quit" ? 3 : 4);
+    assert.match(JSON.stringify(warnings), /BOOTSTRAP_MISSING/);
+    assert.doesNotMatch(JSON.stringify(warnings), /private|deadbeef/);
+  });
+}

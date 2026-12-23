@@ -6,26 +6,51 @@ export class QuitDeadline {
   private remaining: number;
   private started = 0;
   private dialog?: Promise<void>;
+  private rendererPrompt = false;
   private finished = false;
+  private readonly onTimeout: () => Promise<void>;
+  private readonly now: () => number;
+  private readonly budget: number;
 
-  constructor(
-    private readonly onTimeout: () => Promise<void>,
-    private readonly now = () => performance.now(),
-    private readonly budget = 4000,
-  ) {
+  constructor(onTimeout: () => Promise<void>, now = () => performance.now(), budget = 4000) {
+    this.onTimeout = onTimeout;
+    this.now = now;
+    this.budget = budget;
     this.remaining = budget;
     this.resume();
   }
 
   private resume() {
-    if (this.finished) return;
+    if (this.finished || this.dialog || this.rendererPrompt || this.timer) return;
     this.started = this.now();
     this.timer = timers.setTimeout(() => {
       this.timer = undefined;
       this.remaining = this.budget;
-      void this.confirm(this.onTimeout);
+      void this.confirm(this.onTimeout).catch(() => {
+        if (!this.finished) console.warn("Quit deadline confirmation unavailable");
+      });
     }, this.remaining);
     this.timer.unref?.();
+  }
+
+  private pause() {
+    if (!this.timer) return;
+    timers.clearTimeout(this.timer);
+    this.remaining = Math.max(0, this.remaining - (this.now() - this.started));
+    this.timer = undefined;
+  }
+
+  // 页面弹窗只暂停时钟，不占用原生弹窗队列。页面冻结时仍能弹出原生确认。
+  setRendererPrompt(open: boolean) {
+    this.rendererPrompt = open;
+    if (open) this.pause();
+    else this.resume();
+  }
+
+  renew() {
+    this.pause();
+    this.remaining = this.budget;
+    this.resume();
   }
 
   get paused() {
@@ -33,13 +58,9 @@ export class QuitDeadline {
   }
 
   async confirm<T>(ask: () => Promise<T>): Promise<T> {
-    if (this.dialog) await this.dialog;
+    while (this.dialog) await this.dialog;
     if (this.finished) throw new Error("Quit attempt ended");
-    if (this.timer) {
-      timers.clearTimeout(this.timer);
-      this.remaining = Math.max(0, this.remaining - (this.now() - this.started));
-      this.timer = undefined;
-    }
+    this.pause();
     let done!: () => void;
     this.dialog = new Promise<void>((resolve) => {
       done = resolve;
@@ -59,7 +80,7 @@ export class QuitDeadline {
     try {
       result = await operation;
     } finally {
-      if (this.dialog) await this.dialog;
+      while (this.dialog) await this.dialog;
     }
     if (this.finished) throw new Error("Quit attempt ended");
     return result;
