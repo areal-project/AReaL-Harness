@@ -82,6 +82,8 @@ mod vault_liveness_tests;
 #[path = "workbench_lifecycle.rs"]
 mod workbench_lifecycle;
 
+#[path = "window_terminals.rs"]
+mod window_terminals;
 #[path = "workbench_route.rs"]
 mod workbench_route;
 #[path = "workbench_submissions.rs"]
@@ -2463,15 +2465,15 @@ impl Host {
         if is_concurrent_local_method(method) {
             return self.dispatch_concurrent_local(method, params).await;
         }
-        if method == "desktop.core.terminals.close" {
+        if method == "desktop.core.terminals.settle" {
+            let input: areal_protocol::host::LocalDesktopCoreTerminalsSettleParams =
+                serde_json::from_value(params).context("INVALID_PARAMS")?;
             ensure!(
-                params.as_object().is_some_and(|params| params.len() == 1),
-                "INVALID_PARAMS"
+                input.expected_generation == self.identity.generation,
+                "GENERATION_MISMATCH"
             );
-            return self.schedules.connections.frontend_close_terminals(
-                self,
-                params["sourceId"].as_str().context("INVALID_PARAMS")?,
-            );
+            let key = window_terminals::Key::new(&input.client_instance_id, input.window_epoch)?;
+            return self.gateway.workbench.windows.settle(self, key).await;
         }
         if method == "desktop.core.callback" {
             return self.schedules.connections.frontend_reply(&params);
@@ -4790,6 +4792,9 @@ impl Host {
                 json!({"activeWork":true}),
             )?;
             return Ok(receipt);
+        }
+        if matches!(input.strategy, StopStrategy::Cancel) {
+            self.gateway.workbench.windows.cancel_all(self).await;
         }
         let ids: Vec<_> = self.slots.borrow().keys().cloned().collect();
         let mut guards = Vec::new();

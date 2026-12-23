@@ -374,7 +374,6 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
   assert.deepEqual(await f.backend.readHostActivity(), activity);
-  f.backend.guiTerminals.set("terminal", { projectId: "p", threadId: "t", id: "terminal" });
   const result = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(result.stopped, true);
   assert.equal(result.operation.kind, "stopHost");
@@ -382,8 +381,6 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
     validateResponse("serviceLifecycle", { operation: "quitInterface" }, result),
   );
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
-  assert.equal(f.backend.guiTerminals.size, 0);
-  assert.equal(f.backend.terminalConnections.closed, true);
   assert.equal(closed, true);
   assert.equal(f.backend.snapshot().connection.state, "unavailable");
   assert.equal(f.backend.snapshot().connection.recovery, "reconnect");
@@ -520,7 +517,7 @@ test("concurrent stop callers share one dispatch and a new intent follows settle
   assert.equal(count, 2);
 });
 
-test("completed original stop cannot clear successor Main terminal ownership", async (t) => {
+test("completed original stop cannot clear successor Main attachment", async (t) => {
   const f = await fixture(t, [], {}, true);
   let requestId;
   f.setHandler(async (request) => {
@@ -532,17 +529,12 @@ test("completed original stop cannot clear successor Main terminal ownership", a
   });
   const first = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(first.stopped, false);
-  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
-  f.backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
   let closed = false;
   f.backend.nativeHost = { close: () => (closed = true) };
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
-  f.backend.guiTerminals.set("successor", { projectId: "new", threadId: "new", id: "successor" });
   const final = await f.backend.checkLifecycle();
   assert.equal(final.phase, "completed");
-  assert.equal(f.backend.terminalConnections.closed, false);
-  assert.equal(f.backend.guiTerminals.has("successor"), true);
   assert.equal(closed, false);
   assert.equal(f.backend.snapshot().connection.state, "ready");
 });
@@ -562,9 +554,8 @@ test("late completion only updates the original generation's stop, preserving th
     },
   });
   await backend.presentLifecycle(view(old));
-  backend.hostStopResources.set(old, backend.terminalConnections);
-  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
-  backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
+  backend.hostStopResources.set(old, backend.nativeHost);
+  backend.nativeHost = { close: assert.fail };
   await backend.presentLifecycle(view(current));
   backend.reportLifecycleError(new Error("current generation unavailable"));
   const before = backend.lifecycleProjection();
@@ -573,7 +564,6 @@ test("late completion only updates the original generation's stop, preserving th
     ...before,
     operations: [{ ...before.operations[0], phase: "completed" }, before.operations[1]],
   });
-  assert.equal(backend.terminalConnections.closed, false);
   await backend.presentLifecycle(view(current));
   assert.equal(backend.lifecycleProjection().error, undefined);
 });
@@ -966,7 +956,7 @@ test("initial workspace registers through the native Host without a Node project
   assert.equal(await f.backend.addProject(f.root), "a".repeat(24));
 });
 
-test("cross-generation native reconnect clears GUI terminals only after the old Host exited", async (t) => {
+test("cross-generation native reconnect verifies the old Host exited", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
     if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
@@ -976,13 +966,11 @@ test("cross-generation native reconnect clears GUI terminals only after the old 
   const oldTarget = { ...f.backend.desktopOwner.target, generation: oldGeneration, pid: 999999 };
   f.backend.desktopOwner.target = oldTarget;
   f.backend.nativeHostGeneration = oldGeneration;
-  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget);
   t.after(() => f.backend.closeNativeHost());
   assert.equal(f.backend.nativeHostGeneration, nextGeneration);
-  assert.equal(f.backend.guiTerminals.size, 0);
 });
 
 test("cross-generation native reconnect fails closed when old Host exit is unconfirmed", async (t) => {
@@ -999,14 +987,13 @@ test("cross-generation native reconnect fails closed when old Host exit is uncon
   };
   f.backend.desktopOwner.target = oldTarget;
   f.backend.nativeHostGeneration = oldGeneration;
-  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
   await assert.rejects(
     f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget),
     { code: "LIFECYCLE_INCOMPLETE" },
   );
-  assert.equal(f.backend.guiTerminals.size, 1);
+  assert.equal(f.backend.nativeHostGeneration, oldGeneration);
   assert.equal(f.backend.desktopOwner.target.generation, oldGeneration);
 });
 
@@ -1244,82 +1231,28 @@ for (const [command, call, request, response] of [
   });
 }
 
-test("GUI terminals use native Host commands and confirm cleanup without a Node connection", async (t) => {
-  const f = await fixture(t);
-  const request = {
-    operation: "processStart",
-    projectId: "project",
-    threadId: "thread",
-    requestId: randomUUID(),
-    guiOwned: true,
-    lifetime: "connection",
-    terminal: true,
-    tty: true,
-  };
-  const started = {
-    id: "native-terminal",
-    runtimeEpoch: "epoch",
-    shell: "sh",
-    fontFamily: "monospace",
-    fontFamilySource: "system",
-  };
-  let cleanupReads = 0;
-  const operations = [];
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.core.call");
-    assert.equal(frame.params.call, "terminal.command");
-    const params = frame.params.params;
-    operations.push(params.operation);
-    assert.equal(params.projectId, "project");
-    assert.equal(params.threadId, "thread");
-    assert.equal(params.guiOwned, true);
-    if (params.operation === "processStart") {
-      assert.equal(params.requestId, request.requestId);
-      return started;
-    }
-    if (params.operation === "processSubmission")
-      return { confirmed: true, result: { id: "wrong-terminal" } };
-    if (params.operation === "processes")
-      return { data: [{ id: "native-terminal", cleanupConfirmed: ++cleanupReads >= 3 }] };
-    if (params.operation === "processTerminate") {
-      return {};
-    }
-    assert.fail(`unexpected native terminal operation ${params.operation}`);
+test("quit waits for the window cleanup receipt, including an in-flight start", async (t) => {
+  const { backend } = await fixture(t);
+  let confirm;
+  const receipt = new Promise((resolve) => {
+    confirm = resolve;
   });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeHost());
-  f.backend.status.connected = true;
-  await assert.rejects(f.backend.terminalProcess({ ...request, operation: "processSubmission" }), {
-    code: "GUI_RESOURCE_RESPONSE_INVALID",
-    requestId: request.requestId,
+  backend.windowLeases = { settle: () => receipt };
+  let complete = false;
+  const quit = backend.prepareQuit().then(() => {
+    complete = true;
   });
-  assert.equal(f.backend.guiTerminals.size, 0);
-  assert.deepEqual(await f.backend.terminalProcess(request), started);
-  assert.equal(f.backend.guiTerminals.has("native-terminal"), true);
-  const epoch = f.backend.nativeHostEpoch;
-  f.backend.nativeHostEpoch = {};
-  await assert.rejects(
-    f.backend.terminalProcess({
-      operation: "processWrite",
-      projectId: "project",
-      threadId: "thread",
-      id: "native-terminal",
-      dataBase64: "YQ==",
-    }),
-    { code: "RESYNC_REQUIRED" },
-  );
-  f.backend.nativeHostEpoch = epoch;
-  await f.backend.settleGuiTerminals();
-  assert.deepEqual(operations, [
-    "processSubmission",
-    "processStart",
-    "processes",
-    "processTerminate",
-    "processes",
-    "processes",
-  ]);
-  assert.equal(f.backend.guiTerminals.size, 0);
+  await Promise.resolve();
+  assert.equal(complete, false);
+  confirm();
+  await quit;
+  assert.equal(complete, true);
+  backend.windowLeases = {
+    settle: async () => {
+      throw new Error("unconfirmed");
+    },
+  };
+  await assert.rejects(backend.prepareQuit(), /unconfirmed/);
 });
 
 test("native attachment verifies Host and settings without a second shell subscription", async (t) => {
@@ -2445,15 +2378,12 @@ test("a replacement generation or pending stop cannot inherit offline admission"
 
 test("offline shutdown releases local connections without reconnecting to revoke terminals", async (t) => {
   const { backend } = await fixture(t);
-  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
-  backend.terminalConnections = new NativeTerminalOwners({ options: assert.fail });
-  backend.settleGuiTerminals = assert.fail;
+  backend.windowLeases = { settle: assert.fail };
   const closed = [];
   backend.nativeHost = { close: () => closed.push("host") };
 
   await backend.shutdown({ offlineInstall: true });
   assert.deepEqual(closed, ["host"]);
-  assert.equal(backend.terminalConnections.closed, true);
   assert.equal(backend.desktopOwner.target, undefined);
 });
 
@@ -2797,4 +2727,75 @@ test("staged install still requires negotiated runtime metadata", async (t) => {
   assert.equal(probe.outcome, "UNKNOWN");
   assert.equal(probe.code, "CAPABILITY_UNAVAILABLE");
   assert.ok(f.calls.every((q) => q.method === "hello"));
+});
+
+test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
+  const f = await fixture(t);
+  const { EventEmitter } = require("node:events");
+  const module = { exports: {} };
+  let ticket;
+  const ipcMain = {
+    handle(name, handler) {
+      assert.equal(name, "areal-native:host-ticket");
+      ticket = handler;
+    },
+  };
+  require("node:vm").runInNewContext(
+    await readFile(join(__dirname, "../app/src/ipc/generated/host-ticket.cjs"), "utf8"),
+    {
+      module,
+      URL,
+      console,
+      require: (name) => (name === "electron" ? { ipcMain } : require(name)),
+    },
+  );
+  const leases = module.exports.registerHostTicket({
+    home: f.hostHome,
+    profile: f.profile,
+    waitForOwner: async () => {},
+    assertOwned: (client) => assert.equal(client.generation, f.generation),
+    trusted: (event) => assert.ok(event.sender),
+  });
+  const issued = [],
+    settled = [];
+  let valid = true;
+  f.setHandler(async ({ method, params }) => {
+    if (method === "web.ticket") {
+      issued.push(params);
+      return {
+        version: 1,
+        hostId: f.hostId,
+        generation: f.generation,
+        websocketUrl: "ws://127.0.0.1:12345/host/socket",
+        origin: params.origin,
+        ticket: "fixture",
+        expiresAt: Date.now() + 30000,
+      };
+    }
+    assert.equal(method, "desktop.core.terminals.settle");
+    settled.push(params.windowEpoch);
+    return { ...params, cleanupConfirmed: valid, terminals: 1 };
+  });
+  const first = new EventEmitter(),
+    second = new EventEmitter();
+  await assert.rejects(ticket({ sender: first }, { windowEpoch: 2 }), /takes no arguments/);
+  await ticket({ sender: first });
+  first.emit("hide");
+  await ticket({ sender: first });
+  await ticket({ sender: second });
+  assert.deepEqual(
+    issued.map((row) => row.windowEpoch),
+    [1, 1, 2],
+  );
+  assert.equal(new Set(issued.map((row) => row.clientInstanceId)).size, 1);
+  assert.deepEqual(settled, []);
+  first.emit("destroyed");
+  await leases.settle();
+  assert.deepEqual(settled.sort(), [1, 2]);
+  await ticket({ sender: second });
+  valid = false;
+  await assert.rejects(leases.settle(), /清理尚未确认/);
+  valid = true;
+  await leases.settle();
+  assert.deepEqual(settled, [1, 2, 3, 3]);
 });

@@ -139,7 +139,7 @@
     "app/src/core/desktop-ipc.cjs": 120,
     "app/src/core/external-cua.cjs": 0,
     "app/src/core/file-open.cjs": 291,
-    "app/src/core/gui-resource-contract.cjs": 47,
+    "app/src/core/gui-resource-contract.cjs": 0,
     "app/src/core/host-lifecycle.cjs": 0,
     "app/src/core/host-prerequisites.cjs": 90,
     "app/src/core/host-quit.cjs": 76,

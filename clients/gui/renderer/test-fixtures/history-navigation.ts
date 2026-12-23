@@ -101,7 +101,7 @@ const bridge: DesktopBridge = {
   chooseProjectDirectory: async () => null,
   hostInstallation: unexpectedShell,
   hostLifecycle: unexpectedShell,
-  terminalProcess: unexpectedShell,
+
   bugReport: unexpectedShell,
   exportDiagnostics: unexpectedShell,
   revealProviderKey: unexpectedShell,

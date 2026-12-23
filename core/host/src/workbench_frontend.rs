@@ -17,7 +17,6 @@ pub(super) struct Frontend {
     options: Value,
     events: mpsc::Sender<Value>,
     leases: BTreeMap<String, String>,
-    terminal_gates: BTreeMap<String, Rc<tokio::sync::Mutex<()>>>,
     callbacks: BTreeMap<String, oneshot::Sender<Result<Value>>>,
 }
 impl Connections {
@@ -147,92 +146,6 @@ impl Connections {
         }
     }
 
-    async fn frontend_terminal_command(
-        &self,
-        host: &Rc<Host>,
-        attachment: &str,
-        source: &str,
-        request: &Value,
-    ) -> Result<Value> {
-        let operation = request["operation"].as_str().context("INVALID_PARAMS")?;
-        let mutation = !matches!(
-            operation,
-            "processes" | "process" | "processOutput" | "processWait" | "processSubmission"
-        );
-        let scope = super::super::session_commands::resolve_project_scope(
-            host, source, request, mutation, false,
-        )
-        .await?;
-        let project = &scope.canonical_id;
-        let gate = {
-            let mut frontends = self.frontends.borrow_mut();
-            frontends
-                .get_mut(attachment)
-                .context("FORBIDDEN")?
-                .terminal_gates
-                .entry(format!("terminal:{project}"))
-                .or_insert_with(|| Rc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
-        let _attach = gate.lock().await;
-        let existing = {
-            let frontends = self.frontends.borrow();
-            let frontend = frontends.get(attachment).context("FORBIDDEN")?;
-            frontend
-                .leases
-                .iter()
-                .find(|(lease, id)| {
-                    id.as_str() == project
-                        && self.terminals.borrow().get(*lease).is_some_and(|session| {
-                            session.terminal
-                                && !session.desktop.get()
-                                && !session.observer.get()
-                                && session.remote_source.is_none()
-                                && session.shared_current(host)
-                        })
-                })
-                .map(|(lease, _)| lease.clone())
-        };
-        let lease = if let Some(lease) = existing {
-            lease
-        } else {
-            let attached = self
-                .workbench_attach(host, project, Some("terminal"))
-                .await?;
-            let lease = attached["lease"]
-                .as_str()
-                .context("INVALID_RESPONSE")?
-                .to_owned();
-            if let Some(frontend) = self.frontends.borrow_mut().get_mut(attachment) {
-                frontend.leases.insert(lease.clone(), project.clone());
-            } else {
-                self.workbench_detach(host, project, &lease)?;
-                anyhow::bail!("FORBIDDEN");
-            }
-            lease
-        };
-        drop(_attach);
-        let result = host
-            .gateway
-            .workbench
-            .manage_service
-            .terminal_command(host, source, &scope, &lease, request)
-            .await;
-        ensure!(
-            self.frontends
-                .borrow()
-                .get(attachment)
-                .is_some_and(|frontend| frontend.source == source
-                    && frontend.leases.get(&lease) == Some(project)),
-            "RESYNC_REQUIRED"
-        );
-        // 输入结果仅归原请求，已经确认当前附件仍是该租约的所有者。
-        if !matches!(operation, "processWrite" | "processResize") {
-            self.workbench_identity(host, project, &lease)?;
-        }
-        result
-    }
-
     async fn frontend_publish_browser(
         &self,
         host: &Rc<Host>,
@@ -328,7 +241,6 @@ impl Connections {
                 options,
                 events,
                 leases: BTreeMap::new(),
-                terminal_gates: BTreeMap::new(),
                 callbacks: BTreeMap::new(),
             },
         );
@@ -593,10 +505,6 @@ impl Connections {
                 let _: areal_protocol::host::LocalDesktopLifecycleReadParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
             }
-            "terminal.command" => {
-                let _: areal_protocol::host::LocalDesktopTerminalCommandParams =
-                    serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
-            }
             "resources.prepareCreator" => {
                 let _: areal_protocol::host::LocalDesktopCreatorParams =
                     serde_json::from_value(input.clone()).context("INVALID_PARAMS")?;
@@ -705,10 +613,6 @@ impl Connections {
         if call == "lifecycle.read" {
             let operation = input["operation"].as_str().context("INVALID_PARAMS")?;
             return super::workbench_lifecycle::read_request(host, &source, operation, input).await;
-        }
-        if call == "terminal.command" {
-            return Box::pin(self.frontend_terminal_command(host, attachment, &source, input))
-                .await;
         }
         if call == "resources.prepareCreator" {
             return host
@@ -864,37 +768,6 @@ impl Connections {
             }
             _ => anyhow::bail!("FORBIDDEN"),
         }
-    }
-}
-
-impl Connections {
-    pub(crate) fn frontend_close_terminals(&self, host: &Host, source: &str) -> Result<Value> {
-        host.migration.source_profile(source)?;
-        let mut leases = Vec::new();
-        for (lease, session) in self.terminals.borrow().iter() {
-            if !session.terminal
-                || session.desktop.get()
-                || session.observer.get()
-                || session.remote_source.is_some()
-            {
-                continue;
-            }
-            let registration = host
-                .slots
-                .borrow()
-                .get(&session.project_id)
-                .map(|slot| slot.registration.clone());
-            if let Some(registration) = registration
-                && host.migration.credential_source(&registration)?.as_deref() == Some(source)
-            {
-                leases.push((lease.clone(), session.project_id.clone()));
-            }
-        }
-        let closed = !leases.is_empty();
-        for (lease, project) in leases {
-            self.workbench_detach(host, &project, &lease)?;
-        }
-        Ok(json!({"closed":closed}))
     }
 }
 

@@ -516,7 +516,7 @@ function startDesktop() {
           const { registerHostTicket } = /** @type {typeof import('../ipc/host-ticket')} */ (
             require("../ipc/generated/host-ticket.cjs")
           );
-          registerHostTicket({
+          const windowLeases = registerHostTicket({
             home: serviceOptions.hostHome,
             profile: app.getPath("userData"),
             waitForOwner: () => serviceBackend.waitForHostTicketOwner(),
@@ -529,6 +529,7 @@ function startDesktop() {
           startupTraceMain.finish("ok");
 
           const serviceBackend = new SharedCoreBackend({
+            windowLeases,
             app,
             ...serviceOptions,
             applicationOwner,

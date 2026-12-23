@@ -367,6 +367,12 @@ impl ScopedSurfacePrincipal {
         let method = raw["method"].as_str().unwrap_or_default();
         let params = &raw["params"];
         let op = params["operation"].as_str().unwrap_or_default();
+        if params.get("guiOwned").is_some()
+            || params.get("windowEpoch").is_some()
+            || params.get("clientInstanceId").is_some()
+        {
+            return false;
+        }
         if self.surface == Surface::Settings {
             return self.settings_allows(host, raw);
         }

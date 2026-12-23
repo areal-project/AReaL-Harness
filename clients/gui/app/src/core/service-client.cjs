@@ -14,15 +14,7 @@ const {
   hostEnvironment,
 } = require("@areal/client/node");
 /** @type {typeof import("./native-host-transport")} */
-const {
-  NativeTerminalOwners,
-  createNativeHostTransport,
-} = require("./generated/native-host-transport.cjs");
-const {
-  readGuiProcesses,
-  readGuiThreadIdentity,
-  readGuiProcessResponse,
-} = require("./gui-resource-contract.cjs");
+const { createNativeHostTransport } = require("./generated/native-host-transport.cjs");
 const { checkHostPrerequisites } = require("./host-prerequisites.cjs");
 // 仅限安装前的只读探测。已提交的停机操作必须按原请求核实，不能用超时作离线授权。
 /** @template T @param {Promise<T>} read */
@@ -85,18 +77,18 @@ function previousHostExited(previousTarget, transport) {
   }
 }
 /** @typedef {import('./host-quit.cjs').Notify} Notify */
-/** @typedef {{projectId:string,threadId:string,id:string,epoch:object}} GuiTerminal */
 /** @typedef {import('@areal/client/node').LifecycleReply} LifecycleReply */
 /** @typedef {import('@areal/workbench/desktop-contract/shared').LifecycleViewOperation} ViewOperation */
 /** @typedef {{stopped:boolean,operation:ViewOperation}} HostLifecycleResult */
 /** @typedef {Pick<import('@areal/client/node').HostTarget,'home'|'hostId'|'generation'>} Target */
-/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,configHome?:string,canStartHost?:()=>boolean,showMessageBox?:Notify,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onConnected?:(backend:SharedCoreBackend)=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
+/** @typedef {Omit<Partial<ReturnType<typeof import('./service-config.cjs').serviceOptions>>,'home'> & {home:string,windowLeases?:ReturnType<typeof import("../ipc/host-ticket").registerHostTicket>,configHome?:string,canStartHost?:()=>boolean,showMessageBox?:Notify,app:Pick<Electron.App,'getPath'> & Partial<Pick<Electron.App,'isPackaged'|'getAppPath'>>,onChange?:()=>void,onConnected?:(backend:SharedCoreBackend)=>void,onNotification?:(value:unknown)=>void,prerequisiteCheck?:typeof checkHostPrerequisites}} SharedBackendOptions */
 class SharedCoreBackend {
   /** @param {SharedBackendOptions} options */
   constructor({
     app,
     onChange = () => {},
     onNotification,
+    windowLeases,
     prerequisiteCheck = checkHostPrerequisites,
     canStartHost,
     showMessageBox,
@@ -135,6 +127,7 @@ class SharedCoreBackend {
     this.nativeNetworkSettingsVerified = false;
     this.prerequisiteCheck = prerequisiteCheck;
     this.onNotification = onNotification;
+    this.windowLeases = windowLeases;
     /** @type {Notify} */
     this.showMessageBox =
       showMessageBox ??
@@ -163,15 +156,10 @@ class SharedCoreBackend {
     this.archiving = undefined;
     /** @type {import("node:fs").Stats|undefined} */
     this.pendingGuiHome = undefined;
-    /** @type {Map<string,GuiTerminal>} */
-    this.guiTerminals = new Map();
-    this.terminalConnections = NativeTerminalOwners.forOwner(this);
-    /** @type {Set<Promise<unknown>>} */
-    this.guiTerminalStarts = new Set();
     // 只保留界面投影与本次连接资源。跨进程恢复始终查询 Rust 持有的原意图。
     /** @type {Map<string, LifecycleReply>} */
     this.lifecycleViews = new Map();
-    /** @type {Map<string,InstanceType<typeof NativeTerminalOwners>>} */
+    /** @type {Map<string,Awaited<ReturnType<typeof createNativeHostTransport>>|undefined>} */
     this.hostStopResources = new Map();
     /** @type {Promise<HostLifecycleResult>|undefined} */
     this.hostStopInFlight = undefined;
@@ -262,20 +250,9 @@ class SharedCoreBackend {
     if (
       previousGeneration &&
       previousGeneration !== transport.generation &&
-      this.guiTerminals.size
-    ) {
-      if (!previousHostExited(originalTarget, transport)) {
-        throw Object.assign(new Error("旧 Host 代际退出未确认，拒绝清理 GUI 终端"), {
-          code: "LIFECYCLE_INCOMPLETE",
-        });
-      }
-      this.guiTerminals.clear();
-    } else if (previousGeneration === transport.generation) {
-      // 同一 Host 代际的瞬态重连保留终端句柄，但绑定到新传输 epoch。
-      for (const terminal of this.guiTerminals.values()) terminal.epoch = epoch;
-    }
-    if (this.terminalConnections.closed)
-      this.terminalConnections = NativeTerminalOwners.forOwner(this);
+      !previousHostExited(originalTarget, transport)
+    )
+      throw Object.assign(new Error("旧 Host 代际退出未确认"), { code: "LIFECYCLE_INCOMPLETE" });
     this.nativeHostGeneration = transport.generation;
     this.verifiedDesktopHost = { hostId: transport.hostId, generation: transport.generation };
     this.identity = `${transport.hostId}:${transport.generation}`;
@@ -315,7 +292,7 @@ class SharedCoreBackend {
   disconnected() {
     this.verifiedDesktopHost = undefined;
     this.closeNativeHost();
-    this.terminalConnections.close();
+
     const message = "后台服务已断开，请重新连接";
     this.connectionState = { state: "unavailable", message };
     this.status = { ...this.status, connected: false };
@@ -611,81 +588,6 @@ class SharedCoreBackend {
     )
       throw new Error("Invalid native project registration");
     return result.projectId;
-  }
-  /** @param {Record<string,unknown>} request */
-  async nativeGuiTerminalCommand(request) {
-    const epoch = this.nativeHostEpoch;
-    try {
-      const value = await this.nativeHostCall("terminal.command", {
-        ...request,
-        guiOwned: true,
-      });
-      if (!epoch || this.nativeHostEpoch !== epoch)
-        throw Object.assign(new Error("Original terminal attachment changed"), {
-          code: "RESYNC_REQUIRED",
-        });
-      return value;
-    } catch (error) {
-      const semantics = commandSemantics("manage", request);
-      if (semantics.effect === "mutation" && record(error)) {
-        error.requestId ??= request.requestId;
-        const code = String(error.code ?? "");
-        if (
-          !error.outcome &&
-          !["COMMAND_FAILED", "INVALID_PARAMS", "FORBIDDEN", "CORE_INCOMPATIBLE"].includes(code)
-        )
-          error.submissionUnknown = true;
-      }
-      throw error;
-    }
-  }
-  /** @param {import('@areal/workbench/shell-ipc').TerminalRequest} request */
-  async terminalProcess(request) {
-    if (this.disposed || !this.status.connected || !this.nativeHostEpoch)
-      throw new Error("原终端连接不可用");
-    this.assertLifecycleScope("manage", request);
-    const epoch = this.nativeHostEpoch;
-    const owner = "id" in request ? this.guiTerminals.get(request.id) : undefined;
-    if (request.guiOwned !== true && !owner)
-      throw Object.assign(new Error("缺少原窗口终端归属"), { code: "INVALID_DESKTOP_REQUEST" });
-    if (
-      "id" in request &&
-      (!owner ||
-        owner.epoch !== epoch ||
-        owner.projectId !== request.projectId ||
-        owner.threadId !== request.threadId)
-    )
-      throw Object.assign(new Error("原终端连接已改变"), {
-        code: "RESYNC_REQUIRED",
-        submissionUnknown: false,
-      });
-    /** @type {Record<string,unknown>} */
-    const params = { ...request };
-    const semantics = commandSemantics("manage", params);
-    if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
-    const recovery = request.operation === "processSubmission";
-    const starting = request.operation === "processStart" || recovery;
-    const scope = starting ? readGuiThreadIdentity(request) : undefined;
-    const pending = this.nativeGuiTerminalCommand(params).then((value) => {
-      if (epoch !== this.nativeHostEpoch)
-        throw Object.assign(new Error("原终端连接已改变"), {
-          code: "RESYNC_REQUIRED",
-          submissionUnknown: semantics.effect === "mutation",
-          requestId: params.requestId,
-        });
-      if (scope) {
-        const response = readGuiProcessResponse(value, params.requestId, request);
-        if (response.confirmed && !this.guiTerminals.has(response.id))
-          this.guiTerminals.set(response.id, { ...scope, id: response.id, epoch });
-      }
-      return value;
-    });
-    if (starting) this.guiTerminalStarts.add(pending);
-    try {
-      return await pending;
-    } finally {
-      this.guiTerminalStarts.delete(pending);
-    }
   }
   /** @param {string} name @param {Record<string,unknown>} request @returns {Promise<unknown>} */
   async command(name, request) {
@@ -1098,14 +1000,11 @@ class SharedCoreBackend {
       targetHostId: view.targetHostId,
     };
     this.lifecycleViews.set(id, projection);
-    const connections = this.hostStopResources.get(id);
-    if (view.stopped && connections && connections === this.terminalConnections) {
-      await Promise.allSettled(this.guiTerminalStarts);
-      connections.close();
-      if (connections === this.terminalConnections) {
-        this.guiTerminals.clear();
+    if (view.stopped) {
+      if (view.targetHostId && view.targetGeneration)
+        this.windowLeases?.stopped(view.targetHostId, view.targetGeneration);
+      if (this.hostStopResources.has(id) && this.hostStopResources.get(id) === this.nativeHost)
         this.disconnected();
-      }
     }
     if (view.settled) this.hostStopResources.delete(id);
     if (this.latestLifecycle === projection) {
@@ -1146,7 +1045,7 @@ class SharedCoreBackend {
     const id =
       requestId ?? (same && !previous.settled ? previous.requestId : undefined) ?? randomUUID();
     this.clearReconnect();
-    const connections = this.terminalConnections;
+    const connections = this.nativeHost;
     const submission = this.lifecycleCommand(
       "settle",
       [
@@ -1193,53 +1092,6 @@ class SharedCoreBackend {
         requestId: this.latestLifecycle?.requestId,
       });
   }
-  async settleGuiTerminals() {
-    // Main has closed GUI admission, but a create or receipt lookup accepted
-    // before quit can still acquire a handle. Wait for both before cleanup.
-    // Keep unknown outcomes visible; never replay a create.
-    const starts = await Promise.allSettled(this.guiTerminalStarts);
-    /** @type {PromiseSettledResult<void>[]} */
-    const results = [];
-    // Terminals in one Thread share its mutation journal. Parallel terminate
-    // calls can reject each other as unresolved submissions during normal quit.
-    // Continue checking every owned handle even when one cleanup fails.
-    for (const terminal of Array.from(this.guiTerminals.values())) {
-      try {
-        if (!this.status.connected || terminal.epoch !== this.nativeHostEpoch)
-          throw new Error("后台已断开，GUI 终端清理未确认，请从后台资源入口检查");
-        /** @param {string} operation @param {boolean} [mutation] */
-        const call = (operation, mutation = false) =>
-          this.nativeGuiTerminalCommand({
-            projectId: terminal.projectId,
-            threadId: terminal.threadId,
-            id: terminal.id,
-            operation,
-            ...(mutation ? { requestId: randomUUID() } : {}),
-          });
-        const readTerminal = async () =>
-          readGuiProcesses(await call("processes")).find((p) => p.id === terminal.id);
-        const before = await readTerminal();
-        if (!before) throw new Error("找不到 GUI 终端，无法确认资源清理");
-        if (!before.cleanupConfirmed) {
-          await call("processTerminate", true);
-          const deadline = Date.now() + 15000;
-          for (;;) {
-            const current = await readTerminal();
-            if (!current) throw new Error("找不到 GUI 终端，无法确认资源清理");
-            if (current.cleanupConfirmed) break;
-            if (Date.now() >= deadline) throw new Error("GUI 终端资源清理尚未确认");
-            await require("node:timers/promises").setTimeout(100);
-          }
-        }
-        this.guiTerminals.delete(terminal.id);
-        results.push({ status: "fulfilled", value: undefined });
-      } catch (reason) {
-        results.push({ status: "rejected", reason });
-      }
-    }
-    const failed = [...starts, ...results].find((result) => result.status === "rejected");
-    if (failed) throw failed.reason;
-  }
   async completeApplicationQuit() {
     await Promise.all(this.handoffs);
   }
@@ -1270,7 +1122,7 @@ class SharedCoreBackend {
     if (this.connecting) await this.connecting.catch(() => {});
   }
   async prepareQuit() {
-    await this.settleGuiTerminals();
+    await this.windowLeases?.settle();
   }
   async shutdown({ offlineInstall = false } = {}) {
     if (this.shutdownPromise) return this.shutdownPromise;
@@ -1280,10 +1132,10 @@ class SharedCoreBackend {
     return (this.shutdownPromise = (async () => {
       try {
         // 离线安装只断开本端，不伪造远端终端清理回执。
-        if (!offlineInstall) await this.settleGuiTerminals();
+        if (!offlineInstall) await this.windowLeases?.settle();
       } finally {
         this.closeNativeHost();
-        this.terminalConnections.close({ localOnly: offlineInstall });
+
         await this.desktopOwner.finish();
       }
     })());

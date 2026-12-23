@@ -3151,6 +3151,8 @@ async fn loopback_attention_read_and_interaction_respond_share_connection_token_
                 .host
                 .loopback
                 .ticket(areal_protocol::host::LocalWebTicketParams {
+                    client_instance_id: None,
+                    window_epoch: None,
                     expected_generation: f.host.identity.generation.clone(),
                     origin: "areal-ui://app".into(),
                     profile: None,

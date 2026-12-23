@@ -45,7 +45,6 @@ add("shell", "系统保存诊断文件", "exportDiagnostics");
 add("shell", "显式读取本机供应商密钥", "revealProviderKey");
 add("shell", "选择插件包并消费本机选择票据", "pluginArchive");
 
-add("shell", "原窗口的终端租约与进程控制", "terminalProcess");
 add("shell", "本机后台连接与应用退出", "hostLifecycle");
 add("shell", "安装或卸载本机 Host", "hostInstallation");
 

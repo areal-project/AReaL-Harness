@@ -3202,7 +3202,7 @@ fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions
         "remote.gateway.subscribe",
         "desktop.core.subscribe",
         "desktop.core.callback",
-        "desktop.core.terminals.close",
+        "desktop.core.terminals.settle",
         "host.stop",
         "gui.attach",
         "gui.importSecret",

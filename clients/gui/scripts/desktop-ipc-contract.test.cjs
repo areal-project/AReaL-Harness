@@ -88,6 +88,7 @@ function union(...sets) {
   return new Set(sets.flatMap((set) => [...set]));
 }
 function assertChannels(contract, main, preload) {
+  assert.equal(contract.DesktopInvokeArguments.keys.has("areal-core:terminal-process"), false);
   const registered = calls(main, [
     "handle",
     "handleDesktopIpc",

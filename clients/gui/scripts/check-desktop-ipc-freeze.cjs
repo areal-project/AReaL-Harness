@@ -92,6 +92,11 @@ function main() {
       : null;
     if (rebaseline?.base === base)
       added = added.filter((entry) => !(rebaseline.ipcAdded ?? []).includes(entry));
+    const contract = fs.readFileSync(
+      path.join(root, workbench, "client/desktop-contract.ts"),
+      "utf8",
+    );
+    if (contract.includes("areal-core:terminal-process")) added.push("retired terminal IPC");
     if (added.length) {
       console.error(`Desktop IPC freeze violation against ${base}:\n${added.sort().join("\n")}`);
       process.exitCode = 1;

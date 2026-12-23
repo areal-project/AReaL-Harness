@@ -176,7 +176,7 @@ const desktopBridge = {
   bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
   exportDiagnostics: (request) => invokeDesktop("areal-core:export-diagnostics", request),
   revealProviderKey: (request) => invokeDesktop("areal-core:reveal-provider-key", request),
-  terminalProcess: (request) => invokeDesktop("areal-core:terminal-process", request),
+
   hostLifecycle: (request) => invokeDesktop("areal-core:host-lifecycle", request),
   hostInstallation: (request) => invokeDesktop("areal-core:host-installation", request),
   pluginArchive: (request) => invokeDesktop("areal-core:plugin-archive", request),

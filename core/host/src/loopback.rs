@@ -176,6 +176,7 @@ fn random_secret() -> Result<String> {
 }
 
 struct Ticket {
+    window: Option<super::window_terminals::Key>,
     profile: Option<String>,
     desktop: Option<DesktopTicketKind>,
     device_id: Option<String>,
@@ -283,6 +284,8 @@ impl Loopback {
     ) -> Result<LocalWebTicketResult> {
         self.issue(
             LocalWebTicketParams {
+                client_instance_id: None,
+                window_epoch: None,
                 origin: NSH_ORIGIN.into(),
                 expected_generation: generation,
                 profile: None,
@@ -326,6 +329,17 @@ impl Loopback {
             input.origin == endpoint.origin || desktop.is_some(),
             wire::error("invalidOrigin", "origin is not allowed")
         );
+        let window = match (input.client_instance_id.as_deref(), input.window_epoch) {
+            (None, None) => None,
+            (Some(client), Some(epoch))
+                if matches!(desktop, Some(DesktopTicketKind::Electron))
+                    && input.profile.is_some()
+                    && device_id.is_none() =>
+            {
+                Some(super::window_terminals::Key::new(client, epoch)?)
+            }
+            _ => anyhow::bail!("INVALID_PARAMS"),
+        };
         let mut tickets = self.tickets.borrow_mut();
         tickets.retain(|_, ticket| ticket.deadline > Instant::now());
         ensure!(
@@ -336,6 +350,7 @@ impl Loopback {
         tickets.insert(
             storage::digest(ticket.as_bytes()),
             Ticket {
+                window,
                 profile: input.profile,
                 desktop,
                 device_id,
@@ -902,7 +917,11 @@ async fn connection(
     }
     let mut changes = host.changes.subscribe();
     let Ticket {
-        device_id, desktop, ..
+        device_id,
+        desktop,
+        window,
+        profile,
+        ..
     } = host
         .loopback
         .consume(&hello.ticket, &origin, &hello.expected_generation)?;
@@ -999,6 +1018,22 @@ async fn connection(
         ),
     })
     .transpose()?;
+    if let Some(key) = window {
+        ensure!(
+            device_id.is_none()
+                && writer.is_some()
+                && matches!(desktop, Some(DesktopTicketKind::Electron)),
+            "FORBIDDEN"
+        );
+        let source = host
+            .migration
+            .navigation_source_id(Path::new(profile.as_deref().context("FORBIDDEN")?))?
+            .context("FORBIDDEN")?;
+        host.gateway
+            .workbench
+            .windows
+            .bind(key, source, &connection_id)?;
+    }
     if device_id.is_none()
         && writer.is_some()
         && !cookie

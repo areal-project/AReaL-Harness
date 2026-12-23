@@ -253,6 +253,8 @@ pub(super) async fn request(
                         .authenticate(&endpoint.origin, &params)?;
                     let mut ticket = host.loopback.mint_ticket(
                         LocalWebTicketParams {
+                            client_instance_id: None,
+                            window_epoch: None,
                             origin: endpoint.origin.clone(),
                             expected_generation: host.identity.generation.clone(),
                             profile: None,

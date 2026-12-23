@@ -291,14 +291,6 @@ export function registerDesktopIpcHandlers(deps: DesktopIpcHandlerDeps) {
   );
 
   handleDesktopIpc(
-    "areal-core:terminal-process",
-    shellHandler("terminalProcess", async (params) =>
-      params.operation === "owns"
-        ? serviceBackend.guiTerminals.has(params.id)
-        : serviceBackend.terminalProcess(params),
-    ),
-  );
-  handleDesktopIpc(
     "areal-core:host-installation",
     shellHandler("hostInstallation", (params) =>
       serviceBackend.hostInstallation(params.operation, requestStopService),

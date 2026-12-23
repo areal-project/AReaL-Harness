@@ -3335,6 +3335,7 @@ impl ManageService {
         let mut combined = result_val.as_object().cloned().unwrap_or_default();
         combined.insert("argv".into(), process["argv"].clone());
         combined.insert("closed".into(), json!(cleanup_confirmed));
+        combined.insert("cleanupConfirmed".into(), json!(cleanup_confirmed));
         let controls = process["inputs"].as_array().map(|a| a.len()).unwrap_or(0);
         combined.insert("controls".into(), json!(controls));
         if let Some(shell) = shell_from_managed_argv(&process["argv"]) {

@@ -2208,6 +2208,8 @@ async fn check_workspace_media() {
             .host
             .loopback
             .ticket(LocalWebTicketParams {
+                client_instance_id: None,
+                window_epoch: None,
                 profile: Some(profile.display().to_string()),
                 origin: ELECTRON_ORIGIN.into(),
                 expected_generation: endpoint.generation.clone(),
@@ -5189,3 +5191,6 @@ async fn create_capability_rejection_requires_an_absent_original_command() {
         }
     }).await;
 }
+
+#[path = "window_terminal_tests.rs"]
+mod window_terminal_tests;

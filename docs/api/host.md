@@ -210,7 +210,9 @@ GUI 来源的新项目登记由 Host 生成首次 `LaunchInputs`，不等待 Nod
 
 项目外目录的 `projectless` 命令与本机附件的 `projectless.command` 共用 Rust Host 所有者。Host 先将原 requestId 和规范目录写入来源的预约文件，再创建目录与登记项目；重复请求只能恢复原目录，不能改绑，已有普通项目目录不能被转成项目外任务。预约与登记跨异步调用串行处理。模型目录复用 Host 的配置与订阅投影，响应不含端点或凭据值。
 
-本机附件的 `terminal.command` 将 GUI 终端的创建、读取、控制与原提交核对交给 Host；执行目录沿已登记的 Thread 归属解析，专用 Core 租约只归原附件。GUI 的 turn/thread 回收选项仍映射到 Core 的连接生命周期，窗口断开即撤销租约。重复创建只核对原回执，不再次启动进程；退出前须确认已登记进程的清理状态。
+Electron Main 为每个 WebContents 分配正整数 `windowEpoch`，与本次应用实例的随机 `clientInstanceId` 一起绑定到一次性 `web.ticket`。Host 从认证票据取得这两个字段。Renderer 通过带 `guiOwned: true` 的 `manage.command` 和 `manage.read` 操作终端。已登记的 Thread 决定执行工作区。Host 按窗口和项目独占 Core 连接。启动响应丢失时，用原请求 ID 查询 `processSubmission`。其他窗口可核对已清理的历史回执，不能接管运行中的句柄。
+
+隐藏窗口保留连接。最后一条连接断开后，原窗口可在 30 秒内重领取租约。销毁或退出时，经 Unix 控制连接以原 Host 代际和窗口身份调用 `desktop.core.terminals.settle`。Host 关闭该窗口代际的新准入，等待在途启动完成，同时释放专用连接，再核对 Core 清理回执。只有 `cleanupConfirmed: true` 才能确认成功。取消式 Host 停机仍需独立核对项目退出回执。
 
 显式新建终端可按需唤醒空闲休眠的项目，保留手动停止状态。创建尚未发出时，关闭标签会取消启动。已发出但结果未知时，须先查原请求。
 

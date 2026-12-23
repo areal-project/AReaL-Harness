@@ -76,6 +76,7 @@ pub(super) struct Supervisor {
     >,
     feedback: super::feedback::Feedback,
     trajectory: Rc<super::trajectory::Trajectory>,
+    pub(super) windows: super::window_terminals::Registry,
     pub(super) side_owners: super::side_owners::SideWindowOwners,
     workspace_ops: super::workspace_ops::WorkspaceOps,
     pub(super) manage_service: super::manage_service::ManageService,
@@ -477,6 +478,7 @@ impl Supervisor {
     }
 
     pub(super) fn disconnect_connection(&self, host: &Rc<Host>, connection: &str) {
+        self.windows.disconnect(host, connection);
         self.side_owners.disconnect(host, connection);
     }
 }
@@ -555,6 +557,14 @@ pub(super) async fn backend_command(
     principal: &str,
     request: &Value,
 ) -> Result<Value> {
+    backend_command_for(host, principal, request, "").await
+}
+pub(super) async fn backend_command_for(
+    host: &Rc<Host>,
+    principal: &str,
+    request: &Value,
+    connection: &str,
+) -> Result<Value> {
     let command = request["commandId"].as_str().context("INVALID_PARAMS")?;
     let command = uuid::Uuid::parse_str(command)
         .context("INVALID_PARAMS")?
@@ -624,6 +634,12 @@ pub(super) async fn backend_command(
             (value.clone(), value)
         }
         _ => bail!("methodNotFound"),
+    };
+    let window = terminal_owner(host, connection, method, &params)?;
+    let digest_params = if let Some(owner) = &window {
+        json!([owner.digest_scope(), digest_params])
+    } else {
+        digest_params
     };
     let digest =
         areal_local_service::storage::digest(&serde_json::to_vec(&json!([method, digest_params]))?);
@@ -755,6 +771,8 @@ pub(super) async fn backend_command(
     } else if native_task {
         payload["sourceId"] = json!(source);
         super::task_catalog::command(host, &payload).await
+    } else if let Some(owner) = window {
+        owner.execute(host, payload).await
     } else if native_manage {
         host.gateway
             .workbench
@@ -1084,7 +1102,7 @@ pub(super) async fn backend_read(
     principal: &str,
     request: &Value,
 ) -> Result<Value> {
-    backend_read_with_scope(host, principal, request, false).await
+    backend_read_with_scope(host, principal, request, false, "").await
 }
 
 pub(super) async fn backend_read_with_scope(
@@ -1092,6 +1110,7 @@ pub(super) async fn backend_read_with_scope(
     principal: &str,
     request: &Value,
     desktop_directory: bool,
+    connection: &str,
 ) -> Result<Value> {
     let method = request["method"].as_str().context("INVALID_PARAMS")?;
     let mut params = match method {
@@ -1181,6 +1200,11 @@ pub(super) async fn backend_read_with_scope(
         return super::worktree_catalog::read(host, &source, params).await;
     }
     if method == "manage.read" {
+        if let Some(owner) = terminal_owner(host, connection, method, &params)? {
+            let value = owner.execute(host, params).await?;
+            validate_backend_result(method, &value)?;
+            return Ok(value);
+        }
         params.as_object_mut().unwrap().remove("sourceId");
         let value = host
             .gateway
@@ -1194,6 +1218,29 @@ pub(super) async fn backend_read_with_scope(
     bail!("methodNotFound")
 }
 
+fn terminal_owner(
+    host: &Host,
+    connection: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Option<Rc<super::window_terminals::Window>>> {
+    if !matches!(method, "manage.command" | "manage.read")
+        || !params["operation"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("process"))
+    {
+        return Ok(None);
+    }
+    let owner = host.gateway.workbench.windows.owner(connection, params)?;
+    if params["operation"] == "processStart" {
+        ensure!(
+            params["argv"].is_array() != (params["terminal"] == true),
+            "INVALID_PARAMS"
+        );
+        ensure!(params["terminal"] != true || owner.is_some(), "FORBIDDEN");
+    }
+    Ok(owner)
+}
 fn validate_backend_result(method: &str, value: &Value) -> Result<()> {
     match method {
         "tasks.read" => {

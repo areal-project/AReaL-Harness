@@ -28,9 +28,6 @@ export type DesktopInvokeArguments = {
   "areal-core:bug-report": [request: unknown];
   "areal-core:export-diagnostics": [request: unknown];
   "areal-core:reveal-provider-key": [request: unknown];
-  "areal-core:terminal-process": [
-    request: import("./shell-ipc.js").ShellRequests["terminalProcess"],
-  ];
   "areal-core:host-lifecycle": [request: import("./shell-ipc.js").ShellRequests["hostLifecycle"]];
   "areal-core:host-installation": [
     request: import("./shell-ipc.js").ShellRequests["hostInstallation"],
