@@ -1070,7 +1070,9 @@ export class DesktopHostOwner {
         appRunId: hello.appRunId,
         version: hello.executableVersion,
         bundleDigest: hello.stagedRuntime ? hello.bundleDigest : undefined,
-        runtimeMetadata: client.capabilities.includes("runtimeMetadataV1"),
+        // 旧版或测试夹具可能省略 capabilities。缺省视为不支持运行时元数据，
+        // 后续的身份校验仍会按其余权威字段继续执行。
+        runtimeMetadata: client.capabilities?.includes("runtimeMetadataV1") ?? false,
         executableDigest: client.identity!.executableDigest,
       };
       this.assertOwned(client);

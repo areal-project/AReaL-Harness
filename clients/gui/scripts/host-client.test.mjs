@@ -2927,6 +2927,8 @@ exit 0
   await loser.connect(winner, home, binary);
   assert.equal(missedAfterExit, true);
   assert.equal(loser.target.pid, 42);
+  // 旧 Host 握手可能省略 capabilities，附着应将其视为不支持元数据并继续完成。
+  assert.equal(loser.target.runtimeMetadata, false);
 });
 
 test("attach distinguishes a newer prepared or refused offer from an unsettled apply", async () => {
