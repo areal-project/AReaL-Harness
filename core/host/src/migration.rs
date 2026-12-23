@@ -168,6 +168,30 @@ impl Record {
             prior_boot_adoptions: Vec::new(),
         }
     }
+    fn navigation_alias(
+        &self,
+        registration: &ProjectRegistration,
+        binding: Option<&Binding>,
+    ) -> Result<(String, bool)> {
+        let own_alias = match &registration.source {
+            ProjectSource::Gui {
+                profile,
+                legacy_project_id,
+            } if profile == &self.source.profile => Some(legacy_project_id),
+            _ => None,
+        };
+        if let Some(binding) = binding {
+            ensure!(
+                own_alias.is_none_or(|alias| binding.alias.legacy_project_id == *alias),
+                "sourceConflict: navigation alias changed"
+            );
+            return Ok((binding.alias.legacy_project_id.clone(), true));
+        }
+        Ok(match own_alias {
+            Some(alias) => (alias.clone(), true),
+            None => (workbench_fallback_id(registration), false),
+        })
+    }
     fn registration_receipt(&self, id: &str) -> Option<Value> {
         (self.phase == Phase::Registered && self.request_id == id).then(|| json!({"requestId":id,"method":"gui.registerSource","state":"completed","result":{"sourceId":self.source_id}}))
     }
@@ -679,12 +703,45 @@ impl Migration {
         }
         Ok(false)
     }
-    pub fn reserved(&self, registration: &ProjectRegistration) -> Result<bool> {
-        Ok(self.records()?.iter().any(|r| {
-            r.bindings.iter().any(|b| {
+    pub fn check_registration_reservations<'a>(
+        &self,
+        registration: &ProjectRegistration,
+        current: impl Iterator<Item = &'a ProjectRegistration> + Clone,
+    ) -> Result<()> {
+        for record in self.records()? {
+            if record.bindings.iter().any(|b| {
                 b.project_id == registration.project_id || b.data_dir == registration.data_dir
-            })
-        }))
+            }) {
+                return Err(error(
+                    "migrationConflict",
+                    "project ID or Store is reserved by a GUI import",
+                ));
+            }
+            // 读写两侧使用同一套来源别名，包含 CLI 的 projectId 回退与已导入的绑定。
+            let (alias, _) = record.navigation_alias(registration, None)?;
+            let mut imported = BTreeSet::new();
+            for binding in &record.bindings {
+                if binding.alias.legacy_project_id == alias {
+                    return Err(error(
+                        "aliasConflict",
+                        "navigation alias reserved by a GUI import",
+                    ));
+                }
+                imported.insert(&binding.project_id);
+            }
+            for other in current.clone() {
+                if other.project_id != registration.project_id
+                    && !imported.contains(&other.project_id)
+                    && record.navigation_alias(other, None)?.0 == alias
+                {
+                    return Err(error(
+                        "aliasConflict",
+                        "navigation alias already binds another project",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
     pub fn operation(&self, id: &str) -> Result<Option<Value>> {
         for r in self.records()? {
@@ -2095,23 +2152,7 @@ impl Migration {
                     .bindings
                     .iter()
                     .find(|binding| binding.project_id == registration.project_id);
-                let own_alias = match &registration.source {
-                    ProjectSource::Gui {
-                        profile,
-                        legacy_project_id,
-                    } if profile == &record.source.profile => Some(legacy_project_id.clone()),
-                    _ => None,
-                };
-                if let (Some(binding), Some(alias)) = (binding, own_alias.as_ref()) {
-                    ensure!(
-                        binding.alias.legacy_project_id == *alias,
-                        "sourceConflict: navigation alias changed"
-                    );
-                }
-                let alias = binding
-                    .map(|binding| binding.alias.legacy_project_id.clone())
-                    .or_else(|| own_alias.clone())
-                    .unwrap_or_else(|| workbench_fallback_id(registration));
+                let (alias, owned) = record.navigation_alias(registration, binding)?;
                 ensure!(
                     aliases.insert(alias.clone()),
                     "sourceConflict: navigation alias collision"
@@ -2131,7 +2172,7 @@ impl Migration {
                 bindings.push(NavigationBinding {
                     project_id: registration.project_id.clone(),
                     alias,
-                    owned: binding.is_some() || own_alias.is_some(),
+                    owned,
                     logical_project_id,
                     projectless: binding
                         .is_some_and(|binding| binding.projectless_request_id.is_some()),

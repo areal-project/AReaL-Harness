@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Client, ProjectSource};
 use fs2::FileExt;
 #[test]
 fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
@@ -63,7 +64,7 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
 
     // 两个客户端登记不能共享同一个 dataDir 却使用不同 canonical projectId。
     let duplicate = ProjectRegistration {
-        project_id: "gui-twin".into(),
+        project_id: "duplicate-store".into(),
         source: ProjectSource::Cli,
         ..registration.clone()
     };
@@ -108,7 +109,134 @@ async fn project_registration_is_idempotent_and_rejects_duplicate_data_dir_befor
     );
     assert_eq!(host.registrations().len(), 2);
 }
-use crate::{Client, ProjectSource};
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() {
+    for gui_first in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let host = schedules::tests::fixture(root.path());
+        host.slots.borrow_mut().clear();
+        let base = root.path().canonicalize().unwrap();
+        let profile = base.join("profile");
+        let core = base.join("core");
+        for path in [&profile, &core, &host.home.join("host/projects")] {
+            storage::private_dir(path).unwrap();
+        }
+        host.migration.register_source(serde_json::from_value(json!({
+            "requestId":uuid::Uuid::new_v4(),
+            "expectedGeneration":host.identity.generation,
+            "source":{"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")}
+        })).unwrap()).unwrap();
+        let alias = "a".repeat(24);
+        let cli = ProjectRegistration {
+            project_id: alias.clone(),
+            workspace: base.join("workspace"),
+            data_dir: host.home.join("cli-state"),
+            source: ProjectSource::Cli,
+            default_binding: false,
+        };
+        let gui = ProjectRegistration {
+            project_id: uuid::Uuid::new_v4().to_string(),
+            data_dir: core.join(&alias).join("state"),
+            source: ProjectSource::Gui {
+                profile,
+                legacy_project_id: alias,
+            },
+            ..cli.clone()
+        };
+        let (first, second) = if gui_first { (gui, cli) } else { (cli, gui) };
+        let request = |registration| Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration,
+            bind_existing: false,
+        };
+        assert_eq!(
+            host.register(request(first.clone())).await.unwrap()["created"],
+            true
+        );
+        assert_eq!(
+            host.register(request(first.clone())).await.unwrap()["created"],
+            false
+        );
+        let mut conflict = request(second.clone());
+        conflict.registration.default_binding = true;
+        conflict.bind_existing = true;
+        let id = conflict.request_id.clone();
+        let err = host.register(conflict).await.unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<wire::Error>().unwrap().code,
+            "aliasConflict"
+        );
+        assert_eq!(
+            host.receipt(&id).unwrap().unwrap().receipt["state"],
+            "blocked"
+        );
+        assert!(!host.record_path(&second.project_id).exists());
+        assert!(!second.data_dir.exists());
+        assert!(!host.home.join("workspaces").exists());
+        assert_eq!(host.registrations(), vec![first]);
+        let navigation = host
+            .migration
+            .navigation_sources(&host.registrations())
+            .unwrap();
+        assert_eq!(navigation[0].bindings.len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn project_registration_competing_binds_leave_only_the_winners_mapping() {
+    let root = tempfile::tempdir().unwrap();
+    let host = schedules::tests::fixture(root.path());
+    host.slots.borrow_mut().clear();
+    storage::private_dir(&host.home.join("host/projects")).unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let request = |id: &str| {
+        let workspace = base.join(id);
+        storage::private_dir(&workspace).unwrap();
+        Register {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            expected_generation: host.identity.generation.clone(),
+            registration: ProjectRegistration {
+                project_id: id.to_owned(),
+                workspace,
+                data_dir: host.home.join("shared-store"),
+                source: ProjectSource::Cli,
+                default_binding: true,
+            },
+            bind_existing: true,
+        }
+    };
+    let a = request("a");
+    let b = request("b");
+    let ids = [a.request_id.clone(), b.request_id.clone()];
+    let (a, b) = tokio::join!(host.register(a), host.register(b));
+    assert_ne!(a.is_ok(), b.is_ok());
+    for ((result, id), project) in [a, b].into_iter().zip(ids).zip(["a", "b"]) {
+        let mapping = host.home.join("workspaces").join(format!(
+            "{}.json",
+            storage::digest(base.join(project).as_os_str().as_encoded_bytes())
+        ));
+        let receipt = host.receipt(&id).unwrap().unwrap().receipt;
+        assert_eq!(host.record_path(project).exists(), result.is_ok());
+        if let Err(err) = result {
+            assert_eq!(
+                err.downcast_ref::<wire::Error>().unwrap().code,
+                "dataDirConflict"
+            );
+            assert_eq!(receipt["state"], "blocked");
+            assert!(!mapping.exists());
+        } else {
+            assert_eq!(receipt["state"], "completed");
+            assert_eq!(
+                storage::read::<PathBuf>(&mapping).unwrap(),
+                host.home.join("shared-store")
+            );
+            assert_eq!(host.registrations()[0].project_id, project);
+        }
+    }
+    assert_eq!(host.registrations().len(), 1);
+}
 
 #[tokio::test(flavor = "current_thread")]
 async fn stop_state_stays_bounded_on_authenticated_connection_with_large_status_and_stop() {

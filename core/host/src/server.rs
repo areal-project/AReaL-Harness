@@ -2849,120 +2849,62 @@ impl Host {
         if let Some(previous) = previous {
             return previous_result(previous);
         }
-        let r = input.registration;
-        if self.migration.reserved(&r)? {
-            return self.finish_mutation(
-                &input.request_id,
-                &digest,
-                Err(error(
-                    "migrationConflict",
-                    "project ID or Store is reserved by a GUI import",
-                )),
-            );
-        }
-        // 在 bind_existing 产生任何写入前，先锁定注册身份的唯一性。
-        // 同一 dataDir 只能有一个 projectId，默认绑定也只能有一个 workspace owner。
-        if let Err(error) = self.validate_registration_uniqueness(&r) {
-            return self.finish_mutation(&input.request_id, &digest, Err(error));
-        }
-        if input.bind_existing {
-            let previous = self
-                .slots
-                .borrow()
-                .get(&r.project_id)
-                .map(|slot| slot.registration.clone());
-            if previous.as_ref().is_some_and(|old| {
-                old.workspace != r.workspace || old.data_dir != r.data_dir || old.source != r.source
-            }) {
-                return self.finish_mutation(
-                    &input.request_id,
-                    &digest,
-                    Err(error(
-                        "projectConflict",
-                        "projectId already has another binding",
-                    )),
-                );
-            }
-            {
-                let binding = async {
-                    if !r.data_dir.try_exists()? {
-                        storage::private_dir(&r.data_dir)?;
-                    }
-                    areal_local_service::bind(&self.home, &r.workspace, &r.data_dir).await?;
-                    Ok::<(), anyhow::Error>(())
-                }
-                .await;
-                if let Err(error) = binding {
-                    return self.finish_mutation(&input.request_id, &digest, Err(error));
-                }
-            }
-        }
-        let outcome = (|| {
-            let mut slots = self.slots.borrow_mut();
-            let created = !slots.contains_key(&r.project_id);
-            if let Some(slot) = slots.get(&r.project_id) {
-                if slot.registration.workspace != r.workspace
-                    || slot.registration.data_dir != r.data_dir
-                    || slot.registration.source != r.source
+        let outcome = self.commit_registration(input.registration, input.bind_existing);
+        let result = self.finish_mutation(&input.request_id, &digest, outcome);
+        self.schedules.wake.notify_one();
+        result
+    }
+
+    // 单线程 Host 在一个同步临界区内独占登记表。禁止在检查、绑定和发布之间挂起。
+    fn commit_registration(&self, r: ProjectRegistration, bind_existing: bool) -> Result<Value> {
+        let mut slots = self.slots.borrow_mut();
+        self.migration
+            .check_registration_reservations(&r, slots.values().map(|s| &s.registration))?;
+        for slot in slots.values() {
+            let other = &slot.registration;
+            if other.project_id == r.project_id {
+                if other.workspace != r.workspace
+                    || other.data_dir != r.data_dir
+                    || other.source != r.source
                 {
                     return Err(error(
                         "projectConflict",
                         "projectId already has another binding",
                     ));
                 }
-                if slot.registration == r {
-                    return Ok(json!({"registration":r,"created":false}));
-                }
-            }
-            for slot in slots.values() {
-                let other = &slot.registration;
-                if other.project_id == r.project_id {
-                    continue;
-                }
-                if other.data_dir == r.data_dir {
-                    return Err(error("dataDirConflict", "dataDir already registered"));
-                }
-                if r.default_binding && other.default_binding && other.workspace == r.workspace {
-                    return Err(error(
-                        "defaultBindingConflict",
-                        "workspace already has a default binding",
-                    ));
-                }
-            }
-            storage::write(&self.record_path(&r.project_id), &r)?;
-            if let Some(slot) = slots.get_mut(&r.project_id) {
-                slot.registration = r.clone();
-                return Ok(json!({"registration":r,"created":false}));
-            }
-            slots.insert(r.project_id.clone(), Slot::imported(r.clone()));
-            Ok(json!({"registration":r,"created":created}))
-        })();
-        let result = self.finish_mutation(&input.request_id, &digest, outcome);
-        self.schedules.wake.notify_one();
-        result
-    }
-    fn validate_registration_uniqueness(&self, registration: &ProjectRegistration) -> Result<()> {
-        let slots = self.slots.borrow();
-        for slot in slots.values() {
-            let other = &slot.registration;
-            if other.project_id == registration.project_id {
                 continue;
             }
-            if other.data_dir == registration.data_dir {
+            if other.data_dir == r.data_dir {
                 return Err(error("dataDirConflict", "dataDir already registered"));
             }
-            if registration.default_binding
-                && other.default_binding
-                && other.workspace == registration.workspace
-            {
+            if r.default_binding && other.default_binding && other.workspace == r.workspace {
                 return Err(error(
                     "defaultBindingConflict",
                     "workspace already has a default binding",
                 ));
             }
         }
-        Ok(())
+        if bind_existing {
+            if !r.data_dir.try_exists()? {
+                storage::private_dir(&r.data_dir)?;
+            }
+            areal_local_service::bind_sync(&self.home, &r.workspace, &r.data_dir)?;
+        }
+        let created = !slots.contains_key(&r.project_id);
+        if slots
+            .get(&r.project_id)
+            .is_none_or(|slot| slot.registration != r)
+        {
+            storage::write(&self.record_path(&r.project_id), &r)?;
+            if let Some(slot) = slots.get_mut(&r.project_id) {
+                slot.registration = r.clone();
+            } else {
+                slots.insert(r.project_id.clone(), Slot::imported(r.clone()));
+            }
+        }
+        Ok(json!({"registration":r,"created":created}))
     }
+
     fn finish_mutation(&self, id: &str, digest: &str, outcome: Result<Value>) -> Result<Value> {
         let record = self.receipt(id)?.context("missing accepted operation")?;
         let mut receipt = record.receipt;

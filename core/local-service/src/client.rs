@@ -1234,6 +1234,11 @@ pub async fn rpc(service: &Service, method: &str, params: Value) -> Result<Value
 }
 
 pub async fn bind(root: &Path, workspace: &Path, data: &Path) -> Result<PathBuf> {
+    bind_sync(root, workspace, data)
+}
+
+/// Host 在登记临界区内调用，检查、绑定与登记落盘之间不能让出执行权。
+pub fn bind_sync(root: &Path, workspace: &Path, data: &Path) -> Result<PathBuf> {
     let workspace = workspace.canonicalize()?;
     let data = data.canonicalize()?;
     ensure!(
