@@ -1,3 +1,4 @@
+import { hasUnknownSubmission } from "@areal/client";
 import { useSyncExternalStore } from "react";
 import { dataItems } from "./data-shapes.js";
 import { sameRecoveryOperation } from "./recoveryPresentation.js";
@@ -37,7 +38,7 @@ function currentStop(projectId: string, threadId: string, turnId: string, outcom
   const result = outcomes?.[requestId];
   if (
     result &&
-    result.submissionUnknown !== true &&
+    !hasUnknownSubmission(result) &&
     result.accepted !== true &&
     (result.accepted === false || result.kind === "noMutation" || result.kind === "rejected") &&
     (!result.admissionState || result.admissionState === "rejected") &&

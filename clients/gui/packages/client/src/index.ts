@@ -214,8 +214,14 @@ const UPLOAD_REJECTIONS = new Set([
   "TARGET_CHANGED",
   "RESOURCE_UNAVAILABLE",
 ]);
+function submissionFlag(value: unknown) {
+  return record(value) ? value.submissionUnknown : undefined;
+}
 export function hasDefiniteSubmission(value: unknown) {
-  return record(value) && value.submissionUnknown === false;
+  return submissionFlag(value) === false;
+}
+export function hasUnknownSubmission(value: unknown) {
+  return submissionFlag(value) === true;
 }
 function uploadFailure(cause: unknown, submissionUnknown: boolean) {
   if (submissionUnknown)
@@ -224,7 +230,7 @@ function uploadFailure(cause: unknown, submissionUnknown: boolean) {
       submissionUnknown: true,
     });
   // 配对传输可能把仅有前缀的断线也标记为未知，但尚未派发末块就没有附件提交。
-  if (record(cause) && cause.submissionUnknown === true)
+  if (hasUnknownSubmission(cause))
     return Object.assign(new Error("Attachment upload interrupted before completion", { cause }), {
       submissionUnknown: false,
     });
@@ -719,9 +725,10 @@ export class HostClient {
     } catch (error) {
       if (record(error) && typeof error.code === "string") {
         if (method !== "turn.stop") throw error;
-        if (!error.submissionUnknown && error.code === "LOCAL_NOT_SENT")
+        const uncertain = submissionFlag(error);
+        if (!uncertain && error.code === "LOCAL_NOT_SENT")
           throw commandNotSent("Host writes unavailable");
-        if (!error.submissionUnknown && STOP_REJECTIONS.has(error.code))
+        if (!uncertain && STOP_REJECTIONS.has(error.code))
           return {
             commandId,
             admissionState: "rejected",
@@ -909,10 +916,7 @@ export class HostClient {
           const recoverOriginalReceipt = final && code === "CORE_UNAVAILABLE";
           if (
             code === "SUBMISSION_UNKNOWN" ||
-            (!chunkTransportError &&
-              !recoverOriginalReceipt &&
-              record(error) &&
-              error.submissionUnknown === true)
+            (!chunkTransportError && !recoverOriginalReceipt && hasUnknownSubmission(error))
           )
             throw uploadFailure(error, true);
           if (hasDefiniteSubmission(error)) throw uploadFailure(error, pendingFinal);
