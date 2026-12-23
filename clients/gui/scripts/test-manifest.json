@@ -1400,9 +1400,13 @@
     "areas": ["testing", "browser"],
     "requires": [],
     "testFiles": [
+      "scripts/application-fixture.mjs",
       "scripts/browser-preflight.mjs",
       "scripts/browser-preflight.test.mjs",
-      "scripts/browser-preflight-cli.mjs"
+      "scripts/browser-preflight-cli.mjs",
+      "scripts/conversation-dual-product-areal.mjs",
+      "scripts/conversation-dual-product-rich-areal.mjs",
+      "scripts/gui-performance.mjs"
     ],
     "notes": "Offline prerequisite checks for pinned Node, Cargo, Playwright environment, browser worker and matching Runtime/GUI build fingerprints."
   }

@@ -19,7 +19,6 @@ const repair = {
   skipDownload: "export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
   worker: "cargo build --locked -p areal-runtime-exec-native --bin areal-browser-worker",
   runtime: "make build",
-  gui: "pnpm --dir clients/gui run build",
   shells: "python3 scripts/prepare-runtime-shell.py --profile debug",
   target: "make build",
 };
@@ -229,10 +228,4 @@ export function formatBrowserPreflight(result) {
     for (const check of missing) lines.push(`FIX ${check.repair}`);
   }
   return lines.join("\n");
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  const result = await checkBrowserPreflight();
-  console.log(formatBrowserPreflight(result));
-  if (!result.passed) process.exitCode = 1;
 }

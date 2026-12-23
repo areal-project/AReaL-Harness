@@ -1,11 +1,10 @@
 import { createServer } from "node:net";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 
 export async function applicationFixture(gui, directory, bootstrap = "") {
   const root = join(gui, "../..");
-  const preflightModule = "./browser-" + "preflight.mjs";
-  const { checkBrowserPreflight, formatBrowserPreflight } = await import(preflightModule);
   const preflight = await checkBrowserPreflight({ root, mode: "electron" });
   if (!preflight.passed)
     throw new Error(`Electron preflight failed before spawn\n${formatBrowserPreflight(preflight)}`);

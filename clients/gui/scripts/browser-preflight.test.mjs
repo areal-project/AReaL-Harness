@@ -67,6 +67,7 @@ test("missing browser worker fails fast with one local repair command", async (t
   const result = await checkBrowserPreflight({
     root,
     mode: "browser",
+    platform: "darwin",
     nodeVersion: "24.22.1",
     env: {
       PLAYWRIGHT_BROWSERS_PATH: join(root, ".cache/ms-playwright"),
