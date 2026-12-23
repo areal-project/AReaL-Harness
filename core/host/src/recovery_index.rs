@@ -107,6 +107,27 @@ struct Index {
     pending: BTreeMap<Resource, BTreeSet<String>>,
 }
 impl Index {
+    fn load(home: &Path) -> Result<Self> {
+        let dir = home.join("host/operations");
+        let before = stamp(&dir)?;
+        let mut index = Index::default();
+        for path in storage::json_records(&dir, false)? {
+            let op: Operation = storage::read(&path).context("readError: unreadable operation")?;
+            let id = op.receipt["requestId"]
+                .as_str()
+                .context("readError: missing identity")?;
+            ensure!(
+                wire::operation_path(home, id) == path,
+                "readError: foreign operation"
+            );
+            let modified = std::fs::symlink_metadata(&path)?.modified()?;
+            index.put(path, &op, modified)?;
+        }
+        ensure!(stamp(&dir)? == before, "readError: operations changed");
+        index.revision = Some(before);
+        Ok(index)
+    }
+
     fn put(&mut self, path: PathBuf, op: &Operation, modified: SystemTime) -> Result<()> {
         let id = op.receipt["requestId"]
             .as_str()
@@ -171,6 +192,43 @@ impl Recovery {
         }
     }
 }
+// 仅在持有 Host 锁时使用。缺失回执、未结算子项和没有资源键的全局操作都不能当成空账本。
+pub(super) fn stop_pointer(home: &Path) -> Result<Option<Value>> {
+    let path = home.join("host/stop.json");
+    match storage::read_optional::<Value>(&path) {
+        Ok(None) => return Ok(None),
+        Ok(Some(pointer)) if valid_stop_pointer(&pointer) => return Ok(Some(pointer)),
+        Ok(Some(pointer)) => {
+            ensure!(
+                pointer["requestId"].as_str().is_none_or(str::is_empty)
+                    && pointer["projects"].as_array().is_none_or(Vec::is_empty)
+                    && ReceiptState::of(&pointer).is_none(),
+                "readError: incomplete stop evidence"
+            );
+        }
+        Err(err) if err.is::<serde_json::Error>() => {}
+        Err(_) => return Err(error("readError", "unreadable stop pointer")),
+    }
+    let index = Index::load(home)?;
+    ensure!(
+        index.entries.values().all(|entry| entry.settled)
+            && updates::protected_update_operation_ids(home).complete,
+        error(
+            "readError",
+            "cannot discard stop evidence with unresolved operations"
+        )
+    );
+    storage::quarantine_corrupt_config(&path)?.context("readError: stop pointer changed")?;
+    crate::fault_events::record_and_log(
+        "stopPointerCorrupt",
+        "host.recovery",
+        "stop",
+        "stop.json",
+        true,
+    );
+    Ok(None)
+}
+
 impl Host {
     pub(super) fn related_target(&self, project: &str, child: &Value) -> bool {
         let mut set = BTreeSet::new();
@@ -186,23 +244,7 @@ impl Host {
     }
 
     pub(super) fn rebuild_recovery(&self) -> Result<()> {
-        let dir = self.home.join("host/operations");
-        let before = stamp(&dir)?;
-        let mut index = Index::default();
-        for path in storage::json_records(&dir, false)? {
-            let op: Operation = storage::read(&path).context("readError: unreadable operation")?;
-            let id = op.receipt["requestId"]
-                .as_str()
-                .context("readError: missing identity")?;
-            ensure!(
-                wire::operation_path(&self.home, id) == path,
-                "readError: foreign operation"
-            );
-            let modified = std::fs::symlink_metadata(&path)?.modified()?;
-            index.put(path, &op, modified)?;
-        }
-        ensure!(stamp(&dir)? == before, "readError: operations changed");
-        index.revision = Some(before);
+        let index = Index::load(&self.home)?;
         // 正常裁剪只删除已结算项。运行中消失的未决记录不得在第二次查询时变成 notFound。
         let mut prior = self.recovery.index.borrow_mut();
         ensure!(
@@ -364,21 +406,15 @@ impl Host {
                 _ => {}
             }
         }
-        if let Some(pointer) = storage::read_optional::<Value>(&self.home.join("host/stop.json"))
-            .map_err(|_| error("readError", "unreadable stop pointer"))?
-        {
+        if let Some(pointer) = stop_pointer(&self.home)? {
             ensure!(
-                pointer["version"] == VERSION
-                    && pointer["hostId"] == self.identity.host_id
+                pointer["hostId"] == self.identity.host_id
                     && pointer["generation"]
                         .as_str()
                         .is_some_and(|v| uuid::Uuid::parse_str(v).is_ok())
                     && pointer["requestId"]
                         .as_str()
-                        .is_some_and(|v| uuid::Uuid::parse_str(v).is_ok())
-                    && matches!(pointer["strategy"].as_str(), Some("ifIdle" | "cancel"))
-                    && pointer["projects"].is_array()
-                    && ReceiptState::of(&pointer).is_some(),
+                        .is_some_and(|v| uuid::Uuid::parse_str(v).is_ok()),
                 error("readError", "invalid stop pointer")
             );
         }
@@ -428,6 +464,54 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(flavor = "current_thread")]
+    async fn upgrade_v17_stop_pointer_recovers_only_with_settled_ledger() {
+        for pending in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let host = schedules::tests::fixture(root.path());
+            let original = uuid::Uuid::new_v4().to_string();
+            let record = Operation {
+                digest: "fixture".into(),
+                evidence: Value::Null,
+                receipt: json!({"requestId":original,"method":"host.stop","projects":[],
+                    "state":if pending {"acceptedPending"} else {"completed"}}),
+            };
+            host.write_operation(&original, &record).unwrap();
+            let path = host.home.join("host/stop.json");
+            storage::write_bytes(&path, b"{broken").unwrap();
+            let request = uuid::Uuid::new_v4().to_string();
+            let input=serde_json::from_value(json!({"requestId":request,"expectedGeneration":host.identity.generation,"strategy":"ifIdle"})).unwrap();
+            let result = host.stop_host(input).await;
+            assert_eq!(
+                host.read_operation(&original).unwrap().unwrap().receipt,
+                record.receipt
+            );
+            if pending {
+                assert!(result.is_err());
+                assert!(host.read_operation(&request).unwrap().is_none());
+                assert_eq!(std::fs::read(path).unwrap(), b"{broken");
+            } else {
+                assert_eq!(result.unwrap()["state"], "completed");
+                assert_eq!(storage::read::<Value>(&path).unwrap()["requestId"], request);
+                assert!(
+                    std::fs::read_dir(path.parent().unwrap())
+                        .unwrap()
+                        .flatten()
+                        .any(|file| file
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with("stop.json.corrupt.")
+                            && std::fs::read(file.path()).unwrap() == b"{broken")
+                );
+                assert!(
+                    crate::fault_events::snapshot()
+                        .iter()
+                        .any(|e| e.code == "stopPointerCorrupt" && e.quarantined)
+                );
+            }
+        }
+    }
+
     #[test]
     fn lost_unsettled_global_record_survives_failed_rebuild_as_read_error() {
         for receipt in [

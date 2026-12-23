@@ -33,6 +33,22 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 多条目目录与共享凭据不能先移走原文件。先原子发布只读快照，再由原写者更新引用。
+pub(crate) fn backup_corrupt_config(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid backup name")?;
+    let mut stamp = now_ms();
+    let mut backup = path.with_file_name(format!("{name}.corrupt.{stamp}.bak"));
+    while backup.try_exists()? {
+        stamp += 1;
+        backup = path.with_file_name(format!("{name}.corrupt.{stamp}.bak"));
+    }
+    storage::write_bytes(&backup, bytes)
+}
+
 fn is_fixed_allowlisted_resource(candidate: &str) -> bool {
     matches!(
         candidate,

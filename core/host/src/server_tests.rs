@@ -4250,3 +4250,40 @@ async fn setup_r1_launch_reports_changed_target() {
         );
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn upgrade_v17_startup_releases_only_unowned_corrupt_stop_pointer() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for bytes in [b"{broken".as_slice(), br#"{"invalid":true}"#] {
+                let root = tempfile::tempdir_in("/tmp").unwrap();
+                let base = root.path().canonicalize().unwrap();
+                let home = base.join("home");
+                storage::private_dir(&home.join("host")).unwrap();
+                storage::write_bytes(&home.join("host/stop.json"), bytes).unwrap();
+                let task = tokio::task::spawn_local(run_local(RunOptions {
+                    home: home.clone(),
+                    bin_dir: base,
+                }));
+                let client = loop {
+                    if let Ok(client) = Client::connect_at(home.clone()).await {
+                        break client;
+                    }
+                    assert!(!task.is_finished());
+                    tokio::task::yield_now().await;
+                };
+                let status = client.status().await.unwrap();
+                assert!(!status.stop_intent);
+                let id = uuid::Uuid::new_v4().to_string();
+                client
+                    .stop(&id, &status.generation, StopStrategy::IfIdle)
+                    .await
+                    .unwrap();
+                task.await.unwrap().unwrap();
+                let op: Operation = storage::read(&wire::operation_path(&home, &id)).unwrap();
+                assert_eq!(op.receipt["state"], "completed");
+                assert_eq!(op.evidence["cleanExit"]["requestId"], id);
+            }
+        })
+        .await;
+}

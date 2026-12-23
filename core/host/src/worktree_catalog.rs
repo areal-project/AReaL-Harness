@@ -5,35 +5,47 @@ use std::{collections::BTreeSet, path::Path};
 
 /// 直接读取既有项目登记，不维护第二份逻辑项目/执行项目映射。
 pub(super) fn saved_projects(home: &Path) -> Result<Vec<Value>> {
-    let Some(bytes) = storage::read_bytes(&home.join("projects.json"))? else {
+    load_projects(home, false)
+}
+
+fn load_projects(home: &Path, for_write: bool) -> Result<Vec<Value>> {
+    let path = home.join("projects.json");
+    let Some(bytes) = storage::read_bytes(&path)? else {
         return Ok(Vec::new());
     };
     ensure!(bytes.len() <= 8 * 1024 * 1024, "LIMIT_EXCEEDED");
     let rows: Vec<Value> = serde_json::from_slice(&bytes).context("invalid project directory")?;
     ensure!(rows.len() <= 65536, "LIMIT_EXCEEDED");
     let mut ids = BTreeSet::new();
-    for row in &rows {
-        let id = row["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .context("invalid project id")?;
-        ensure!(ids.insert(id), "duplicate project id");
-        ensure!(
-            row["root"]
+    let mut valid = Vec::with_capacity(rows.len());
+    let mut dirty = false;
+    for (index, row) in rows.into_iter().enumerate() {
+        // 坏行不能先占用别名，重复登记保留第一条完整记录。
+        if let Some(id) = row["id"].as_str().filter(|id| !id.is_empty())
+            && row["root"]
                 .as_str()
-                .is_some_and(|root| Path::new(root).is_absolute()),
-            "invalid project root"
-        );
-        ensure!(
-            row.get("logicalProjectId").is_none_or(Value::is_string),
-            "invalid logical project id"
-        );
-        ensure!(
-            row.get("projectless").is_none_or(Value::is_boolean),
-            "invalid projectless flag"
-        );
+                .is_some_and(|root| Path::new(root).is_absolute())
+            && row.get("logicalProjectId").is_none_or(Value::is_string)
+            && row.get("projectless").is_none_or(Value::is_boolean)
+            && ids.insert(id.to_owned())
+        {
+            valid.push(row);
+        } else {
+            dirty = true;
+            crate::fault_events::record_and_log(
+                "projectEntryCorrupt",
+                "host.worktree",
+                "project",
+                &format!("projects.json:{index}"),
+                true,
+            );
+        }
     }
-    Ok(rows)
+    if dirty && for_write {
+        // 只读查询不改登记。单写事务先原子备份原字节，再由调用方一次发布新目录，避免移走整表后崩溃。
+        crate::fault_events::backup_corrupt_config(&path, &bytes)?;
+    }
+    Ok(valid)
 }
 
 pub(super) fn owners(home: &Path, logical_id: &str) -> Result<Vec<Value>> {
@@ -224,7 +236,9 @@ impl Isolation {
 }
 
 fn source_projects(host: &Host, source: &str, home: &Path) -> Result<Vec<Value>> {
-    let mut saved = saved_projects(home)?;
+    Ok(with_cli_projects(host, source, saved_projects(home)?))
+}
+fn with_cli_projects(host: &Host, source: &str, mut saved: Vec<Value>) -> Vec<Value> {
     if source == "host" {
         for slot in host.slots.borrow().values() {
             if !matches!(slot.registration.source, ProjectSource::Cli) {
@@ -240,13 +254,13 @@ fn source_projects(host: &Host, source: &str, home: &Path) -> Result<Vec<Value>>
             }
         }
     }
-    Ok(saved)
+    saved
 }
 
 fn merge_project_metadata(home: &Path, incoming: Value) -> Result<Value> {
     let id = required(&incoming, "id")?;
     let root = required(&incoming, "root")?;
-    let mut rows = saved_projects(home)?;
+    let mut rows = load_projects(home, true)?;
     if let Some(existing) = rows.iter().find(|row| row["id"] == id) {
         ensure!(existing["root"] == root, "project alias cannot be rebound");
         if let Some(logical) = incoming.get("logicalProjectId") {
@@ -1670,7 +1684,7 @@ async fn register_target(
         credentials,
     })
     .await?;
-    let mut rows = source_projects(host, source, home)?;
+    let mut rows = with_cli_projects(host, source, load_projects(home, true)?);
     let saved_alias = if source == "host" {
         execution_id.as_str()
     } else {
@@ -2528,6 +2542,44 @@ mod tests {
         );
         assert_eq!(saved_projects(home.path()).unwrap(), rows);
     }
+    #[test]
+    fn upgrade_v17_catalog_skips_only_bad_rows_and_preserves_metadata() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = home.path().join("projects.json");
+        let first = json!({"id":"main","root":"/repo","extra":{"keep":true}});
+        let last = json!({"id":"child","root":"/tree","logicalProjectId":"main"});
+        let rows = json!([first,{"root":"/no-id"},{"id":3,"root":"/number"},
+            {"id":"child","root":42},{"id":"main","root":"/duplicate"},
+            {"id":"flag","root":"/bad","projectless":1},{"id":"alias","root":"/bad","logicalProjectId":false},
+            {"id":"missing"},last]);
+        storage::write(&path, &rows).unwrap();
+        assert_eq!(
+            saved_projects(home.path()).unwrap(),
+            vec![first.clone(), last.clone()]
+        );
+        assert_eq!(owners(home.path(), "main").unwrap().len(), 2);
+        assert!(
+            crate::fault_events::snapshot()
+                .iter()
+                .any(|e| e.code == "projectEntryCorrupt" && e.quarantined)
+        );
+        let new = json!({"id":"new","root":"/new"});
+        merge_project_metadata(home.path(), new.clone()).unwrap();
+        assert_eq!(saved_projects(home.path()).unwrap(), vec![first, last, new]);
+        assert!(
+            std::fs::read_dir(home.path())
+                .unwrap()
+                .flatten()
+                .any(|file| file
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("projects.json.corrupt.")
+                    && storage::read::<Value>(&file.path()).unwrap() == rows)
+        );
+    }
+
     #[test]
     fn owners_preserve_logical_grouping_without_a_backend_process() {
         let home = tempfile::tempdir().unwrap();

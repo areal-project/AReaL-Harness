@@ -296,6 +296,18 @@ impl Vault {
         })
     }
 
+    pub(crate) fn backup_remote_entry(&self, entry: &str) -> Result<()> {
+        crate::wire::request_id(entry)?;
+        let (dir, extension) = self.reset_files();
+        let directory = self.home.join("host").join(dir);
+        storage::check_private_dir(&directory)?;
+        let path = directory.join(format!("{entry}.{extension}"));
+        if let Some(bytes) = storage::read_bytes(&path)? {
+            crate::fault_events::backup_corrupt_config(&path, &bytes)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn discard_setup_entry(&self, entry: &str) -> Result<()> {
         crate::wire::request_id(entry)?;
         let (dir, extension) = self.reset_files();

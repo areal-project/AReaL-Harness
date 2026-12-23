@@ -671,6 +671,17 @@ async fn run_local_mode_inner(
     let directory = home.join("host");
     storage::private_dir(&directory)?;
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
+    // ServiceRun 在创建 Host 之前就会读停止指针。持锁核对后才允许隔离；不确定时仍走原有阻断路径。
+    storage::private_dir(&directory.join("operations"))?;
+    if !controlled && recovery_index::stop_pointer(&home).is_err() {
+        crate::fault_events::record_and_log(
+            "stopPointerUnresolved",
+            "host.startup",
+            "stop",
+            "stop.json",
+            false,
+        );
+    }
     let Some(delay) =
         crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?
     else {
@@ -678,7 +689,7 @@ async fn run_local_mode_inner(
     };
     tokio::time::sleep(delay).await;
     discovery_guard.check()?;
-    for sub in ["operations", "projects", "launch"] {
+    for sub in ["projects", "launch"] {
         storage::private_dir(&directory.join(sub))?;
     }
     let host_id = storage::read_optional::<String>(&directory.join("identity.json"))?

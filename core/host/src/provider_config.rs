@@ -87,51 +87,119 @@ pub(super) fn import_saved_configuration(host: &Host, source: &str, options: &Va
         return Ok(());
     }
     let mut data = current.data;
-    for raw in saved["data"]
+    let original_count = data.len();
+    let report = |index: usize| {
+        // 原文件已在迁移清单中按摘要备份，不改写快照，也不记录原始配置。
+        crate::fault_events::record_and_log(
+            "savedProviderCorrupt",
+            "host.provider",
+            "provider",
+            &format!("{source}:{index}"),
+            true,
+        );
+    };
+    let mut indices = Vec::new();
+    for (index, raw) in saved["data"]
         .as_array()
         .context("invalid saved providers")?
+        .iter()
+        .enumerate()
     {
-        let id = raw["id"].as_str().context("invalid saved provider ID")?;
-        let protocol = match raw["protocol"].as_str() {
-            Some("responses") => "responses",
-            Some("chatCompletions" | "chat-completions") => "chat-completions",
-            _ => anyhow::bail!("invalid saved provider protocol"),
+        let Ok(provider) = saved_provider(raw) else {
+            report(index);
+            continue;
         };
-        let mut provider = json!({"id":id,"name":raw["name"],"enabled":raw["enabled"],
-            "endpoint":format!("{}{}",raw["baseUrl"].as_str().context("invalid saved provider endpoint")?,
-                if protocol=="responses" {"/responses"}else{"/chat/completions"}),
-            "protocol":protocol,"models":raw["models"],"parameters":raw["parameters"]});
-        if let Some(reference) = raw.get("apiKeyEnv") {
-            ensure!(
-                reference == &format!("AREAL_CREDENTIAL_{id}"),
-                "invalid saved provider credential reference"
-            );
-            provider["apiKeyEnv"] = reference.clone();
-        }
-        let provider: ProviderConfig = serde_json::from_value(provider)?;
         if let Some(existing) = data.iter().find(|existing| existing.id == provider.id) {
             ensure!(
                 *existing == provider,
                 "saved provider conflicts with current model configuration"
             );
         } else {
+            indices.push(index);
             data.push(provider);
         }
     }
-    areal_config::models::write(
-        &inputs,
-        ModelConfigurationUpdate {
-            expected_revision: current.revision,
-            data,
-            default_model: current.default_model,
-        },
-        &references,
-    )?;
+    let prepare = |data| {
+        areal_config::models::prepare_write(
+            &inputs,
+            ModelConfigurationUpdate {
+                expected_revision: current.revision.clone(),
+                data,
+                default_model: current.default_model.clone(),
+            },
+            &references,
+        )
+    };
+    if !indices.is_empty() {
+        match prepare(data.clone()) {
+            Ok(prepared) => {
+                prepared.commit()?;
+            }
+            Err(cause) if cause.kind == areal_config::ConfigErrorKind::InvalidValue => {
+                // 复用配置层校验模型与参数。只隔离单独也无法通过校验的行，容量、冲突和 I/O 仍由整批提交处理。
+                let candidates = data.split_off(original_count);
+                for (index, provider) in indices.into_iter().zip(candidates) {
+                    match areal_config::models::prepare_write(
+                        &inputs,
+                        ModelConfigurationUpdate {
+                            expected_revision: current.revision.clone(),
+                            data: vec![provider.clone()],
+                            default_model: None,
+                        },
+                        &references,
+                    ) {
+                        Ok(_) => data.push(provider),
+                        Err(err) if err.kind == areal_config::ConfigErrorKind::InvalidValue => {
+                            report(index)
+                        }
+                        Err(err) => return Err(err.into()),
+                    }
+                }
+                if data.len() > original_count {
+                    prepare(data)?.commit()?;
+                }
+            }
+            Err(cause) => return Err(cause.into()),
+        }
+    }
     // 完成前保留来源快照；同 ID 冲突不能覆盖当前配置。
     migrated.push(path);
     storage::write(&marker, &migrated)?;
     host.changed();
     Ok(())
+}
+
+fn saved_provider(raw: &Value) -> Result<ProviderConfig> {
+    let id = raw["id"].as_str().context("invalid saved provider ID")?;
+    let protocol = match raw["protocol"].as_str() {
+        Some("responses") => "responses",
+        Some("chatCompletions" | "chat-completions") => "chat-completions",
+        _ => anyhow::bail!("invalid saved provider protocol"),
+    };
+    let mut provider = json!({"id":id,"name":raw["name"],"enabled":raw["enabled"],
+            "endpoint":format!("{}{}",raw["baseUrl"].as_str().context("invalid saved provider endpoint")?,
+                if protocol=="responses" {"/responses"}else{"/chat/completions"}),
+            "protocol":protocol,"models":raw["models"],"parameters":raw["parameters"]});
+    if let Some(reference) = raw.get("apiKeyEnv") {
+        ensure!(
+            reference == &format!("AREAL_CREDENTIAL_{id}"),
+            "invalid saved provider credential reference"
+        );
+        provider["apiKeyEnv"] = reference.clone();
+    }
+    Ok(serde_json::from_value(provider)?)
+}
+
+#[cfg(test)]
+#[test]
+fn upgrade_v17_provider_rejects_mismatched_credential_reference() {
+    let mut raw = json!({"id":"one","name":"One","protocol":"responses","enabled":true,"baseUrl":"https://example.invalid","models":[],"parameters":{},"apiKeyEnv":"AREAL_CREDENTIAL_two"});
+    assert!(saved_provider(&raw).is_err());
+    raw["apiKeyEnv"] = json!("AREAL_CREDENTIAL_one");
+    assert_eq!(
+        saved_provider(&raw).unwrap().api_key_env.as_deref(),
+        Some("AREAL_CREDENTIAL_one")
+    );
 }
 
 /// 配置写入只依赖 Host 的来源与规范配置，不等待任何项目进入空闲。
