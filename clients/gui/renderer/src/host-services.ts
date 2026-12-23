@@ -1180,7 +1180,7 @@ export function createHostReadServices(
       if (event.persisted) return;
       dispose();
     });
-  // A2：停止与审批/回答在写开关下走 Host 回执；Host 明确不接管的会话退回桌面原路径。
+  // 审批和回答在 Host 明确不接管时可退回桌面原路径。停止只能通过 Host 派发。
   const HOST_DECLINED = new Set(["TASK_CONTROL_REQUIRED"]);
   function shouldActivatePersisted(name: string, params: Record<string, unknown>) {
     if (["send", "configure", "media", "fork", "editMessage", "steer", "continue"].includes(name))
@@ -1934,14 +1934,11 @@ export function createHostReadServices(
           const commandId =
             typeof params.requestId === "string" ? params.requestId : crypto.randomUUID();
           const owner = client.snapshot();
-          if (owner.connection !== "ready") throw new Error("Host unavailable");
+          if (owner.connection !== "ready") return undefined;
           const result = await client.command(
             "turn.stop",
             target.hostProjectId,
-            {
-              threadId: target.threadId,
-              expectedTurnId: params.turnId,
-            },
+            { threadId: target.threadId, expectedTurnId: params.turnId },
             commandId,
           );
           commands.admitTracked(owner.identity.hostId, target.hostProjectId, result, {

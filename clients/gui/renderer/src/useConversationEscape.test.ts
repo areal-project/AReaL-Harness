@@ -45,6 +45,13 @@ it.each([true, false])("routes Escape within a Side pane with running=%s", async
       outsideFallback,
     });
   }
+  const held = Object.assign(new Event("keydown", { cancelable: true }), {
+    key: "Escape",
+    repeat: true,
+    composedPath: () => [main],
+  });
+  page.dispatchEvent(held);
+  expect(action).not.toHaveBeenCalled();
   const event = new Event("keydown", { cancelable: true });
   Object.assign(event, {
     key: "Escape",

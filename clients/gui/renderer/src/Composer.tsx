@@ -11,6 +11,7 @@ import {
   setPendingMessage,
   userMessageIds,
 } from "./pendingMessage.js";
+import { turnStoppingSnapshot } from "./conversationStop.js";
 import { runningCompaction } from "./conversationEvents.js";
 import { parseSideSlashCommand } from "./sideSlashCommand.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
@@ -98,6 +99,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
     const submittedInput = composerInput(value, draft.files);
     if (
       disabled ||
+      // Esc 与发送可在 React 提交禁用状态之前连续触发。
+      turnStoppingSnapshot(project, thread.id, running) ||
       session.awaitingProjection ||
       draft.annotationEditing ||
       draft.invalidAnnotation ||

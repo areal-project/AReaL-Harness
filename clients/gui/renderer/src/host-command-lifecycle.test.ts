@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useConversationEscape } from "./useConversationEscape.js";
 import { composerSubmitControl } from "./composer/ComposerToolbar.js";
 import { createHostReadServices, disposeHostReadServices } from "./host-services.js";
+import { recoveredOutcome } from "./recoveryPresentation.js";
 import { call, type Action, type Data } from "./services.js";
 
 vi.mock("react", async (load) => ({
@@ -155,63 +156,110 @@ describe("Host command lifecycle", () => {
 });
 
 // 固定轨迹经过工具栏、Esc 监听与实际 Host 路由。只替换传输，不从停止回复推断轮次终态。
-it.each(["button", "Escape"])(
-  "dispatches a fresh turn.stop for B via %s after A loses its reply",
-  async (source) => {
+describe("Host stop receipts and manual retry", () => {
+  async function stopRoute(
+    failure?: string | { code: string; submissionUnknown: boolean },
+    unavailable?: "Host" | "Core" | "write",
+  ) {
     const threadId = "shared";
     const turnId = (n: number) => `turn-${n}`;
     const project: Data = { id: "P", pending: [], state: { queues: {} } };
     const thread = { id: threadId, turns: [{ id: turnId(0), status: "inProgress" }] };
+    let admissionState = "unknown";
+    const onStopError = vi.fn();
     const writes: { method: string; params: unknown; commandId?: string }[] = [];
     const identity = { connectionId: "c", gatewayGeneration: "g" };
+    let disconnect: (() => void) | undefined;
+    let release!: () => void;
+    const reconnect = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let recovered = false;
     const services = createHostReadServices(undefined, {
       origin: "areal-ui://app",
       bootstrap: async () => {
         throw Error("Unexpected bootstrap");
       },
-      transport: async () => ({
-        identity: { ...identity, hostId: "H", hostGeneration: "h", writeMethods: ["turn.stop"] },
-        transport: {
-          close() {},
-          async request(method) {
-            if (method !== "shell.subscribe") return { closed: true };
-            return {
-              ...identity,
-              subscriptionId: "shell",
-              sequence: 0,
-              snapshot: {
-                projects: [
-                  {
-                    projectId: "P",
-                    workspace: "/P",
-                    projectless: false,
-                    state: "ready",
-                    serviceGeneration: "core",
-                    summaries: {
-                      state: "fresh",
-                      items: [{ id: threadId, desktop: { archived: false } }],
+      transport: async ({ onClose }) => {
+        if (disconnect && unavailable === "Host") await reconnect;
+        disconnect = onClose;
+        return {
+          identity: {
+            ...identity,
+            hostId: "H",
+            hostGeneration: "h",
+            writeMethods:
+              !recovered && unavailable === "write" ? [] : ["turn.stop", "command.read"],
+          },
+          transport: {
+            close() {},
+            async request(method) {
+              if (method !== "shell.subscribe") return { closed: true };
+              return {
+                ...identity,
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: {
+                  projects: [
+                    {
+                      projectId: "P",
+                      workspace: "/P",
+                      projectless: false,
+                      state: !recovered && unavailable === "Core" ? "stopped" : "ready",
+                      serviceGeneration: "core",
+                      summaries: {
+                        state: "fresh",
+                        items: [{ id: threadId, desktop: { archived: false } }],
+                      },
+                      attention: { state: "unknown" },
                     },
-                    attention: { state: "unknown" },
-                  },
-                ],
-                navigation: [],
-              },
-            };
+                  ],
+                  navigation: [],
+                },
+              };
+            },
+            async write(method, params, _context, commandId) {
+              if (method === "command.read") {
+                expect(params).toEqual({ commandId: writes[0].commandId });
+                return {
+                  method: "turn.stop",
+                  commandId: writes[0].commandId,
+                  admissionState,
+                  threadId,
+                };
+              }
+              writes.push({ method, params, commandId });
+              if (writes.length === 1 && failure)
+                throw Object.assign(
+                  Error("Host refusal or lost response"),
+                  typeof failure === "string" ? { code: failure } : failure,
+                );
+              if (writes.length === 1 && !unavailable) throw Error("response lost");
+              return { admissionState: "accepted" };
+            },
           },
-          async write(method, params, _context, commandId) {
-            writes.push({ method, params, commandId });
-            if (writes.length === 1) throw Error("response lost");
-            return { admissionState: "accepted" };
-          },
-        },
-      }),
+        };
+      },
     });
     onTestFinished(() => {
+      release();
       disposeHostReadServices(services);
       releaseSettledStops(project.id, { id: threadId, turns: [] });
       vi.unstubAllGlobals();
     });
     await vi.waitFor(async () => expect((await services.snapshot()).projects).toHaveLength(1));
+    if (unavailable === "Host") {
+      if (!disconnect) throw Error("Host never connected");
+      disconnect();
+    }
+    async function recover() {
+      recovered = true;
+      release();
+      if (unavailable !== "Host") await services.workbench!.call("connectService", {});
+      await vi.waitFor(async () =>
+        expect((await services.snapshot()).projects[0].state.connected).toBe(true),
+      );
+    }
     const ids: string[] = [];
     const action: Action = (name, params) => {
       if (name === "stop") ids.push((params as { requestId: string }).requestId);
@@ -230,7 +278,7 @@ it.each(["button", "Escape"])(
           ordinary: true,
           draft: { api: {} },
           t: (id: string) => id,
-          stop: () => void stopConversationTurn(action, project, thread).catch(() => {}),
+          stop: () => void stopConversationTurn(action, project, thread).catch(onStopError),
         } as unknown as Parameters<typeof composerSubmitControl>[1],
         async () => {},
         async () => {},
@@ -262,33 +310,166 @@ it.each(["button", "Escape"])(
       expect(event.defaultPrevented).toBe(true);
     }
 
+    async function reconcile(state: string) {
+      admissionState = state;
+      const requestId = ids[0];
+      await call(services, "reconcile", { projectId: project.id, requestId });
+      project.outcomes = (await services.snapshot()).projects[0].outcomes;
+      expect(project.outcomes[requestId].admissionState).toBe(state);
+    }
     button().onClick();
     expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
-    escape();
-    await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
-      submissionUnknown: true,
-    });
-    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
-    thread.turns[0].status = "interrupted";
-    project.state.queues[threadId] = { paused: true, pauseReason: "stopped" };
-    project.pending = [{ method: "turn/interrupt", params: { threadId, turnId: turnId(0) } }];
-    thread.turns.push({ id: turnId(1), status: "inProgress" });
-    releaseSettledStops(project.id, thread);
-    expect(button(true)).toMatchObject({ disabled: true, "aria-busy": undefined });
-    expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
-    if (source === "button") button().onClick();
-    else escape();
-    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
-    await stopConversationTurn(action, project, thread);
-    expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
-    expect(ids).toEqual([expect.any(String), expect.any(String)]);
-    expect(writes).toEqual(
-      [0, 1].map((n) => ({
-        method: "turn.stop",
-        params: { threadId, expectedTurnId: turnId(n) },
-        commandId: ids[n],
-      })),
-    );
-    expect(writes[0].commandId).not.toBe(writes[1].commandId);
-  },
-);
+    return {
+      ids,
+      writes,
+      threadId,
+      turnId,
+      project,
+      thread,
+      action,
+      button,
+      escape,
+      reconcile,
+      recover,
+      onStopError,
+    };
+  }
+
+  it.each(["Host", "Core", "write"] as const)(
+    "unlocks the original turn when %s is unavailable before dispatch",
+    async (unavailable) => {
+      const { action, project, thread, button, writes, ids, escape, recover } = await stopRoute(
+        undefined,
+        unavailable,
+      );
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        outcome: { kind: "noMutation" },
+      });
+      expect(writes).toHaveLength(0);
+      await recover();
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      escape();
+      await stopConversationTurn(action, project, thread);
+      expect(ids).toHaveLength(2);
+      expect(ids[1]).not.toBe(ids[0]);
+      expect(writes).toEqual([
+        {
+          method: "turn.stop",
+          commandId: ids[1],
+          params: { threadId: thread.id, expectedTurnId: thread.turns[0].id },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    "TARGET_CHANGED",
+    "INVALID_PARAMS",
+    "TASK_CONTROL_REQUIRED",
+    "CORE_INCOMPATIBLE",
+    "CAPACITY_EXCEEDED",
+    "CAPABILITY_UNAVAILABLE",
+    "LIMIT_EXCEEDED",
+  ])(
+    "allows a fresh manual stop after a coded Host refusal (%s) on the running turn",
+    async (code) => {
+      const { action, project, thread, button, escape, writes, onStopError } =
+        await stopRoute(code);
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        code,
+        outcome: { kind: "rejected" },
+      });
+      expect(onStopError).toHaveBeenCalledOnce();
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      escape();
+      await stopConversationTurn(action, project, thread);
+      expect(writes).toHaveLength(2);
+      expect(writes[1].commandId).not.toBe(writes[0].commandId);
+    },
+  );
+
+  it.each([
+    undefined,
+    "RESYNC_REQUIRED",
+    "SUBMISSION_UNKNOWN",
+    "FORBIDDEN",
+    "RESOURCE_UNAVAILABLE",
+    "CORE_CONNECTION_TIMEOUT",
+    "SUBMISSION_PENDING",
+    "RECONNECTING",
+    "CLOUD_DISCONNECTED",
+    "CLOUD_CONNECTION_CLOSED",
+    "NEW_HOST_ERROR",
+    { code: "TARGET_CHANGED", submissionUnknown: true },
+    { code: "LOCAL_NOT_SENT", submissionUnknown: true },
+  ])(
+    "keeps a lost stop (%s) locked until its original receipt confirms rejection",
+    async (failure) => {
+      const { action, project, thread, threadId, ids, button, escape, writes, reconcile } =
+        await stopRoute(failure);
+      escape();
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        submissionUnknown: true,
+        requestId: ids[0],
+      });
+      const requestId = ids[0];
+      for (const state of ["unknown", "pending", "notFound"]) {
+        await reconcile(state);
+        escape();
+        expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+        expect(writes).toHaveLength(1);
+      }
+      await reconcile("rejected");
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      expect(
+        recoveredOutcome(project, requestId, threadId, {
+          method: "turn/interrupt",
+          requestId,
+          target: { kind: "thread", threadId },
+        }),
+      ).toMatchObject({ accepted: false });
+      releaseSettledStops(project.id, thread, project.outcomes);
+      project.outcomes = {};
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      escape();
+      await stopConversationTurn(action, project, thread);
+      expect(writes).toHaveLength(2);
+      expect(writes[1].commandId).not.toBe(requestId);
+      expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+    },
+  );
+
+  it.each(["button", "Escape"])(
+    "dispatches a fresh turn.stop for B via %s after A loses its reply",
+    async (source) => {
+      const { action, project, thread, threadId, turnId, ids, button, escape, writes } =
+        await stopRoute();
+      escape();
+      await expect(stopConversationTurn(action, project, thread)).rejects.toMatchObject({
+        submissionUnknown: true,
+      });
+      expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+      thread.turns[0].status = "interrupted";
+      project.state.queues[threadId] = { paused: true, pauseReason: "stopped" };
+      project.pending = [{ method: "turn/interrupt", params: { threadId, turnId: turnId(0) } }];
+      thread.turns.push({ id: turnId(1), status: "inProgress" });
+      releaseSettledStops(project.id, thread);
+      expect(button(true)).toMatchObject({ disabled: true, "aria-busy": undefined });
+      expect(button()).toMatchObject({ disabled: false, "aria-busy": undefined });
+      if (source === "button") button().onClick();
+      else escape();
+      expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+      await stopConversationTurn(action, project, thread);
+      expect(button()).toMatchObject({ disabled: true, "aria-busy": true });
+      expect(ids).toEqual([expect.any(String), expect.any(String)]);
+      expect(writes).toEqual(
+        [0, 1].map((n) => ({
+          method: "turn.stop",
+          params: { threadId, expectedTurnId: turnId(n) },
+          commandId: ids[n],
+        })),
+      );
+      expect(writes[0].commandId).not.toBe(writes[1].commandId);
+    },
+  );
+});

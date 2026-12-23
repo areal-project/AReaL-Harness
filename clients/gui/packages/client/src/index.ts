@@ -190,6 +190,20 @@ function isAuthoritativeSessionUnavailable(code?: string): boolean {
   );
 }
 
+// 只接受原生和适配器在停止准入之前的拒绝。写入后仍会检查权限和读取回执，其他错误必须核对原命令。
+const STOP_REJECTIONS = new Set([
+  "INVALID_PARAMS",
+  "TARGET_CHANGED",
+  "TASK_CONTROL_REQUIRED",
+  "CORE_INCOMPATIBLE",
+  "CAPACITY_EXCEEDED",
+  "CAPABILITY_UNAVAILABLE",
+  "LIMIT_EXCEEDED",
+]);
+function commandNotSent(message: string) {
+  return Object.assign(new Error(message), { outcome: { kind: "noMutation" } });
+}
+
 const UPLOAD_REJECTIONS = new Set([
   "LOCAL_NOT_SENT",
   "INVALID_PARAMS",
@@ -200,8 +214,14 @@ const UPLOAD_REJECTIONS = new Set([
   "TARGET_CHANGED",
   "RESOURCE_UNAVAILABLE",
 ]);
+function submissionFlag(value: unknown) {
+  return record(value) ? value.submissionUnknown : undefined;
+}
 export function hasDefiniteSubmission(value: unknown) {
-  return record(value) && value.submissionUnknown === false;
+  return submissionFlag(value) === false;
+}
+export function hasUnknownSubmission(value: unknown) {
+  return submissionFlag(value) === true;
 }
 function uploadFailure(cause: unknown, submissionUnknown: boolean) {
   if (submissionUnknown)
@@ -210,7 +230,7 @@ function uploadFailure(cause: unknown, submissionUnknown: boolean) {
       submissionUnknown: true,
     });
   // 配对传输可能把仅有前缀的断线也标记为未知，但尚未派发末块就没有附件提交。
-  if (record(cause) && cause.submissionUnknown === true)
+  if (hasUnknownSubmission(cause))
     return Object.assign(new Error("Attachment upload interrupted before completion", { cause }), {
       submissionUnknown: false,
     });
@@ -684,7 +704,7 @@ export class HostClient {
       (value) => value.projectId === projectId,
     );
     if (!project?.serviceGeneration || project.state !== "ready")
-      throw new Error("Project Core unavailable");
+      throw commandNotSent("Project Core unavailable");
     return { projectId, serviceGeneration: project.serviceGeneration };
   }
   /** 带回执的写命令：commandId 由调用方保存，回复丢失时用 commandStatus 查原 ID。 */
@@ -695,15 +715,30 @@ export class HostClient {
     commandId: string = crypto.randomUUID(),
   ): Promise<HostCommandResult> {
     const transport = this.#transport;
-    if (!transport?.write || !this.writable(method)) throw new Error("Host writes unavailable");
+    if (!transport?.write || !this.writable(method))
+      throw commandNotSent("Host writes unavailable");
     const context = this.#commandContext(projectId);
     try {
       const value = await transport.write(method, params, context, commandId);
       if (!record(value)) throw new Error("Invalid Host command result");
       return { ...value, commandId };
     } catch (error) {
-      // Host 回了错误码就是明确的拒绝；只有传输层失败才是"不知道是否受理"。
-      if (record(error) && typeof error.code === "string") throw error;
+      if (record(error) && typeof error.code === "string") {
+        if (method !== "turn.stop") throw error;
+        const uncertain = submissionFlag(error);
+        if (!uncertain && error.code === "LOCAL_NOT_SENT")
+          throw commandNotSent("Host writes unavailable");
+        if (!uncertain && STOP_REJECTIONS.has(error.code))
+          return {
+            commandId,
+            admissionState: "rejected",
+            error: {
+              code: error.code,
+              ...(typeof error.message === "string" ? { message: error.message } : {}),
+              ...(typeof error.reason === "string" ? { reason: error.reason } : {}),
+            },
+          };
+      }
       return {
         admissionState: "unknown",
         commandId,
@@ -881,10 +916,7 @@ export class HostClient {
           const recoverOriginalReceipt = final && code === "CORE_UNAVAILABLE";
           if (
             code === "SUBMISSION_UNKNOWN" ||
-            (!chunkTransportError &&
-              !recoverOriginalReceipt &&
-              record(error) &&
-              error.submissionUnknown === true)
+            (!chunkTransportError && !recoverOriginalReceipt && hasUnknownSubmission(error))
           )
             throw uploadFailure(error, true);
           if (hasDefiniteSubmission(error)) throw uploadFailure(error, pendingFinal);

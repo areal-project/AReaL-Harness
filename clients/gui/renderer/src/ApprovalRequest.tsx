@@ -1,3 +1,4 @@
+import { isImeEvent } from "./shortcuts/bindings.js";
 import {
   Badge,
   Callout,
@@ -239,6 +240,8 @@ export function ApprovalRequest({
       onKeyDown={(e) => {
         if (
           e.key !== "Escape" ||
+          e.repeat ||
+          isImeEvent(e.nativeEvent) ||
           e.defaultPrevented ||
           locked ||
           !(e.target as HTMLElement).closest(".decision-card")
