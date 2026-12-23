@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { hostEnvironment } from "@areal/client/node";
+import { readFixtureHost } from "./application-cleanup.mjs";
 import { respondToPromptPrediction, respondToSessionName } from "./model-fixture.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { withCore } from "./support/core-observation.mjs";
@@ -13,12 +17,11 @@ import {
   approveWebWorkbench,
   coreBin,
   gui,
-  playwright,
   sendReady,
   startWebWorkbenchHost,
   submitProjectPath,
 } from "./support/journey-fixture.mjs";
-import { elapsed, runProbe, services } from "./support/real-host-probe.mjs";
+import { elapsed, observePageErrors, runProbe, services } from "./support/real-host-probe.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 
 const scenarios = [
@@ -210,25 +213,59 @@ function timings(rows, key) {
   return { p50: values[9], p95: values[18], max: values[19] };
 }
 
+// CLI 自动拉起 Host 时会过滤 AREAL_WEB_UI_ROOT。指定产物时先启动同一隔离目录的 Host，
+// 再让网页工作台附着，并核对实际服务的代际和首页，避免误测默认 debug 产物。
+async function startConfiguredHost(env) {
+  const root = await realpath(env.AREAL_WEB_UI_ROOT);
+  const index = await readFile(join(root, "index.html"));
+  const child = spawn(coreBin, ["host", "run"], {
+    env: {
+      ...hostEnvironment(env.AREAL_HARNESS_SERVICE_HOME, env),
+      AREAL_WEB_UI_ROOT: root,
+      AREAL_TEST_HOST_KEYCHAIN: env.AREAL_TEST_HOST_KEYCHAIN,
+    },
+    stdio: "ignore",
+  });
+  await once(child, "spawn");
+  try {
+    const identity = await until(async () => {
+      assert.equal(
+        child.exitCode ?? child.signalCode,
+        null,
+        "configured Host exited during startup",
+      );
+      return readFixtureHost(env);
+    }, "configured Host identity");
+    assert.equal(identity.pid, child.pid);
+    child.unref();
+    return { generation: identity.generation, index };
+  } catch (error) {
+    // 身份发布前无法按代际停机，只回收本次启动且仍在运行的子进程。
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    }
+    throw error;
+  }
+}
+
 await runProbe("m4", startModel, async ({ env, scene, generation, report, model }) => {
   const errors = [];
   await generation(async ({ ready, onClose }) => {
+    const configured = env.AREAL_WEB_UI_ROOT && (await startConfiguredHost(env));
     const host = await startWebWorkbenchHost({ env });
     onClose(host.close);
-    const browser = await launchTestChromium({
-      env,
-      executablePath: playwright.chromium.executablePath(),
-    });
+    if (configured) {
+      assert.equal(host.generation, configured.generation);
+      const response = await fetch(host.origin);
+      assert.equal(response.status, 200);
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(configured.index), "wrong Web UI");
+    }
+    const browser = await launchTestChromium({ env });
     onClose(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: "zh-CN" });
-    page.on("pageerror", (error) => errors.push(error.name));
-    page.on("console", (message) => {
-      if (message.type() === "error")
-        errors.push(
-          "console.error at " +
-            (message.location().url?.split("?")[0].split("/").at(-1) || "workbench"),
-        );
-    });
+    observePageErrors(page, errors);
     page.setDefaultTimeout(15000);
     await page.addInitScript({
       content: `(${installHostTransportBarrier})();(${observeCommands})();`,

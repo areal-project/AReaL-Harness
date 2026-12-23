@@ -15,6 +15,18 @@ import { trackedMkdtemp } from "./host-cleanup.cjs";
 const execute = promisify(execFile);
 export const elapsed = (start) => Math.round(performance.now() - start);
 
+// 两种客户端都检查完整会话，错误只记种类和文件名，不把票据或原始消息写入报告。
+export function observePageErrors(page, errors) {
+  page.on("pageerror", (error) => errors.push(error.name));
+  page.on("console", (message) => {
+    if (message.type() === "error")
+      errors.push(
+        "console.error at " +
+          (message.location().url?.split("?")[0].split("/").at(-1) || "workbench"),
+      );
+  });
+}
+
 export async function services(env) {
   return JSON.parse(
     (await execute(coreBin, ["service", "list", "--json"], { env, timeout: 20000 })).stdout,
@@ -23,7 +35,7 @@ export async function services(env) {
 
 // Host 会脱离测试进程组。退出前同时记录本次浏览器、Host、项目服务和它们的子进程。
 async function ownedProcesses(roots, scratch) {
-  const { stdout } = await execute("ps", ["-axww", "-o", "pid=,ppid=,command="], {
+  const { stdout } = await execute("ps", ["-ww", "-axo", "pid=,ppid=,command="], {
     maxBuffer: 16 * 1024 * 1024,
   });
   const rows = stdout
@@ -61,9 +73,13 @@ export async function runProbe(name, startModel, work) {
     const baseEnv = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !/^(AREAL_|OPENAI_|ANTHROPIC_)/.test(key)),
     );
+    baseEnv.XDG_CONFIG_HOME = join(scratch, "config");
+    baseEnv.XDG_DATA_HOME = join(scratch, "data");
+    baseEnv.XDG_CACHE_HOME = join(scratch, "cache");
     model = await startModel();
     const scene = await createScene(name, { scratch, baseEnv });
     const env = await scene.environment("probe", model.port, { extraModels: ["fixture-alt"] });
+    if (process.env.AREAL_WEB_UI_ROOT) env.AREAL_WEB_UI_ROOT = process.env.AREAL_WEB_UI_ROOT;
     env.AREAL_TEST_HOST_KEYCHAIN = "1";
     env.OTEL_SDK_DISABLED = "true";
     env.NO_PROXY = env.no_proxy = "localhost,127.0.0.1,::1";
@@ -88,7 +104,7 @@ export async function runProbe(name, startModel, work) {
       };
       await attempt(() => drive({ ready, onClose: (action) => teardown.unshift(action) }));
       const closing = performance.now();
-      const roots = [process.pid, original?.pid];
+      const roots = [original?.pid];
       await attempt(async () => {
         const records = await services(env);
         for (const service of records) roots.push(service.hostPid, service.corePid);
@@ -108,7 +124,8 @@ export async function runProbe(name, startModel, work) {
           }
         }
       });
-      const pids = await attempt(() => ownedProcesses(roots, scratch));
+      // 只在关窗前从本进程找浏览器子进程。失败时回退到服务 PID，避免把轮询的 ps 自身算作残留。
+      const pids = await attempt(() => ownedProcesses([process.pid, ...roots], scratch));
       for (const close of teardown) await attempt(close);
       await attempt(async () => {
         const stop = await settleFixtureHostAfterQuit(coreBin, env, evidence, { host: original });

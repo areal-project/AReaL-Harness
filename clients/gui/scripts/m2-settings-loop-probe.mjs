@@ -10,7 +10,7 @@ import { callHost } from "./support/host-command-test-helper.mts";
 import { readHostSnapshot } from "./support/host-observation.mts";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { coreBin, gui, playwright, sendReady, startModel } from "./support/journey-fixture.mjs";
-import { elapsed, runProbe, services } from "./support/real-host-probe.mjs";
+import { elapsed, observePageErrors, runProbe, services } from "./support/real-host-probe.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -77,6 +77,7 @@ await runProbe("m2", startModel, async ({ env, scene, generation, report, model 
   const library = join(env.AREAL_CORE_HOME, "library.json");
   const plugins = join(env.AREAL_HARNESS_SERVICE_HOME, "plugins");
   const diskPlugin = () => readJson(join(plugins, "state.json"));
+  const errors = [];
   let threadId, projectId;
   const run = async (write) =>
     generation(async ({ ready, onClose }) => {
@@ -90,6 +91,7 @@ await runProbe("m2", startModel, async ({ env, scene, generation, report, model 
       });
       onClose(() => closeSmokeApplication(app));
       const page = await app.firstWindow();
+      observePageErrors(page, errors);
       page.setDefaultTimeout(12000);
       const button = (name) => page.getByRole("button", { name, exact: true });
       const field = (name) => page.getByLabel(name, { exact: true });
@@ -98,14 +100,20 @@ await runProbe("m2", startModel, async ({ env, scene, generation, report, model 
       const resources = (operation, params = {}) => call("resources", { operation, ...params });
       const manage = (operation, params = {}) => call("manage", { operation, ...params });
       const workbench = page.getByTestId("areal-workbench");
+      const assertHealthy = async (area) => {
+        assert.deepEqual(errors, []);
+        assert.equal(await page.getByRole("alert").count(), 0, "unexpected alert in " + area);
+      };
       const check = async (area, test) => {
         console.error("M2", write ? "write" : "reread", area);
         const start = performance.now();
         await test();
+        await assertHealthy(area);
         report.results.push({ area, write, ms: elapsed(start) });
       };
       await page.getByTestId("chat-input").waitFor();
       await ready();
+      await assertHealthy("startup");
       await check("permissions", async () => {
         if (write) {
           await app.evaluate(({ dialog }, folder) => {
@@ -280,6 +288,16 @@ print(json.dumps([model["provider"], model["name"], provider["name"], [m["id"] f
           (await readJson(join(plugins, "local-mcp/plugins/loop/.mcp.json"))).mcpServers.loop,
           server,
         );
+        if (!write) {
+          await tab("插件");
+          await page
+            .getByRole("switch", {
+              name: "在当前项目启用插件 " + entry.id,
+              exact: true,
+              checked: false,
+            })
+            .waitFor();
+        }
       });
       await check("skills", async () => {
         const skills = () => resources("skills", { scope: "user" });
@@ -307,22 +325,26 @@ print(json.dumps([model["provider"], model["name"], provider["name"], [m["id"] f
         const content = await readFile(join(env.HOME, ".agents/skills", skill, "SKILL.md"), "utf8");
         assert.ok(content.includes("Inspect the fixture."));
       });
+      const betaToggle = page.getByRole("switch", { name: "接收 Beta 版本", exact: true });
       await check("betaUpdates", async () => {
         await button("常规").click();
         await page.getByText("高级", { exact: true }).click();
-        const toggle = page.getByRole("switch", { name: "接收 Beta 版本", exact: true });
         if (write) {
-          assert.equal(await toggle.isChecked(), false);
-          await toggle.click();
+          assert.equal(await betaToggle.isChecked(), false);
+          await betaToggle.click();
         }
         await page.getByRole("switch", { name: "接收 Beta 版本", checked: true }).waitFor();
         assert.equal((await readJson(library)).settings.betaUpdates, true);
         assert.equal((await readHostSnapshot(page)).library.settings.betaUpdates, true);
-        if (write) report.rejection = await rejectedBeta(page, library, toggle);
       });
+      if (write) report.rejection = await rejectedBeta(page, library, betaToggle);
       await button("返回应用").click();
+      await button("设置").waitFor();
+      await assertHealthy("workbench");
     });
   await run(true);
   await run(false);
+  assert.deepEqual(errors, []);
+  report.consoleAndPageErrors = errors.length;
   assert.equal(model.requests.filter((r) => r.userText === "取消后的继续消息").length, 1);
 });
