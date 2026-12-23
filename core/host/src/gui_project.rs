@@ -98,6 +98,22 @@ pub(super) async fn recover_schedule_preparation(
             && inputs.options.desktop_config == inputs.deployment_path,
         conflict()
     );
+    // 新登记可能先由 CLI 显式启动。尚无历史输入和原生配置时，保留原启动路径，
+    // 等 GUI 提供同来源配置后再修复，不能把配置缺失当成调度已就绪。
+    if inputs.deployment_path.is_none()
+        && host
+            .schedules
+            .connections
+            .frontend_launch_options(&source)
+            .is_none()
+    {
+        host.gateway.workbench.restore_source(host)?;
+        if host.gateway.workbench.active_source().is_none()
+            && storage::read_optional::<LaunchInputs>(&launch_path(host, project))?.is_none()
+        {
+            return Ok(());
+        }
+    }
     let candidate = missing_inputs(host, project).await?;
     ensure!(
         host.migration.credential_source(project)?.as_deref() == Some(source.as_str()),
