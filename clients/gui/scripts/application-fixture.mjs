@@ -1,8 +1,14 @@
 import { createServer } from "node:net";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 
 export async function applicationFixture(gui, directory, bootstrap = "") {
+  const root = join(gui, "../..");
+  const preflight = await checkBrowserPreflight({ root, mode: "electron" });
+  if (!preflight.passed)
+    throw new Error(`Electron preflight failed before spawn\n${formatBrowserPreflight(preflight)}`);
+  const copyStarted = Date.now();
   await mkdir(directory, { recursive: true });
   const sockets = new Set();
   const ownerPath = join(directory, "owner.sock");
@@ -19,6 +25,7 @@ export async function applicationFixture(gui, directory, bootstrap = "") {
     join(directory, "bootstrap.cjs"),
     `
 if (!process.argv.includes('--areal-core-service')) {
+  console.error('[electron-smoke] spawn ' + Math.round(process.uptime() * 1000) + 'ms');
   const { spawnSync } = require('node:child_process');
   const { join, resolve } = require('node:path');
   const root = ${JSON.stringify(join(gui, "../.."))};
@@ -30,10 +37,15 @@ if (!process.argv.includes('--areal-core-service')) {
   owner.on('error', () => require('electron').app.exit(1));
   owner.on('close', () => require('electron').app.exit(1));
 }
+const started = Date.now();
+setTimeout(() => console.error('[electron-smoke] WARNING startup exceeded 90s'), 90000).unref();
+require('electron').app.once('browser-window-created', () => console.error('[electron-smoke] firstWindow ' + (Date.now() - started) + 'ms'));
 ${bootstrap}
 require(${JSON.stringify(join(gui, "app/src/main.cjs"))});
+require('electron').app.once('ready', () => console.error('[electron-smoke] startup-ready ' + (Date.now() - started) + 'ms'));
 `,
   );
+  console.error(`[electron-smoke] copy ${Date.now() - copyStarted}ms`);
   let closing;
   const close = () =>
     (closing ??= new Promise((resolve) => {

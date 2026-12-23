@@ -91,12 +91,38 @@ def cache_key(identity):
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
 
 
+def cache_directory():
+    return Path(os.environ.get("AREAL_SHELLS_CACHE_DIR") or (Path.home() / ".cache/areal-shells"))
+
+
+def valid_cached_build(build, identity):
+    try:
+        if build.is_symlink() or not build.is_dir():
+            return False
+        metadata = json.loads((build / "build.json").read_text())
+        required = ["bash", "sh", "build.json", "COPYING", "corresponding-source.tar.gz"]
+        if any(not (build / name).is_file() or (build / name).is_symlink() for name in required):
+            return False
+        if not os.access(build / "bash", os.X_OK) or not os.access(build / "sh", os.X_OK):
+            return False
+        if any(metadata.get(k) != v for k, v in identity.items()):
+            return False
+        return (
+            digest(build / "bash") == metadata["binarySha256"]
+            and digest(build / "corresponding-source.tar.gz") == metadata["sourceSha256"]
+            and digest(build / "COPYING") == metadata["licenseSha256"]
+            and digest(build / "sh") == metadata["binarySha256"]
+        )
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def prepare(root, output):
     lock_path = root / "runtime/host-tools/bash.lock.json"
     lock = json.loads(lock_path.read_text())
     identity = build_identity(root)
     key = cache_key(identity)
-    cache = root / "target/runtime-shell"
+    cache = cache_directory()
     cache.mkdir(parents=True, exist_ok=True)
     # debug/release 与多个验收入口共享构建缓存，禁止同时覆盖同一组制品。
     with (cache / "build.lock").open("w") as gate:
@@ -104,111 +130,119 @@ def prepare(root, output):
         build = cache / key
         binary, sources = build / "bash", build / "corresponding-source.tar.gz"
         metadata = build / "build.json"
-        if metadata.exists():
-            previous = json.loads(metadata.read_text())
-            if not all(previous.get(k) == v for k, v in identity.items()):
-                raise ValueError("cached shell build identity mismatch")
-            if (
-                digest(binary) != previous["binarySha256"]
-                or digest(sources) != previous["sourceSha256"]
-                or digest(build / "COPYING") != previous["licenseSha256"]
-            ):
-                raise ValueError("cached shell artifact checksum mismatch")
-        else:
-            downloads = cache / "downloads"
-            downloads.mkdir(exist_ok=True)
-            assets = [lock["archive"], *lock["patches"]]
-            # 对应源码包可离线重建；其中已经包含全部锁定归档和补丁。
-            for asset in assets:
-                local = root / asset["name"]
-                if local.is_file() and digest(local) == asset["sha256"]:
-                    shutil.copy2(local, downloads / asset["name"])
-            print(f"Preparing pinned Bash {lock['version']}", flush=True)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
-                inputs = list(workers.map(lambda asset: fetch(asset, downloads), assets))
-            build.mkdir(exist_ok=True)
-            # 中间文件只存在于独立构建目录；不污染源码树或用户的系统 shell。
-            with tempfile.TemporaryDirectory(prefix="areal-bash-build-") as temporary:
-                work = Path(temporary)
-                with tarfile.open(inputs[0]) as archive:
-                    # 只接受数据文件及归档内安全链接；源归档不得写出构建目录。
-                    archive.extractall(work, filter="data")
-                source = work / lock["sourceDirectory"]
-                for patch in inputs[1:]:
-                    subprocess.run(
-                        ["/usr/bin/patch", "--batch", "--forward", "-p0", "-i", str(patch)],
-                        cwd=source,
-                        check=True,
+        if not valid_cached_build(build, identity):
+            if build.is_symlink() or build.is_file():
+                build.unlink()
+            elif build.is_dir():
+                shutil.rmtree(build)
+            staging = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=cache))
+            try:
+                build = staging
+                binary, sources = build / "bash", build / "corresponding-source.tar.gz"
+                metadata = build / "build.json"
+                downloads = cache / "downloads"
+                downloads.mkdir(exist_ok=True)
+                assets = [lock["archive"], *lock["patches"]]
+                # 对应源码包可离线重建；其中已经包含全部锁定归档和补丁。
+                for asset in assets:
+                    local = root / asset["name"]
+                    if local.is_file() and digest(local) == asset["sha256"]:
+                        shutil.copy2(local, downloads / asset["name"])
+                print(f"Preparing pinned Bash {lock['version']}", flush=True)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+                    inputs = list(workers.map(lambda asset: fetch(asset, downloads), assets))
+                build.mkdir(exist_ok=True)
+                # 中间文件只存在于独立构建目录；不污染源码树或用户的系统 shell。
+                with tempfile.TemporaryDirectory(prefix="areal-bash-build-") as temporary:
+                    work = Path(temporary)
+                    with tarfile.open(inputs[0]) as archive:
+                        # 只接受数据文件及归档内安全链接；源归档不得写出构建目录。
+                        archive.extractall(work, filter="data")
+                    source = work / lock["sourceDirectory"]
+                    for patch in inputs[1:]:
+                        subprocess.run(
+                            ["/usr/bin/patch", "--batch", "--forward", "-p0", "-i", str(patch)],
+                            cwd=source,
+                            check=True,
+                        )
+                    flags = [
+                        "--prefix=/areal-runtime-shell",
+                        "--disable-nls",
+                        "--disable-readline",
+                        "--without-bash-malloc",
+                    ]
+                    environment = os.environ.copy()
+                    compiler = work / "host-cc.py"
+                    compiler.write_text(HOST_CC)
+                    # configure 按词展开 CC，需经 PATH 查找 launcher 后再解释路径引号。
+                    launcher = work / "areal-host-cc"
+                    launcher.write_text(
+                        "#!/bin/sh\nexec "
+                        + shlex.quote(sys.executable)
+                        + " "
+                        + shlex.quote(str(compiler))
+                        + ' "$@"\n'
                     )
-                flags = [
-                    "--prefix=/areal-runtime-shell",
-                    "--disable-nls",
-                    "--disable-readline",
-                    "--without-bash-malloc",
-                ]
-                environment = os.environ.copy()
-                compiler = work / "host-cc.py"
-                compiler.write_text(HOST_CC)
-                # configure 按词展开 CC，需经 PATH 查找 launcher 后再解释路径引号。
-                launcher = work / "areal-host-cc"
-                launcher.write_text(
-                    "#!/bin/sh\nexec "
-                    + shlex.quote(sys.executable)
-                    + " "
-                    + shlex.quote(str(compiler))
-                    + ' "$@"\n'
-                )
-                launcher.chmod(0o755)
-                environment.update(
-                    CC=launcher.name,
-                    PATH=str(work) + os.pathsep + environment.get("PATH", ""),
-                    CFLAGS="-O2",
-                    LDFLAGS="",
-                    # 与发行包支持的最低系统一致，不能隐式要求构建机器的较新 macOS。
-                    MACOSX_DEPLOYMENT_TARGET=lock["minimumMacOSVersion"],
-                )
-                try:
-                    subprocess.run(["./configure", *flags], cwd=source, env=environment, check=True)
-                finally:
-                    if (source / "config.log").exists():
-                        shutil.copy2(source / "config.log", build / "configure.log")
-                subprocess.run(
-                    ["/usr/bin/make", "-j2", "bash"], cwd=source, env=environment, check=True
-                )
-                shutil.copy2(source / "bash", binary)
-                subprocess.run(
-                    ["/usr/bin/codesign", "--force", "--sign", "-", str(binary)], check=True
-                )
-                # 与原生 smoke 保持相同父进程边界，避免构建用 Python 触发 macOS 的执行拒绝。
-                version = subprocess.check_output(
-                    [
-                        "/usr/bin/python3",
-                        "-I",
-                        "-S",
-                        "-c",
-                        "import subprocess,sys; sys.stdout.buffer.write(subprocess.check_output(sys.argv[1:]))",
-                        str(binary),
-                        "--version",
-                    ],
-                    text=True,
-                ).splitlines()[0]
-                if f"version {lock['version']}" not in version:
-                    raise ValueError(f"unexpected built Bash version: {version}")
-                # 独立 GPL 程序随包附带完整对应源码、补丁和构建方法，不静态链接进 Rust。
-                with tarfile.open(sources, "w:gz") as archive:
-                    for path in inputs:
-                        archive.add(path, arcname=path.name)
-                    archive.add(lock_path, arcname="runtime/host-tools/bash.lock.json")
-                    archive.add(Path(__file__), arcname="scripts/prepare-runtime-shell.py")
-                shutil.copy2(source / "COPYING", build / "COPYING")
-                identity.update(
-                    configure=flags,
-                    binarySha256=digest(binary),
-                    sourceSha256=digest(sources),
-                    licenseSha256=digest(build / "COPYING"),
-                    license="GPL-3.0-or-later",
-                )
-                metadata.write_text(json.dumps(identity, indent=2) + "\n")
+                    launcher.chmod(0o755)
+                    environment.update(
+                        CC=launcher.name,
+                        PATH=str(work) + os.pathsep + environment.get("PATH", ""),
+                        CFLAGS="-O2",
+                        LDFLAGS="",
+                        # 与发行包支持的最低系统一致，不能隐式要求构建机器的较新 macOS。
+                        MACOSX_DEPLOYMENT_TARGET=lock["minimumMacOSVersion"],
+                    )
+                    try:
+                        subprocess.run(
+                            ["./configure", *flags], cwd=source, env=environment, check=True
+                        )
+                    finally:
+                        if (source / "config.log").exists():
+                            shutil.copy2(source / "config.log", build / "configure.log")
+                    subprocess.run(
+                        ["/usr/bin/make", "-j2", "bash"], cwd=source, env=environment, check=True
+                    )
+                    shutil.copy2(source / "bash", binary)
+                    subprocess.run(
+                        ["/usr/bin/codesign", "--force", "--sign", "-", str(binary)], check=True
+                    )
+                    # 与原生 smoke 保持相同父进程边界，避免构建用 Python 触发 macOS 的执行拒绝。
+                    version = subprocess.check_output(
+                        [
+                            "/usr/bin/python3",
+                            "-I",
+                            "-S",
+                            "-c",
+                            "import subprocess,sys; sys.stdout.buffer.write(subprocess.check_output(sys.argv[1:]))",
+                            str(binary),
+                            "--version",
+                        ],
+                        text=True,
+                    ).splitlines()[0]
+                    if f"version {lock['version']}" not in version:
+                        raise ValueError(f"unexpected built Bash version: {version}")
+                    # 独立 GPL 程序随包附带完整对应源码、补丁和构建方法，不静态链接进 Rust。
+                    with tarfile.open(sources, "w:gz") as archive:
+                        for path in inputs:
+                            archive.add(path, arcname=path.name)
+                        archive.add(lock_path, arcname="runtime/host-tools/bash.lock.json")
+                        archive.add(Path(__file__), arcname="scripts/prepare-runtime-shell.py")
+                    shutil.copy2(source / "COPYING", build / "COPYING")
+                    shutil.copy2(binary, build / "sh")
+                    identity.update(
+                        configure=flags,
+                        binarySha256=digest(binary),
+                        sourceSha256=digest(sources),
+                        licenseSha256=digest(build / "COPYING"),
+                        license="GPL-3.0-or-later",
+                    )
+                    metadata.write_text(json.dumps(identity, indent=2) + "\n")
+                    staging.replace(cache / key)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            build = cache / key
+            binary, sources = build / "bash", build / "corresponding-source.tar.gz"
         output.mkdir(parents=True, exist_ok=True)
         for name in ["bash", "sh"]:
             target = output / name

@@ -14,7 +14,17 @@ async function fixture(t) {
   const root = join(directory, "clients/gui");
   await mkdir(join(directory, "design"), { recursive: true });
   await writeFile(join(directory, "design/principles.md"), "# Principles\n");
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await rm(directory, { recursive: true, force: true });
+        return;
+      } catch (error) {
+        if (error.code !== "ENOTEMPTY" || attempt === 4) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+  });
   const put = async (file, text) => {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), text);

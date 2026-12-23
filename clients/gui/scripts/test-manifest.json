@@ -1392,5 +1392,22 @@
     "requires": ["browser", "core-binary", "git", "gui-build"],
     "testFiles": ["scripts/support/layout-shift-probe.mjs"],
     "notes": "Real shared Web Workbench layout-shift audit under Slow 4G + disabled cache + mobile 4x CPU at desktop (1440x900) and mobile (390x844), recording load & post-interaction CLS, moving element selectors, button width jitter, and optional red-outline comparison videos."
+  },
+  {
+    "script": "test:browser-preflight",
+    "layer": "contract",
+    "platforms": ["darwin", "linux"],
+    "areas": ["testing", "browser"],
+    "requires": [],
+    "testFiles": [
+      "scripts/application-fixture.mjs",
+      "scripts/browser-preflight.mjs",
+      "scripts/browser-preflight.test.mjs",
+      "scripts/browser-preflight-cli.mjs",
+      "scripts/conversation-dual-product-areal.mjs",
+      "scripts/conversation-dual-product-rich-areal.mjs",
+      "scripts/gui-performance.mjs"
+    ],
+    "notes": "Offline prerequisite checks for pinned Node, Cargo, Playwright environment, browser worker and matching Runtime/GUI build fingerprints."
   }
 ]

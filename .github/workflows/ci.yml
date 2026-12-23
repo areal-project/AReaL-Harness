@@ -957,7 +957,7 @@ jobs:
       - name: Restore verified private Bash build
         uses: ./.github/actions/shared-cache
         with:
-          path: target/runtime-shell/${{ steps.runtime-shell.outputs.key }}
+          path: ~/.cache/areal-shells/${{ steps.runtime-shell.outputs.key }}
           key: runtime-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime-shell.outputs.key }}
       - name: Install locked dependencies
         run: |
