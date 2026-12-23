@@ -143,6 +143,7 @@ const updateSchema: z.ZodType<UpdateState> = z
     checking: z.boolean().optional(),
     lastCheckedAt: z.number().optional(),
     checkFailed: z.boolean().optional(),
+    diagnosticCode: z.string().optional(),
     currentVersion: z.string().optional(),
     installing: z.boolean().optional(),
     percent: z.number().nullable().optional(),

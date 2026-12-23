@@ -162,6 +162,7 @@ export interface UpdateState {
   checking?: boolean;
   lastCheckedAt?: number;
   checkFailed?: boolean;
+  diagnosticCode?: string;
   status:
     | "idle"
     | "available"

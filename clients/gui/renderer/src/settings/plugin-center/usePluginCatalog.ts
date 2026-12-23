@@ -9,7 +9,7 @@ import type { PluginDetail } from "../pluginTypes.js";
 import type { PluginOperations } from "./usePluginOperations.js";
 import { reviewDigest, officialMarket } from "./pluginMetadata.js";
 
-let syncingDefaultMarket = false;
+const defaultMarketSyncs = new Map<string | undefined, Promise<void>>();
 export function usePluginCatalog({
   session,
   operations,
@@ -110,28 +110,31 @@ export function usePluginCatalog({
       !catalog ||
       listRoute.kind !== "market" ||
       audience !== "public" ||
-      defaultMarketAttempted.current ||
-      syncingDefaultMarket
+      defaultMarketAttempted.current
     )
       return;
     defaultMarketAttempted.current = true;
-    syncingDefaultMarket = true;
     const ticket = ++syncGeneration.current;
     setSyncError("");
-    const expectedRevision = catalog.revision;
-    void api({ operation: "marketplaceSyncDefault", expectedRevision })
-      .then((updated) => {
-        if (updated?.revision !== expectedRevision) {
-          window.dispatchEvent(new Event("areal-plugins-changed"));
-        }
-      })
-      .catch((cause) => {
-        if (ticket === syncGeneration.current) setSyncError(currentErrorText(cause));
-      })
-      .finally(() => {
-        syncingDefaultMarket = false;
-      });
-  }, [panelActive, catalog, listRoute.kind, audience, api]);
+    // 重新打开同一项目时订阅在途请求，避免重复写入或丢失失败结果。
+    let pending = defaultMarketSyncs.get(projectId);
+    if (!pending) {
+      const expectedRevision = catalog.revision;
+      pending = api({ operation: "marketplaceSyncDefault", expectedRevision })
+        .then((updated) => {
+          if (updated?.revision !== expectedRevision) {
+            window.dispatchEvent(new Event("areal-plugins-changed"));
+          }
+        })
+        .finally(() => {
+          defaultMarketSyncs.delete(projectId);
+        });
+      defaultMarketSyncs.set(projectId, pending);
+    }
+    void pending.catch((cause) => {
+      if (ticket === syncGeneration.current) setSyncError(currentErrorText(cause));
+    });
+  }, [panelActive, catalog, listRoute.kind, audience, api, projectId]);
   // 卡片“添加”：后端判定可直接安装的一键装好；还要配置、核对或登录的进详情页。
   const quickAdd = async (item: PluginDetail) => {
     if (item.status?.nextAction !== "install") return setSelected(item.id);

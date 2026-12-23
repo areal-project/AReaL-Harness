@@ -28,7 +28,7 @@ export function UpdateIndicator({
 }) {
   const { t, locale } = useI18n();
   const [dismissed, setDismissed] = useState("");
-  const [update, setUpdate] = useState<UpdateState | null>(null);
+  const [state, setUpdate] = useState<UpdateState | null>(null);
   const updateRevision = useRef(0);
   const [readFailed, setReadFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -57,21 +57,31 @@ export function UpdateIndicator({
       off();
     };
   }, [services, retry]);
-  if (readFailed && !reminder)
-    return (
-      <FeedbackNotice
-        layout={settings ? "stacked" : "inline"}
-        tone="error"
-        message={t("common.update.checkFailed")}
-        actions={
-          <Button size="sm" variant="outline" onClick={() => setRetry((n) => n + 1)}>
-            {t("common.update.retryCheck")}
-          </Button>
-        }
-      />
-    );
+  const readFailureNotice = readFailed && (
+    <FeedbackNotice
+      layout="stacked"
+      tone="error"
+      message={t("common.update.checkFailed")}
+      actions={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setOpen(false);
+            setRetry((n) => n + 1);
+          }}
+        >
+          {t("common.update.retryCheck")}
+        </Button>
+      }
+    />
+  );
+  if (readFailed && settings && !reminder) return readFailureNotice;
+  const update: UpdateState | null = readFailed
+    ? { enabled: true, status: "error", checkFailed: true }
+    : state;
   if (!update) return null;
-  const code = "diagnosticCode" in update ? update.diagnosticCode : undefined;
+  const code = update.diagnosticCode;
   const installationError =
     update.status === "error" &&
     Boolean(
@@ -83,7 +93,7 @@ export function UpdateIndicator({
   const canDownload =
     update.status === "available" ||
     update.status === "ready" ||
-    (update.status === "error" && !installationError);
+    (update.status === "error" && !installationError && !readFailed);
   const needsResources = update.status === "deferred" && Boolean(update.downloaded);
   const diagnostic =
     typeof code === "string" &&
@@ -387,9 +397,11 @@ export function UpdateIndicator({
               )}
             </div>
           </div>
-          <PopoverDescription tone="foreground" className="m-0">
-            {t(descriptions[update.status])}
-          </PopoverDescription>
+          {!readFailed && !(installationError && diagnostic) && (
+            <PopoverDescription tone="foreground" className="m-0">
+              {t(descriptions[update.status])}
+            </PopoverDescription>
+          )}
           {downloading && (
             <div className="grid gap-inline">
               <div className="flex justify-between gap-inline text-muted-foreground text-ui-sm">
@@ -418,14 +430,15 @@ export function UpdateIndicator({
               </div>
             </div>
           )}
-          {update.status === "error" && !installationError && (
-            <FeedbackNotice
-              tone="error"
-              layout="stacked"
-              message={errorDetail}
-              detail={diagnostic}
-            />
-          )}
+          {readFailureNotice ||
+            (update.status === "error" && (!installationError || diagnostic) && (
+              <FeedbackNotice
+                tone="error"
+                layout="stacked"
+                message={errorDetail}
+                detail={diagnostic}
+              />
+            ))}
           {canDownload && services.downloadUpdate ? (
             <Button
               variant="default"

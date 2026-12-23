@@ -346,12 +346,7 @@ test("session restores a local edit only in the same space and revision and bloc
   const value = () => host.querySelector("textarea")?.value;
   try {
     await vi.waitFor(() => expect(value()).toBe("/one1"));
-    const input = host.querySelector("textarea")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-      input,
-      "edited",
-    );
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    editText(host.querySelector("textarea")!, "edited");
     await vi.waitFor(() =>
       expect(
         Object.values(localStorage).some((v) =>
@@ -497,6 +492,254 @@ test.each([
       ["chatgpt", { operation: "status", provider: "openai" }],
       ["providers", { operation: "list" }],
     ]);
+  } finally {
+    dispose();
+  }
+});
+
+function editText(input: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+test.each([false, true])(
+  "late session snapshot cannot regress a confirmed save or block editing (dirty=%s)",
+  async (dirty) => {
+    const config = (revision: number) => ({
+      revision,
+      options: { appendInstructions: "server" + revision },
+    });
+    const action = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ configuration: config(3) })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ configuration: config(4) });
+    const page = (revision: number) => (
+      <div data-revision={revision}>
+        <SessionSettings
+          thread={{ id: "task" }}
+          project={{ id: "fixture", configurations: { task: config(revision) } }}
+          action={action}
+        />
+      </div>
+    );
+    const { host, show, dispose } = render(page(1));
+    const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    try {
+      await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe("server1"));
+      submit().click();
+      await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe("server3"));
+      if (dirty) editText(host.querySelector("textarea")!, "new draft");
+      show(page(2));
+      await vi.waitFor(() => expect(host.querySelector('[data-revision="2"]')).toBeTruthy());
+      expect(host.querySelector("textarea")?.value).toBe(dirty ? "new draft" : "server3");
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(submit().disabled).toBe(false);
+      submit().click();
+      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(4));
+      expect(action.mock.calls[2]).toEqual([
+        "configure",
+        expect.objectContaining({
+          expectedRevision: 3,
+          options: expect.objectContaining({ appendInstructions: dirty ? "new draft" : "server3" }),
+        }),
+      ]);
+    } finally {
+      dispose();
+    }
+  },
+);
+
+test.each([
+  ["/old", "2"],
+  ["/other", "1"],
+])(
+  "hook edits survive reconnect to %s revision %s until explicit discard",
+  async (path, revision) => {
+    const hooks = (path: string, revision: string, name: string) => ({
+      path,
+      revision,
+      projects: [],
+      hooks: [{ name, event: "PreToolUse", argv: ["run"], matcher: "*", timeoutMs: 1000 }],
+    });
+    const action = vi
+      .fn()
+      .mockResolvedValueOnce(hooks("/old", "1", "original"))
+      .mockRejectedValueOnce({ code: "DISCONNECTED" })
+      .mockResolvedValue(hooks(path, revision, "newest"));
+    const page = (connected: boolean) => (
+      <HooksSettings action={action} connected={connected} onConnect={vi.fn()} />
+    );
+    const { host, show, dispose } = render(page(true));
+    const dialog = () => document.querySelector('[role="dialog"]');
+    try {
+      const edit = () =>
+        Array.from(host.querySelectorAll("button")).find((b) =>
+          b.textContent?.includes("original"),
+        );
+      await vi.waitFor(() => expect(edit()).toBeTruthy());
+      edit()!.click();
+      await vi.waitFor(() => expect(dialog()?.querySelector("textarea")).toBeTruthy());
+      editText(dialog()!.querySelector("textarea")!, '["unsaved"]');
+      show(page(false));
+      await vi.waitFor(() => expect(dialog()?.querySelector('[role="alert"]')).toBeTruthy());
+      show(page(true));
+      await vi.waitFor(() => expect(host.textContent).toContain("newest"));
+      expect(dialog()?.querySelector("textarea")?.value).toBe('["unsaved"]');
+      expect(dialog()?.querySelector('[role="alert"]')?.textContent).toMatch(/变更|变化|changed/);
+      expect(dialog()?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+        true,
+      );
+      dialog()!
+        .querySelector("form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      expect(action.mock.calls.map(([, p]) => p.operation)).toEqual(["hooks", "hooks", "hooks"]);
+      expect(JSON.parse(localStorage.getItem("areal-hooks-editor")!).argv).toBe('["unsaved"]');
+      Array.from(dialog()!.querySelectorAll("button"))
+        .find((b) => /放弃修改|Discard changes/.test(b.textContent ?? ""))!
+        .click();
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+      expect(localStorage.getItem("areal-hooks-editor")).toBeNull();
+      expect(host.textContent).toContain("newest");
+    } finally {
+      dispose();
+    }
+  },
+);
+
+test("sidebar update read failure stays compact and retries only the read inside the popover", async () => {
+  const updateState = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("private"))
+    .mockResolvedValue({ enabled: true, status: "idle" });
+  const downloadUpdate = vi.fn();
+  const { host, dispose } = render(
+    <UpdateIndicator services={{ updateState, onUpdate: () => vi.fn(), downloadUpdate }} />,
+  );
+  try {
+    const trigger = () =>
+      host.querySelector<HTMLButtonElement>('[data-testid="areal-update-trigger"]');
+    await vi.waitFor(() => expect(trigger()).toBeTruthy());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(trigger()!.classList.contains("size-9")).toBe(true);
+    trigger()!.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toMatch(
+        /检查失败|Check failed/,
+      ),
+    );
+    document.querySelector<HTMLButtonElement>('[data-slot="popover-content"] button')!.click();
+    await vi.waitFor(() => expect(updateState).toHaveBeenCalledTimes(2));
+    expect(downloadUpdate).not.toHaveBeenCalled();
+    expect(trigger()).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+test("the update popover folds install diagnostics without replaying installation", async () => {
+  const updateState = vi.fn().mockResolvedValue({
+    enabled: true,
+    status: "error",
+    version: "2.0",
+    diagnosticCode: "UPDATE_STOP_UNKNOWN",
+    detail: "private stack",
+  });
+  const downloadUpdate = vi.fn();
+  const { host, dispose } = render(
+    <UpdateIndicator services={{ updateState, onUpdate: () => vi.fn(), downloadUpdate }} />,
+  );
+  const panel = () => document.querySelector('[data-slot="popover-content"]');
+  try {
+    const trigger = () =>
+      host.querySelector<HTMLButtonElement>('[data-testid="areal-update-trigger"]');
+    await vi.waitFor(() => expect(trigger()).toBeTruthy());
+    trigger()!.click();
+    const details = () => panel()?.querySelector<HTMLButtonElement>('[aria-expanded="false"]');
+    await vi.waitFor(() => expect(details()).toBeTruthy());
+    expect(panel()?.querySelector('[data-testid="areal-update-download"]')).toBeNull();
+    details()!.click();
+    await vi.waitFor(() => expect(panel()?.textContent).toContain("UPDATE_STOP_UNKNOWN"));
+    expect(panel()?.textContent).not.toContain("private");
+    expect(downloadUpdate).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+  }
+});
+
+test("reopening a market shares its in-flight failure and a different project syncs independently", async () => {
+  let rejectSync!: (cause: Error) => void;
+  const pending = new Promise<void>((_, reject) => {
+    rejectSync = reject;
+  });
+  const api = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({ revision: 3 });
+  const reads = { catalog: { revision: 3, data: [] }, allConnections: [] };
+  function Catalog({ active, projectId = "p" }: { active: boolean; projectId?: string }) {
+    const { syncError } = usePluginCatalog({
+      session: {
+        navigation: { listRoute: { kind: "market", audience: "public" }, query: "" },
+        host: { projectId, api },
+        reads,
+      },
+      operations: {},
+      panelActive: active,
+    } as unknown as Parameters<typeof usePluginCatalog>[0]);
+    return <span data-active={String(active)}>{syncError}</span>;
+  }
+  const { host, show, dispose } = render(<Catalog active />);
+  try {
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    show(<Catalog active={false} />);
+    await vi.waitFor(() => expect(host.querySelector('[data-active="false"]')).toBeTruthy());
+    show(<Catalog active />);
+    await vi.waitFor(() => expect(host.querySelector('[data-active="true"]')).toBeTruthy());
+    rejectSync(new Error("sync failed"));
+    await vi.waitFor(() => expect(host.textContent).toMatch(/操作没有完成|didn't work/));
+    expect(api).toHaveBeenCalledTimes(1);
+    show(<Catalog active projectId="next" />);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(host.textContent).toBe("");
+  } finally {
+    dispose();
+  }
+});
+
+test("missing direct URLs preserve an active relay invitation until the address changes", async () => {
+  const status = { enabled: true, connected: true };
+  const action = vi
+    .fn()
+    .mockResolvedValueOnce(status)
+    .mockResolvedValueOnce({
+      payload: "https://example.com/#test",
+      qr: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
+      expiresAt: Date.now() + 60000,
+    })
+    .mockResolvedValue(status);
+  const { host, show, dispose } = render(<MobileSettings action={action} projects={[]} />);
+  const add = () => host.querySelector<HTMLButtonElement>(".remote-status button");
+  const qr = () => document.querySelector(".remote-invitation img");
+  try {
+    await vi.waitFor(() => expect(add()?.textContent).toMatch(/添加设备|Add device/));
+    add()!.click();
+    await vi.waitFor(() => expect(qr()).toBeTruthy());
+    expect(action.mock.calls[1][1]).toEqual({ operation: "pair", transport: "relay" });
+    show(
+      <MobileSettings
+        action={vi.fn().mockResolvedValue({ ...status, connected: false })}
+        projects={[]}
+      />,
+    );
+    await vi.waitFor(() => expect(add()?.disabled).toBe(true));
+    expect(qr()).toBeTruthy();
+    show(
+      <MobileSettings
+        action={vi.fn().mockResolvedValue({ ...status, directUrl: "https://example.com" })}
+        projects={[]}
+      />,
+    );
+    await vi.waitFor(() => expect(qr()).toBeNull());
+    expect(add()?.disabled).toBe(false);
   } finally {
     dispose();
   }

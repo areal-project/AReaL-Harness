@@ -1898,6 +1898,8 @@ test("scoped Settings browser page separates disk configuredMode from live effec
 });
 
 test("scoped appearance exposes a failed theme change and retries the requested theme", async () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("nsh", { postMessage });
   const { services, host, dispose } = mount({ kind: "settings" });
   try {
     const dark = () =>
@@ -1908,14 +1910,19 @@ test("scoped appearance exposes a failed theme change and retries the requested 
     const change = vi.spyOn(services, "theme").mockRejectedValueOnce(new Error("write rejected"));
     dark()!.click();
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeTruthy());
+    expect(dark()?.getAttribute("aria-checked")).toBe("false");
+    expect(postMessage).not.toHaveBeenCalled();
     const retry = Array.from(host.querySelectorAll("button")).find((button) =>
       /^(重试|Retry)$/.test(button.textContent ?? ""),
     );
     retry!.click();
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull());
+    expect(dark()?.getAttribute("aria-checked")).toBe("true");
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith("hint:appearance:dark:14");
     expect(change.mock.calls).toEqual([["data-dense"], ["data-dense"]]);
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   } finally {
     dispose();
+    vi.unstubAllGlobals();
   }
 });

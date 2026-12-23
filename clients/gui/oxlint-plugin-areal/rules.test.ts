@@ -932,6 +932,18 @@ describe("no-silent-catch-fallback", () => {
     expect(result.output).toContain("silently convert a rejection");
     expect(result.output).toContain("silently ignore an exception");
   });
+  test.each(["null", "false", "[]", "undefined", "", "{}", "void 0", "null as unknown"])(
+    "rejects silent catch return %s",
+    (fallback) => {
+      const result = lint(
+        rule,
+        `function read() {try {load();} catch {return ${fallback};}}`,
+        "renderer/src/settings/Example.tsx",
+      );
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("silently ignore an exception");
+    },
+  );
   test("tightens a baseline when old fallbacks are removed", () => {
     const result = lint(
       rule,

@@ -128,7 +128,9 @@ function silent(node: ESTree.Node | null): boolean {
 export default defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Require diagnostics or propagation for rejected promises." },
+    docs: {
+      description: "Require diagnostics or propagation for caught errors and rejected promises.",
+    },
   },
   create(context) {
     const file = relative(context.cwd, context.filename).replaceAll("\\", "/");
@@ -142,7 +144,7 @@ export default defineRule({
           /^(?:renderer\/src\/(?:settings\/|(?:ScheduledTasks|ScheduledTaskEditDialog|UpdateIndicator)\.tsx$)|app\/src\/update\/controller\.cjs$)/u.test(
             file,
           ) &&
-          !node.body.body.length
+          silent(node.body)
         )
           context.report({
             node,

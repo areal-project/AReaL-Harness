@@ -66,7 +66,7 @@ export function MobileSettings({
   const statusRevision = useRef(0);
   const acceptStatus = useCallback((value: Data) => {
     statusRevision.current++;
-    if (value.directUrl !== directUrl.current) setInvite(null);
+    if ((value.directUrl ?? "") !== directUrl.current) setInvite(null);
     setState(value);
     setStatusError("");
     setStatusErrorDetail("");

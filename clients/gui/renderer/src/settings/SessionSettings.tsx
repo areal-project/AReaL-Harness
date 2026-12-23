@@ -38,6 +38,7 @@ const readStored = (key: string) => {
     const value = JSON.parse(localStorage.getItem(key) ?? "null");
     return value && Number.isSafeInteger(value.baseRevision) ? value : null;
   } catch {
+    console.warn("[settings] Session draft unavailable");
     return null;
   }
 };
@@ -92,8 +93,8 @@ function SessionEditor({
   storageKey,
 }: SessionProps & { storageKey: string }) {
   const { t, locale } = useI18n();
-  const configuration = thread && project?.configurations?.[thread.id];
-  const observedRevision = useRef<number | null>(null);
+  const snapshot = thread && project?.configurations?.[thread.id];
+  const [configuration, setConfiguration] = useState<Data | null>(null);
   const clean = useRef("");
   const saveRef = useRef<(revision: number, overrides?: Data) => Promise<void>>(async () => {
     throw new UiMessageError({ id: "settings.sessionSettings.selectATaskToEditItsSession" });
@@ -119,10 +120,9 @@ function SessionEditor({
     clean.current !== "" &&
     JSON.stringify({ ...draft, unknown: false }) !== clean.current;
   useEffect(() => {
-    if (!configuration || busy || observedRevision.current === configuration.revision) return;
-    observedRevision.current = configuration.revision;
-    // 写后 inspect 可能先于快照到达。已确认的较新配置不能被旧快照替换。
-    if (draft && draft.baseRevision === configuration.revision) return;
+    // 快照和写后 inspect 共用同一版本下界，迟到的快照也不能回退权限和丢弃草稿时的基准。
+    if (!snapshot || busy || (configuration && configuration.revision >= snapshot.revision)) return;
+    setConfiguration(snapshot);
     if (draft && (dirty || unknown)) {
       setConflict(true);
       setRereadRevision(null);
@@ -134,14 +134,14 @@ function SessionEditor({
       return;
     }
     const stored = readStored(storageKey);
-    const opened = sessionConfigurationDraft(configuration);
+    const opened = sessionConfigurationDraft(snapshot);
     clean.current = JSON.stringify(opened);
-    setDraft(stored?.baseRevision === configuration.revision ? stored : opened);
+    setDraft(stored?.baseRevision === snapshot.revision ? stored : opened);
     setConflict(false);
     setMessage("");
     setError("");
     setReadback(null);
-  }, [configuration, storageKey, busy, dirty, draft, unknown]);
+  }, [snapshot, configuration, storageKey, busy, dirty, draft, unknown]);
   useEffect(() => {
     if (!draft) return;
     if (dirty || draft.unknown) localStorage.setItem(storageKey, JSON.stringify(draft));
@@ -177,7 +177,7 @@ function SessionEditor({
       await saveRef.current(draft?.baseRevision);
     },
   });
-  if (!project || !thread || !configuration || !draft)
+  if (!project || !thread || !snapshot || !configuration || !draft)
     return (
       <EmptySettings>{t("settings.sessionSettings.selectATaskToEditItsSession")}</EmptySettings>
     );
@@ -187,6 +187,7 @@ function SessionEditor({
     draft.skillMode === "profile" ? [] : (draft.skills as string[]).map(parseSkill);
   const applyLatest = (latest: Data, notice: UiMessage) => {
     localStorage.removeItem(storageKey);
+    setConfiguration(latest);
     const next = sessionConfigurationDraft(latest);
     clean.current = JSON.stringify(next);
     setDraft(next);
@@ -214,21 +215,30 @@ function SessionEditor({
       selectedSkills: skills,
     };
   };
+  const inspect = async (afterSave = false) => {
+    const latest = await action("manage", {
+      projectId: project.id,
+      threadId: thread.id,
+      operation: "inspect",
+    });
+    if (
+      !Number.isSafeInteger(latest?.configuration?.revision) ||
+      latest.configuration.revision < configuration.revision
+    )
+      throw new UiMessageError({
+        id: afterSave
+          ? "settings.sessionSettings.sessionSettingsWereSavedButCouldNot"
+          : "settings.sessionSettings.sessionSettingsChangedReloadBeforeDecidingWhether",
+      });
+    return latest.configuration;
+  };
   saveRef.current = async (revision: number, overrides: Data = {}) => {
     setBusy(true);
     setError("");
     try {
       await action("configure", payloadFor(revision, overrides));
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      if (!latest?.configuration)
-        throw new UiMessageError({
-          id: "settings.sessionSettings.sessionSettingsWereSavedButCouldNot",
-        });
-      applyLatest(latest.configuration, {
+      const latest = await inspect(true);
+      applyLatest(latest, {
         id: "settings.sessionSettings.sessionSettingsSaved",
       });
     } catch (cause) {
@@ -257,13 +267,10 @@ function SessionEditor({
     setBusy(true);
     setError("");
     try {
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      setReadback(latest.configuration);
-      setRereadRevision(latest.configuration.revision);
+      const latest = await inspect();
+      setConfiguration(latest);
+      setReadback(latest);
+      setRereadRevision(latest.revision);
       setMessage({
         id: "settings.sessionSettings.currentSessionSettingsReloadedYourDraftIs",
       });
@@ -278,12 +285,8 @@ function SessionEditor({
     setError("");
     try {
       await action("reconcile", { projectId: project.id });
-      const latest = await action("manage", {
-        projectId: project.id,
-        threadId: thread.id,
-        operation: "inspect",
-      });
-      setReadback(latest.configuration);
+      const latest = await inspect();
+      setReadback(latest);
       setMessage({
         id: "settings.sessionSettings.currentSessionSettingsReloadedUnconfirmedChangesWere",
       });
