@@ -463,7 +463,7 @@ describe("unavailable model guidance", () => {
     ).toBe(true);
   });
 
-  it("reserves stable desktop width on effort trigger in normal and Fast modes", () => {
+  it("keeps compact fit-content model and effort triggers with bounded truncation in normal and Fast modes", () => {
     const option = composerModelOption({
       providerId: "terra",
       modelId: "qwen38-individual-rl-multiview107-r5-s49-mtp",
@@ -482,9 +482,11 @@ describe("unavailable model guidance", () => {
         onClose: vi.fn(),
       }),
     );
-    expect(normalMarkup).toContain("@md/composer:min-w-37");
-    expect(normalMarkup).not.toMatch(/<button[^>]*@md\/composer:min-w-37/);
-    expect(normalMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
+    expect(normalMarkup).toContain("w-(--composer-model-max-width,fit-content)");
+    expect(normalMarkup).toContain("max-w-30 @md/composer:max-w-37");
+    expect(normalMarkup).toContain("w-fit max-w-28 @md/composer:max-w-40");
+    expect(normalMarkup).not.toContain("@md/composer:min-w-37");
+    expect(normalMarkup).not.toContain("min-w-16");
 
     const fastMarkup = renderToStaticMarkup(
       createElement(ComposerModelMenu, {
@@ -497,9 +499,10 @@ describe("unavailable model guidance", () => {
         onClose: vi.fn(),
       }),
     );
-    expect(fastMarkup).toContain("@md/composer:min-w-37");
-    expect(fastMarkup).not.toMatch(/<button[^>]*@md\/composer:min-w-37/);
-    expect(fastMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
+    expect(fastMarkup).toContain("w-(--composer-model-max-width,fit-content)");
+    expect(fastMarkup).toContain("max-w-30 @md/composer:max-w-37");
+    expect(fastMarkup).toContain("w-fit max-w-28 @md/composer:max-w-40");
+    expect(fastMarkup).not.toContain("@md/composer:min-w-37");
   });
 });
 

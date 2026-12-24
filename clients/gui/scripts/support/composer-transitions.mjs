@@ -617,29 +617,33 @@ export async function checkComposerBoundaries(browser, url, evidence) {
             const frames = [];
             for (let i = 0; i < 30; i++) {
               await new Promise(requestAnimationFrame);
-              const x = (name) =>
-                document.querySelector('[data-testid="' + name + '"]')?.getBoundingClientRect()
-                  .left;
+              const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+              const model = rect('[data-testid="composer-model-trigger"]');
+              const effort = rect('button[aria-label^="选择思考强度"]');
               const scroll = document.querySelector(".sidebar-scroll");
               frames.push([
-                x("context-meter"),
-                x("composer-model-trigger"),
+                rect('[data-testid="context-meter"]')?.left,
                 scroll.clientWidth,
                 scroll.scrollTop,
-                document.querySelector('[data-testid="task-item-B"]')?.getBoundingClientRect().top,
+                rect('[data-testid="task-item-B"]')?.top,
+                model?.left,
+                model && effort ? Number((effort.left - model.right).toFixed(2)) : null,
               ]);
             }
             return frames;
           });
-        const frames = await positions();
+        const span = (rows, i) =>
+          Math.max(...rows.map((f) => f[i])) - Math.min(...rows.map((f) => f[i]));
+        const framesB = await positions();
         await row("A").click();
         await selected("A");
-        frames.push(...(await positions()));
+        const framesA = await positions();
         await button("侧栏整理").click();
         await page.getByText("项目内任务排序", { exact: true }).hover();
         await page.getByRole("menuitemradio", { name: "优先处理" }).click();
         await page.waitForFunction(() => window.composerProbe.events.includes("settings"));
-        frames.push(...(await positions()));
+        framesA.push(...(await positions()));
+        const frames = [...framesB, ...framesA];
         const box = await row("B").boundingBox();
         const x = box.x + box.width / 2,
           y = box.y + box.height / 2;
@@ -648,10 +652,15 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await page.mouse.move(x + 8, y, { steps: 3 });
         const dragging = await page.locator('[data-sidebar-dragging="true"]').count();
         await page.mouse.up();
-        const delta = frames[0].map(
-          (_, i) => Math.max(...frames.map((f) => f[i])) - Math.min(...frames.map((f) => f[i])),
+        // Option 1 移除了 148px 固定思考强度留白，B("默认") 切到 A("Fast · 高") 时模型触发器随紧贴配对自然左移，
+        // 跨会话保持右侧锚点与侧栏几何零漂移，并在各自会话稳态（含侧栏整理）内保证模型触发器零漂移与 2px 对间距。
+        const crossDelta = [0, 1, 2, 3].map((i) => span(frames, i));
+        const modelSteadyDelta = [span(framesB, 4), span(framesA, 4)];
+        const pairGapOk = frames.every((f) => f[5] !== null && Math.abs(f[5] - 2) <= 0.5);
+        assert.deepEqual(
+          { dragging, crossDelta, modelSteadyDelta, pairGapOk },
+          { dragging: 0, crossDelta: [0, 0, 0, 0], modelSteadyDelta: [0, 0], pairGapOk: true },
         );
-        assert.deepEqual({ dragging, delta }, { dragging: 0, delta: [0, 0, 0, 0, 0] });
         await selected("B");
         await row("C").click();
         await row("B").click();
