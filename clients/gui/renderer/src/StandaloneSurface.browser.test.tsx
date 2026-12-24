@@ -1,6 +1,8 @@
 import "./settings/SettingsHonesty.browser.test.js";
+import type {} from "@vitest/browser-playwright";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
 import { StandaloneSurface } from "./StandaloneSurface.js";
 import type { ScopedRoute } from "./browser-host-bootstrap.js";
@@ -1977,7 +1979,12 @@ test("a failed PDF can be reopened in the same pane after Host recovery", async 
     );
     expect(retry).toBeTruthy();
     retry!.click();
-    await vi.waitFor(() => expect(host.querySelector("canvas")?.style.width).toBe("200px"));
+    // 重试成功后才首次启动 PDF.js worker，文档就绪后还要等首页渲染结束。
+    await expect.element(page.getByRole("region", { name: /PDF 预览|PDF preview/ })).toBeVisible();
+    await vi.waitFor(() => {
+      const canvas = host.querySelector<HTMLCanvasElement>('[aria-busy="false"] canvas');
+      expect(canvas?.style.width).toBe("200px");
+    });
     expect(readPdf.mock.calls.map(([request]) => request)).toEqual(
       Array(2).fill({ operation: "readPdf", projectId: "p", path: "example.pdf" }),
     );
