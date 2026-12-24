@@ -350,11 +350,10 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
                 serde_json::to_value(&expected.turns).unwrap()
             );
             let queue = &saved.thread.desktop.as_ref().unwrap().queue;
-            assert!(queue.paused);
-            assert_eq!(queue.pause_reason.as_deref(), Some("serverDraining"));
+            assert!(!queue.paused && queue.pause_reason.is_none());
             assert_eq!(
                 queue.revision,
-                expected.desktop.as_ref().unwrap().queue.revision + 1
+                expected.desktop.as_ref().unwrap().queue.revision
             );
         }
         engine.shutdown().await;
@@ -367,7 +366,7 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
                 serde_json::to_value(restored.turns).unwrap(),
                 serde_json::to_value(&expected.turns).unwrap()
             );
-            assert!(restored.desktop.unwrap().queue.paused);
+            assert!(!restored.desktop.unwrap().queue.paused);
         }
         eprintln!(
             "CATALOG_LIFECYCLE {}",

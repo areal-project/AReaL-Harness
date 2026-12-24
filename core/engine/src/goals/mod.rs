@@ -509,9 +509,12 @@ impl Engine {
                     goal.waiting_for_capacity = false;
                     goal.report_turn_id = None;
                     let queue = &mut candidate.desktop.as_mut().unwrap().queue;
-                    if !queue.paused {
-                        queue.paused = true;
-                        queue.pause_reason = Some(format!("goal:{}", request.goal_id));
+                    if !queue.paused
+                        && desktop::set_queue_pause(
+                            queue,
+                            Some(format!("goal:{}", request.goal_id)),
+                        )
+                    {
                         queue.revision += 1;
                     }
                 }
@@ -892,9 +895,8 @@ impl Engine {
         if !matches!(goal.status, GoalStatus::Active | GoalStatus::Completed)
             && let Some(data) = &mut thread.desktop
             && !data.queue.paused
+            && desktop::set_queue_pause(&mut data.queue, Some(format!("goal:{}", goal.id)))
         {
-            data.queue.paused = true;
-            data.queue.pause_reason = Some(format!("goal:{}", goal.id));
             data.queue.revision += 1;
         }
         changed(&mut thread.goals);
@@ -922,4 +924,85 @@ impl Engine {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() {
+    #[derive(Default)]
+    struct FirstHeld(tokio::sync::Notify);
+    #[async_trait::async_trait]
+    impl Model for FirstHeld {
+        fn name(&self) -> &str {
+            "drain-gap"
+        }
+        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            if messages.last().unwrap().text_content() == "1" {
+                self.0.notified().await;
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let model = Arc::new(FirstHeld::default());
+    let engine = Engine::open(home.path(), model.clone(), Limits::default()).unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    // 暂缓启动调度任务，保留真实的完成通知和待派发集合，精确停在结算与推进之间。
+    assert!(!engine.goals.started.swap(true, Ordering::AcqRel));
+    let send = |text: &str| {
+        engine.submit_turn(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "threadId":thread.id,"expectedConfigRevision":1,"requestId":text,
+                "intent":{"type":"message","input":[{"type":"text","text":text}]}
+            }))
+            .unwrap(),
+        )
+    };
+    let first = send("1").await.unwrap();
+    let second = send("2").await.unwrap();
+    model.0.notify_one();
+    let completed = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed.turns[0].status, TurnStatus::Completed);
+    assert_eq!(completed.turns[0].id, first["turn"]["id"]);
+    assert!(matches!(completed.status, ThreadStatus::Idle));
+    let queue = engine.queue(&thread.id).await.unwrap();
+    assert!(!queue.paused && queue.items[0].status == "pending");
+    let third = send("3").await.unwrap();
+    let fourth = send("4").await.unwrap();
+    assert_eq!(third, send("3").await.unwrap());
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    engine.goals.started.store(false, Ordering::Release);
+    engine.spawn_goal_scheduler();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for _ in 0..3 {
+            while events.recv().await.unwrap()["method"] != "turn/completed" {}
+        }
+    })
+    .await
+    .unwrap();
+    let history = engine.read(&thread.id, true).await.unwrap();
+    assert_eq!(history.turns.len(), 4);
+    let queue = engine.queue(&thread.id).await.unwrap();
+    assert_eq!(queue.items.len(), 3);
+    for (i, turn) in history.turns.iter().enumerate() {
+        assert_eq!(turn.status, TurnStatus::Completed);
+        let Item::UserMessage { content, .. } = &turn.items[0] else {
+            panic!()
+        };
+        assert_eq!(content[0].as_text(), (i + 1).to_string());
+    }
+    for (i, receipt) in [second, third, fourth].iter().enumerate() {
+        assert_eq!(queue.items[i].id, receipt["queueItemId"]);
+        assert_eq!(queue.items[i].status, "completed");
+        assert_eq!(
+            queue.items[i].turn_id.as_ref(),
+            Some(&history.turns[i + 1].id)
+        );
+    }
+    engine.shutdown().await;
 }

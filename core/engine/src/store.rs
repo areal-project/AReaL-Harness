@@ -780,15 +780,18 @@ impl Store {
                     repaired = true;
                 }
             }
-            if data
-                .queue
-                .items
-                .iter()
-                .any(|item| matches!(item.status.as_str(), "pending" | "running"))
+            if data.queue.paused
+                || data.queue.pause_reason.is_some()
+                || data
+                    .queue
+                    .items
+                    .iter()
+                    .any(|item| matches!(item.status.as_str(), "pending" | "running"))
             {
-                data.queue.paused = true;
-                data.queue.pause_reason =
-                    Some("Core restarted; inspect execution and explicitly resume".into());
+                crate::desktop::set_queue_pause(
+                    &mut data.queue,
+                    Some("Core restarted; inspect execution and explicitly resume".into()),
+                );
                 data.queue.revision += 1;
                 for item in &mut data.queue.items {
                     if item.status == "running" {

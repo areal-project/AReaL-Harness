@@ -47,7 +47,7 @@ async fn start(engine: &Arc<Engine>, thread: &str, request: &str) -> String {
         .to_owned()
 }
 #[tokio::test]
-async fn terminal_turn_keeps_its_result_and_only_unguarded_stop_pauses_the_idle_queue() {
+async fn terminal_turn_keeps_its_result_and_unguarded_stop_leaves_empty_queue_idle() {
     let root = tempfile::tempdir().unwrap();
     let engine = Engine::open(
         root.path(),
@@ -79,9 +79,9 @@ async fn terminal_turn_keeps_its_result_and_only_unguarded_stop_pauses_the_idle_
     );
     engine.interrupt(&thread.id, &turn).await.unwrap();
     let paused = engine.queue(&thread.id).await.unwrap();
-    assert!(paused.paused);
-    assert_eq!(paused.pause_reason.as_deref(), Some("stopped"));
-    assert_eq!(paused.revision, before.revision + 1);
+    assert!(!paused.paused);
+    assert!(paused.pause_reason.is_none());
+    assert_eq!(paused.revision, before.revision);
     engine.interrupt(&thread.id, &turn).await.unwrap();
     assert_eq!(
         serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap(),
@@ -165,16 +165,16 @@ async fn stale_a_does_not_cancel_b_and_exact_ordinary_stop_settles_b() {
         "stop_requested"
     );
     let queue = engine.queue(&thread.id).await.unwrap();
-    assert!(queue.paused);
-    assert_eq!(queue.pause_reason.as_deref(), Some("stopped"));
-    // A 并非最新 Turn；B 已收尾后，旧公开入口仍可暂停普通队列，但不能改写两轮历史。
+    assert!(!queue.paused);
+    assert!(queue.pause_reason.is_none());
+    // B 已收尾后，引用 A 不能暂停空队列或改写两轮历史。
     let before = serde_json::to_value(&settled.turns).unwrap();
     engine
         .edit_queue(thread.id.clone(), 0, "resume".into(), json!({}))
         .await
         .unwrap();
     engine.interrupt(&thread.id, &a).await.unwrap();
-    assert!(engine.queue(&thread.id).await.unwrap().paused);
+    assert!(!engine.queue(&thread.id).await.unwrap().paused);
     assert_eq!(
         serde_json::to_value(engine.read(&thread.id, true).await.unwrap().turns).unwrap(),
         before

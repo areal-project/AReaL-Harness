@@ -607,7 +607,9 @@ impl Engine {
                         || g.active_turn_id.is_some()
                 })
                 || state.thread.is_side()
-                || state.thread.desktop.as_ref().is_none_or(|d| d.queue.paused)
+                || state.thread.desktop.as_ref().is_none_or(|d| {
+                    d.queue.paused || !d.queue.items.iter().any(|item| item.status == "pending")
+                })
             {
                 return Ok(());
             }
@@ -654,9 +656,9 @@ impl Engine {
                 candidate.goals.revision += 1;
                 candidate.goals.event_sequence += 1;
                 let queue = &mut candidate.desktop.get_or_insert_with(Default::default).queue;
-                if !queue.paused {
-                    queue.paused = true;
-                    queue.pause_reason = Some(format!("goal:{}", goal.id));
+                if !queue.paused
+                    && desktop::set_queue_pause(queue, Some(format!("goal:{}", goal.id)))
+                {
                     queue.revision += 1;
                 }
                 self.persist(&candidate).await?;
@@ -691,9 +693,9 @@ impl Engine {
                 turn.interruption = Some(areal_protocol::TurnInterruption::UserPause);
             }
             let queue = &mut candidate.desktop.as_mut().unwrap().queue;
-            queue.paused = true;
-            queue.pause_reason = Some("stopped".into());
-            queue.revision += 1;
+            if desktop::set_queue_pause(queue, Some("stopped".into())) {
+                queue.revision += 1;
+            }
             if let Err(error) = self.persist(&candidate).await {
                 if let Some(active) = &mut state.active {
                     active.request_stop(outcome::StopRequest::PersistenceFailed);
@@ -1334,9 +1336,11 @@ impl Engine {
             if final_turn.status != TurnStatus::Completed
                 && !data.queue.paused
                 && final_turn.goal.is_none()
+                && desktop::set_queue_pause(
+                    &mut data.queue,
+                    Some("turn did not complete successfully".into()),
+                )
             {
-                data.queue.paused = true;
-                data.queue.pause_reason = Some("turn did not complete successfully".into());
                 data.queue.revision += 1;
             }
         }

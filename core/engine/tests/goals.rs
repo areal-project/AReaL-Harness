@@ -275,10 +275,7 @@ async fn two_turn_goal_completes_once_and_retries_return_original_receipt() {
     // 已完成的 Goal 只保留历史，不再拥有普通队列。
     assert!(!e.queue(&t.id).await.unwrap().paused);
     e.interrupt(&t.id, &history.turns[0].id).await.unwrap();
-    assert_eq!(
-        e.queue(&t.id).await.unwrap().pause_reason.as_deref(),
-        Some("stopped")
-    );
+    assert!(e.queue(&t.id).await.unwrap().pause_reason.is_none());
     assert_eq!(
         e.goal_get(&t.id).await.unwrap()["revision"],
         done["revision"]
@@ -619,6 +616,17 @@ async fn stopping_an_ordinary_turn_after_a_completed_goal_pauses_its_queue() {
         .await
         .unwrap();
     assert!(ordinary.goal.is_none());
+    engine
+        .start_durable(
+            "test".into(),
+            serde_json::from_value(json!({
+                "threadId":thread.id, "requestId":"pending", "input":[{"type":"text","text":"next"}]
+            }))
+            .unwrap(),
+            true,
+        )
+        .await
+        .unwrap();
     let pending = next(&mut requests).await;
     engine
         .interrupt_guarded(

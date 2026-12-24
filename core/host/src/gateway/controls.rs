@@ -355,7 +355,11 @@ impl Session {
         }
         if matches!(params.operation.as_str(), "steer" | "queueSteer") {
             ensure!(
-                state["activeTurnId"] == params.values["expectedTurnId"],
+                state["activeTurnId"] == params.values["expectedTurnId"]
+                    || (params.operation == "queueSteer"
+                        && params.values["expectedTurnId"]
+                            == areal_engine::desktop::IDLE_QUEUE_TARGET
+                        && state["activeTurnId"].is_null()),
                 "TARGET_CHANGED"
             );
         }
@@ -650,7 +654,9 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
             expected.is_some()
                 && result["queueRevision"].as_u64() == expected
                 && result["queueItemId"] == params["queueItemId"]
-                && result["turnId"] == params["expectedTurnId"]
+                && text(result, "turnId").is_ok()
+                && (params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+                    || result["turnId"] == params["expectedTurnId"])
                 && result["itemId"].is_string()
         }
         Some(

@@ -941,11 +941,8 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     let records = receipt["result"]["data"].as_array().unwrap();
     assert_eq!(records.len(), 1, "{receipt}");
     assert_eq!(records[0]["error"], stale_steer["error"], "{receipt}");
-    // 暂停和继续不覆盖任何内容，版本过期也照常执行。
-    for (request, method, paused) in [
-        (106, "areal/queue/pause", true),
-        (107, "areal/queue/resume", false),
-    ] {
+    // 暂停和继续不覆盖任何内容，版本过期也照常执行，空队列不保留暂停状态。
+    for (request, method) in [(106, "areal/queue/pause"), (107, "areal/queue/resume")] {
         let (done, _) = call(
             &mut socket,
             request,
@@ -953,7 +950,7 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
             json!({"threadId":id,"expectedRevision":99}),
         )
         .await;
-        assert_eq!(done["result"]["paused"], paused, "{done}");
+        assert_eq!(done["result"]["paused"], false, "{done}");
     }
     let mut req = req;
     req["admissionGuard"]["configRevision"] = json!(1);
@@ -1043,9 +1040,10 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     )
     .await;
     assert_eq!(legacy["result"], json!({}), "{legacy}");
-    let paused = engine.queue(id).await.unwrap();
-    assert!(paused.paused);
-    assert_eq!(paused.pause_reason.as_deref(), Some("stopped"));
+    assert_eq!(
+        serde_json::to_value(engine.queue(id).await.unwrap()).unwrap(),
+        before
+    );
     let history = engine.read(id, true).await.unwrap();
     let original = history.turns.last().unwrap();
     assert_eq!(original.id, turn.id);

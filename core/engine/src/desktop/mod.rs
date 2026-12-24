@@ -35,6 +35,9 @@ pub use skills::{SkillLocation, SkillMetadata};
 pub(crate) use tools::definitions;
 pub use workflows::Workflow;
 
+/// queue/steer 的显式空闲目标。实际轮次使用 UUID，非空字符串也满足 Host 的字段约束。
+pub const IDLE_QUEUE_TARGET: &str = "idle";
+
 pub(crate) struct Desktop {
     plugins: std::sync::RwLock<plugins::Manager>,
     plugin_refresh: Mutex<()>,
@@ -143,6 +146,14 @@ fn valid_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
+}
+// 暂停只约束仍在等待的消息，不能让历史项或正在执行的最后一项阻塞下一次提交。
+pub(crate) fn set_queue_pause(queue: &mut Queue, reason: Option<String>) -> bool {
+    let reason = reason.filter(|_| queue.items.iter().any(|item| item.status == "pending"));
+    let changed = queue.paused != reason.is_some() || queue.pause_reason != reason;
+    queue.paused = reason.is_some();
+    queue.pause_reason = reason;
+    changed
 }
 fn desktop(thread: &Thread) -> DesktopState {
     thread.desktop.clone().unwrap_or_default()

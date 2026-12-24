@@ -204,3 +204,186 @@ async fn failed_store_write_keeps_queue_and_history_unmodified() {
     stop(&engine, &thread, &turn).await;
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn stop_remove_and_new_enqueue_never_inherit_an_empty_pause() {
+    let (_dir, engine, thread, turn) = setup().await;
+    stop(&engine, &thread, &turn).await;
+    let empty = engine.queue(&thread).await.unwrap();
+    assert!(!empty.paused && empty.pause_reason.is_none());
+    let active = engine.start(&thread, vec![Input::text("1")]).await.unwrap();
+    let two = enqueue(&engine, &thread, "2").await;
+    let edit = |action: &str, args| engine.edit_queue(thread.clone(), 0, action.into(), args);
+    assert!(edit("pause", json!({})).await.unwrap().paused);
+    enqueue(&engine, &thread, "3").await;
+    let queue = engine.queue(&thread).await.unwrap();
+    assert!(!queue.paused && queue.pause_reason.is_none());
+    assert!(edit("pause", json!({})).await.unwrap().paused);
+    assert!(
+        edit("remove", json!({"queueItemId":two["queueItemId"]}))
+            .await
+            .unwrap()
+            .paused
+    );
+    let empty = edit("remove", json!({"queueItemId":queue.items[1].id}))
+        .await
+        .unwrap();
+    assert!(!empty.paused && empty.pause_reason.is_none());
+    stop(&engine, &thread, &active.id).await;
+    engine.shutdown().await;
+}
+
+#[derive(Default)]
+struct QueueModel {
+    first: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+#[async_trait]
+impl Model for QueueModel {
+    fn name(&self) -> &str {
+        "queue-order"
+    }
+    async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<ModelStream> {
+        match messages.last().unwrap().text_content().as_str() {
+            "1" => {
+                self.first.notify_one();
+                self.release.notified().await;
+            }
+            "fail" => anyhow::bail!("fixture failure"),
+            "stop" => std::future::pending().await,
+            _ => {}
+        }
+        Ok(Box::pin(futures_util::stream::iter([Ok("done".into())])))
+    }
+}
+async fn submit(engine: &Arc<Engine>, thread: &str, text: &str) -> Value {
+    engine
+        .submit_turn(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "threadId":thread,"requestId":text,"expectedConfigRevision":1,
+                "intent":{"type":"message","input":[{"type":"text","text":text}]}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+async fn assert_drained(engine: &Engine, thread: &str, expected: &[&str]) {
+    let mut events = engine.subscribe(thread).await.unwrap();
+    let saved = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let saved = engine.read(thread, true).await.unwrap();
+            let queue = &saved.desktop.as_ref().unwrap().queue;
+            assert!(!queue.paused && queue.pause_reason.is_none());
+            if matches!(saved.status, areal_protocol::ThreadStatus::Idle)
+                && queue
+                    .items
+                    .iter()
+                    .all(|i| matches!(i.status.as_str(), "completed" | "steered"))
+            {
+                break saved;
+            }
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let texts: Vec<_> = saved
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.items)
+        .filter_map(|item| match item {
+            Item::UserMessage { content, .. } => Some(content[0].as_text()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, expected);
+}
+#[tokio::test]
+async fn stopped_or_failed_empty_queue_accepts_new_fifo_submissions() {
+    for previous in ["stop", "fail"] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(QueueModel::default());
+        let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap().id;
+        let old = submit(&engine, &thread, previous).await;
+        if previous == "stop" {
+            engine
+                .interrupt(&thread, old["turn"]["id"].as_str().unwrap())
+                .await
+                .unwrap();
+        }
+        let saved = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.turns[0].status,
+            if previous == "stop" {
+                areal_protocol::TurnStatus::Interrupted
+            } else {
+                areal_protocol::TurnStatus::Failed
+            }
+        );
+        for text in ["1", "2", "3"] {
+            let queue = engine.queue(&thread).await.unwrap();
+            assert!(!queue.paused && queue.pause_reason.is_none());
+            submit(&engine, &thread, text).await;
+        }
+        model.release.notify_one();
+        assert_drained(&engine, &thread, &[previous, "1", "2", "3"]).await;
+        engine.shutdown().await;
+    }
+}
+#[tokio::test]
+async fn steer_and_reorder_resume_remaining_items_while_running_or_idle() {
+    for (idle, steer) in [(true, true), (true, false), (false, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let model = Arc::new(QueueModel::default());
+        let engine = Engine::open(dir.path(), model.clone(), Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap().id;
+        let first = submit(&engine, &thread, "1").await;
+        let turn = first["turn"]["id"].as_str().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), model.first.notified())
+            .await
+            .unwrap();
+        let two = enqueue(&engine, &thread, "2").await;
+        let three = enqueue(&engine, &thread, "3").await;
+        let four = enqueue(&engine, &thread, "4").await;
+        if idle {
+            stop(&engine, &thread, turn).await;
+        } else {
+            engine
+                .edit_queue(thread.clone(), 0, "pause".into(), json!({}))
+                .await
+                .unwrap();
+        }
+        let queue = engine.queue(&thread).await.unwrap();
+        assert!(queue.paused);
+        if steer {
+            let mut req = request(&thread, if idle { "idle" } else { turn }, &four, "jump");
+            req.expected_revision = queue.revision;
+            let mut wrong = req.clone();
+            wrong.expected_turn_id = if idle { turn } else { "idle" }.into();
+            assert!(matches!(
+                engine.steer_queue("owner".into(), wrong).await,
+                Err(Error::Conflict)
+            ));
+            let receipt = engine
+                .steer_queue("owner".into(), req.clone())
+                .await
+                .unwrap();
+            assert_eq!(receipt["turnId"] == turn, !idle);
+            assert_eq!(
+                receipt,
+                engine.steer_queue("owner".into(), req).await.unwrap()
+            );
+        } else {
+            engine.edit_queue(thread.clone(),queue.revision,"reorder".into(),json!({"queueItemIds":[four["queueItemId"],two["queueItemId"],three["queueItemId"]]})).await.unwrap();
+        }
+        model.release.notify_one();
+        assert_drained(&engine, &thread, &["1", "4", "2", "3"]).await;
+        engine.shutdown().await;
+    }
+}
