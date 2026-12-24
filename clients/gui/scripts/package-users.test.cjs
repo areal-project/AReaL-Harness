@@ -84,6 +84,8 @@ async function fixture(t, scenario = "main") {
   if (scenario === "duplicate") command += " --database=" + database;
   if (scenario === "quoted") command = helper + ' --database="' + database + '"';
   if (scenario === "missing") command = helper + " --monitor-self";
+  const lookups = [];
+  let scans = 0;
   const original = childProcess.execFile;
   const fake = () => {};
   fake[promisify.custom] = async (_file, args) => {
@@ -92,7 +94,17 @@ async function fixture(t, scenario = "main") {
     const rows = [
       [392, 1, 0, "Ss", "autofsd", system("/usr/libexec/autofsd")],
       [838, 1, 0, "Ss", "automountd", system("/usr/libexec/automountd")],
-      [1051, 1049, uid, "S+", "-/bin/zsh", scenario === "kernel child" ? cli : system("/bin/zsh")],
+      [
+        1051,
+        1049,
+        uid,
+        "S+",
+        "-/bin/zsh",
+        ["kernel child", "repair child"].includes(scenario) ||
+        (scenario === "late holder" && scans === 2)
+          ? cli
+          : system("/bin/zsh"),
+      ],
       [1052, 1049, uid, "S", join(root, "deleted-temp"), null],
     ];
     if (_file === "/usr/sbin/lsof") {
@@ -104,11 +116,16 @@ async function fixture(t, scenario = "main") {
             : join(root, "deleted-temp");
       return { stdout: "p1052\0\nftxt\0n" + mapped + "\0\nftxt\0n/usr/lib/dyld\0\n", stderr: "" };
     }
-    if (args[1] === "executable-paths")
+    if (args[1] === "executable-paths" || _file === "/usr/bin/osascript") {
+      lookups.push(_file);
+      if (scenario === "broken binary" && _file === cli)
+        throw Object.assign(new Error(), { code: "ENOENT" });
+      if (scenario === "no lookup") throw new Error("unavailable");
       return {
         stdout: JSON.stringify(Object.fromEntries(rows.map(([pid, , , , , path]) => [pid, path]))),
         stderr: "",
       };
+    }
     if (args.includes("-p")) {
       const detail = rows.find(([pid]) => String(pid) === args[args.indexOf("-p") + 1]);
       if (detail)
@@ -117,7 +134,8 @@ async function fixture(t, scenario = "main") {
           stderr: "",
         };
     }
-    if (args.includes("-axo"))
+    if (args.includes("-axo")) {
+      scans++;
       return {
         stdout:
           scenario === "unparsed"
@@ -126,7 +144,16 @@ async function fixture(t, scenario = "main") {
               (scenario === "system uid"
                 ? "2147483002 1 -2 Fri Oct 30 12:00:00 2026 /usr/bin/true\n"
                 : "") +
-              (["macos system", "deleted alias", "only dyld", "kernel child"].includes(scenario)
+              ([
+                "macos system",
+                "deleted alias",
+                "only dyld",
+                "kernel child",
+                "repair child",
+                "late holder",
+                "broken binary",
+                "no lookup",
+              ].includes(scenario)
                 ? rows
                     .map(
                       ([pid, parent, uid, , comm]) =>
@@ -136,6 +163,7 @@ async function fixture(t, scenario = "main") {
                 : ""),
         stderr: "",
       };
+    }
     if (args.at(-1).endsWith("args="))
       return { stdout: row(command, started, scenario === "uid" ? uid + 1 : uid), stderr: "" };
     return {
@@ -146,7 +174,7 @@ async function fixture(t, scenario = "main") {
   const path = require.resolve("../app/src/update/package-users.cjs");
   childProcess.execFile = fake;
   delete require.cache[path];
-  const { assertPackageUsersReleased } = require(path);
+  const { assertPackageUsersReleased, releasePackageForInstall } = require(path);
   childProcess.execFile = original;
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "darwin" });
@@ -157,6 +185,17 @@ async function fixture(t, scenario = "main") {
   return {
     run: (runtime) =>
       assertPackageUsersReleased({ packaged: true, executable, profile, home, runtime }),
+    release: (repair = true, backend) =>
+      releasePackageForInstall({
+        backend,
+        offline: true,
+        repair,
+        packaged: true,
+        executable,
+        profile,
+        home,
+      }),
+    lookups,
     external,
     pid,
   };
@@ -216,3 +255,41 @@ test("verified external Host must match the running executable and PID", async (
     code: "LIFECYCLE_BLOCKED",
   });
 });
+
+test("repair checks both sides of native preparation without executing the broken binary", async (t) => {
+  const f = await fixture(t, "late holder");
+  const recheck = await f.release();
+  await assert.rejects(recheck(), { code: "LIFECYCLE_BLOCKED" });
+  assert.deepEqual(f.lookups, ["/usr/bin/osascript", "/usr/bin/osascript"]);
+});
+test("offline lookup falls back when bundled executable is missing", async (t) => {
+  const f = await fixture(t, "broken binary");
+  const recheck = await f.release(false);
+  await recheck();
+  assert.equal(f.lookups.filter((file) => file === "/usr/bin/osascript").length, 2);
+});
+for (const scenario of ["repair child", "no lookup", "foreign", "child host"])
+  test("repair keeps package blocker " + scenario, async (t) => {
+    const f = await fixture(t, scenario);
+    await assert.rejects(f.release(), { code: "LIFECYCLE_BLOCKED" });
+  });
+
+test(
+  "repair uses the macOS kernel path of the running process",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { kernelPaths } = require("../app/src/update/package-users.cjs");
+    const paths = await kernelPaths("", [process.pid], true);
+    assert.equal(await realpath(paths[process.pid]), await realpath(process.execPath));
+  },
+);
+
+for (const field of ["connecting", "initializing", "archiving", "lifecyclePending"]) {
+  test("offline package scan rejects concurrent " + field, async (t) => {
+    const f = await fixture(t);
+    const backend = { desktopOwner: {}, handoffs: new Set() };
+    const scan = f.release(true, backend);
+    backend[field] = true;
+    await assert.rejects(scan, { code: "LIFECYCLE_BLOCKED" });
+  });
+}

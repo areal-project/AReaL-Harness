@@ -398,7 +398,6 @@ function setup(answer: (method: string, params: unknown) => unknown) {
     },
   } as unknown as HostClient;
   const desktop = {
-    shell: { terminalProcess: async () => ({ ok: true, value: false }) },
     command: async () => ({
       ok: true,
       value: {
@@ -430,49 +429,32 @@ describe("workbench routes", () => {
     expect(calls).toEqual([
       ["manage.read", { operation: "process", projectId: "p", threadId: "t", id: "id" }],
       [
-        "desktop.command",
-        {
-          sourceId: "fixture",
-          command: "manage",
-          request: {
-            operation: "processSubmission",
-            projectId: "p",
-            threadId: "t",
-            requestId: "original",
-          },
-        },
+        "manage.read",
+        { operation: "processSubmission", projectId: "p", threadId: "t", requestId: "original" },
       ],
     ]);
   });
-
-  it("uses the native lease for marked terminals and confirmed IDs without replaying writes", async () => {
-    const id = "terminal";
-    const terminalProcess = vi.fn(async (request: Record<string, unknown>) => {
-      if (request.operation === "owns") return { ok: true, value: request.id === id };
-      if (request.operation === "processWrite") throw new Error("lost reply");
-      return { ok: true, value: { confirmed: false } };
+  it("keeps window-bound terminal starts and original submission reads on Host WS", async () => {
+    const scope = {
+      projectId: "project",
+      threadId: "thread",
+      requestId: crypto.randomUUID(),
+      guiOwned: true,
+    };
+    const { routes, calls } = setup((method) => {
+      if (method === "manage.command") throw new Error("lost reply");
+      return { confirmed: false };
     });
-    const host = vi.fn();
-    const routes = createWorkbenchRoutes(
-      { workbench: host } as unknown as HostClient,
-      { shell: { terminalProcess } } as unknown as PlatformServices,
-      undefined,
-      undefined,
-      () => "source",
-    );
-    const scope = { projectId: "project", threadId: "thread", requestId: crypto.randomUUID() };
     await expect(
-      routes.call("manage", { ...scope, operation: "processSubmission", guiOwned: true }),
-    ).resolves.toEqual({ value: { confirmed: false } });
-    await expect(
-      routes.call("manage", { ...scope, operation: "processWrite", id, dataBase64: "YQ==" }),
+      routes.call("manage", { ...scope, operation: "processStart", terminal: true, tty: true }),
     ).rejects.toMatchObject({ submissionUnknown: true, requestId: scope.requestId });
-    expect(terminalProcess.mock.calls.map(([request]) => request.operation)).toEqual([
-      "processSubmission",
-      "owns",
-      "processWrite",
+    await expect(
+      routes.call("manage", { ...scope, operation: "processSubmission" }),
+    ).resolves.toEqual({ value: { confirmed: false } });
+    expect(calls).toEqual([
+      ["manage.command", { ...scope, operation: "processStart", terminal: true, tty: true }],
+      ["manage.read", { ...scope, operation: "processSubmission" }],
     ]);
-    expect(host).not.toHaveBeenCalled();
   });
 
   it("reads service status for the active source and observes a stopped Host without waking it", async () => {

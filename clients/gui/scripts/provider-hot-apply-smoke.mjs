@@ -24,7 +24,19 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { waitForProcessExit } = require("../app/src/core/service-client.cjs");
+async function waitForProcessExit(pid) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return;
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("Fixture process did not exit");
+}
 const WebSocket = require("ws");
 const binary = process.env.AREAL_CORE_BIN;
 const activeSaveOnly = process.argv.includes("--active-save");

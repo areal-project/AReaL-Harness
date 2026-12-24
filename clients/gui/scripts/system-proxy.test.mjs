@@ -12,7 +12,6 @@ import { proxyForUrl, subscriptionNetwork } from "../packages/chatgpt-provider/n
 
 const require = createRequire(import.meta.url);
 const { parseSystemProxy, systemProxyEnvironment } = require("@areal/workbench/node/system-proxy");
-const { proxyRelay } = require("../app/src/core/proxy-relay.cjs");
 const settings = (entries) => `<dictionary> {\n${entries}\n}\n`;
 
 test("constructing and closing an unused transport never loads system certificates", () => {
@@ -241,10 +240,8 @@ for (const kind of ["http", "socks"])
         const upstreamEnv = await systemProxyEnvironment({}, "darwin", async () => ({
           stdout: settingsText,
         }));
-        const relay = await proxyRelay(upstreamEnv, { platform: "darwin" });
-        t.after(() => relay.close());
         const network = subscriptionNetwork({
-          ...relay.environment,
+          ...upstreamEnv,
           NODE_EXTRA_CA_CERTS: fileURLToPath(
             new URL("../../../tests/fixtures/proxy/cert.pem", import.meta.url),
           ),
@@ -287,72 +284,19 @@ test(
   },
 );
 
-test(
-  "SOCKS relay preserves authentication bytes, stable ports, and closes active sockets",
-  { timeout: 5000 },
-  async (t) => {
-    const echo = tcpServer((socket) => socket.pipe(socket));
-    const port = await listen(t, echo);
-    const proxyUrl = `socks5h://fixture:secret@127.0.0.1:${port}`;
-    const source = {
-      HTTPS_PROXY: proxyUrl,
-      https_proxy: proxyUrl,
-      ALL_PROXY: proxyUrl,
-      NO_PROXY: "localhost",
-      HTTP_PROXY: "http://127.0.0.1:3128",
-    };
-    let saved;
-    let relay = await proxyRelay(source, {
-      platform: "darwin",
-      save: async (ports) => {
-        saved = { ...ports };
-      },
-    });
-    t.after(() => relay.close());
-    const forwarded = new URL(relay.environment.HTTPS_PROXY);
-    assert.equal(forwarded.username, "fixture");
-    assert.equal(forwarded.password, "secret");
-    assert.equal(relay.environment.https_proxy, forwarded.href);
-    assert.equal(relay.environment.ALL_PROXY, forwarded.href);
-    assert.equal(relay.environment.HTTP_PROXY, source.HTTP_PROXY);
-    assert.equal(relay.environment.NO_PROXY, source.NO_PROXY);
-    assert.equal(Object.keys(saved).length, 1);
-    assert.ok(!JSON.stringify(saved).includes("secret"));
-    const socket = connect(Number(forwarded.port), "127.0.0.1");
-    await once(socket, "connect");
-    const bytes = Buffer.from([
-      5, 2, 0, 2, 1, 7, 102, 105, 120, 116, 117, 114, 101, 6, 115, 101, 99, 114, 101, 116,
-    ]);
-    socket.write(bytes);
-    const [reply] = await once(socket, "data");
-    assert.deepEqual(reply, bytes);
-    const closed = once(socket, "close");
-    await relay.close();
-    await closed;
-    relay = await proxyRelay(source, { platform: "darwin", ports: saved });
-    assert.equal(relay.environment.HTTPS_PROXY, forwarded.href);
-    const direct = await proxyRelay(source, { platform: "linux" });
-    assert.deepEqual(direct.environment, source);
-    await direct.close();
-  },
-);
-
 for (const secure of [false, true]) {
   test(
-    `native Core streams ${secure ? "HTTPS" : "HTTP"} through the GUI SOCKS relay`,
+    `native Core streams ${secure ? "HTTPS" : "HTTP"} through the configured SOCKS proxy`,
     { timeout: 15000, skip: !process.env.AREAL_TEST_MODEL_PROXY_BIN },
     async (t) => {
       const target = await origin(t, secure),
         gateway = await proxy(t, "socks", target.port);
-      const relay = await proxyRelay(
-        { ALL_PROXY: `socks5h://127.0.0.1:${gateway.port}`, NO_PROXY: "localhost,127.0.0.1" },
-        { platform: "darwin" },
-      );
-      t.after(() => relay.close());
       const env = { ...process.env };
       for (const key of Object.keys(env))
         if (/^(http|https|all|no)_proxy$/i.test(key)) delete env[key];
-      Object.assign(env, relay.environment, {
+      Object.assign(env, {
+        ALL_PROXY: `socks5h://127.0.0.1:${gateway.port}`,
+        NO_PROXY: "localhost,127.0.0.1",
         AREAL_TEST_PROXY_ENDPOINT: `${secure ? "https" : "http"}://model.invalid:${target.port}/v1/chat/completions`,
         SSL_CERT_FILE: fileURLToPath(
           new URL("../../../tests/fixtures/proxy/cert.pem", import.meta.url),
@@ -361,7 +305,7 @@ for (const secure of [false, true]) {
       const args = [
         process.env.AREAL_TEST_MODEL_PROXY_BIN,
         "--exact",
-        "model_requests_use_proxy_environment",
+        "model_proxy::model_requests_use_proxy_environment",
         "--nocapture",
       ];
       // macOS 原生验证保留 Python 实际父进程，与产品可信启动链一致。
@@ -385,6 +329,7 @@ for (const secure of [false, true]) {
       child.stderr.on("data", (chunk) => (output += chunk));
       const [exit] = await once(child, "exit");
       assert.equal(exit, 0, output);
+      assert.match(output, /1 passed/, output);
       assert.deepEqual(gateway.requests, ["model.invalid"]);
       assert.deepEqual(
         target.requests.map((req) => req.path),
@@ -393,35 +338,3 @@ for (const secure of [false, true]) {
     },
   );
 }
-
-test(
-  "SOCKS relay drains a large upstream response before EOF and cleans up failed persistence",
-  { timeout: 5000 },
-  async (t) => {
-    const bytes = Buffer.alloc(1024 * 1024, 0xa5);
-    const upstream = tcpServer((socket) => socket.end(bytes));
-    const port = await listen(t, upstream);
-    const source = { ALL_PROXY: `socks5h://127.0.0.1:${port}` };
-    const relay = await proxyRelay(source, { platform: "darwin" });
-    t.after(() => relay.close());
-    const target = new URL(relay.environment.ALL_PROXY);
-    const client = connect(Number(target.port), "127.0.0.1");
-    t.after(() => client.destroy());
-    const chunks = [];
-    for await (const chunk of client) chunks.push(chunk);
-    assert.deepEqual(Buffer.concat(chunks), bytes);
-    let saved;
-    await assert.rejects(
-      proxyRelay(source, {
-        platform: "darwin",
-        save: async (ports) => {
-          saved = { ...ports };
-          throw new Error("fixture save failed");
-        },
-      }),
-      /fixture save failed/,
-    );
-    const recovered = await proxyRelay(source, { platform: "darwin", ports: saved });
-    await recovered.close();
-  },
-);

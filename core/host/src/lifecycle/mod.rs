@@ -1,0 +1,709 @@
+//! 桌面与命令行共享的生命周期准入。控制协议仍是 v1，N−1 不需要实现新的 RPC。
+mod admission;
+mod anchor;
+mod receipt;
+
+use crate::{Client, StopStrategy, VERSION, wire};
+use admission::Live;
+use anchor::{Anchor, Update, Writer};
+use anyhow::{Context, Result, ensure};
+use areal_local_service::storage;
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Intent {
+    QuitInterface,
+    StopHost,
+    PrepareInstall,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Command {
+    Ensure {
+        attach_only: bool,
+        automatic: bool,
+    },
+    Status,
+    Settle {
+        intent: Intent,
+        strategy: StopStrategy,
+        check_only: bool,
+        verify_runtime: bool,
+    },
+}
+
+pub struct Request {
+    pub command: Command,
+    pub profile: Option<PathBuf>,
+    pub expected: Option<(Uuid, Uuid)>,
+    pub request_id: Option<Uuid>,
+    pub update: Option<(String, String)>,
+    pub timeout: Duration,
+}
+
+fn unknown(item: Option<&Anchor>) -> Value {
+    item.map_or_else(
+        || json!({"outcome":"UNKNOWN","settled":false,"stopped":false}),
+        |item| receipt::view(item, &Value::Null, "UNKNOWN"),
+    )
+}
+
+pub async fn execute(home: &Path, request: Request) -> Value {
+    let mut active = None;
+    let mut probing = false;
+    let result = tokio::time::timeout(
+        request.timeout,
+        run(home, &request, &mut active, &mut probing),
+    )
+    .await;
+    let mut value = match result {
+        Ok(Ok(value)) => value,
+        error => {
+            let mut value = unknown(active.as_ref());
+            let code = match error {
+                Err(_) => "TIMEOUT",
+                Ok(Err(ref e)) => {
+                    if let Some(e) = e.downcast_ref::<wire::Error>() {
+                        e.code
+                    } else if let Some(e) = e.downcast_ref::<crate::client::RemoteError>() {
+                        &e.code
+                    } else {
+                        "LIFECYCLE_INCOMPLETE"
+                    }
+                }
+                _ => unreachable!(),
+            };
+            value["code"] = json!(code);
+            // 只读探测失联允许进入独立的包占用检查，绝不把提交后超时解释为离线。
+            if probing && (code == "TIMEOUT" || matches!(&error, Ok(Err(e)) if unreachable(e))) {
+                value["readiness"] = json!("offline");
+            }
+            value
+        }
+    };
+    if let Some(id) = request.request_id
+        && value["requestId"].is_null()
+    {
+        value["requestId"] = json!(id);
+    }
+    if value["stopped"].is_null() {
+        value["stopped"] = json!(false);
+    }
+    if value["settled"].is_null() {
+        value["settled"] = json!(value["outcome"] != "UNKNOWN");
+    }
+    value
+}
+
+fn unreachable(e: &anyhow::Error) -> bool {
+    admission::absent(e)
+        || e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::UnexpectedEof
+            )
+        })
+        || e.is::<tokio::time::error::Elapsed>()
+}
+
+async fn run(
+    raw: &Path,
+    request: &Request,
+    active: &mut Option<Anchor>,
+    probing: &mut bool,
+) -> Result<Value> {
+    if let Command::Settle {
+        intent,
+        strategy,
+        check_only,
+        verify_runtime,
+    } = request.command
+    {
+        ensure!(
+            (intent == Intent::StopHost
+                || (strategy == StopStrategy::IfIdle && request.update.is_none()))
+                && (!check_only || intent == Intent::PrepareInstall)
+                && (!verify_runtime || check_only),
+            "invalid lifecycle strategy"
+        );
+    }
+    let ensure = matches!(request.command, Command::Ensure { .. });
+    let home = if ensure {
+        storage::prepare_host_home(raw)?
+    } else {
+        if raw.try_exists()? {
+            storage::check_private_dir(raw)?;
+        }
+        storage::canonical_pending(raw)?
+    };
+    let host = home.join("host");
+    if host.try_exists()? {
+        storage::check_private_dir(&host)?;
+    }
+    let import = request.profile.as_ref().filter(|p| {
+        !matches!(p.join("host-intents.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    });
+    if !host.try_exists()? && !ensure {
+        let old = import
+            .map(|p| anchor::DesktopIntents::open(p))
+            .transpose()?
+            .flatten();
+        if old.as_ref().is_none_or(|old| old.pending.is_empty()) {
+            if let Some(old) = old {
+                old.remove()?;
+            }
+            return offline_probe(
+                &home,
+                request.request_id.is_some() || !matches!(request.command, Command::Status),
+            );
+        }
+    }
+    let read_only = matches!(
+        request.command,
+        Command::Status
+            | Command::Settle {
+                check_only: true,
+                ..
+            }
+    );
+    let mut writer = None;
+    if import.is_some() || !read_only {
+        let lock = Writer::acquire(&home).await?;
+        if let Some(profile) = import {
+            lock.import(profile)?;
+        }
+        if !read_only {
+            writer = Some(lock);
+        }
+    }
+    let pending = anchor::pending(&home)?;
+    let requested = if let Some(id) = request.request_id {
+        pending
+            .iter()
+            .find(|p| p.request_id == id)
+            .cloned()
+            .or(anchor::previous(&home, id)?)
+    } else {
+        None
+    };
+    if let Some(item) = &requested
+        && let Command::Settle {
+            intent, strategy, ..
+        } = request.command
+    {
+        ensure!(
+            item.intent == intent
+                && item.strategy == strategy
+                && item.update.as_ref().map(|u| (&u.version, &u.digest))
+                    == request.update.as_ref().map(|(v, d)| (v, d))
+                && request
+                    .expected
+                    .is_none_or(|pair| pair == (item.target_host_id, item.target_generation)),
+            wire::error(
+                "LIFECYCLE_REQUEST_CONFLICT",
+                "request belongs to another lifecycle intent"
+            )
+        );
+    }
+    let items = if let Some(item) = requested.clone() {
+        vec![item]
+    } else if request.request_id.is_some() && matches!(request.command, Command::Status) {
+        Vec::new()
+    } else {
+        pending
+    };
+    *active = items.first().cloned();
+    *probing = active.is_none()
+        && matches!(
+            request.command,
+            Command::Settle {
+                intent: Intent::PrepareInstall,
+                check_only: true,
+                ..
+            }
+        );
+    let mut live = match Live::connect(&home).await {
+        Ok(live) => Some(live),
+        Err(e) if admission::absent(&e) => None,
+        Err(e) => return Err(e),
+    };
+    // Main 丢失 CLI 最后一次响应时，原停止指针仍能定位已经归档的请求。
+    let mut items = items;
+    if items.is_empty()
+        && live.is_none()
+        && request.request_id.is_none()
+        && matches!(
+            request.command,
+            Command::Status
+                | Command::Settle {
+                    intent: Intent::StopHost,
+                    ..
+                }
+        )
+        && let Some(item) = anchor::last_stop(&home)?
+        && request
+            .expected
+            .is_none_or(|pair| pair == (item.target_host_id, item.target_generation))
+    {
+        items.push(item);
+    }
+    let mut last = None;
+    for item in &items {
+        *active = Some(item.clone());
+        let mut result = match receipt::reconcile(item, live.as_ref(), None).await {
+            Ok(result) => result,
+            Err(e) if matches!(request.command, Command::Status) => {
+                let mut result = unknown(Some(item));
+                result["code"] = json!(
+                    e.downcast_ref::<wire::Error>()
+                        .map_or("LIFECYCLE_INCOMPLETE", |e| e.code)
+                );
+                result
+            }
+            Err(e) => return Err(e),
+        };
+        if ensure
+            && live.is_none()
+            && (result["resumeControlled"] == true
+                || (result["receipt"]["preparationPending"] == true
+                    && result["receipt"]["projects"]
+                        .as_array()
+                        .is_some_and(|ps| ps.iter().all(|p| p["dispatch"] == "notStarted"))))
+        {
+            // 只恢复未派发的准备或已核验净退出的受控切代，绝不重发写请求。
+            live = Some(
+                admission::ensure_running(
+                    &home,
+                    None,
+                    matches!(
+                        request.command,
+                        Command::Ensure {
+                            attach_only: true,
+                            ..
+                        }
+                    ),
+                )
+                .await?,
+            );
+            result = receipt::reconcile(item, live.as_ref(), None).await?;
+        }
+        if read_only
+            && result["outcome"] == "blocked"
+            && matches!(request.command, Command::Settle { .. })
+        {
+            result["readiness"] = json!("blocked");
+            return Ok(result);
+        }
+        if result["settled"] == true
+            && let Some(lock) = &writer
+        {
+            lock.retire(item)?;
+        }
+        // 新确认指向另一代时，原代的完成证明不能当成本次成功。
+        if requested.is_none()
+            && matches!(request.command, Command::Settle { .. })
+            && result["settled"] == true
+            && result["outcome"] != "blocked"
+            && (request
+                .expected
+                .is_some_and(|pair| pair != (item.target_host_id, item.target_generation))
+                || live.as_ref().is_some_and(|l| {
+                    l.client.identity().generation != item.target_generation.to_string()
+                })
+                || matches!(request.command, Command::Settle { intent, .. } if intent != item.intent))
+        {
+            continue;
+        }
+        if result["settled"] != true
+            || requested.is_some()
+            || (matches!(
+                request.command,
+                Command::Ensure {
+                    automatic: true,
+                    ..
+                }
+            ) && result["stopped"] == true)
+            || (matches!(request.command, Command::Settle { .. }) && result["outcome"] != "blocked")
+        {
+            last = Some(result);
+            break;
+        }
+        if matches!(request.command, Command::Status) {
+            last = Some(result);
+        }
+    }
+    if matches!(request.command, Command::Status) {
+        let mut status = status(&home, live.as_ref()).await?;
+        if let Some(view) = last {
+            if live.is_none() {
+                status["generation"] = view["targetGeneration"].clone();
+                status["hostId"] = view["targetHostId"].clone();
+            }
+            status
+                .as_object_mut()
+                .unwrap()
+                .extend(view.as_object().unwrap().clone());
+        } else if request.request_id.is_some() {
+            status["outcome"] = json!("UNKNOWN");
+            status["settled"] = json!(false);
+        }
+        return Ok(status);
+    }
+    if let Some(view) = last {
+        return Ok(view);
+    }
+    *active = None;
+    if let Command::Ensure { attach_only, .. } = request.command {
+        let live = admission::ensure_running(&home, live, attach_only).await?;
+        let mut target = live.target();
+        if let Some(executable) = live.runtime().await? {
+            target["executable"] = json!(executable);
+        }
+        return Ok(json!({"live":true,"outcome":"attached","target":target,
+            "hostId":live.client.identity().host_id,"generation":live.client.identity().generation}));
+    }
+    settle(&home, request, live, writer, active, probing).await
+}
+
+async fn settle(
+    home: &Path,
+    request: &Request,
+    live: Option<Live>,
+    writer: Option<Writer<'_>>,
+    active: &mut Option<Anchor>,
+    probing: &mut bool,
+) -> Result<Value> {
+    let Command::Settle {
+        intent,
+        strategy,
+        check_only,
+        verify_runtime,
+    } = request.command
+    else {
+        unreachable!()
+    };
+    let Some(live) = live else {
+        return offline_probe(home, true);
+    };
+    live.expected(&request.expected)?;
+    if intent == Intent::PrepareInstall {
+        let activity = if live.supports("activity") {
+            Some(live.client.activity().await?)
+        } else {
+            None
+        };
+        *probing = false;
+        let admission = live.lifecycle_admission().await?;
+        if admission["attachable"] != true {
+            return Ok(
+                json!({"readiness":"blocked","outcome":"blocked","blocker":admission["blocker"]}),
+            );
+        }
+        if live.staged()? {
+            // 四秒探测只验证对端元数据。完整签名与内容核查属于安装交接。
+            if !verify_runtime {
+                return Ok(json!({"readiness":"ready","outcome":"external"}));
+            }
+            let executable = live
+                .runtime()
+                .await?
+                .context("missing runtime executable")?;
+            return Ok(
+                json!({"readiness":"ready","outcome":"external","stopped":false,
+                "runtime":{"executable":executable,"pid":live.client.identity().pid,"generation":live.client.identity().generation}}),
+            );
+        }
+        ensure!(
+            live.supports("stopOperations"),
+            wire::error("CAPABILITY_UNAVAILABLE", "Host lacks stop capability")
+        );
+        if let Some(activity) = &activity
+            && (!activity.complete
+                || activity.total_active_tasks != 0
+                || !activity.projects.iter().all(|p| {
+                    matches!(
+                        p,
+                        crate::ProjectActivity::Observed {
+                            idle_allowed: true,
+                            ..
+                        }
+                    )
+                }))
+        {
+            return Ok(
+                json!({"readiness":"blocked","outcome":"blocked","stopped":false,"blocker":{"reason":"activeWork","activity":activity}}),
+            );
+        }
+        if check_only {
+            // 老 Host 缺少活动快照时，只有后续 ifIdle 的原子准入可以证明空闲。
+            return Ok(
+                json!({"readiness":"ready","outcome":if activity.is_some() {"idle"} else {"ifIdleRequired"},"stopped":false}),
+            );
+        }
+    }
+    let writer = writer.context("lifecycle write not admitted")?;
+    let id = live.client.identity();
+    let request_id = request.request_id.unwrap_or_else(Uuid::new_v4);
+    if intent == Intent::QuitInterface && (live.managed || !live.hello["appRunId"].is_null()) {
+        return Ok(json!({"stopped":false,"outcome":"detached","settled":true}));
+    }
+    ensure!(
+        live.supports(if intent == Intent::QuitInterface {
+            "idleReleaseV1"
+        } else {
+            "stopOperations"
+        }),
+        wire::error("CAPABILITY_UNAVAILABLE", "Host lacks lifecycle capability")
+    );
+    let update = request.update.as_ref().map(|(version, digest)| Update {
+        version: version.clone(),
+        digest: digest.clone(),
+        prepare_id: Uuid::new_v4(),
+        action: "prepare".into(),
+    });
+    if update.is_some() {
+        live.attachable().await?;
+    }
+    let mut item = Anchor {
+        request_id,
+        home: home.to_owned(),
+        target_host_id: id.host_id.parse()?,
+        target_generation: id.generation.parse()?,
+        intent,
+        strategy,
+        pid: id.pid,
+        process_instance: anchor::process_instance(id.pid).await?,
+        update,
+    };
+    item.validate(home)?;
+    if intent == Intent::QuitInterface {
+        writer.remember(&item)?;
+        *active = Some(item);
+        let response = live
+            .client
+            .release_when_unused(&request_id.to_string())
+            .await?;
+        ensure!(
+            response["state"] == "armed"
+                && response["requestId"] == request_id.to_string()
+                && response["generation"] == id.generation,
+            "unconfirmed release"
+        );
+        return Ok(
+            json!({"stopped":false,"outcome":"released","requestId":request_id,"settled":true}),
+        );
+    }
+    writer.save(std::slice::from_ref(&item))?;
+    *active = Some(item.clone());
+    if let Err(e) = item.recheck(&live).await {
+        writer.save(&[])?;
+        return Err(e);
+    }
+    let result = dispatch(&writer, &mut item, &live).await;
+    *active = Some(item.clone());
+    let view = match result {
+        Ok(value) if item.update.is_none() => {
+            receipt::reconcile(&item, Some(&live), Some(value)).await?
+        }
+        Ok(value) if item.update.as_ref().is_some_and(|u| u.action == "prepare") => {
+            receipt::preparation_refusal(&item, &value)
+        }
+        Err(e)
+            if e.downcast_ref::<crate::client::RemoteError>()
+                .is_some_and(|e| {
+                    matches!(
+                        e.code.as_str(),
+                        "stopInProgress"
+                            | "requestConflict"
+                            | "methodNotFound"
+                            | "generationMismatch"
+                            | "invalidRequest"
+                            | "invalidUpdateTarget"
+                            | "updateUnavailable"
+                            | "admissionUnknown"
+                    )
+                })
+                && live
+                    .client
+                    .operation(&item.request_id.to_string())
+                    .await
+                    .is_ok_and(|receipt| receipt.is_none()) =>
+        {
+            receipt::refusal(&item)
+        }
+        _ => recover_dispatch(&item).await?,
+    };
+    if view["settled"] == true {
+        writer.retire(&item)?;
+    }
+    Ok(view)
+}
+
+async fn recover_dispatch(item: &Anchor) -> Result<Value> {
+    loop {
+        // 切代中仅等待原回执和后继。断线后绝不重新调用 stop 或 apply。
+        let next = Live::connect(&item.home).await.ok();
+        let recovered = receipt::reconcile(item, next.as_ref(), None).await;
+        if item.update.is_none() && !(next.is_none() && recovered.as_ref().is_err_and(would_block))
+        {
+            return recovered;
+        }
+        if let Ok(result) = recovered
+            && result["settled"] == true
+        {
+            return Ok(result);
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+async fn dispatch(writer: &Writer<'_>, item: &mut Anchor, live: &Live) -> Result<Value> {
+    let id = item.request_id.to_string();
+    let generation = item.target_generation.to_string();
+    let Some(update) = &item.update else {
+        return live.client.stop(&id, &generation, item.strategy).await;
+    };
+    let result = live
+        .client
+        .prepare_update(&update.prepare_id.to_string(), &generation, &update.version)
+        .await?;
+    ensure!(
+        receipt::matches_preparation(item, update, &result),
+        "update preparation unconfirmed"
+    );
+    if result["state"] == "blocked" {
+        return Ok(result);
+    }
+    let version = update.version.clone();
+    item.recheck(live).await?;
+    let mut applying = item.clone();
+    applying.update.as_mut().unwrap().action = "apply".into();
+    writer.save(std::slice::from_ref(&applying))?;
+    *item = applying;
+    live.client
+        .apply_update(&id, &generation, &version, item.strategy)
+        .await
+}
+
+fn would_block(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+// 只读探测不能创建命名锁。无锁与锁忙必须区分，后者可能是正在启动的 Host。
+fn offline_lock(home: &Path) -> Result<Option<std::fs::File>> {
+    let path = home.join("host.lock");
+    let lock = match storage::open_private(&path, false) {
+        Ok(lock) => lock,
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    lock.try_lock_exclusive()?;
+    storage::check_lock_identity(&lock, &path)?;
+    Ok(Some(lock))
+}
+
+fn offline_probe(home: &Path, unconfirmed: bool) -> Result<Value> {
+    match offline_lock(home) {
+        Ok(_) => Ok(absent_status(unconfirmed)),
+        Err(e) if would_block(&e) => Ok(busy_status()),
+        Err(e) => Err(e),
+    }
+}
+
+fn busy_status() -> Value {
+    json!({"outcome":"UNKNOWN","settled":false,"stopped":false,"readiness":"blocked","blocker":{"reason":"hostLockBusy"}})
+}
+
+fn absent_status(unconfirmed: bool) -> Value {
+    json!({"live":false,"state":"absent","outcome":if unconfirmed {"UNKNOWN"} else {"absent"},
+      "settled":false,"stopped":false,"readiness":"offline","activity":null})
+}
+
+async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
+    if let Some(live) = live {
+        let mut status: Value = live.client.call("host.status", json!({})).await?;
+        let id = live.client.identity();
+        ensure!(
+            status["hostId"] == id.host_id && status["generation"] == id.generation,
+            "status target changed"
+        );
+        status["live"] = json!(true);
+        status["executableVersion"] = json!(id.executable_version);
+        status["target"] = live.target();
+        let admission = live.admission().await?;
+        status["activity"] = if live.supports("activity") {
+            json!(live.client.activity().await?)
+        } else {
+            Value::Null
+        };
+        status["outcome"] = json!(if admission["attachable"] == true {
+            "running"
+        } else {
+            "blocked"
+        });
+        status["blocker"] = admission["blocker"].clone();
+        status["admission"] = admission;
+        return Ok(status);
+    }
+    let _lock = match offline_lock(home) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(absent_status(false)),
+        Err(e) if would_block(&e) => return Ok(busy_status()),
+        Err(e) => return Err(e),
+    };
+    if !home.join("host/service-run.json").try_exists()?
+        && !home.join("host/stop.json").try_exists()?
+    {
+        return Ok(absent_status(false));
+    }
+    let mut status = crate::offline_service_status(home)?;
+    status["outcome"] = if status["state"] == "unavailable" {
+        json!("UNKNOWN")
+    } else {
+        status["state"].clone()
+    };
+    status["activity"] = Value::Null;
+    Ok(status)
+}
+
+// Host 启动时可能已移除旧代 stop/update 指针，但桌面仍需核实原请求。
+pub(crate) fn protected_operations(home: &Path) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for item in anchor::pending(home)? {
+        let id = item.request_id.to_string();
+        if let Some(update) = item.update {
+            ids.push(update.prepare_id.to_string());
+            if update.action == "apply" {
+                let op: Value = storage::read(&wire::operation_path(home, &id))?;
+                let stop = op["receipt"]["stopRequestId"]
+                    .as_str()
+                    .context("missing stop reference")?;
+                wire::request_id(stop)?;
+                ids.push(stop.to_owned());
+            }
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests;

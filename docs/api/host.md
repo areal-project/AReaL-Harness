@@ -56,6 +56,10 @@ Host 默认监听 `127.0.0.1`，`AREAL_HOST_WEBSOCKET=0` 可关闭。首次选�
 
 已认证 Unix 连接调用 `web.ticket`，参数为 `{origin,expectedGeneration,profile?}`。origin 必须精确等于 `areal-ui://app` 或本代 HTTP origin；可选 profile 只选择已提交来源的导航偏好。结果包含上述身份、调用方 origin、`ticket`、`expiresAt` 和可选 `preferredSourceId`。32 随机字节票据只保存摘要，有效 30 秒，单次使用，最多保留 64 张。每次重连重新取票。
 
+Electron 每次预览单独申请绑定当前配置目录的一次性票据。POST `/host/media` 要求 Electron 来源、Bearer 票据及 JSON `{operation,projectId,threadId?,path}`。Host 解析登记的执行工作树，拒绝目录穿越和软链，按扩展名和文件头返回最多 20 MiB 的 PDF、PNG、JPEG、GIF 或 WebP 字节。票据不进入 URL，WebSocket 帧上限仍为 1 MiB。
+
+本地项目通过 shell 基线与增量发布 workspaceAvailable 和 executionReady。桌面执行还需核对原生附件的 Host 身份与网络策略。原生附件仅接收系统偏好，文件操作、插件包与停机诊断通过 workspace.resolve 按需查询已登记的工作目录。
+
 NSH 在同 UID、令牌认证的持久 `control.sock` 连接上协商 `nativeNshDesktopV1`，以 `{expectedGeneration}` 调用 `web.nativeNshTicket`。返回同一票据结构，限定 `areal-nsh://app` 来源且禁止 Cookie。Host 绑定签发连接、Host 代际及兑换后的 WebSocket 连接 ID。来源或能力声明均不能代替票据。父连接断开或在原连接调用 `web.nativeNshRevoke({expectedGeneration})` 时，Host 作废全部未使用的派生票据并关闭对应 WebSocket。显式撤销成功返回当前回环端点。旧 Host 未协商此能力时，NSH 使用普通 HTTP 来源票据，关闭交互输入和混合帧。
 
 Electron 申请票据时只连接现有 Host。Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。
@@ -188,7 +192,7 @@ Main 默认启动先准备来源和配置，再连接原生附件与 Host 外壳
 
 本机 Main 用 `desktop.core.subscribe` 绑定来源和已校验的启动选项。可选的 `environmentCredentials` 只携带配置名称，值保留在 Host 内存中。原生附件不持有浏览器回调权限。
 
-原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
+原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。订阅和推送还携带菜单栏、更新通道、SnapShots、文件打开方式及通知偏好（任务、回合、权限、提问和声音）。Main 在没有页面订阅时也应用已验证的设置。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
 
 Main 在已附接的窗口通过 `desktop.core.call` 调用 `lifecycle.read`。冷启动核查通过已运行 Host 的认证 Unix 连接直接调用 `lifecycle.read`，由 Host 按已登记的 GUI `profile` 找到来源，无需启动桌面工作台。两种入口均按原 `requestId`、`desktopGeneration` 查找回执。核对只推进由 Rust Host 持有的回执，旧 Node 回执及其 UNKNOWN 状态原样保留。
 
@@ -206,7 +210,9 @@ GUI 来源的新项目登记由 Host 生成首次 `LaunchInputs`，不等待 Nod
 
 项目外目录的 `projectless` 命令与本机附件的 `projectless.command` 共用 Rust Host 所有者。Host 先将原 requestId 和规范目录写入来源的预约文件，再创建目录与登记项目；重复请求只能恢复原目录，不能改绑，已有普通项目目录不能被转成项目外任务。预约与登记跨异步调用串行处理。模型目录复用 Host 的配置与订阅投影，响应不含端点或凭据值。
 
-本机附件的 `terminal.command` 将 GUI 终端的创建、读取、控制与原提交核对交给 Host；执行目录沿已登记的 Thread 归属解析，专用 Core 租约只归原附件。GUI 的 turn/thread 回收选项仍映射到 Core 的连接生命周期，窗口断开即撤销租约。重复创建只核对原回执，不再次启动进程；退出前须确认已登记进程的清理状态。
+Electron Main 为每个 WebContents 分配正整数 `windowEpoch`，与本次应用实例的随机 `clientInstanceId` 一起绑定到一次性 `web.ticket`。Host 从认证票据取得这两个字段。Renderer 通过带 `guiOwned: true` 的 `manage.command` 和 `manage.read` 操作终端。已登记的 Thread 决定执行工作区。Host 按窗口和项目独占 Core 连接。启动响应丢失时，用原请求 ID 查询 `processSubmission`。其他窗口可核对已清理的历史回执，不能接管运行中的句柄。
+
+隐藏窗口保留连接。最后一条连接断开后，原窗口可在 30 秒内重领取租约。销毁或退出时，经 Unix 控制连接以原 Host 代际和窗口身份调用 `desktop.core.terminals.settle`。Host 关闭该窗口代际的新准入，等待在途启动完成，同时释放专用连接，再核对 Core 清理回执。只有 `cleanupConfirmed: true` 才能确认成功。取消式 Host 停机仍需独立核对项目退出回执。
 
 显式新建终端可按需唤醒空闲休眠的项目，保留手动停止状态。创建尚未发出时，关闭标签会取消启动。已发出但结果未知时，须先查原请求。
 
@@ -525,7 +531,17 @@ Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appR
 
 写入要求各连接的身份、代际与必需能力一致，`host.stopState` 为 `attachable` 且没有待核查的更新。协议不兼容时用原版本管理，不打开活 Store。仅协商 `runtimeMetadataV1` 后传递运行包元数据。macOS 暂存运行包有可用新版本时，菜单可显式重启。候选登记不改选择器，切换沿用 `host.update` 的 prepare、apply、原停止回执和受控换代。
 
-显式停机或重启先确认目标，再复核规范 home、`hostId` 和 `generation`。派发前把目标、`requestId`、策略和进程实例写入配置目录的 `host-intents.json`。重开只按原编号查询在线或离线回执。项目和 Relay 均结算后，仍须核对同代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。缺证据保持 UNKNOWN。Main 取得准备成功回执后才登记 apply 编号，核实退出或已结算拒绝后立即清除待办。Host 在放锁前将干净退出证明写入原停止操作的私有证据。后继退出覆盖最近一代记录后，回执保留期内仍能按原请求、Host 和代际复核。
+Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
+
+- `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。
+- `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
+- `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
+
+`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。只读命令在完成一次性导入后、联系 Host 前释放 `lifecycle.lock`。
+
+用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。派发前先持久化 `apply` 阶段。若仍处于 `prepare` 且无应用回执，匹配的准备回执为已准备或已阻止时，按拒绝结算。缺少准备回执时，须确认原代可附着、已认证后继代或已取得离线独占锁，才可按拒绝结算。变更意图或策略须使用新的请求编号。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
+
+恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 
 离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。有效的指针仍须走原回执恢复。
 

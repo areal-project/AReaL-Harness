@@ -11,5 +11,10 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "typeRoots": ["node_modules/@types", "node_modules"]
   },
-  "include": ["src/**/*.cjs", "src/**/*.js", "src/**/*.ts"]
+  "include": [
+    "src/**/*.cjs",
+    "src/**/*.js",
+    "src/**/*.ts",
+    "../scripts/support/lifecycle-fault-matrix.mts"
+  ]
 }

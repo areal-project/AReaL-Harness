@@ -3202,7 +3202,7 @@ fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions
         "remote.gateway.subscribe",
         "desktop.core.subscribe",
         "desktop.core.callback",
-        "desktop.core.terminals.close",
+        "desktop.core.terminals.settle",
         "host.stop",
         "gui.attach",
         "gui.importSecret",
@@ -3986,6 +3986,25 @@ async fn bot_command_alone_blocks_idle_host_stop() {
 }
 
 tokio::task_local! {pub(super) static SETUP_VAULT: std::path::PathBuf;}
+
+// Node 持有临时目录，重启后仍需读取原凭据和停机回执。只在测试进程中替换本案的后端。
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "started by the isolated remote Node fixture"]
+async fn isolated_remote_host() -> Result<()> {
+    let home = std::env::temp_dir().canonicalize()?.join("registry");
+    ensure!(home == PathBuf::from(std::env::var("AREAL_HARNESS_HOME")?));
+    ensure!(home.canonicalize()? == home);
+    let binary = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").context("missing Core binary")?);
+    let options = RunOptions {
+        home: home.clone(),
+        bin_dir: binary.parent().context("Core binary directory")?.into(),
+    };
+    ensure!(matches!(
+        SETUP_VAULT.scope(home, run(options)).await?,
+        HostExit::Stopped
+    ));
+    Ok(())
+}
 
 // 仅测试二进制可在新建私有目录中替换后端，生产 Host 不认测试变量。
 #[tokio::test(flavor = "current_thread")]

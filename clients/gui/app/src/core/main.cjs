@@ -100,7 +100,7 @@ function startDesktop() {
   }
   const diagnosticsRoots = {
     mainRoot: join(applicationOwner.profile, "diagnostics", "main"),
-    hostRoot: cfg.serviceOptions(app).hostHome,
+    hostRoot: cfg.hostHome(app),
   };
   diagnostics.start({
     role: "main",
@@ -204,7 +204,7 @@ function startDesktop() {
     isPreloadActive: () => windowController.isPreloadActive(),
     revealWindow: (opts) => windowController.revealWindow(opts),
     announceWindowOpened: () => windowController.announceWindowOpened(),
-    settleWindow: (owner) => windowController.settleWindow(owner),
+    settleWindow: windowController.settleWindow,
     getBackend: () => backend,
   });
 
@@ -337,12 +337,12 @@ function startDesktop() {
     } catch (diskError) {
       const current = backend?.snapshot();
       if (current?.connection?.state === "ready" && current.networkSettingsVerified === true) {
-        const authoritativeSettings = current.library?.settings ?? {};
+        const authoritativeSettings = current.library.settings;
         settingsError = undefined;
         appliedNetworkPolicyKey = JSON.stringify({
-          httpProxy: authoritativeSettings.httpProxy ?? "",
-          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy ?? "",
-          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath ?? "",
+          httpProxy: authoritativeSettings.httpProxy,
+          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy,
+          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath,
         });
         const result = await syncDesktopNetworkPolicies(authoritativeSettings);
         publish();
@@ -368,9 +368,6 @@ function startDesktop() {
     const topology = {
       type: /** @type {const} */ ("service-topology"),
       state: state.connection?.state,
-      projects: state.projects.length,
-      connectedProjects: state.projects.filter((project) => project.state?.connected === true)
-        .length,
     };
     const topologyKey = JSON.stringify(topology);
     if (diagnosticTopology !== topologyKey) {
@@ -379,10 +376,14 @@ function startDesktop() {
     }
     // Wait for the authoritative saved Library before applying the default.
     // A temporary disconnect must not reset the native preference.
-    if (state.connection?.state === "ready" && state.library && !quitCoordinator.isQuitting()) {
-      menuBar?.sync(state.library.settings?.showInMenuBar !== false);
+    if (
+      state.connection?.state === "ready" &&
+      state.networkSettingsVerified &&
+      !quitCoordinator.isQuitting()
+    ) {
+      menuBar?.sync(state.library.settings.showInMenuBar);
       void Promise.resolve()
-        .then(() => snapShots?.configure(state.library.settings?.snapShot))
+        .then(() => snapShots?.configure(state.library.settings.snapShot))
         .catch((error) => {
           console.error("SnapShots settings failed", error);
           diagnostics.record({
@@ -392,23 +393,19 @@ function startDesktop() {
             code: "SNAPSHOT_DEGRADED",
           });
         });
-      // 仅当后端明确收到经 Host 校验的权威网络配置时，才允许快照刷新替换桌面网络策略，
-      // 防止未验证的空快照覆盖磁盘重试结果或误解除 ca_cert_invalid / config_unreadable 拦截。
-      if (state.networkSettingsVerified === true) {
-        const nextNetKey = JSON.stringify({
-          httpProxy: state.library.settings?.httpProxy ?? "",
-          httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
-          httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
-        });
-        if (appliedNetworkPolicyKey !== nextNetKey) {
-          appliedNetworkPolicyKey = nextNetKey;
-          settingsError = undefined;
-          void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
-            console.error("Desktop network policy refresh failed", error),
-          );
-        }
+      const nextNetKey = JSON.stringify({
+        httpProxy: state.library.settings.httpProxy,
+        httpProxyNoProxy: state.library.settings.httpProxyNoProxy,
+        httpProxyCaCertPath: state.library.settings.httpProxyCaCertPath,
+      });
+      if (appliedNetworkPolicyKey !== nextNetKey) {
+        appliedNetworkPolicyKey = nextNetKey;
+        settingsError = undefined;
+        void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
+          console.error("Desktop network policy refresh failed", error),
+        );
       }
-      void updates?.setChannel(state.library.settings?.betaUpdates === true);
+      void updates?.setChannel(state.library.settings.betaUpdates);
     }
     return {
       ...state,
@@ -432,10 +429,9 @@ function startDesktop() {
     const snapshot = desktopSnapshot();
     const settings = snapshot.library.settings;
     return {
-      projects: [],
       windowVisible: workbenchVisible(),
       verifiedDesktopHost: snapshot.verifiedDesktopHost,
-      unavailableWorkspaceIds: snapshot.unavailableWorkspaceIds,
+
       connection: snapshot.connection,
       desktopCapabilities: snapshot.desktopCapabilities,
       serviceSummary: snapshot.serviceSummary,
@@ -443,9 +439,6 @@ function startDesktop() {
       menuBar: snapshot.menuBar,
       networkPolicy: snapshot.networkPolicy,
       diagnosticsRecall: recallCoordinator.getState(),
-      projectless: snapshot.projectless,
-      power: snapshot.power,
-      subscription: snapshot.subscription,
       library: {
         settings: {
           httpProxy: settings.httpProxy,
@@ -463,7 +456,9 @@ function startDesktop() {
     setImmediate(() => {
       publishPending = false;
       if (!backend) return;
-      windowController.publishNativeState(nativeState);
+      // 原生偏好随 Host 更新，即使窗口已关闭或恢复页尚未订阅。
+      const snapshot = nativeState();
+      windowController.publishNativeState(() => snapshot);
     });
   }
 
@@ -475,7 +470,20 @@ function startDesktop() {
         {},
         async () => {
           startupTraceMain.advance("upgrade");
-          if (await cfg.upgrade(app, dialog, cfg.serviceOptions, settingsError)) return;
+          const { prepareStartup } = /** @type {typeof import("./repair-mode.js")} */ (
+            require("./generated/repair-mode.cjs")
+          );
+          const serviceOptions = await prepareStartup({
+            app,
+            dialog,
+            cfg,
+            settingsError,
+            setupUpdater,
+            retryNetworkPolicy: retryDesktopNetworkPolicies,
+            releasePackage: require("../update/package-users.cjs").releasePackageForInstall,
+          });
+          if (!serviceOptions) return;
+          app.on("before-quit", quitCoordinator.handleBeforeQuit);
           startupTraceMain.advance("snapshots");
           snapShots = startSnapShots({
             window: () => windowController.getWindow() ?? null,
@@ -506,8 +514,8 @@ function startDesktop() {
           const { registerHostTicket } = /** @type {typeof import('../ipc/host-ticket')} */ (
             require("../ipc/generated/host-ticket.cjs")
           );
-          registerHostTicket({
-            home: cfg.serviceOptions(app).hostHome,
+          const windowLeases = registerHostTicket({
+            home: serviceOptions.hostHome,
             profile: app.getPath("userData"),
             waitForOwner: () => serviceBackend.waitForHostTicketOwner(),
             assertOwned: (client) => serviceBackend.desktopOwner.assertOwned(client),
@@ -519,8 +527,9 @@ function startDesktop() {
           startupTraceMain.finish("ok");
 
           const serviceBackend = new SharedCoreBackend({
+            windowLeases,
             app,
-            ...cfg.serviceOptions(app),
+            ...serviceOptions,
             applicationOwner,
             canStartHost: bundleGuard.canStartHost,
             showMessageBox,
@@ -537,7 +546,7 @@ function startDesktop() {
                 return;
               const delivery = acceptNotice(
                 notice,
-                backend.snapshot().library?.settings ?? {},
+                backend.snapshot().library.settings,
                 window.isFocused(),
               );
               if (delivery)
@@ -563,14 +572,14 @@ function startDesktop() {
           };
 
           let recoveryPending = 0;
-          const hasUpdateWork = async () => {
+          const installBlocked = () => {
             const lifecycle = serviceBackend.snapshot().lifecycle;
             const unsettled =
               (lifecycle && "phase" in lifecycle && lifecycle.phase === "admissionUnconfirmed") ||
               lifecycle?.operations?.some(
                 (operation) => !["completed", "blocked"].includes(operation.phase),
               );
-            return recoveryPending > 0 || unsettled || (await serviceBackend.hasUpdateWork());
+            return recoveryPending > 0 || unsettled;
           };
           const recoverInstall = async () => {
             recoveryPending++;
@@ -591,7 +600,7 @@ function startDesktop() {
             waitForNetwork: async () => {
               await networkRefresh;
             },
-            hasWork: hasUpdateWork,
+            hasWork: () => installBlocked() || serviceBackend.hasUpdateWork(),
             onState: (state) => {
               if (state?.status === "error") {
                 diagnostics.record({
@@ -606,7 +615,7 @@ function startDesktop() {
                 sendDesktopEvent(window.webContents, "areal-core:update-changed", state);
             },
             prepareInstall: async () => {
-              if (quitCoordinator.isBusy() || (await hasUpdateWork()))
+              if (quitCoordinator.isBusy() || installBlocked())
                 throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
                   code: "LIFECYCLE_BLOCKED",
                 });
@@ -818,5 +827,4 @@ function startDesktop() {
 
   app.on("activate", () => windowController.revealWindow());
   app.on("window-all-closed", () => {});
-  app.on("before-quit", (event) => quitCoordinator.handleBeforeQuit(event));
 }

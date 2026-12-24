@@ -113,7 +113,8 @@ async function importTerminalSource() {
   }
 }
 
-function terminalOwner(sourceId) {
+const clientInstanceId = randomUUID();
+function terminalOwner(sourceId, windowEpoch) {
   const options = {
     binary,
     home: nativeSource.coreHome,
@@ -128,28 +129,46 @@ function terminalOwner(sourceId) {
   const source = `
     const {createNativeHostTransport}=require(process.argv[1]);
     const config=JSON.parse(process.argv[2]);
+    const local=require("node:module").createRequire(process.argv[1]);
+    const {HostClient}=local("@areal/client/node");
+    const {randomUUID}=require("node:crypto");
+    const client=new HostClient({desktopCore:true});
+    const identity={clientInstanceId:config.clientInstanceId,windowEpoch:config.windowEpoch};
     const ready=createNativeHostTransport({
       home:config.home,
       sourceId:config.sourceId,
       launch:config.options,
-      onCallback:()=>Promise.reject(new Error("No browser owner")),
-      onEvent:()=>{},
       onClosed:()=>{},
-    }).then(transport=>({transport}),error=>({error}));
+    }).then(async transport=>{
+      await client.connect(config.home);
+      const origin="areal-ui://app",expectedGeneration=client.generation;
+      const {ticket,websocketUrl}=await client.request("web.ticket",{origin,expectedGeneration,profile:config.options.guiProfile,...identity});
+      const socket=new (local("ws"))(websocketUrl,{origin});
+      await require("node:events").once(socket,"open");
+      const pending=new Map();
+      socket.on("message",raw=>{const frame=JSON.parse(raw); const callback=pending.get(frame.id); if(callback){pending.delete(frame.id); callback(frame)}});
+      const call=(method,params)=>new Promise((resolve,reject)=>{
+        const id=randomUUID();pending.set(id,({result,error})=>error?reject(Object.assign(new Error(error.message),error)):resolve(result));
+        socket.send(JSON.stringify({version:1,id,method,params,...(method==="manage.command"?{commandId:randomUUID()}:{})}));
+      });
+      await call("hello",{protocolVersions:[1],capabilities:["gui-read-v1","gui-write-v1"],ticket,expectedGeneration});
+      return {transport,call,expectedGeneration};
+    }).catch(error=>({error}));
     process.on("message", async ({id, request}) => {
       try {
-        const {transport,error}=await ready;
+        const {transport,call,error,expectedGeneration}=await ready;
         if (error) throw error;
         if (request === "close") {
+          const receipt=await client.request("desktop.core.terminals.settle",{...identity,expectedGeneration});
+          if(!receipt.cleanupConfirmed || receipt.windowEpoch!==identity.windowEpoch || receipt.clientInstanceId!==identity.clientInstanceId)throw new Error("cleanup unconfirmed");
           transport.close();
           process.send({id, result: true}, () => process.exit(0));
           return;
         }
-        const result=await transport.call("terminal.command", {
-          ...request,
-          projectId:config.projectAlias,
-          guiOwned:true,
-        });
+        const read=["processSubmission","processes","process","processOutput","processWait"].includes(request.operation);
+        const reply=await call(read?"manage.read":"manage.command",{...request,projectId:config.projectAlias,guiOwned:true});
+        if(!read && (!reply.receipt || reply.submissionUnknown)) throw new Error(request.operation+" submission unconfirmed");
+        const result=read?reply:reply.receipt;
         process.send({id,result});
       }
       catch (error) { process.send({id, error: {message: error.message, code: error.code}}); }
@@ -161,7 +180,7 @@ function terminalOwner(sourceId) {
       "-e",
       source,
       join(repository, "clients/gui/app/src/core/generated/native-host-transport.cjs"),
-      JSON.stringify({ sourceId, home, options, projectAlias }),
+      JSON.stringify({ sourceId, home, options, projectAlias, clientInstanceId, windowEpoch }),
     ],
     {
       env: { PATH: process.env.PATH, HOME: user },
@@ -251,7 +270,7 @@ try {
   observer = await connect(service.endpoint, service.authFile);
   independent = await connect(service.endpoint, service.authFile);
   assert.equal((await observer.call("areal/capabilities")).features.connectionProcesses, true);
-  const a = terminalOwner(sourceId);
+  const a = terminalOwner(sourceId, 1);
   const thread = (
     await observer.call("areal/thread/start", {
       requestId: randomUUID(),
@@ -268,7 +287,7 @@ try {
   ).thread.id;
   const request = {
     threadId: thread,
-    lifetime: "connection",
+    lifetime: "thread",
     argv: ["/bin/sh"],
     cwd: ".",
     tty: true,
@@ -287,6 +306,7 @@ try {
   const first = await a.request("processStart", { ...request, requestId: originalId });
   const second = await independent.call("areal/process/start", {
     ...request,
+    lifetime: "connection",
     requestId: randomUUID(),
   });
   const ordinary = await observer.call("areal/process/start", {
@@ -321,7 +341,7 @@ try {
       text += Buffer.from(chunk.dataBase64, "base64").toString("utf8");
     cursor = output.nextCursor;
     return text.includes("connection-terminal-ready");
-  }, "terminal receives output on its Main-owned connection");
+  }, "terminal receives output on its ticket-bound connection");
   const active = (await observer.call("areal/process/list", { threadId: thread })).data;
   const firstRecord = active.find((process) => process.id === first.id);
   const secondRecord = active.find((process) => process.id === second.id);
@@ -333,6 +353,22 @@ try {
 
   a.child.kill("SIGKILL");
   assert.equal((await a.exited).signal, "SIGKILL");
+  const reclaimed = terminalOwner(sourceId, 1);
+  const openReceipt = await reclaimed.request("processSubmission", {
+    threadId: thread,
+    requestId: originalId,
+  });
+  assert.equal(openReceipt.result.id, first.id);
+  assert.equal(openReceipt.result.closed, false);
+  checks.push("ws-reconnect-reclaims-running-terminal");
+  reclaimed.child.kill("SIGKILL");
+  await reclaimed.exited;
+  const graceStart = Date.now();
+  await until(async () => {
+    const active = await observer.call("areal/process/list", { threadId: thread });
+    assert.equal(active.data.find((p) => p.id === first.id).cleanupConfirmed, false);
+    return Date.now() - graceStart >= 15000;
+  }, "terminal stays alive during grace");
   await until(async () => {
     const processes = (await observer.call("areal/process/list", { threadId: thread })).data;
     return processes.find((process) => process.id === first.id).cleanupConfirmed;
@@ -343,7 +379,7 @@ try {
   assert.equal((await host.status()).projects[0].service.generation, service.generation);
   checks.push("main-owner-sigkill-cleans-only-its-process-without-stopping-core");
 
-  const b = terminalOwner(sourceId);
+  const b = terminalOwner(sourceId, 2);
   const receipt = await until(async () => {
     const value = await b.request("processSubmission", {
       threadId: thread,
@@ -356,7 +392,19 @@ try {
   assert.equal(receipt.result.closed, true);
   checks.push("lost-owner-original-request-recovery-keeps-same-process-identity");
   const successor = await b.request("processStart", { ...request, requestId: randomUUID() });
+  const sibling = await b.request("processStart", { ...request, requestId: randomUUID() });
+  const before = performance.now();
   await b.close();
+  assert.ok(
+    performance.now() - before < 1000,
+    "concurrent window settlement must finish in under one second",
+  );
+  assert.equal(
+    (await observer.call("areal/process/list", { threadId: thread })).data.find(
+      (p) => p.id === sibling.id,
+    ).cleanupConfirmed,
+    true,
+  );
   assert.equal((await b.exited).code, 0);
   await until(async () => {
     const processes = (await observer.call("areal/process/list", { threadId: thread })).data;

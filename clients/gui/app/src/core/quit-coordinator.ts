@@ -1,3 +1,4 @@
+import { QuitDeadline } from "./quit-deadline.js";
 import type {
   BrowserWindow,
   Event as ElectronEvent,
@@ -39,6 +40,7 @@ export interface QuitAttempt {
   reprompt: (() => void) | null;
   approved: boolean;
   rendererApproved: boolean;
+  rendererPrompting?: boolean;
   forceDiscardUnload: boolean;
   skipWindowSettle: boolean;
   phase: QuitPhase;
@@ -60,14 +62,17 @@ export interface QuitCoordinatorOptions {
   hasPreloadFailed?: () => boolean;
   isPreloadActive?: () => boolean;
   preloadReplyTimeoutMs?: number;
+  now?: () => number;
+  quitTimeoutMs?: number;
   revealWindow: (options?: { checkBundle?: boolean }) => void;
   announceWindowOpened: () => void;
-  settleWindow: (owner: BrowserWindow) => Promise<void>;
+  settleWindow: (owner: BrowserWindow, quitDeadline: boolean) => Promise<void>;
   getBackend: () =>
     | InstanceType<typeof import("./service-client.cjs").SharedCoreBackend>
     | undefined;
   releasePackageForInstall?: (params: {
     backend: unknown;
+    offline: boolean;
     packaged: boolean;
     profile: string;
   }) => Promise<void | (() => Promise<void>)>;
@@ -88,6 +93,8 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
   let lastQuitIntent: QuitIntent | null = null;
   let quitRequestSequence = 0;
   let quitAttempt: QuitAttempt | null = null;
+  let deadline: QuitDeadline | undefined;
+  let resolveForce: ((value: QuitResult) => void) | undefined;
 
   function isQuitting() {
     return quitting;
@@ -119,25 +126,30 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     );
   }
 
-  function confirmForceDiscard(
-    reason: "unresponsive" | "preloadFailed" | "noResponse",
+  async function confirmForceDiscard(
+    reason: "unresponsive" | "preloadFailed" | "noResponse" | "deadline",
   ): Promise<boolean> {
-    const message = reason === "unresponsive" ? "界面暂时无响应" : "界面未能响应退出确认";
-    const detail =
-      reason === "unresponsive"
-        ? "正在等待界面确认未保存修改。你可以继续等待恢复，或放弃未保存修改并直接退出。"
-        : "桌面桥接脚本未返回退出确认，无法自动核对未保存修改。你可以继续等待，或放弃未保存修改并直接退出。";
-    return options.dialog
-      .showMessageBox({
-        type: "warning",
-        buttons: ["继续等待", "放弃未保存修改并退出"],
-        defaultId: 0,
-        cancelId: 0,
-        message,
-        detail,
-      })
-      .then((answer) => answer.response === 1)
-      .catch(() => false);
+    const parent = options.getWindow();
+    const prompt: MessageBoxOptions = {
+      type: "warning",
+      buttons: [nativeText("quit.wait"), nativeText("quit.discard")],
+      defaultId: 0,
+      cancelId: 0,
+      message: nativeText(
+        reason === "deadline"
+          ? "quit.delayed"
+          : reason === "unresponsive"
+            ? "quit.unresponsive"
+            : "quit.noResponse",
+      ),
+      detail: nativeText(reason === "deadline" ? "quit.delayedDetail" : "quit.draftDetail"),
+    };
+    const answer =
+      parent && !parent.isDestroyed()
+        ? await options.dialog.showMessageBox(parent, prompt)
+        : await options.dialog.showMessageBox(prompt);
+    if (answer.response !== 1) deadline?.renew();
+    return answer.response === 1;
   }
 
   function confirmRendererQuit(attempt: QuitAttempt): Promise<boolean> {
@@ -169,21 +181,38 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         finish({ allowed: attempt.intent !== "install", forced: attempt.intent !== "install" });
       };
       const promptNativeFallback = (reason: "unresponsive" | "preloadFailed" | "noResponse") => {
-        if (attempt.intent === "install" || promptOpen || attempt.decide !== finish) return;
+        if (
+          attempt.intent === "install" ||
+          deadline?.paused ||
+          promptOpen ||
+          attempt.decide !== finish
+        )
+          return;
         promptOpen = true;
-        void confirmForceDiscard(reason).then((discard) => {
-          promptOpen = false;
-          if (attempt.decide !== finish) return;
-          if (discard) {
-            attempt.skipWindowSettle = true;
-            finish({ allowed: true, forced: true });
-          }
-        });
+        deadline?.setRendererPrompt(false);
+        const ask = () => confirmForceDiscard(reason);
+        void (deadline ? deadline.confirm(ask) : ask())
+          .then((discard) => {
+            if (discard && attempt.decide === finish) {
+              attempt.skipWindowSettle = true;
+              finish({ allowed: true, forced: true });
+            }
+          })
+          .catch(() => {
+            if (attempt.decide === finish) console.warn("Quit confirmation unavailable");
+          })
+          .finally(() => {
+            promptOpen = false;
+          });
       };
       const onUnresponsive = () => promptNativeFallback("unresponsive");
+      const onResponsive = () => {
+        if (attempt.rendererPrompting) deadline?.setRendererPrompt(true);
+      };
       const onNavigate = () => cancel();
       const finish = (decision: { allowed: boolean; forced?: boolean; noSubscriber?: boolean }) => {
         if (attempt.decide !== finish) return;
+        deadline?.setRendererPrompt(false);
         attempt.decide = null;
         attempt.reprompt = null;
         if (noPreloadTimer) {
@@ -194,6 +223,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         owner.removeListener("render-process-gone", onGone);
         owner.removeListener("did-navigate", onNavigate);
         window.removeListener("unresponsive", onUnresponsive);
+        window.removeListener("responsive", onResponsive);
         if (decision.allowed) {
           if (decision.forced) attempt.forceDiscardUnload = true;
           else attempt.rendererApproved = true;
@@ -203,7 +233,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       };
       attempt.decide = finish;
       attempt.reprompt = () => {
-        if (attempt.decide !== finish) return;
+        if (attempt.decide !== finish || deadline?.paused) return;
         if (!options.isRendererResponsive()) {
           promptNativeFallback("unresponsive");
           return;
@@ -222,6 +252,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       owner.once("render-process-gone", onGone);
       owner.on("did-navigate", onNavigate);
       window.on("unresponsive", onUnresponsive);
+      window.on("responsive", onResponsive);
       // 退出确认期间的 reveal 不能重入触发 bundleGuard 重拉。
       options.revealWindow({ checkBundle: false });
       options.sendDesktopEvent(owner, "areal-core:quit-request", attempt.id);
@@ -275,13 +306,18 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       !attempt?.decide ||
       !modelRecord(decision) ||
       decision.id !== attempt.id ||
-      typeof decision.allowed !== "boolean" ||
       event.sender !== attempt.owner ||
       event.senderFrame !== attempt.frame ||
       event.senderFrame !== event.sender.mainFrame ||
       !event.senderFrame.url.startsWith(options.rendererUrl ?? "areal-ui://app/")
     )
       return;
+    if (typeof decision.prompting === "boolean" && !("allowed" in decision)) {
+      attempt.rendererPrompting = decision.prompting;
+      deadline?.setRendererPrompt(decision.prompting && options.isRendererResponsive());
+      return;
+    }
+    if (typeof decision.allowed !== "boolean") return;
     const noSubscriber = decision.reason === "noSubscriber";
     if (noSubscriber) {
       attempt.decide({
@@ -328,6 +364,24 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     // 在任何同步回调前先登记本次 attempt 及其 Promise，防止重入覆盖。
     quitAttempt = attempt;
 
+    const escape = async () => {
+      const discard = await confirmForceDiscard("deadline");
+      if (discard && quitAttempt === attempt && !exitReady) {
+        attempt.approved = true;
+        attempt.forceDiscardUnload = true;
+        quitting = true;
+        forceQuit(attempt);
+      }
+    };
+    // 安装要取得完整准入回执，不能用强退代替。
+    const budget =
+      intent === "install"
+        ? undefined
+        : new QuitDeadline(escape, options.now, options.quitTimeoutMs);
+    deadline = budget;
+    resolveForce = resolveAttempt;
+    const wait = <T>(operation: Promise<T>) => (budget ? budget.wait(operation) : operation);
+
     const beginQuit = (phase: QuitPhase) => {
       attempt.approved = true;
       quitting = true;
@@ -337,9 +391,11 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     const notify = async (messageOptions: MessageBoxOptions) => {
       recordQuitStage(attempt, "native-confirmation");
       setQuitProgress(attempt, null);
-      return platform === "darwin" && intent !== "install"
-        ? options.dialog.showMessageBox(messageOptions)
-        : options.showMessageBox(messageOptions);
+      const ask = () =>
+        platform === "darwin" && intent !== "install"
+          ? options.dialog.showMessageBox(messageOptions)
+          : options.showMessageBox(messageOptions);
+      return budget ? budget.confirm(ask) : ask();
     };
 
     const runQuit = async (): Promise<QuitResult> => {
@@ -357,7 +413,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         }
         return { stopped: false, quitting: true };
       }
-      if (!(await confirmRendererQuit(attempt))) {
+      if (!(await wait(confirmRendererQuit(attempt)))) {
         recordQuitStage(attempt, "canceled");
         return { canceled: true };
       }
@@ -368,23 +424,30 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       const window = options.getWindow();
       if (intent === "install" && (!window || window.isDestroyed())) return { canceled: true };
       // 检查和窗口清理也可能等待；先反馈，但保留清理所需的 IPC 准入。
-      if (intent !== "install") {
-        setQuitProgress(attempt, "checking");
-        recordQuitStage(attempt, "checking");
-      }
-      if (window && !window.isDestroyed() && !attempt.skipWindowSettle) {
-        await options.settleWindow(window);
-      }
+      let offline = false;
       if (intent === "install") {
         beginQuit("checking");
         recordQuitStage(attempt, "checking");
+        const readiness = await backend.installReadiness();
+        if (readiness === "blocked")
+          throw Object.assign(new Error(nativeText("lifecycle.activeWork")), {
+            code: "LIFECYCLE_BLOCKED",
+          });
+        offline = readiness === "offline";
+      } else {
+        setQuitProgress(attempt, "checking");
+        recordQuitStage(attempt, "checking");
+      }
+      // 草稿已获准。离线时无法通过原连接确认 side.closeOwned，禁止以重连重放清理。
+      if (!offline && window && !window.isDestroyed() && !attempt.skipWindowSettle) {
+        await wait(options.settleWindow(window, !!budget));
       }
       recordQuitStage(attempt, "readiness");
-      await backend.waitForApplicationReady();
+      if (!offline) await wait(backend.waitForApplicationReady());
       let stopped = (intent === "install" || intent === "stop") && backend.serviceExited === true;
       if (intent === "stop" && !stopped) {
-        const decision = await options.confirmHostStop(backend, notify, () =>
-          beginQuit("stopping"),
+        const decision = await wait(
+          options.confirmHostStop(backend, notify, () => beginQuit("stopping")),
         );
         if ("canceled" in decision) {
           recordQuitStage(attempt, "canceled");
@@ -393,11 +456,22 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         stopped = decision.stopped === true;
         if (!stopped) throw new Error(nativeText("lifecycle.stopIncomplete"));
       }
-      if (intent === "install" && !stopped && !backend.desktopOwner.target?.bundleDigest) {
+      if (
+        intent === "install" &&
+        !offline &&
+        !stopped &&
+        !backend.desktopOwner.target?.bundleDigest
+      ) {
         const target = backend.desktopOwner.target;
         if (
           !target ||
-          !(await backend.requestHostStop({ strategy: "ifIdle", expectedTarget: target })).stopped
+          !(
+            await backend.requestHostStop({
+              strategy: "ifIdle",
+              expectedTarget: target,
+              install: true,
+            })
+          ).stopped
         )
           throw Object.assign(new Error(nativeText("lifecycle.stopIncomplete")), {
             code: "LIFECYCLE_INCOMPLETE",
@@ -407,8 +481,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       beginQuit("finishing");
       setQuitProgress(attempt, "finishing");
       recordQuitStage(attempt, "terminal");
-      await backend.prepareQuit();
-      await backend.completeApplicationQuit();
+      if (!offline) {
+        await wait(backend.prepareQuit());
+        await wait(backend.completeApplicationQuit());
+      }
       let recheckPackage;
       if (intent === "install") {
         const release =
@@ -418,6 +494,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
           >);
         recheckPackage = await release({
           backend,
+          offline,
           packaged: options.app.isPackaged,
           profile: options.app.getPath("userData"),
         });
@@ -425,10 +502,12 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       recordQuitStage(attempt, "finalizing");
       recordQuitStage(attempt, "disconnect");
       if (intent === "application")
-        await backend.releaseWhenUnused().catch((error) => {
-          console.warn("host release during application quit failed", error);
-        });
-      await backend.shutdown();
+        await wait(
+          backend.releaseWhenUnused().catch((error) => {
+            console.warn("host release during application quit failed", error);
+          }),
+        );
+      await wait(backend.shutdown({ offlineInstall: offline }));
       lastQuitIntent = intent;
       exitReady = true;
       recordQuitStage(attempt, "exit-ready");
@@ -451,6 +530,9 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     };
 
     const cleanup = () => {
+      budget?.close();
+      resolveForce = undefined;
+      deadline = undefined;
       if (!exitReady && quitAttempt === attempt) {
         options.announceWindowOpened();
         if (attempt.approved) quitting = false;
@@ -465,6 +547,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
         resolveAttempt(result);
       },
       (error) => {
+        if (exitReady) return;
         recordQuitStage(attempt, "failed");
         // 菜单退出与设置页退出共用主进程状态，关闭设置不丢失拒绝原因。
         if (attempt.intent === "application" || attempt.intent === "stop")
@@ -513,8 +596,13 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
   }
 
   // 仅在活跃退出排空卡顿时允许强退逃生口立即退出，防止空闲态误触发。
-  function forceQuit(): QuitResult {
-    if (!quitting && !hasActiveQuitPhase()) {
+  function forceQuit(confirmed?: QuitAttempt): QuitResult {
+    if (
+      exitReady ||
+      quitAttempt?.intent === "install" ||
+      (deadline?.paused && confirmed !== quitAttempt) ||
+      (!quitting && !hasActiveQuitPhase())
+    ) {
       return { canceled: true };
     }
     options.diagnostics.record({
@@ -524,6 +612,10 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       stage: "exit-ready",
     });
     exitReady = true;
+    deadline?.close();
+    options.getBackend()?.abortLifecycle?.();
+    quitAttempt?.decide?.({ allowed: false });
+    resolveForce?.({ stopped: false, quitting: true });
     options.app.exit(0);
     return { stopped: false, quitting: true };
   }
@@ -539,7 +631,7 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
     requestQuit,
     requestStopAndQuit: () => requestQuit("stop"),
     requestRelaunchQuit: (execPath: string) => requestQuit("relaunch", execPath),
-    forceQuit,
+    forceQuit: () => forceQuit(),
     recoverFromInstallFailure,
     handleBeforeQuit,
   };

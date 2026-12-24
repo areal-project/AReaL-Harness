@@ -91,7 +91,10 @@ async function run() {
   const require = createRequire(join(desktop, "package.json"));
   const { _electron: electron } = require("playwright-core");
   const { HostClient } = require("@areal/client/node");
-  const { readHostReceipt, readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+  const {
+    readHostReceipt,
+    readOfflineHostReceipt,
+  } = require("../scripts/support/host-cleanup.cjs");
   const isMac = process.platform === "darwin";
   assert.ok(
     !isMac || process.env.AREAL_TEST_HOST_KEYCHAIN === "1",

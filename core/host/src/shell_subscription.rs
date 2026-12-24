@@ -189,7 +189,25 @@ impl ReadModels {
             .cloud
             .sessions
             .catalog(host, &sources)?;
-        let stamp = json!({"cloud":cloud,"projects":status.projects,"sources":source_stamps,"revisions":revisions,"models":model_revisions,"epoch":self.epoch.get(),
+        // 目录存在性与 Core 运行状态独立。即使登记版本未变，目录移动也必须使投影失效。
+        let roots: Vec<_> = status
+            .projects
+            .iter()
+            .map(|p| {
+                (
+                    p.registration.project_id.clone(),
+                    p.registration.workspace.clone(),
+                )
+            })
+            .collect();
+        let available = tokio::task::spawn_blocking(move || {
+            roots
+                .into_iter()
+                .map(|(id, path)| (id, path.is_dir()))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .await?;
+        let stamp = json!({"workspaceAvailable":available,"cloud":cloud,"projects":status.projects,"sources":source_stamps,"revisions":revisions,"models":model_revisions,"epoch":self.epoch.get(),
                 "observations":self.online.borrow().iter().map(|(id,online)|json!([id,online.revision,online.epoch])).collect::<Vec<_>>()});
         if let Some((previous, view)) = &*self.cached.borrow()
             && *previous == stamp
@@ -207,6 +225,12 @@ impl ReadModels {
                 .any(|project| project.registration.project_id == *id)
         });
         for project in &mut view.projects {
+            project.workspace_available = available.get(&project.project_id).copied();
+            project.execution_ready = Some(
+                project.workspace_available == Some(true)
+                    && project.state == "ready"
+                    && project.service_generation.is_some(),
+            );
             if revisions.contains_key(&project.project_id) {
                 project.task_revision = host
                     .schedules
@@ -570,6 +594,8 @@ async fn surface_view(host: &Host, p: &ScopedSurfacePrincipal) -> Result<ShellVi
                 worktree: None,
                 projectless: false,
                 workspace: Default::default(),
+                workspace_available: None,
+                execution_ready: None,
                 state: "ready".into(),
                 schedule_activation_suppressed: false,
                 service_generation: Some(generation),
@@ -943,6 +969,14 @@ mod tests {
         let data = host.slots.borrow()["project"].registration.data_dir.clone();
         let (mut subscription, first) = Subscription::open(&host, "connection").await.unwrap();
         assert_eq!(first["snapshot"]["projects"][0]["projectId"], "project");
+        assert_eq!(
+            first["snapshot"]["projects"][0]["workspaceAvailable"],
+            host.slots.borrow()["project"]
+                .registration
+                .workspace
+                .is_dir()
+        );
+        assert_eq!(first["snapshot"]["projects"][0]["executionReady"], false);
         assert_eq!(
             first["snapshot"]["projects"][0]["summaries"],
             json!({"state":"unknown","items":[]})

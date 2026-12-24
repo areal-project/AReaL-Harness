@@ -13822,6 +13822,15 @@
         "profile": {
           "type": "string",
           "minLength": 1
+        },
+        "clientInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "windowEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -14793,6 +14802,12 @@
             "local",
             "cloud"
           ]
+        },
+        "workspaceAvailable": {
+          "type": "boolean"
+        },
+        "executionReady": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -23390,6 +23405,9 @@
             "operation": {
               "type": "string",
               "const": "processes"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23419,6 +23437,9 @@
             "operation": {
               "type": "string",
               "const": "process"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23454,6 +23475,9 @@
             "operation": {
               "type": "string",
               "const": "processWait"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23505,6 +23529,9 @@
             "operation": {
               "type": "string",
               "const": "processOutput"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23985,6 +24012,40 @@
             "runId",
             "projectId",
             "operation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "sourceId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "projectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operation": {
+              "type": "string",
+              "const": "processSubmission"
+            },
+            "guiOwned": {
+              "type": "boolean"
+            },
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "threadId",
+            "projectId",
+            "operation",
+            "requestId"
           ],
           "type": "object"
         }
@@ -25216,11 +25277,16 @@
             "operation": {
               "type": "string",
               "const": "processStart"
+            },
+            "guiOwned": {
+              "type": "boolean"
+            },
+            "terminal": {
+              "type": "boolean"
             }
           },
           "required": [
             "threadId",
-            "argv",
             "projectId",
             "operation"
           ],
@@ -25256,6 +25322,9 @@
             "operation": {
               "type": "string",
               "const": "processWrite"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -25302,6 +25371,9 @@
             "operation": {
               "type": "string",
               "const": "processResize"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -25339,6 +25411,9 @@
             "operation": {
               "type": "string",
               "const": "processCloseStdin"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -25374,6 +25449,9 @@
             "operation": {
               "type": "string",
               "const": "processTerminate"
+            },
+            "guiOwned": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -25660,6 +25738,21 @@
         },
         {
           "$ref": "#/$defs/WorkbenchManagedTaskRunTasks"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "confirmed": {
+              "type": "boolean"
+            },
+            "result": {
+              "$ref": "#/$defs/WorkbenchManagedProcessStartReceipt"
+            }
+          },
+          "required": [
+            "confirmed"
+          ],
+          "additionalProperties": false
         }
       ],
       "examples": [
@@ -45676,6 +45769,42 @@
         "httpProxyCaCertPath": {
           "type": "string",
           "maxLength": 4096
+        },
+        "showInMenuBar": {
+          "type": "boolean"
+        },
+        "betaUpdates": {
+          "type": "boolean"
+        },
+        "taskNotifications": {
+          "type": "boolean"
+        },
+        "turnNotifications": {
+          "type": "string",
+          "enum": [
+            "always",
+            "unfocused",
+            "never"
+          ]
+        },
+        "permissionNotifications": {
+          "type": "boolean"
+        },
+        "questionNotifications": {
+          "type": "boolean"
+        },
+        "notificationSound": {
+          "type": "string",
+          "enum": [
+            "default",
+            "silent"
+          ]
+        },
+        "snapShot": {
+          "$ref": "#/$defs/WorkbenchSnapShotSettings"
+        },
+        "fileOpenTarget": {
+          "type": "string"
         }
       },
       "required": [
@@ -46281,10 +46410,10 @@
             },
             "call": {
               "type": "string",
-              "const": "terminal.command"
+              "const": "lifecycle.read"
             },
             "params": {
-              "$ref": "#/$defs/LocalDesktopTerminalCommandParams"
+              "$ref": "#/$defs/LocalDesktopLifecycleReadParams"
             }
           },
           "required": [
@@ -46303,10 +46432,27 @@
             },
             "call": {
               "type": "string",
-              "const": "lifecycle.read"
+              "const": "workspace.resolve"
             },
             "params": {
-              "$ref": "#/$defs/LocalDesktopLifecycleReadParams"
+              "type": "object",
+              "properties": {
+                "projectId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "threadId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "canonical": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -46376,6 +46522,31 @@
         },
         {
           "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string",
+              "minLength": 1
+            },
+            "executionProjectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "projectName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "hidden": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "root",
+            "executionProjectId"
+          ],
+          "additionalProperties": false
         }
       ],
       "examples": [
@@ -48403,38 +48574,67 @@
       ],
       "additionalProperties": false
     },
-    "LocalDesktopCoreTerminalsCloseParams": {
+    "LocalDesktopCoreTerminalsSettleParams": {
       "type": "object",
       "properties": {
-        "sourceId": {
+        "clientInstanceId": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 512
+          "format": "uuid"
+        },
+        "windowEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expectedGeneration": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
-        "sourceId"
+        "clientInstanceId",
+        "windowEpoch",
+        "expectedGeneration"
       ],
       "additionalProperties": false
     },
-    "LocalDesktopCoreTerminalsCloseResult": {
+    "LocalDesktopCoreTerminalsSettleResult": {
       "type": "object",
       "properties": {
-        "closed": {
+        "clientInstanceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "windowEpoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "cleanupConfirmed": {
           "type": "boolean"
+        },
+        "terminals": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
-        "closed"
+        "clientInstanceId",
+        "windowEpoch",
+        "cleanupConfirmed",
+        "terminals"
       ],
       "additionalProperties": false,
       "examples": [
         {
-          "closed": true
+          "clientInstanceId": "01234567-89ab-cdef-0123-456789abcdef",
+          "windowEpoch": 1,
+          "cleanupConfirmed": true,
+          "terminals": 2
         }
       ]
     },
-    "LocalDesktopCoreTerminalsCloseRequest": {
+    "LocalDesktopCoreTerminalsSettleRequest": {
       "type": "object",
       "properties": {
         "version": {
@@ -48448,10 +48648,10 @@
         },
         "method": {
           "type": "string",
-          "const": "desktop.core.terminals.close"
+          "const": "desktop.core.terminals.settle"
         },
         "params": {
-          "$ref": "#/$defs/LocalDesktopCoreTerminalsCloseParams"
+          "$ref": "#/$defs/LocalDesktopCoreTerminalsSettleParams"
         }
       },
       "required": [
@@ -48465,9 +48665,11 @@
         {
           "version": 1,
           "id": "fixture",
-          "method": "desktop.core.terminals.close",
+          "method": "desktop.core.terminals.settle",
           "params": {
-            "sourceId": "fixture"
+            "clientInstanceId": "01234567-89ab-cdef-0123-456789abcdef",
+            "windowEpoch": 1,
+            "expectedGeneration": "fixture"
           }
         }
       ]
@@ -51947,101 +52149,6 @@
           "maxProperties": 0
         }
       ]
-    },
-    "LocalDesktopTerminalCommandParams": {
-      "type": "object",
-      "properties": {
-        "operation": {
-          "type": "string",
-          "enum": [
-            "processStart",
-            "processSubmission",
-            "processes",
-            "process",
-            "processOutput",
-            "processWait",
-            "processWrite",
-            "processResize",
-            "processCloseStdin",
-            "processTerminate"
-          ]
-        },
-        "projectId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "threadId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "guiOwned": {
-          "type": "boolean",
-          "const": true
-        },
-        "requestId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "id": {
-          "type": "string"
-        },
-        "terminal": {
-          "type": "boolean"
-        },
-        "lifetime": {
-          "type": "string",
-          "enum": [
-            "turn",
-            "thread",
-            "connection"
-          ]
-        },
-        "argv": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "tty": {
-          "type": "boolean"
-        },
-        "dataBase64": {
-          "type": "string"
-        },
-        "after": {
-          "type": "string"
-        },
-        "cols": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "rows": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "timeoutMs": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "maxBytes": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "waitMs": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "operation",
-        "projectId",
-        "threadId",
-        "guiOwned"
-      ],
-      "additionalProperties": false
     },
     "LocalDesktopTerminalCommandResult": {
       "type": "object",
@@ -63985,9 +64092,9 @@
           "source": "core/host/src/server.rs",
           "x-owner": "host"
         },
-        "desktop.core.terminals.close": {
-          "request": "#/$defs/LocalDesktopCoreTerminalsCloseRequest",
-          "result": "#/$defs/LocalDesktopCoreTerminalsCloseResult",
+        "desktop.core.terminals.settle": {
+          "request": "#/$defs/LocalDesktopCoreTerminalsSettleRequest",
+          "result": "#/$defs/LocalDesktopCoreTerminalsSettleResult",
           "source": "core/host/src/server.rs",
           "x-owner": "host"
         },
@@ -65068,7 +65175,7 @@
       "$ref": "#/$defs/LocalDesktopCoreCallbackRequest"
     },
     {
-      "$ref": "#/$defs/LocalDesktopCoreTerminalsCloseRequest"
+      "$ref": "#/$defs/LocalDesktopCoreTerminalsSettleRequest"
     },
     {
       "$ref": "#/$defs/LocalRecoveryInspectRequest"

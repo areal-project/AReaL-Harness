@@ -28,9 +28,6 @@ export type DesktopInvokeArguments = {
   "areal-core:bug-report": [request: unknown];
   "areal-core:export-diagnostics": [request: unknown];
   "areal-core:reveal-provider-key": [request: unknown];
-  "areal-core:terminal-process": [
-    request: import("./shell-ipc.js").ShellRequests["terminalProcess"],
-  ];
   "areal-core:host-lifecycle": [request: import("./shell-ipc.js").ShellRequests["hostLifecycle"]];
   "areal-core:host-installation": [
     request: import("./shell-ipc.js").ShellRequests["hostInstallation"],
@@ -137,7 +134,9 @@ export type DesktopBridge = {
   onTheme: (listener: (value: unknown) => void) => () => void;
   onUpdate: (listener: (value: unknown) => void) => () => void;
   onQuitProgress: (listener: (value: QuitProgress) => void) => () => void;
-  onQuitRequested: (listener: () => boolean | Promise<boolean>) => () => void;
+  onQuitRequested: (
+    listener: (prompting: (open: boolean) => void) => boolean | Promise<boolean>,
+  ) => () => void;
   onWindowClosing: (listener: () => boolean | Promise<boolean>) => () => void;
   onWindowOpened: (listener: () => void) => () => void;
   onNotificationOpen: (listener: (value: NotificationTarget) => void) => () => void;

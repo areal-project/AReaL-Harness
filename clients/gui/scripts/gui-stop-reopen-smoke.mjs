@@ -16,7 +16,7 @@ const root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
 const { HostClient } = require("@areal/client/node");
-const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 
 const binary = process.env.AREAL_CORE_BIN;
 assert.ok(binary && isAbsolute(binary), "AREAL_CORE_BIN must be an absolute fixed-bundle path");
@@ -219,13 +219,24 @@ try {
   result.reached.push("GUI exited");
   const authoritative = await readOfflineHostReceipt(binary, originalStop);
   assert.equal(authoritative?.state, "completed");
-  assert.deepEqual(authoritative, receipt.result.receipt);
+  const status = JSON.parse(
+    execFileSync(binary, ["host", "status", "--json", "--request-id", requestId], {
+      env,
+      encoding: "utf8",
+    }),
+  );
+  assert.equal(status.stopped, true);
+  assert.equal(status.targetGeneration, firstHost.generation);
+  assert.deepEqual(authoritative, status.receipt);
   await assertApplicationStopped(binary, env, { pid: child.pid, hostPid: firstHost.pid });
   result.reached.push("original Host and project processes exited");
+  await assert.rejects(readFile(join(env.AREAL_GUI_USER_DATA, "host-intents.json")), {
+    code: "ENOENT",
+  });
   const pending = JSON.parse(
-    await readFile(join(env.AREAL_GUI_USER_DATA, "host-intents.json"), "utf8"),
+    await readFile(join(env.AREAL_HARNESS_SERVICE_HOME, "host/lifecycle.json"), "utf8"),
   );
-  assert.deepEqual(pending, { version: 1, pending: [] });
+  assert.deepEqual(pending, []);
   const intermediate = new HostClient();
   try {
     await intermediate.connectOrStart(env.AREAL_HARNESS_SERVICE_HOME, binary);

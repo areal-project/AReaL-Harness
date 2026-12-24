@@ -2791,26 +2791,12 @@ impl ManageService {
             }
         }
 
-        let mut terminal_shell: Option<String> = None;
+        ensure!(
+            operation != "processStart"
+                || (request["terminal"] != true && request["lifetime"] != "connection"),
+            "FORBIDDEN"
+        );
         let mut wire = pick_fields(request, fields);
-        if operation == "processStart" {
-            if let Some(flag) = request.get("terminal")
-                && !flag.is_boolean()
-            {
-                return Err(crate::wire::error("COMMAND_FAILED", "无效终端启动标识"));
-            }
-            if request.get("terminal") == Some(&json!(true)) {
-                if request.get("argv").is_some() || request.get("tty") != Some(&json!(true)) {
-                    return Err(crate::wire::error(
-                        "COMMAND_FAILED",
-                        "登录终端需要 tty，且不能同时指定 argv",
-                    ));
-                }
-                let (shell, argv) = login_terminal_command()?;
-                terminal_shell = Some(shell);
-                wire["argv"] = json!(argv);
-            }
-        }
         wire["requestId"] = json!(req_id);
 
         // 交互式终端击键与窗口尺寸变化无需落盘 Host journal，也不需要触发全客户端 host.changed 广播。
@@ -2840,21 +2826,7 @@ impl ManageService {
         }
         host.changed();
 
-        let Some(shell) = terminal_shell else {
-            return Ok(result);
-        };
-        let mut out = result
-            .as_object()
-            .cloned()
-            .ok_or_else(|| crate::wire::error("COMMAND_FAILED", "终端受理结果结构无效"))?;
-        out.insert("shell".into(), json!(shell));
-        let presentation = resolve_terminal_presentation(&scope.home, host, source).await;
-        if let Some(map) = presentation.as_object() {
-            for (k, v) in map {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-        Ok(Value::Object(out))
+        Ok(result)
     }
 
     async fn workgroup_artifact_file(
@@ -3335,6 +3307,7 @@ impl ManageService {
         let mut combined = result_val.as_object().cloned().unwrap_or_default();
         combined.insert("argv".into(), process["argv"].clone());
         combined.insert("closed".into(), json!(cleanup_confirmed));
+        combined.insert("cleanupConfirmed".into(), json!(cleanup_confirmed));
         let controls = process["inputs"].as_array().map(|a| a.len()).unwrap_or(0);
         combined.insert("controls".into(), json!(controls));
         if let Some(shell) = shell_from_managed_argv(&process["argv"]) {

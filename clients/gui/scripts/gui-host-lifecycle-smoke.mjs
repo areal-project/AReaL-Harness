@@ -18,10 +18,8 @@ import {
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { GuiSourceSession } = require("@areal/client/gui-source");
 const { HostClient } = require("@areal/client/node");
-const {
-  createNativeShellTransport,
-} = require("../app/src/core/generated/native-host-transport.cjs");
-const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
+const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const binary =
   process.env.AREAL_CORE_BIN ??
@@ -51,7 +49,7 @@ Object.assign(process.env, {
 const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
 const checks = [];
 const clients = [owner.client];
-let core, shell, originalStop, hostPid, failure;
+let core, originalStop, hostPid, failure;
 let releaseModel;
 let modelFailure;
 const modelRequested = Promise.withResolvers();
@@ -182,17 +180,12 @@ try {
     source: { kind: "cli" },
     defaultBinding: true,
   });
-  let snapshot;
-  shell = await createNativeShellTransport({
-    home,
-    profile: source.profile,
-    hostId: observer.hostId,
-    generation: observer.generation,
-    onShell: (value) => {
-      snapshot = value;
-    },
-    onClosed() {},
-  });
+  const snapshot = await nativeRecoverySnapshot(
+    { AREAL_HARNESS_SERVICE_HOME: home, AREAL_GUI_USER_DATA: source.profile },
+    { shell: true },
+  );
+  assert.equal(snapshot.hostId, observer.hostId);
+  assert.equal(snapshot.generation, observer.generation);
   const cli = snapshot.projects.find((item) => item.workspace === cliWorkspace);
   assert.equal(cli?.projectId, "cli-test-project");
   assert.equal((await status(cli.projectId)).registration.dataDir, join(root, "cli-data"));
@@ -285,7 +278,7 @@ try {
   assert.equal(history.thread.turns[0].status, "completed");
   checks.push("activity-observation-preserves-original-turn-and-settles-without-restart");
   core.socket.close();
-  shell.close();
+
   const originalHost = await readFixtureHost(process.env);
   originalStop = {
     kind: "stopHost",
@@ -329,7 +322,7 @@ try {
   failure = error;
 } finally {
   core?.socket.close();
-  shell?.close();
+
   for (const client of clients) client.close();
   try {
     if (originalStop) {

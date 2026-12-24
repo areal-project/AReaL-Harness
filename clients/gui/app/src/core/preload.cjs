@@ -12,7 +12,7 @@ function onDesktopEvent(channel, listener) {
 }
 /** @typedef {import("@areal/workbench/desktop-contract").QuitProgress} QuitProgress */
 /** @typedef {import("@areal/workbench/desktop-contract").NotificationTarget} NotificationTarget */
-/** @typedef {{pending:number|null,listener:()=>boolean|Promise<boolean>}} QuitSubscription */
+/** @typedef {{pending:number|null,listener:(prompting:(open:boolean)=>void)=>boolean|Promise<boolean>}} QuitSubscription */
 /** @type {QuitProgress} */
 let quitProgress = { state: "idle" };
 /** @type {Set<(progress:QuitProgress)=>void>} */
@@ -32,8 +32,9 @@ onDesktopEvent(
     for (const listener of quitProgressListeners) listener(quitProgress);
   },
 );
-/** @param {(id:number,allowed:boolean,reason?:'noSubscriber')=>void} reply */
-function decisionSubscription(reply) {
+/** @param {(id:number,allowed:boolean,reason?:'noSubscriber')=>void} reply
+ * @param {(id:number,prompting:boolean)=>void} [progress] */
+function decisionSubscription(reply, progress) {
   /** @type {QuitSubscription|null} */
   let current = null;
   /** @param {QuitSubscription} subscription @param {boolean} allowed */
@@ -59,7 +60,17 @@ function decisionSubscription(reply) {
       }
       subscription.pending = id;
       void Promise.resolve()
-        .then(() => (subscription === current ? subscription.listener() : false))
+        .then(() => {
+          if (subscription !== current) return false;
+          return subscription.listener((open) => {
+            if (
+              current === subscription &&
+              subscription.pending === id &&
+              typeof open === "boolean"
+            )
+              progress?.(id, open);
+          });
+        })
         .then(
           (allowed) => answer(subscription, allowed === true),
           () => answer(subscription, false),
@@ -77,8 +88,10 @@ function decisionSubscription(reply) {
     },
   };
 }
-const quitDecision = decisionSubscription((id, allowed, reason) =>
-  sendDesktop("areal-core:quit-decision", reason ? { id, allowed, reason } : { id, allowed }),
+const quitDecision = decisionSubscription(
+  (id, allowed, reason) =>
+    sendDesktop("areal-core:quit-decision", reason ? { id, allowed, reason } : { id, allowed }),
+  (id, prompting) => sendDesktop("areal-core:quit-decision", { id, prompting }),
 );
 const closeDecision = decisionSubscription((id, allowed) =>
   sendDesktop("areal-core:window-close-decision", { id, allowed }),
@@ -163,7 +176,7 @@ const desktopBridge = {
   bugReport: (request) => invokeDesktop("areal-core:bug-report", request),
   exportDiagnostics: (request) => invokeDesktop("areal-core:export-diagnostics", request),
   revealProviderKey: (request) => invokeDesktop("areal-core:reveal-provider-key", request),
-  terminalProcess: (request) => invokeDesktop("areal-core:terminal-process", request),
+
   hostLifecycle: (request) => invokeDesktop("areal-core:host-lifecycle", request),
   hostInstallation: (request) => invokeDesktop("areal-core:host-installation", request),
   pluginArchive: (request) => invokeDesktop("areal-core:plugin-archive", request),

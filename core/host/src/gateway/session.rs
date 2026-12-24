@@ -1584,11 +1584,15 @@ impl Session {
                     &self.peer,
                     &request,
                     desktop_directory,
+                    &self.connection,
                 ))
                 .await;
             }
-            return Box::pin(workbench_route::backend_command(
-                &self.host, &self.peer, &request,
+            return Box::pin(workbench_route::backend_command_for(
+                &self.host,
+                &self.peer,
+                &request,
+                &self.connection,
             ))
             .await;
         }

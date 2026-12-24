@@ -106,7 +106,24 @@ async fn summaries(host: &Host, project: &str) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+const NATIVE_SETTINGS: [&str; 9] = [
+    "showInMenuBar",
+    "betaUpdates",
+    "snapShot",
+    "fileOpenTarget",
+    "taskNotifications",
+    "turnNotifications",
+    "permissionNotifications",
+    "questionNotifications",
+    "notificationSound",
+];
+
 pub(super) fn desktop_network_settings(library: &Value) -> Value {
+    fn validated<T: serde::de::DeserializeOwned>(settings: &Value, key: &str) -> Option<T> {
+        let value = library_commands::validate_non_navigation_setting(key, &settings[key]).ok()?;
+        serde_json::from_value(value).ok()
+    }
+
     let settings = &library["settings"];
     let setting = |key| settings[key].as_str().unwrap_or("");
     // 旧资料库可能带含鉴权信息的代理 URL；窗口只接收当前准入允许的设置。
@@ -123,7 +140,21 @@ pub(super) fn desktop_network_settings(library: &Value) -> Value {
     } else {
         ""
     };
-    json!({"httpProxy":proxy,"httpProxyNoProxy":bypass,"httpProxyCaCertPath":ca})
+    serde_json::to_value(areal_protocol::host::LocalDesktopNetworkSettings {
+        http_proxy: proxy,
+        http_proxy_no_proxy: bypass,
+        http_proxy_ca_cert_path: ca.into(),
+        show_in_menu_bar: validated(settings, "showInMenuBar"),
+        beta_updates: validated(settings, "betaUpdates"),
+        task_notifications: validated(settings, "taskNotifications"),
+        turn_notifications: validated(settings, "turnNotifications"),
+        permission_notifications: validated(settings, "permissionNotifications"),
+        question_notifications: validated(settings, "questionNotifications"),
+        notification_sound: validated(settings, "notificationSound"),
+        snap_shot: validated(settings, "snapShot"),
+        file_open_target: validated(settings, "fileOpenTarget"),
+    })
+    .expect("serializable desktop network settings")
 }
 
 #[cfg(test)]
@@ -139,6 +170,33 @@ fn desktop_network_settings_only_publish_supported_fields() {
         desktop_network_settings(&library),
         json!({"httpProxy":"","httpProxyNoProxy":"127.0.0.1,localhost","httpProxyCaCertPath":"/fixture/root.pem"})
     );
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_network_settings_preserve_all_valid_preferences_and_omit_invalid_values() {
+    let settings = json!({
+        "taskNotifications":false,"turnNotifications":"never","permissionNotifications":false,
+        "questionNotifications":false,"notificationSound":"silent","showInMenuBar":false,
+        "betaUpdates":true,"fileOpenTarget":"finder",
+        "snapShot":{
+            "snapShotEnabled":true,"snapShotIncludeAccessibility":true,
+            "snapShotShortcut":{"kind":"both-shift-keys"},
+            "snapShotPlaySound":true,"snapShotSound":"soft-pop",
+            "snapShotFlash":true,"snapShotAnimations":true,"setupStep":"complete"
+        }
+    });
+    let projected = desktop_network_settings(&json!({"settings":settings}));
+    assert_eq!(settings.as_object().unwrap().len(), NATIVE_SETTINGS.len());
+    for (key, value) in settings.as_object().unwrap() {
+        assert!(NATIVE_SETTINGS.contains(&key.as_str()));
+        assert_eq!(&projected[key], value);
+        assert!(
+            desktop_network_settings(&json!({"settings":{(key):42}}))
+                .get(key)
+                .is_none()
+        );
+    }
 }
 
 // 事务始终写回完整资料库，只有发给客户端的回执沿用当前来源的隔离范围。
@@ -179,10 +237,12 @@ pub(super) async fn command(host: &Rc<Host>, source: &str, params: Value) -> Res
         let value = library_store::change(host, source, |state| {
             library_commands::apply(state, &params, &ContextView::default())
         })?;
-        if matches!(
-            params["key"].as_str(),
-            Some("httpProxy" | "httpProxyNoProxy" | "httpProxyCaCertPath")
-        ) {
+        if params["key"].as_str().is_some_and(|key| {
+            matches!(
+                key,
+                "httpProxy" | "httpProxyNoProxy" | "httpProxyCaCertPath"
+            ) || NATIVE_SETTINGS.contains(&key)
+        }) {
             host.schedules
                 .connections
                 .frontend_network_settings(source, desktop_network_settings(&value));

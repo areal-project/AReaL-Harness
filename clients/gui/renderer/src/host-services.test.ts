@@ -4183,11 +4183,21 @@ it("uses the native attachment identity and Host state as the execution authorit
     hostGeneration: string,
     state: ShellProject["state"],
     suppressed: boolean,
+    workspaceAvailable = true,
+    blocked = false,
   ) =>
     projector(
       {
         snapshot: {
-          projects: [{ ...project, state, scheduleActivationSuppressed: suppressed }],
+          projects: [
+            {
+              ...project,
+              state,
+              workspaceAvailable,
+              executionReady: workspaceAvailable && state === "ready",
+              scheduleActivationSuppressed: suppressed,
+            },
+          ],
           navigation: [navigation],
         },
       } as never,
@@ -4199,6 +4209,7 @@ it("uses the native attachment identity and Host state as the execution authorit
         desktopSnapshot: {
           connection: { state: "ready" },
           verifiedDesktopHost: { hostId: connection.hostId, generation: hostGeneration },
+          networkPolicy: { blocked },
           // 原生 Main 不再维护 Node 项目镜像，过期镜像不能改变 Host 的可执行事实。
           projects: [
             { id: "alias", state: { connected: false }, scheduling: { suppressed: true } },
@@ -4206,6 +4217,12 @@ it("uses the native attachment identity and Host state as the execution authorit
         },
       } as never,
     ).snapshot.projects[0];
+  expect(projectState(connection.hostGeneration, "ready", false, false)).toMatchObject({
+    localExecutionReady: false,
+  });
+  expect(projectState(connection.hostGeneration, "ready", false, true, true)).toMatchObject({
+    localExecutionReady: false,
+  });
   expect(projectState("old-host", "ready", false)).toMatchObject({
     localExecutionReady: false,
     state: { connected: false },

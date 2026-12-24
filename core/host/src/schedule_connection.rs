@@ -1554,7 +1554,7 @@ async fn connect_authorized(
                                 let connection = connection.clone();
                                 let method = method.to_owned();
                                 callbacks.spawn_local(async move {
-                                    let result = callback(&host, &connection, &method, &value["params"], &value["id"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else if !(method=="item/tool/call" && value["params"]["tool"]=="browser_v1") { connection.require_current(&host)?; } Ok(result) });
+                                    let result = callback(&host, &connection, &method, &value["params"]).await.and_then(|result| { if method == "areal/host/status" { ensure!(connection.shared_current(&host), unavailable()); } else if !(method=="item/tool/call" && value["params"]["tool"]=="browser_v1") { connection.require_current(&host)?; } Ok(result) });
                                     let response = match result {
                                         Ok(result) => json!({"id":value["id"],"result":result}),
                                         Err(e) => json!({"id":value["id"],"error":callback_error(&e)}),
@@ -1719,7 +1719,6 @@ async fn callback(
     connection: &CoreSession,
     method: &str,
     params: &Value,
-    request_id: &Value,
 ) -> Result<Value> {
     ensure!(connection.remote_source.is_none(), unavailable());
     if method == "areal/host/status" {
@@ -1757,22 +1756,6 @@ async fn callback(
                 },
             )
             .await;
-        }
-        let lease = lease.context("desktop tool host unavailable")?;
-        if let Some(result) = host
-            .schedules
-            .connections
-            .frontend_callback(
-                host,
-                &connection.project_id,
-                &lease,
-                method,
-                params,
-                request_id,
-            )
-            .await
-        {
-            return result;
         }
         anyhow::bail!("desktop tool host unavailable");
     }

@@ -51,7 +51,7 @@ function setupUpdater(options) {
     notify: (options) => dialog.showMessageBox(options),
   });
   /** @type {NodeJS.Timeout[]} */ const timers = [];
-  if (app.isPackaged && config && process.env.AREAL_GUI_SMOKE !== "1") {
+  if (!options.repairMode && app.isPackaged && config && process.env.AREAL_GUI_SMOKE !== "1") {
     const check = () => void controller.check(false, { background: true });
     timers.push(setTimeout(check, 8000).unref(), setInterval(check, 10 * 60 * 1000).unref());
   }

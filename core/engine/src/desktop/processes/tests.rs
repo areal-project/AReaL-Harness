@@ -808,3 +808,63 @@ async fn development_service_inspect_guides_only_observed_shim_failures() {
     }
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn connection_process_access_is_fenced_even_before_start_reply() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let fixture =
+        Fixture::with_start_barrier(false, Some((entered.clone(), release.clone()))).await;
+    let thread = fixture.thread().await;
+    let owner = ProcessConnection::new(CancellationToken::new());
+    let other = ProcessConnection::new(CancellationToken::new());
+    let mut input = request(&thread, 60000);
+    input.lifetime = "connection".into();
+    let engine = fixture.engine.clone();
+    let lease = owner.clone();
+    let start = tokio::spawn(async move {
+        engine
+            .process_start_on_connection("fixture".into(), input, lease)
+            .await
+    });
+    entered.notified().await;
+    let engine = &fixture.engine;
+    let id = engine.processes(&thread.id).await.unwrap()["data"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let denied =
+        |result: Result<Value>| assert!(result.unwrap_err().to_string().contains("FORBIDDEN"));
+    denied(engine.process_get(Some(&other), &thread.id, &id).await);
+    denied(engine.process_get(None, &thread.id, &id).await);
+    denied(
+        engine
+            .process_read(Some(&other), &thread.id, &id, None, 16, 0)
+            .await,
+    );
+    denied(engine.process_wait(&other, &thread.id, &id, 0).await);
+    release.notify_one();
+    assert_eq!(start.await.unwrap().unwrap()["id"], id);
+    assert!(
+        engine
+            .managed_process(Some(&owner), &thread.id, &id)
+            .await
+            .is_ok()
+    );
+    for action in ["write", "resize", "closeStdin", "terminate"] {
+        denied(
+            engine
+                .process_control(
+                    ("fixture".into(), other.clone()),
+                    thread.id.clone(),
+                    id.clone(),
+                    uuid::Uuid::new_v4().to_string(),
+                    action.into(),
+                    json!({"cols":80,"rows":24,"dataBase64":"YQ=="}),
+                )
+                .await,
+        );
+    }
+    engine.close_connection_processes(owner).await.unwrap();
+    fixture.close().await;
+}

@@ -8,20 +8,71 @@ const { mkdir, realpath, writeFile, readFile, chmod } = require("node:fs/promise
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
 const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
-const { readHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readHostReceipt } = require("./support/host-cleanup.cjs");
 const { validateResponse } = require("@areal/workbench/desktop-contract/desktop-control");
 const { isLifecycleProjection } = require("@areal/workbench/desktop-contract/shared");
-async function fixture(t, extraCapabilities = [], helloFields = {}) {
+const binary = process.env.AREAL_CORE_BIN ?? join(__dirname, "../../../target/debug/areal");
+const save = (path, value) => writeFile(path, JSON.stringify(value), { mode: 0o600 });
+const read = async (path) => JSON.parse(await readFile(path, "utf8"));
+const processInstance = async (pid) => {
+  const { stdout } = await require("node:util").promisify(require("node:child_process").execFile)(
+    "/bin/ps",
+    ["-p", String(pid), "-o", "lstart="],
+    { env: { LC_ALL: "C" } },
+  );
+  return pid + "@" + stdout.trim();
+};
+async function fixture(
+  t,
+  extraCapabilities = [],
+  helloFields = {},
+  physical = false,
+  transform = (_method, result) => result,
+) {
   const root = await realpath(await trackedMkdtemp("/tmp/ah-host-stop-"));
   const home = join(root, "desktop"),
     hostHome = join(root, "host"),
     profile = join(root, "profile");
   for (const path of [home, profile, join(hostHome, "host")])
     await mkdir(path, { recursive: true, mode: 0o700 });
+  t.after(() => require("node:fs/promises").rm(root, { recursive: true, force: true }));
   const hostId = randomUUID();
+  let child;
+  const start = async () => {
+    if (!physical) return;
+    child = require("node:child_process").spawn("/bin/sleep", ["120"], { stdio: "ignore" });
+    await once(child, "spawn");
+    helloFields.pid = child.pid;
+  };
+  const exit = async () => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, "exit");
+    child.kill();
+    await exited;
+  };
+  await start();
+  t.after(exit);
+  await save(join(hostHome, "host/identity.json"), hostId);
+  await save(join(hostHome, "host.lock"), {});
+  const prove = async (generation) => {
+    await save(join(hostHome, "host/service-run.json"), {
+      active: false,
+      crashes: [],
+      crashLoopStopped: false,
+      lastExitKind: "clean",
+      lastCleanExitGeneration: generation,
+      lastCleanExitHostId: hostId,
+    });
+  };
   let generation = randomUUID();
   const authFile = join(hostHome, "host/auth.json"),
     socketPath = join(hostHome, "host/control.sock");
+  const descriptor = () =>
+    Object.fromEntries(
+      Object.entries(helloFields).filter(([key]) =>
+        ["pid", "executableVersion", "executableDigest"].includes(key),
+      ),
+    );
   await writeFile(authFile, JSON.stringify("test-token"), { mode: 0o600 });
   await writeFile(
     join(hostHome, "host/host.json"),
@@ -33,7 +84,7 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
       authFile,
       pid: process.pid,
       executableVersion: "0.1.0",
-      ...helloFields,
+      ...descriptor(),
     }),
     { mode: 0o600 },
   );
@@ -58,12 +109,14 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
           if (request.method === "hello") {
             assert.equal(request.params.authToken, "test-token");
             result = {
+              pid: process.pid,
               executableVersion: "0.1.0",
               ...helloFields,
               version: 1,
               hostId,
               generation,
               capabilities: [
+                "runtimeMetadataV1",
                 "credentialVault",
                 "submissionJournal",
                 "remoteGatewayV1",
@@ -96,8 +149,19 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
               stopIntent: false,
               restartPending: false,
             };
+          else if (
+            request.method === "host.activity" &&
+            calls.some((r) => r.method === "host.status")
+          )
+            result = { complete: true, projects: [], totalActiveTasks: 0 };
           else if (handler) result = await handler(request, socket);
           else result = { operation: operations.get(request.params.requestId) ?? null };
+          result = transform(request.method, result);
+          const stop = request.method === "host.stop" ? result : result?.operation;
+          if (physical && stop?.state === "completed" && stop.generation === generation) {
+            await prove(generation);
+            await exit();
+          }
           if (!socket.destroyed)
             socket.write(
               JSON.stringify(
@@ -116,10 +180,19 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
   server.listen(socketPath);
   await once(server, "listening");
   await chmod(socketPath, 0o600);
-  const backend = new SharedCoreBackend({ app: { getPath: () => profile }, home, hostHome });
-  // 控制 socket 替身与测试进程同 PID。退出证据另用真实进程覆盖。
-  backend.verifyExit = async () => {};
-  backend.desktopOwner.target = { home: hostHome, hostId, generation, pid: process.pid };
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => profile },
+    home,
+    hostHome,
+    binary,
+    guiProfile: profile,
+  });
+  backend.desktopOwner.target = {
+    home: hostHome,
+    hostId,
+    generation,
+    pid: helloFields.pid ?? process.pid,
+  };
   backend.desktopOwner.assertOwned = (client) => assert.equal(client.hostId, hostId);
   t.after(async () => {
     for (const socket of sockets) socket.destroy();
@@ -142,14 +215,39 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
     hostId,
     generation,
     calls,
+    sockets,
     operations,
     backend,
     receipt,
+    prove,
+    exit,
+    active: () => read(join(hostHome, "host/lifecycle.json")),
+    importIntent: async (requestId, fields = {}) => {
+      const pid = helloFields.pid ?? process.pid;
+      await save(join(profile, "host-intents.json"), {
+        version: 1,
+        pending: [
+          {
+            kind: "stopHost",
+            home: hostHome,
+            requestId,
+            hostId,
+            generation,
+            strategy: "cancel",
+            pid,
+            processInstance: await processInstance(pid),
+            ...fields,
+          },
+        ],
+      });
+    },
     setHandler: (value) => {
       handler = value;
     },
     setGeneration: async (value) => {
       generation = value;
+      await exit();
+      await start();
       await writeFile(
         join(hostHome, "host/host.json"),
         JSON.stringify({
@@ -160,7 +258,7 @@ async function fixture(t, extraCapabilities = [], helloFields = {}) {
           authFile,
           pid: process.pid,
           executableVersion: "0.1.0",
-          ...helloFields,
+          ...descriptor(),
         }),
         { mode: 0o600 },
       );
@@ -250,7 +348,7 @@ test("Desktop startup ignores an old stayStopped profile and interrupted upgrade
   assert.equal(await readFile(control, "utf8"), stop);
 });
 test("Host activity is passive and whole-Host stop is bound to one dispatch", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   const activity = {
     complete: true,
     projects: [
@@ -278,7 +376,6 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
   assert.deepEqual(await f.backend.readHostActivity(), activity);
-  f.backend.guiTerminals.set("terminal", { projectId: "p", threadId: "t", id: "terminal" });
   const result = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(result.stopped, true);
   assert.equal(result.operation.kind, "stopHost");
@@ -286,8 +383,6 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
     validateResponse("serviceLifecycle", { operation: "quitInterface" }, result),
   );
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
-  assert.equal(f.backend.guiTerminals.size, 0);
-  assert.equal(f.backend.terminalConnections.closed, true);
   assert.equal(closed, true);
   assert.equal(f.backend.snapshot().connection.state, "unavailable");
   assert.equal(f.backend.snapshot().connection.recovery, "reconnect");
@@ -299,10 +394,10 @@ test("Host activity is passive and whole-Host stop is bound to one dispatch", as
   };
   await f.backend.init();
   assert.equal(f.backend.snapshot().connection.state, "ready");
-  assert.equal(f.backend.hostReferences.size, 0);
+  assert.equal(f.backend.lifecycleViews.size, 0);
 });
 test("lost stop response is reconciled by original ID during quit", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   let stopped;
   f.setHandler(async (request, socket) => {
     if (request.method === "host.stop") {
@@ -324,7 +419,7 @@ test("lost stop response is reconciled by original ID during quit", async (t) =>
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
   f.operations.set(stopped, f.receipt(stopped));
   await f.backend.checkLifecycle();
-  assert.equal(f.backend.hostReceipts.get(stopped).state, "completed");
+  assert.equal(f.backend.latestLifecycle.stopped, true);
 });
 test("Host stop receipt requires original identities and completed child proof", () => {
   const reference = {
@@ -373,44 +468,23 @@ test("Host stop receipt requires original identities and completed child proof",
       code: "LIFECYCLE_RECEIPT_INVALID",
     });
 });
-test("offline original lookup invokes only host operation with the original home and ID", async (t) => {
-  const f = await fixture(t),
-    requestId = randomUUID(),
-    reference = {
-      kind: "stopHost",
+test("offline original lookup invokes only Rust status with the original home and ID", async (t) => {
+  const f = await fixture(t);
+  const requestId = randomUUID();
+  const calls = [];
+  f.backend.lifecycleViews.set(requestId, { requestId, settled: false });
+  f.backend.lifecycleCommand = async (command, args) => {
+    calls.push([command, ...args]);
+    return {
       requestId,
-      home: f.hostHome,
-      hostId: f.hostId,
-      generation: f.generation,
-      strategy: "cancel",
+      operation: { requestId, kind: "stopHost", phase: "completed", targets: [] },
+      settled: true,
+      stopped: true,
     };
-  const binary = join(f.root, "offline-fixture");
-  await writeFile(
-    binary,
-    `#!/usr/bin/python3\nimport json,os,sys\nfrom pathlib import Path\np=Path(os.environ['AREAL_HARNESS_HOME'])\n(p/'argv.json').write_text(json.dumps(sys.argv[1:]))\nprint((p/'original.json').read_text())\n`,
-    { mode: 0o700 },
-  );
-  await writeFile(
-    join(f.hostHome, "original.json"),
-    JSON.stringify({ operation: f.receipt(requestId) }),
-  );
-  f.backend.options.binary = binary;
-  f.backend.hostReferences.set(requestId, reference);
-  f.setHandler(async (_request, socket) => {
-    socket.destroy();
-  });
-  const result = await f.backend.readHostStop(reference);
-  assert.equal(result.stopped, true);
-  assert.deepEqual(JSON.parse(await readFile(join(f.hostHome, "argv.json"), "utf8")), [
-    "host",
-    "operation",
-    requestId,
-    "--json",
-  ]);
-  assert.equal(
-    f.calls.some((request) => request.method === "host.stop"),
-    false,
-  );
+  };
+  assert.equal((await f.backend.checkLifecycle()).phase, "completed");
+  assert.deepEqual(calls, [["status", "--request-id", requestId]]);
+  assert.equal(f.calls.length, 0);
 });
 
 test("passive activity failure creates no Host directories or starts", async (t) => {
@@ -422,7 +496,7 @@ test("passive activity failure creates no Host directories or starts", async (t)
   assert.equal(f.calls.length, 0);
 });
 test("concurrent stop callers share one dispatch and a new intent follows settled refusal", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   let count = 0;
   f.setHandler(async (request) => {
     assert.equal(request.method, "host.stop");
@@ -445,8 +519,8 @@ test("concurrent stop callers share one dispatch and a new intent follows settle
   assert.equal(count, 2);
 });
 
-test("completed original stop cannot clear successor Main terminal ownership", async (t) => {
-  const f = await fixture(t);
+test("completed original stop cannot clear successor Main attachment", async (t) => {
+  const f = await fixture(t, [], {}, true);
   let requestId;
   f.setHandler(async (request) => {
     if (request.method === "host.stop") {
@@ -457,60 +531,48 @@ test("completed original stop cannot clear successor Main terminal ownership", a
   });
   const first = await f.backend.requestHostStop({ strategy: "cancel" });
   assert.equal(first.stopped, false);
-  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
-  f.backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
   let closed = false;
   f.backend.nativeHost = { close: () => (closed = true) };
   f.backend.status.connected = true;
   f.backend.connectionState = { state: "ready" };
-  f.backend.guiTerminals.set("successor", { projectId: "new", threadId: "new", id: "successor" });
-  const final = await f.backend.readHostStop(f.backend.hostReferences.get(requestId));
-  assert.equal(final.stopped, true);
-  assert.equal(f.backend.terminalConnections.closed, false);
-  assert.equal(f.backend.guiTerminals.has("successor"), true);
+  const final = await f.backend.checkLifecycle();
+  assert.equal(final.phase, "completed");
   assert.equal(closed, false);
   assert.equal(f.backend.snapshot().connection.state, "ready");
 });
 test("late completion only updates the original generation's stop, preserving the current error", async (t) => {
-  const f = await fixture(t);
-  const { backend } = f;
-  const old = randomUUID();
-  const current = randomUUID();
-  const completed = f.receipt(old);
-  f.setHandler(async ({ method, params }) => {
-    if (method === "host.stop") return f.receipt(params.requestId, "acceptedPending");
-    assert.equal(method, "host.operation");
-    return {
-      operation: params.requestId === old ? completed : f.receipt(current, "acceptedPending"),
-    };
+  const { backend } = await fixture(t);
+  const old = randomUUID(),
+    current = randomUUID();
+  const view = (requestId, stopped = false) => ({
+    requestId,
+    settled: stopped,
+    stopped,
+    operation: {
+      requestId,
+      kind: "stopHost",
+      phase: stopped ? "completed" : "acceptedPending",
+      targets: [],
+    },
   });
-  await backend.requestHostStop({ strategy: "cancel", requestId: old });
-  await f.setGeneration(randomUUID());
-  const { NativeTerminalOwners } = require("../app/src/core/generated/native-host-transport.cjs");
-  backend.terminalConnections = new NativeTerminalOwners({ options: () => ({}) });
-  await backend.requestHostStop({ strategy: "cancel", requestId: current });
+  await backend.presentLifecycle(view(old));
+  backend.hostStopResources.set(old, backend.nativeHost);
+  backend.nativeHost = { close: assert.fail };
+  await backend.presentLifecycle(view(current));
   backend.reportLifecycleError(new Error("current generation unavailable"));
   const before = backend.lifecycleProjection();
-  assert.equal(before.requestId, current);
-  assert.ok(before.error);
-  assert.notEqual(
-    backend.hostReferences.get(old).generation,
-    backend.hostReferences.get(current).generation,
-  );
-  assert.notEqual(backend.hostStopResources.get(old), backend.terminalConnections);
-  await backend.readHostStop(backend.hostReferences.get(old));
+  await backend.presentLifecycle(view(old, true));
   assert.deepEqual(backend.lifecycleProjection(), {
     ...before,
     operations: [{ ...before.operations[0], phase: "completed" }, before.operations[1]],
   });
-  assert.equal(backend.terminalConnections.closed, false);
-  await backend.readHostStop(backend.hostReferences.get(current));
+  await backend.presentLifecycle(view(current));
   assert.equal(backend.lifecycleProjection().error, undefined);
 });
 
 for (const state of ["partial", "settlementIncomplete", "completed"]) {
   test(`${state} original stop is queried without a new stop intent`, async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, [], {}, true);
     let original;
     f.setHandler(async (request) => {
       if (request.method === "host.stop") {
@@ -529,30 +591,23 @@ for (const state of ["partial", "settlementIncomplete", "completed"]) {
   });
 }
 test("automatic initialization checks completed stop without starting Host; explicit reconnect clears it", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   const requestId = randomUUID();
-  const reference = {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  };
   f.operations.set(requestId, f.receipt(requestId));
-  f.backend.hostReferences.set(requestId, reference);
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
   };
   await f.backend.init({ automatic: true });
   assert.equal(starts, 0);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
   assert.equal(f.backend.connectionState.recovery, "reconnect");
   assert.equal(f.backend.canReconnect(), false);
   await f.backend.init();
   assert.equal(starts, 1);
-  assert.equal(f.backend.hostReferences.size, 0);
+  assert.equal(f.backend.lifecycleViews.size, 0);
   assert.equal(
     f.calls.some((request) => request.method === "host.stop"),
     false,
@@ -560,7 +615,7 @@ test("automatic initialization checks completed stop without starting Host; expl
 });
 
 test("new explicit stop targets a successor generation after the original completed", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   f.setHandler(async (request) => {
     if (request.method === "host.stop") {
       const receipt = f.receipt(request.params.requestId);
@@ -582,23 +637,20 @@ test("new explicit stop targets a successor generation after the original comple
     expectedTarget: { home: f.hostHome, hostId: f.hostId, generation: successor },
   });
   assert.equal(second.stopped, true);
-  assert.equal(second.receipt.generation, successor);
+  assert.equal(f.backend.latestLifecycle.targetGeneration, successor);
   assert.notEqual(first.operation.requestId, second.operation.requestId);
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 2);
-  assert.equal(f.backend.hostReferences.get(first.operation.requestId).generation, f.generation);
+  assert.equal(
+    f.backend.lifecycleViews.get(first.operation.requestId).targetGeneration,
+    f.generation,
+  );
 });
 test("blocked automatic startup checks an unproven refusal until the original receipt settles", async (t) => {
   const f = await fixture(t),
     requestId = randomUUID();
   f.operations.set(requestId, f.receipt(requestId, "blocked"));
-  f.backend.hostReferences.set(requestId, {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  });
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
@@ -606,13 +658,13 @@ test("blocked automatic startup checks an unproven refusal until the original re
   await f.backend.init({ automatic: true });
   assert.equal(starts, 0);
   assert.equal(f.backend.connectionState.recovery, "check");
-  assert.equal(f.backend.hostReferences.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
   f.operations.set(requestId, { ...f.receipt(requestId, "blocked"), preparationInterrupted: true });
   await f.backend.init();
   assert.equal(starts, 1);
 });
 test("unverifiable successor discovery does not report the original completion as a fresh stop", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   f.setHandler(async (request) => {
     if (request.method === "host.stop") {
       const receipt = f.receipt(request.params.requestId);
@@ -627,69 +679,51 @@ test("unverifiable successor discovery does not report the original completion a
     JSON.stringify({ version: 1, generation: "invalid" }),
     { mode: 0o600 },
   );
-  await assert.rejects(
-    f.backend.requestHostStop({ strategy: "cancel" }),
-    /Invalid Host descriptor/,
-  );
+  const unknown = await f.backend.requestHostStop({ strategy: "cancel" });
+  assert.equal(unknown.stopped, false);
+  assert.equal(unknown.operation.phase, "admissionUnconfirmed");
+  assert.equal(f.backend.latestLifecycle.code, "LIFECYCLE_INCOMPLETE");
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
 });
 
 test("failed explicit reconnect keeps the original Host reference durable", async (t) => {
-  const f = await fixture(t),
+  const f = await fixture(t, [], {}, true),
     requestId = randomUUID();
   f.operations.set(requestId, f.receipt(requestId));
-  f.backend.hostReferences.set(requestId, {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  });
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   f.backend.initialize = async () => {
     throw new Error("explicit reconnect failed");
   };
   await assert.rejects(f.backend.init(), /explicit reconnect failed/);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.get(requestId)?.requestId, requestId);
 });
 test("missing Core executable preserves the original explicit Host recovery intent", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   const requestId = randomUUID();
   f.operations.set(requestId, f.receipt(requestId));
-  f.backend.hostReferences.set(requestId, {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  });
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   let reconnects = 0;
   f.backend.connectNativeHost = async () => {
     reconnects++;
   };
   await assert.rejects(f.backend.init(), /Host 后台启动配置不完整/);
   assert.equal(reconnects, 0);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.get(requestId)?.requestId, requestId);
   await assert.rejects(f.backend.initialize(), /Host 后台启动配置不完整/);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.get(requestId)?.requestId, requestId);
   assert.equal(reconnects, 0);
 });
 test("explicit reconnect rejects a simultaneous new stop before any dispatch", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   const requestId = randomUUID();
   f.operations.set(requestId, f.receipt(requestId));
-  f.backend.hostReferences.set(requestId, {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  });
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   const entered = Promise.withResolvers(),
     release = Promise.withResolvers();
   f.backend.initialize = async () => {
@@ -705,7 +739,7 @@ test("explicit reconnect rejects a simultaneous new stop before any dispatch", a
     f.calls.some((request) => request.method === "host.stop"),
     false,
   );
-  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
+  assert.equal(f.backend.lifecycleViews.get(requestId)?.requestId, requestId);
   release.resolve();
   await connecting;
 });
@@ -736,183 +770,208 @@ test("an in-flight stop rejects reconnect and keeps the new UNKNOWN reference du
   release.resolve();
   const result = await stopping;
   assert.equal(result.stopped, false);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
-  assert.equal(f.backend.hostReferences.get(requestId)?.requestId, requestId);
-  await f.backend.init();
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.get(requestId)?.requestId, requestId);
+  await f.backend.init({ automatic: true });
   assert.equal(starts, 0);
-  assert.equal(f.backend.hostReferences.has(requestId), true);
+  assert.equal(f.backend.lifecycleViews.has(requestId), true);
   assert.equal(f.calls.filter((request) => request.method === "host.stop").length, 1);
 });
 
 test("automatic initialization resumes after a definitively refused Host stop", async (t) => {
   const f = await fixture(t);
   const requestId = randomUUID();
-  const reference = {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  };
   f.operations.set(requestId, { ...f.receipt(requestId, "blocked"), preparationInterrupted: true });
-  f.backend.hostReferences.set(requestId, reference);
+  await f.importIntent(requestId);
+  await f.backend.checkLifecycle();
   let starts = 0;
   f.backend.initialize = async () => {
     starts++;
   };
   await f.backend.init({ automatic: true });
   assert.equal(starts, 1);
-  assert.equal(f.backend.hostReferences.size, 0);
+  assert.equal(f.backend.lifecycleViews.size, 0);
   assert.equal(
     f.calls.some((request) => request.method === "host.stop"),
     false,
   );
 });
 
-test("native Main handles Host-created leases on independent callback socket", async (t) => {
+test("Main keeps one read-only event socket and closes each authenticated RPC", async (t) => {
   const f = await fixture(t);
-  const {
-    createNativeHostTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  let eventSocket, callSocket;
-  const reply = Promise.withResolvers();
-  const frame = {
-    event: "core.callback",
-    requestId: "host-request",
-    coreRequestId: 17,
-    projectId: "project",
-    lease: "host-created-lease",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    sourceId: "source",
-    connectionId: "original-connection",
-    guiProjectId: "logical",
-    workspacePath: f.root,
-    method: "item/tool/call",
-    params: { tool: "js" },
-  };
+  let events;
+  const closed = [];
   f.setHandler(async (request, socket) => {
     if (request.method === "desktop.core.subscribe") {
-      eventSocket = socket;
-      return { attachmentId: "attachment" };
+      events = socket;
+      return { attachmentId: "native" };
     }
-    if (request.method === "desktop.core.call") {
-      callSocket = socket;
-      eventSocket.write(
+    assert.notEqual(socket, events);
+    assert.equal(request.params.attachmentId, "native");
+    closed.push(once(socket, "close"));
+    return { root: f.root, executionProjectId: "project" };
+  });
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
+  f.backend.status.connected = true;
+  assert.equal(f.sockets.size, 1);
+  await f.backend.resolveWorkspace("project");
+  await f.backend.command("projectless", { operation: "directory", path: f.root });
+  await Promise.all(closed);
+  assert.deepEqual([...f.sockets], [events]);
+  assert.deepEqual(
+    f.calls.map(({ method }) => method),
+    ["hello", "desktop.core.subscribe", "hello", "desktop.core.call", "hello", "desktop.command"],
+  );
+  const notice = Promise.withResolvers();
+  f.backend.onNotification = notice.resolve;
+  events.write(
+    JSON.stringify({
+      version: 1,
+      method: "desktop.core.event",
+      params: {
+        attachmentId: "native",
+        event: { event: "host.notice", notice: { id: "one" } },
+      },
+    }) + "\n",
+  );
+  assert.deepEqual(await notice.promise, { id: "one" });
+});
+
+test(
+  "an unexpected callback revokes the attachment and leaves an in-flight import unknown",
+  { timeout: 5000 },
+  async (t) => {
+    const f = await fixture(t);
+    let events;
+    const requestId = randomUUID();
+    f.setHandler(async (request, socket) => {
+      if (request.method === "desktop.core.subscribe") {
+        events = socket;
+        return { attachmentId: "native" };
+      }
+      assert.equal(request.method, "desktop.command");
+      assert.equal(request.params.command.request.requestId, requestId);
+      const closed = once(socket, "close");
+      events.write(
         JSON.stringify({
           version: 1,
           method: "desktop.core.event",
-          params: { attachmentId: "attachment", event: frame },
+          params: {
+            attachmentId: "native",
+            event: { event: "core.callback", requestId: "unexpected" },
+          },
         }) + "\n",
       );
-      return await reply.promise;
-    }
-    assert.equal(request.method, "desktop.core.callback");
-    assert.notEqual(socket, callSocket);
-    assert.notEqual(socket, eventSocket);
-    assert.deepEqual(request.params, {
-      attachmentId: "attachment",
-      requestId: "host-request",
-      result: { handled: true },
+      await closed;
+      return {};
     });
-    reply.resolve({ result: { alive: true } });
-    return { received: true };
+    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+    t.after(() => f.backend.shutdown());
+    f.backend.status.connected = true;
+    await assert.rejects(
+      f.backend.command("manage", {
+        operation: "pluginArchiveImport",
+        requestId,
+        projectId: "project",
+        path: join(f.root, "plugin.zip"),
+        expectedRevision: 0,
+      }),
+      { requestId, submissionUnknown: true },
+    );
+    assert.equal(f.backend.status.connected, false);
+    assert.deepEqual(
+      f.calls.map((q) => q.method),
+      ["hello", "desktop.core.subscribe", "hello", "desktop.command"],
+    );
+  },
+);
+
+test("failed initial native subscription never schedules a reconnect", async (t) => {
+  const f = await fixture(t);
+  const reconnect = t.mock.method(f.backend, "scheduleReconnect", () => {});
+  f.setHandler(async () => ({ __rpcError: { code: "FORBIDDEN", message: "denied" } }));
+  f.backend.initialize = () =>
+    f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await assert.rejects(f.backend.init(), { code: "FORBIDDEN" });
+  assert.equal(reconnect.mock.callCount(), 0);
+});
+
+test("shutdown aborts a stalled native subscription", { timeout: 3000 }, async (t) => {
+  const f = await fixture(t);
+  const subscribed = Promise.withResolvers();
+  f.setHandler(async (request, socket) => {
+    assert.equal(request.method, "desktop.core.subscribe");
+    const closed = once(socket, "close");
+    subscribed.resolve({ closed });
+    await closed;
   });
-  const transport = await createNativeHostTransport({
-    home: f.hostHome,
-    sourceId: "source",
-    launch: {},
-    onCallback: async (received, signal) => {
-      assert.deepEqual(received, frame);
-      assert.equal(signal.aborted, false);
-      return { handled: true };
-    },
-    onEvent: () => {},
-    onClosed: () => {},
+  const connecting = f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  const { closed } = await subscribed.promise;
+  const rejected = assert.rejects(connecting, /disconnected/);
+  await f.backend.shutdown();
+  await Promise.all([closed, rejected]);
+  assert.equal(f.sockets.size, 0);
+});
+
+test("closing during discovery cancels hello and permits a fresh connection", async (t) => {
+  const { HostClient } = require("@areal/client/node");
+  const f = await fixture(t);
+  const client = new HostClient();
+  t.after(() => client.close());
+  const connecting = client.connect(f.hostHome);
+  client.close();
+  await assert.rejects(connecting, /Host client closed/);
+  assert.equal(client.socket, undefined);
+  assert.equal(f.sockets.size, 0);
+  assert.deepEqual(f.calls, []);
+  await client.connect(f.hostHome);
+  assert.equal(client.generation, f.generation);
+});
+
+test("cancelled native import during discovery is known unsent", async (t) => {
+  const f = await fixture(t);
+  f.setHandler(async () => ({ attachmentId: "native" }));
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  f.backend.status.connected = true;
+  const requestId = randomUUID();
+  const command = f.backend.command("manage", {
+    operation: "pluginArchiveImport",
+    requestId,
+    projectId: "project",
+    path: join(f.root, "plugin.zip"),
+    expectedRevision: 0,
   });
-  t.after(() => transport.close());
+  f.backend.closeNativeHost();
+  await assert.rejects(command, (error) => {
+    assert.notEqual(error.code, "HOST_IDENTITY_CHANGED");
+    assert.equal(error.requestId, requestId);
+    assert.equal(error.submissionUnknown, false);
+    assert.deepEqual(error.outcome, { kind: "noMutation" });
+    return true;
+  });
   assert.deepEqual(
-    await transport.call("core.request", { projectId: "project", lease: frame.lease }),
-    { result: { alive: true } },
+    f.calls.map((q) => q.method),
+    ["hello", "desktop.core.subscribe"],
   );
 });
 
-test("native callback cancellation binds the original lease and request", async (t) => {
+test("native RPC refuses a new Host generation before sending an operation", async (t) => {
   const f = await fixture(t);
-  const {
-    createNativeHostTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  let eventSocket;
-  const started = Promise.withResolvers(),
-    cancelled = Promise.withResolvers(),
-    answered = Promise.withResolvers(),
-    observed = Promise.withResolvers();
-  f.setHandler(async (request, socket) => {
-    if (request.method === "desktop.core.subscribe") {
-      eventSocket = socket;
-      return { attachmentId: "attachment" };
-    }
-    assert.equal(request.method, "desktop.core.callback");
-    assert.deepEqual(request.params.error, { message: "Desktop tool unavailable" });
-    answered.resolve();
-    return { received: true };
+  f.setHandler(async () => ({ attachmentId: "native" }));
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
+  f.backend.status.connected = true;
+  await f.setGeneration(randomUUID());
+  await assert.rejects(f.backend.resolveWorkspace("project"), {
+    code: "HOST_IDENTITY_CHANGED",
+    submissionUnknown: false,
+    outcome: { kind: "noMutation" },
   });
-  const transport = await createNativeHostTransport({
-    home: f.hostHome,
-    sourceId: "source",
-    launch: {},
-    onCallback: async (_, signal) => {
-      started.resolve(signal);
-      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-      cancelled.resolve();
-      return { lateSuccess: true };
-    },
-    onEvent: () => observed.resolve(),
-    onClosed: () => {},
-  });
-  t.after(() => transport.close());
-  const emit = (event) =>
-    eventSocket.write(
-      JSON.stringify({
-        version: 1,
-        method: "desktop.core.event",
-        params: { attachmentId: "attachment", event },
-      }) + "\n",
-    );
-  emit({
-    event: "core.callback",
-    requestId: "callback",
-    coreRequestId: 17,
-    projectId: "project",
-    lease: "original",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    sourceId: "source",
-    connectionId: "connection",
-    guiProjectId: "logical",
-    workspacePath: f.root,
-    method: "item/tool/call",
-    params: {},
-  });
-  const signal = await started.promise;
-  emit({
-    event: "core.event",
-    lease: "other",
-    method: "areal/tool/cancelled",
-    params: { requestId: 17 },
-  });
-  await observed.promise;
-  assert.equal(signal.aborted, false);
-  emit({
-    event: "core.event",
-    lease: "original",
-    method: "areal/tool/cancelled",
-    params: { requestId: 17 },
-  });
-  await cancelled.promise;
-  await answered.promise;
-  assert.equal(transport.closed, false);
+  assert.equal(
+    f.calls.some((q) => q.method === "desktop.core.call"),
+    false,
+  );
 });
 
 test("initial workspace registers through the native Host without a Node projection", async (t) => {
@@ -931,7 +990,7 @@ test("initial workspace registers through the native Host without a Node project
   assert.equal(await f.backend.addProject(f.root), "a".repeat(24));
 });
 
-test("cross-generation native reconnect clears GUI terminals only after the old Host exited", async (t) => {
+test("cross-generation native reconnect verifies the old Host exited", async (t) => {
   const f = await fixture(t);
   f.setHandler(async (request) => {
     if (request.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
@@ -941,13 +1000,11 @@ test("cross-generation native reconnect clears GUI terminals only after the old 
   const oldTarget = { ...f.backend.desktopOwner.target, generation: oldGeneration, pid: 999999 };
   f.backend.desktopOwner.target = oldTarget;
   f.backend.nativeHostGeneration = oldGeneration;
-  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget);
   t.after(() => f.backend.closeNativeHost());
   assert.equal(f.backend.nativeHostGeneration, nextGeneration);
-  assert.equal(f.backend.guiTerminals.size, 0);
 });
 
 test("cross-generation native reconnect fails closed when old Host exit is unconfirmed", async (t) => {
@@ -964,20 +1021,19 @@ test("cross-generation native reconnect fails closed when old Host exit is uncon
   };
   f.backend.desktopOwner.target = oldTarget;
   f.backend.nativeHostGeneration = oldGeneration;
-  f.backend.guiTerminals.set("old-terminal", { id: "old-terminal" });
   const nextGeneration = randomUUID();
   await f.setGeneration(nextGeneration);
   await assert.rejects(
     f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {}, oldTarget),
     { code: "LIFECYCLE_INCOMPLETE" },
   );
-  assert.equal(f.backend.guiTerminals.size, 1);
+  assert.equal(f.backend.nativeHostGeneration, oldGeneration);
   assert.equal(f.backend.desktopOwner.target.generation, oldGeneration);
 });
 
-test("projectless preparations use the native source without a Node connection", async (t) => {
+test("projectless picker submits the selected directory through the native source", async (t) => {
   const f = await fixture(t);
-  const request = { operation: "prepare", requestId: randomUUID() };
+  const request = { operation: "directory", path: f.root };
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
     assert.equal(frame.method, "desktop.command");
@@ -996,12 +1052,17 @@ test("projectless preparations use the native source without a Node connection",
   });
 });
 
-test("a selected plugin archive imports on the persistent native source without Node", async (t) => {
+test("a selected plugin archive imports through a one-shot RPC without Node", async (t) => {
   const f = await fixture(t);
   const { PluginArchives } = require("../app/src/core/plugin-archives.cjs");
   const requestId = randomUUID();
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
+    if (frame.method === "desktop.core.call") {
+      assert.equal(frame.params.call, "workspace.resolve");
+      assert.equal(frame.params.params.projectId, "project");
+      return { root: f.root, executionProjectId: "project" };
+    }
     assert.equal(frame.method, "desktop.command");
     assert.equal(frame.params.attachmentId, "attachment");
     assert.deepEqual(frame.params.command, {
@@ -1019,7 +1080,7 @@ test("a selected plugin archive imports on the persistent native source without 
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  f.backend.value.projects = [{ id: "project", root: f.root }];
+
   const archives = new PluginArchives({
     backend: f.backend,
     choose: async () => ({ canceled: false, filePaths: [join(f.root, "plugin.zip")] }),
@@ -1111,12 +1172,11 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   f.backend.status.connected = true;
   await assert.rejects(
     f.backend.command("manage", {
-      operation: "taskDraftSend",
+      operation: "pluginArchiveImport",
       projectId: "project",
-      threadId: "thread",
+      path: join(f.root, "plugin.zip"),
+      expectedRevision: 0,
       requestId,
-      text: "Adjust weekdays",
-      timeZone: "Asia/Shanghai",
     }),
     {
       code: "TASK_REJECTED",
@@ -1127,392 +1187,117 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   );
 });
 
-test("resource settings use the native source without a Node connection", async (t) => {
+test("Main cannot forward Renderer-owned Host commands", async (t) => {
   const f = await fixture(t);
-  const request = { operation: "skills", scope: "user" };
-  const response = { revision: 0, data: [], customDeployment: false };
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
-    assert.deepEqual(frame.params, {
-      attachmentId: "attachment",
-      command: { command: "resources", request },
-    });
-    return response;
-  });
+  f.setHandler(async () => ({ attachmentId: "native" }));
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.command("resources", request), response);
-});
-
-test("Skill Creator preparation uses native Host without a Node connection", async (t) => {
-  const f = await fixture(t);
-  const request = { projectId: "project", profile: { id: "standard", revision: "v2" } };
-  const response = {
-    projectId: "project",
-    profile: request.profile,
-    skill: {
-      id: "openai-skill-creator",
-      revision: "pinned",
-      name: "Skill Creator",
-      description: "Create skills",
-    },
-    provenance: {
-      upstream: "https://github.com/openai/skills",
-      revision: "upstream",
-      contentDigest: "digest",
-    },
-  };
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
-    assert.deepEqual(frame.params, {
-      attachmentId: "attachment",
-      command: { command: "prepareCreator", request },
-    });
-    return response;
-  });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeHost());
-  f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.command("prepareCreator", request), response);
-});
-
-for (const [command, call, request, response] of [
-  ["cloud", "cloud.settings", { operation: "status" }, { baseURL: "", tokenConfigured: false }],
-  [
-    "cloudSession",
-    "cloud.session",
-    { operation: "create", projectId: "project", requestId: "creation" },
-    { threadId: "thread", sessionId: "creation" },
-  ],
-]) {
-  test(`${command} uses the native source without a Node connection`, async (t) => {
-    const f = await fixture(t);
-    f.setHandler(async (frame) => {
-      if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-      assert.equal(frame.method, "desktop.core.call");
-      assert.equal(frame.params.call, call);
-      assert.deepEqual(frame.params.params, request);
-      return response;
-    });
-    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-    t.after(() => f.backend.closeNativeHost());
-    f.backend.status.connected = true;
-    assert.deepEqual(await f.backend.command(command, request), response);
-  });
-}
-
-test("GUI terminals use native Host commands and confirm cleanup without a Node connection", async (t) => {
-  const f = await fixture(t);
-  const request = {
-    operation: "processStart",
-    projectId: "project",
-    threadId: "thread",
-    requestId: randomUUID(),
-    guiOwned: true,
-    lifetime: "connection",
-    terminal: true,
-    tty: true,
-  };
-  const started = {
-    id: "native-terminal",
-    runtimeEpoch: "epoch",
-    shell: "sh",
-    fontFamily: "monospace",
-    fontFamilySource: "system",
-  };
-  let cleanupReads = 0;
-  const operations = [];
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.core.call");
-    assert.equal(frame.params.call, "terminal.command");
-    const params = frame.params.params;
-    operations.push(params.operation);
-    assert.equal(params.projectId, "project");
-    assert.equal(params.threadId, "thread");
-    assert.equal(params.guiOwned, true);
-    if (params.operation === "processStart") {
-      assert.equal(params.requestId, request.requestId);
-      return started;
-    }
-    if (params.operation === "processSubmission")
-      return { confirmed: true, result: { id: "wrong-terminal" } };
-    if (params.operation === "processes")
-      return { data: [{ id: "native-terminal", cleanupConfirmed: ++cleanupReads >= 3 }] };
-    if (params.operation === "processTerminate") {
-      return {};
-    }
-    assert.fail(`unexpected native terminal operation ${params.operation}`);
-  });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeHost());
-  f.backend.status.connected = true;
-  await assert.rejects(f.backend.terminalProcess({ ...request, operation: "processSubmission" }), {
-    code: "GUI_RESOURCE_RESPONSE_INVALID",
-    requestId: request.requestId,
-  });
-  assert.equal(f.backend.guiTerminals.size, 0);
-  assert.deepEqual(await f.backend.terminalProcess(request), started);
-  assert.equal(f.backend.guiTerminals.has("native-terminal"), true);
-  const epoch = f.backend.nativeHostEpoch;
-  f.backend.nativeHostEpoch = {};
-  await assert.rejects(
-    f.backend.terminalProcess({
-      operation: "processWrite",
-      projectId: "project",
-      threadId: "thread",
-      id: "native-terminal",
-      dataBase64: "YQ==",
-    }),
-    { code: "RESYNC_REQUIRED" },
+  for (const [command, operation] of [
+    ["cloud", "status"],
+    ["cloudSession", "create"],
+    ["resources", "skills"],
+    ["prepareCreator", "prepare"],
+    ["projectless", "prepare"],
+    ["manage", "processStart"],
+  ])
+    await assert.rejects(f.backend.command(command, { operation }), { code: "FORBIDDEN" });
+  assert.deepEqual(
+    f.calls.map((q) => q.method),
+    ["hello", "desktop.core.subscribe"],
   );
-  f.backend.nativeHostEpoch = epoch;
-  await f.backend.settleGuiTerminals();
-  assert.deepEqual(operations, [
-    "processSubmission",
-    "processStart",
-    "processes",
-    "processTerminate",
-    "processes",
-    "processes",
-  ]);
-  assert.equal(f.backend.guiTerminals.size, 0);
 });
 
-test("native shell uses the shared Host read contract and never starts a Node backend", async (t) => {
-  const f = await fixture(t);
-  const { WebSocketServer } = require("node:module").createRequire(
-    require.resolve("../app/package.json"),
-  )("ws");
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await once(server, "listening");
-  t.after(() => {
-    for (const socket of server.clients) socket.terminate();
-    server.close();
+test("quit waits for the window cleanup receipt, including an in-flight start", async (t) => {
+  const { backend } = await fixture(t);
+  let confirm;
+  const receipt = new Promise((resolve) => {
+    confirm = resolve;
   });
-  const methods = [];
-  const shell = {
-    projects: [
-      {
-        projectId: "canonical",
-        workspace: f.root,
-        projectless: false,
-        state: "stopped",
-        summaries: { state: "unknown", items: [] },
-        attention: { state: "unknown" },
-      },
-    ],
-    navigation: [
-      {
-        sourceId: "source",
-        state: "available",
-        bindings: [{ projectId: "canonical", alias: "alias", projectless: false }],
-        preferences: {},
-        settings: { showInMenuBar: false },
-        projects: {},
-        threads: {},
-        projectOrder: ["alias"],
-        sections: [],
-        sidebarThreadOrder: [],
-        sidebarRevision: 0,
-      },
-    ],
-  };
-  const identity = {
-    connectionId: "read",
-    gatewayGeneration: f.generation,
-    subscriptionId: "shell",
-    sequence: 0,
-  };
-  let socket;
-  server.on("connection", (ws, request) => {
-    assert.equal(request.headers.origin, "areal-ui://app");
-    socket = ws;
-    ws.on("message", (raw) => {
-      const q = JSON.parse(String(raw));
-      methods.push(q.method);
-      const result =
-        q.method === "hello"
-          ? {
-              hostId: f.hostId,
-              generation: f.generation,
-              negotiatedCapabilities: ["gui-read-v1"],
-              connectionId: "read",
-              gatewayGeneration: f.generation,
-            }
-          : q.method === "host.status"
-            ? {
-                hostId: f.hostId,
-                generation: f.generation,
-                state: "running",
-                restartPending: false,
-                stopIntent: false,
-                capabilities: [],
-                projects: [],
-              }
-            : { ...identity, snapshot: shell };
-      ws.send(JSON.stringify({ version: 1, id: q.id, result }));
-    });
+  backend.windowLeases = { settle: () => receipt };
+  let complete = false;
+  const quit = backend.prepareQuit().then(() => {
+    complete = true;
   });
-  f.setHandler(async (q) => {
-    assert.equal(q.method, "web.ticket");
-    assert.equal(q.params.profile, f.profile);
-    return {
-      version: 1,
-      hostId: f.hostId,
-      generation: f.generation,
-      origin: "areal-ui://app",
-      websocketUrl: `ws://127.0.0.1:${server.address().port}/`,
-      ticket: "synthetic",
-      expiresAt: Date.now() + 30000,
-    };
-  });
-  const updates = [];
-  let changed;
-  const change = new Promise((resolve) => {
-    changed = resolve;
-  });
-  let disconnected;
-  const disconnect = new Promise((resolve) => {
-    disconnected = resolve;
-  });
-  const {
-    createNativeShellTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  const owner = await createNativeShellTransport({
-    home: f.hostHome,
-    profile: f.profile,
-    hostId: f.hostId,
-    generation: f.generation,
-    onShell: (value) => {
-      updates.push(value);
-      if (updates.length === 2) changed();
+  await Promise.resolve();
+  assert.equal(complete, false);
+  confirm();
+  await quit;
+  assert.equal(complete, true);
+  backend.windowLeases = {
+    settle: async () => {
+      throw new Error("unconfirmed");
     },
-    onClosed: () => disconnected(),
+  };
+  await assert.rejects(backend.prepareQuit(), /unconfirmed/);
+});
+
+test("native attachment verifies Host and settings without a second shell subscription", async (t) => {
+  const f = await fixture(t);
+  const settings = {
+    httpProxy: "",
+    httpProxyNoProxy: "localhost",
+    httpProxyCaCertPath: "",
+    showInMenuBar: false,
+    betaUpdates: true,
+    taskNotifications: false,
+    permissionNotifications: false,
+    questionNotifications: false,
+    turnNotifications: "never",
+    notificationSound: "silent",
+  };
+  let events;
+  f.setHandler(async (frame, socket) => {
+    events = socket;
+    assert.equal(frame.method, "desktop.core.subscribe");
+    return { attachmentId: "native", networkSettings: settings };
   });
-  t.after(() => owner.close());
-  assert.deepEqual(updates[0], shell);
-  const navigation = { ...shell.navigation[0], settings: { showInMenuBar: true } };
-  socket.send(
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
+  const snapshot = f.backend.snapshot();
+  assert.equal(snapshot.networkSettingsVerified, true);
+  const { DEFAULT_SNAP_SHOT_SETTINGS } = require("@areal/workbench/desktop-contract/snapshots");
+  const defaults = { fileOpenTarget: "system", snapShot: DEFAULT_SNAP_SHOT_SETTINGS };
+  assert.deepEqual(snapshot.library.settings, { ...defaults, ...settings });
+  const changed = Promise.withResolvers();
+  f.backend.onChange = changed.resolve;
+  const next = { ...settings, taskNotifications: true, turnNotifications: "always" };
+  events.write(
     JSON.stringify({
       version: 1,
-      method: "shell.updated",
-      params: {
-        ...identity,
-        event: "shell.updated",
-        sequence: 1,
-        delta: {
-          projects: { upsert: [], remove: [] },
-          navigation: { upsert: [navigation], remove: [] },
-        },
-      },
-    }),
+      method: "desktop.core.event",
+      params: { attachmentId: "native", event: { event: "host.networkSettings", settings: next } },
+    }) + "\n",
   );
-  await Promise.race([
-    change,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("native shell delta missing")), 2000).unref(),
-    ),
-  ]);
-  assert.equal(updates[1].navigation[0].settings.showInMenuBar, true);
-  assert.deepEqual(methods, ["hello", "host.status", "shell.subscribe"]);
+  await changed.promise;
+  assert.deepEqual(f.backend.snapshot().library.settings, { ...defaults, ...next });
+  assert.deepEqual(snapshot.verifiedDesktopHost, { hostId: f.hostId, generation: f.generation });
+  assert.equal("projects" in snapshot, false);
   assert.equal(
-    f.calls.some((q) => q.method === "backend.ensure"),
+    f.calls.some((q) =>
+      ["web.ticket", "shell.subscribe", "project.ensure", "backend.ensure"].includes(q.method),
+    ),
     false,
   );
-  const serverClosed = once(socket, "close");
-  socket.close();
-  await Promise.race([
-    Promise.all([disconnect, serverClosed]),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("native shell disconnect missing")), 2000).unref(),
-    ),
-  ]);
-  assert.equal(server.clients.size, 0);
-
-  shell.projects.push(
-    { ...shell.projects[0], projectId: "missing", workspace: join(f.root, "removed") },
-    { ...shell.projects[0], projectId: "file", workspace: join(f.hostHome, "host", "host.json") },
-    { ...shell.projects[0], projectId: "cloud-session:1", workspace: "cloud-session:1" },
-  );
-  f.backend.options.guiProfile = f.profile;
-  f.backend.nativeHost = { hostId: f.hostId, generation: f.generation, close() {} };
-  f.backend.nativeHostEpoch = {};
-  f.backend.nativeHostSource = "source";
-  t.after(() => f.backend.closeNativeHost());
-  await f.backend.connectNativeShell({ home: f.hostHome, sourceId: "source" });
-  assert.deepEqual(f.backend.snapshot().unavailableWorkspaceIds, ["missing", "file"]);
-  assert.equal(
-    f.calls.some((q) => q.method === "project.ensure"),
-    false,
-  );
+  f.backend.closeNativeHost();
+  assert.equal(f.backend.snapshot().verifiedDesktopHost, undefined);
+  assert.equal(f.backend.snapshot().networkSettingsVerified, false);
 });
 
-test("native shell metadata stays bound to the original GUI source and attachment", async (t) => {
+test("workspace resolution refuses a late reply after attachment replacement", async (t) => {
   const f = await fixture(t);
-  const epoch = {};
-  f.backend.nativeHostEpoch = epoch;
-  f.backend.nativeHostSource = "source";
-  const navigation = {
-    sourceId: "source",
-    state: "available",
-    settings: { showInMenuBar: false },
-    projects: { alias: { title: "Native project" } },
-    threads: {},
-    projectOrder: ["alias"],
-    sections: [],
-    sidebarThreadOrder: [],
-    sidebarRevision: 2,
-    bindings: [{ projectId: "canonical", alias: "alias", projectless: false }],
+  f.backend.status.connected = true;
+  f.backend.nativeHostEpoch = {};
+  f.backend.nativeHostCall = async (method, params) => {
+    assert.equal(method, "workspace.resolve");
+    assert.equal(params.projectId, "original");
+    f.backend.nativeHostEpoch = {};
+    return { root: f.root, executionProjectId: "original" };
   };
-  const shell = {
-    navigation: [navigation],
-    projects: [
-      {
-        projectId: "canonical",
-        workspace: f.root,
-        projectless: false,
-        state: "stopped",
-        summaries: { state: "fresh", items: [{ id: "thread", desktop: { archived: false } }] },
-        attention: { state: "unknown" },
-      },
-      {
-        projectId: "foreign",
-        workspace: "/foreign",
-        state: "ready",
-        summaries: { state: "unknown", items: [] },
-        attention: { state: "unknown" },
-      },
-    ],
-  };
-  f.backend.acceptNativeShell(shell, "source", epoch);
-  const snapshot = f.backend.snapshot();
-  assert.equal(snapshot.library.settings.showInMenuBar, false);
-  assert.deepEqual(
-    snapshot.projects.map((p) => p.id),
-    ["alias"],
-  );
-  assert.equal(snapshot.projects[0].root, f.root);
-  assert.equal(snapshot.projects[0].summaries[0].id, "thread");
-  f.backend.acceptNativeShell(
-    { ...shell, navigation: [{ ...navigation, state: "unknown", settings: {} }] },
-    "source",
-    epoch,
-  );
-  assert.equal(f.backend.snapshot().library.settings.showInMenuBar, false);
-  assert.equal(f.backend.snapshot().projects[0].summaries[0].id, "thread");
-  f.backend.acceptNativeShell(
-    { ...shell, navigation: [{ ...navigation, settings: { showInMenuBar: true } }] },
-    "source",
-    {},
-  );
-  assert.equal(f.backend.snapshot().library.settings.showInMenuBar, false);
+  await assert.rejects(f.backend.resolveWorkspace("original"), /尚未确认/);
 });
 
-test("Main resource and service status reads use native Host without a Node connection", async (t) => {
+test("Main checks service status for install over native Host RPC", async (t) => {
   const f = await fixture(t);
   const rows = [
     {
@@ -1544,9 +1329,8 @@ test("Main resource and service status reads use native Host without a Node conn
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.resources({ operation: "inspect", includeTasks: true }), rows);
   assert.deepEqual(await f.backend.serviceStatus(), status);
-  assert.deepEqual(operations, ["inspect", "status"]);
+  assert.deepEqual(operations, ["status"]);
 });
 
 test("native update readiness observes Host resources and treats missing observations as busy", async (t) => {
@@ -1567,7 +1351,7 @@ test("native update readiness observes Host resources and treats missing observa
 });
 
 test("native recovery stops through the original Host receipt without Node lifecycle", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   const { confirmHostStop } = require("../app/src/core/host-quit.cjs");
   f.backend.nativeHostEpoch = {};
   f.backend.status.connected = true;
@@ -1581,7 +1365,7 @@ test("native recovery stops through the original Host receipt without Node lifec
   const result = await confirmHostStop(f.backend, async () => ({ response: 1 }));
   assert.equal(result.stopped, true);
   assert.equal(result.operation.kind, "stopHost");
-  assert.ok(f.backend.hostReferences.has(result.operation.requestId));
+  assert.ok(f.backend.lifecycleViews.has(result.operation.requestId));
   assert.equal(f.backend.status.connected, false);
   assert.equal(f.backend.nativeHostEpoch, undefined);
 });
@@ -1633,25 +1417,21 @@ test("Main startup prepares the source and attaches native Host without Node sta
     assert.equal(options.prepared, true);
     steps.push("native");
   };
-  f.backend.connectNativeShell = async (source) => {
-    assert.equal(source.sourceId, "source");
-    steps.push("shell");
-  };
   await f.backend.initializeHostBackend();
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
   assert.equal(f.backend.connectionState.state, "ready");
   assert.equal(f.backend.status.connected, true);
   steps.length = 0;
   await f.backend.initializeHostBackend({ recover: true });
-  assert.deepEqual(steps, ["owner", "source", "prepare", "native", "shell"]);
+  assert.deepEqual(steps, ["owner", "source", "prepare", "native"]);
   let revoked = 0;
   f.backend.closeNativeHost = () => {
     revoked++;
   };
-  f.backend.connectNativeShell = async () => {
-    throw new Error("synthetic shell observation failure");
+  f.backend.connectNativeHost = async () => {
+    throw new Error("synthetic native attachment failure");
   };
-  await assert.rejects(f.backend.initializeHostBackend(), /synthetic shell observation failure/);
+  await assert.rejects(f.backend.initializeHostBackend(), /synthetic native attachment failure/);
   assert.equal(revoked, 1);
   assert.equal(f.backend.status.connected, false);
 });
@@ -1665,37 +1445,19 @@ test("native update readiness requires the original stopped Host PID to exit", a
     if (child.exitCode === null && child.signalCode === null) child.kill();
   });
   const requestId = randomUUID();
-  const reference = {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
+  await f.importIntent(requestId, {
     pid: child.pid,
-  };
-  f.backend.hostReferences.set(requestId, reference);
-  f.backend.hostReceipts.set(requestId, f.receipt(requestId));
+    processInstance: await processInstance(child.pid),
+  });
+  f.operations.set(requestId, f.receipt(requestId));
+  await f.backend.checkLifecycle();
   assert.equal(f.backend.serviceExited, false, "receipt alone is not process exit");
-  delete f.backend.verifyExit;
-  reference.processInstance = await require("@areal/client/node").processInstance(child.pid);
-  const proof = join(f.root, "proof");
-  f.backend.options.binary = proof;
-  await writeFile(proof, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-  const readiness = f.backend.acceptHostStop(reference, f.receipt(requestId));
-  assert.equal(f.backend.serviceExited, false);
   child.kill();
   await once(child, "exit");
-  assert.equal((await readiness).operation.phase, "settlementIncomplete");
+  await f.backend.checkLifecycle();
   assert.equal(f.backend.serviceExited, false, "PID exit alone is not lease proof");
-  await writeFile(
-    proof,
-    `#!/bin/sh
-[ "$4" = "${f.generation}" ] && [ "$6" = "${f.hostId}" ] || exit 1
-echo '{"released":true,"generation":"${f.generation}"}'
-`,
-  );
-  assert.equal((await f.backend.acceptHostStop(reference, f.receipt(requestId))).stopped, true);
+  await f.prove(f.generation);
+  await f.backend.checkLifecycle();
   assert.equal(f.backend.serviceExited, true);
   assert.equal(await f.backend.hasUpdateWork(), false);
   f.backend.status.connected = true;
@@ -1791,55 +1553,18 @@ test("default desktop profile identity follows the bundled deployment", (t) => {
   assert.equal(serviceOptions(app).defaultProfile, undefined);
 });
 
-test("offline interrupted preparation connects only Host and reconciles the original request", async (t) => {
+test("interrupted preparation is observed without replaying stop or starting a project", async (t) => {
   const f = await fixture(t);
-  const requestId = randomUUID();
-  const reference = {
-    kind: "stopHost",
-    requestId,
-    home: f.hostHome,
-    hostId: f.hostId,
-    generation: f.generation,
-    strategy: "cancel",
-  };
-  const binary = join(f.root, "offline-preparation");
-  await writeFile(
-    binary,
-    "#!/usr/bin/env node\nprocess.stdout.write(require('fs').readFileSync(process.env.AREAL_HARNESS_HOME+'/original.json'))\n",
-    { mode: 0o700 },
-  );
-  await writeFile(
-    join(f.hostHome, "original.json"),
-    JSON.stringify({
-      operation: {
-        ...f.receipt(requestId, "acceptedPending"),
-        preparationPending: true,
-      },
-    }),
-  );
-  f.backend.options.binary = binary;
-  f.setHandler(async (_request, socket) => {
-    socket.destroy();
-  });
-  let connections = 0;
-  t.mock.method(f.backend.desktopOwner, "connect", async function (client, home, executable) {
-    assert.equal(home, reference.home);
-    assert.equal(executable, binary);
-    connections++;
-    client.close();
-    f.setHandler(async (request) => {
-      assert.equal(request.method, "host.operation");
-      assert.equal(request.params.requestId, requestId);
-      return { operation: { ...f.receipt(requestId, "blocked"), preparationInterrupted: true } };
-    });
-    return client.connect(home);
-  });
-  const result = await f.backend.readHostStop(reference);
-  assert.equal(connections, 1);
-  assert.equal(result.receipt.state, "blocked");
-  assert.equal(result.receipt.preparationInterrupted, true);
+  const id = randomUUID();
+  await f.importIntent(id);
+  f.operations.set(id, { ...f.receipt(id, "acceptedPending"), preparationPending: true });
+  assert.equal((await f.backend.checkLifecycle()).phase, "acceptedPending");
+  assert.equal(f.backend.lifecyclePending, true);
+  f.operations.set(id, { ...f.receipt(id, "blocked"), preparationInterrupted: true });
+  assert.equal((await f.backend.checkLifecycle()).phase, "blocked");
+  assert.equal(f.backend.lifecyclePending, false);
   assert.equal(
-    f.calls.some((call) => ["host.stop", "project.ensure"].includes(call.method)),
+    f.calls.some((q) => ["host.stop", "project.ensure"].includes(q.method)),
     false,
   );
 });
@@ -1859,22 +1584,12 @@ for (const stage of ["preparing", "dispatchStarted"]) {
     f.backend.nativeHostEpoch = epoch;
     f.backend.nativeHostSource = "desktop";
     const workspace = join(f.root, "book-demo");
-    f.backend.acceptNativeShell(
-      {
-        navigation: [
-          {
-            sourceId: "desktop",
-            state: "available",
-            projects: { alias: { hidden: true } },
-            settings: {},
-            bindings: [{ alias: "alias", projectId: blocker.projectId }],
-          },
-        ],
-        projects: [{ projectId: blocker.projectId, workspace, summaries: { items: [] } }],
-      },
-      "desktop",
-      epoch,
-    );
+    f.backend.verifiedDesktopHost = { hostId: f.hostId, generation: f.generation };
+    f.backend.resolveWorkspace = async (id, thread, canonical) => {
+      assert.equal(id, blocker.projectId);
+      assert.equal(canonical, true);
+      return { root: workspace, projectName: "book-demo", hidden: true };
+    };
     const refusal = { ...f.receipt(requestId, "blocked"), hostBlocked: true, blocker };
     let original = null;
     f.setHandler(async (request) => {
@@ -1883,7 +1598,9 @@ for (const stage of ["preparing", "dispatchStarted"]) {
       return { operation: request.params.requestId === requestId ? refusal : original };
     });
     const result = await f.backend.requestHostStop({ strategy: "cancel", requestId });
-    assert.ok(f.calls[0].params.capabilities.includes("stopBlockersV1"));
+    assert.ok(
+      f.calls.some((q) => q.method === "hello" && q.params.capabilities.includes("stopBlockersV1")),
+    );
     assert.equal(f.calls[0].params.capabilities.includes("stopDiagnosticsV1"), false);
     assert.equal(Object.hasOwn(result.operation, "stopDiagnostic"), false);
     assert.equal(result.operation.requestId, requestId);
@@ -1935,7 +1652,7 @@ for (const stage of ["preparing", "dispatchStarted"]) {
     assert.ok(!f.calls.some((call) => call.method === "project.ensure"));
     assert.throws(
       () =>
-        readHostReceipt(f.backend.hostReferences.get(requestId), {
+        readHostReceipt(refusal, {
           ...refusal,
           blocker: { ...blocker, blockerRequestId: requestId },
         }),
@@ -1961,11 +1678,9 @@ test("synchronous pre-admission host.stop refusal cleans up only the refused ref
     }
     return {};
   });
-  await assert.rejects(
-    f.backend.requestHostStop({ strategy: "cancel", requestId: refused }),
-    (error) => error?.code === "admissionUnknown",
-  );
-  assert.equal(f.backend.hostReferences.has(refused), false);
+  const result = await f.backend.requestHostStop({ strategy: "cancel", requestId: refused });
+  assert.equal(result.operation.phase, "blocked");
+  assert.deepEqual(await f.active(), []);
   assert.equal(f.backend.lifecycleProjection().blocker, undefined);
   assert.deepEqual(
     f.calls.filter((c) => c.method === "host.operation").map((c) => c.params.requestId),
@@ -1998,7 +1713,7 @@ test("named shell handlers authorize the sender and import only the selected pro
     },
     showOpenDialog: async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] }),
     serviceBackend: {
-      snapshot: () => ({ projects: [{ id: "original" }, { id: "other" }] }),
+      resolveWorkspace: async (id) => ({ executionProjectId: id }),
       command: async (name, request) => {
         writes.push({ name, request });
         return { id: "imported" };
@@ -2075,9 +1790,9 @@ test("stop response lost across Main restart loads the original request before a
   let saved;
   f.setHandler(async (request, socket) => {
     if (request.method === "host.stop") {
-      saved = JSON.parse(await readFile(join(f.home, "host-intents.json"), "utf8")).pending[0];
+      [saved] = await f.active();
       assert.equal(saved.requestId, request.params.requestId);
-      assert.equal(saved.generation, f.generation);
+      assert.equal(saved.targetGeneration, f.generation);
       assert.ok(saved.processInstance.startsWith(process.pid + "@"));
       socket.destroy();
       return;
@@ -2086,21 +1801,26 @@ test("stop response lost across Main restart loads the original request before a
   });
   await f.backend.requestHostStop({ strategy: "cancel" });
   await f.setGeneration(randomUUID());
-  const reopened = new SharedCoreBackend({
-    home: f.home,
-    hostHome: f.hostHome,
-    app: f.backend.app,
-  });
-  reopened.initialize = assert.fail;
+  const reopened = new SharedCoreBackend({ ...f.backend.options, app: f.backend.app });
+  reopened.initialize = async () =>
+    reopened.desktopOwner.connect(
+      new (require("@areal/client/node").HostClient)(),
+      f.hostHome,
+      binary,
+    );
   await reopened.init();
   assert.equal(reopened.connectionState.recovery, "check");
   assert.equal(
     (await reopened.requestHostStop({ strategy: "cancel" })).operation.requestId,
     saved.requestId,
   );
-  await assert.rejects(reopened.requestHostStop({ strategy: "cancel", requestId: randomUUID() }), {
-    code: "LIFECYCLE_INCOMPLETE",
-  });
+  assert.equal(
+    (await reopened.requestHostStop({ strategy: "cancel", requestId: randomUUID() })).operation
+      .requestId,
+    saved.requestId,
+  );
+  assert.equal((await f.active())[0].targetGeneration, f.generation);
+  await assert.rejects(readFile(join(f.profile, "host-intents.json")), { code: "ENOENT" });
   assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
 });
 test("explicit stop rejects a successor after the activity prompt", async (t) => {
@@ -2317,7 +2037,7 @@ test("controlled exec preserves PID and requires the original apply, stop, clean
     generation: f.generation,
     strategy: "cancel",
     pid: process.pid,
-    processInstance: await require("@areal/client/node").processInstance(process.pid),
+    processInstance: await processInstance(process.pid),
     requestId,
     update: { prepareId, action: "apply", version: "0.2.0", digest },
   };
@@ -2335,56 +2055,40 @@ test("controlled exec preserves PID and requires the original apply, stop, clean
   const stop = { ...f.receipt(stopRequestId), localRelay: { state: "completed" } };
   f.operations.set(requestId, apply);
   f.operations.set(stopRequestId, stop);
-  const proof = join(f.root, "wait-released");
-  const reopened = new SharedCoreBackend({
-    app: f.backend.app,
-    home: f.home,
-    hostHome: f.hostHome,
-    binary: proof,
-  });
-  await f.backend.intents.save([original]);
-  await reopened.restoreIntents();
-  const ref = reopened.hostReferences.get(requestId);
+  await f.importIntent(requestId, original);
+  const reopened = f.backend;
+  const check = async () => {
+    await reopened.checkLifecycle();
+    return reopened.latestLifecycle;
+  };
   f.operations.set(requestId, { ...apply, state: "blocked" });
-  reopened.verifyExit = async () => {
-    throw new Error("exit not proven");
-  };
-  await assert.rejects(reopened.readHostStop(ref), /exit not proven/);
-  assert.equal((await reopened.intents.load(f.hostHome)).length, 1);
-  reopened.verifyExit = async (original) => {
-    assert.equal(original.requestId, stopRequestId);
-    assert.equal(original.update, undefined);
-  };
-  assert.equal((await reopened.readHostStop(ref)).operation.phase, "blocked");
-  await expectReopen(f);
-  delete reopened.verifyExit;
-  await reopened.intents.save([original]);
+  assert.equal(
+    (await check()).settled,
+    false,
+    "completed stop needs clean exit even on apply refusal",
+  );
+  await assert.rejects(readFile(join(f.profile, "host-intents.json")), { code: "ENOENT" });
+  assert.equal((await f.active())[0].requestId, requestId);
   f.operations.delete(stopRequestId);
-  await assert.rejects(reopened.waitForRestart(ref), { code: "LIFECYCLE_BLOCKED" });
-  assert.equal((await reopened.readHostStop(ref)).operation.phase, "blocked");
-  await expectReopen(f);
+  assert.equal((await check()).operation.phase, "blocked");
   assert.equal(reopened.serviceExited, false);
   f.operations.set(requestId, apply);
   f.operations.set(stopRequestId, stop);
-  await assert.rejects(reopened.readHostStop(ref), /尚未结算/);
+  assert.equal((await check()).settled, false, "same generation");
   await f.setGeneration(randomUUID());
-  await assert.rejects(
-    reopened.readHostStop({ ...ref, update: { ...ref.update, digest: "c".repeat(64) } }),
-    /尚未结算/,
-  );
+  const path = join(f.hostHome, "host/lifecycle.json");
+  const entries = await f.active();
+  entries[0].update.digest = "c".repeat(64);
+  await save(path, entries);
+  assert.equal((await check()).settled, false, "wrong successor build");
+  entries[0].update.digest = digest;
+  await save(path, entries);
   stop.localRelay.state = "settlementIncomplete";
-  await assert.rejects(reopened.readHostStop(ref), { code: "LIFECYCLE_RECEIPT_INVALID" });
+  assert.equal((await check()).code, "LIFECYCLE_RECEIPT_INVALID");
   stop.localRelay.state = "completed";
-  assert.equal((await reopened.readHostStop(ref)).operation.phase, "settlementIncomplete");
-  await writeFile(
-    proof,
-    `#!/bin/sh
-[ "$4" = "${f.generation}" ] && [ "$6" = "${f.hostId}" ] || exit 1
-echo '{"released":true,"generation":"${f.generation}"}'
-`,
-    { mode: 0o700 },
-  );
-  assert.equal((await reopened.readHostStop(ref)).operation.phase, "completed");
+  assert.equal((await check()).settled, false, "missing clean exit");
+  await f.prove(f.generation);
+  assert.equal((await check()).outcome, "restarted");
   assert.equal(reopened.serviceExited, false);
   assert.ok(f.calls.every((q) => !["host.stop", "host.update"].includes(q.method)));
 });
@@ -2414,7 +2118,7 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
   f.setHandler(async ({ method, params }, socket) => {
     if (method === "host.operation") return { operation: f.operations.get(params.requestId) };
     assert.equal(method, "host.update");
-    const [ref] = await backend.intents.load(f.hostHome);
+    const [ref] = await f.active();
     const result = {
       version: 1,
       requestId: params.requestId,
@@ -2426,7 +2130,8 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
     };
     if (params.action === "prepare") {
       prepareId = params.requestId;
-      assert.equal(ref, undefined);
+      assert.equal(ref.update.prepareId, prepareId);
+      assert.equal(ref.update.action, "prepare");
       return { ...result, state: "prepared" };
     }
     applyId = ref.requestId;
@@ -2437,67 +2142,73 @@ test("a lost controlled apply reply reconciles both persisted IDs without a seco
     assert.equal(params.expectedGeneration, f.generation);
     f.operations.set(applyId, { ...result, state: "completed", stopRequestId: stopId });
     f.operations.set(stopId, stop);
+    await f.prove(f.generation);
     await f.setGeneration(randomUUID());
     socket.destroy();
   });
+  const stopped = [];
+  backend.windowLeases = { stopped: (...target) => stopped.push(target) };
   await backend.restartHost();
+  assert.deepEqual(stopped, [[f.hostId, f.generation]]);
   assert.equal(reattached, 1);
   assert.deepEqual(
     f.calls.filter((q) => q.method === "host.update").map((q) => q.params.action),
     ["prepare", "apply"],
   );
   assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
-  assert.deepEqual(await backend.intents.load(f.hostHome), []);
+  assert.deepEqual(await f.active(), []);
 });
 
 async function expectReopen(f) {
-  const reopened = new SharedCoreBackend({
-    app: f.backend.app,
-    home: f.home,
-    hostHome: f.hostHome,
-  });
-  let starts = 0;
-  reopened.initialize = async () => {
-    starts++;
-  };
-  await reopened.init();
-  assert.equal(starts, 1);
-  assert.deepEqual(await reopened.intents.load(f.hostHome), []);
+  const { DesktopHostOwner, HostClient } = require("@areal/client/node");
+  const client = new HostClient();
+  try {
+    await new DesktopHostOwner().connect(client, f.hostHome, binary, { profile: f.profile });
+    assert.equal(client.hostId, f.hostId);
+    const active = await f.active().catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    assert.deepEqual(active, []);
+  } finally {
+    client.close();
+  }
 }
 
 test("empty pending file does not require an existing Host directory", async (t) => {
   const f = await fixture(t);
-  await f.backend.intents.save([]);
-  assert.deepEqual(await f.backend.intents.load(join(f.root, "new-home")), []);
+  await save(join(f.profile, "host-intents.json"), { version: 1, pending: [] });
+  const result = await require("@areal/client/node").hostLifecycle(
+    binary,
+    join(f.root, "new-home"),
+    "status",
+    [],
+    f.profile,
+  );
+  assert.equal(result.state, "absent");
+  await assert.rejects(readFile(join(f.profile, "host-intents.json")), { code: "ENOENT" });
 });
 
 for (const reason of ["ownership", "persistence", "process instance"]) {
-  test("stop rolls back before dispatch on " + reason + " failure and reopens", async (t) => {
+  test("stop refuses before dispatch on " + reason + " failure", async (t) => {
     const f = await fixture(t);
-    let checks = 0;
-    if (reason === "ownership")
-      f.backend.desktopOwner.assertOwned = () => {
-        if (++checks === 2) throw new Error("stale owner");
-      };
-    const save = f.backend.intents.save.bind(f.backend.intents);
-    f.backend.intents.save = async (pending) => {
-      await save(pending);
-      if (pending.length && reason === "persistence") throw new Error("sync failed");
-      if (pending.length && reason === "process instance")
-        [...f.backend.hostReferences.values()][0].processInstance += "changed";
-    };
+    if (reason === "ownership") await f.setGeneration(randomUUID());
+    if (reason === "persistence") await mkdir(join(f.hostHome, "host/lifecycle.json"));
+    if (reason === "process instance") {
+      const path = join(f.hostHome, "host/host.json");
+      await save(path, { ...(await read(path)), pid: 2147483647 });
+    }
     await assert.rejects(f.backend.requestHostStop({ strategy: "cancel" }));
     assert.equal(
       f.calls.some((q) => q.method === "host.stop"),
       false,
     );
-    assert.equal(f.backend.hostReferences.size, 0);
-    await expectReopen(f);
+    assert.equal(f.backend.lifecycleViews.size, 0);
   });
 }
 
 test("settled refusal and verified completion retire their durable stop references", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [], {}, true);
   for (const state of ["blocked", "completed"]) {
     f.setHandler(({ params }) => ({
       ...f.receipt(params.requestId, state),
@@ -2505,7 +2216,7 @@ test("settled refusal and verified completion retire their durable stop referenc
     }));
     const result = await f.backend.requestHostStop({ strategy: "cancel", requestId: randomUUID() });
     assert.equal(result.operation.phase, state);
-    assert.deepEqual(await f.backend.intents.load(f.hostHome), []);
+    assert.deepEqual(await f.active(), []);
   }
   await expectReopen(f);
 });
@@ -2524,13 +2235,9 @@ for (const failure of ["prepare", "apply", "pre-dispatch owner", "pre-dispatch p
     backend.disconnected = () => {
       disconnects++;
     };
-    if (failure === "pre-dispatch persistence") {
-      const save = backend.intents.save.bind(backend.intents);
-      backend.intents.save = async (pending) => {
-        await save(pending);
-        if (pending.length) throw new Error("sync failed");
-      };
-    }
+    if (failure === "pre-dispatch persistence")
+      await mkdir(join(f.hostHome, "host/lifecycle.json"));
+    if (failure === "pre-dispatch owner") await f.setGeneration(randomUUID());
     f.setHandler(({ method, params }) => {
       if (method === "host.operation")
         return { operation: f.operations.get(params.requestId) ?? null };
@@ -2549,10 +2256,6 @@ for (const failure of ["prepare", "apply", "pre-dispatch owner", "pre-dispatch p
         stopRequestId: randomUUID(),
       };
       f.operations.set(params.requestId, receipt);
-      if (failure === "pre-dispatch owner")
-        backend.desktopOwner.assertOwned = () => {
-          throw new Error("stale owner");
-        };
       return receipt;
     });
     await assert.rejects(backend.restartHost());
@@ -2561,7 +2264,9 @@ for (const failure of ["prepare", "apply", "pre-dispatch owner", "pre-dispatch p
       f.calls.filter((q) => q.params.action === "apply").length,
       failure === "apply" ? 1 : 0,
     );
-    assert.deepEqual(await backend.intents.load(f.hostHome), []);
+    if (failure === "pre-dispatch persistence")
+      await require("node:fs/promises").rmdir(join(f.hostHome, "host/lifecycle.json"));
+    if (failure.startsWith("pre-dispatch")) await assert.rejects(f.active(), { code: "ENOENT" });
     await expectReopen(f);
   });
 }
@@ -2595,11 +2300,11 @@ test("cold start consumes a persisted blocked apply without submitting another s
     hostId: f.hostId,
     generation: f.generation,
     pid: process.pid,
-    processInstance: await require("@areal/client/node").processInstance(process.pid),
+    processInstance: await processInstance(process.pid),
     strategy: "cancel",
     update: { action: "apply", version: "0.2.0", digest: "a".repeat(64), prepareId: randomUUID() },
   };
-  await f.backend.intents.save([reference]);
+  await f.importIntent(requestId, reference);
   f.operations.set(requestId, {
     version: 1,
     method: "host.update",
@@ -2612,5 +2317,564 @@ test("cold start consumes a persisted blocked apply without submitting another s
     stopRequestId: randomUUID(),
   });
   await expectReopen(f);
-  assert.ok(f.calls.every((q) => q.method === "hello" || q.method === "host.operation"));
+  assert.ok(
+    f.calls.every((q) =>
+      ["hello", "host.operation", "host.updateStatus", "host.stopState"].includes(q.method),
+    ),
+  );
+});
+
+test("install distinguishes unreachable Host from live activity and identity failures", async (t) => {
+  const f = await fixture(t);
+  const backend = f.backend;
+  const socket = join(backend.options.hostHome, "host/control.sock");
+  assert.equal(await backend.installReadiness(), "blocked", "live but not attached");
+  backend.status.connected = true;
+  backend.serviceStatus = async () => ({ canStop: false });
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = async () => {
+    throw Object.assign(new Error(), { code: "HOST_IDENTITY_CHANGED" });
+  };
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = async () => ({ canStop: true });
+  assert.equal(await backend.installReadiness(), "ready");
+  backend.status.connected = false;
+  await require("node:fs/promises").unlink(socket);
+  assert.equal(await backend.installReadiness(), "offline");
+  assert.equal(await backend.hasUpdateWork(), false);
+  assert.equal(backend.serviceExited, false);
+  assert.ok(
+    f.calls.every((call) =>
+      ["hello", "host.activity", "host.updateStatus", "host.stopState"].includes(call.method),
+    ),
+  );
+});
+
+test("install bounds a hung Host read without replaying or canceling it", async (t) => {
+  const f = await fixture(t);
+  f.backend.status.connected = true;
+  const pending = Promise.withResolvers();
+  f.backend.serviceStatus = () => pending.promise;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const admission = f.backend.installReadiness();
+  t.mock.timers.tick(4000);
+  assert.equal(await admission, "offline");
+  pending.resolve({ canStop: false });
+  assert.deepEqual(f.calls, []);
+});
+
+test("a replacement generation or pending stop cannot inherit offline admission", async (t) => {
+  const { backend } = await fixture(t);
+  backend.status.connected = true;
+  backend.serviceStatus = async () => {
+    backend.desktopOwner.target = { ...backend.desktopOwner.target, generation: randomUUID() };
+    throw Object.assign(new Error(), { code: "ETIMEDOUT" });
+  };
+  assert.equal(await backend.installReadiness(), "blocked");
+  backend.serviceStatus = assert.fail;
+  backend.lifecycleViews.set(randomUUID(), { settled: false });
+  assert.equal(await backend.installReadiness(), "blocked");
+});
+
+test("offline shutdown releases local connections without reconnecting to revoke terminals", async (t) => {
+  const { backend } = await fixture(t);
+  backend.windowLeases = { settle: assert.fail };
+  const closed = [];
+  backend.nativeHost = { close: () => closed.push("host") };
+
+  await backend.shutdown({ offlineInstall: true });
+  assert.deepEqual(closed, ["host"]);
+  assert.equal(backend.desktopOwner.target, undefined);
+});
+
+for (const field of ["connecting", "initializing", "archiving", "handoffs"]) {
+  test(
+    "install blocks " + field + " before and during successful and missing Host probes",
+    async (t) => {
+      const { backend } = await fixture(t);
+      const mark = (active) => {
+        backend[field] =
+          field === "handoffs"
+            ? new Set(active ? [Promise.resolve()] : [])
+            : field === "initializing"
+              ? active
+              : active
+                ? Promise.resolve()
+                : undefined;
+      };
+      await require("node:fs/promises").unlink(join(backend.options.hostHome, "host/control.sock"));
+      mark(true);
+      assert.equal(await backend.installReadiness(), "blocked");
+      mark(false);
+      backend.status.connected = true;
+      for (const failure of [true, false]) {
+        backend.serviceStatus = async () => {
+          mark(true);
+          if (failure) throw Object.assign(new Error(), { code: "ENOENT" });
+          return { canStop: true };
+        };
+        assert.equal(await backend.installReadiness(), "blocked");
+        mark(false);
+      }
+    },
+  );
+}
+
+for (const [condition, method, change, code] of [
+  [
+    "missing capability",
+    "hello",
+    (r) => ({ ...r, capabilities: r.capabilities.filter((c) => c !== "stopStateV1") }),
+    "CAPABILITY_UNAVAILABLE",
+  ],
+  ["different protocol", "hello", (r) => ({ ...r, protocolMajor: 2 }), "HOST_IDENTITY_CHANGED"],
+  [
+    "authentication",
+    "hello",
+    () => ({ __rpcError: { code: "unauthorized", message: "denied" } }),
+    "unauthorized",
+  ],
+  ["stopping", "host.stopState", (r) => ({ ...r, state: "stopping" }), "LIFECYCLE_INCOMPLETE"],
+  ["unsettled", "host.stopState", (r) => ({ ...r, state: "unsettled" }), "LIFECYCLE_INCOMPLETE"],
+  [
+    "stale state",
+    "host.stopState",
+    (r) => ({ ...r, generation: randomUUID() }),
+    "HOST_IDENTITY_CHANGED",
+  ],
+  [
+    "unconfirmed update",
+    "host.updateStatus",
+    () => ({ restartPending: true }),
+    "LIFECYCLE_INCOMPLETE",
+  ],
+]) {
+  test("Rust refuses unsafe v1 attachment on " + condition, async (t) => {
+    const f = await fixture(t, [], {}, false, (name, result) =>
+      name === method ? change(result) : result,
+    );
+    const { hostLifecycle } = require("@areal/client/node");
+    const result = await hostLifecycle(binary, f.hostHome, "ensure-running", [], f.profile);
+    assert.equal(result.code, code);
+    assert.equal(result.outcome, "UNKNOWN");
+    assert.ok(
+      f.calls.every((q) => ["hello", "host.updateStatus", "host.stopState"].includes(q.method)),
+    );
+    await assert.rejects(f.active(), { code: "ENOENT" });
+  });
+}
+
+test("one transport loss authorizes one automatic reconnect without CLI polling", async (t) => {
+  const { backend } = await fixture(t);
+  backend.identity = {};
+  let count = 0;
+  backend.initialize = async () => {
+    count++;
+    throw Object.assign(new Error("unavailable"), { code: "DISCONNECTED" });
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  backend.scheduleReconnect();
+  backend.scheduleReconnect();
+  t.mock.timers.tick(500);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(60000);
+  await new Promise(setImmediate);
+  assert.equal(count, 1);
+  assert.equal(backend.connectionState.state, "unavailable");
+  assert.ok(!backend.reconnectTimer);
+});
+
+for (const failure of [
+  "requestConflict",
+  "methodNotFound",
+  "internalError",
+  "blocked",
+  "disconnect",
+  "lost follow-up",
+]) {
+  test("pre-apply refusal retires its anchor after " + failure, async (t) => {
+    const f = await fixture(t);
+    let lost = false;
+    f.setHandler(({ method, params }, socket) => {
+      if (method === "host.operation") {
+        if (failure === "lost follow-up" && !lost) {
+          lost = true;
+          socket.destroy();
+          return;
+        }
+        return { operation: f.operations.get(params.requestId) ?? null };
+      }
+      assert.equal(method, "host.update");
+      assert.equal(params.action, "prepare");
+      if (failure === "disconnect") return socket.destroy();
+      if (failure !== "blocked")
+        return {
+          __rpcError: {
+            code: failure === "lost follow-up" ? "requestConflict" : failure,
+            message: "refused",
+          },
+        };
+      const receipt = {
+        version: 1,
+        method,
+        action: "prepare",
+        requestId: params.requestId,
+        hostId: f.hostId,
+        generation: f.generation,
+        targetVersion: "0.2.0",
+        state: "blocked",
+        blocker: { reason: "otherOffer" },
+      };
+      f.operations.set(params.requestId, receipt);
+      return receipt;
+    });
+    const id = randomUUID();
+    const result = await f.backend.lifecycleCommand(
+      "settle",
+      [
+        "--intent",
+        "stop-host",
+        "--request-id",
+        id,
+        "--target-version",
+        "0.2.0",
+        "--target-digest",
+        "f".repeat(64),
+      ],
+      f.backend.desktopOwner.target,
+      2000,
+    );
+    assert.equal(result.outcome, "blocked", JSON.stringify(result));
+    assert.equal(result.requestId, id);
+    if (failure === "blocked") assert.equal(result.receipt.blocker.reason, "otherOffer");
+    if (failure === "lost follow-up") assert.equal(lost, true);
+    assert.deepEqual(await f.active(), []);
+    assert.equal((await f.backend.lifecycleCommand("status", [])).outcome, "running");
+    await expectReopen(f);
+    assert.equal(
+      (await f.backend.lifecycleCommand("settle", ["--intent", "quit-interface"])).outcome,
+      "released",
+    );
+    assert.deepEqual(
+      f.calls.filter((r) => r.method === "host.update").map((r) => r.params.action),
+      ["prepare"],
+    );
+  });
+}
+
+test("staged readiness is cache-free and only package handoff requests full verification", async (t) => {
+  const f = await fixture(t, [], {
+    bundleDigest: "a".repeat(64),
+    executableDigest: "b".repeat(64),
+    runtimeVersion: "0.1.0",
+    stagedRuntime: true,
+  });
+  f.backend.desktopOwner.target.bundleDigest = "a".repeat(64);
+  f.backend.status.connected = true;
+  f.setHandler(({ method }) => {
+    assert.equal(method, "host.activity");
+    return { complete: true, projects: [], totalActiveTasks: 1 };
+  });
+  const calls = [];
+  const command = f.backend.lifecycleCommand.bind(f.backend);
+  f.backend.lifecycleCommand = (...args) => {
+    calls.push(args[1]);
+    return command(...args);
+  };
+  assert.equal(await f.backend.installReadiness(), "ready");
+  assert.equal(await f.backend.hasUpdateWork(), false);
+  const admission = await f.backend.lifecycleCommand("settle", ["--intent", "prepare-install"]);
+  assert.equal(admission.outcome, "external");
+  assert.equal(admission.runtime, undefined, "only verified handoff may expose an executable");
+  await assert.rejects(f.backend.packageRuntime());
+  assert.deepEqual(
+    calls.map((args) => args.includes("--verify-runtime")),
+    [false, false, false, true],
+  );
+  assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 0);
+});
+
+for (const activity of [true, false]) {
+  test(
+    "N-1 install uses only negotiated stop capabilities with activity " + activity,
+    async (t) => {
+      const f = await fixture(t, [], {}, true, (name, result) =>
+        name === "hello"
+          ? { ...result, capabilities: ["stopOperations", ...(activity ? ["activity"] : [])] }
+          : result,
+      );
+      f.setHandler(({ method, params }) => {
+        assert.equal(method, "host.stop");
+        assert.equal(params.strategy, "ifIdle");
+        return { ...f.receipt(params.requestId), strategy: "ifIdle" };
+      });
+      const status = await f.backend.lifecycleCommand("status", []);
+      assert.equal(status.live, true);
+      assert.equal(status.activity?.complete ?? null, activity ? true : null);
+      const probe = await f.backend.lifecycleCommand("settle", [
+        "--intent",
+        "prepare-install",
+        "--check-only",
+      ]);
+      assert.equal(probe.readiness, "ready", JSON.stringify(probe));
+      const result = await f.backend.requestHostStop({ strategy: "ifIdle", install: true });
+      assert.equal(result.stopped, true);
+      assert.equal(f.calls.filter((q) => q.method === "host.activity").length, activity ? 3 : 0);
+      assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
+    },
+  );
+}
+
+for (const [install, strategy, settled] of [
+  [false, "cancel", false],
+  [false, "cancel", true],
+  [true, "cancel", false],
+  [true, "ifIdle", false],
+]) {
+  test(`stop ${strategy} uses a fresh ID after ifIdle, install=${install}, settled=${settled}`, async (t) => {
+    const f = await fixture(t, [], {}, true);
+    f.setHandler(({ method, params }) => {
+      if (method === "host.activity") return { complete: true, projects: [], totalActiveTasks: 0 };
+      if (method === "host.operation") return { operation: f.operations.get(params.requestId) };
+      assert.equal(method, "host.stop");
+      if (f.operations.size) return { ...f.receipt(params.requestId), strategy };
+      const receipt = { ...f.receipt(params.requestId, "blocked"), strategy: "ifIdle" };
+      f.operations.set(params.requestId, { ...receipt, hostBlocked: true });
+      return settled ? f.operations.get(params.requestId) : receipt;
+    });
+    const first = await f.backend.requestHostStop({ strategy: "ifIdle", install });
+    assert.equal(f.backend.latestLifecycle.intent, install ? "prepare-install" : "stop-host");
+    assert.equal(f.backend.latestLifecycle.strategy, "ifIdle");
+    assert.equal(f.backend.lifecyclePending, !settled);
+    const second = await f.backend.requestHostStop({ strategy });
+    assert.notEqual(first.operation.requestId, second.operation.requestId);
+    assert.equal(second.stopped, true);
+    assert.equal(f.backend.lifecyclePending, false);
+    assert.deepEqual(
+      f.calls.filter((q) => q.method === "host.stop").map((q) => q.params.strategy),
+      ["ifIdle", strategy],
+    );
+    assert.deepEqual(await f.active(), []);
+  });
+}
+
+for (const offlineInstall of [false, true]) {
+  test("shutdown aborts an in-flight lifecycle child, offline " + offlineInstall, async (t) => {
+    const f = await fixture(t);
+    const started = Promise.withResolvers();
+    f.setHandler(async ({ method }, socket) => {
+      assert.equal(method, "host.stop");
+      started.resolve();
+      await once(socket, "close");
+    });
+    const stop = f.backend.requestHostStop({ strategy: "cancel" });
+    const aborted = assert.rejects(stop, { name: "AbortError" });
+    await Promise.race([started.promise, stop]);
+    await f.backend.shutdown({ offlineInstall });
+    await aborted;
+    assert.equal(f.calls.filter((q) => q.method === "host.stop").length, 1);
+  });
+}
+
+test("missing preparation stays unknown while stopping but a successor can retire it", async (t) => {
+  const f = await fixture(t, [], {}, false, (method, result) =>
+    method === "host.stopState" && result.generation === f.generation
+      ? { ...result, state: "stopping" }
+      : result,
+  );
+  const requestId = randomUUID();
+  await f.importIntent(requestId, {
+    update: {
+      prepareId: randomUUID(),
+      action: "prepare",
+      version: "0.2.0",
+      digest: "f".repeat(64),
+    },
+  });
+  const status = () => f.backend.lifecycleCommand("status", ["--request-id", requestId]);
+  const pending = await status();
+  assert.equal(pending.outcome, "UNKNOWN");
+  assert.equal(pending.settled, false);
+  assert.equal((await f.active())[0].requestId, requestId);
+  await f.setGeneration(randomUUID());
+  const rejected = await status();
+  assert.equal(rejected.outcome, "blocked");
+  assert.equal(rejected.targetGeneration, f.generation);
+  assert.equal((await f.active())[0].requestId, requestId);
+  await expectReopen(f);
+  assert.ok(!f.calls.some((r) => ["host.update", "host.stop"].includes(r.method)));
+});
+
+test("staged install still requires negotiated runtime metadata", async (t) => {
+  const f = await fixture(
+    t,
+    [],
+    {
+      bundleDigest: "a".repeat(64),
+      executableDigest: "b".repeat(64),
+      runtimeVersion: "0.1.0",
+      stagedRuntime: true,
+    },
+    false,
+    (method, result) =>
+      method === "hello" ? { ...result, capabilities: ["stopOperations"] } : result,
+  );
+  const probe = await f.backend.lifecycleCommand("settle", [
+    "--intent",
+    "prepare-install",
+    "--check-only",
+  ]);
+  assert.equal(probe.outcome, "UNKNOWN");
+  assert.equal(probe.code, "CAPABILITY_UNAVAILABLE");
+  assert.ok(f.calls.every((q) => q.method === "hello"));
+});
+
+async function windowTickets(f) {
+  const module = { exports: {} };
+  let ticket;
+  const ipcMain = {
+    handle(name, handler) {
+      assert.equal(name, "areal-native:host-ticket");
+      ticket = handler;
+    },
+  };
+  require("node:vm").runInNewContext(
+    await readFile(join(__dirname, "../app/src/ipc/generated/host-ticket.cjs"), "utf8"),
+    {
+      module,
+      URL,
+      console,
+      require: (name) => (name === "electron" ? { ipcMain } : require(name)),
+    },
+  );
+  const leases = module.exports.registerHostTicket({
+    home: f.hostHome,
+    profile: f.profile,
+    waitForOwner: async () => {},
+    assertOwned: (client) => assert.equal(client.generation, f.generation),
+    trusted: (event) => assert.ok(event.sender),
+  });
+  const issued = [],
+    settled = [];
+  let valid = true;
+  f.setHandler(async ({ method, params }) => {
+    if (method === "web.ticket") {
+      issued.push(params);
+      return {
+        version: 1,
+        hostId: f.hostId,
+        generation: f.generation,
+        websocketUrl: "ws://127.0.0.1:12345/host/socket",
+        origin: params.origin,
+        ticket: "fixture",
+        expiresAt: Date.now() + 30000,
+      };
+    }
+    assert.equal(method, "desktop.core.terminals.settle");
+    settled.push(params.windowEpoch);
+    return { ...params, cleanupConfirmed: valid, terminals: 1 };
+  });
+  return {
+    ticket,
+    leases,
+    issued,
+    settled,
+    setValid: (value) => {
+      valid = value;
+    },
+  };
+}
+
+test("Main binds tickets to WebContents across hide and reload, then settles only destroyed epochs", async (t) => {
+  const f = await fixture(t);
+  const { EventEmitter } = require("node:events");
+  const { ticket, leases, issued, settled, setValid } = await windowTickets(f);
+  const first = new EventEmitter(),
+    second = new EventEmitter();
+  await assert.rejects(ticket({ sender: first }, { windowEpoch: 2 }), /takes no arguments/);
+  await ticket({ sender: first });
+  first.emit("hide");
+  await ticket({ sender: first });
+  await ticket({ sender: second });
+  assert.deepEqual(
+    issued.map((row) => row.windowEpoch),
+    [1, 1, 2],
+  );
+  assert.equal(new Set(issued.map((row) => row.clientInstanceId)).size, 1);
+  assert.deepEqual(settled, []);
+  first.emit("destroyed");
+  await leases.settle();
+  assert.deepEqual(settled.sort(), [1, 2]);
+  await ticket({ sender: second });
+  setValid(false);
+  await assert.rejects(leases.settle(), /清理尚未确认/);
+  setValid(true);
+  await leases.settle();
+  assert.deepEqual(settled, [1, 2, 3, 3]);
+});
+
+for (const unavailable of ["missing descriptor", "changed generation"]) {
+  test("window quit requires original PID exit with " + unavailable, async (t) => {
+    const f = await fixture(t, [], {}, true);
+    const { ticket, leases, settled } = await windowTickets(f);
+    f.backend.windowLeases = leases;
+    await ticket({ sender: new (require("node:events").EventEmitter)() });
+    if (unavailable === "missing descriptor") {
+      await require("node:fs/promises").unlink(join(f.hostHome, "host/host.json"));
+      await assert.rejects(f.backend.prepareQuit(), { code: "ENOENT" });
+      await f.exit();
+    } else {
+      await f.setGeneration(randomUUID());
+    }
+    await f.backend.prepareQuit();
+    await leases.settle();
+    assert.deepEqual(settled, []);
+  });
+}
+
+test("Main applies verified Host settings while no renderer is subscribed", async () => {
+  const source = await readFile(join(__dirname, "../app/src/core/main.cjs"), "utf8");
+  const effects = [];
+  const settings = {
+    showInMenuBar: false,
+    betaUpdates: true,
+    snapShot: { enabled: true },
+    httpProxy: "http://localhost:8123",
+  };
+  const context = {
+    setImmediate,
+    console,
+    publishPending: false,
+    diagnosticTopology: undefined,
+    appliedNetworkPolicyKey: undefined,
+    backend: {
+      snapshot: () => ({
+        connection: { state: "ready" },
+        networkSettingsVerified: true,
+        library: { settings },
+      }),
+    },
+    quitCoordinator: { isQuitting: () => false },
+    diagnostics: { record() {} },
+    refreshHostMenu() {},
+    menuBar: { sync: (v) => effects.push(["menu", v]), snapshot() {} },
+    snapShots: { configure: (v) => effects.push(["snap", v]) },
+    updates: { setChannel: (v) => effects.push(["channel", v]) },
+    syncDesktopNetworkPolicies: async (v) => effects.push(["network", v]),
+    networkPolicyCoordinator: { snapshot() {} },
+    windowController: { getWindow() {}, publishNativeState() {} },
+    recallCoordinator: { getState() {} },
+  };
+  const functions = source.slice(
+    source.indexOf("  function desktopSnapshot()"),
+    source.indexOf("  app\n    .whenReady()"),
+  );
+  require("node:vm").runInNewContext(functions + "\npublish()", context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(effects.sort(), [
+    ["channel", true],
+    ["menu", false],
+    ["network", settings],
+    ["snap", settings.snapShot],
+  ]);
 });

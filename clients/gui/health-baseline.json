@@ -17,7 +17,7 @@
     "owner": "app/src packages ../../schemas"
   },
   "mainSourceLines": {
-    "value": 24236,
+    "value": 9848,
     "direction": "down",
     "owner": "app/src"
   },
@@ -127,7 +127,8 @@
     "owner": "scripts/test-manifest.json"
   },
   "$sourceCaps": {
-    "app/src/core/agent-dialog-presentation.cjs": 183,
+    "packages/client/src/node/desktop-intent.ts": 0,
+    "app/src/core/agent-dialog-presentation.cjs": 0,
     "app/src/core/browser-host-request.cjs": 101,
     "app/src/core/browser-navigation.cjs": 51,
     "app/src/core/browser-network.cjs": 224,
@@ -137,18 +138,19 @@
     "app/src/core/desktop-executables.cjs": 0,
     "app/src/core/desktop-ipc.cjs": 120,
     "app/src/core/external-cua.cjs": 0,
-    "app/src/core/file-open.cjs": 291,
-    "app/src/core/gui-resource-contract.cjs": 47,
-    "app/src/core/host-lifecycle.cjs": 115,
+    "app/src/core/file-open.cjs": 158,
+    "app/src/core/gui-resource-contract.cjs": 0,
+    "app/src/core/host-lifecycle.cjs": 0,
     "app/src/core/host-prerequisites.cjs": 90,
     "app/src/core/host-quit.cjs": 76,
     "app/src/core/legacy-desktop-recovery.cjs": 0,
     "app/src/core/legacy-service-cancel.cjs": 0,
     "app/src/core/lifecycle.cjs": 0,
-    "app/src/core/main.cjs": 1834,
+    "app/src/core/main.cjs": 830,
     "app/src/core/mcp-apps-images.cjs": 0,
     "app/src/core/mcp-form-resources.cjs": 245,
     "app/src/core/menu-bar.cjs": 68,
+    "app/src/core/native-host-transport.ts": 143,
     "app/src/core/plugin-archives.cjs": 62,
     "app/src/core/preload.cjs": 309,
     "app/src/core/preview-native/actions.cjs": 756,
@@ -186,10 +188,10 @@
     "app/src/core/preview/observation-state.cjs": 47,
     "app/src/core/preview/tool-contract.cjs": 0,
     "app/src/core/preview/urls.cjs": 23,
-    "app/src/core/proxy-relay.cjs": 97,
+    "app/src/core/proxy-relay.cjs": 0,
     "app/src/core/relay-legacy-guard.cjs": 0,
     "app/src/core/service-control.cjs": 0,
-    "app/src/core/service-client.cjs": 1575,
+    "app/src/core/service-client.cjs": 1101,
     "app/src/core/service-command-compatibility.cjs": 47,
     "app/src/core/service-config.cjs": 85,
     "app/src/core/service-connection.cjs": 0,
@@ -804,7 +806,6 @@
     "renderer/src/workspace-file-tree/hierarchyGuides.ts": 15
   },
   "$mainNativeSources": {
-    "app/src/core/agent-dialog-presentation.cjs": "Electron JavaScript dialog presentation and callback teardown",
     "app/src/core/browser-host-request.cjs": "Validate identity and failure envelopes at the native browser tool boundary",
     "app/src/core/browser-navigation.cjs": "Electron WebContents navigation completion observation",
     "app/src/core/browser-network.cjs": "Chromium request isolation for embedded pages and product control endpoints",
@@ -868,7 +869,7 @@
     "app/src/update/package-users.cjs": "Electron application update installation, Squirrel readiness and package occupancy"
   },
   "mainBusinessLines": {
-    "value": 7557,
+    "value": 5410,
     "direction": "down",
     "owner": "app/src"
   },

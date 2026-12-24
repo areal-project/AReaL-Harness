@@ -1,4 +1,6 @@
 use super::*;
+#[path = "workspace_media.rs"]
+mod media;
 use hyper::{Method, StatusCode};
 use serde::{
     Deserialize, Deserializer,
@@ -205,6 +207,9 @@ pub(super) async fn request(
     request: Request<Incoming>,
 ) -> Response<Full<Bytes>> {
     let path = request.uri().path().to_owned();
+    if path == "/host/media" {
+        return media::request(host, endpoint, request).await;
+    }
     if path.starts_with("/host/auth/") {
         if (path == "/host/auth/surface-ticket" && request.headers().contains_key("cookie"))
             || request.method() != Method::POST
@@ -248,6 +253,8 @@ pub(super) async fn request(
                         .authenticate(&endpoint.origin, &params)?;
                     let mut ticket = host.loopback.mint_ticket(
                         LocalWebTicketParams {
+                            client_instance_id: None,
+                            window_epoch: None,
                             origin: endpoint.origin.clone(),
                             expected_generation: host.identity.generation.clone(),
                             profile: None,

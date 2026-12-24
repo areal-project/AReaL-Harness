@@ -12,8 +12,8 @@ const binary = resolve(
   process.env.AREAL_CORE_BIN || join(__dirname, "../../../target/debug/areal"),
 );
 
-async function waitFor(read, message) {
-  const end = Date.now() + 30000;
+async function waitFor(read, message, timeout = 30000) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (await read()) return;
     await delay(50);
@@ -52,6 +52,8 @@ async function fixture(t) {
     } finally {
       cleanup.close();
     }
+    const { makeFixtureDirectoriesWritable } = await import("./application-cleanup.mjs");
+    await makeFixtureDirectoriesWritable(home);
     await rm(home, { recursive: true, force: true });
   });
   return { home, original, client };
@@ -116,14 +118,51 @@ exec ${JSON.stringify(binary)} "$@"
   assert.equal(owner.target.generation, f.original.generation);
 });
 
-test("desktop refusal settlement matches the Host lifecycle vectors", () => {
+test("Rust status projects the shared refusal vectors for Desktop", async (t) => {
   const vectors = require("../../../schemas/host-lifecycle-contract-vectors.json");
-  const { isSettledHostRefusal } = require("../app/src/core/host-lifecycle.cjs");
-  const { completedStop } = require("../app/src/core/host-lifecycle.cjs");
+  const { completedStop } = require("./support/host-cleanup.cjs");
+  const { hostLifecycle } = require("@areal/client/node");
   for (const row of vectors.completedStop)
     assert.equal(completedStop(row.receipt), row.expected, row.name);
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "agu-vectors-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const save = (file, value) => writeFile(join(home, file), JSON.stringify(value), { mode: 0o600 });
+  await mkdir(join(home, "host/operations"), { recursive: true, mode: 0o700 });
+  const hostId = randomUUID(),
+    generation = randomUUID();
+  await save("host/identity.json", hostId);
+  await save("host.lock", {});
   for (const row of vectors.settledRefusal) {
-    assert.equal(isSettledHostRefusal(row.receipt), row.expected, row.name);
+    const { requestId, strategy } = row.receipt;
+    const receipt = { ...row.receipt, hostId, generation };
+    for (const target of receipt.projects ?? []) {
+      const { projectId, serviceId, serviceGeneration, requestId } = target;
+      target.receipt = {
+        version: 1,
+        projectId,
+        serviceId,
+        serviceGeneration,
+        requestId,
+        strategy,
+        ...target.receipt,
+      };
+    }
+    const key = require("node:crypto").createHash("sha256").update(requestId).digest("hex");
+    await save("host/operations/" + key + ".json", { receipt });
+    await save("host/lifecycle.json", [
+      {
+        home,
+        requestId,
+        strategy,
+        targetHostId: hostId,
+        targetGeneration: generation,
+        intent: "stop-host",
+        pid: process.pid,
+        processInstance: process.pid + "@test",
+      },
+    ]);
+    const result = await hostLifecycle(binary, home, "status");
+    assert.equal(result.outcome === "blocked", row.expected, row.name);
   }
 });
 
@@ -139,45 +178,41 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
   const backend = new SharedCoreBackend(options);
   await backend.desktopOwner.connect(f.client, f.home, binary);
   f.client.close();
-  const original = HostClient.prototype.stop;
-  let pendingBeforeExit;
-  const save = backend.intents.save.bind(backend.intents);
-  backend.intents.save = async (pending) => {
-    if (pending.length) pendingBeforeExit = structuredClone(pending);
-    await save(pending);
-  };
+  const command = backend.lifecycleCommand.bind(backend);
   let dispatches = 0;
-  t.mock.method(HostClient.prototype, "stop", async function (...args) {
+  let id;
+  backend.lifecycleCommand = async (...args) => {
+    const reply = await command(...args);
+    assert.equal(reply.stopped, true);
+    id = reply.requestId;
     dispatches++;
-    await original.apply(this, args);
-    this.close();
     throw new Error("response lost");
-  });
-  const result = await backend.requestHostStop({ strategy: "cancel" });
-  assert.equal(result.stopped, true);
+  };
+  await assert.rejects(backend.requestHostStop({ strategy: "cancel" }), /response lost/);
+  const read = async (path) =>
+    JSON.parse(await require("node:fs/promises").readFile(join(f.home, path), "utf8"));
+  const original = await read("host/lifecycle/" + id + ".json");
+  assert.equal(original.targetGeneration, f.original.generation);
+  assert.deepEqual(await read("host/lifecycle.json"), []);
   await f.client.connectOrStart(f.home, binary);
   assert.notEqual(f.client.generation, f.original.generation);
-  assert.deepEqual(await backend.intents.load(f.home), []);
   assert.equal((await f.client.stopState()).state, "attachable");
   const successor = f.client.identity.pid;
-  const secondStop = await original.call(f.client, randomUUID(), f.client.generation, "cancel");
+  const secondStop = await f.client.stop(randomUUID(), f.client.generation, "cancel");
   assert.equal(secondStop.state, "completed");
   f.client.close();
   await waitFor(() => !alive(successor), "second generation must exit");
-  // 模拟 G1 完成停止后、Main 持久化清理之前崩溃，此时 G2 已覆盖 service-run 的最近退出。
-  await save(pendingBeforeExit);
+  // 模拟停机后、原引用归档前 CLI 崩溃。后继已覆盖最近一代退出证明。
+  await writeFile(join(f.home, "host/lifecycle.json"), JSON.stringify([original]), { mode: 0o600 });
   const reopened = new SharedCoreBackend(options);
-  await reopened.init({ automatic: true });
-  assert.equal(reopened.hostReceipts.get(result.operation.requestId).state, "completed");
-  assert.equal(
-    reopened.hostReferences.get(result.operation.requestId).generation,
-    f.original.generation,
-  );
-  assert.equal(dispatches, 1);
-  assert.deepEqual(await reopened.intents.load(f.home), []);
-  reopened.initialize = async () => {
-    await reopened.desktopOwner.connect(f.client, f.home, binary);
+  reopened.initialize = async ({ recover }) => {
+    await reopened.desktopOwner.connect(f.client, f.home, binary, { automatic: recover });
   };
+  await reopened.init({ automatic: true });
+  assert.equal(reopened.latestLifecycle.stopped, true);
+  assert.equal(reopened.latestLifecycle.targetGeneration, f.original.generation);
+  assert.equal(dispatches, 1);
+  assert.deepEqual(await read("host/lifecycle.json"), []);
   await reopened.init();
   assert.equal((await f.client.stopState()).state, "attachable");
 });
@@ -274,30 +309,26 @@ for (const failure of [
   test("attach refuses " + failure + " without stopping or starting another Host", async (t) => {
     const { DesktopHostOwner } = require("@areal/client/node");
     const f = await fixture(t);
-    const connect = f.client.connect.bind(f.client);
-    f.client.connect = async (home) => {
-      if (failure === "authentication")
-        throw Object.assign(new Error("auth failed"), { code: "EACCES" });
-      const hello = await connect(home);
-      if (failure === "missing-capability")
-        f.client.capabilities = f.client.capabilities.filter((cap) => cap !== "guiImport");
-      if (failure === "wrong-major") throw new Error("versionMismatch");
-      return hello;
-    };
-    if (["stopping", "unsettled"].includes(failure))
-      f.client.stopState = async () => ({ ...f.original, state: failure });
-    if (failure === "update")
-      f.client.request = (() => {
-        const send = f.client.request.bind(f.client);
-        return (name, args) =>
-          name === "host.updateStatus" ? { restartPending: true } : send(name, args);
-      })();
-    f.client.stop = assert.fail;
-    const owner = new DesktopHostOwner(undefined, assert.fail);
-    await assert.rejects(
-      owner.connect(f.client, f.home, binary),
-      /guiImport|正在停止|auth failed|versionMismatch/,
+    const wrapper = join(f.home, "refused");
+    const code =
+      failure === "missing-capability"
+        ? "CAPABILITY_UNAVAILABLE"
+        : failure === "wrong-major" || failure === "authentication"
+          ? "HOST_IDENTITY_CHANGED"
+          : "LIFECYCLE_INCOMPLETE";
+    await writeFile(
+      wrapper,
+      `#!/bin/sh
+[ "$1 $2" = "host ensure-running" ] || exit 1
+case "$*" in *--attach-only*) ;; *) exit 1 ;; esac
+echo '{"outcome":"UNKNOWN","code":"${code}"}'
+`,
+      { mode: 0o700 },
     );
+    f.client.connect = assert.fail;
+    f.client.stop = assert.fail;
+    const owner = new DesktopHostOwner(undefined, () => false);
+    await assert.rejects(owner.connect(f.client, f.home, wrapper), { code });
     assert.equal(owner.authenticated, false);
     assert.equal(alive(f.original.pid), true);
   });
@@ -389,4 +420,156 @@ test("owner EOF while waiting for host.lock leaves the standalone generation ali
   assert.equal((await exit)[0], 0);
   await f.client.connect(f.home);
   assert.equal(f.client.generation, f.original.generation);
+});
+
+async function spawnedHost(t) {
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "ah-quit-")));
+  const web = join(home, "web");
+  await mkdir(web);
+  await writeFile(join(web, "index.html"), "<main>isolated Host</main>");
+  const host = spawn(binary, ["host", "run"], {
+    env: { HOME: home, AREAL_HARNESS_HOME: home, AREAL_WEB_UI_ROOT: web },
+    stdio: "ignore",
+  });
+  const client = new HostClient();
+  await once(host, "spawn").catch(async (error) => {
+    await rm(home, { recursive: true, force: true });
+    throw error;
+  });
+  const done = once(host, "exit");
+  t.after(async () => {
+    client.close();
+    if (host.exitCode === null && host.signalCode === null) host.kill();
+    await done;
+    await rm(home, { recursive: true, force: true });
+  });
+  await waitFor(
+    () => require("node:fs").existsSync(join(home, "host/host.json")),
+    "Host did not start",
+    15000,
+  );
+  return { home, host, client };
+}
+
+test("application quit settles within four seconds after authenticated Host SIGKILL", async (t) => {
+  const { hostLossQuit } = require("./support/lifecycle-fault-matrix.mts");
+  const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
+  const { quitFixture } = require("./support/quit-fixture.cjs");
+  const { home, host, client } = await spawnedHost(t);
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => home },
+    home,
+    hostHome: home,
+    guiProfile: home,
+    binary,
+  });
+  await backend.desktopOwner.connect(client, home, binary);
+  const f = quitFixture({ backend });
+  const result = await hostLossQuit(host, client.identity.pid, () => f.context.requestQuit());
+  assert.deepEqual(result, { stopped: false, quitting: true });
+  assert.ok(backend.disposed && f.context.exitReady);
+  assert.deepEqual(f.dialogs, []);
+});
+
+test("loopback serves a complete response after keep-alive idle time", async (t) => {
+  const { loopbackKeepAlive } = require("./support/lifecycle-fault-matrix.mts");
+  const { Agent, get } = require("node:http");
+  const { readFile } = require("node:fs/promises");
+  const { home, client } = await spawnedHost(t);
+  await client.connect(home);
+  const endpoint = JSON.parse(await readFile(join(home, "host/endpoint.json"), "utf8"));
+  assert.equal(endpoint.generation, client.generation);
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  await loopbackKeepAlive(async () => {
+    const response = await new Promise((resolve, reject) => {
+      get(endpoint.origin, { agent }, resolve).on("error", reject);
+    });
+    assert.equal(response.statusCode, 200);
+    let body = "";
+    for await (const chunk of response) body += chunk;
+    assert.ok(response.complete);
+    assert.equal(body, "<main>isolated Host</main>");
+    return body;
+  });
+});
+
+test("project Core restart revokes the old lease and admits the successor", async (t) => {
+  const { projectCoreRestart } = require("./support/lifecycle-fault-matrix.mts");
+  const { GuiSourceSession } = require("@areal/client/gui-source");
+  const { home, client } = await fixture(t);
+  const source = {
+    profile: join(home, "profile"),
+    coreHome: join(home, "core"),
+    legacyServiceHome: home,
+  };
+  const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
+  const workspace = join(home, "workspace");
+  const user = join(home, "user");
+  await mkdir(workspace);
+  await client.connect(home);
+  try {
+    await owner.init({ deferCredentials: true });
+    const { options } = await owner.prepareNative(
+      {
+        binary,
+        home: source.coreHome,
+        guiProfile: source.profile,
+        hostHome: home,
+        harnessHome: home,
+        userHome: user,
+        configHome: user,
+      },
+      {},
+    );
+    const { sourceId } = owner;
+    owner.client.desktopCoreEvent = () => {};
+    const { attachmentId } = await owner.client.request("desktop.core.subscribe", {
+      sourceId,
+      options,
+    });
+    const call = (call, params) =>
+      client.request("desktop.core.call", { attachmentId, call, params });
+    await call("worktree.project.add", { root: workspace });
+    const { projectId } = (await client.status()).projects.find(
+      ({ registration }) => registration.workspace === workspace,
+    ).registration;
+    let service = (await client.ensureProject(randomUUID(), projectId)).service;
+    await projectCoreRestart(
+      async () => {
+        const { coreGeneration, lease } = await call("core.attach", { sourceId, projectId });
+        assert.equal(coreGeneration, service.generation);
+        return { projectId, generation: coreGeneration, lease };
+      },
+      async () => {
+        const stopped = await client.stopProject(
+          randomUUID(),
+          projectId,
+          service.generation,
+          "cancel",
+        );
+        assert.equal(stopped.state, "completed");
+        service = (await client.ensureProject(randomUUID(), projectId)).service;
+      },
+      async (lease) => {
+        try {
+          await call("core.request", {
+            sourceId,
+            projectId,
+            lease,
+            method: "areal/server/status",
+            params: {},
+          });
+          return true;
+        } catch (error) {
+          if (error.code === "scheduleHostUnavailable") return false;
+          throw error;
+        }
+      },
+    );
+  } finally {
+    owner.close();
+  }
 });

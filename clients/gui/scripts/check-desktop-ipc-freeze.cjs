@@ -92,6 +92,25 @@ function main() {
       : null;
     if (rebaseline?.base === base)
       added = added.filter((entry) => !(rebaseline.ipcAdded ?? []).includes(entry));
+    const contract = fs.readFileSync(
+      path.join(root, workbench, "client/desktop-contract.ts"),
+      "utf8",
+    );
+    if (contract.includes("areal-core:terminal-process")) added.push("retired terminal IPC");
+    const nativePath = path.join(root, "clients/gui/app/src/core/native-host-transport.ts");
+    if (fs.existsSync(nativePath)) {
+      const native = fs.readFileSync(nativePath, "utf8");
+      // 一个事件订阅和一个逐请求创建、finally 关闭的客户端。
+      if (
+        (native.match(/new +HostClient *[(]/g) ?? []).length > 2 ||
+        /desktop[.]core[.]callback|onCallback|shell[.]subscribe|ShellView/.test(native)
+      )
+        added.push("retired native callback or duplicate Host transport");
+    }
+    const { bridge } = require(
+      path.join(root, workbench, "client/desktop-contract/shell-capabilities.ts"),
+    );
+    if (Object.keys(bridge).length > 45) added.push("desktop bridge grew past 45 members");
     if (added.length) {
       console.error(`Desktop IPC freeze violation against ${base}:\n${added.sort().join("\n")}`);
       process.exitCode = 1;

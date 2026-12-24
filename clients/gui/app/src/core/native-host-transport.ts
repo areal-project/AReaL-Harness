@@ -1,156 +1,96 @@
-import { assertAttachable, HostClient } from "@areal/client/node";
-import { HostClient as ReadClient, readHostBootstrap, type ShellView } from "@areal/client";
-import { connectWebSocket } from "../../../packages/client/src/websocket.js";
-import WebSocket from "ws";
+import { kill } from "node:process";
+import { HostClient } from "@areal/client/node";
+import {
+  readMainOsSettings,
+  type MainOsSettings,
+} from "@areal/workbench/desktop-contract/library-media";
 type Fields = Record<string, unknown>;
 const record = (value: unknown): value is Fields =>
   !!value && typeof value === "object" && !Array.isArray(value);
-const networkKeys = ["httpProxy", "httpProxyNoProxy", "httpProxyCaCertPath"] as const;
-type NetworkSettings = Record<(typeof networkKeys)[number], string>;
-const networkSettings = (value: unknown): value is NetworkSettings =>
-  record(value) &&
-  Object.keys(value).length === networkKeys.length &&
-  networkKeys.every((key) => typeof value[key] === "string" && value[key].length <= 4096);
-
-/** 原生功能与Renderer复用Host的shell基线、增量与身份校验。 */
-export async function createNativeShellTransport(options: {
-  home: string;
-  profile: string;
-  hostId: string;
-  generation: string;
-  onShell: (shell: ShellView) => void;
-  onClosed: () => void;
-}) {
-  let closed = false;
-  const clientOptions = {
-    origin: "areal-ui://app",
-    bootstrap: async () => {
-      const local = new HostClient();
-      try {
-        await local.connect(options.home);
-        if (local.hostId !== options.hostId || local.generation !== options.generation)
-          throw new Error("Original native Host changed");
-        const ticket = readHostBootstrap(
-          await local.request("web.ticket", {
-            origin: "areal-ui://app",
-            expectedGeneration: options.generation,
-            profile: options.profile,
-          }),
-        );
-        if (ticket.hostId !== options.hostId || ticket.generation !== options.generation)
-          throw new Error("Original native Host ticket changed");
-        return ticket;
-      } finally {
-        local.close();
-      }
-    },
-  };
-  const reads = new ReadClient({
-    ...clientOptions,
-    transport: ({ current, signal, onEvent }) =>
-      connectWebSocket(
-        clientOptions,
-        current,
-        signal,
-        onEvent,
-        () => {
-          if (closed) return;
-          close();
-          options.onClosed();
-        },
-        (url) =>
-          new WebSocket(url, { origin: clientOptions.origin }) as unknown as globalThis.WebSocket,
-      ),
-  });
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    reads.close();
-  };
-  reads.subscribe(() => {
-    if (reads.snapshot().connection === "offline" && !closed) {
-      close();
-      options.onClosed();
-    }
-  });
-  reads.subscribeReads(() => {
-    const shell = reads.readsSnapshot().shell;
-    if (!closed && shell.state === "fresh") options.onShell(shell.value.snapshot);
-  });
-  await reads.retry();
-  if (closed || reads.readsSnapshot().shell.state !== "fresh") {
-    close();
-    throw new Error("Native Host shell unavailable");
+// 失联本身不能证明原进程已退出。PID 被复用或没有访问权限时继续等待原回执。
+export function previousHostExited(
+  previous: { pid?: number } | undefined,
+  successor?: { pid?: number },
+) {
+  const pid = previous?.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return false;
+  if (
+    successor &&
+    (typeof successor.pid !== "number" ||
+      !Number.isSafeInteger(successor.pid) ||
+      successor.pid <= 1 ||
+      successor.pid === pid)
+  )
+    return false;
+  try {
+    kill(pid, 0);
+    return false;
+  } catch (error) {
+    return record(error) && error.code === "ESRCH";
   }
-  return { close };
 }
-export type DesktopCallback = {
-  sourceId: string;
-  projectId: string;
-  guiProjectId: string;
-  workspacePath: string;
-  lease: string;
-  coreInstanceId: string;
-  coreGeneration: string;
-  connectionId: string;
-  method: string;
-  params: unknown;
-  coreRequestId: unknown;
-};
 
-/** Main只持有原生附件；Host创建的租约无需Node投影预先登记。 */
+/** 常驻订阅只接收系统事件。短连接共享原附件身份，不能跟随 Host 换代。 */
 export async function createNativeHostTransport(options: {
   home: string;
   sourceId: string;
+  signal?: AbortSignal;
   assertOwned?: (client: HostClient) => void;
   launch: unknown;
   environmentCredentials?: Record<string, string>;
-  onCallback?: (frame: DesktopCallback, signal: AbortSignal) => Promise<unknown>;
-  onEvent?: (frame: Fields) => void;
   onNotice?: (notice: unknown) => void;
-  onNetworkSettings?: (settings: NetworkSettings) => void;
+  onNetworkSettings?: (settings: MainOsSettings) => void;
   onClosed: () => void;
 }) {
   const events = new HostClient({ desktopCore: true });
-  const calls = new HostClient({ desktopCore: true });
-  const replies = new HostClient({ desktopCore: true });
-  const pending = new Map<
-    string,
-    { lease: string; coreRequestId: unknown; controller: AbortController }
-  >();
+  const active = new Set<HostClient>();
   const early: unknown[] = [];
   let earlyBytes = 0;
+  let ready = false;
   let attachment = "",
     closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    for (const entry of pending.values()) entry.controller.abort();
-    pending.clear();
     early.length = 0;
     events.close();
-    calls.close();
-    replies.close();
-    options.onClosed();
+    for (const client of active) client.close();
+    if (ready) options.onClosed();
+  };
+  const rpc = async (method: "desktop.core.call" | "desktop.command", params: Fields) => {
+    let client: HostClient | undefined;
+    try {
+      // 只有发出业务请求之前的失败才能证明没有写入。
+      try {
+        if (closed) throw new Error("Native desktop attachment disconnected");
+        client = new HostClient({ desktopCore: true });
+        active.add(client);
+        await client.connect(options.home);
+        if (closed) throw new Error("Native desktop attachment disconnected");
+        if (client.hostId !== events.hostId || client.generation !== events.generation)
+          throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+        options.assertOwned?.(client);
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          outcome: { kind: "noMutation" },
+          submissionUnknown: false,
+        });
+      }
+      return await client.request(method, { attachmentId: attachment, ...params });
+    } finally {
+      if (client) {
+        active.delete(client);
+        client.close();
+      }
+    }
   };
   try {
-    await Promise.all([
-      events.connect(options.home),
-      calls.connect(options.home),
-      replies.connect(options.home),
-    ]);
-    if (
-      calls.hostId !== events.hostId ||
-      replies.hostId !== events.hostId ||
-      calls.generation !== events.generation ||
-      replies.generation !== events.generation
-    )
-      throw new Error("Host changed during desktop attachment");
-    for (const client of [events, calls, replies]) {
-      options.assertOwned?.(client);
-      client.desktopCoreClosed = close;
-    }
-    if (options.assertOwned) await assertAttachable(calls);
+    options.signal?.throwIfAborted();
+    options.signal?.addEventListener("abort", close, { once: true });
+    await events.connect(options.home);
+    options.signal?.throwIfAborted();
+    options.assertOwned?.(events);
+    events.desktopCoreClosed = close;
     const handleEvent = (value: unknown) => {
       if (!record(value) || value.attachmentId !== attachment || !record(value.event))
         return close();
@@ -160,71 +100,12 @@ export async function createNativeHostTransport(options: {
         return;
       }
       if (frame.event === "host.networkSettings") {
-        if (!networkSettings(frame.settings)) return close();
-        options.onNetworkSettings?.(frame.settings);
+        const settings = readMainOsSettings(frame.settings);
+        if (!settings) return close();
+        options.onNetworkSettings?.(settings);
         return;
       }
-      if (frame.event === "core.event") {
-        if (typeof frame.lease !== "string" || typeof frame.method !== "string") return close();
-        for (const entry of pending.values())
-          if (
-            entry.lease === frame.lease &&
-            (frame.method === "host/connectionClosed" ||
-              (frame.method === "areal/tool/cancelled" &&
-                record(frame.params) &&
-                String(frame.params.requestId) === String(entry.coreRequestId)))
-          )
-            entry.controller.abort();
-        options.onEvent?.(frame);
-        return;
-      }
-      if (
-        frame.event !== "core.callback" ||
-        frame.sourceId !== options.sourceId ||
-        typeof frame.requestId !== "string" ||
-        ![
-          "projectId",
-          "guiProjectId",
-          "workspacePath",
-          "lease",
-          "coreInstanceId",
-          "coreGeneration",
-          "connectionId",
-          "method",
-        ].every((key) => typeof frame[key] === "string" && frame[key] !== "") ||
-        pending.has(frame.requestId)
-      )
-        return close();
-      const id = frame.requestId;
-      const entry = {
-        lease: String(frame.lease),
-        coreRequestId: frame.coreRequestId,
-        controller: new AbortController(),
-      };
-      pending.set(id, entry);
-      void Promise.resolve()
-        .then(async () => {
-          let response: { result: unknown } | { error: { message: string } };
-          try {
-            if (!options.onCallback) throw Error("Desktop tool unavailable");
-            const result = await options.onCallback(
-              frame as DesktopCallback,
-              entry.controller.signal,
-            );
-            if (entry.controller.signal.aborted) throw new Error("Desktop callback owner changed");
-            response = { result };
-          } catch {
-            response = { error: { message: "Desktop tool unavailable" } };
-          }
-          if (!closed)
-            await replies.request("desktop.core.callback", {
-              attachmentId: attachment,
-              requestId: id,
-              ...response,
-            });
-        })
-        .catch(close)
-        .finally(() => pending.delete(id));
+      close();
     };
     events.desktopCoreEvent = (value: unknown) => {
       if (attachment) return handleEvent(value);
@@ -248,30 +129,26 @@ export async function createNativeHostTransport(options: {
       throw new Error("Invalid native desktop attachment");
     attachment = result.attachmentId;
     if (result.networkSettings !== undefined) {
-      if (!networkSettings(result.networkSettings))
-        throw new Error("Invalid native network settings");
-      options.onNetworkSettings?.(result.networkSettings);
+      const settings = readMainOsSettings(result.networkSettings);
+      if (!settings) throw new Error("Invalid native network settings");
+      options.onNetworkSettings?.(settings);
     }
     for (const event of early.splice(0)) {
       if (closed) break;
       handleEvent(event);
     }
     if (closed) throw new Error("Native desktop attachment disconnected during subscription");
+    ready = true;
     return {
       hostId: events.hostId,
       generation: events.generation,
       pid: events.identity?.pid,
-      call: (call: string, params: unknown) => {
-        if (closed) return Promise.reject(new Error("Native desktop attachment disconnected"));
-        return calls.request("desktop.core.call", { attachmentId: attachment, call, params });
-      },
-      command: (command: string, request: unknown) => {
-        if (closed) return Promise.reject(new Error("Native desktop attachment disconnected"));
-        return calls.request("desktop.command", {
-          attachmentId: attachment,
-          command: { command, request },
-        });
-      },
+      call: (
+        call: "workspace.resolve" | "worktree.project.add" | "resources.command",
+        params: unknown,
+      ) => rpc("desktop.core.call", { call, params }),
+      command: (command: "manage" | "projectless", request: unknown) =>
+        rpc("desktop.command", { command: { command, request } }),
       close,
       get closed() {
         return closed;
@@ -280,52 +157,7 @@ export async function createNativeHostTransport(options: {
   } catch (error) {
     close();
     throw error;
-  }
-}
-
-/** 只连接既有Host，退出前撤销原GUI来源的终端连接。 */
-export async function closeGuiHostTerminals(options: Fields): Promise<boolean> {
-  if (
-    typeof options.hostHome !== "string" ||
-    typeof options.guiProfile !== "string" ||
-    typeof options.generation !== "string" ||
-    typeof options.home !== "string" ||
-    typeof options.harnessHome !== "string"
-  )
-    return false;
-  const client = new HostClient();
-  try {
-    await client.connect(options.hostHome);
-    if (client.generation !== options.generation || client.hostId !== options.hostId) return false;
-    const state: unknown = await client.sourceState({
-      profile: options.guiProfile,
-      coreHome: options.home,
-      // 过渡：到 0.2.0 删；停机导入仍按原来源摘要核对旧目录。
-      legacyServiceHome: options.harnessHome,
-    });
-    if (!record(state) || typeof state.sourceId !== "string") return false;
-    await client.request("desktop.core.terminals.close", { sourceId: state.sourceId });
-    return true;
   } finally {
-    client.close();
-  }
-}
-
-/** 原生外壳只持有停止前的Host终端撤销句柄，不创建Core连接池。 */
-export class NativeTerminalOwners {
-  closed = false;
-  static forOwner(owner: {
-    options: Fields;
-    home: string;
-    desktopOwner: { target?: { hostId: string; generation: string } };
-  }) {
-    return new NativeTerminalOwners({
-      options: () => ({ ...owner.options, ...owner.desktopOwner.target, home: owner.home }),
-    });
-  }
-  constructor(private options: { options: () => Fields }) {}
-  close() {
-    this.closed = true;
-    void closeGuiHostTerminals(this.options.options()).catch(() => {});
+    options.signal?.removeEventListener("abort", close);
   }
 }

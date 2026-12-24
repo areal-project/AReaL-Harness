@@ -50,7 +50,7 @@ function registerUiProtocol(guiRoot) {
           "Content-Type": mime[extname(path)] ?? "application/octet-stream",
           // Host 换代可以分配新端口，回环连接仍须原代际的一次性票据。
           "Content-Security-Policy":
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; frame-src 'none'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*/host/media; worker-src 'self' blob:; object-src 'none'; frame-src 'none'",
         },
       });
     } catch {

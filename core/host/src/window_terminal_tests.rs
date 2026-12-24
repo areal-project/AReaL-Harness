@@ -1,0 +1,332 @@
+use super::*;
+use crate::server::{window_terminals::Key, worktree_catalog};
+
+#[derive(Default)]
+struct Core {
+    processes: RefCell<BTreeMap<String, bool>>,
+    receipts: RefCell<BTreeMap<String, Value>>,
+    starting: Notify,
+    resume: Notify,
+    cleaned: Notify,
+}
+impl Core {
+    async fn serve(&self, stream: TcpStream, workspace: PathBuf) {
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut owned = vec![];
+        while let Some(Ok(Message::Text(raw))) = socket.next().await {
+            let q: Value = serde_json::from_str(&raw).unwrap();
+            if q.get("id").is_none() {
+                continue;
+            }
+            let result = match q["method"].as_str().unwrap() {
+                "initialize" => json!({}),
+                "areal/capabilities" => {
+                    json!({"apiVersion":"areal.core.v1","methods":["areal/process/start","areal/process/terminate","areal/process/list","areal/process/get","areal/request/read"],"features":{"connectionProcesses":true,"threadCreationJournal":{"binding":{"identity":"terminal-store","journalEpoch":"epoch","coreInstanceId":"terminal-core"}}},"methodSemantics":{"areal/process/terminate":{"effect":"mutation","receipt":"thread"},"areal/process/start":{"effect":"mutation","receipt":"thread"}}})
+                }
+                "thread/read" => {
+                    json!({"thread":{"id":"t","sessionId":"t","cwd":workspace,"conversation":{"kind":"ordinary","policy":{"kind":"ordinaryV1"}},"desktop":{"archived":false}}})
+                }
+                "areal/task/list" => json!({"data":[],"nextCursor":null}),
+                "areal/process/start" => {
+                    assert_eq!(q["params"]["lifetime"], "connection");
+                    let id = q["params"]["requestId"].as_str().unwrap().to_owned();
+                    self.processes.borrow_mut().insert(id.clone(), false);
+                    owned.push(id.clone());
+                    if q["params"]["cols"] == 99 {
+                        self.starting.notify_one();
+                        self.resume.notified().await;
+                    }
+                    let result = json!({"id":id,"runtimeEpoch":"runtime","processId":"handle"});
+                    let params: areal_protocol::desktop::ProcessStart =
+                        serde_json::from_value(q["params"].clone()).unwrap();
+                    self.receipts.borrow_mut().insert(id.clone(),json!({"requestId":id,"method":"areal/process/start","threadId":"t","identity":"terminal-store","digest":storage::digest(&serde_json::to_vec(&params).unwrap()),"status":"completed","operation":{"requestId":id,"method":"areal/process/start","target":{"kind":"thread","threadId":"t"}},"result":result}));
+                    result
+                }
+                "areal/process/terminate" => {
+                    let id = q["params"]["id"].as_str().unwrap();
+                    assert!(owned.iter().any(|process| process == id));
+                    self.processes.borrow_mut().insert(id.into(), true);
+                    json!({"accepted":true,"operationId":"terminated"})
+                }
+                "areal/process/list" => {
+                    json!({"data":self.processes.borrow().iter().map(|(id,clean)|json!({"id":id,"processId":"handle","argv":["/bin/sh"],"inputs":[],"cleanupConfirmed":clean})).collect::<Vec<_>>()})
+                }
+                "areal/process/get" => json!({"id":q["params"]["id"]}),
+                "areal/request/read" => {
+                    json!({"data":self.receipts.borrow().get(q["params"]["requestId"].as_str().unwrap()).into_iter().cloned().collect::<Vec<_>>()})
+                }
+                other => panic!("unexpected RPC {other}"),
+            };
+            if socket
+                .send(Message::Text(
+                    json!({"jsonrpc":"2.0","id":q["id"],"result":result})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        for id in owned {
+            self.processes.borrow_mut().insert(id, true);
+            self.cleaned.notify_one();
+        }
+    }
+}
+
+async fn window(f: &Fixture, profile: &Path, client: &str, epoch: u64) -> ClientSocket {
+    let ticket = f
+        .host
+        .loopback
+        .ticket(LocalWebTicketParams {
+            origin: ELECTRON_ORIGIN.into(),
+            expected_generation: f.host.identity.generation.clone(),
+            profile: Some(profile.display().to_string()),
+            client_instance_id: Some(client.into()),
+            window_epoch: Some(epoch),
+        })
+        .unwrap();
+    let mut socket = connect(&ticket, ELECTRON_ORIGIN).await;
+    let mut greeting = hello(&ticket);
+    greeting["params"]["capabilities"] = json!(["gui-read-v1", "gui-write-v1"]);
+    write(&mut socket, greeting).await;
+    assert!(read(&mut socket).await["result"].is_object());
+    socket
+}
+fn start(alias: &str, id: &str, cols: u32) -> Value {
+    json!({"version":1,"method":"manage.command","id":id,"commandId":uuid::Uuid::new_v4(),"params":{"guiOwned":true,"operation":"processStart","threadId":"t","projectId":alias,"requestId":id,"tty":true,"argv":["/bin/sh"],"cols":cols,"rows":24,"lifetime":"thread"}})
+}
+// 同时覆盖当前租约持有人和试图跨窗口接管的连接。
+async fn assert_desktop_process_routes_forbidden(
+    socket: &mut ClientSocket,
+    alias: &str,
+    original: &str,
+) {
+    for op in [
+        "processes",
+        "process",
+        "processWait",
+        "processOutput",
+        "processSubmission",
+        "processWrite",
+        "processResize",
+        "processCloseStdin",
+        "processTerminate",
+        "processStart",
+    ] {
+        let mut request = json!({"projectId":alias,"threadId":"t","operation":op,"requestId":uuid::Uuid::new_v4()});
+        if op == "processStart" {
+            request["tty"] = json!(true);
+            request["terminal"] = json!(true);
+        } else {
+            request["id"] = json!(original);
+        }
+        write(socket,json!({"version":1,"id":"bypass","method":"desktop.command","params":{"command":"manage","request":request}})).await;
+        let reply = read(socket).await;
+        assert_eq!(reply["error"]["code"], "FORBIDDEN", "{op}: {reply}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_command_forbids_all_process_operations_even_for_current_window() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            let (_, profile, _, alias) = gui_project(&f).await;
+            let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
+            assert_desktop_process_routes_forbidden(
+                &mut socket,
+                &alias,
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .await;
+        })
+        .await;
+}
+#[tokio::test(flavor = "current_thread")]
+async fn ticket_window_reconnect_grace_expiry_and_concurrent_start_settlement() {
+    tokio::task::LocalSet::new()
+        .run_until(check_windows())
+        .await;
+}
+async fn check_windows() {
+    let mut f = Fixture::start().await;
+    let (workspace, profile, source, alias) = gui_project(&f).await;
+    let host = f.host.clone();
+    let registration = worktree_catalog::project(&host, &source, &alias).unwrap();
+    let id = &registration.project_id;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service = areal_protocol::service::Service {
+        identity: areal_protocol::service::Identity {
+            protocol_version: 1,
+            service_id: "terminal-core".into(),
+            generation: "generation".into(),
+            workspace: workspace.clone(),
+            data_dir: registration.data_dir.clone(),
+            config_fingerprint: "fixture".into(),
+        },
+        owner: Some(host.owner()),
+        endpoint: format!("ws://{}/", listener.local_addr().unwrap()),
+        web_url: String::new(),
+        auth_file: host.home.join("core-auth.json"),
+        log_file: host.home.join("core.log"),
+        host_pid: 1,
+        core_pid: 2,
+        state: areal_protocol::service::State::Ready,
+    };
+    storage::write(
+        &service.auth_file,
+        &json!({"principals":[{"id":"desktop-owner","token":"fixture"}]}),
+    )
+    .unwrap();
+    {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut(id).unwrap();
+        slot.state = "ready".into();
+        slot.service = Some(service.clone());
+    }
+    let core = Rc::new(Core::default());
+    let server = core.clone();
+    f.tasks.spawn_local(async move {
+        let mut tasks = JoinSet::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            let core = server.clone();
+            let workspace = workspace.clone();
+            tasks.spawn_local(async move { core.serve(stream, workspace).await });
+        }
+    });
+    let close = host
+        .schedules
+        .connections
+        .connect_test_core(host.clone(), id, service.clone())
+        .await
+        .unwrap();
+    let client = uuid::Uuid::new_v4().to_string();
+    let registry = &host.gateway.workbench.windows;
+    let key = |epoch| Key::new(&client, epoch).unwrap();
+    let mut first = window(&f, &profile, &client, 1).await;
+    let original = uuid::Uuid::new_v4().to_string();
+    let mut forged = start(&alias, &original, 80);
+    forged["params"]["windowEpoch"] = json!(2);
+    write(&mut first, forged).await;
+    assert!(read(&mut first).await["error"].is_object());
+    write(&mut first, start(&alias, &original, 80)).await;
+    let reply = read(&mut first).await;
+    assert_eq!(reply["result"]["receipt"]["id"], original, "{reply}");
+    registry.reconnect_grace_ms.set(Some(150));
+    drop(first);
+    let mut resumed = window(&f, &profile, &client, 1).await;
+    let mut next = window(&f, &profile, &client, 2).await;
+    assert_desktop_process_routes_forbidden(&mut next, &alias, &original).await;
+    let mut unbound = start(&alias, &uuid::Uuid::new_v4().to_string(), 80);
+    unbound["params"].as_object_mut().unwrap().remove("argv");
+    unbound["params"]["guiOwned"] = json!(false);
+    unbound["params"]["terminal"] = json!(true);
+    write(&mut next, unbound).await;
+    assert_eq!(read(&mut next).await["error"]["code"], "FORBIDDEN");
+    assert_eq!(core.processes.borrow().len(), 1);
+    let second = uuid::Uuid::new_v4().to_string();
+    write(&mut next, start(&alias, &second, 80)).await;
+    let reply = read(&mut next).await;
+    assert_eq!(reply["result"]["receipt"]["id"], second, "{reply}");
+    tokio::time::sleep(Duration::from_millis(170)).await;
+    assert!(!core.processes.borrow()[&original]);
+    let lookup = json!({"version":1,"method":"manage.read","id":"recover","params":{"operation":"processSubmission","guiOwned":true,"projectId":alias,"threadId":"t","requestId":original}});
+    write(&mut next, lookup.clone()).await;
+    assert!(read(&mut next).await["error"].is_object());
+    write(&mut resumed, lookup).await;
+    let reply = read(&mut resumed).await;
+    assert_eq!(reply["result"]["result"]["id"], original, "{reply}");
+    registry.reconnect_grace_ms.set(Some(5));
+    drop(resumed);
+    tokio::time::timeout(Duration::from_secs(2), core.cleaned.notified())
+        .await
+        .unwrap();
+    assert!(core.processes.borrow()[&original]);
+    assert!(registry.settle(&host, key(1)).await.unwrap()["cleanupConfirmed"] == true);
+    assert!(!core.processes.borrow()[&second]);
+    let third = uuid::Uuid::new_v4().to_string();
+    write(&mut next, start(&alias, &third, 99)).await;
+    tokio::time::timeout(Duration::from_secs(2), core.starting.notified())
+        .await
+        .unwrap();
+    let began = Instant::now();
+    // 宽限清理先等到写锁，显式关闭排在其后。两者都须确认关闭且旧身份不可再绑定。
+    let grace = registry.finish(&host, key(2), false);
+    tokio::pin!(grace);
+    tokio::select! {biased;_=&mut grace=>panic!("start barrier bypassed"),_=tokio::task::yield_now()=>{}}
+    let settle = registry.settle(&host, key(2));
+    tokio::pin!(settle);
+    tokio::select! {biased;_=&mut settle=>panic!("start barrier bypassed"),_=tokio::task::yield_now()=>{}}
+    core.resume.notify_one();
+    let (expired, settled) = tokio::join!(grace, settle);
+    let receipt = settled.unwrap();
+    assert_eq!(expired.unwrap(), receipt);
+    assert!(registry.bind(key(2), source.clone(), "late").is_err());
+    assert_eq!(receipt["cleanupConfirmed"], true, "{receipt}");
+    assert_eq!(receipt["terminals"], 2);
+    assert!(began.elapsed() < Duration::from_secs(1));
+    assert!(core.processes.borrow().values().all(|v| *v));
+    assert_eq!(registry.settle(&host, key(2)).await.unwrap(), receipt);
+    // 派发前拒绝和已确认终止均不再占用退出屏障。
+    let mut third_window = window(&f, &profile, &client, 3).await;
+    let mut invalid = start(&alias, &uuid::Uuid::new_v4().to_string(), 80);
+    invalid["params"].as_object_mut().unwrap().remove("argv");
+    invalid["params"]["tty"] = json!(false);
+    invalid["params"]["terminal"] = json!(true);
+    write(&mut third_window, invalid).await;
+    assert!(read(&mut third_window).await["error"].is_object());
+    let target = uuid::Uuid::new_v4().to_string();
+    write(&mut third_window, start(&alias, &target, 80)).await;
+    assert_eq!(
+        read(&mut third_window).await["result"]["receipt"]["id"],
+        target
+    );
+    write(&mut third_window, json!({"version":1,"method":"manage.command","id":"terminate","commandId":uuid::Uuid::new_v4(),"params":{"guiOwned":true,"operation":"processTerminate","threadId":"t","projectId":alias,"requestId":uuid::Uuid::new_v4(),"id":target}})).await;
+    let reply = read(&mut third_window).await;
+    assert_eq!(reply["result"]["receipt"]["accepted"], true, "{reply}");
+    assert_eq!(
+        registry.settle(&host, key(3)).await.unwrap()["terminals"],
+        0
+    );
+
+    let mut fourth = window(&f, &profile, &client, 4).await;
+    let before = uuid::Uuid::new_v4().to_string();
+    write(&mut fourth, start(&alias, &before, 80)).await;
+    assert_eq!(read(&mut fourth).await["result"]["receipt"]["id"], before);
+    close();
+    let mut replacement = service;
+    replacement.identity.generation = "replacement".into();
+    host.slots.borrow_mut().get_mut(id).unwrap().service = Some(replacement.clone());
+    let close = host
+        .schedules
+        .connections
+        .connect_test_core(host.clone(), id, replacement)
+        .await
+        .unwrap();
+    let after = uuid::Uuid::new_v4().to_string();
+    write(&mut fourth, start(&alias, &after, 80)).await;
+    let reply = read(&mut fourth).await;
+    assert_eq!(reply["result"]["receipt"]["id"], after, "{reply}");
+    // 暂时断开共享观察不能证明退出，宽限期核对失败后仍可用原票据身份重连。
+    close();
+    assert_eq!(
+        registry.finish(&host, key(4), false).await.unwrap()["cleanupConfirmed"],
+        false
+    );
+    let _reconnected = window(&f, &profile, &client, 4).await;
+    {
+        let mut slots = host.slots.borrow_mut();
+        let slot = slots.get_mut(id).unwrap();
+        slot.writer = None;
+        slot.lifetime = None;
+        slot.service = None;
+        slot.state = "stopped".into();
+    }
+    assert_eq!(
+        registry.settle(&host, key(4)).await.unwrap()["cleanupConfirmed"],
+        true
+    );
+}

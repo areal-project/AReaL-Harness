@@ -239,7 +239,12 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)?;
-    validate(&file)?;
+    read_private_json(&file)
+}
+
+/// 允许用已核验父目录的 openat 句柄复用相同的权限和大小限制。
+pub fn read_private_json<T: DeserializeOwned>(file: &File) -> Result<T> {
+    validate(file)?;
     let len = file.metadata()?.len();
     ensure!(
         len <= MAX_SERVICE_FILE_BYTES,

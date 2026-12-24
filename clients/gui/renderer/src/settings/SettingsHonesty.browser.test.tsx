@@ -15,7 +15,7 @@ import { UpdateIndicator } from "../UpdateIndicator.js";
 import { SessionSettings, sessionConfigurationDraft } from "./SessionSettings.js";
 import { HooksSettings } from "./HooksSettings.js";
 import { HostServiceSettings } from "./HostServiceSettings.js";
-import { UnsavedChangesProvider } from "./UnsavedChanges.js";
+import { UnsavedChangesProvider, useDraftBlocker, useGuardedQuit } from "./UnsavedChanges.js";
 
 function render(node: ReactNode) {
   const host = document.createElement("main");
@@ -808,6 +808,54 @@ test("missing direct URLs preserve an active relay invitation until the address 
     );
     await vi.waitFor(() => expect(qr()).toBeNull());
     expect(add()?.disabled).toBe(false);
+  } finally {
+    dispose();
+  }
+});
+
+test("quit progress covers visible draft choices, excluding save and resuming after failure", async () => {
+  let quit: ((report: (open: boolean) => void) => Promise<boolean>) | undefined;
+  const services = {
+    onQuitRequested(listener: NonNullable<typeof quit>) {
+      quit = listener;
+      return () => {
+        quit = undefined;
+      };
+    },
+  };
+  let failSave!: (cause: Error) => void;
+  const save = new Promise<void>((_, reject) => {
+    failSave = reject;
+  });
+  const progress: boolean[] = [];
+  function Editor() {
+    useDraftBlocker({
+      label: "Settings",
+      dirty: true,
+      busy: false,
+      save: () => save,
+      discard: vi.fn(),
+    });
+    useGuardedQuit(services);
+    return null;
+  }
+  const { dispose } = render(<Editor />);
+  const button = (pattern: RegExp) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (item) => pattern.test(item.textContent ?? ""),
+    );
+  try {
+    await vi.waitFor(() => expect(quit).toBeDefined());
+    const result = quit!((open) => progress.push(open));
+    await vi.waitFor(() => expect(progress).toEqual([true]));
+    button(/保存并退出|Save and quit/)!.click();
+    expect(progress).toEqual([true, false]);
+    failSave(new Error("Save failed"));
+    await vi.waitFor(() => expect(progress).toEqual([true, false, true]));
+    await vi.waitFor(() => expect(button(/继续编辑|Keep editing/)?.disabled).toBe(false));
+    button(/继续编辑|Keep editing/)!.click();
+    expect(await result).toBe(false);
+    expect(progress).toEqual([true, false, true, false]);
   } finally {
     dispose();
   }

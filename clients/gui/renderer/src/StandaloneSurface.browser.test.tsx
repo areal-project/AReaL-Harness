@@ -1,6 +1,8 @@
 import "./settings/SettingsHonesty.browser.test.js";
+import type {} from "@vitest/browser-playwright";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { ApplicationIntlProvider } from "./i18n/IntlProvider.js";
 import { StandaloneSurface } from "./StandaloneSurface.js";
 import type { ScopedRoute } from "./browser-host-bootstrap.js";
@@ -1924,5 +1926,71 @@ test("scoped appearance exposes a failed theme change and retries the requested 
   } finally {
     dispose();
     vi.unstubAllGlobals();
+  }
+});
+
+test("a failed PDF can be reopened in the same pane after Host recovery", async () => {
+  const { WorkspaceFilePane } = await import("./WorkspaceFilePane.js");
+  await import("./WorkspacePdfPreview.js");
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  const readPdf = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({
+      mimeType: "application/pdf",
+      bytes: new TextEncoder().encode(
+        [
+          "%PDF-1.4",
+          "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+          "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+          "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 240] /Resources << >> >> endobj",
+          "trailer << /Root 1 0 R /Size 4 >>",
+          "%%EOF",
+        ].join("\n"),
+      ),
+    });
+  try {
+    root.render(
+      <ApplicationIntlProvider>
+        <WorkspaceFilePane
+          projectId="p"
+          root="/workspace"
+          path="example.pdf"
+          action={vi.fn()}
+          onDirty={vi.fn()}
+          onLink={vi.fn()}
+          filesOpen={false}
+          onToggleFiles={vi.fn()}
+          fileOpen={async (request) =>
+            request.operation === "targets"
+              ? { targets: [], preferred: "system", preferredLabel: "Default" }
+              : readPdf(request)
+          }
+        />
+      </ApplicationIntlProvider>,
+    );
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]'), host.textContent).toBeTruthy(),
+    );
+    const retry = [...host.querySelectorAll("button")].find((button) =>
+      /重试|Try again/.test(button.textContent),
+    );
+    expect(retry).toBeTruthy();
+    retry!.click();
+    // 重试成功后才首次启动 PDF.js worker，文档就绪后还要等首页渲染结束。
+    await expect.element(page.getByRole("region", { name: /PDF 预览|PDF preview/ })).toBeVisible();
+    await vi.waitFor(() => {
+      const canvas = host.querySelector<HTMLCanvasElement>('[aria-busy="false"] canvas');
+      expect(canvas?.style.width).toBe("200px");
+    });
+    expect(readPdf.mock.calls.map(([request]) => request)).toEqual(
+      Array(2).fill({ operation: "readPdf", projectId: "p", path: "example.pdf" }),
+    );
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    root.unmount();
+    host.remove();
   }
 });

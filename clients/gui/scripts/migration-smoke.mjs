@@ -477,7 +477,7 @@ async function stopFixtureHost(identity, records) {
       if (!["ENOENT", "ECONNREFUSED"].includes(code) && !message.includes("Host connection closed"))
         throw error;
       host.close();
-      const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+      const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
       stop = await readOfflineHostReceipt(binary, reference);
     }
     await writeFile(

@@ -35,7 +35,7 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
   root = resolve(gui, "../..");
 const require = createRequire(join(gui, "app/package.json"));
 const { HostClient } = require("@areal/client/node");
-const { readOfflineHostReceipt } = require("../app/src/core/host-lifecycle.cjs");
+const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const { _electron: electron, chromium } = require("playwright-core");
 const sourceBinary = process.env.AREAL_CORE_BIN;
 assert.ok(sourceBinary, "AREAL_CORE_BIN is required");

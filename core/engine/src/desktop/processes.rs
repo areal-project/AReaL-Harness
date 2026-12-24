@@ -344,13 +344,27 @@ impl Engine {
     pub async fn processes(&self, thread_id: &str) -> Result<Value> {
         Ok(json!({"data":desktop(&self.read(thread_id,false).await?).processes}))
     }
-    async fn managed_process(&self, thread_id: &str, id: &str) -> Result<ManagedProcess> {
+    async fn managed_process(
+        &self,
+        caller: Option<&ProcessConnection>,
+        thread_id: &str,
+        id: &str,
+    ) -> Result<ManagedProcess> {
         let data = desktop(&self.read(thread_id, false).await?);
         let process = data
             .processes
             .into_iter()
             .find(|p| p.id == id)
             .ok_or(Error::NotFound)?;
+        // 同一 desktop-owner 下仍有多个窗口。只有原连接能读写未清理的 PTY，内部工具没有连接授权。
+        if process.lifetime == "connection"
+            && !process.cleanup_confirmed
+            && !caller.is_some_and(|c| {
+                !c.closed.is_cancelled() && process.connection_id.as_deref() == Some(c.id.as_str())
+            })
+        {
+            return Err(invalid("FORBIDDEN: process belongs to another connection"));
+        }
         if self
             .runtime
             .as_ref()
@@ -362,8 +376,13 @@ impl Engine {
         }
         Ok(process)
     }
-    pub async fn process_get(&self, thread_id: &str, id: &str) -> Result<Value> {
-        let record = self.managed_process(thread_id, id).await?;
+    pub async fn process_get(
+        &self,
+        caller: Option<&ProcessConnection>,
+        thread_id: &str,
+        id: &str,
+    ) -> Result<Value> {
+        let record = self.managed_process(caller, thread_id, id).await?;
         let status = match &record.process_id {
             Some(id) => json!(
                 self.runtime
@@ -380,13 +399,14 @@ impl Engine {
     }
     pub async fn process_read(
         &self,
+        caller: Option<&ProcessConnection>,
         thread_id: &str,
         id: &str,
         after: Option<String>,
         max_bytes: usize,
         wait_ms: u64,
     ) -> Result<Value> {
-        let process = self.managed_process(thread_id, id).await?;
+        let process = self.managed_process(caller, thread_id, id).await?;
         let process_id = process.process_id.ok_or(Error::Conflict)?;
         self.runtime
             .as_ref()
@@ -402,11 +422,17 @@ impl Engine {
             .map(|page| json!(page))
             .map_err(invalid)
     }
-    pub async fn process_wait(&self, thread_id: &str, id: &str, timeout_ms: u64) -> Result<Value> {
+    pub async fn process_wait(
+        &self,
+        caller: &ProcessConnection,
+        thread_id: &str,
+        id: &str,
+        timeout_ms: u64,
+    ) -> Result<Value> {
         if timeout_ms > 60000 {
             return Err(invalid("wait timeout must be 0..60000 ms"));
         }
-        let process = self.managed_process(thread_id, id).await?;
+        let process = self.managed_process(Some(caller), thread_id, id).await?;
         let process_id = process.process_id.as_ref().ok_or(Error::Conflict)?;
         let result = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
@@ -420,7 +446,7 @@ impl Engine {
     }
     pub async fn process_control(
         self: &Arc<Self>,
-        identity: String,
+        (identity, caller): (String, ProcessConnection),
         thread_id: String,
         id: String,
         request_id: String,
@@ -429,7 +455,9 @@ impl Engine {
     ) -> Result<Value> {
         self.mutate(move |engine| async move {
             let cell = engine.cell(&thread_id).await?;
-            let process = engine.managed_process(&thread_id, &id).await?;
+            let process = engine
+                .managed_process(Some(&caller), &thread_id, &id)
+                .await?;
             let process_id = process.process_id.as_ref().ok_or(Error::Conflict)?;
             let client = &engine.runtime.as_ref().unwrap().client;
             let operation_id = client.operation_id();

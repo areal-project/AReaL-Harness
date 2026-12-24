@@ -230,6 +230,8 @@ function shellProject(p: unknown): p is ShellProject {
     typeof p.projectId === "string" &&
     !!p.projectId &&
     typeof p.workspace === "string" &&
+    (p.workspaceAvailable === undefined || typeof p.workspaceAvailable === "boolean") &&
+    (p.executionReady === undefined || typeof p.executionReady === "boolean") &&
     typeof p.state === "string" &&
     typeof p.projectless === "boolean" &&
     (p.serviceGeneration === undefined || typeof p.serviceGeneration === "string") &&

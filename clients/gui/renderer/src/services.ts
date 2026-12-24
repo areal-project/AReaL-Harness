@@ -308,7 +308,7 @@ export interface PlatformServices {
   presentReady?(): Promise<void>;
   archiveGuiData?(): Promise<void>;
   installCommandLineTools?(): Promise<{ started: boolean; message?: string }>;
-  onQuitRequested?(listener: () => Promise<boolean>): () => void;
+  onQuitRequested?(listener: (prompting: (open: boolean) => void) => Promise<boolean>): () => void;
   onWindowClosing?(listener: () => Promise<boolean>): () => void;
   onWindowVisibility?(listener: (visible: boolean) => void): () => void;
   onWindowOpened?(listener: () => void): () => void;

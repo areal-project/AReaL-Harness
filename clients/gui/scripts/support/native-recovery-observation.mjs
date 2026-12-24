@@ -59,6 +59,8 @@ export async function nativeRecoverySnapshot(env, target = {}) {
     await reads.retry();
     const shell = reads.readsSnapshot().shell;
     assert.equal(shell.state, "fresh", "Rust Host shell observation must be fresh");
+    if (target.shell)
+      return { ...shell.value.snapshot, hostId: local.hostId, generation: local.generation };
     const projects = shell.value.snapshot.projects
       .filter((entry) => entry.alias?.sourceId === bootstrap.preferredSourceId)
       .map((entry) => ({

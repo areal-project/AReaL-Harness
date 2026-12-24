@@ -53,6 +53,7 @@ const MANAGE_READS = new Set([
   "process",
   "processWait",
   "processOutput",
+  "processSubmission",
   "executions",
   "execution",
   "executionWait",
@@ -612,31 +613,9 @@ export function createWorkbenchRoutes(
         };
       }
       if (name === "manage" && String(params.operation).startsWith("process")) {
-        if (desktop && (params.guiOwned === true || typeof params.id === "string")) {
-          if (!desktop.shell) throw backendUnavailable("原窗口终端入口不可用");
-          const { callShell } = await import("./desktop-services.js");
-          if (
-            params.guiOwned === true ||
-            (typeof params.id === "string" &&
-              (await callShell(desktop.shell, "terminalProcess", name, {
-                operation: "owns",
-                id: params.id,
-              })))
-          )
-            return { value: await callShell(desktop.shell, "terminalProcess", name, params) };
-        }
-        const { guiOwned: _owner, ...request } = params;
-        params = request;
-        if (params.operation === "processSubmission") {
-          const sourceId = source();
-          if (!sourceId) throw backendUnavailable("工作台后台尚未就绪");
-          return {
-            value: await client.workbench("desktop.command", {
-              sourceId,
-              command: "manage",
-              request: jsonObject(params),
-            }),
-          };
+        if (params.guiOwned !== true) {
+          const { guiOwned: _owner, ...request } = params;
+          params = request;
         }
         const method = MANAGE_READS.has(String(params.operation))
           ? "manage.read"
@@ -797,6 +776,7 @@ export function createWorkbenchRoutes(
           const unknown = outcomeUnknown(error);
           throw Object.assign(error instanceof Error ? error : new Error("操作结果尚未确认"), {
             commandId,
+            ...(typeof params.requestId === "string" && { requestId: params.requestId }),
             submissionUnknown: unknown,
           });
         }

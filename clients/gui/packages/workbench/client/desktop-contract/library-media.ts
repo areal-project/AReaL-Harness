@@ -5,6 +5,7 @@ import {
   type WorktreeSettings,
 } from "@areal/workbench/desktop-contract/workspace-worktrees";
 import {
+  DEFAULT_SNAP_SHOT_SETTINGS,
   isSnapShotSettings,
   type SnapShotSettings,
 } from "@areal/workbench/desktop-contract/snapshots";
@@ -247,6 +248,36 @@ export type LibrarySettingValues = {
   browserLinkTarget: "internal" | "external";
   browserLocalTarget: "internal" | "external";
 };
+// v1 允许旧资料库缺省偏好，Main 收到的一律是完整的系统设置。
+type WireSettings =
+  import("../../../remote-client/generated/host-protocol.js").LocalDesktopNetworkSettings;
+export interface MainOsSettings extends Pick<LibrarySettingValues, keyof WireSettings> {}
+export const defaultMainOsSettings: MainOsSettings = {
+  httpProxy: "",
+  httpProxyNoProxy: "",
+  httpProxyCaCertPath: "",
+  showInMenuBar: true,
+  betaUpdates: false,
+  taskNotifications: true,
+  turnNotifications: "unfocused",
+  permissionNotifications: true,
+  questionNotifications: true,
+  notificationSound: "default",
+  snapShot: DEFAULT_SNAP_SHOT_SETTINGS,
+  fileOpenTarget: "system",
+};
+export function readMainOsSettings(value: unknown): MainOsSettings | undefined {
+  if (!modelRecord(value)) return;
+  for (const key of ["httpProxy", "httpProxyNoProxy", "httpProxyCaCertPath"]) {
+    const field = value[key];
+    if (typeof field !== "string" || field.length > 4096) return;
+  }
+  for (const [key, field] of Object.entries(value)) {
+    if (!Object.hasOwn(defaultMainOsSettings, key) || !librarySetting(key, field)) return;
+  }
+  return { ...defaultMainOsSettings, ...value };
+}
+
 export type LibrarySettingRequest = {
   [K in keyof LibrarySettingValues]: {
     operation: "settings";

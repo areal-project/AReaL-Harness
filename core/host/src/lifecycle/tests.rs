@@ -1,0 +1,325 @@
+use super::*;
+
+fn anchor(home: &Path) -> Anchor {
+    Anchor {
+        home: home.into(),
+        target_host_id: Uuid::new_v4(),
+        target_generation: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+        pid: std::process::id(),
+        process_instance: format!("{}@fixture", std::process::id()),
+        intent: Intent::StopHost,
+        strategy: StopStrategy::IfIdle,
+        update: None,
+    }
+}
+
+fn status(profile: Option<PathBuf>) -> Request {
+    Request {
+        command: Command::Status,
+        profile,
+        expected: None,
+        request_id: None,
+        update: None,
+        timeout: Duration::from_secs(2),
+    }
+}
+
+#[tokio::test]
+async fn offline_receipt_requires_named_lock_and_original_generation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let item = anchor(&home);
+    Writer::acquire(&home)
+        .await?
+        .save(std::slice::from_ref(&item))?;
+    let lock = crate::service_run::acquire_host_lock(&home, false)
+        .await?
+        .unwrap();
+    storage::write(&home.join("host/identity.json"), &item.target_host_id)?;
+    let path = wire::operation_path(&home, &item.request_id.to_string());
+    storage::private_dir(path.parent().unwrap())?;
+    let mut record = json!({"receipt":{"version":1,"requestId":item.request_id,
+        "hostId":item.target_host_id,"generation":item.target_generation,"strategy":"ifIdle",
+        "state":"blocked","hostBlocked":true,"projects":[]}});
+    storage::write(&path, &record)?;
+    let busy = execute(&home, status(None)).await;
+    assert_eq!(busy["outcome"], "UNKNOWN");
+    assert_eq!(busy["requestId"], json!(item.request_id));
+    assert!(busy["receipt"].is_null());
+    drop(lock);
+    assert_eq!(execute(&home, status(None)).await["outcome"], "blocked");
+    record["receipt"]["generation"] = json!(Uuid::new_v4());
+    storage::write(&path, &record)?;
+    assert_eq!(execute(&home, status(None)).await["outcome"], "UNKNOWN");
+    let another = Uuid::new_v4();
+    let result = execute(
+        &home,
+        Request {
+            request_id: Some(another),
+            ..status(None)
+        },
+    )
+    .await;
+    assert_eq!(result["requestId"], json!(another));
+    assert!(result["operation"].is_null());
+    assert_eq!(anchor::pending(&home)?, vec![item]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_restart_import_preserves_original_ids_and_never_applies() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let profile = root.path().join("profile");
+    storage::private_dir(&profile)?;
+    let path = profile.join("host-intents.json");
+    let item = anchor(&home);
+    let prepare_id = Uuid::new_v4();
+    let old = json!({"version":1,"pending":[{"kind":"stopHost","requestId":item.request_id,
+        "home":home,"hostId":item.target_host_id,"generation":item.target_generation,
+        "strategy":"ifIdle","pid":item.pid,"processInstance":item.process_instance,
+        "update":{"version":"0.2.0","digest":"a".repeat(64),"prepareId":prepare_id,"action":"prepare"}}]});
+    storage::write(&path, &old)?;
+    storage::private_dir(&home.join("host/operations"))?;
+    storage::open_private(&home.join("host.lock"), true)?;
+    storage::write(&home.join("host/identity.json"), &item.target_host_id)?;
+    for _ in 0..2 {
+        let result = execute(&home, status(Some(profile.clone()))).await;
+        assert_eq!(result["outcome"], "blocked");
+        assert_eq!(result["settled"], true);
+        assert_eq!(result["requestId"], json!(item.request_id));
+        assert_eq!(result["targetGeneration"], json!(item.target_generation));
+        assert!(!path.exists());
+        let saved = anchor::pending(&home)?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].update.as_ref().unwrap().prepare_id, prepare_id);
+    }
+    let mut prepared = json!({"receipt":{"version":1,"requestId":prepare_id,"method":"host.update",
+        "action":"prepare","hostId":item.target_host_id,"generation":item.target_generation,
+        "targetVersion":"0.2.0","state":"prepared"}});
+    storage::write(
+        &wire::operation_path(&home, &prepare_id.to_string()),
+        &prepared,
+    )?;
+    let result = execute(&home, status(None)).await;
+    assert_eq!(result["outcome"], "blocked");
+    prepared["receipt"]["state"] = json!("blocked");
+    prepared["receipt"]["blocker"] = json!({"reason":"offerExpired"});
+    let path = wire::operation_path(&home, &prepare_id.to_string());
+    storage::write(&path, &prepared)?;
+    let result = execute(&home, status(None)).await;
+    assert_eq!(result["blocker"]["reason"], "offerExpired");
+    prepared["receipt"]["generation"] = json!(Uuid::new_v4());
+    storage::write(&path, &prepared)?;
+    assert_eq!(execute(&home, status(None)).await["outcome"], "UNKNOWN");
+    std::fs::remove_file(path)?;
+    let mut settle = install_probe();
+    if let Command::Settle { check_only, .. } = &mut settle.command {
+        *check_only = false;
+    }
+    assert_eq!(execute(&home, settle).await["readiness"], "offline");
+    assert!(anchor::pending(&home)?.is_empty());
+    assert!(anchor::previous(&home, item.request_id)?.is_some());
+    assert!(!wire::operation_path(&home, &item.request_id.to_string()).exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn conflicting_import_is_preserved_and_does_not_replace_pending_target() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let item = anchor(&home);
+    let writer = Writer::acquire(&home).await?;
+    writer.save(std::slice::from_ref(&item))?;
+    let path = root.path().join("host-intents.json");
+    let old = json!({"version":1,"pending":[{"kind":"stopHost","requestId":item.request_id,
+        "home":home,"hostId":item.target_host_id,"generation":Uuid::new_v4(),
+        "strategy":"ifIdle","pid":item.pid,"processInstance":item.process_instance}]});
+    storage::write(&path, &old)?;
+    assert!(writer.import(root.path()).is_err());
+    assert_eq!(storage::read::<Value>(&path)?, old);
+    assert_eq!(anchor::pending(&home)?, vec![item]);
+    Ok(())
+}
+
+fn install_probe() -> Request {
+    Request {
+        command: Command::Settle {
+            intent: Intent::PrepareInstall,
+            strategy: StopStrategy::IfIdle,
+            check_only: true,
+            verify_runtime: false,
+        },
+        ..status(None)
+    }
+}
+
+#[tokio::test]
+async fn probes_never_create_a_home_or_mistake_a_starting_owner_for_absence() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("absent");
+    for mut request in [status(None), install_probe()] {
+        let path = root.path().join("host-intents.json");
+        storage::write(&path, &json!({"version":1,"pending":[]}))?;
+        request.profile = Some(root.path().to_owned());
+        assert_eq!(execute(&home, request).await["readiness"], "offline");
+        assert!(!path.exists());
+        assert!(!home.exists());
+    }
+    let home = storage::prepare_host_home(&home)?;
+    for with_directory in [false, true] {
+        if with_directory {
+            storage::private_dir(&home.join("host"))?;
+        }
+        for request in [status(None), install_probe()] {
+            assert_eq!(execute(&home, request).await["readiness"], "offline");
+            assert!(!home.join("host.lock").exists());
+        }
+        let lock = crate::service_run::acquire_host_lock(&home, false)
+            .await?
+            .unwrap();
+        for request in [status(None), install_probe()] {
+            let result = execute(&home, request).await;
+            assert_eq!(result["outcome"], "UNKNOWN");
+            assert_eq!(result["readiness"], "blocked");
+        }
+        drop(lock);
+        std::fs::remove_file(home.join("host.lock"))?;
+        assert!(!home.join("host/lifecycle.lock").exists());
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn socket_closed_stop_waits_for_publication_and_named_lock_release() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let item = anchor(&home);
+    storage::private_dir(&home.join("host/operations"))?;
+    let lock = crate::service_run::acquire_host_lock(&home, false)
+        .await?
+        .unwrap();
+    storage::write(&home.join("host/identity.json"), &item.target_host_id)?;
+    let recovery = recover_dispatch(&item);
+    tokio::pin!(recovery);
+    // 无 socket，命名锁仍忙。第一次核查必须挂起，不能提前返回或重发停止。
+    tokio::select! {
+        biased;
+        result = &mut recovery => panic!("premature settlement: {result:?}"),
+        () = std::future::ready(()) => (),
+    }
+    storage::write(
+        &wire::operation_path(&home, &item.request_id.to_string()),
+        &json!({"receipt":{"version":1,"requestId":item.request_id,"hostId":item.target_host_id,
+        "generation":item.target_generation,"state":"completed","strategy":"ifIdle","projects":[]}}),
+    )?;
+    storage::write(
+        &home.join("host/service-run.json"),
+        &json!({"active":false,"crashes":[],"crashLoopStopped":false,"lastExitKind":"clean",
+        "lastCleanExitGeneration":item.target_generation,"lastCleanExitHostId":item.target_host_id}),
+    )?;
+    drop(lock);
+    let result = recovery.await?;
+    assert_eq!(result["outcome"], "stopped");
+    assert_eq!(result["requestId"], json!(item.request_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for mut request in [status(None), install_probe()] {
+        let root = tempfile::tempdir()?;
+        let home = storage::prepare_host_home(&root.path().join("home"))?;
+        let item = anchor(&home);
+        let dir = home.join("host");
+        storage::private_dir(&dir)?;
+        let socket = storage::control_socket(&dir)?;
+        let listener = tokio::net::UnixListener::bind(&socket)?;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+        storage::write(&dir.join("auth.json"), &"fixture")?;
+        storage::write(
+            &dir.join("host.json"),
+            &json!({"version":1,"hostId":item.target_host_id,
+            "generation":item.target_generation,"pid":item.pid,"executableVersion":"0.1.32",
+            "socketPath":socket,"authFile":dir.join("auth.json")}),
+        )?;
+        let path = root.path().join("host-intents.json");
+        let old = json!({"version":1,"pending":[{"kind":"stopHost","requestId":item.request_id,
+            "home":home,"hostId":item.target_host_id,"generation":item.target_generation,
+            "strategy":"ifIdle","pid":item.pid,"processInstance":item.process_instance}]});
+        storage::write(&path, &old)?;
+        request.profile = Some(root.path().to_owned());
+        {
+            let probe = execute(
+                &home,
+                Request {
+                    command: request.command,
+                    ..status(request.profile.clone())
+                },
+            );
+            tokio::pin!(probe);
+            tokio::select! {
+                result = &mut probe => panic!("unexpected probe: {result}"),
+                socket = listener.accept() => {
+                    let _connection = socket?;
+                    assert!(!path.exists());
+                    let lock = storage::open_private(&dir.join("lifecycle.lock"), false)?;
+                    lock.try_lock_exclusive()?;
+                }
+            }
+        }
+        drop(listener);
+        std::fs::remove_file(socket)?;
+        storage::open_private(&home.join("host.lock"), true)?;
+        storage::private_dir(&dir.join("operations"))?;
+        storage::write(&dir.join("identity.json"), &item.target_host_id)?;
+        storage::write(
+            &wire::operation_path(&home, &item.request_id.to_string()),
+            &json!({"receipt":{"version":1,"requestId":item.request_id,"hostId":item.target_host_id,
+            "generation":item.target_generation,"state":"blocked","hostBlocked":true,"strategy":"ifIdle","projects":[]}}),
+        )?;
+        storage::write(&path, &old)?;
+        let result = execute(&home, request).await;
+        assert_eq!(result["outcome"], "blocked", "{result}");
+        assert_eq!(result["requestId"], json!(item.request_id));
+        assert_eq!(anchor::pending(&home)?, vec![item]);
+        assert!(!path.exists());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn writer_rejects_oversize_records_replaced_locks_and_untrusted_profiles() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    let writer = Writer::acquire(&home).await?;
+    let mut items = [anchor(&home)];
+    let length = serde_json::to_vec(&items)?.len();
+    items[0]
+        .process_instance
+        .push_str(&"x".repeat(256 * 1024 - length - 1));
+    writer.save(&items)?;
+    assert_eq!(anchor::pending(&home)?, items);
+    items[0].process_instance.push('x');
+    assert!(writer.save(&items).is_err());
+    assert!(anchor::pending(&home).is_ok());
+    let profile = root.path().join("profile");
+    storage::private_dir(&profile)?;
+    let path = profile.join("host-intents.json");
+    storage::write(&path, &json!({"version":1,"pending":[]}))?;
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&profile, &link)?;
+    assert!(writer.import(&link).is_err());
+    assert!(writer.import(Path::new("relative")).is_err());
+    let old = anchor::DesktopIntents::open(&profile)?.unwrap();
+    std::fs::rename(&path, profile.join("backup"))?;
+    storage::write(&path, &json!({"version":1,"pending":[]}))?;
+    assert!(old.remove().is_err());
+    assert!(path.exists());
+    drop(writer);
+    std::fs::hard_link(home.join("host/lifecycle.lock"), root.path().join("alias"))?;
+    assert!(Writer::acquire(&home).await.is_err());
+    Ok(())
+}

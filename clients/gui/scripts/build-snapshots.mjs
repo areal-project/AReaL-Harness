@@ -64,6 +64,7 @@ results.push(
       "app/src/core/bundle-guard.ts",
       "app/src/core/window-controller.ts",
       "app/src/core/quit-coordinator.ts",
+      "app/src/core/repair-mode.ts",
       "app/src/core/desktop-ipc-handlers.ts",
     ],
     outdir: "app/src/core/generated",

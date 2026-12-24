@@ -10,10 +10,8 @@ import type {
 import { constants } from "node:fs";
 import { open, lstat, realpath, mkdir, readFile } from "node:fs/promises";
 import { connect } from "node:net";
-import { once } from "node:events";
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { join, isAbsolute, relative, sep } from "node:path";
-export { DesktopIntentStore, processInstance, type Intent } from "./desktop-intent.js";
 const MAX_FRAME = 1024 * 1024;
 
 type VaultSlot =
@@ -219,6 +217,7 @@ export function hostEnvironment(home: string, sourceEnv: NodeJS.ProcessEnv = pro
 
 // 断连不重放写入。调用者必须凭原 requestId 查询持久回执。
 export class HostClient {
+  #connection = { closed: false };
   #intentKey = "";
   #gatewaySubscription: {
     id: string;
@@ -251,6 +250,9 @@ export class HostClient {
   }
   async connect(home: string) {
     if (this.socket) throw new Error("Host client already connected");
+    // 同一客户端允许显式重连，新连接不能复活仍在读取发现文件的旧请求。
+    this.#connection.closed = true;
+    const connection = (this.#connection = { closed: false });
     const homeStat = await lstat(home);
     if (
       !homeStat.isDirectory() ||
@@ -266,7 +268,6 @@ export class HostClient {
       (hostStat.mode & 0o077) !== 0
     )
       throw new Error("Host discovery directory must be private and owned by this user");
-    this.home = canonical;
     const descriptor = await privateJson(join(canonical, "host", "host.json"));
     if (
       descriptor.version !== 1 ||
@@ -287,6 +288,8 @@ export class HostClient {
     const stat = await lstat(descriptor.socketPath);
     if (!stat.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("Host socket must be private and owned by this user");
+    if (connection.closed) throw new Error("Host client closed");
+    this.home = canonical;
     const socket = (this.socket = connect(descriptor.socketPath));
     socket.on("data", (bytes) => {
       if (this.socket === socket) this.receive(bytes);
@@ -298,6 +301,7 @@ export class HostClient {
       if (this.socket === socket)
         this.fail(new Error("Host connection closed; mutation outcome may be unknown"));
     });
+    if (connection.closed) throw new Error("Host client closed");
     const hello = await this.request("hello", {
       protocolVersions: [1],
       capabilities: [
@@ -307,6 +311,7 @@ export class HostClient {
       ],
       authToken: token,
     });
+    if (connection.closed) throw new Error("Host client closed");
     if (
       !Number.isSafeInteger(descriptor.pid) ||
       descriptor.pid <= 1 ||
@@ -338,31 +343,9 @@ export class HostClient {
       if (!unavailable(error)) throw error;
     }
     const log = await openHostLog(home);
-    const child = spawn(binary, ["host", "run"], {
-      env: {
-        ...hostEnvironment(home),
-      },
-      detached: true,
-      stdio: ["ignore", "ignore", log.fd],
-      windowsHide: true,
-    });
-    let failure;
-    child.on("error", (error) => {
-      failure = error;
-    });
-    child.unref();
     await log.close();
-    const deadline = Date.now() + 15000;
-    for (;;) {
-      if (failure) throw failure;
-      try {
-        return await this.connect(home);
-      } catch (error) {
-        this.close();
-        if (Date.now() >= deadline) throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await ensureHost(binary, home);
+    return this.connect(home);
   }
   status() {
     return this.request("host.status", {});
@@ -699,6 +682,7 @@ export class HostClient {
     return file;
   }
   close() {
+    this.#connection.closed = true;
     this.fail(new Error("Host client disconnected; mutation outcome may be unknown"));
     this.socket = undefined;
     this.bytes = Buffer.alloc(0);
@@ -712,27 +696,6 @@ function unavailable(error: unknown) {
     ["ENOENT", "ECONNREFUSED"].includes(String(error.code))
   );
 }
-async function discover(client: HostClient, home: string) {
-  try {
-    try {
-      await client.connect(home);
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "HOST_IDENTITY_CHANGED"))
-        throw error;
-      // 目录与握手之间发生换代。重读一次，丢弃旧授权，外层重新核验准入。
-      client.close();
-      await client.connect(home);
-      return "rediscovered" as const;
-    }
-    return true;
-  } catch (error) {
-    client.close();
-    if (unavailable(error)) return false;
-    throw error;
-  }
-}
-const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
-
 export type HostTarget = {
   home: string;
   hostId: string;
@@ -742,119 +705,83 @@ export type HostTarget = {
   managed: boolean;
   version: string;
   bundleDigest?: string;
+  executable?: string;
   runtimeMetadata?: boolean;
   executableDigest?: string;
 };
 
-export async function assertAttachable(client: HostClient) {
-  for (const capability of [
-    "projects",
-    "guiImport",
-    "credentialVault",
-    "submissionJournal",
-    "remoteGatewayV1",
-    "scheduledActivation",
-    "scheduledPreparation",
-    "stopOperations",
-    "stopStateV1",
-    "updates",
-  ])
-    client.requireCapability(capability);
-  const update = await client.request("host.updateStatus", {});
-  // restartPending 也表示有较新候选。仅当同代准备或拒绝回执完整且 Host 确认可附着时放行。
-  const op = update.operation;
-  const inactiveOffer =
-    update.restartPending === true &&
-    op?.version === 1 &&
-    op.method === "host.update" &&
-    op.hostId === client.hostId &&
-    op.generation === client.generation &&
-    !!update.targetVersion &&
-    op.targetVersion === update.targetVersion &&
-    !!update.prepareRequestId &&
-    !!op.requestId &&
-    ((op.action === "prepare" &&
-      op.state === "prepared" &&
-      op.requestId === update.prepareRequestId &&
-      op.stopRequestId === undefined) ||
-      (op.action === "apply" &&
-        op.state === "blocked" &&
-        op.requestId !== update.prepareRequestId &&
-        !!op.stopRequestId));
-  const state = await client.stopState();
-  if (
-    state.hostId !== client.hostId ||
-    state.generation !== client.generation ||
-    state.state !== "attachable" ||
-    (!inactiveOffer &&
-      (update.restartPending !== false || (op && !["blocked", "completed"].includes(op.state))))
-  )
-    throw Object.assign(
-      new Error("后台正在停止或更新未结算。请用原版本检查 host update-status 和 host operation。"),
-      { code: "LIFECYCLE_INCOMPLETE" },
-    );
+export type LifecycleReply = {
+  outcome: string;
+  intent?: "stop-host" | "prepare-install" | "quit-interface";
+  strategy?: "ifIdle" | "cancel";
+  code?: string;
+  target?: HostTarget;
+  requestId?: string;
+  targetHostId?: string;
+  targetGeneration?: string;
+  stopped: boolean;
+  settled: boolean;
+  readiness?: "ready" | "offline" | "blocked";
+  runtime?: { pid: number; executable: string; generation: string };
+  operation?: {
+    requestId: string;
+    kind: "stopHost";
+    phase: string;
+    targets: { projectId: string; phase: string; message?: string }[];
+    blocker?: {
+      projectId: string;
+      method: string;
+      blockerRequestId: string;
+      generation: string;
+      stage: string;
+      reason: string;
+      state?: string;
+    };
+  };
+};
+
+export async function hostLifecycle(
+  binary: string,
+  home: string,
+  command: "status" | "ensure-running" | "settle",
+  args: string[] = [],
+  profile?: string,
+  signal?: AbortSignal,
+  timeout = 20000,
+): Promise<LifecycleReply> {
+  const { stdout } = await executeHost(
+    binary,
+    [
+      "host",
+      command,
+      "--json",
+      "--timeout-ms",
+      String(timeout),
+      ...(profile ? ["--profile", profile] : []),
+      ...args,
+    ],
+    { env: hostEnvironment(home), timeout: timeout + 1000, signal },
+  );
+  const result: LifecycleReply = JSON.parse(stdout);
+  if (!result || typeof result.outcome !== "string")
+    throw new Error("Invalid Host lifecycle response");
+  return result;
 }
 
-async function privateCache(cache: string) {
-  if (!isAbsolute(cache)) throw new Error("Staged runtime cache must be absolute");
-  const info = await lstat(cache);
-  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0)
-    throw new Error("Staged runtime cache must be private");
-  return realpath(cache);
-}
-
-async function installed(home: string, binary: string) {
-  try {
-    await lstat(join(home, "host", "service-install.json"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-  const { stdout } = await executeHost(binary, ["host", "service-status", "--json"], {
-    env: hostEnvironment(home),
-    timeout: 10000,
-  });
-  if (JSON.parse(stdout)?.installed !== true)
-    throw new Error("Installed service ownership changed");
-  return true;
-}
-
-export async function stagedExecutable(target: HostTarget, binary: string) {
-  const cache = process.env.AREAL_STAGED_RUNTIME_CACHE;
-  if (!cache || !target.bundleDigest || target.appRunId || target.managed)
-    throw hostIdentityChanged("后台运行包来源未确认");
-  const { stdout } = await executeHost(binary, ["host", "verify-runtime"], {
-    env: hostEnvironment(target.home),
-    timeout: 120000,
-  });
-  const checked = JSON.parse(stdout);
-  if (checked?.bundleDigest !== target.bundleDigest || checked.version !== target.version)
-    throw hostIdentityChanged("后台运行包已变化");
-  let cacheRoot: string;
-  try {
-    cacheRoot = await privateCache(cache);
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      ["ENOENT", "ENOTDIR"].includes(String(error.code))
-    )
-      throw hostIdentityChanged("后台运行包缓存已消失", error);
-    throw error;
-  }
-  const path = join(cacheRoot, target.bundleDigest, "Contents/Resources/areal-core/bin/areal");
-  try {
-    if ((await realpath(path)) !== path) throw hostIdentityChanged("后台运行包路径已变化");
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      ["ENOENT", "ENOTDIR"].includes(String(error.code))
-    )
-      throw hostIdentityChanged("后台运行包路径已变化", error);
-    throw error;
-  }
-  return path;
+async function ensureHost(
+  binary: string,
+  home: string,
+  args: string[] = [],
+  profile?: string,
+  signal?: AbortSignal,
+) {
+  const reply = await hostLifecycle(binary, home, "ensure-running", args, profile, signal, 140000);
+  if (reply.outcome !== "attached" || !reply.target)
+    throw Object.assign(new Error("后台尚未就绪，请检查原操作"), {
+      code: reply.code ?? "LIFECYCLE_INCOMPLETE",
+      lifecycle: reply,
+    });
+  return reply.target;
 }
 
 /** Main 只持有认证连接的代际，不持有共享后台的进程生命周期。 */
@@ -881,7 +808,9 @@ export class DesktopHostOwner {
       t.version !== hello.executableVersion ||
       client.identity.executableVersion !== hello.executableVersion ||
       client.identity.executableDigest !== hello.executableDigest ||
+      (t.runtimeMetadata && !hello.capabilities.includes("runtimeMetadataV1")) ||
       t.bundleDigest !== hello.bundleDigest ||
+      t.executableDigest !== hello.executableDigest ||
       hello.pid !== t.pid ||
       (hello.stagedRuntime &&
         (!hello.capabilities.includes("runtimeMetadataV1") ||
@@ -898,7 +827,11 @@ export class DesktopHostOwner {
       throw Object.assign(new Error("Desktop Host is not attached"), {
         code: "HOST_IDENTITY_CHANGED",
       });
-    if (target.bundleDigest) return stagedExecutable(target, binary);
+    if (target.bundleDigest) {
+      if (!target.executable || !isAbsolute(target.executable) || target.managed || target.appRunId)
+        throw hostIdentityChanged("后台运行包来源未确认");
+      return target.executable;
+    }
     if (!target.runtimeMetadata)
       throw Object.assign(
         new Error("Desktop Host is from an older release; restart it before attaching this GUI"),
@@ -953,128 +886,32 @@ export class DesktopHostOwner {
       { code: "HOST_IDENTITY_CHANGED" },
     );
   }
-  private requireStart() {
-    if (!this.canStart())
-      throw Object.assign(new Error("Restart Desktop to use the replacement build"), {
-        code: "credentialHostRestartRequired",
-      });
-  }
-  async connect(client: HostClient, home: string, binary: string) {
-    await prepareHostHome(home);
-    const managed = await installed(home, binary);
-    const cache = managed ? undefined : process.env.AREAL_STAGED_RUNTIME_CACHE;
-    let deadline = Date.now() + 20000;
-    let child: ReturnType<typeof spawn> | undefined;
-    let selected: string | undefined;
+  async connect(
+    client: HostClient,
+    home: string,
+    binary: string,
+    options: { profile?: string; automatic?: boolean; signal?: AbortSignal } = {},
+  ) {
     try {
-      while (!(await discover(client, home))) {
-        if (Date.now() >= deadline)
-          throw Object.assign(new Error("后台仍在初始化或锁未释放，请检查 host status"), {
-            code: "SERVICE_NOT_READY",
-          });
-        if (child && (child.signalCode || (child.exitCode !== null && child.exitCode !== 0)))
-          throw new Error("后台启动失败，请检查 host status 及 host recover-pointer");
-        if (!child) {
-          this.requireStart();
-          let executable = binary;
-          if (cache) {
-            if (!isAbsolute(cache)) throw new Error("Staged runtime cache must be absolute");
-            const { stdout } = await executeHost(binary, ["host", "stage-runtime"], {
-              env: hostEnvironment(home),
-              timeout: 120000,
-            });
-            const parsed: unknown = JSON.parse(stdout);
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-              throw new Error("Invalid staged runtime response");
-            if ("alreadyRunning" in parsed && parsed.alreadyRunning === true) {
-              await pause();
-              continue;
-            }
-            const digest = "bundleDigest" in parsed ? parsed.bundleDigest : undefined;
-            if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))
-              throw new Error("Invalid staged runtime digest");
-            selected = digest;
-            executable = join(
-              await privateCache(cache),
-              digest,
-              "Contents/Resources/areal-core/bin/areal",
-            );
-            deadline = Date.now() + 20000;
-          } else {
-            const { stdout } = await executeHost(binary, ["host", "launch-status"], {
-              env: hostEnvironment(home),
-              timeout: 10000,
-            });
-            const status = JSON.parse(stdout);
-            if (typeof status?.available !== "boolean") throw new Error("Host lock state unknown");
-            if (status.available !== true) {
-              await pause();
-              continue;
-            }
-          }
-          const log = await openHostLog(home);
-          try {
-            this.requireStart();
-            child = spawn(executable, ["host", "run"], {
-              env: hostEnvironment(home),
-              detached: true,
-              stdio: ["ignore", "ignore", log.fd],
-              windowsHide: true,
-            });
-            await once(child, "spawn");
-            child.unref();
-          } finally {
-            await log.close();
-          }
-        }
-        await pause();
+      const target = await ensureHost(
+        binary,
+        home,
+        [
+          ...(this.canStart() ? [] : ["--attach-only"]),
+          ...(options.automatic ? ["--automatic"] : []),
+        ],
+        options.profile,
+        options.signal,
+      );
+      // CLI 已完成准入，连接只核对本次批准的同一代，不能在换代时自行重新选主。
+      try {
+        await client.connect(home);
+      } catch (error) {
+        client.close();
+        if (!unavailable(error)) throw error;
+        await client.connect(home);
       }
-      const hello = client.hello!;
-      if (managed !== (await installed(home, binary)))
-        throw new Error("Installed service ownership changed");
-      if (managed) {
-        const run = await privateJson(join(client.home, "host/service-run.json"));
-        if (run?.active !== true || run.managed !== true || run.pid !== hello.pid)
-          throw new Error("Installed service does not own the running Host");
-      }
-      await assertAttachable(client);
-      if (
-        selected &&
-        child?.pid === hello.pid &&
-        (hello.stagedRuntime !== true || selected !== hello.bundleDigest)
-      )
-        throw new Error("Staged Host identity changed");
-      if (cache && hello.stagedRuntime) {
-        const digest = hello.bundleDigest ?? "";
-        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid staged runtime digest");
-        const channel = process.env.AREAL_STAGED_RUNTIME_CHANNEL || "stable";
-        const selection = (await privateJson(join(client.home, "runtime-selector.json")))[channel];
-        const key = createHash("sha256").update(client.home).digest("hex");
-        const lease = await privateJson(
-          join(await privateCache(cache), "leases", digest, key + ".lease"),
-        );
-        if (
-          selection?.digest !== digest ||
-          lease.digest !== digest ||
-          selection.version !== hello.runtimeVersion ||
-          lease.version !== selection.version
-        )
-          throw new Error("Staged Host identity changed");
-      }
-      this.target = {
-        home: client.home,
-        hostId: client.hostId,
-        generation: client.generation,
-        pid: client.identity!.pid,
-        managed,
-        appRunId: hello.appRunId,
-        version: hello.executableVersion,
-        bundleDigest: hello.stagedRuntime ? hello.bundleDigest : undefined,
-        // 旧版或测试夹具可能省略 capabilities。缺省视为不支持运行时元数据，
-        // 后续的身份校验仍会按其余权威字段继续执行。
-        runtimeMetadata: client.capabilities?.includes("runtimeMetadataV1") ?? false,
-        executableDigest: client.identity!.executableDigest,
-      };
+      this.target = target;
       this.assertOwned(client);
     } catch (error) {
       this.target = undefined;
@@ -1174,7 +1011,7 @@ class HostJournal {
 export function executeHost(
   binary: string,
   args: string[],
-  options: { env: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number },
+  options: { env: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number; signal?: AbortSignal },
 ): Promise<{ stdout: string; stderr: string }> {
   if (
     !(
@@ -1186,10 +1023,10 @@ export function executeHost(
           "service-status",
           "operation",
           "wait-released",
-          "stage-runtime",
-          "verify-runtime",
+          "status",
+          "settle",
+          "ensure-running",
           "stage-update",
-          "launch-status",
         ].includes(args[1] ?? ""))
     ) ||
     !isAbsolute(binary)

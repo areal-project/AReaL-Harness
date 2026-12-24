@@ -3132,16 +3132,17 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
 }
 
 #[tokio::test]
-async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() {
+async fn native_gui_terminal_uses_its_window_and_original_process_receipt() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
     tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (host,input,source)=resumable_host(&root);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
-        let options=frontend_options(&host,&source,input.options,None).unwrap();
-        let (attached,_events)=host.schedules.connections.frontend_subscribe(&host,"terminal-main",&source,options,None).unwrap();
-        let attachment=attached["attachmentId"].as_str().unwrap();
+        frontend_options(&host,&source,input.options,None).unwrap();
+        let windows=&host.gateway.workbench.windows;
+        let key=super::super::window_terminals::Key::new(&uuid::Uuid::new_v4().to_string(),1).unwrap();
+        windows.bind(key,source.clone(),"terminal-main").unwrap();
         host.slots.borrow_mut().remove("project");
         let workspace=root.join("workspace");storage::private_dir(&workspace).unwrap();
         let alias=super::super::worktree_catalog::add_project(&host,&source,json!({"root":workspace})).await.unwrap()["projectId"].as_str().unwrap().to_owned();
@@ -3152,12 +3153,19 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
             owner:Some(host.owner()),endpoint:format!("ws://{}/",listener.local_addr().unwrap()),web_url:String::new(),auth_file:root.join("core-auth.json"),log_file:root.join("core.log"),host_pid:1,core_pid:2,state:areal_protocol::service::State::Ready,
         };
         storage::write(&service.auth_file,&json!({"principals":[{"id":"desktop-owner","token":"synthetic-terminal-token"}]})).unwrap();
-        {let mut slots=host.slots.borrow_mut();let slot=slots.get_mut(&registration.project_id).unwrap();slot.state="ready".into();slot.service=Some(service);let(writer,lifetime)=areal_local_service::OwnerLifetime::pair().unwrap();slot.writer=Some(writer);slot.lifetime=Some(Rc::new(lifetime));}
+        {let mut slots=host.slots.borrow_mut();let slot=slots.get_mut(&registration.project_id).unwrap();slot.state="ready".into();slot.service=Some(service.clone());let(writer,lifetime)=areal_local_service::OwnerLifetime::pair().unwrap();slot.writer=Some(writer);slot.lifetime=Some(Rc::new(lifetime));}
         let home=super::super::library_store::source_home(&host,&source).unwrap();
         storage::private_dir(&home.join("thread-owners")).unwrap();storage::write(&home.join("thread-owners").join(format!("{alias}.json")),&json!(["terminal-thread"])).unwrap();
 
         let calls=Rc::new(RefCell::new(Vec::<Value>::new()));let recorded=calls.clone();let remote_cwd=workspace.clone();
         let core=tokio::task::spawn_local(async move {
+            // 共享连接只负责确认项目就绪，后续操作全部落到窗口的专用连接。
+            let (shared,_)=listener.accept().await.unwrap();
+            let mut shared=tokio_tungstenite::accept_async(shared).await.unwrap();
+            let init = shared.next().await.unwrap().unwrap().into_text().unwrap();
+            let init:Value=serde_json::from_str(&init).unwrap();
+            assert_eq!(init["method"],"initialize");
+            shared.send(Message::Text(json!({"jsonrpc":"2.0","id":init["id"],"result":{}}).to_string().into())).await.unwrap();
             let(stream,_)=listener.accept().await.unwrap();let mut socket=tokio_tungstenite::accept_async(stream).await.unwrap();let mut process_receipt=Value::Null;
             while let Some(Ok(Message::Text(raw)))=socket.next().await {
                 let q:Value=serde_json::from_str(&raw).unwrap();if q.get("id").is_none(){continue;}
@@ -3198,22 +3206,11 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
                 socket.send(Message::Text(json!({"jsonrpc":"2.0","id":q["id"],"result":result}).to_string().into())).await.unwrap();
             }
         });
-        // 原生窗口经独立的 Unix 调用连接使用附件；要断言客户端收到的错误码。
-        let (client, server) = tokio::net::UnixStream::pair().unwrap();
-        let server = tokio::task::spawn_local(crate::server::connection_loop(host.clone(), server));
-        let mut client = tokio::io::BufReader::new(client);
-        let mut exchange = async |method: &str, params: Value| {
-            let id = uuid::Uuid::new_v4().to_string();
-            crate::wire::write(client.get_mut(), &json!({"version":1,"id":id,"method":method,"params":params})).await.unwrap();
-            let reply = crate::wire::read(&mut client).await.unwrap().unwrap();
-            assert_eq!(reply["id"], id);
-            match reply.get("error") {
-                Some(error) => Err(error.clone()),
-                None => Ok(reply.get("result").unwrap().clone()),
-            }
+        let close_shared=host.schedules.connections.connect_test_core(host.clone(),&registration.project_id,service).await.unwrap();
+        let command = async |mut request: Value| -> anyhow::Result<Value> {
+            request["sourceId"]=json!(source);
+            windows.owner("terminal-main",&request)?.unwrap().execute(&host,request).await
         };
-        exchange("hello", json!({"authToken":host.token,"protocolVersions":[1],"capabilities":["desktopCore"]})).await.unwrap();
-        let mut command = async |request: Value| exchange("desktop.core.call", json!({"attachmentId":attachment,"call":"terminal.command","params":request})).await;
         let request_id=uuid::Uuid::new_v4().to_string();
         let request=json!({"operation":"processStart","projectId":alias,"threadId":"terminal-thread","guiOwned":true,"requestId":request_id,"lifetime":"thread","argv":["/bin/sh"],"tty":true});
         assert_eq!(command(request.clone()).await.unwrap()["id"],"native-process");
@@ -3224,17 +3221,16 @@ async fn native_gui_terminal_uses_its_attachment_and_original_process_receipt() 
         assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/start").count(),1);
         assert_eq!(command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":80,"rows":24})).await.unwrap(),json!({"accepted":true,"operationId":"resize-original"}));
         let rejected = command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":0,"rows":24})).await.unwrap_err();
-        assert_eq!(rejected["code"], "COMMAND_FAILED");
+        assert_eq!(rejected.downcast_ref::<crate::wire::Error>().unwrap().code, "COMMAND_FAILED");
         let malformed = command(json!({"operation":"processResize","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"cols":81,"rows":24})).await.unwrap_err();
-        assert_eq!(malformed["code"], "SUBMISSION_UNKNOWN");
+        assert_eq!(malformed.downcast_ref::<crate::wire::Error>().unwrap().code, "SUBMISSION_UNKNOWN");
         let lost = command(json!({"operation":"processWrite","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true,"dataBase64":"YQ=="})).await.unwrap_err();
-        assert_eq!(lost["code"], "SUBMISSION_UNKNOWN");
+        assert_eq!(lost.downcast_ref::<crate::wire::Error>().unwrap().code, "SUBMISSION_UNKNOWN");
         assert_eq!(calls.borrow().iter().filter(|call|call["method"]=="areal/process/write").count(),1);
-        host.schedules.connections.frontend_disconnect("terminal-main");
+        windows.disconnect(&host,"terminal-main");
         assert!(command(json!({"operation":"process","projectId":alias,"threadId":"terminal-thread","id":"native-process","guiOwned":true})).await.is_err());
         core.await.unwrap();
-        drop(client);
-        server.await.unwrap().unwrap();
+        close_shared();
     }).await;
 }
 

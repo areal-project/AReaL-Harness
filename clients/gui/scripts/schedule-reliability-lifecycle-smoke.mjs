@@ -26,7 +26,7 @@ const require = createRequire(join(root, "clients/gui/app/package.json"));
 const { _electron: electron } = require("playwright-core");
 const { HostClient } = createRequire(join(gui, "app/package.json"))("@areal/client/node");
 const { readHostReceipt, readOfflineHostReceipt } = require(
-  join(gui, "app/src/core/host-lifecycle.cjs"),
+  join(gui, "scripts/support/host-cleanup.cjs"),
 );
 assert.ok(
   process.platform !== "darwin" || process.env.AREAL_TEST_HOST_KEYCHAIN === "1",

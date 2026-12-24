@@ -13,9 +13,7 @@ import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { GuiSourceAdapter, GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
 const { HostClient } = require("@areal/client/node");
-const {
-  createNativeShellTransport,
-} = require("../app/src/core/generated/native-host-transport.cjs");
+import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const binary = process.env.AREAL_TEST_BIN_DIR
   ? join(process.env.AREAL_TEST_BIN_DIR, "areal")
@@ -66,7 +64,7 @@ const model = createServer(async (request, response) => {
 });
 const cli = new HostClient();
 const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
-let hostPid, shell, core, failure;
+let hostPid, core, failure;
 
 try {
   model.listen(0, "127.0.0.1");
@@ -149,17 +147,12 @@ try {
     call: "worktree.project.add",
     params: { root: guiWorkspace },
   });
-  let snapshot;
-  shell = await createNativeShellTransport({
-    home,
-    profile: source.profile,
-    hostId: cli.hostId,
-    generation: cli.generation,
-    onShell: (value) => {
-      snapshot = value;
-    },
-    onClosed() {},
-  });
+  const snapshot = await nativeRecoverySnapshot(
+    { AREAL_HARNESS_SERVICE_HOME: home, AREAL_GUI_USER_DATA: source.profile },
+    { shell: true },
+  );
+  assert.equal(snapshot.hostId, cli.hostId);
+  assert.equal(snapshot.generation, cli.generation);
   const foreign = snapshot.projects.find((project) => project.workspace === workspace);
   assert.equal(foreign?.projectId, "original-cli-project");
   assert.equal(foreign.alias?.projectId, cliProject.id);
@@ -213,7 +206,7 @@ try {
   failure = error;
 } finally {
   core?.socket.close();
-  shell?.close();
+
   owner.close();
   cli.close();
   try {

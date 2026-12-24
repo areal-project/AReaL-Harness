@@ -18,12 +18,13 @@ export async function lldbBarrier(pid, fixture) {
   const command = execFileSync("/bin/ps", ["-p", String(pid), "-o", "command="], {
     encoding: "utf8",
   }).trim();
-  assert.equal(command, `${fixture.evidence.binary} host run`);
+  const { hostBinary, hostArgs, hostSha256 } = fixture.evidence;
+  assert.equal(command, [hostBinary, ...hostArgs].join(" "));
   assert.equal(
     createHash("sha256")
-      .update(await readFile(fixture.evidence.binary))
+      .update(await readFile(hostBinary))
       .digest("hex"),
-    fixture.evidence.binarySha256,
+    hostSha256,
   );
   const root = fixture.evidence.root;
   const helper = fileURLToPath(new URL("./remote-native-lldb-barrier.py", import.meta.url));

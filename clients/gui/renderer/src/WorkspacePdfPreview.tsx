@@ -1,4 +1,4 @@
-import { Button } from "@areal/ui-web";
+import { Button, FeedbackNotice } from "@areal/ui-web";
 import { useEffect, useRef, useState } from "react";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { errorText } from "./errors/errorCopy.js";
@@ -16,10 +16,12 @@ export function WorkspacePdfPreview({
   projectId,
   path,
   fileOpen,
+  onRetry,
 }: {
   projectId: string;
   path: string;
   fileOpen?: PlatformServices["fileOpen"];
+  onRetry: () => void;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<PdfState>({ phase: "loading" });
@@ -127,9 +129,19 @@ export function WorkspacePdfPreview({
     );
   if (state.phase === "failed")
     return (
-      <p role="alert" className="p-3 text-ui-sm text-destructive">
-        {t("resources.pdfFailed", { error: state.message })}
-      </p>
+      <div className="p-3">
+        <FeedbackNotice
+          tone="error"
+          message={t("resources.pdfFailed", { error: state.message })}
+          actions={
+            fileOpen && (
+              <Button size="sm" variant="secondary" onClick={onRetry}>
+                {t("errors.action.retry")}
+              </Button>
+            )
+          }
+        />
+      </div>
     );
   return (
     <section className="flex min-h-0 flex-col" aria-label={t("resources.pdfPreview")}>

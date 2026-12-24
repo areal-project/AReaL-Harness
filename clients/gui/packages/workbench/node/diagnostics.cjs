@@ -32,7 +32,7 @@ const OPERATION_NAMES = new Set([
  * | {type:'command-complete',command:unknown,outcome:'ok'|'failed',durationMs:number}
  * | {type:'model-configuration',phase:'read-proof'|'apply'|'refresh-catalog',outcome:'started'|'ok'|'failed',durationMs:number,projectId:string,coreGeneration?:string,requestId?:string,code?:unknown,reason?:unknown}
  * | {type:'window-ready',windows:number}
- * | {type:'service-topology',state:unknown,projects:number,connectedProjects:number}
+ * | {type:'service-topology',state:unknown,projects?:number,connectedProjects?:number}
  * | {type:'desktop-spawn',pid:number} | {type:'desktop-exit',pid:number,exitCode:number|null,signal:string|null}
  * | {type:'desktop-spawn-error',code:unknown} | {type:'application-owner-lost'}
  * | {type:'renderer-gone',reason:unknown,exitCode:unknown} | {type:'renderer-unresponsive'|'renderer-responsive'}
@@ -335,8 +335,9 @@ function projectIncident(event, maps) {
       break;
     case "service-topology":
       value.state = choose(new Set(["connecting", "ready", "unavailable"]), event.state);
-      value.projects = integer(event.projects, 0, 1000000);
-      value.connectedProjects = integer(event.connectedProjects, 0, 1000000);
+      if (event.projects !== undefined) value.projects = integer(event.projects, 0, 1000000);
+      if (event.connectedProjects !== undefined)
+        value.connectedProjects = integer(event.connectedProjects, 0, 1000000);
       break;
     case "window-ready":
       value.windows = integer(event.windows, 0, 1000);

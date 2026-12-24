@@ -1,13 +1,11 @@
+import { desktopFileReader } from "./desktop-file-reader.js";
 import {
   readSnapShotState,
   readSnapShot,
   readPendingSnapShot,
   readSnapShotEvent,
 } from "@areal/workbench/desktop-contract/snapshots";
-import {
-  commandResponseError,
-  commandSemantics,
-} from "@areal/workbench/desktop-contract/transport";
+import { commandResponseError } from "@areal/workbench/desktop-contract/transport";
 import type { ShellBridge, ShellRequests } from "@areal/workbench/shell-ipc";
 export type { LifecycleBlocker } from "@areal/workbench/desktop-contract/shared";
 export type { ShellBridge } from "@areal/workbench/shell-ipc";
@@ -22,7 +20,6 @@ import { recordRendererError, subscribeRendererErrors } from "./resilience/rende
 import { registerExternalOpener } from "./resilience/feedbackLinks.js";
 import {
   readCommandResult,
-  readFileOpenResult,
   readInstallation,
   readProjectDirectory,
   readProjectlessDirectory,
@@ -175,9 +172,6 @@ export async function callShell<N extends keyof ShellRequests>(
   const write =
     (method === "hostLifecycle" && raw.operation !== "check") ||
     (method === "hostInstallation" && raw.operation !== "status") ||
-    (method === "terminalProcess" &&
-      raw.operation !== "owns" &&
-      commandSemantics("manage", raw).effect === "mutation") ||
     method === "pluginArchive" ||
     (method === "bugReport" && (params.operation === "delete" || params.operation === "save"));
   const malformed = (error: unknown) =>
@@ -335,7 +329,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     shell: {
       hostLifecycle: bridge.hostLifecycle,
       hostInstallation: bridge.hostInstallation,
-      terminalProcess: bridge.terminalProcess,
+
       bugReport: bridge.bugReport,
       exportDiagnostics: bridge.exportDiagnostics,
       pluginArchive: bridge.pluginArchive,
@@ -348,7 +342,7 @@ export function createDesktopServices(bridge: DesktopBridge): NativeServices {
     chooseTaskDirectory: async () => readTaskDirectory(await bridge.chooseTaskDirectory()),
     chooseProjectlessDirectory: async () =>
       readProjectlessDirectory(await bridge.chooseProjectlessDirectory()),
-    fileOpen: async (request) => readFileOpenResult(await bridge.fileOpen(request)),
+    fileOpen: desktopFileReader(bridge),
     ...(bridge.openExternal && {
       openExternal: async (url: string) => {
         await bridge.openExternal!(url);

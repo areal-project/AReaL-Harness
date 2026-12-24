@@ -67,7 +67,7 @@ macOS 开发和安装版均需要可执行的 `/usr/bin/python3`，供 Runtime �
 
 GUI 先尝试重连已有后台。启动新后台前，预检确认所选开发工具包含 Python，再有界执行系统解释器。开发工具缺失或选择失效时不执行可能弹出安装器的 Python 桩。依赖失败显示安装引导和重新检测入口，尚未启动 Core 或后台。只有点击安装按钮才会请求 `xcode-select --install`。安装包预检核对现有 Core manifest 的 `prerequisites`，开发版沿用当前启动桥固定的系统 Python 路径。此预检不替代干净 macOS VM 和签名安装包验收。
 
-macOS GUI 后台自动读取系统静态 HTTP、HTTPS 和 SOCKS 代理，供 Core、模型连接测试与订阅请求使用；显式环境变量优先。绕过规则、重启生效和限制见[代理配置](../../docs/guides/configuration.md#proxies)。`pnpm --dir clients/gui run test:proxy` 验证实际 HTTP 转发、HTTPS CONNECT、SOCKS5 远端 DNS、后台 TCP 转接和本机直连。设置 `AREAL_TEST_MODEL_PROXY_BIN` 为已编译的 `core/engine/tests/model_proxy.rs` 测试可执行文件，可同时验证真实 Core 的 HTTP/HTTPS 流式回复。
+macOS GUI 后台自动读取系统静态 HTTP、HTTPS 和 SOCKS 代理，供 Core、模型连接测试与订阅请求使用；显式环境变量优先。绕过规则、重启生效和限制见[代理配置](../../docs/guides/configuration.md#proxies)。`pnpm --dir clients/gui run test:proxy` 验证实际 HTTP 转发、HTTPS CONNECT、SOCKS5 远端 DNS 和本机直连。设置 `AREAL_TEST_MODEL_PROXY_BIN` 为已编译的 `areal-engine` 的 `integration_heavy` 测试可执行文件，可同时验证真实 Core 的 HTTP/HTTPS 流式回复。
 
 ## Composer
 

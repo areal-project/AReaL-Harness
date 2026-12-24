@@ -482,6 +482,7 @@ export function WorkspaceFilePane({
                 projectId={projectId}
                 path={path}
                 fileOpen={fileOpen}
+                onRetry={reload}
               />
             </Suspense>
           ) : doc?.editing ? (

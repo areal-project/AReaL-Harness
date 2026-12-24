@@ -57,18 +57,7 @@ test("native source preparation uses the attached staged Host executable", async
   const packagedBinary = join(packaged, "areal");
   await writeFile(stagedBinary, "staged", { mode: 0o700 });
   const canonicalStagedBinary = await realpath(stagedBinary);
-  await writeFile(
-    packagedBinary,
-    `#!/bin/sh\necho '{"bundleDigest":"${digest}","version":"0.1.33"}'\n`,
-    { mode: 0o700 },
-  );
-  const previousCache = process.env.AREAL_STAGED_RUNTIME_CACHE;
-  process.env.AREAL_STAGED_RUNTIME_CACHE = cache;
-  t.after(() => {
-    if (previousCache === undefined) delete process.env.AREAL_STAGED_RUNTIME_CACHE;
-    else process.env.AREAL_STAGED_RUNTIME_CACHE = previousCache;
-  });
-
+  await writeFile(packagedBinary, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   const owner = new DesktopHostOwner();
   owner.target = {
     home: root,
@@ -79,6 +68,10 @@ test("native source preparation uses the attached staged Host executable", async
     version: "0.1.33",
     bundleDigest: digest,
   };
+  await assert.rejects(owner.authoritativeExecutable(packagedBinary), {
+    code: "HOST_IDENTITY_CHANGED",
+  });
+  owner.target.executable = canonicalStagedBinary;
   const authoritative = await owner.authoritativeExecutable(packagedBinary);
   assert.equal(authoritative, canonicalStagedBinary);
 
