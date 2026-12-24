@@ -980,6 +980,38 @@ class CiContracts(unittest.TestCase):
             self.assertEqual(helper.read_bytes(), (binary / reaper).read_bytes())
             self.assertTrue(os.access(helper, os.X_OK))
 
+    def test_native_container_test_images_provide_required_runtime_test_binaries(self):
+        full_dockerfile = (ROOT / "tests/e2e/docker/Dockerfile").read_text()
+        full_stage = full_dockerfile.split("FROM runtime-builder AS runtime-tests\n", 1)[1].split(
+            "\nFROM ", 1
+        )[0]
+        fast_dockerfile = (ROOT / "tests/e2e/docker/Dockerfile.ci-fast").read_text()
+        fast_base = fast_dockerfile.split("FROM ubuntu:24.04 AS base\n", 1)[1].split("\nFROM ", 1)[
+            0
+        ]
+        for name, stage, installer in (
+            ("Dockerfile runtime-tests", full_stage, "apk add --no-cache"),
+            ("Dockerfile.ci-fast base", fast_base, "apt-get install -y --no-install-recommends"),
+        ):
+            instructions = [
+                " ".join(line.split())
+                for line in stage.replace("\\\n", " ").splitlines()
+                if line.strip().startswith("RUN ")
+            ]
+            install_line = next((line for line in instructions if installer in line), None)
+            self.assertIsNotNone(install_line, f"{name} missing {installer}")
+            install_packages = set(install_line.split(installer, 1)[1].split("&&", 1)[0].split())
+            for package in ("bash", "bubblewrap", "coreutils", "openssh-client", "python3"):
+                self.assertIn(package, install_packages, f"{name} missing package {package}")
+            joined = "\n".join(instructions)
+            for binary in (
+                "/bin/bash",
+                "/usr/bin/ssh-agent",
+                "/usr/bin/ssh-keygen",
+                "/usr/bin/ssh-add",
+            ):
+                self.assertIn(f"test -x {binary}", joined, f"{name} missing {binary} check")
+
     def test_gui_plan_jobs_install_the_declared_python_toolchain(self):
         workflow = (ROOT / ".github/workflows/gui.yml").read_text()
         for job in re.split(r"(?m)^  [a-z][a-z0-9-]+:\n", workflow):

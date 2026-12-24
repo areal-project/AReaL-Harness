@@ -14,7 +14,7 @@ RUN apt-get update \
       zstd \
       bubblewrap \
     && rm -rf /var/lib/apt/lists/* \
-    && test -x /usr/bin/ssh-agent && test -x /usr/bin/ssh-keygen && test -x /usr/bin/ssh-add
+    && test -x /bin/bash && test -x /usr/bin/ssh-agent && test -x /usr/bin/ssh-keygen && test -x /usr/bin/ssh-add
 
 FROM base AS runtime
 
