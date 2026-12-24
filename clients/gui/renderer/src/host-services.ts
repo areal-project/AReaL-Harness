@@ -1891,26 +1891,85 @@ export function createHostReadServices(
             return { routed: true, value: result };
           }
           staged?.dispatch(config, thread);
-          const command = await client.command(
-            name === "send" ? "session.send" : "session.control",
-            target.hostProjectId,
+          // 普通空闲发送由 Host 在准入时决定是否排队，插件命令不接受轮次约束。
+          const send = (revision: number) =>
+            client.command(
+              "session.send",
+              target.hostProjectId,
+              {
+                threadId: target.threadId,
+                expectedConfigRevision: revision,
+                ...input,
+                ...(params.command === undefined &&
+                params.enqueue === true &&
+                typeof params.expectedTurnId === "string"
+                  ? { enqueue: true, expectedTurnId: params.expectedTurnId }
+                  : {}),
+              },
+              commandId,
+            );
+          const original = client.readsSnapshot().sessionTarget;
+          const command =
             name === "send"
-              ? {
-                  threadId: target.threadId,
-                  expectedConfigRevision: Number(config.revision),
-                  ...input,
-                }
-              : {
-                  threadId: target.threadId,
-                  operation: "steer",
-                  expectedRevision: Number(config.revision),
-                  values: {
-                    ...input,
-                    ...(params.expectedTurnId ? { expectedTurnId: params.expectedTurnId } : {}),
+              ? await send(Number(config.revision)).catch(async (error: unknown) => {
+                  // 仅重试写入日志之前明确拒绝的配置冲突。未知、已记账、换代或实际选项变化都不得重放。
+                  if (
+                    !object(error) ||
+                    error.code !== "TARGET_CHANGED" ||
+                    outcomeUnknown(error) ||
+                    side ||
+                    !original
+                  )
+                    throw error;
+                  const stillSelected = () => {
+                    const selected = client.readsSnapshot().sessionTarget;
+                    return (
+                      client.snapshot() === owner &&
+                      selected?.projectId === target.hostProjectId &&
+                      selected.threadId === target.threadId &&
+                      selected.serviceGeneration === original.serviceGeneration &&
+                      hostTarget(params)?.hostProjectId === target.hostProjectId
+                    );
+                  };
+                  if (!stillSelected()) throw error;
+                  await client.selectSession({
+                    projectId: target.hostProjectId,
+                    threadId: target.threadId,
+                    reconnect: true,
+                  });
+                  frame.flush();
+                  if (!stillSelected() || client.readsSnapshot().session.state !== "fresh")
+                    throw error;
+                  staged?.check(params);
+                  const current = hostTarget(params)?.project.state.threads[target.threadId];
+                  const latest = current?.desktop?.configuration;
+                  if (
+                    !current ||
+                    current.staleHistory ||
+                    current.persistedHistory ||
+                    current.desktop?.archived ||
+                    !object(latest) ||
+                    !Number.isSafeInteger(latest.revision) ||
+                    Number(latest.revision) <= Number(config.revision) ||
+                    sendChoices(latest) !== sendChoices(config)
+                  )
+                    throw error;
+                  return send(Number(latest.revision));
+                })
+              : await client.command(
+                  "session.control",
+                  target.hostProjectId,
+                  {
+                    threadId: target.threadId,
+                    operation: "steer",
+                    expectedRevision: Number(config.revision),
+                    values: {
+                      ...input,
+                      ...(params.expectedTurnId ? { expectedTurnId: params.expectedTurnId } : {}),
+                    },
                   },
-                },
-            commandId,
-          );
+                  commandId,
+                );
           const result = commands.admitTracked(
             owner.identity.hostId,
             target.hostProjectId,

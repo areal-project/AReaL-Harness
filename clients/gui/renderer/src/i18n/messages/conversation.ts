@@ -150,6 +150,13 @@ export const conversationMessages = {
     "zh-CN": "关闭目标模式",
     en: "Turn off goal mode",
   },
+  "chat.queue.loading": { "zh-CN": "正在载入消息", en: "Loading message" },
+  "chat.queue.edit": { "zh-CN": "编辑排队消息", en: "Edit queued message" },
+  "chat.queue.message": { "zh-CN": "消息", en: "Message" },
+  "chat.queue.failed": { "zh-CN": "未发出", en: "Not sent" },
+  "chat.queue.retryItem": { "zh-CN": "重试 {item}", en: "Retry {item}" },
+  "chat.queue.delete": { "zh-CN": "删除", en: "Delete" },
+  "chat.queue.deleteItem": { "zh-CN": "删除 {item}", en: "Delete {item}" },
   "chat.queue.sendNow": { "zh-CN": "立即发送", en: "Send now" },
   "chat.queue.sendNowItem": { "zh-CN": "立即发送 {item}", en: "Send now {item}" },
   "chat.queue.sendNowHint": {

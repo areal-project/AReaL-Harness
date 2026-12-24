@@ -1,3 +1,8 @@
+import { isComposerFile } from "./ComposerAttachments.js";
+import { composerUploadOwner, forgetComposerUploads } from "./ComposerUploadState.js";
+import { consumeSnapShotFiles } from "./snapshots/drafts.js";
+import { getPendingMessage } from "./pendingMessage.js";
+import { retryDraft, updateDraft, type OutgoingDraft } from "./composer/outbox.js";
 import {
   TitleTooltip,
   Button,
@@ -5,7 +10,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
 } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { isRequest } from "./services.js";
@@ -19,8 +23,6 @@ import {
   Pencil,
   ArrowUp,
   ArrowDown,
-  Pause,
-  Play,
 } from "lucide-react";
 import { queueText, type QueueEditInput } from "./Queue.js";
 import { imageAnnotationTitle } from "./imageAnnotations.js";
@@ -38,12 +40,14 @@ import { recoveredOutcome } from "./recoveryPresentation.js";
 
 const queueLabel = (item: Data) => imageAnnotationTitle(queueText(item));
 
-/** 队列仅展示 Core 投影；排序、删除和引导均等待确认，不先移除本地行。 */
+/** 排序、删除和引导只对已确认的服务队列生效。本地待发与失败行单独呈现。 */
 export function ComposerQueue({
   project,
   thread,
   action,
   disabled,
+  outbox = [],
+  retryDisabled,
   editingId,
   onEdit,
 }: {
@@ -51,6 +55,8 @@ export function ComposerQueue({
   thread: Data;
   action: Action;
   disabled: boolean;
+  outbox?: readonly OutgoingDraft[];
+  retryDisabled?: boolean;
   editingId?: string;
   onEdit: (item: Data) => void;
 }) {
@@ -93,6 +99,8 @@ export function ComposerQueue({
   const running = thread.turns?.find((turn: Data) => turn.status === "inProgress");
   const locked =
     disabled ||
+    thread.staleHistory ||
+    thread.persistedHistory ||
     busy ||
     !!editingId ||
     !!unknown ||
@@ -119,10 +127,8 @@ export function ComposerQueue({
         requestId: unresolved.requestId,
         ...request,
       });
-      setConfirmed({
-        owner: operationKey,
-        revision: "revision" in result ? result.revision : result.queueRevision,
-      });
+      const nextRevision = "revision" in result ? result.revision : result.queueRevision;
+      setConfirmed({ owner: operationKey, revision: nextRevision });
       safeRemoveItem(operationKey);
       setUnknown(null);
     } catch (cause) {
@@ -182,6 +188,13 @@ export function ComposerQueue({
       setUnresolved(unknown?.requestId ?? null);
     },
   );
+  // 空闲目标也由服务在轮次准入锁内核对，切换期间不把消息改投另一轮。
+  const sendNow = (queueItemId: string) =>
+    edit({
+      operation: "steer",
+      queueItemId,
+      expectedTurnId: running?.id ?? "idle",
+    });
   const move = (id: string, offset: number) => {
     const ids = items.map((item) => item.id),
       at = ids.indexOf(id);
@@ -224,9 +237,12 @@ export function ComposerQueue({
       {t("recovery.checkOriginal")}
     </Button>
   );
-  if (!queue && !corruptOperation) return null;
-  if (!items.length && !error && !unresolved && !unknown && !corruptOperation) return null;
-  if (!items.length)
+  const draftKey = "areal-gui:draft:" + project.id + ":" + thread.id;
+  const previewId = getPendingMessage(draftKey)?.draftId;
+  const local = outbox.filter((item) => item.id !== previewId);
+  if (!items.length && !local.length && !error && !unresolved && !unknown && !corruptOperation)
+    return null;
+  if (!items.length && !local.length)
     return (
       <div className="composer-queue-feedback">
         {corruptNotice}
@@ -241,23 +257,6 @@ export function ComposerQueue({
     <section className="composer-queue" aria-label="待发送消息">
       {corruptNotice}
       {checkOriginal}
-      {queue.paused && items.length > 0 && (
-        <div className="composer-queue-pause">
-          <Pause size={12} />
-          <span>{editingId ? "编辑期间队列暂停" : "队列已暂停"}</span>
-          {!editingId && (
-            <Button
-              variant="inline-link"
-              size="none"
-              type="submit"
-              disabled={locked}
-              onClick={() => void edit({ operation: "resume" })}
-            >
-              继续队列
-            </Button>
-          )}
-        </div>
-      )}
       {error && (
         <FeedbackNotice transient tone="error" message={error} onDismiss={() => setError("")} />
       )}
@@ -331,16 +330,10 @@ export function ComposerQueue({
                 variant="ghost"
                 size="xs"
                 type="button"
-                disabled={locked || !running}
+                disabled={locked}
                 aria-label={t("chat.queue.sendNowItem", { item: queueLabel(item) })}
-                title={t("chat.queue.sendNowHint")}
-                onClick={() =>
-                  void edit({
-                    operation: "steer",
-                    queueItemId: item.id,
-                    expectedTurnId: running.id,
-                  })
-                }
+                title={t(running ? "chat.queue.sendNowHint" : "chat.queue.sendNow")}
+                onClick={() => void sendNow(item.id)}
               >
                 <CornerDownRight size={15} />
                 <span>{t("chat.queue.sendNow")}</span>
@@ -391,18 +384,57 @@ export function ComposerQueue({
                     <ArrowDown size={17} />
                     下移
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => void edit({ operation: queue.paused ? "resume" : "pause" })}
-                  >
-                    {queue.paused ? <Play size={17} /> : <Pause size={17} />}
-                    {queue.paused ? "继续队列" : "暂停队列"}
-                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </div>
         ))}
+        {local.map((item) => {
+          const file = item.files[0];
+          const label =
+            item.text ||
+            (file && ("name" in file ? file.name : file.text)) ||
+            t("chat.queue.message");
+          return (
+            <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
+              <span className="composer-queue-handle" aria-hidden="true">
+                {item.status === "failed" ? "!" : "…"}
+              </span>
+              <TitleTooltip title={label}>
+                <span className="composer-queue-copy">{label}</span>
+              </TitleTooltip>
+              {item.status === "failed" && (
+                <>
+                  <small>{t("chat.queue.failed")}</small>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={retryDisabled}
+                    aria-label={t("chat.queue.retryItem", { item: label })}
+                    onClick={() => retryDraft(draftKey, item.id)}
+                  >
+                    {t("errors.action.retry")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("chat.queue.deleteItem", { item: label })}
+                    onClick={() => {
+                      const files = item.files.filter(isComposerFile);
+                      forgetComposerUploads(composerUploadOwner(project, thread.id), files);
+                      void consumeSnapShotFiles(files);
+                      updateDraft(draftKey, item.id);
+                    }}
+                  >
+                    {t("chat.queue.delete")}
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

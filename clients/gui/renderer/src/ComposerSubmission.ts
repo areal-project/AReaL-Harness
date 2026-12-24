@@ -16,6 +16,7 @@ import {
   consumeConversationSelections,
 } from "./conversationSelectionReference.js";
 import {
+  readComposerPlugins,
   revalidateComposerPlugins,
   composerPluginIntent,
   mergeComposerPluginSkills,
@@ -44,6 +45,16 @@ export function persistComposerSend(draftKey: string, requestId: string) {
   trackLocalSend(draftKey, requestId);
 }
 
+export function captureMessageContext(projectId: string, threadId: string) {
+  const key = "areal-gui:draft:" + projectId + ":" + threadId;
+  return {
+    comments: attachedReviewComments(readReviewComments(reviewCommentKey(projectId, threadId))),
+    references: readConversationSelections(conversationSelectionScope(projectId, threadId)),
+    skills: readComposerSkills(key),
+    plugins: readComposerPlugins(key),
+  };
+}
+
 // Both the first message and later turns use the same attachment and admission path.
 export async function submitMessage(
   action: Action,
@@ -56,11 +67,15 @@ export async function submitMessage(
   if (hasMissingComposerFiles(files))
     throw new UiMessageError({ id: "chat.composer.missingAttachmentsBlockSend" });
   const reviewKey = reviewCommentKey(projectId, threadId);
-  const comments = options.appMessage ? [] : attachedReviewComments(readReviewComments(reviewKey));
+  const captured: ReturnType<typeof captureMessageContext> | undefined = options.captured;
+  const comments =
+    captured?.comments ??
+    (options.appMessage ? [] : attachedReviewComments(readReviewComments(reviewKey)));
   const key = `areal-gui:draft:${projectId}:${threadId}`;
   const uploadOwner = options.uploadOwner ?? JSON.stringify([projectId, threadId]);
   const selectionScope = conversationSelectionScope(projectId, threadId);
-  const capturedReferences = options.appMessage ? [] : readConversationSelections(selectionScope);
+  const capturedReferences =
+    captured?.references ?? (options.appMessage ? [] : readConversationSelections(selectionScope));
   const command: ComposerCommand =
     options.command ??
     (options.steer
@@ -68,7 +83,7 @@ export async function submitMessage(
       : { kind: "send", threadId, enqueue: options.enqueue === true });
   const input = composerInput(text, files);
   const imageSnapshot = snapshotImageAnnotations(input.files);
-  const skills = options.appMessage ? [] : readComposerSkills(key);
+  const skills = captured?.skills ?? (options.appMessage ? [] : readComposerSkills(key));
   const plugins = options.appMessage
     ? []
     : await revalidateComposerPlugins(
@@ -77,6 +92,7 @@ export async function submitMessage(
         key,
         input.text,
         options.pluginMessages?.unavailable ?? "chat.composer.pluginReferenceUnavailable",
+        captured?.plugins,
       );
   const pluginIntent = composerPluginIntent(
     plugins,
@@ -170,6 +186,10 @@ export async function submitMessage(
   }
   // Host 可能把“立即发”改成排队（对话刚好开始了新一轮）；调用方据此撤掉乐观显示。
   return {
+    turnId:
+      sent && typeof sent === "object" && "turnId" in sent && typeof sent.turnId === "string"
+        ? sent.turnId
+        : undefined,
     queued: !!sent && typeof sent === "object" && "queued" in sent && sent.queued === true,
   };
 }

@@ -255,7 +255,11 @@ export async function checkComposerTransitions(browser, url, evidence) {
       );
     } else if (name === "queue") {
       check(
-        rows[0].send && rows[0].stop && rows.at(-1).stop && !rows.at(-1).send,
+        rows[0].send &&
+          !rows[0].stop &&
+          rows.every((row) => row.send !== row.stop) &&
+          rows.at(-1).stop &&
+          !rows.at(-1).send,
         "queue controls",
       );
     } else {

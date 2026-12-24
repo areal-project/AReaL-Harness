@@ -1,9 +1,12 @@
+import "@areal/harness-ui/surfaces.css";
 import type {} from "@vitest/browser-playwright";
 import { HostClient } from "@areal/client";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { GeneralSettings } from "../settings/DisplaySettings.js";
+import { FollowUpContext } from "../settings/applicationPreferences.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
@@ -21,33 +24,55 @@ function mount() {
     status = "inProgress",
     cards: Data[] = [],
     staleHistory = false,
+    options: {
+      queue?: Data;
+      id?: string;
+      configured?: boolean;
+      revision?: number;
+      followUp?: string;
+      pending?: Data[];
+    } = {},
   ) => {
-    const thread = { id: "thread", staleHistory, turns: [{ id: turnId, status, items: [] }] };
+    const id = options.id ?? "thread";
+    const model = { providerId: "test", modelId: "areal_3d_self_improve_v2_preview" };
+    const config = {
+      model,
+      revision: options.revision ?? 1,
+      parameters: { reasoningEffort: "high" },
+      options: { permissionPreset: "autoReview" },
+      permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+    };
+    const thread = { id, staleHistory, turns: [{ id: turnId, status, items: [] }] };
     const project = {
       id: projectId,
-      models: [],
-      pending: [],
-      configurations: {},
-      core: { features: { ordinaryTurnSubmit: true } },
+      models: options.configured
+        ? [{ ...model, available: true, reasoningEffortOptions: ["low", "high"] }]
+        : [],
+      pending: options.pending ?? [],
+      configurations: options.configured ? { [id]: config } : {},
+      core: { features: { ordinaryTurnSubmit: true, permissionPresets: true } },
       state: {
         connected: !staleHistory,
-        queues: {},
-        threads: { thread },
+        queues: { [id]: options.queue },
+        threads: { [id]: thread },
         interactions: { thread: { data: cards } },
       },
     };
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
-          <Composer
-            project={project}
-            thread={thread}
-            action={action as unknown as Action}
-            readAction={readAction}
-            onPanel={vi.fn()}
-            onNew={vi.fn()}
-            executionBlocked={false}
-          />
+          <FollowUpContext.Provider value={options.followUp}>
+            <Composer
+              key={id}
+              project={project}
+              thread={thread}
+              action={action as unknown as Action}
+              readAction={readAction}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </FollowUpContext.Provider>
         </ApplicationIntlProvider>,
       ),
     );
@@ -336,4 +361,245 @@ test.each(["approval", "question"])("a held Escape cannot act on a new %s card",
   await userEvent.keyboard("{ArrowRight}");
   expect(action).not.toHaveBeenCalled();
   expect(host.querySelector("form[hidden]")).toBeNull();
+});
+
+function deferredReceipt() {
+  let resolve!: (value: object) => void;
+  let reject!: (cause: Error) => void;
+  const promise = new Promise<object>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { resolve, reject, promise };
+}
+
+test("rapid sends keep focus, a stable dock and one action while receipts serialize", async () => {
+  const { host, action, render, input, send, stop } = mount();
+  render("A");
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  const dock = host.querySelector<HTMLElement>(".composer-dock")!;
+  const height = dock.offsetHeight;
+  for (const text of ["1", "2", "3"]) {
+    await userEvent.keyboard(text);
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    expect(stop()).toBeNull();
+    if (text === "2") await userEvent.click(send());
+    else await userEvent.keyboard("{Enter}");
+    expect(input().textContent).toBe("");
+    expect(input().isContentEditable).toBe(true);
+    expect(document.activeElement).toBe(input());
+    expect(host.textContent).not.toContain("发送中");
+    expect(dock.offsetHeight - height).toBe(0);
+    expect(stop()).toBeTruthy();
+  }
+  expect(action).toHaveBeenCalledOnce();
+  expect(
+    [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
+  ).toEqual(["1", "2", "3"]);
+  gate.resolve({ queued: true });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([, p]) => p.text)).toEqual(["1", "2", "3"]);
+});
+
+test("a failed send and retry never replace a newer draft", async () => {
+  const { host, action, render, input } = mount();
+  render("A", "completed");
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2");
+  expect(input().textContent).toBe("2");
+  gate.reject(new Error("offline"));
+  const retry = () => host.querySelector<HTMLButtonElement>('[aria-label="重试 1"]')!;
+  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  expect(input().textContent).toBe("2");
+  await userEvent.click(retry());
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls.map(([, p]) => p.text)).toEqual(["1", "1"]);
+  expect(input().textContent).toBe("2");
+});
+
+function pendingQueue(count = 3) {
+  return {
+    revision: 8,
+    paused: true,
+    items: Array.from({ length: count }, (_, index) => ({
+      id: String(index + 1),
+      status: "pending",
+      input: [{ type: "text", text: index ? "message".repeat(30) + index : "2" }],
+    })),
+  };
+}
+
+test.each(["inProgress", "completed"])(
+  "send now while %s targets the selected item in one atomic operation",
+  async (status) => {
+    const { host, render, action } = mount();
+    render("A", status, [], false, { queue: pendingQueue() });
+    expect(host.textContent).not.toMatch(/队列已暂停|继续队列/);
+    const running = status === "inProgress";
+    action.mockResolvedValueOnce({
+      queueRevision: 9,
+      queueItemId: "3",
+      turnId: running ? "A" : "new",
+      itemId: "sent",
+    });
+    await userEvent.click(host.querySelectorAll<HTMLButtonElement>('[aria-label^="立即发送 "]')[2]);
+    expect(action).toHaveBeenCalledExactlyOnceWith(
+      "queueEdit",
+      expect.objectContaining({
+        expectedRevision: 8,
+        operation: "steer",
+        queueItemId: "3",
+        expectedTurnId: running ? "A" : "idle",
+      }),
+    );
+  },
+);
+
+test("Escape belongs to composition, then the open catalog, then the active turn", async () => {
+  const { host, render, input, action } = mount();
+  render("A");
+  await userEvent.click(input());
+  key(input(), { key: "Escape", isComposing: true });
+  expect(action).not.toHaveBeenCalled();
+  await userEvent.keyboard("/");
+  await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeTruthy());
+  await userEvent.keyboard("{Escape}");
+  expect(action).not.toHaveBeenCalled();
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!);
+  await userEvent.keyboard("{Escape}");
+  expect(action).not.toHaveBeenCalled();
+  await userEvent.click(input());
+  await userEvent.keyboard("{Escape}");
+  expect(action).toHaveBeenCalledExactlyOnceWith("stop", expect.objectContaining({ turnId: "A" }));
+});
+
+test.each([380, 440])("long model, queue and six controls fit a %ipx pane", async (width) => {
+  const { host, render, input } = mount();
+  host.style.width = width + "px";
+  host.style.marginTop = "220px";
+  render("A", "completed", [], false, { queue: pendingQueue(6), configured: true });
+  const toolbar = host.querySelector<HTMLElement>(".composer-toolbar")!;
+  const buttons = Array.from(toolbar.querySelectorAll("button"));
+  expect(buttons).toHaveLength(6);
+  expect(buttons[2].dataset.testid).toBe("composer-model-trigger");
+  expect(buttons[4].dataset.testid).toBe("context-meter");
+  expect(buttons[5].dataset.testid).toBe("chat-send-button");
+  await userEvent.click(input());
+  const boxes = buttons.map((button) => button.getBoundingClientRect());
+  for (const [index, box] of boxes.entries()) {
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.left).toBeGreaterThanOrEqual(
+      index ? boxes[index - 1].right : toolbar.getBoundingClientRect().left,
+    );
+    expect(box.right).toBeLessThanOrEqual(toolbar.getBoundingClientRect().right + 0.5);
+    expect(Math.abs(box.top + box.height / 2 - boxes[0].top - boxes[0].height / 2)).toBeLessThan(1);
+  }
+  const text = buttons[2].querySelector<HTMLElement>(".truncate")!;
+  expect(text.clientWidth).toBeGreaterThan(0);
+  expect(text.clientWidth).toBeLessThan(text.scrollWidth);
+  expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
+  const rows = host.querySelector<HTMLElement>(".composer-queue-rows")!;
+  expect(rows.scrollHeight).toBeGreaterThan(rows.offsetHeight);
+  const index = rows.querySelector(".composer-queue-index")!;
+  expect(index.getBoundingClientRect().right).toBeLessThan(
+    rows.querySelector(".composer-queue-copy")!.getBoundingClientRect().left,
+  );
+  const gapX = (boxes[1].right + boxes[2].left) / 2;
+  const bounds = toolbar.getBoundingClientRect();
+  expect(
+    document.elementFromPoint(gapX, boxes[1].top + boxes[1].height / 2)?.closest("button"),
+  ).toBeNull();
+  await userEvent.click(toolbar, {
+    position: { x: gapX - bounds.left, y: boxes[1].top + boxes[1].height / 2 - bounds.top },
+  });
+  expect(document.activeElement).toBe(input());
+});
+
+test("switching threads isolates the active send, failed row and next draft without shelf animation", async () => {
+  const { host, render, action, input } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  render("A");
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2");
+  render("B", "inProgress", [], false, { id: "other" });
+  await userEvent.click(input());
+  await userEvent.keyboard("other");
+  gate.reject(Error("offline"));
+  await vi.waitFor(() => expect(action.mock.settledResults[0]?.type).toBe("rejected"));
+  expect(input().textContent).toBe("other");
+  expect(host.querySelector(".composer-queue")).toBeNull();
+  render("A");
+  await vi.waitFor(() => expect(input().textContent).toBe("2"));
+  const shelf = host.querySelector<HTMLElement>(".composer-queue")!;
+  expect(shelf.querySelector(".composer-queue-copy")?.textContent).toBe("1");
+  expect(getComputedStyle(shelf).animationName).toBe("none");
+  expect(shelf.getAnimations()).toHaveLength(0);
+  const top = shelf.getBoundingClientRect().top;
+  await userEvent.click(input());
+  expect(shelf.getBoundingClientRect().top).toBe(top);
+});
+
+test("queue waits for configuration and carries the preferred steer intent across early receipts", async () => {
+  const { render, action, input } = mount();
+  const options = { configured: true, followUp: "steer" };
+  render("A", "completed", [], false, {
+    ...options,
+    pending: [
+      {
+        method: "areal/thread/configure",
+        awaitingResponse: true,
+        params: { threadId: "thread", requestId: "setting" },
+      },
+    ],
+  });
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2{Enter}3{Meta>}{Enter}{/Meta}");
+  expect(action).not.toHaveBeenCalled();
+  expect(input().textContent).toBe("");
+  action.mockResolvedValueOnce({ turnId: "live" });
+  render("A", "completed", [], false, { ...options, revision: 2 });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([name, p]) => [name, p.text, p.expectedTurnId])).toEqual([
+    ["send", "1", undefined],
+    ["steer", "2", "live"],
+    ["send", "3", "live"],
+  ]);
+});
+
+test("general settings writes the same library preference consumed by the scoped workspace", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const action = vi.fn(async () => ({}));
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <GeneralSettings
+          connected
+          action={action as unknown as Action}
+          settings={{ busyEnter: "steer" }}
+        />
+      </ApplicationIntlProvider>,
+    ),
+  );
+  const button = (text: string) =>
+    Array.from(host.querySelectorAll("button")).find((node) => node.textContent === text)!;
+  expect(button("调整方向").getAttribute("aria-selected")).toBe("true");
+  await userEvent.click(button("加入队列"));
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith("library", {
+      operation: "settings",
+      key: "busyEnter",
+      value: "queue",
+    }),
+  );
 });

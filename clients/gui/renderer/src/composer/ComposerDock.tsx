@@ -158,7 +158,15 @@ export function renderComposerDock({
           project={project}
           thread={thread}
           action={action}
-          disabled={session.readOnly || session.editorDisabled || executionBlocked}
+          disabled={
+            session.readOnly ||
+            session.editorDisabled ||
+            executionBlocked ||
+            session.configuring ||
+            !!session.activeDraft
+          }
+          retryDisabled={session.controlsDisabled || desktopUnsupported}
+          outbox={session.outbox}
           editingId={queueEditor.edit?.id}
           onEdit={(item) => {
             if (!session.readOnly && !session.disabled) void queueEditor.begin(item);

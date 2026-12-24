@@ -29,7 +29,11 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 import { useCodePreferences, setCodePreferences } from "./preferences.js";
-import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
+import {
+  followUpPreference,
+  useApplicationPreferences,
+  setApplicationPreferences,
+} from "./applicationPreferences.js";
 import {
   DEFAULT_PALETTES,
   UI_FONTS,
@@ -91,6 +95,39 @@ function CodeThemeSample({ theme }: { theme: CodePreviewTheme }) {
   );
 }
 
+export function FollowUpSetting({
+  busyEnter,
+  disabled,
+  onChange,
+}: {
+  busyEnter: unknown;
+  disabled: boolean;
+  onChange: (value: "queue" | "steer") => void;
+}) {
+  const { t } = useI18n();
+  const prefs = useApplicationPreferences();
+  return (
+    <SettingsRow
+      label={t("settings.displaySettings.followUpBehavior")}
+      description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
+      control={
+        <SegmentedControl
+          ariaLabel={t("settings.displaySettings.followUpBehavior")}
+          items={[
+            { label: t("settings.displaySettings.queue"), value: "queue" },
+            { label: t("settings.displaySettings.steer"), value: "steer" },
+          ]}
+          value={followUpPreference(busyEnter, prefs.followUp)}
+          disabled={disabled}
+          onValueChange={(value) => {
+            if (value === "queue" || value === "steer") onChange(value);
+          }}
+        />
+      }
+    />
+  );
+}
+
 export function GeneralSettings({
   settings = {},
   power,
@@ -125,6 +162,20 @@ export function GeneralSettings({
   const { t } = useI18n();
   const prefs = useApplicationPreferences();
   const shortcuts = useWorkspaceShortcuts();
+  const [savingFollowUp, setSavingFollowUp] = useState(false);
+  const [followUpFailed, setFollowUpFailed] = useState(false);
+  const saveFollowUp = async (value: "queue" | "steer") => {
+    if (!connected || !action || savingFollowUp) return;
+    setSavingFollowUp(true);
+    setFollowUpFailed(false);
+    try {
+      await action("library", { operation: "settings", key: "busyEnter", value });
+    } catch {
+      setFollowUpFailed(true);
+    } finally {
+      setSavingFollowUp(false);
+    }
+  };
   const [shortcutFailed, setShortcutFailed] = useState(false);
   const saveShortcut = (key: keyof typeof shortcuts, combo?: string) => {
     try {
@@ -339,24 +390,11 @@ export function GeneralSettings({
               </SettingsSelect>
             }
           />
-          <SettingsRow
-            label={t("settings.displaySettings.followUpBehavior")}
-            description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
-            control={
-              <SegmentedControl
-                ariaLabel={t("settings.displaySettings.followUpBehavior")}
-                items={[
-                  { label: t("settings.displaySettings.queue"), value: "queue" },
-                  { label: t("settings.displaySettings.steer"), value: "steer" },
-                ]}
-                value={prefs.followUp}
-                onValueChange={(val) =>
-                  setApplicationPreferences({
-                    followUp: val as "queue" | "steer",
-                  })
-                }
-              />
-            }
+          {followUpFailed && <p role="alert">{t("settings.unsavedChanges.saveFailedTryAgain")}</p>}
+          <FollowUpSetting
+            busyEnter={settings.busyEnter}
+            disabled={!connected || !action || savingFollowUp}
+            onChange={saveFollowUp}
           />
         </SettingsGroupCard>
       </SettingsSection>

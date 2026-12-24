@@ -10,6 +10,7 @@ import { PlatformReadProvider } from "../PlatformReadContext.js";
 import { QuitProgressDialog, QuitProgressProvider } from "../QuitProgressDialog.js";
 import { UnsavedChangesProvider } from "../settings/UnsavedChanges.js";
 import { OpenSettingsContext } from "../settings/openSettingsContext.js";
+import { FollowUpContext } from "../settings/applicationPreferences.js";
 import { SnapShotProvider } from "../snapshots/SnapShotCoordinator.js";
 
 export function WorkbenchProviders({
@@ -20,7 +21,7 @@ export function WorkbenchProviders({
   children,
 }: {
   bridge?: SnapShotServices;
-  settings?: { snapShot?: unknown };
+  settings?: { snapShot?: unknown; busyEnter?: unknown };
   ready?: boolean;
   openSettings: (tab: string) => void;
   children: ReactNode;
@@ -32,7 +33,9 @@ export function WorkbenchProviders({
       ready={ready}
       openSettings={() => openSettings("SnapShots")}
     >
-      <OpenSettingsContext.Provider value={openSettings}>{children}</OpenSettingsContext.Provider>
+      <FollowUpContext.Provider value={settings?.busyEnter}>
+        <OpenSettingsContext.Provider value={openSettings}>{children}</OpenSettingsContext.Provider>
+      </FollowUpContext.Provider>
     </SnapShotProvider>
   );
 }

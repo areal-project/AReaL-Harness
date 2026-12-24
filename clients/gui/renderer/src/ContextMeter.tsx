@@ -127,7 +127,7 @@ export function ContextMeter({
             shape="pill"
             aria-label={t("chat.context.occupancy")}
             aria-description={percent === null ? t("chat.context.noEstimate") : undefined}
-            title={label}
+            title={percent === null ? label : label + " · " + Math.round(percent) + "%"}
             data-testid="context-meter"
           />
         }

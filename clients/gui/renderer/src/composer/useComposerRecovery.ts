@@ -1,3 +1,4 @@
+import { updateDraft } from "./outbox.js";
 import { cancelTurnStart, readingViews } from "../readingViews.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
@@ -61,6 +62,11 @@ export function useComposerRecovery(
     safeRemoveItem(`${key}:pending-continue`);
     const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
     safeRemoveItem(`${key}:pending-configure`);
+    const queued = session.outbox.find((item) => item.requestId === unknown);
+    if (queued) {
+      updateDraft(key, queued.id, outcome.accepted === false ? { status: "failed" } : undefined);
+      return;
+    }
     if (outcome.status === "failed")
       setDeliveryNotice({ message: t("errors.turnFailed"), detail: outcome.message || undefined });
     else if (outcome.accepted === false)
