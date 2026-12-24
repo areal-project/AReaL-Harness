@@ -261,6 +261,12 @@ def build_steps(
             steps.append({"id": journey, "cmd": ["pnpm", "--dir", "clients/gui", "run", script]})
 
     if gui_files:
+        steps.append(
+            {
+                "id": "popup-anchor-lint",
+                "cmd": ["node", "clients/gui/scripts/popup-anchor-lint.mjs"],
+            }
+        )
         gui_rel = [p.removeprefix("clients/gui/") for p in gui_files if (root / p).is_file()]
         if gui_rel:
             steps.append(

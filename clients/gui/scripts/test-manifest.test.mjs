@@ -809,3 +809,29 @@ test("cold snapshot builds require workbench in their own dependency closure", a
   snapshots.dependsOn = snapshots.dependsOn.filter((id) => id !== "workbench-build");
   assert.throws(() => checkBuildGraph(tasks), /snapshots-build needs workbench-build.*app/);
 });
+
+test("array tasks follow workspace imports through source packages and ignore loose files", async (t) => {
+  const { checkBuildGraph } = await import("./support/build-graph.mts");
+  const root = await mkdtemp(join(tmpdir(), "areal-build-graph-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const dir of ["scripts", "app/src", "packages/wrapper", "packages/leaf"])
+    await mkdir(join(root, dir), { recursive: true });
+  await writeFile(join(root, "packages/.DS_Store"), "");
+  await writeFile(
+    join(root, "packages/wrapper/package.json"),
+    JSON.stringify({ name: "@areal/wrapper" }),
+  );
+  await writeFile(
+    join(root, "packages/leaf/package.json"),
+    JSON.stringify({ name: "@areal/leaf", scripts: { build: "build" } }),
+  );
+  await writeFile(join(root, "scripts/entry.mjs"), 'import "@areal/wrapper";');
+  await writeFile(join(root, "packages/wrapper/index.js"), 'export * from "@areal/leaf";');
+  const leaf = { command: ["pnpm --filter @areal/leaf build"] };
+  const types = { command: ["pnpm typecheck", "node scripts/entry.mjs"] };
+  assert.throws(
+    () => checkBuildGraph({ leaf, types }, root),
+    /types needs leaf.*wrapper.*imports @areal\/leaf/,
+  );
+  checkBuildGraph({ leaf, types: { ...types, dependsOn: ["leaf"] } }, root);
+});

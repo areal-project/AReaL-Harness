@@ -10,7 +10,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +25,7 @@ def load(name):
 
 
 ci_scope = load("ci-scope")
+schemas = load("desktop-schemas")
 rust_lexer = load("check-fault-isolation-gates")
 preflight = load("ci-preflight")
 changed_paths = ci_scope.changed_paths
@@ -232,6 +232,7 @@ def select_checks(plan, phase, failures):
         "gate-delta",
         "gui-check",
         "gui-types",
+        "gui-design-contracts",
         "rust-lint",
     }
     names = {
@@ -255,12 +256,156 @@ def select_checks(plan, phase, failures):
         names = expanded
 
 
+GUI_CHECKS = {
+    "gui-check",
+    "gui-types",
+    "gui-health",
+    "gui-manifest-fast",
+    "manifest",
+    "portable:ui",
+    "portable:desktop",
+    "gui-design-contracts",
+    "desktop-ipc-freeze",
+    "workbench-core-boundary",
+}
+GUI_ROOTS = (
+    "clients/gui/",
+    "schemas/",
+    "core/sdk-typescript/",
+    "runtime/sdk-typescript/",
+    "design/",
+)
+RUST_ROOTS = ("core/", "runtime/", "clients/cli/", "clients/tui/", "clients/client-core/")
+CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
+MANIFEST_SCRIPTS = {
+    "scripts/ci-scope.py",
+    "scripts/check-journeys.py",
+    "scripts/tests/test_ci_contracts.py",
+    "scripts/tests/test_architecture_journeys.py",
+}
+
+
+def crate_inputs(name, packages):
+    # metadata 不可用或缺少任一必需包时退回完整输入，不猜测依赖。
+    try:
+        if name == "schema":
+            return tuple(schemas.generator_inputs(packages))
+        if name.startswith("push-test:") or name == "push-build:cli-runtime":
+            crate = "areal-cli" if name == "push-build:cli-runtime" else name.split(":")[1]
+            roots = set(packages[crate])
+            if crate == "areal-cli":
+                roots.update(packages["areal-runtime"], packages["areal-runtime-fs"])
+                if sys.platform == "linux":
+                    roots.update(packages["areal-runtime-exec-native"])
+            return tuple(roots)
+    except KeyError:
+        return None
+    return None
+
+
+def check_input(name, path, crates):
+    cargo = path in CARGO_FILES or path.startswith(("rust-toolchain", ".cargo/"))
+    if crates is not None:
+        if cargo or path.startswith(
+            crates + ("upstream/schemas/", "docs/guides/programmatic-tools")
+        ):
+            return True
+        if name == "schema":
+            return path.startswith(("schemas/", "clients/gui/packages/")) or path in {
+                "Makefile",
+                "scripts/desktop-schemas.py",
+                "scripts/ci-rust-tools.py",
+                "scripts/ci-scope.py",
+            }
+        return name.startswith("push-test:") and path == ".config/nextest.toml"
+    if name in {"rust-lint", "format"}:
+        # make lint 和 fmt-check 还会执行 Ruff，不能遗漏 Python 输入。
+        if (
+            cargo
+            or path.startswith(RUST_ROOTS)
+            or path in {"Makefile", "clippy.toml", "rustfmt.toml", "pyproject.toml", "uv.lock"}
+        ):
+            return True
+        if path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi")):
+            return True
+        if name == "format":
+            return (
+                path.startswith(("examples/", "scripts/"))
+                and path.endswith(".mjs")
+                or path in {"package.json", "package-lock.json", ".prettierrc.json"}
+            )
+        return path.startswith(("upstream/schemas/", "docs/guides/programmatic-tools"))
+    if name in GUI_CHECKS or name == "host-protocol":
+        if path.startswith(GUI_ROOTS) or path in {"pnpm-lock.yaml", ".node-version", "Makefile"}:
+            return True
+        if name == "host-protocol":
+            return (
+                path.startswith(ci_scope.HOST_PROTOCOL_PREFIXES)
+                or path in ci_scope.HOST_PROTOCOL_EXACT_PATHS
+                or (path.startswith("scripts/") and "protocol" in path)
+            )
+        if name == "gui-manifest-fast":
+            return path in MANIFEST_SCRIPTS
+        return name == "gui-design-contracts" and path in {
+            "clients/nsh/ui-kit/tokens.ts",
+            "clients/nsh/theme.json",
+        }
+    if name == "docs":
+        return (
+            path.endswith(".md")
+            or path.startswith(("docs/", "README"))
+            or path == "scripts/check-docs.py"
+        )
+    if name == "workflow":
+        return (
+            path.startswith(".github/")
+            or (path.startswith("scripts/ci-") and path.endswith(".py"))
+            or path in {"scripts/check-workflows.py", "Makefile"}
+        )
+    if name == "architecture-boundary":
+        return (
+            path
+            in {"scripts/check-architecture.py", "schemas/architecture-manifest.json", *CARGO_FILES}
+            or path.endswith("/Cargo.toml")
+            or path.startswith(
+                (
+                    "core/",
+                    "runtime/",
+                    "clients/client-core/",
+                    "clients/gui/renderer/src/",
+                    "clients/gui/app/src/",
+                    "clients/gui/packages/client/src/node/",
+                    "clients/gui/packages/workbench/node/",
+                    "clients/nsh/ui-kit/",
+                    "clients/nsh/features/",
+                )
+            )
+        )
+    if name == "journey-registry":
+        return path in {
+            "scripts/check-journeys.py",
+            "scripts/ci-scope.py",
+            "clients/gui/scripts/journey-manifest.json",
+            "clients/gui/scripts/test-manifest.json",
+            "docs/design/recovery-verification-map.md",
+        } or path.startswith(".agents/skills/verify-areal-harness/features/")
+    if name == "gate-delta":
+        return path.endswith(".rs") or path in {
+            ci_scope.BUNDLE_BUDGET,
+            ci_scope.READING_P0,
+            "scripts/check-gate-delta.py",
+            "scripts/check-fault-isolation-gates.py",
+            "scripts/ci-scope.py",
+        }
+    return True
+
+
 class ShadowReceipts:
     """同次计划只读取一次工作树。预测永不参与选检或通过判定。"""
 
     def __init__(self, root, plan, selected):
         self.root = root
-        self.directory = root / "target/ci/shadow-receipts"
+        self.directory = schemas.ci_cache_root(root) / "shadow-receipts"
         self.head = plan["source"]["headRevision"]
         self.base = plan.get("comparisonBase", plan["source"]["baseRevision"])
         self.summary = dict(
@@ -268,13 +413,21 @@ class ShadowReceipts:
         )
         self.inputs = {}
         self.packages = {}
-        if any(item["id"].startswith("push-test:") for item in selected):
+        if any(
+            item["id"].startswith("push-test:")
+            or item["id"] in {"schema", "push-build:cli-runtime"}
+            for item in selected
+        ):
             try:
                 self.packages = ci_scope.cargo_local_inputs(root)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
                 # 无法解析局部闭包时保守地纳入整个工作树。
                 pass
-        names = ci_scope.git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        # 文档链接与旅程路径匹配还依赖被引用文件是否纳入 Git。
+        self.tracked = ci_scope.git(root, "ls-files", "--cached", "-z")
+        names = self.tracked + ci_scope.git(
+            root, "ls-files", "--others", "--exclude-standard", "-z"
+        )
         for raw in sorted(set(names.split(b"\0")) - {b""}):
             name = os.fsdecode(raw)
             path = root / name
@@ -289,37 +442,16 @@ class ShadowReceipts:
 
     def input_digest(self, item):
         name = item["id"]
-        package = name.removeprefix("push-test:") if name.startswith("push-test:") else None
-        owner = (
-            package
-            if package in self.packages
-            else "gui"
-            if item["group"].startswith("gui-")
-            else "all"
-        )
-        if owner not in self.digests:
+        if name not in self.digests:
             digest = hashlib.sha256()
-            if owner in self.packages:
-                dependencies = set(self.packages[owner])
-                if owner == "areal-cli":
-                    for sibling in (
-                        "areal-runtime",
-                        "areal-runtime-fs",
-                        "areal-runtime-exec-native",
-                    ):
-                        dependencies.update(self.packages.get(sibling, ()))
-                unrelated = tuple(set().union(*self.packages.values()) - dependencies)
+            crates = crate_inputs(name, self.packages)
             for path, entry in self.inputs.items():
-                if owner in self.packages and path.startswith(unrelated):
-                    continue
-                if owner == "gui" and not (
-                    ci_scope.impact([path])["health"]
-                    or path.startswith(("clients/gui/", "design/", "scripts/"))
-                ):
-                    continue
-                digest.update(entry)
-            self.digests[owner] = digest.hexdigest()
-        key = [name, item["command"], self.digests[owner], sys.platform, item.get("expectedTests")]
+                if check_input(name, path, crates):
+                    digest.update(entry)
+            if name in {"docs", "journey-registry"}:
+                digest.update(self.tracked)
+            self.digests[name] = digest.hexdigest()
+        key = [name, item["command"], self.digests[name], sys.platform, item.get("expectedTests")]
         if item.get("requiresComparisonBase"):
             key.append(self.base)
         return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
@@ -354,7 +486,7 @@ class ShadowReceipts:
         self.summary["wouldSkipCount"] += int(hit)
         self.summary["falseSkipCount"] += int(hit and not passed)
         self.summary["potentialSavedMs"] += saved
-        if any(os.getenv(key, "").lower() == "true" for key in ("CI", "GITHUB_ACTIONS")):
+        if schemas.in_ci():
             return
         receipt = dict(
             inputDigest=digest,
@@ -365,17 +497,28 @@ class ShadowReceipts:
         )
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=self.directory) as stage:
-                pending = Path(stage) / path.name
+            with schemas.atomic_output(path) as pending:
                 pending.write_text(json.dumps(receipt) + "\n")
-                pending.replace(path)
         except OSError as error:
             print(f"Shadow receipt unavailable: {error}", file=sys.stderr)
+
+
+def notify_report(path):
+    hook = os.getenv("AREAL_CI_REPORT_HOOK")
+    if not hook or schemas.in_ci():
+        return
+    try:
+        result = subprocess.run([hook, str(path)], timeout=10, check=False)
+        if result.returncode:
+            print(f"Report hook exited with {result.returncode}", file=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Report hook unavailable: {error}", file=sys.stderr)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
+    parser.add_argument("--receipt-mode", choices=("shadow",), default="shadow")
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--phase", choices=("push", "commit", "full"), default="commit")
     parser.add_argument("--failure-report", type=Path, action="append", default=[])
@@ -420,6 +563,7 @@ def main(argv=None):
         ),
         flush=True,
     )
+    notify_report(output / "report.json")
     return 0 if report["status"] in {"passed", "not-applicable"} else 1
 
 

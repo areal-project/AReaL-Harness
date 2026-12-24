@@ -1,6 +1,8 @@
 """自定义 target-dir、预编译 schema 复用与预编译容器测试复用单测。"""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
@@ -34,6 +36,80 @@ def _write_executable(path: Path, content: str, *, mode: int = 0o755) -> Path:
 
 
 class SchemaArtifactTests(unittest.TestCase):
+    def setUp(self):
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(
+            patch.dict(
+                os.environ, {"AREAL_CI_CACHE_DIR": str(self.cache), "CI": "", "GITHUB_ACTIONS": ""}
+            )
+        )
+
+    def test_repository_cache_namespace_and_fallback(self):
+        first, second, linked = (self.cache / name for name in ("first", "second", "linked"))
+        for root in (first, second):
+            subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "empty",
+                "--allow-empty",
+            ],
+            cwd=first,
+            check=True,
+        )
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", linked], cwd=first, check=True)
+        self.assertEqual(schemas.ci_cache_root(first), self.cache)
+        for flag in ("CI", "GITHUB_ACTIONS"):
+            with patch.dict(os.environ, {flag: "true"}):
+                self.assertEqual(schemas.ci_cache_root(first), first / "target/ci")
+        with patch.dict(
+            os.environ,
+            {
+                "AREAL_CI_CACHE_DIR": "",
+                "HOME": str(self.cache),
+                "XDG_CACHE_HOME": str(self.cache / "xdg"),
+            },
+        ):
+            slug = hashlib.sha256(os.fsencode((first / ".git").resolve())).hexdigest()[:16]
+            for platform, location in (("linux", "xdg"), ("darwin", "Library/Caches")):
+                with patch.object(schemas.sys, "platform", platform):
+                    expected = self.cache / location / "areal-harness/ci" / slug
+                    self.assertEqual(schemas.ci_cache_root(first), expected)
+                    self.assertEqual(schemas.ci_cache_root(linked), expected)
+                    self.assertNotEqual(schemas.ci_cache_root(second), expected)
+            with patch.object(Path, "mkdir", side_effect=PermissionError):
+                self.assertEqual(schemas.ci_cache_root(first), first / "target/ci")
+
+    def test_atomic_output_never_exposes_partial_writes(self):
+        path = self.cache / "receipt.json"
+
+        def publish(n):
+            with schemas.atomic_output(path) as pending:
+                pending.write_text(json.dumps([n] * 1024))
+            values = json.loads(path.read_text())
+            self.assertEqual(values, [values[0]] * 1024)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(publish, range(40)))
+        self.assertEqual(list(self.cache.iterdir()), [path])
+
+    def test_prune_retains_current_five_others_and_recent_entries(self):
+        entries = [self.cache / f"{i:064x}" for i in range(9)]
+        for i, entry in enumerate(entries):
+            entry.mkdir()
+            os.utime(entry, (i, i))
+        with patch.object(schemas.time, "time", return_value=902):
+            schemas.prune_generators(self.cache, entries[0])
+            self.assertEqual(set(self.cache.iterdir()), set(entries) - {entries[1]})
+        schemas.prune_generators(self.cache, entries[0])
+        self.assertEqual(set(self.cache.iterdir()), {entries[0], *entries[-5:]})
+
     def test_custom_target_with_stale_default_executes_fresh_artifact(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -67,7 +143,7 @@ class SchemaArtifactTests(unittest.TestCase):
                 patch("sys.argv", ["desktop-schemas.py"]),
             ):
                 schemas.main()
-            cached = root / "target/ci/schema-bin-cache" / ("a" * 64) / "fixture"
+            cached = self.cache / "schema-bin-cache" / ("a" * 64) / "fixture"
             self.assertEqual(calls[1][0], str(cached.resolve()))
             self.assertEqual(cached.read_bytes(), fresh.read_bytes())
             self.assertNotIn(str(stale), [item for command in calls for item in command])
@@ -133,11 +209,17 @@ class SchemaArtifactTests(unittest.TestCase):
                     schemas.main()
                     self.assertEqual(builds.call_count, count)
                 entries = [
-                    entry
-                    for entry in (root / "target/ci/schema-bin-cache").iterdir()
-                    if entry.is_dir()
+                    entry for entry in (self.cache / "schema-bin-cache").iterdir() if entry.is_dir()
                 ]
-                self.assertEqual(len(entries), 3)
+                self.assertEqual(len(entries), 4)
+                compiler = _write_executable(
+                    root / "compiler", '#!/bin/sh\necho "$1" > version-args\necho custom\n'
+                )
+                with patch.dict(os.environ, {"RUSTC": str(compiler)}):
+                    first = schemas.schema_fingerprint()
+                    self.assertEqual((root / "version-args").read_text().strip(), "-Vv")
+                    with patch.dict(os.environ, {"CARGO_BUILD_RUSTFLAGS": "-Cdebuginfo=1"}):
+                        self.assertNotEqual(first, schemas.schema_fingerprint())
 
     def test_missing_or_ambiguous_artifacts_fail_instead_of_falling_back(self):
         with self.assertRaises(ValueError):
