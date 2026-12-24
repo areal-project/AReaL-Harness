@@ -31,6 +31,8 @@ DOC_FILES = frozenset(
         "README.en.md",
         "CONTRIBUTING.md",
         "CONTRIBUTING.en.md",
+        "PRODUCT.md",
+        "PRODUCT.en.md",
         "SECURITY.md",
         "SECURITY.en.md",
     }
@@ -272,7 +274,16 @@ def build_steps(
             steps.append(
                 {
                     "id": "gui-vp-check",
-                    "cmd": ["pnpm", "--dir", "clients/gui", "exec", "vp", "check", *gui_rel],
+                    "cmd": [
+                        "pnpm",
+                        "--dir",
+                        "clients/gui",
+                        "exec",
+                        "vp",
+                        "check",
+                        "--no-error-on-unmatched-pattern",
+                        *gui_rel,
+                    ],
                 }
             )
         steps.append(

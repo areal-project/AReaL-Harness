@@ -551,6 +551,7 @@ def impact(paths):
                 "GLOSSARY.md",
                 "LEGAL.md",
                 "LICENSE",
+                "PRODUCT.en.md",
                 "PRODUCT.md",
                 "README.en.md",
                 "README.md",
@@ -558,6 +559,7 @@ def impact(paths):
                 "SECURITY.en.md",
                 "SECURITY.md",
                 "clients/gui/AGENTS.md",
+                "clients/nsh/AGENTS.md",
                 "core/AGENTS.md",
             }
             or path.endswith(".md")

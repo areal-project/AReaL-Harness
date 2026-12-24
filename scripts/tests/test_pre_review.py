@@ -100,8 +100,13 @@ class PreReviewRoutingTests(unittest.TestCase):
         steps = pre_review.build_steps(ROOT, [])
         self.assertEqual([step["id"] for step in steps], ["public-hygiene"])
 
+    def test_gui_markdown_only_allows_unmatched_vp_patterns(self):
+        steps = pre_review.build_steps(ROOT, ["clients/gui/AGENTS.md"])
+        command = next(step["cmd"] for step in steps if step["id"] == "gui-vp-check")
+        self.assertEqual(command[-3:], ["check", "--no-error-on-unmatched-pattern", "AGENTS.md"])
+
     def test_root_english_docs_trigger_docs_check(self):
-        for doc in ("README.en.md", "CONTRIBUTING.en.md", "SECURITY.en.md"):
+        for doc in ("README.en.md", "CONTRIBUTING.en.md", "PRODUCT.en.md", "SECURITY.en.md"):
             steps = pre_review.build_steps(ROOT, [doc])
             self.assertEqual(
                 [step["id"] for step in steps],

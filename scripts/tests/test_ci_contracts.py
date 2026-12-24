@@ -639,6 +639,18 @@ class CiContracts(unittest.TestCase):
             ):
                 self.assertEqual(gate.main(), 0 if result == "success" else 1)
 
+    def test_product_docs_require_language_navigation_in_both_directions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            for name in ("PRODUCT.md", "PRODUCT.en.md"):
+                (root / name).write_text("# Product\n")
+            output = io.StringIO()
+            with patch.object(docs, "ROOT", root), contextlib.redirect_stdout(output):
+                self.assertEqual(docs.main(), 1)
+            for name in ("PRODUCT.md", "PRODUCT.en.md"):
+                self.assertIn(f"{name}:1: 第一行应为", output.getvalue())
+
     def test_tracked_docs_cannot_link_ignored_or_untracked_markdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -1132,6 +1144,8 @@ class CiContracts(unittest.TestCase):
             "CLAUDE.md",
             "core/AGENTS.md",
             "clients/gui/AGENTS.md",
+            "clients/nsh/AGENTS.md",
+            "PRODUCT.en.md",
             "REVIEW.md",
             ".gitignore",
             ".worktreeinclude",
@@ -1151,6 +1165,21 @@ class CiContracts(unittest.TestCase):
                 self.assertEqual({item["group"] for item in plan["items"]}, {"early"})
                 self.assertFalse(scope.applicable("gui", [path]))
                 self.assertFalse(scope.applicable("release", [path]))
+
+    def test_product_security_and_agent_guidance_only_select_early_checks(self):
+        paths = [
+            ".agents/skills/verify/SKILL.md",
+            "PRODUCT.md",
+            "PRODUCT.en.md",
+            "SECURITY.md",
+            "SECURITY.en.md",
+            "clients/gui/AGENTS.md",
+            "clients/nsh/AGENTS.md",
+            "core/AGENTS.md",
+        ]
+        plan, _ = self.gate_fixture(paths, workflow="verify")
+        self.assertEqual({item["group"] for item in plan["items"]}, {"early"})
+        self.assertIn("docs", [item["id"] for item in plan["items"]])
 
     def test_verify_only_and_marketplace_paths_stay_scoped_without_unknown_fallback(self):
         for path in (
