@@ -52,9 +52,9 @@ RUN cargo build --locked --profile "${BUILD_PROFILE}" -p areal-runtime -p areal-
 
 FROM runtime-builder AS runtime-tests
 
-# Git 凭据回归使用临时 agent 与签名密钥，只在测试镜像安装 SSH 客户端。
-RUN apk add --no-cache bubblewrap python3 coreutils openssh-client
-RUN test -x /usr/bin/ssh-agent && test -x /usr/bin/ssh-keygen && test -x /usr/bin/ssh-add
+# 与正式运行镜像一致提供 /bin/bash；Git 凭据回归使用临时 agent 与签名密钥，只在测试镜像安装 SSH 客户端。
+RUN apk add --no-cache bash bubblewrap python3 coreutils openssh-client
+RUN test -x /bin/bash && test -x /usr/bin/ssh-agent && test -x /usr/bin/ssh-keygen && test -x /usr/bin/ssh-add
 RUN cargo build --locked --profile ci -p areal-runtime -p areal-runtime-fs \
     && cargo test --locked --profile ci -p areal-runtime-exec-native -p areal-runtime --features areal-runtime/native-tests --no-run \
     && cargo test --locked --profile ci -p areal-engine --features native-tests --test provider_replay --no-run \

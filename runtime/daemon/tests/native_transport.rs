@@ -83,7 +83,7 @@ async fn task_issue_is_bound_to_direct_argv_and_refreshed_on_workspace_reopen() 
                     limits: Default::default(),
                 })
                 .await
-                .unwrap();
+                .unwrap_or_else(|error| panic!("start failed for {argv:?}: {error:?}"));
             let result = client.wait(&process.process_id).await.unwrap();
             assert_eq!(result.exit_code, Some(0), "{argv:?}");
         }
