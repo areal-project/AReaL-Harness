@@ -52,8 +52,14 @@ export function useComposerDraft(
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(() => composerDraftStorage.getItem(key) ?? "");
+  const transferredFocus = useRef(false);
+  useLayoutEffect(() => {
+    // 在同一次提交中领取焦点，等子组件的被动副作用安装编辑器 API 后再使用。
+    transferredFocus.current = takeDraftFocus(key);
+  }, [key]);
   useEffect(() => {
-    const focus = takeDraftFocus(key);
+    const focus = transferredFocus.current;
+    transferredFocus.current = false;
     if (outgoing?.firstTurn && text) api.current?.setText(text, !focus);
     if (focus) api.current?.focus();
   }, [key]);

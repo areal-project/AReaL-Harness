@@ -5,7 +5,7 @@ import {
   savePendingDraft,
   type OutgoingDraft,
 } from "./composer/outbox.js";
-import { captureMessageContext } from "./ComposerSubmission.js";
+import { captureMessageContext, restoreMessageContext } from "./ComposerSubmission.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
@@ -22,11 +22,15 @@ import { getPendingMessage, setPendingMessage, type PendingMessage } from "./pen
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
-import { transferComposerPlugins } from "./ComposerPlugins.js";
-import { transferComposerSkills } from "./ComposerSkills.js";
+import { clearComposerPlugins, transferComposerPlugins } from "./ComposerPlugins.js";
+import { clearComposerSkills, transferComposerSkills } from "./ComposerSkills.js";
 import type { Data } from "./services.js";
 import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
-import { transferNewReviewComments } from "./reviewComments.js";
+import {
+  detachReviewComments,
+  reviewCommentKey,
+  transferNewReviewComments,
+} from "./reviewComments.js";
 import {
   attachmentDrafts,
   attachmentErrors,
@@ -306,7 +310,7 @@ export function DraftComposer(props: DraftComposerProps) {
     let turnStart: TurnStartRequest | undefined;
     let sendStarted = false;
     let targetKey: string | undefined;
-    let first: OutgoingDraft | undefined;
+    let first: (OutgoingDraft & { projectId: string; threadId: string }) | undefined;
     let opening = false;
     let inFlightRequestId: string | undefined;
     const settle = () => {
@@ -358,12 +362,19 @@ export function DraftComposer(props: DraftComposerProps) {
         const handoff = preview.firstTurn;
         first = {
           id: handoff.requestId,
+          projectId: owner.id,
+          threadId: result.threadId,
           text: value,
           files,
           steer: false,
           status: "active",
           context: captureMessageContext(owner.id, result.threadId),
         };
+        // 首发只使用已捕获的副本，挂载会话前就把输入区交给下一条消息。
+        clearComposerSkills(targetKey);
+        clearComposerPlugins(targetKey);
+        attachmentDrafts.delete(targetKey);
+        detachReviewComments(reviewCommentKey(owner.id, result.threadId));
         const next = composerDraftStorage.getItem(handoff.nextKey) ?? "";
         if (next) composerDraftStorage.setItem(targetKey, next);
         else composerDraftStorage.removeItem(targetKey);
@@ -422,10 +433,16 @@ export function DraftComposer(props: DraftComposerProps) {
       if (first && targetKey) {
         if (requestId) savePendingDraft(targetKey, requestId, first);
         else forgetPendingDraft(targetKey);
-        if (!requestId && !composerDraftStorage.getItem(targetKey))
+        if (
+          !requestId &&
+          !composerDraftStorage.getItem(targetKey) &&
+          !attachmentDrafts.get(targetKey)?.length &&
+          restoreMessageContext(first.projectId, first.threadId, first.context)
+        ) {
           composerDraftStorage.setItem(targetKey, value);
-        else {
-          attachmentDrafts.delete(targetKey);
+          attachmentDrafts.set(targetKey, files);
+          window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
+        } else {
           enqueueDraft(targetKey, {
             ...first,
             requestId,
@@ -466,7 +483,7 @@ export function DraftComposer(props: DraftComposerProps) {
         const restored = next ? [value, next].join("\n\n") : value;
         composerDraftStorage.setItem(key, restored);
         composerDraftStorage.removeItem(preview.firstTurn.nextKey);
-        api.current?.setText(restored);
+        api.current?.setText(restored, !api.current.isFocused());
         editor.setText(restored);
       }
       if (!opening) settle();

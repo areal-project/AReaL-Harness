@@ -9,19 +9,20 @@ import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
 import type { ComposerProps } from "./types.js";
+import { readReviewComments, reviewCommentKey, writeReviewComments } from "../reviewComments.js";
+import { attachmentDrafts } from "../composerDraftAttachments.js";
 import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
 import type { Action, Data } from "../services.js";
 
-function mount() {
+function mount(readAction = vi.fn(async () => ({ data: [] })) as unknown as Action) {
   const host = document.createElement("main");
   document.body.append(host);
   const root = createRoot(host);
   const projectId = crypto.randomUUID();
   const action = vi.fn(async (_name: string, _params: Data) => ({}));
-  const readAction = vi.fn(async () => ({ data: [] })) as unknown as Action;
   const render = (
     turnId: string,
     status = "inProgress",
@@ -397,25 +398,31 @@ function deferredReceipt() {
   return { resolve, reject, promise };
 }
 
-test.each(["accepted", "rejected", "blurred", "create rejected", "unknown"])(
-  "new chat keeps the next draft and only transfers owned focus (%s)",
-  async (mode) => {
-    const { host, root, projectId, action, render, input, send, draftKey } = mount();
-    const create = deferredReceipt();
-    const first = deferredReceipt();
-    const read = vi.fn(async (name: string) => (name === "create" ? create.promise : { data: [] }));
-    const onOpen = async () => render("A", "completed", [], false, { configured: true });
-    const project = {
-      id: projectId,
-      root: "/workspace",
-      pending: [],
-      profiles: [],
-      state: { connected: true },
-      core: { features: { permissionPresets: true } },
-      models: [{ providerId: "test", modelId: "model", enabled: true }],
-    };
-    localStorage.setItem("areal-gui:draft:" + projectId + ":new:model", "test/model");
-    action.mockImplementationOnce(() => first.promise);
+function mountNewChat() {
+  const create = deferredReceipt();
+  const first = deferredReceipt();
+  const skill = { id: "s1", name: "S1", revision: "1", source: "test", description: "" };
+  const read = vi.fn(async (name: string, params: Data) => {
+    if (name === "create") return create.promise;
+    if (params.operation === "skill") return { dataBase64: btoa("instructions"), eof: true };
+    return { data: [], defaultSelection: [skill] };
+  });
+  const view = mount(read as unknown as Action);
+  const { root, projectId, action, render } = view;
+  const newKey = "areal-gui:draft:" + projectId + ":new";
+  const onOpen = async () => render("A", "completed", [], false, { configured: true });
+  const project = {
+    id: projectId,
+    root: "/workspace",
+    pending: [],
+    profiles: [],
+    state: { connected: true },
+    core: { features: { permissionPresets: true } },
+    models: [{ providerId: "test", modelId: "model", enabled: true }],
+  };
+  localStorage.setItem(newKey + ":model", "test/model");
+  action.mockImplementationOnce(() => first.promise);
+  const open = () =>
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
@@ -430,6 +437,14 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "unknown"])(
         </ApplicationIntlProvider>,
       ),
     );
+  return { ...view, newKey, open, read, create, first, skill };
+}
+
+test.each(["accepted", "rejected", "blurred", "create rejected", "create unknown", "unknown"])(
+  "new chat keeps the next draft and only transfers owned focus (%s)",
+  async (mode) => {
+    const { host, action, input, send, draftKey, open, create, first, read } = mountNewChat();
+    open();
     await userEvent.click(input());
     await userEvent.keyboard("1{Enter}");
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
@@ -437,19 +452,22 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "unknown"])(
     expect(input().textContent).toBe("2");
     expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
     expect(action).not.toHaveBeenCalled();
-    if (mode === "create rejected") {
-      create.reject(new Error("offline"));
+    const other = document.createElement("input");
+    document.body.append(other);
+    onTestFinished(() => other.remove());
+    if (mode === "blurred" || mode.startsWith("create")) other.focus();
+    if (mode.startsWith("create")) {
+      create.reject(
+        Object.assign(new Error("offline"), { submissionUnknown: mode === "create unknown" }),
+      );
       await vi.waitFor(() =>
         expect(host.querySelector('[data-testid="pending-message"]')).toBeNull(),
       );
       expect(input().textContent).toContain("1");
       expect(input().textContent).toContain("2");
+      expect(document.activeElement).toBe(other);
       return;
     }
-    const other = document.createElement("input");
-    document.body.append(other);
-    onTestFinished(() => other.remove());
-    if (mode === "blurred") other.focus();
     create.resolve({ threadId: "thread" });
     await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(input().textContent).toBe("2"));
@@ -487,6 +505,145 @@ test.each(["accepted", "rejected", "blurred", "create rejected", "unknown"])(
     await vi.waitFor(() =>
       expect(action.mock.calls.map(([, params]) => params.text)).toEqual(["1", "23"]),
     );
+  },
+);
+
+test.each(["accepted", "rejected", "empty", "unknown", "new context", "new context rejected"])(
+  "first turn owns its skill, review and attachment across handoff (%s)",
+  async (mode) => {
+    const {
+      host,
+      projectId,
+      action,
+      render,
+      input,
+      send,
+      draftKey,
+      newKey,
+      open,
+      create,
+      first,
+      skill,
+      read,
+    } = mountNewChat();
+    const comment = {
+      id: "c1",
+      path: "a.ts",
+      root: "/workspace",
+      scope: "task",
+      ref: "",
+      token: "version",
+      head: "head",
+      base: "base",
+      side: "additions" as const,
+      start: 1,
+      end: 1,
+      snippet: "code",
+      body: "check this",
+    };
+    const reviewKey = reviewCommentKey(projectId, "thread");
+    writeReviewComments(reviewCommentKey(projectId, "new"), {
+      comments: [comment],
+      attachedIds: [comment.id],
+    });
+    localStorage.setItem(newKey + ":skills", JSON.stringify([skill]));
+    attachmentDrafts.set(newKey, [{ kind: "pasted-text", text: "clipboard" }]);
+    open();
+    await userEvent.click(input());
+    await userEvent.keyboard("1{Enter}");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+    const newer = mode.startsWith("new context");
+    if (!newer && mode !== "empty") await userEvent.keyboard("2");
+    create.resolve({ threadId: "thread" });
+    await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+    const original = action.mock.calls[0][1];
+    expect(original.text).toContain('1\n\nclipboard\n\n<skill name="S1"');
+    expect(original.contextParts).toEqual([{ type: "reviewComment", comment }]);
+    const tag = () => host.querySelector(".composer-skill-tag");
+    const review = () => host.querySelector(".review-comment-attachment");
+    const attachment = () => host.querySelector('[data-testid="composer-attachment"]');
+    expect(tag()).toBeNull();
+    expect(review()).toBeNull();
+    expect(attachment()).toBeNull();
+    const nextSkill = { ...skill, id: "s2", name: "S2" };
+    const nextPlugin = { id: "p2@test", digest: "2", name: "P2", skills: [], mcpServers: [] };
+    if (newer) {
+      if (mode === "new context") await userEvent.keyboard("[[@P2](plugin://p2@test)");
+      localStorage.setItem(draftKey + ":skills", JSON.stringify([nextSkill]));
+      if (mode === "new context")
+        localStorage.setItem(draftKey + ":plugins", JSON.stringify([nextPlugin]));
+      attachmentDrafts.set(draftKey, [{ kind: "pasted-text", text: "next file" }]);
+      writeReviewComments(reviewKey, {
+        comments: [comment, { ...comment, id: "c2" }],
+        attachedIds: ["c2"],
+      });
+      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: draftKey }));
+    }
+    const { requestId } = original;
+    if (mode === "unknown") {
+      first.reject(
+        Object.assign(Error("lost"), {
+          code: "SUBMISSION_UNKNOWN",
+          submissionUnknown: true,
+          requestId,
+        }),
+      );
+      await vi.waitFor(() => expect(host.querySelector('[data-delivery="unknown"]')).toBeTruthy());
+      expect(readReviewComments(reviewKey).submission).toEqual({ requestId, comments: [comment] });
+      const operation = {
+        requestId,
+        method: "areal/turn/start",
+        target: { kind: "thread", threadId: "thread" },
+      };
+      render("A", "completed", [], false, {
+        configured: true,
+        outcomes: { [requestId]: { operation, accepted: true } },
+      });
+    } else if (mode === "accepted" || mode === "new context") first.resolve({ turnId: "A" });
+    else first.reject(Error("offline"));
+    await vi.waitFor(() => expect(localStorage.getItem(draftKey + ":pending")).toBeNull());
+    if (mode === "empty") {
+      await vi.waitFor(() => expect(input().textContent).toBe("1"));
+      expect(tag()?.textContent).toContain("S1");
+      expect(review()?.checkVisibility()).toBe(true);
+      expect(attachment()?.textContent).toContain("clipboard");
+      return;
+    }
+    if (mode.endsWith("rejected"))
+      await vi.waitFor(() =>
+        expect(
+          host.querySelector('[data-delivery="failed"] .composer-queue-copy')?.textContent,
+        ).toBe("1"),
+      );
+    if (newer) {
+      if (mode === "new context rejected") expect(input().textContent).toBe("");
+      expect(tag()?.textContent).toContain("S2");
+      expect(localStorage.getItem(draftKey + ":skills")).toBe(JSON.stringify([nextSkill]));
+      if (mode === "new context")
+        expect(localStorage.getItem(draftKey + ":plugins")).toBe(JSON.stringify([nextPlugin]));
+      expect(readReviewComments(reviewKey).attachedIds).toEqual(["c2"]);
+      expect(attachment()?.textContent).toContain("next file");
+      return;
+    }
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    expect(tag()).toBeNull();
+    expect(review()).toBeNull();
+    expect(attachment()).toBeNull();
+    expect(input().textContent).toBe("2");
+    if (mode !== "rejected") expect(readReviewComments(reviewKey).comments).toEqual([]);
+    action.mockResolvedValueOnce({ queued: true });
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+    expect(action.mock.calls[1][1].text).toBe("2");
+    expect(action.mock.calls[1][1].contextParts).toBeUndefined();
+    if (mode === "rejected") {
+      await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-label="重试 1"]')!);
+      await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+      expect(action.mock.calls[2][1]).toMatchObject({
+        text: original.text,
+        contextParts: original.contextParts,
+      });
+    }
   },
 );
 

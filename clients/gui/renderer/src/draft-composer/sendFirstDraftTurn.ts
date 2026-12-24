@@ -107,10 +107,14 @@ export async function sendFirstDraftTurn(
   });
   onDispatch(undefined);
   safeRemoveItem(`${targetKey}:pending`);
-  const remaining = (attachmentDrafts.get(targetKey) ?? []).filter((file) => !files.includes(file));
-  if (remaining.length) attachmentDrafts.set(targetKey, remaining);
-  else attachmentDrafts.delete(targetKey);
-  clearComposerSkills(targetKey);
-  clearComposerPlugins(targetKey);
+  if (!first) {
+    const remaining = (attachmentDrafts.get(targetKey) ?? []).filter(
+      (file) => !files.includes(file),
+    );
+    if (remaining.length) attachmentDrafts.set(targetKey, remaining);
+    else attachmentDrafts.delete(targetKey);
+    clearComposerSkills(targetKey);
+    clearComposerPlugins(targetKey);
+  }
   acceptPendingMessage(targetKey, sent.turnId);
 }
