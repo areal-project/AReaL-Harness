@@ -34,15 +34,15 @@ function mount() {
       throw Object.assign(new Error("Host command failed"), { code: "CAPACITY_EXCEEDED" });
     return { revision: 1, data: [{ id, name: "skill-" + id, enabled: true }] };
   });
-  const render = (connected = true, compact = false) => {
-    const project = { ...projects[25], state: { connected } };
+  const render = (connected = true, compact = false, active = true, index = 25) => {
+    const project = { ...projects[index], state: { connected } };
     flushSync(() =>
       root.render(
         <IntlProvider locale="en" messages={catalogs.en}>
           <PluginSkillsPage
-            active
+            active={active}
             action={action as unknown as Action}
-            projects={[...projects.slice(0, 25), project]}
+            projects={projects.map((item, i) => (i === index ? project : item))}
             project={project}
             packageSkills={[]}
             selected={null}
@@ -128,4 +128,20 @@ test("recovers a failed ready project on reconnect even if the first retry also 
   await vi.waitFor(() => expect(page.count()).toBe("27"));
   expect(page.requests.filter((id) => id === "25")).toHaveLength(3);
   expect(page.requests.filter((id) => id === "user")).toHaveLength(1);
+});
+
+test("stops hidden sweeps and refreshes the latest project on return", async () => {
+  const page = mount();
+  page.render();
+  await Promise.resolve();
+  page.render(true, false, false);
+  const started = page.requests.length;
+  page.render(true, false, false, 23);
+  window.dispatchEvent(new Event("areal-plugins-changed"));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(page.requests).toHaveLength(started);
+  page.render(true, false, true, 23);
+  await vi.waitFor(() => expect(page.count()).toBe("27"));
+  expect(page.requests.slice(started, started + 2)).toEqual(["user", "23"]);
+  expect(page.requests).toHaveLength(started + 27);
 });

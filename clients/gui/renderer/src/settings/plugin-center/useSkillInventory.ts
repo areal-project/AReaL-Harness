@@ -16,6 +16,7 @@ export function useSkillInventory(
   sources: Source[],
   project: Data | undefined,
   scopeId: string,
+  visible: boolean,
 ) {
   const [inventory, setInventory] = useState(new Map<string, Inventory>());
   const [loading, setLoading] = useState(true);
@@ -23,11 +24,12 @@ export function useSkillInventory(
   const activeId = project?.id;
   const ready = projectUserState(project).canAct;
   const triedReady = useRef(false);
-  const latest = useRef({ sources, scopeId, ready });
-  latest.current = { sources, scopeId, ready };
+  const latest = useRef({ sources, scopeId, ready, visible });
+  latest.current = { sources, scopeId, ready, visible };
   const sourceIds = JSON.stringify(sources.map(sourceKey));
   const refresh = useCallback(
     async (only?: string) => {
+      if (!latest.current.visible) return;
       const version = ++generation.current;
       setLoading(true);
       const { sources, scopeId } = latest.current;
@@ -85,6 +87,7 @@ export function useSkillInventory(
     [action, sourceIds, activeId],
   );
   useEffect(() => {
+    if (!visible) return;
     void refresh();
     const changed = () => void refresh();
     window.addEventListener("areal-plugins-changed", changed);
@@ -92,7 +95,7 @@ export function useSkillInventory(
       generation.current++;
       window.removeEventListener("areal-plugins-changed", changed);
     };
-  }, [refresh]);
+  }, [refresh, visible]);
   const active = sources.find((source) => source.value === activeId);
   const activeFailed = active && inventory.get(sourceKey(active))?.failure;
   // 每次重新就绪只补读失败的当前项目，失败本身不会触发下一轮。

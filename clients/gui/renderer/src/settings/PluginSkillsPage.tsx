@@ -177,6 +177,7 @@ export function PluginSkillsPage({
     owners,
     project,
     activeScope,
+    active,
   );
   useEffect(() => {
     let current = true;

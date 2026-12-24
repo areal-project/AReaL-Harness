@@ -20,6 +20,7 @@ export function TaskList({
   beginCreate,
   resumeScheduling,
   projects,
+  projectTitles,
   projection,
   catalog,
   selected,
@@ -32,6 +33,7 @@ export function TaskList({
   beginCreate: CreationViewState["beginCreate"];
   resumeScheduling: (projectId: string) => Promise<void>;
   projects: Data[];
+  projectTitles?: Parameters<typeof projectLabels>[2];
   projection: ReturnType<typeof projectCatalog>;
   catalog: Record<string, OwnerRead>;
   selected: string;
@@ -44,7 +46,11 @@ export function TaskList({
   const unavailable = (p: Data) => p.state?.connected === false || !!p.scheduling?.activationError;
   const disconnected = projects.filter(unavailable);
   const incomplete = disconnected.length > 0;
-  const labels = projectLabels(projects, t);
+  const labels = projectLabels(
+    projects.filter((owner) => !owner.projectless),
+    t,
+    projectTitles,
+  );
   const [searching, setSearching] = useState(false),
     [search, setSearch] = useState("");
   const visibleRows = listed.filter(

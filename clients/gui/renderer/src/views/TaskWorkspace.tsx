@@ -48,6 +48,7 @@ export function TaskWorkspace({
     <TaskCenter
       target={view.target}
       catalogRequest={view.target ? undefined : view}
+      projectTitles={library?.projects}
       projects={snapshot.projects.map((p) => ({
         ...p,
         name:

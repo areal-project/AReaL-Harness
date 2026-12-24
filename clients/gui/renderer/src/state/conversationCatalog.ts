@@ -10,6 +10,8 @@ const DEFAULT_THREAD_TITLE_MAX_CHARS = 80;
 
 function truncateByGrapheme(text: string, maxChars: number): string {
   if (maxChars <= 0) return "";
+  // UTF-16 长度是字形数上界，常见短标题无需创建分词器或展开字形数组。
+  if (text.length <= maxChars) return text;
   const segments =
     typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
       ? Array.from(

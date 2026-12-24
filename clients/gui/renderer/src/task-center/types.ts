@@ -1,4 +1,4 @@
-import type { Data, Action } from "../services.js";
+import type { Data, Action, Snapshot } from "../services.js";
 import type { ReactNode } from "react";
 import type { TaskConversationRenderer } from "../TaskDraft.js";
 
@@ -12,6 +12,7 @@ export type TaskTarget = {
 
 export type TaskCenterProps = {
   projects: Data[];
+  projectTitles?: NonNullable<Snapshot["library"]>["projects"];
   connected: boolean;
   action: Action;
   onOpenThread: (projectId: string, id: string) => void;

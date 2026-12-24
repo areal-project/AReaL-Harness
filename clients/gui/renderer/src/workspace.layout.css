@@ -57,11 +57,25 @@
 }
 .messages-shell > .messages {
   min-width: 0;
-  margin-bottom: var(--timeline-clearance, 0);
 }
-/* 仅回看时为按钮和两侧留白预留独立区域，渐隐仍贴着正文视口。 */
+/* 按钮显隐不能改变滚动视口高度，否则会移动阅读锚点和按下中的控件。 */
 .messages-shell:has(> .timeline-float > *) {
   --timeline-clearance: calc(var(--spacing-control-lg) + var(--spacing-inline) * 2);
+}
+.messages-shell:has(> .timeline-float > *) > .messages {
+  /* 只裁去按钮所在的正文区，两侧保留原生滚动条的绘制和拖动区域。 */
+  --text-bottom: calc(100% - var(--timeline-clearance));
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 100%,
+    calc(100% - var(--spacing-inline)) 100%,
+    calc(100% - var(--spacing-inline)) var(--text-bottom),
+    var(--spacing-inline) var(--text-bottom),
+    var(--spacing-inline) 100%,
+    0 100%
+  );
+  scroll-padding-bottom: var(--timeline-clearance);
 }
 
 .theme-diff-marker {

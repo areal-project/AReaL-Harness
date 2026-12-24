@@ -27,7 +27,8 @@ const HISTORICAL_LOOP_RPC_ALLOWLIST = Object.freeze({
   "clients/gui/renderer/src/host-auxiliary-reads.ts::query:project.models": 1,
   "clients/gui/renderer/src/host-auxiliary-reads.ts::workbench:desktop.command": 1,
   "clients/gui/renderer/src/settings/PluginSkillsPage.tsx::action:manage": 1,
-  "clients/gui/renderer/src/settings/PluginSkillsPage.tsx::action:resources": 2,
+  // 原 PluginSkillsPage 的个人和项目读取合并到同一处，限额从两处降为一处。
+  "clients/gui/renderer/src/settings/plugin-center/useSkillInventory.ts::action:resources": 1,
   "clients/gui/renderer/src/state/useConversationObservation.ts::action:prediction": 1,
   "clients/gui/renderer/src/terminal/coreTerminalService.ts::action:manage": 2,
   "clients/gui/renderer/src/trajectory-inspection.ts::action:manage": 14,
