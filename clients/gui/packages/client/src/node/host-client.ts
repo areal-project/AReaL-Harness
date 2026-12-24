@@ -217,6 +217,7 @@ export function hostEnvironment(home: string, sourceEnv: NodeJS.ProcessEnv = pro
 
 // 断连不重放写入。调用者必须凭原 requestId 查询持久回执。
 export class HostClient {
+  #connection = { closed: false };
   #intentKey = "";
   #gatewaySubscription: {
     id: string;
@@ -249,6 +250,9 @@ export class HostClient {
   }
   async connect(home: string) {
     if (this.socket) throw new Error("Host client already connected");
+    // 同一客户端允许显式重连，新连接不能复活仍在读取发现文件的旧请求。
+    this.#connection.closed = true;
+    const connection = (this.#connection = { closed: false });
     const homeStat = await lstat(home);
     if (
       !homeStat.isDirectory() ||
@@ -264,7 +268,6 @@ export class HostClient {
       (hostStat.mode & 0o077) !== 0
     )
       throw new Error("Host discovery directory must be private and owned by this user");
-    this.home = canonical;
     const descriptor = await privateJson(join(canonical, "host", "host.json"));
     if (
       descriptor.version !== 1 ||
@@ -285,6 +288,8 @@ export class HostClient {
     const stat = await lstat(descriptor.socketPath);
     if (!stat.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       throw new Error("Host socket must be private and owned by this user");
+    if (connection.closed) throw new Error("Host client closed");
+    this.home = canonical;
     const socket = (this.socket = connect(descriptor.socketPath));
     socket.on("data", (bytes) => {
       if (this.socket === socket) this.receive(bytes);
@@ -296,6 +301,7 @@ export class HostClient {
       if (this.socket === socket)
         this.fail(new Error("Host connection closed; mutation outcome may be unknown"));
     });
+    if (connection.closed) throw new Error("Host client closed");
     const hello = await this.request("hello", {
       protocolVersions: [1],
       capabilities: [
@@ -305,6 +311,7 @@ export class HostClient {
       ],
       authToken: token,
     });
+    if (connection.closed) throw new Error("Host client closed");
     if (
       !Number.isSafeInteger(descriptor.pid) ||
       descriptor.pid <= 1 ||
@@ -675,6 +682,7 @@ export class HostClient {
     return file;
   }
   close() {
+    this.#connection.closed = true;
     this.fail(new Error("Host client disconnected; mutation outcome may be unknown"));
     this.socket = undefined;
     this.bytes = Buffer.alloc(0);

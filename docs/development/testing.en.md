@@ -306,7 +306,7 @@ For the Keychain boundary in a macOS login session, run `python3 scripts/git-key
 
 ## GUI and desktop route gates
 
-`pnpm --dir clients/gui test:service-connection` separates current-application Main connections from discovered legacy Desktops. The current-application fixture enters the production connection boundary through `initialize` and `connectMain`, creating an independent transport for each connection and checking original request identities, lost replies, stops, and receipt reconciliation after reconnection failure. Foreign backends use real WebSocket `attach` observation, with assertions that commands are rejected and ownership is never taken automatically. Lifecycle compatibility fixtures supply legacy Desktop receipts; they do not replace real Host upgrade, service-registration, or GUI acceptance.
+`pnpm --dir clients/gui test:service-connection` runs with Node alone and covers quit coordination, startup and source checks. `pnpm --dir clients/gui test:desktop-owner` requires the Rust binary and covers Main connections, original request receipts, quitting within four seconds of Host loss, lease replacement across project Core restarts and loopback HTTP responses after idle time.
 
 Run conversation-directory regressions from the repository root with `cargo test --locked -p areal-app-server --lib catalog_tests`, `cargo test --locked -p areal-engine --lib catalog::tests`, and `cargo test --locked -p areal-engine --test catalog_observation`. They cover stored metadata and byte compatibility, filtering and pagination, cursor ordering and authorization, registration rollback, and preservation of model inputs, tool effects, usage and restart history.
 

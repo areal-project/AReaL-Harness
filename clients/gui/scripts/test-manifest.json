@@ -137,7 +137,7 @@
   },
   {
     "script": "test:service-connection",
-    "testFiles": ["scripts/support/lifecycle-fault-matrix.mts"],
+    "testFiles": ["scripts/support/quit-fixture.cjs"],
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["service", "lifecycle"],
@@ -1223,6 +1223,7 @@
   },
   {
     "script": "test:desktop-owner",
+    "testFiles": ["scripts/support/lifecycle-fault-matrix.mts", "scripts/support/quit-fixture.cjs"],
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["lifecycle", "desktop"],

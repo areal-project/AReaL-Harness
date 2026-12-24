@@ -30,16 +30,17 @@ type Binding = { projectId: string; generation: string; lease: string };
 export async function projectCoreRestart(
   read: () => Promise<Binding>,
   restart: () => Promise<void>,
-  ownsLease: (lease: string) => boolean,
+  ownsLease: (lease: string) => Promise<boolean>,
 ) {
   const before = await read();
-  assert.ok(ownsLease(before.lease));
+  assert.ok(await ownsLease(before.lease));
   await restart();
   const after = await read();
   assert.equal(after.projectId, before.projectId);
   assert.notEqual(after.generation, before.generation);
   assert.notEqual(after.lease, before.lease);
-  assert.ok(!ownsLease(before.lease) && ownsLease(after.lease));
+  assert.equal(await ownsLease(before.lease), false);
+  assert.ok(await ownsLease(after.lease));
 }
 
 // 调用方复用同一连接池，读取完整响应。空闲超时允许重建连接，不能中断下一次读取。

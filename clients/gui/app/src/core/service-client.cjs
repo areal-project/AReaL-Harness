@@ -99,6 +99,8 @@ class SharedCoreBackend {
     this.nativeHost = undefined;
     /** @type {ReturnType<typeof createNativeHostTransport>|undefined} */
     this.nativeHostConnecting = undefined;
+    /** @type {AbortController|undefined} */
+    this.nativeHostAbort = undefined;
     /** @type {object|undefined} */
     this.nativeHostEpoch = undefined;
     /** @type {string|undefined} */
@@ -189,6 +191,8 @@ class SharedCoreBackend {
     const original = this.nativeHost;
     this.nativeHost = undefined;
     this.nativeHostConnecting = undefined;
+    this.nativeHostAbort?.abort();
+    this.nativeHostAbort = undefined;
     original?.close();
   }
   /**
@@ -203,7 +207,9 @@ class SharedCoreBackend {
     const epoch = {};
     this.nativeHostEpoch = epoch;
     this.nativeHostSource = source.sourceId;
+    this.nativeHostAbort = new AbortController();
     this.nativeHostConnecting = createNativeHostTransport({
+      signal: this.nativeHostAbort.signal,
       home: source.home,
       assertOwned: (client) => this.desktopOwner.assertOwned(client),
       sourceId: source.sourceId,
@@ -230,6 +236,7 @@ class SharedCoreBackend {
     }
     this.nativeHost = transport;
     this.nativeHostConnecting = undefined;
+    this.nativeHostAbort = undefined;
     if (
       previousGeneration &&
       previousGeneration !== transport.generation &&
@@ -599,6 +606,7 @@ class SharedCoreBackend {
       throw Object.assign(new Error("Host 操作入口尚未就绪，请重新连接"), {
         code: "CAPABILITY_UNAVAILABLE",
         outcome: { kind: "noMutation" },
+        submissionUnknown: false,
       });
     if (semantics.requestId) params[semantics.requestId] ??= randomUUID();
     try {
@@ -1077,6 +1085,7 @@ class SharedCoreBackend {
   async shutdown({ offlineInstall = false } = {}) {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.disposed = true;
+    this.nativeHostAbort?.abort();
     this.abortLifecycle();
     this.clearReconnect();
     return (this.shutdownPromise = (async () => {

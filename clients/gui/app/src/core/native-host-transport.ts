@@ -34,6 +34,7 @@ export function previousHostExited(
 export async function createNativeHostTransport(options: {
   home: string;
   sourceId: string;
+  signal?: AbortSignal;
   assertOwned?: (client: HostClient) => void;
   launch: unknown;
   environmentCredentials?: Record<string, string>;
@@ -45,6 +46,7 @@ export async function createNativeHostTransport(options: {
   const active = new Set<HostClient>();
   const early: unknown[] = [];
   let earlyBytes = 0;
+  let ready = false;
   let attachment = "",
     closed = false;
   const close = () => {
@@ -53,25 +55,40 @@ export async function createNativeHostTransport(options: {
     early.length = 0;
     events.close();
     for (const client of active) client.close();
-    options.onClosed();
+    if (ready) options.onClosed();
   };
   const rpc = async (method: "desktop.core.call" | "desktop.command", params: Fields) => {
-    if (closed) throw new Error("Native desktop attachment disconnected");
-    const client = new HostClient({ desktopCore: true });
-    active.add(client);
+    let client: HostClient | undefined;
     try {
-      await client.connect(options.home);
-      if (closed || client.hostId !== events.hostId || client.generation !== events.generation)
-        throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
-      options.assertOwned?.(client);
+      // 只有发出业务请求之前的失败才能证明没有写入。
+      try {
+        if (closed) throw new Error("Native desktop attachment disconnected");
+        client = new HostClient({ desktopCore: true });
+        active.add(client);
+        await client.connect(options.home);
+        if (closed) throw new Error("Native desktop attachment disconnected");
+        if (client.hostId !== events.hostId || client.generation !== events.generation)
+          throw Object.assign(new Error("Desktop Host changed"), { code: "HOST_IDENTITY_CHANGED" });
+        options.assertOwned?.(client);
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          outcome: { kind: "noMutation" },
+          submissionUnknown: false,
+        });
+      }
       return await client.request(method, { attachmentId: attachment, ...params });
     } finally {
-      active.delete(client);
-      client.close();
+      if (client) {
+        active.delete(client);
+        client.close();
+      }
     }
   };
   try {
+    options.signal?.throwIfAborted();
+    options.signal?.addEventListener("abort", close, { once: true });
     await events.connect(options.home);
+    options.signal?.throwIfAborted();
     options.assertOwned?.(events);
     events.desktopCoreClosed = close;
     const handleEvent = (value: unknown) => {
@@ -121,6 +138,7 @@ export async function createNativeHostTransport(options: {
       handleEvent(event);
     }
     if (closed) throw new Error("Native desktop attachment disconnected during subscription");
+    ready = true;
     return {
       hostId: events.hostId,
       generation: events.generation,
@@ -139,5 +157,7 @@ export async function createNativeHostTransport(options: {
   } catch (error) {
     close();
     throw error;
+  } finally {
+    options.signal?.removeEventListener("abort", close);
   }
 }

@@ -887,6 +887,75 @@ test(
   },
 );
 
+test("failed initial native subscription never schedules a reconnect", async (t) => {
+  const f = await fixture(t);
+  const reconnect = t.mock.method(f.backend, "scheduleReconnect", () => {});
+  f.setHandler(async () => ({ __rpcError: { code: "FORBIDDEN", message: "denied" } }));
+  f.backend.initialize = () =>
+    f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  await assert.rejects(f.backend.init(), { code: "FORBIDDEN" });
+  assert.equal(reconnect.mock.callCount(), 0);
+});
+
+test("shutdown aborts a stalled native subscription", { timeout: 3000 }, async (t) => {
+  const f = await fixture(t);
+  const subscribed = Promise.withResolvers();
+  f.setHandler(async (request, socket) => {
+    assert.equal(request.method, "desktop.core.subscribe");
+    const closed = once(socket, "close");
+    subscribed.resolve({ closed });
+    await closed;
+  });
+  const connecting = f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  const { closed } = await subscribed.promise;
+  const rejected = assert.rejects(connecting, /disconnected/);
+  await f.backend.shutdown();
+  await Promise.all([closed, rejected]);
+  assert.equal(f.sockets.size, 0);
+});
+
+test("closing during discovery cancels hello and permits a fresh connection", async (t) => {
+  const { HostClient } = require("@areal/client/node");
+  const f = await fixture(t);
+  const client = new HostClient();
+  t.after(() => client.close());
+  const connecting = client.connect(f.hostHome);
+  client.close();
+  await assert.rejects(connecting, /Host client closed/);
+  assert.equal(client.socket, undefined);
+  assert.equal(f.sockets.size, 0);
+  assert.deepEqual(f.calls, []);
+  await client.connect(f.hostHome);
+  assert.equal(client.generation, f.generation);
+});
+
+test("cancelled native import during discovery is known unsent", async (t) => {
+  const f = await fixture(t);
+  f.setHandler(async () => ({ attachmentId: "native" }));
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  f.backend.status.connected = true;
+  const requestId = randomUUID();
+  const command = f.backend.command("manage", {
+    operation: "pluginArchiveImport",
+    requestId,
+    projectId: "project",
+    path: join(f.root, "plugin.zip"),
+    expectedRevision: 0,
+  });
+  f.backend.closeNativeHost();
+  await assert.rejects(command, (error) => {
+    assert.notEqual(error.code, "HOST_IDENTITY_CHANGED");
+    assert.equal(error.requestId, requestId);
+    assert.equal(error.submissionUnknown, false);
+    assert.deepEqual(error.outcome, { kind: "noMutation" });
+    return true;
+  });
+  assert.deepEqual(
+    f.calls.map((q) => q.method),
+    ["hello", "desktop.core.subscribe"],
+  );
+});
+
 test("native RPC refuses a new Host generation before sending an operation", async (t) => {
   const f = await fixture(t);
   f.setHandler(async () => ({ attachmentId: "native" }));
@@ -894,7 +963,11 @@ test("native RPC refuses a new Host generation before sending an operation", asy
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
   await f.setGeneration(randomUUID());
-  await assert.rejects(f.backend.resolveWorkspace("project"), { code: "HOST_IDENTITY_CHANGED" });
+  await assert.rejects(f.backend.resolveWorkspace("project"), {
+    code: "HOST_IDENTITY_CHANGED",
+    submissionUnknown: false,
+    outcome: { kind: "noMutation" },
+  });
   assert.equal(
     f.calls.some((q) => q.method === "desktop.core.call"),
     false,

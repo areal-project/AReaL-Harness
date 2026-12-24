@@ -12,8 +12,8 @@ const binary = resolve(
   process.env.AREAL_CORE_BIN || join(__dirname, "../../../target/debug/areal"),
 );
 
-async function waitFor(read, message) {
-  const end = Date.now() + 30000;
+async function waitFor(read, message, timeout = 30000) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (await read()) return;
     await delay(50);
@@ -52,6 +52,8 @@ async function fixture(t) {
     } finally {
       cleanup.close();
     }
+    const { makeFixtureDirectoriesWritable } = await import("./application-cleanup.mjs");
+    await makeFixtureDirectoriesWritable(home);
     await rm(home, { recursive: true, force: true });
   });
   return { home, original, client };
@@ -418,4 +420,156 @@ test("owner EOF while waiting for host.lock leaves the standalone generation ali
   assert.equal((await exit)[0], 0);
   await f.client.connect(f.home);
   assert.equal(f.client.generation, f.original.generation);
+});
+
+async function spawnedHost(t) {
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const home = await realpath(await trackedMkdtemp(join(tmpdir(), "ah-quit-")));
+  const web = join(home, "web");
+  await mkdir(web);
+  await writeFile(join(web, "index.html"), "<main>isolated Host</main>");
+  const host = spawn(binary, ["host", "run"], {
+    env: { HOME: home, AREAL_HARNESS_HOME: home, AREAL_WEB_UI_ROOT: web },
+    stdio: "ignore",
+  });
+  const client = new HostClient();
+  await once(host, "spawn").catch(async (error) => {
+    await rm(home, { recursive: true, force: true });
+    throw error;
+  });
+  const done = once(host, "exit");
+  t.after(async () => {
+    client.close();
+    if (host.exitCode === null && host.signalCode === null) host.kill();
+    await done;
+    await rm(home, { recursive: true, force: true });
+  });
+  await waitFor(
+    () => require("node:fs").existsSync(join(home, "host/host.json")),
+    "Host did not start",
+    15000,
+  );
+  return { home, host, client };
+}
+
+test("application quit settles within four seconds after authenticated Host SIGKILL", async (t) => {
+  const { hostLossQuit } = require("./support/lifecycle-fault-matrix.mts");
+  const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
+  const { quitFixture } = require("./support/quit-fixture.cjs");
+  const { home, host, client } = await spawnedHost(t);
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => home },
+    home,
+    hostHome: home,
+    guiProfile: home,
+    binary,
+  });
+  await backend.desktopOwner.connect(client, home, binary);
+  const f = quitFixture({ backend });
+  const result = await hostLossQuit(host, client.identity.pid, () => f.context.requestQuit());
+  assert.deepEqual(result, { stopped: false, quitting: true });
+  assert.ok(backend.disposed && f.context.exitReady);
+  assert.deepEqual(f.dialogs, []);
+});
+
+test("loopback serves a complete response after keep-alive idle time", async (t) => {
+  const { loopbackKeepAlive } = require("./support/lifecycle-fault-matrix.mts");
+  const { Agent, get } = require("node:http");
+  const { readFile } = require("node:fs/promises");
+  const { home, client } = await spawnedHost(t);
+  await client.connect(home);
+  const endpoint = JSON.parse(await readFile(join(home, "host/endpoint.json"), "utf8"));
+  assert.equal(endpoint.generation, client.generation);
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  await loopbackKeepAlive(async () => {
+    const response = await new Promise((resolve, reject) => {
+      get(endpoint.origin, { agent }, resolve).on("error", reject);
+    });
+    assert.equal(response.statusCode, 200);
+    let body = "";
+    for await (const chunk of response) body += chunk;
+    assert.ok(response.complete);
+    assert.equal(body, "<main>isolated Host</main>");
+    return body;
+  });
+});
+
+test("project Core restart revokes the old lease and admits the successor", async (t) => {
+  const { projectCoreRestart } = require("./support/lifecycle-fault-matrix.mts");
+  const { GuiSourceSession } = require("@areal/client/gui-source");
+  const { home, client } = await fixture(t);
+  const source = {
+    profile: join(home, "profile"),
+    coreHome: join(home, "core"),
+    legacyServiceHome: home,
+  };
+  const owner = new GuiSourceSession({ binary, home, source, singletonHeld: true });
+  const workspace = join(home, "workspace");
+  const user = join(home, "user");
+  await mkdir(workspace);
+  await client.connect(home);
+  try {
+    await owner.init({ deferCredentials: true });
+    const { options } = await owner.prepareNative(
+      {
+        binary,
+        home: source.coreHome,
+        guiProfile: source.profile,
+        hostHome: home,
+        harnessHome: home,
+        userHome: user,
+        configHome: user,
+      },
+      {},
+    );
+    const { sourceId } = owner;
+    owner.client.desktopCoreEvent = () => {};
+    const { attachmentId } = await owner.client.request("desktop.core.subscribe", {
+      sourceId,
+      options,
+    });
+    const call = (call, params) =>
+      client.request("desktop.core.call", { attachmentId, call, params });
+    await call("worktree.project.add", { root: workspace });
+    const { projectId } = (await client.status()).projects.find(
+      ({ registration }) => registration.workspace === workspace,
+    ).registration;
+    let service = (await client.ensureProject(randomUUID(), projectId)).service;
+    await projectCoreRestart(
+      async () => {
+        const { coreGeneration, lease } = await call("core.attach", { sourceId, projectId });
+        assert.equal(coreGeneration, service.generation);
+        return { projectId, generation: coreGeneration, lease };
+      },
+      async () => {
+        const stopped = await client.stopProject(
+          randomUUID(),
+          projectId,
+          service.generation,
+          "cancel",
+        );
+        assert.equal(stopped.state, "completed");
+        service = (await client.ensureProject(randomUUID(), projectId)).service;
+      },
+      async (lease) => {
+        try {
+          await call("core.request", {
+            sourceId,
+            projectId,
+            lease,
+            method: "areal/server/status",
+            params: {},
+          });
+          return true;
+        } catch (error) {
+          if (error.code === "scheduleHostUnavailable") return false;
+          throw error;
+        }
+      },
+    );
+  } finally {
+    owner.close();
+  }
 });

@@ -322,7 +322,7 @@ macOS 登录会话中的 Keychain 权限边界另用 `python3 scripts/git-keycha
 
 ## GUI 与桌面路由门禁
 
-`pnpm --dir clients/gui test:service-connection` 区分当前应用的 Main 连接与发现的旧 Desktop。当前应用夹具经 `initialize` 和 `connectMain` 进入生产连接边界，每次连接建立独立传输，覆盖原请求身份、丢失回复、停止及重连失败后的回执核查；外来后台经真实 WebSocket `attach` 观察，并验证命令被拒绝且不会自动接管。生命周期兼容夹具提供旧 Desktop 回执，不能替代真实 Host 升级、服务注册或 GUI 验收。
+`pnpm --dir clients/gui test:service-connection` 只需 Node 环境，覆盖退出协调、启动和来源检查。`pnpm --dir clients/gui test:desktop-owner` 需要 Rust 二进制，覆盖 Main 连接、原请求回执核对、Host 失联后四秒内退出、项目 Core 重启时的租约更替，以及空闲后的回环 HTTP 响应。
 
 会话目录回归从仓库根运行 `cargo test --locked -p areal-app-server --lib catalog_tests`、`cargo test --locked -p areal-engine --lib catalog::tests` 和 `cargo test --locked -p areal-engine --test catalog_observation`。覆盖旧元数据与持久字节兼容、过滤与分页、游标排序与授权、注册回滚，并核对模型输入、工具副作用、用量和重启历史。
 
