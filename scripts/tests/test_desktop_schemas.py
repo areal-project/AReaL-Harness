@@ -203,6 +203,18 @@ class SchemaArtifactTests(unittest.TestCase):
 
 
 class PrepareFastContainerPrebuiltTests(unittest.TestCase):
+    def test_stage_binary_replaces_inode_without_mutating_previous_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = _write_executable(root / "new", "new bytes")
+            dest = _write_executable(root / "installed", "previous bytes")
+            with dest.open() as previous:
+                prepare_container.stage_binary(source, dest)
+                self.assertNotEqual(os.fstat(previous.fileno()).st_ino, dest.stat().st_ino)
+                self.assertEqual(previous.read(), "previous bytes")
+            self.assertEqual(dest.read_text(), "new bytes")
+            self.assertTrue(os.access(dest, os.X_OK))
+
     @staticmethod
     def _create_runtime_bins(bin_dir: Path) -> None:
         for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"):
