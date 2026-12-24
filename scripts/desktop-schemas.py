@@ -152,6 +152,26 @@ def _probe_sccache_wrapper(binary: str, rustc: str, cache_dir: Path, env) -> boo
     return healthy
 
 
+def _resolve_probe_rustc(env) -> str | None:
+    """解析 Cargo 实际使用的 rustc；显式设置 RUSTC 时绝不回退到 PATH 上的默认编译器。"""
+    path_env = env.get("PATH")
+    explicit = (env.get("RUSTC") or "").strip()
+    if explicit:
+        if os.sep in explicit or (os.altsep and os.altsep in explicit):
+            candidate = Path(explicit)
+            return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+        resolved = (
+            shutil.which(explicit, path=path_env)
+            if path_env is not None
+            else shutil.which(explicit)
+        )
+        return resolved if resolved and os.access(resolved, os.X_OK) else None
+    resolved = (
+        shutil.which("rustc", path=path_env) if path_env is not None else shutil.which("rustc")
+    )
+    return resolved if resolved and os.access(resolved, os.X_OK) else None
+
+
 def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
     """在本地开发、构建与 hooks 中按需启用经健康探测的跨 worktree 共享 sccache（未安装、禁用或探测失败时静默保持不包装）。"""
     target = os.environ if env is None else env
@@ -162,8 +182,7 @@ def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
     binary = _detect_local_sccache(Path(root), target)
     if not binary:
         return {}
-    path_env = target.get("PATH")
-    rustc = shutil.which("rustc", path=path_env) if path_env is not None else shutil.which("rustc")
+    rustc = _resolve_probe_rustc(target)
     if not rustc:
         return {}
     existing_cache_dir = target.get("SCCACHE_DIR")

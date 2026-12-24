@@ -31,6 +31,7 @@ impl Engine {
                 .await
                 .map_err(invalid)?;
             candidate.desktop.as_mut().unwrap().archived = false;
+            project_live_thread(&mut candidate);
             engine.persist(&candidate).await?;
             state.thread = candidate;
             cell.emit("areal/thread/unarchived", json!({"threadId":thread_id}));

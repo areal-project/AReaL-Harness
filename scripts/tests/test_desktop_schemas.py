@@ -192,6 +192,54 @@ class SchemaArtifactTests(unittest.TestCase):
         applied_local = schemas.configure_local_sccache(linked, env_local)
         self.assertEqual(applied_local["RUSTC_WRAPPER"], str(local_tool.resolve()))
 
+        # R3 P2：PATH 上有健康的默认 rustc，但显式 RUSTC 被包装器拒绝或不可解析时必须保守不包装。
+        schemas._SCCACHE_PROBE_CACHE.clear()
+        selective_bin = self.cache / "selective-bin"
+        _write_executable(selective_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0 (path)'\n")
+        rejected_rustc = _write_executable(
+            self.cache / "alt-compilers/rejected-rustc",
+            "#!/bin/sh\necho 'rustc 1.100.0 (explicit rejected)'\n",
+        )
+        accepted_rustc = _write_executable(
+            self.cache / "alt-compilers/accepted-rustc",
+            "#!/bin/sh\necho 'rustc 1.100.0 (explicit accepted)'\n",
+        )
+        selective_probe_log = self.cache / "selective-probe.log"
+        selective_sccache = _write_executable(
+            selective_bin / "sccache",
+            f'#!/bin/sh\necho "$1" >> "{selective_probe_log}"\n'
+            f'if [ "$1" = "{rejected_rustc}" ]; then exit 2; fi\n'
+            'exec "$@"\n',
+        )
+        # 1) 显式 RUSTC 被 sccache 拒绝：即使 PATH 上的 rustc 健康，也绝不启用 RUSTC_WRAPPER。
+        env_rejected_rustc = {
+            "PATH": f"{selective_bin}:/usr/bin:/bin",
+            "RUSTC": str(rejected_rustc),
+        }
+        self.assertEqual(schemas.configure_local_sccache(repo, env_rejected_rustc), {})
+        self.assertNotIn("RUSTC_WRAPPER", env_rejected_rustc)
+        self.assertNotIn("SCCACHE_DIR", env_rejected_rustc)
+
+        # 2) 显式 RUSTC 无法解析为可执行文件：保守跳过自动包装，不回退探测 PATH 上的 rustc。
+        env_missing_rustc = {
+            "PATH": f"{selective_bin}:/usr/bin:/bin",
+            "RUSTC": str(self.cache / "alt-compilers/nonexistent-rustc"),
+        }
+        self.assertEqual(schemas.configure_local_sccache(repo, env_missing_rustc), {})
+        self.assertNotIn("RUSTC_WRAPPER", env_missing_rustc)
+
+        # 3) 显式 RUSTC 被 sccache 接受：探测并启用包装，记录的被测编译器为显式 RUSTC 而非 PATH rustc。
+        env_accepted_rustc = {
+            "PATH": f"{selective_bin}:/usr/bin:/bin",
+            "RUSTC": str(accepted_rustc),
+        }
+        applied_accepted = schemas.configure_local_sccache(repo, env_accepted_rustc)
+        self.assertEqual(applied_accepted["RUSTC_WRAPPER"], str(selective_sccache))
+        self.assertEqual(
+            selective_probe_log.read_text(encoding="utf-8").splitlines(),
+            [str(rejected_rustc), str(accepted_rustc)],
+        )
+
     def test_local_cargo_wrapper_applies_healthy_sccache_falls_back_on_kill_and_preserves_exit(
         self,
     ):

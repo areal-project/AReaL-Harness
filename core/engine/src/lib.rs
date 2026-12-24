@@ -589,7 +589,7 @@ fn restore_sessions(
             let deferred = session.is_deferred();
             let activity_at = session.deferred_activity_at();
             let mut thread = session.into_thread()?;
-            desktop::retire_removed_desktop_tools(&mut thread);
+            desktop::project_live_thread(&mut thread);
             let mut bindings = tools::Bindings {
                 registry: if thread.is_read_only_side() {
                     registry.clone().side_only(thread.side_workspace_read())
@@ -1097,7 +1097,7 @@ impl Engine {
                 return Err(Error::Storage(error.to_string()));
             }
         };
-        desktop::retire_removed_desktop_tools(&mut thread);
+        desktop::project_live_thread(&mut thread);
         if serde_json::to_value(catalog::metadata(&thread))
             .map_err(|e| Error::Storage(e.to_string()))?
             != serde_json::to_value(catalog::metadata(&state.thread))

@@ -865,6 +865,150 @@ fn side_readonly_v1_validation_rejects_retired_dynamic_tools_before_projection()
     );
 }
 
+/// R3 P1 回归：已归档（`desktop.archived=true`）+ `externalCua=true` + 仅含已退休 `js` 工具 + `toolsetRevision=2`
+/// 的空闲 CLI 根会话在无任何 dynamic/scheduled tool host 时，元数据读取、完整历史读取、快照订阅、
+/// 取消归档与不重启直接发起下一轮 Turn 必须保持一致的运行时工具集投影，不得回退到 `js`/rev=2 或报 `ToolHostUnavailable`。
+#[tokio::test]
+async fn archived_retired_external_cua_unarchive_preserves_projection_and_admits_next_turn() {
+    struct StaticTextModel;
+    #[async_trait::async_trait]
+    impl crate::model::Model for StaticTextModel {
+        fn name(&self) -> &str {
+            "static-text-fixture"
+        }
+        async fn stream(
+            &self,
+            _: Vec<crate::model::Message>,
+        ) -> anyhow::Result<crate::model::ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                crate::model::ModelEvent::TextDelta("post-unarchive turn succeeded".into()),
+            )])))
+        }
+    }
+
+    for mode in [SessionCatalog::Memory, SessionCatalog::MemoryLazy] {
+        let dir = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = dir.path().join(format!("{id}.json"));
+        let mut desktop =
+            serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+        desktop["archived"] = serde_json::json!(true);
+        desktop["configuration"]["options"]["externalCua"] = serde_json::json!(true);
+        desktop["queue"] = serde_json::json!({
+            "revision": 4,
+            "paused": true,
+            "pauseReason": "serverDraining",
+            "items": []
+        });
+        let snapshot_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "version": 14,
+            "thread": {
+                "id": id,
+                "sessionId": id,
+                "parentThreadId": null,
+                "preview": "archived externalCua retired js",
+                "modelProvider": "test",
+                "createdAt": 1,
+                "updatedAt": 1,
+                "status": {"type": "idle"},
+                "cwd": "/tmp",
+                "cliVersion": "0.1.4",
+                "source": "cli",
+                "ephemeral": false,
+                "turns": [{
+                    "id": "historical-turn-1",
+                    "status": "completed",
+                    "error": null,
+                    "items": [{
+                        "type": "agentMessage",
+                        "id": "msg-1",
+                        "text": "archived historical turn"
+                    }]
+                }],
+                "dynamicTools": [{
+                    "name": "js",
+                    "description": "retired external CUA js tool",
+                    "inputSchema": {"type": "object"}
+                }],
+                "toolsetRevision": 2,
+                "desktop": desktop
+            }
+        }))
+        .unwrap();
+        let original_sha = sha256_hex(&snapshot_bytes);
+        std::fs::write(&path, &snapshot_bytes).unwrap();
+
+        // Store 原始只读入口仍保留磁盘原始工具定义与 toolsetRevision=2。
+        {
+            let store = Store::open(dir.path()).unwrap();
+            let raw_record = store.read_thread_record(&id).await.unwrap();
+            assert_eq!(raw_record.toolset_revision, 2);
+            assert_eq!(raw_record.dynamic_tools.len(), 1);
+            assert_eq!(raw_record.dynamic_tools[0].name, "js");
+            assert_eq!(sha256_hex(&std::fs::read(&path).unwrap()), original_sha);
+        }
+
+        // 在可执行 Engine（无任何 dynamic/scheduled host）中打开：
+        // 元数据读取、归档完整读取与快照订阅必须全部一致呈现 retired 投影（无 js、toolsetRevision=3）且不写盘。
+        let engine = Engine::open(
+            dir.path(),
+            Arc::new(StaticTextModel),
+            Limits {
+                session_catalog: mode,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let meta = engine.read(&id, false).await.unwrap();
+        assert!(meta.desktop.as_ref().unwrap().archived);
+        assert!(meta.dynamic_tools.is_empty());
+        assert_eq!(meta.toolset_revision, 3);
+
+        let full = engine.read(&id, true).await.unwrap();
+        assert!(full.desktop.as_ref().unwrap().archived);
+        assert!(full.dynamic_tools.is_empty());
+        assert_eq!(full.toolset_revision, 3);
+        assert_eq!(full.turns.len(), 1);
+
+        let (snap, _events) = engine.snapshot_and_subscribe(&id).await.unwrap();
+        assert!(snap.desktop.as_ref().unwrap().archived);
+        assert!(snap.dynamic_tools.is_empty());
+        assert_eq!(snap.toolset_revision, 3);
+        assert_eq!(sha256_hex(&std::fs::read(&path).unwrap()), original_sha);
+
+        // 取消归档后，活跃状态与磁盘状态一致保持 archived=false、无 js、toolsetRevision=3。
+        let unarchived = engine.unarchive_conversation(id.clone()).await.unwrap();
+        assert_eq!(unarchived["archived"], false);
+
+        for view in [
+            engine.read(&id, false).await.unwrap(),
+            engine.read(&id, true).await.unwrap(),
+        ] {
+            assert!(!view.desktop.as_ref().unwrap().archived);
+            assert!(view.dynamic_tools.is_empty());
+            assert_eq!(view.toolset_revision, 3);
+        }
+
+        // 不重启直接发起下一轮 Turn：不得因退休 js 触发 ToolHostUnavailable，且正常执行完成。
+        let started = engine
+            .start(
+                &id,
+                vec![areal_protocol::Input::text("follow-up after unarchive")],
+            )
+            .await
+            .expect("next turn after unarchive must admit without ToolHostUnavailable");
+        assert!(!started.id.is_empty());
+        let settled = engine.wait(&id).await.unwrap();
+        assert_eq!(settled.turns.len(), 2);
+        assert_eq!(settled.turns[1].status, TurnStatus::Completed);
+        assert!(settled.dynamic_tools.is_empty());
+        assert_eq!(settled.toolset_revision, 3);
+
+        engine.shutdown().await;
+    }
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
