@@ -860,20 +860,25 @@ impl Store {
         if include_history {
             archive::hydrate(root, &mut thread)?;
         }
+        if let Some(desktop) = thread.desktop.as_mut() {
+            crate::desktop::normalize_empty_queue_pause(desktop);
+        }
         Ok(thread)
     }
 
     pub(crate) async fn read_thread_record(&self, id: &str) -> Result<Thread> {
         anyhow::ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
         let bytes = tokio::fs::read(self.root.join(format!("{id}.json"))).await?;
-        Ok(serde_json::from_slice::<Record>(&bytes)?.thread)
+        let mut thread = serde_json::from_slice::<Record>(&bytes)?.thread;
+        if let Some(desktop) = thread.desktop.as_mut() {
+            crate::desktop::normalize_empty_queue_pause(desktop);
+        }
+        Ok(thread)
     }
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Thread> {
-        anyhow::ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
-        let bytes = tokio::fs::read(self.root.join(format!("{id}.json"))).await?;
-        self.hydrate(serde_json::from_slice::<Record>(&bytes)?.thread)
-            .await
+        let thread = self.read_thread_record(id).await?;
+        self.hydrate(thread).await
     }
     pub(crate) async fn collect_blobs(&self) -> Result<serde_json::Value> {
         let serial = self.blob_write.clone().lock_owned().await;
@@ -1895,5 +1900,70 @@ mod tests {
         assert_eq!(persisted_queue.revision, 3);
         assert_eq!(persisted_queue.items[0].status, "interrupted");
         assert_eq!(persisted_queue.items[1].status, "pending");
+    }
+
+    #[tokio::test]
+    async fn store_readonly_readers_normalize_stale_empty_queue_pause_without_rewriting_disk() {
+        for items in [
+            serde_json::json!([]),
+            serde_json::json!([{
+                "id": "q-done",
+                "input": [{"type": "text", "text": "done"}],
+                "configuration": {"revision": 1},
+                "submittedBy": "owner",
+                "status": "completed",
+                "turnId": "turn-1"
+            }]),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = directory.path().join(format!("{id}.json"));
+            let mut desktop =
+                serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+            desktop["archived"] = serde_json::json!(true);
+            desktop["queue"] = serde_json::json!({
+                "revision": 3,
+                "paused": true,
+                "pauseReason": "serverDraining",
+                "items": items
+            });
+            let thread = serde_json::json!({
+                "id": id,
+                "sessionId": id,
+                "parentThreadId": null,
+                "preview": "stale empty queue pause on direct read",
+                "modelProvider": "test",
+                "createdAt": 1,
+                "updatedAt": 1,
+                "status": {"type": "idle"},
+                "cwd": "/tmp",
+                "cliVersion": "0.1.4",
+                "source": "cli",
+                "ephemeral": false,
+                "turns": [],
+                "desktop": desktop
+            });
+            let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+                "version": 14,
+                "thread": thread
+            }))
+            .unwrap();
+            std::fs::write(&path, &original_bytes).unwrap();
+
+            let store = Store::open(directory.path()).unwrap();
+            for loaded in [
+                store.read_thread(&id).await.unwrap(),
+                store.read_thread_record(&id).await.unwrap(),
+                store
+                    .read_thread_snapshot_sync(&id, 1024 * 1024, true)
+                    .unwrap(),
+            ] {
+                let queue = &loaded.desktop.as_ref().unwrap().queue;
+                assert!(!queue.paused);
+                assert!(queue.pause_reason.is_none());
+                assert_eq!(queue.revision, 3);
+                assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+            }
+        }
     }
 }

@@ -1142,3 +1142,92 @@ async fn lazy_catalog_normalizes_stale_empty_queue_pause_without_rewriting_disk(
         }
     }
 }
+
+#[tokio::test]
+async fn unarchive_conversation_clears_stale_empty_queue_pause_in_memory_and_on_disk() {
+    for mode in [
+        SessionCatalog::Memory,
+        SessionCatalog::MemoryLazy,
+        SessionCatalog::SqliteLazy,
+    ] {
+        let (root, mut threads) = fixture(1, 128).await;
+        let thread = &mut threads[0];
+        let mut desktop = areal_protocol::desktop::DesktopState {
+            archived: true,
+            ..Default::default()
+        };
+        desktop.queue.revision = 2;
+        desktop.queue.paused = true;
+        desktop.queue.pause_reason = Some("serverDraining".into());
+        thread.desktop = Some(desktop);
+        let path = root.path().join(format!("{}.json", thread.id));
+        let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "version": 14,
+            "thread": thread
+        }))
+        .unwrap();
+        std::fs::write(&path, &original_bytes).unwrap();
+
+        // 打开与只读查看均不能触碰磁盘快照字节。
+        let engine = open(root.path(), mode);
+        let meta = engine.read(&thread.id, false).await.unwrap();
+        let meta_desktop = meta.desktop.as_ref().unwrap();
+        assert!(meta_desktop.archived);
+        assert!(!meta_desktop.queue.paused && meta_desktop.queue.pause_reason.is_none());
+
+        let full = engine.read(&thread.id, true).await.unwrap();
+        let full_desktop = full.desktop.as_ref().unwrap();
+        assert!(full_desktop.archived);
+        assert!(!full_desktop.queue.paused && full_desktop.queue.pause_reason.is_none());
+
+        let (snapshot, _events) = engine.snapshot_and_subscribe(&thread.id).await.unwrap();
+        let snapshot_desktop = snapshot.desktop.as_ref().unwrap();
+        assert!(snapshot_desktop.archived);
+        assert!(!snapshot_desktop.queue.paused && snapshot_desktop.queue.pause_reason.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+        // 取消归档时，内存与落盘快照都必须同时保持 archived=false 且无残留暂停标志。
+        let unarchived = engine
+            .unarchive_conversation(thread.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(unarchived["archived"], false);
+
+        for read_back in [
+            engine.read(&thread.id, false).await.unwrap(),
+            engine.read(&thread.id, true).await.unwrap(),
+        ] {
+            let desktop = read_back.desktop.as_ref().unwrap();
+            assert!(!desktop.archived);
+            assert!(!desktop.queue.paused);
+            assert!(desktop.queue.pause_reason.is_none());
+        }
+        let live_queue = engine.queue(&thread.id).await.unwrap();
+        assert!(!live_queue.paused);
+        assert!(live_queue.pause_reason.is_none());
+
+        let raw_disk_bytes = std::fs::read(&path).unwrap();
+        assert_ne!(raw_disk_bytes, original_bytes);
+        let raw_json: serde_json::Value = serde_json::from_slice(&raw_disk_bytes).unwrap();
+        assert_eq!(raw_json["thread"]["desktop"]["archived"], false);
+        assert_eq!(raw_json["thread"]["desktop"]["queue"]["paused"], false);
+        assert!(raw_json["thread"]["desktop"]["queue"]["pauseReason"].is_null());
+
+        let persisted: Record = serde_json::from_slice(&raw_disk_bytes).unwrap();
+        let persisted_desktop = persisted.thread.desktop.as_ref().unwrap();
+        assert!(!persisted_desktop.archived);
+        assert!(!persisted_desktop.queue.paused);
+        assert!(persisted_desktop.queue.pause_reason.is_none());
+        engine.shutdown().await;
+        drop(engine);
+
+        // 重启后再次读取，归档状态与队列暂停状态保持一致。
+        let engine = open(root.path(), mode);
+        let reopened = engine.read(&thread.id, true).await.unwrap();
+        let reopened_desktop = reopened.desktop.as_ref().unwrap();
+        assert!(!reopened_desktop.archived);
+        assert!(!reopened_desktop.queue.paused);
+        assert!(reopened_desktop.queue.pause_reason.is_none());
+        engine.shutdown().await;
+    }
+}
