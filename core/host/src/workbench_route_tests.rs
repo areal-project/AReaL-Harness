@@ -116,6 +116,7 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
         profile: source.profile.clone(),
         options: json!({
             "binary":host.bin.join("areal"),"home":source.core_home,"guiProfile":source.profile,"hostHome":host.home,"userHome":root,
+            "configHome":root.join(".areal"),
         }),
         environment_credentials: Default::default(),
     };
@@ -307,8 +308,8 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
 "#,
     )
     .unwrap();
-    let names =
-        environment_credential_names(&json!({"home":root.path(), "userHome":root.path()})).unwrap();
+    let options = json!({"home":root.path(), "userHome":root.path(), "configHome":home});
+    let names = environment_credential_names(&options).unwrap();
     assert_eq!(
         names.into_iter().collect::<Vec<_>>(),
         vec!["FIXTURE_FEEDBACK_HEADERS", "FIXTURE_MODEL_API_KEY"]
@@ -320,7 +321,7 @@ headers_env="FIXTURE_FEEDBACK_HEADERS"
     )
     .unwrap();
     assert_eq!(
-        environment_credential_names(&json!({"home":root.path(), "userHome":root.path()}))
+        environment_credential_names(&options)
             .unwrap()
             .into_iter()
             .collect::<Vec<_>>(),
@@ -3475,7 +3476,7 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
             "source":{"profile":profile,"coreHome":data,"legacyServiceHome":root.join("second-legacy")}
         })).unwrap()).unwrap();
         let other = result["sourceId"].as_str().unwrap();
-        let options = json!({"binary":host.bin.join("areal"),"home":data,"guiProfile":profile,"hostHome":host.home,"userHome":root});
+        let options = json!({"binary":host.bin.join("areal"),"home":data,"guiProfile":profile,"hostHome":host.home,"userHome":root,"configHome":root.join(".areal")});
         if matches!(case, CliLaunch::OtherBackend) {
             host.gateway
                 .workbench

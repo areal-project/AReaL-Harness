@@ -773,7 +773,7 @@ async fn pending_workbench_requests_do_not_block_queries() {
                     ).unwrap();
                     std::fs::write(fixture.host.bin.join("areal"), "").unwrap();
                     super::super::workbench_route::frontend_options(&fixture.host, &source_id,
-                        json!({"binary":fixture.host.bin.join("areal"),"home":core_home,"guiProfile":profile,"hostHome":fixture.host.home,"userHome":base}), None).unwrap();
+                        json!({"binary":fixture.host.bin.join("areal"),"home":core_home,"guiProfile":profile,"hostHome":fixture.host.home,"userHome":base,"configHome":base.join(".areal")}), None).unwrap();
                     fixture.host.journal.initialize("project", json!({"version":1,"pending":[],"outcomes":{"original":{"method":"areal/turn/start","accepted":true,"threadId":"thread","turnId":"original-turn"}}})).unwrap();
 
                     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2167,6 +2167,7 @@ async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
             "guiProfile": profile,
             "hostHome": fixture.host.home,
             "userHome": fixture.host.home,
+            "configHome": fixture.host.home.join(".areal"),
         }),
         None,
     )

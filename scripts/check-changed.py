@@ -1,6 +1,7 @@
 """从本地与 CI 共用的计划运行快检；完整验收由 preflight 执行。"""
 
 import argparse
+from fnmatch import fnmatchcase
 import hashlib
 import importlib.util
 import json
@@ -148,7 +149,111 @@ def rust_input_changed(root, base, path):
     return rust_code(previous) != rust_code((root / path).read_text())
 
 
+def integration_test_crates(root, plan):
+    paths = plan.get("safetyPaths", plan["paths"])
+    if plan.get("selectionMode", "diff") != "diff" or not paths:
+        return set()
+    roots = set()
+    for path in paths:
+        directory, sep, relative = path.partition("/tests/")
+        if not sep or not relative or ".." in Path(path).parts or Path(path).name in CARGO_FILES:
+            return set()
+        roots.add(Path(directory))
+    # 只承认可移植工作区成员自己的 tests/，共享夹具和无法确认归属的路径保持原选检。
+    try:
+        owners, _ = ci_scope.rust_workspace_graph(root)
+        packages = {owners[directory] for directory in roots}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return set()
+    portable = {name for shard in ci_scope.RUST_TEST_SHARDS for name in shard["packages"]}
+    return packages if packages <= portable else set()
+
+
+COMPOSER_SURFACE = "packages/harness-ui/src/conversation/composer-surface/"
+PUSH_SMOKES = {
+    "test:queue": (
+        "renderer/src/Composer.tsx",
+        "renderer/src/ConversationComposer.tsx",
+        "renderer/src/ComposerQueue*",
+        "renderer/src/ComposerTurn*",
+        "renderer/src/ComposerSubmission.ts",
+        "renderer/src/Queue.tsx",
+        "renderer/src/pendingMessage.ts",
+        "renderer/src/composerPending.ts",
+        "renderer/src/composer/*",
+        "renderer/src/useComposer*",
+        "renderer/src/*/useComposer*",
+        COMPOSER_SURFACE + "queue.css",
+        "scripts/queue-smoke.mjs",
+    ),
+    "test:model-selection-core": (
+        "renderer/src/ComposerModelMenu.tsx",
+        "renderer/src/ConversationComposer.tsx",
+        "renderer/src/useComposerConfiguration.ts",
+        "renderer/src/lib/draftModelSelection.ts",
+        "renderer/src/draft-composer/useDraftEditor.ts",
+        "packages/workbench/client/model-selection.*",
+        COMPOSER_SURFACE + "model-menu.css",
+        COMPOSER_SURFACE + "models.css",
+        "scripts/model-selection-smoke.mjs",
+    ),
+}
+
+
+def add_push_smokes(plan):
+    # 远端 Web 冒烟绑定 Linux 构建。本地复用其命令、浏览器与运行时要求，另建当前平台的依赖链。
+    items = {item["id"]: item for item in plan["items"]}
+    if "gui-check" not in items:
+        return
+    build = "push-build:core"
+    for script, patterns in PUSH_SMOKES.items():
+        paths = [
+            path
+            for path in plan["paths"]
+            if any(fnmatchcase(path, "clients/gui/" + pattern) for pattern in patterns)
+        ]
+        if not paths:
+            continue
+        if build not in items:
+            items[build] = dict(
+                id=build,
+                command=["make", "build"],
+                phase="push",
+                group="local",
+                dependsOn=[],
+                requires=["python3"],
+                platforms=["darwin", "linux"],
+                reasons=paths,
+            )
+            plan["items"].append(items[build])
+        smoke = items["smoke:" + script]
+        plan["items"].append(
+            dict(
+                smoke,
+                id="push-smoke:" + script,
+                phase="push",
+                group="smoke",
+                platforms=["darwin", "linux"],
+                reasons=paths,
+                dependsOn=[
+                    build if dep == "gui-linux-core-build" else dep for dep in smoke["dependsOn"]
+                ],
+            )
+        )
+
+
 def add_push_tests(root, plan):
+    local = integration_test_crates(root, plan)
+    if local:
+        plan["pushTestCrates"] = sorted(local)
+        add_rust_tests(plan, local, plan["paths"])
+    else:
+        add_downstream_tests(root, plan)
+        add_push_smokes(plan)
+    plan["planHash"] = ci_scope.canonical_plan_hash(plan)
+
+
+def add_downstream_tests(root, plan):
     paths = [
         path
         for path in plan["paths"]
@@ -163,6 +268,10 @@ def add_push_tests(root, plan):
     packages = set(PUSH_CRATES.values())
     if affected is not None:
         packages &= affected
+    add_rust_tests(plan, packages, paths)
+
+
+def add_rust_tests(plan, packages, paths):
     nextest = shutil.which("cargo-nextest")
     # CLI 的 Host 从同一 target 的 areal 旁加载运行时。只有依赖成功才可开始该套件。
     runtime = "push-build:cli-runtime"
@@ -213,7 +322,6 @@ def add_push_tests(root, plan):
                 "reasons": paths,
             }
         )
-    plan["planHash"] = ci_scope.canonical_plan_hash(plan)
 
 
 def select_checks(plan, phase, failures):
@@ -236,12 +344,17 @@ def select_checks(plan, phase, failures):
         "gui-design-contracts",
         "rust-lint",
     }
+    if plan.get("pushTestCrates"):
+        push_checks -= GUI_CHECKS | {"host-protocol", "schema"}
     names = {
         item["id"]
         for item in plan["items"]
         if phase == "full"
         or (phase == "commit" and item["phase"] == "commit")
-        or (phase == "push" and (item["id"] in push_checks or item["id"].startswith("push-test:")))
+        or (
+            phase == "push"
+            and (item["id"] in push_checks or item["id"].startswith(("push-test:", "push-smoke:")))
+        )
     }
     if phase != "push":
         names.update(failures)
@@ -556,6 +669,14 @@ def notify_report(path):
         print(f"Report hook unavailable: {error}", file=sys.stderr)
 
 
+def run_check(command, *, cwd, env):
+    # 仅移除从调用者继承的目录，保留 preflight 为单个 Web 用例分配的隔离路径。
+    if env.get("AREAL_HARNESS_HOME") == os.environ.get("AREAL_HARNESS_HOME"):
+        env = env.copy()
+        env.pop("AREAL_HARNESS_HOME", None)
+    return subprocess.run(command, cwd=cwd, env=env)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -592,7 +713,7 @@ def main(argv=None):
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Shadow inputs unavailable: {error}", file=sys.stderr)
         shadow = None
-    report = preflight.run_plan(plan, ROOT, selected, output, shadow=shadow)
+    report = preflight.run_plan(plan, ROOT, selected, output, runner=run_check, shadow=shadow)
     print(
         json.dumps(
             {
