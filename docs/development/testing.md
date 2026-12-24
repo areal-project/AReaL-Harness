@@ -268,6 +268,10 @@ CI smoke 执行器与共享源码 Electron fixture 在产品场景启动前自�
 
 工具契约回归为 `cargo test -p areal-engine --lib read_tools_request_only_additional_read_roots` 和 `cargo test -p areal-engine --lib read_permission_admission_rejects_write_and_network_fields`。零写/禁网下真实文本读取和搜索回归为 `AREAL_TEST_BIN_DIR=/absolute/verified/bundle cargo test -p areal-engine --features native-tests --lib read_helpers_work_without_write_or_network_permissions`。这些回归不替代真实桌面媒体链和真实视觉模型验收；保存源码与产物身份、审批 Scope、工具媒体摘要、模型图片摘要及最终回答，凭据不进入证据。
 
+## macOS 临时应用包交换冒烟
+
+安装 GUI 依赖和 Xcode 命令行工具后，在仓库根目录运行 `node --test clients/gui/scripts/local-bundle-swap-smoke.test.cjs`（其他平台跳过）。测试在临时目录编译两份最小应用并做 ad-hoc 签名，核对包内进程的 PID 触发 `LIFECYCLE_BLOCKED`，退出后解除阻塞。模拟原生准备前后各检查一次占用，再用 `RENAME_SWAP` 原子交换应用包。测试通过原管道确认包外暂存的 Host 替身仍响应，复核签名和 plist，并从原路径启动二进制，确认版本从 `0.1.33` 变为 `0.1.34`。全程无需钥匙串或现装应用。真实 Electron 和 Host 升级另按下节验收。
+
 ## macOS 实包原地升级手工验收
 
 准备两个不同的已签名应用包和全新的证据目录，运行 `pnpm --dir clients/gui run test:packaged-upgrade --old-app "$OLD_APP" --new-app "$APP" --evidence "$E/upgrade"`。驱动把两个输入复制到 `target/` 下的临时安装位，等待原对话完成后在同一路径交换包，确认 B 首启和重启都产生新进程与 Host 代际，重读原对话、通知偏好与暂停任务。逐次记录原停止请求、完成回执、锁释放及清理前存活进程。使用隔离合成数据、本地模型和浏览器模拟钥匙串，不验 Remote 真实凭据，不进入 CI 必需冒烟。
