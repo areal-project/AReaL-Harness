@@ -68,3 +68,16 @@ test("missing browser worker builds the locked local binary and checks the outpu
   );
   assert.equal(await resolveBrowserWorker(root, core, build), worker);
 });
+
+test("portable suites reject workspace fallback even with warm Cargo outputs", async (t) => {
+  const { fileURLToPath } = await import("node:url");
+  const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
+  const previous = process.env.AREAL_CORE_BIN;
+  process.env.AREAL_CORE_BIN = "/nonexistent/areal-forbidden-in-portable-suite";
+  t.after(() => {
+    if (previous === undefined) delete process.env.AREAL_CORE_BIN;
+    else process.env.AREAL_CORE_BIN = previous;
+  });
+  for (const bin of [undefined, join(workspace, "target/release/areal")])
+    await assert.rejects(resolveAcceptanceBinary(workspace, bin), /Portable suites cannot resolve/);
+});

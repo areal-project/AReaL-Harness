@@ -474,6 +474,14 @@ class CiContracts(unittest.TestCase):
         ):
             self.assertIn(f"test({module}::)", timing["filter"])
 
+        host = next(
+            entry
+            for entry in config["profile"]["default"]["overrides"]
+            if entry["filter"] == "package(areal-host)"
+        )
+        self.assertEqual(host["platform"], 'cfg(target_os = "macos")')
+        self.assertEqual(config["test-groups"][host["test-group"]]["max-threads"], 4)
+
     def test_push_rust_routes_without_compiling(self):
         checks = load("check-changed")
 
@@ -486,6 +494,21 @@ class CiContracts(unittest.TestCase):
             self.assertEqual(checks.select_checks(plan, "commit", {}), [])
             return [i["command"] for i in checks.select_checks(plan, "push", {})]
 
+        runtime = [
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "areal-runtime",
+            "--bin",
+            "areal-runtime",
+            "-p",
+            "areal-runtime-fs",
+            "--bin",
+            "areal-runtime-fs",
+        ]
+        if sys.platform == "linux":
+            runtime += ["-p", "areal-runtime-exec-native", "--bin", "areal-runtime-reaper"]
         self.assertEqual(commands(["core/engine/README.md", ".github/workflows/ci.yml"]), [])
         with patch.object(checks, "rust_input_changed", return_value=True):
             for directory, expected in (
@@ -498,7 +521,8 @@ class CiContracts(unittest.TestCase):
                 paths = ["docs/features.md", f"{directory}/src/lib.rs"]
                 self.assertEqual(
                     commands(paths),
-                    [
+                    [runtime]
+                    + [
                         [
                             "cargo",
                             "nextest",
@@ -513,8 +537,20 @@ class CiContracts(unittest.TestCase):
                 )
             self.assertEqual(
                 commands(["clients/cli/Cargo.toml"], None),
-                [["cargo", "test", "--locked", "-p", "areal-cli", "--", "--test-threads=2"]],
+                [
+                    runtime,
+                    ["cargo", "test", "--locked", "-p", "areal-cli", "--", "--test-threads=2"],
+                ],
             )
+            plan = {
+                "items": [],
+                "source": {"baseRevision": "HEAD"},
+                "paths": ["clients/cli/Cargo.toml"],
+            }
+            checks.add_push_tests(ROOT, plan)
+            build, cli = checks.select_checks(plan, "push", {})
+            self.assertEqual(cli["dependsOn"], [build["id"]])
+            self.assertEqual(cli["id"], "push-test:areal-cli")
         path = "core/engine/src/lib.rs"
         original = (ROOT / path).read_bytes()
         with patch.object(

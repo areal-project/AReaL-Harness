@@ -6,7 +6,9 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -60,12 +62,82 @@ class SchemaArtifactTests(unittest.TestCase):
                 patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: ""}, clear=False),
                 patch.object(schemas, "ROOT", root),
                 patch.object(schemas, "GENERATORS", [("fixture", "fixture", [], "fixture.json")]),
+                patch.object(schemas, "schema_fingerprint", return_value="a" * 64),
                 patch.object(schemas.subprocess, "check_output", side_effect=execute),
                 patch("sys.argv", ["desktop-schemas.py"]),
             ):
                 schemas.main()
-            self.assertEqual(calls[1][0], str(fresh))
+            cached = root / "target/ci/schema-bin-cache" / ("a" * 64) / "fixture"
+            self.assertEqual(calls[1][0], str(cached.resolve()))
+            self.assertEqual(cached.read_bytes(), fresh.read_bytes())
             self.assertNotIn(str(stale), [item for command in calls for item in command])
+
+    def test_cache_hit_still_generates_and_compares_and_transitive_inputs_invalidate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for package in ("generator", "middle", "leaf"):
+                directory = root / package
+                (directory / "src").mkdir(parents=True)
+                (directory / "src/lib.rs").write_text("")
+                (directory / "Cargo.toml").write_text(
+                    f'[package]\nname="{package}"\nversion="0.1.0"\n'
+                )
+            for package, child in [("generator", "middle"), ("middle", "leaf")]:
+                with (root / package / "Cargo.toml").open("a") as manifest:
+                    manifest.write(f'[dependencies]\n{child}={{path="../{child}"}}\n')
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers=["generator", "middle", "leaf"]\nresolver="2"\n'
+            )
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+            (root / "schemas").mkdir()
+            committed = root / "schemas/fixture.json"
+            committed.write_text("{}")
+
+            def build(destination):
+                for binary in ("desktop-schema", "service-schema"):
+                    _write_executable(
+                        destination / binary, '#!/bin/sh\necho "$0 $*" >> runs\necho "{}"\n'
+                    )
+
+            generators = [
+                ("generator", name, arguments, "fixture.json")
+                for name, arguments in [
+                    ("desktop-schema", []),
+                    ("desktop-schema", ["--native-host"]),
+                    ("service-schema", []),
+                ]
+            ]
+            with (
+                patch.dict(os.environ, {schemas.PREBUILT_DIR_ENV: ""}),
+                patch.object(schemas, "ROOT", root),
+                patch.object(schemas, "GENERATORS", generators),
+                patch.object(schemas, "build_generators", side_effect=build) as builds,
+                patch("sys.argv", ["desktop-schemas.py"]),
+                redirect_stdout(io.StringIO()),
+            ):
+                schemas.main()
+                start = time.monotonic()
+                schemas.main()
+                self.assertLess(time.monotonic() - start, 3)
+                self.assertEqual(len((root / "runs").read_text().splitlines()), 6)
+                committed.write_text('{"drift": true}')
+                with self.assertRaisesRegex(SystemExit, "schema differs"):
+                    schemas.main()
+                builds.assert_called_once()
+                committed.write_text("{}")
+                for count, name in enumerate(
+                    ("leaf/src/lib.rs", "leaf/embedded.json", "Cargo.lock"), 2
+                ):
+                    with (root / name).open("a") as stream:
+                        stream.write("# changed\n")
+                    schemas.main()
+                    self.assertEqual(builds.call_count, count)
+                entries = [
+                    entry
+                    for entry in (root / "target/ci/schema-bin-cache").iterdir()
+                    if entry.is_dir()
+                ]
+                self.assertEqual(len(entries), 3)
 
     def test_missing_or_ambiguous_artifacts_fail_instead_of_falling_back(self):
         with self.assertRaises(ValueError):
@@ -203,6 +275,18 @@ class SchemaArtifactTests(unittest.TestCase):
 
 
 class PrepareFastContainerPrebuiltTests(unittest.TestCase):
+    def test_stage_binary_replaces_inode_without_mutating_previous_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = _write_executable(root / "new", "new bytes")
+            dest = _write_executable(root / "installed", "previous bytes")
+            with dest.open() as previous:
+                prepare_container.stage_binary(source, dest)
+                self.assertNotEqual(os.fstat(previous.fileno()).st_ino, dest.stat().st_ino)
+                self.assertEqual(previous.read(), "previous bytes")
+            self.assertEqual(dest.read_text(), "new bytes")
+            self.assertTrue(os.access(dest, os.X_OK))
+
     @staticmethod
     def _create_runtime_bins(bin_dir: Path) -> None:
         for name in ("areal", "areal-runtime", "areal-runtime-fs", "areal-runtime-reaper"):

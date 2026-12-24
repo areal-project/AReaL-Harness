@@ -326,6 +326,16 @@ def download_bytes(url: str, *, attempts: int = DOWNLOAD_ATTEMPTS) -> bytes:
     raise last_error or RuntimeError(f"failed to download {url}")
 
 
+def stage_executable(source: Path, destination: Path) -> None:
+    # macOS 会缓存已映射 inode 的签名，原地覆盖可能让下一次启动收到 SIGKILL。
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / destination.name
+        shutil.copy2(source, staged)
+        staged.chmod(0o755)
+        os.replace(staged, destination)
+
+
 def _write_executable_atomic(destination: Path, content: bytes) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
@@ -968,8 +978,7 @@ def stage_native_tests(
                 )
             src = require_executable(binaries[0], f"{group} test binary")
             dest = out_dir / alias_name
-            shutil.copy2(src, dest)
-            dest.chmod(0o755)
+            stage_executable(src, dest)
             staged_files[alias_name] = 0o755
             integration_bins[alias_name] = alias_name
             if group != "workgroup":
@@ -986,9 +995,7 @@ def stage_native_tests(
                 src = require_executable(src_path, f"{group} test binary")
                 rel = f"{group}/{src.name}"
                 dest = out_dir / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
-                dest.chmod(0o755)
+                stage_executable(src, dest)
                 staged_files[rel] = 0o755
                 container_entries.append(
                     {
@@ -1202,8 +1209,7 @@ def verify_native_tests(
     if reaper_src is not None:
         reaper = require_executable(Path(reaper_src).resolve(), "areal-runtime-reaper")
         reaper_dest = dest_dir / "areal-runtime-reaper"
-        shutil.copy2(reaper, reaper_dest)
-        reaper_dest.chmod(0o755)
+        stage_executable(reaper, reaper_dest)
 
     return {
         "passed": True,

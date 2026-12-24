@@ -247,7 +247,10 @@ def prepare(root, output):
         for name in ["bash", "sh"]:
             target = output / name
             if not target.exists() or digest(target) != digest(binary):
-                shutil.copy2(binary, target)
+                with tempfile.TemporaryDirectory(dir=output) as directory:
+                    staged = Path(directory) / name
+                    shutil.copy2(binary, staged)
+                    os.replace(staged, target)
         for name in ["COPYING", "corresponding-source.tar.gz", "build.json"]:
             shutil.copy2(build / name, output / name)
     print(f"Private Runtime shell: {output}", flush=True)

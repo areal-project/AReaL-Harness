@@ -423,6 +423,14 @@
     "ciSmoke": "design"
   },
   {
+    "script": "test:history-source-core",
+    "layer": "contract",
+    "platforms": ["darwin", "linux"],
+    "areas": ["history", "lifecycle"],
+    "requires": ["core-binary"],
+    "notes": "Publish a fresh Host source and verify history installation against a real Core."
+  },
+  {
     "script": "test:history-cleanup",
     "layer": "contract",
     "platforms": ["darwin", "linux"],

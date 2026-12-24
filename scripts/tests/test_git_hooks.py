@@ -62,6 +62,9 @@ class GitHooks(unittest.TestCase):
                 }
             ),
         )
+        self.put(
+            "clients/gui/scripts/support/build-graph.mts", "export function checkBuildGraph() {}"
+        )
         self.put("clients/gui/renderer/src/example.ts", "initial\n")
         self.put("format-input.txt", "formatted\n")
         self.put(

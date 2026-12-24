@@ -79,6 +79,73 @@ class ChangedChecks(unittest.TestCase):
             capability_probe=lambda *args: set(),
         )
 
+    def test_shadow_receipts_always_execute_and_observe_false_skips(self):
+        for package in ("app", "middle", "leaf"):
+            crate = self.root / package
+            (crate / "src").mkdir(parents=True)
+            (crate / "src/lib.rs").write_text("")
+            (crate / "Cargo.toml").write_text(f'[package]\nname="{package}"\nversion="0.1.0"\n')
+        for package, child in [("app", "middle"), ("middle", "leaf")]:
+            with (self.root / package / "Cargo.toml").open("a") as manifest:
+                manifest.write(f'[dependencies]\n{child}={{path="../{child}"}}\n')
+        (self.root / "Cargo.toml").write_text(
+            '[workspace]\nmembers=["app", "middle", "leaf"]\nresolver="2"\n'
+        )
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True)
+        items = [self.item("push-test:app"), self.item("gui-check")]
+        items[1]["group"] = "gui-portable"
+        calls = []
+
+        def run(fail=False, **env):
+            def runner(command, **kwargs):
+                calls.append(command)
+                return subprocess.CompletedProcess(
+                    command, int(fail and command == ["push-test:app"])
+                )
+
+            plan = self.plan([])
+            plan["items"] = items
+            self.serial += 1
+            output = self.root / "target/ci" / str(self.serial)
+            with (
+                patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": "", **env}),
+                redirect_stdout(io.StringIO()),
+            ):
+                observer = checks.ShadowReceipts(self.root, plan, items)
+                self.assertIn("leaf/", observer.packages["app"])
+                checks.preflight.run_plan(
+                    plan, self.root, items, output, runner=runner, shadow=observer
+                )
+            self.assertEqual(len(calls), 2 * self.serial)
+            return json.loads((output / "report.json").read_text())
+
+        self.assertEqual(run()["shadowSummary"]["wouldSkipCount"], 0)
+        second = run()
+        self.assertEqual(second["shadowSummary"]["evaluated"], 2)
+        self.assertEqual(second["shadowSummary"]["wouldSkipCount"], 2)
+        self.assertEqual(
+            second["shadowSummary"]["potentialSavedMs"],
+            sum(r["elapsedMs"] for r in second["results"]),
+        )
+        receipt = second["results"][0]["shadowReceipt"]
+        self.assertTrue(receipt["wouldSkip"])
+        self.assertFalse(receipt["falseSkip"])
+        failed = run(fail=True)
+        self.assertEqual(failed["status"], "failed")
+        self.assertTrue(failed["results"][0]["shadowReceipt"]["falseSkip"])
+        self.assertEqual(failed["shadowSummary"]["falseSkipCount"], 1)
+        self.assertFalse(run()["results"][0]["shadowReceipt"]["wouldSkip"])
+        for name in ("leaf/src/lib.rs", "Cargo.lock", "clients/gui/pnpm-lock.yaml"):
+            with (self.root / name).open("a") as stream:
+                stream.write("# drift\n")
+            result = run()["results"][int(name.endswith("yaml"))]
+            self.assertFalse(result["shadowReceipt"]["wouldSkip"], name)
+        receipts = self.root / "target/ci/shadow-receipts"
+        for flag in ("CI", "GITHUB_ACTIONS"):
+            before = {file: file.read_bytes() for file in receipts.iterdir()}
+            run(fail=True, **{flag: "true"})
+            self.assertEqual(before, {file: file.read_bytes() for file in receipts.iterdir()})
+
     def test_smoke_starts_only_after_matching_build_identity(self):
         for code in (0, 1):
             with self.subTest(doctor_exit=code):

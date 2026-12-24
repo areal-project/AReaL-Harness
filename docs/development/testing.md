@@ -140,6 +140,12 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `check-changed` 默认运行计划的 `commit` 阶段，加上历史报告中尚未通过的项目及其依赖；`ARGS=--phase=full` 执行完整计划。推送钩子固定选择 `push` 阶段：运行适用的快速结构与静态检查及其构建依赖，完整调度器单测、慢套件和历史失败专项留在默认或完整入口与远端 CI。Clippy 已包含同范围 Rust 类型编译，推送阶段只运行其中的 lint 检查。未选项继续列为 pending，不代表通过。命令读取 `working-tree`，暂存内容影响选检和漂移检测；快检不证明部分暂存内容已执行验收。报告将未选的完整验收列为 `pendingRequired`，其他平台列为 `remoteRequired`。`passed` 只表示本轮所选项通过，`blocked`、`invalidated`、`failed` 均不得作为通过。
 
+本地 `check-changed` 会在 `target/ci/changed/<run>/report.json` 中记录逐项 `shadowReceipt` 和汇总 `shadowSummary`。输入摘要与上次通过记录一致时，`wouldSkip` 为真，检查照常执行。若实际未通过，`falseSkip` 为真，该项不计入预计节省时间。记录保存在 `target/ci/shadow-receipts/`。设置 `CI=true` 或 `GITHUB_ACTIONS=true` 时不写本地回执。CLI 推送测试先在当前 Cargo target 中构建 Runtime 和文件助手，Linux 还会构建 reaper。
+
+`make desktop-schema-check` 按 Rust 工具链、工作区清单与锁文件、本地传递依赖和内嵌资源的内容缓存生成器。`target/ci/schema-bin-cache/` 最多保留三个版本。`AREAL_SCHEMA_BIN_DIR` 可直接指定预构建目录。每次检查都会执行生成器并比较三份 JSON。
+
+portable runner 为不需要 Core 或 Rust 的脚本分配独立的 HOME 和配置目录，并把 `AREAL_CORE_BIN` 设为不可用路径。需要真实 Host 的历史导入由 `test:history-source-core` 在 `--core-contracts` 下验证。
+
 失败专项自动读取 `target/ci/{preflight,changed,failures}/*/report.json`。只考虑当前 HEAD 祖先链中、比较基线之后（含当前 HEAD）的报告，按检查 ID 和平台取最近提交的结果，同一提交内按完成时间排序；尚未通过且仍在当前计划中的项目与其依赖进入本轮重验。其他分支和已合入基线的记录不参与，祖先提交晚结束的通过结果不能清除后续提交的失败。报告只提供选检线索，命令始终取自当前计划，旧通过结果不作本轮证据。远端报告需先下载到 `target/ci/failures/<attempt>/report.json`；也可使用 `ARGS='--failure-report /path/to/report.json'` 显式导入，跨分支报告会报错。其他平台的专项保留为远端待验收，本机缺能力的专项明确阻塞。
 
 进度直接读取结构化报告：`python3 scripts/ci-preflight.py --report target/ci/changed/<run-id>/report.json`。相邻 `plan.json` 必须与报告身份匹配。执行器在开始、执行中和每项完成时更新 `progress`：分别列出 `passed`、`failed`、`blocked`、`pending`、`running`、`invalidated`、`cancelled` 的数量和检查 ID。未选完整项和远端项都属于待执行，另列 `pendingFull`、`remoteRequired`；失败后独立检查继续通过也不清除失败。顶层 `status=passed` 仅表示所选本机项通过，`progress.status=pending` 表示完整计划仍有待验收项。读取进度命令的退出码只表示报告可读，不能作为验收通过的证据。

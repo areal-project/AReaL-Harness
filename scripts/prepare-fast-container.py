@@ -279,9 +279,7 @@ def collect_prebuilt_test_entries(prebuilt_dir, manifest_path=None):
 
 
 def stage_binary(source, destination):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-    destination.chmod(0o755)
+    _load_ci_rust_tools().stage_executable(source, destination)
 
 
 def main():

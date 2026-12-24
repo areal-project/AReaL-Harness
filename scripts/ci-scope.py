@@ -934,6 +934,36 @@ def eligible_for_all_macos(paths, affected):
     return macos_blocker(paths, affected) is None
 
 
+def cargo_local_inputs(root):
+    """读取本地路径依赖，含重命名、构建、开发及条件依赖，不下载外部包。"""
+    metadata = json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"], cwd=root
+        )
+    )
+    packages = {Path(pkg["manifest_path"]).parent.resolve(): pkg for pkg in metadata["packages"]}
+    closures = {}
+    for directory, package in packages.items():
+        pending = [directory]
+        seen = set()
+        while pending:
+            path = pending.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            if path not in packages:
+                raise ValueError(f"unresolved local dependency: {path}")
+            pending.extend(
+                Path(dep["path"]).resolve()
+                for dep in packages[path]["dependencies"]
+                if dep.get("path")
+            )
+        closures[package["name"]] = {
+            path.relative_to(root.resolve()).as_posix() + "/" for path in seen
+        }
+    return closures
+
+
 def rust_workspace_graph(root):
     """计划和门禁直接读取同一检出的清单，避免 rustup 下载或超时影响计划哈希。"""
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]

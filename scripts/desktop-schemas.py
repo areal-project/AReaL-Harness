@@ -1,10 +1,16 @@
 """临时生成全部桌面 schema 后比较或原子替换，失败不截断已提交契约。"""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,6 +79,87 @@ def artifact_executable(output, example):
     return paths.pop()
 
 
+def schema_fingerprint():
+    scope = runpy.run_path(str(SCRIPT_ROOT / "scripts/ci-scope.py"))
+    packages = scope["cargo_local_inputs"](ROOT)
+    roots = {ROOT / prefix for package, *_ in GENERATORS for prefix in packages[package]}
+    # 生成器在 crate 外还嵌入上游插件契约。保留构建配置与工具链作为独立输入。
+    roots.update([ROOT / "upstream/schemas", ROOT / ".cargo"])
+    files = {ROOT / "Cargo.toml", ROOT / "Cargo.lock", *ROOT.glob("rust-toolchain*")}
+    files.update(ROOT.glob("docs/guides/programmatic-tools*.md"))
+    for directory in roots:
+        files.update(path for path in directory.rglob("*") if path.is_file())
+    digest = hashlib.sha256(subprocess.check_output(["rustc", "-Vv"], cwd=ROOT))
+    flags = {
+        key: value
+        for key, value in os.environ.items()
+        if key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_"))
+        or key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTC")
+    }
+    digest.update(json.dumps([GENERATORS, flags], sort_keys=True).encode())
+    for path in sorted(files):
+        digest.update(os.fsencode(path.relative_to(ROOT)) + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def build_generators(destination):
+    command = ["cargo", "build", "--locked", "-q", "--message-format=json"]
+    generators = dict.fromkeys((package, example) for package, example, *_ in GENERATORS)
+    for package, example in generators:
+        command.extend(["-p", package, "--example", example])
+    artifacts = subprocess.check_output(command, cwd=ROOT, text=True)
+    for _, example in generators:
+        source = artifact_executable(artifacts, example)
+        _load_ci_rust_tools().stage_executable(source, destination / example)
+
+
+@contextmanager
+def schema_executables(prebuilt_dir):
+    if prebuilt_dir is not None:
+        yield resolve_prebuilt_executables(prebuilt_dir)
+        return
+    cache = ROOT / "target/ci/schema-bin-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    # 持锁直至三个生成进程都已退出，防止并发清理正在使用的版本。
+    with (cache / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fingerprint = schema_fingerprint()
+        entry = cache / fingerprint
+        try:
+            binaries = resolve_prebuilt_executables(entry)
+        except ValueError:
+            with tempfile.TemporaryDirectory(dir=cache) as temp:
+                staged = Path(temp) / "bin"
+                build_generators(staged)
+                resolve_prebuilt_executables(staged)
+                if schema_fingerprint() != fingerprint:
+                    raise ValueError("schema inputs changed while compiling")
+                if entry.exists():
+                    entry.rename(Path(temp) / "incomplete")
+                os.replace(staged, entry)
+            binaries = resolve_prebuilt_executables(entry)
+            print("schema generator cache miss", fingerprint)
+        else:
+            print("schema generator cache hit", fingerprint)
+        os.utime(entry, None)
+        previous = sorted(
+            (
+                p
+                for p in cache.iterdir()
+                if p != entry
+                and p.is_dir()
+                and not p.is_symlink()
+                and re.fullmatch("[a-f0-9]{64}", p.name)
+            ),
+            key=lambda p: p.stat().st_mtime_ns,
+            reverse=True,
+        )
+        for stale in previous[2:]:
+            shutil.rmtree(stale)
+        yield binaries
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
@@ -91,35 +178,18 @@ def main():
         parser.error("counterexample validation cannot write committed schemas")
     env_prebuilt = os.environ.get(PREBUILT_DIR_ENV, "").strip()
     prebuilt_dir = args.prebuilt_dir or (Path(env_prebuilt) if env_prebuilt else None)
-    prebuilt_executables = None
-    if prebuilt_dir is not None:
-        try:
-            prebuilt_executables = resolve_prebuilt_executables(prebuilt_dir, GENERATORS)
-        except ValueError as error:
-            raise SystemExit(str(error)) from error
+    try:
+        with schema_executables(prebuilt_dir) as executables:
+            verify_schemas(args, executables)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+
+def verify_schemas(args, executables):
     with tempfile.TemporaryDirectory(prefix="areal-schema-") as temporary:
         prepared = []
-        for package, example, arguments, name in GENERATORS:
-            if prebuilt_executables is not None:
-                executable = prebuilt_executables[example]
-            else:
-                artifacts = subprocess.check_output(
-                    [
-                        "cargo",
-                        "build",
-                        "--locked",
-                        "-q",
-                        "--message-format=json",
-                        "-p",
-                        package,
-                        "--example",
-                        example,
-                    ],
-                    cwd=ROOT,
-                    text=True,
-                )
-                executable = artifact_executable(artifacts, example)
-            # 只执行本次构建或预检通过的路径，兼容 CARGO_TARGET_DIR 与配置 target-dir。
+        for _, example, arguments, name in GENERATORS:
+            executable = executables[example]
             value = subprocess.check_output([str(executable), *arguments], cwd=ROOT)
             normalized(value)
             generated = Path(temporary) / name

@@ -55,6 +55,7 @@ class PreReviewRoutingTests(unittest.TestCase):
                 "rust-fmt",
                 "rust-clippy",
                 "rust-size",
+                "gui-build-graph",
                 "shell-transitions",
                 "gui-vp-check",
                 "gui-copy-budget",

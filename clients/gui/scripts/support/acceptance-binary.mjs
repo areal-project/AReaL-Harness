@@ -2,10 +2,17 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { access, constants, lstat, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export async function resolveAcceptanceBinary(root, explicitBinary) {
   // 源码 Host 依赖 target/debug 的相对位置发现工作台服务，不能搬动可执行文件。
+  const workspace = fileURLToPath(new URL("../../../../", import.meta.url));
   const source = resolve(explicitBinary || join(root, "target/debug/areal"));
+  if (
+    process.env.AREAL_CORE_BIN === "/nonexistent/areal-forbidden-in-portable-suite" &&
+    ["debug", "release"].some((profile) => source === join(workspace, "target", profile, "areal"))
+  )
+    throw new Error("Portable suites cannot resolve workspace Core binaries");
   let binary;
   try {
     binary = await realpath(source);

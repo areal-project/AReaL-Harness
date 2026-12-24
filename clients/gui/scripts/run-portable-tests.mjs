@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync, renameSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectCapabilities } from "./agent-capabilities.mjs";
@@ -172,7 +172,9 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
   const packageScripts = packageJson.scripts ?? {};
   const coreContracts = argv.includes("--core-contracts");
   const concurrency = parseConcurrency({ argv, env: process.env, coreContracts });
-  const available = detectCapabilities();
+  const available = detectCapabilities({
+    env: coreContracts ? process.env : { ...process.env, AREAL_CORE_BIN: undefined },
+  });
   const coreAvailable = available.includes("core-binary");
   const planPath = readFlagValue(argv, "--plan");
   const plan = planPath ? JSON.parse(await readFile(planPath, "utf8")) : null;
@@ -368,7 +370,8 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
         };
       } else {
         // 使用短前缀避免 macOS Unix socket SUN_LEN (104 字节) 限制。
-        workerTmpDir = await mkdtemp(join(tmpdir(), "ap-"));
+        const base = process.platform === "darwin" && tmpdir().length > 32 ? "/tmp" : tmpdir();
+        workerTmpDir = await mkdtemp(join(base, "ap-"));
         activeTempDirs.add(workerTmpDir);
         const childTmpDir = join(workerTmpDir, "t");
         const childScratchDir = join(workerTmpDir, "s");
@@ -392,6 +395,42 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
           AREAL_TEST_SCRATCH_DIR: childScratchDir,
           AREAL_HOME: childArealHome,
         };
+        if (!coreContracts && !manifestByScript.get(script).requires.includes("rust")) {
+          const home = join(workerTmpDir, "home");
+          const config = join(home, ".config");
+          await mkdir(config, { recursive: true });
+          // 仅复用 Playwright 下载的浏览器，配置和用户数据仍归各自的临时 HOME。
+          const cache =
+            process.platform === "darwin"
+              ? join(homedir(), "Library/Caches")
+              : process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+          if (process.platform === "darwin") {
+            const preferences = join(home, "Library/Preferences");
+            await mkdir(preferences, { recursive: true });
+            await writeFile(
+              join(preferences, ".GlobalPreferences.plist"),
+              '<plist version="1.0"><dict><key>AppleShowScrollBars</key><string>Always</string></dict></plist>',
+            );
+          }
+          Object.assign(childEnv, {
+            HOME: home,
+            XDG_CONFIG_HOME: config,
+            AREAL_CORE_BIN: "/nonexistent/areal-forbidden-in-portable-suite",
+            PLAYWRIGHT_BROWSERS_PATH:
+              process.env.PLAYWRIGHT_BROWSERS_PATH || join(cache, "ms-playwright"),
+            ...(process.platform === "darwin" && { CFFIXED_USER_HOME: home }),
+          });
+          // 显式 home 会使打包启动逻辑绕过升级预检。让它使用隔离的默认目录。
+          for (const key of [
+            "AREAL_TEST_BIN_DIR",
+            "AREAL_CORE_HOME",
+            "AREAL_GUI_USER_DATA",
+            "AREAL_HARNESS_HOME",
+            "AREAL_HARNESS_SERVICE_HOME",
+            "AREAL_CORE_USER_HOME",
+          ])
+            delete childEnv[key];
+        }
         if (phase === "phase2-parallel" && concurrency > 1) {
           childEnv.NODE_TEST_CONCURRENCY = "1";
         } else {

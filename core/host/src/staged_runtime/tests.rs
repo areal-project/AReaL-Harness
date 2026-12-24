@@ -333,6 +333,8 @@ async fn staged_owner_authenticates_after_source_removal_and_exits_on_fd3_eof() 
     storage::private_dir(&home).unwrap();
     let source = fixture(&base.join("origin"));
     let host = source.join("areal-core/bin/areal");
+    // 不能把 Mach-O 原地写入已有的占位文件，避免复用 Darwin 的签名缓存。
+    fs::remove_file(&host).unwrap();
     fs::copy(std::env::current_exe().unwrap(), &host).unwrap();
     let core = source.join("areal-core/manifest.json");
     let mut pins: serde_json::Value = serde_json::from_slice(&fs::read(&core).unwrap()).unwrap();

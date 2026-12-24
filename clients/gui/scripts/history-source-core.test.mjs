@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+  mkdir,
+  rename,
+  cp,
+  lstat,
+  realpath,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
+
+const require = createRequire(new URL("../app/package.json", import.meta.url));
+const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+
+const source = await readFile(new URL("./history-copy-smoke.mjs", import.meta.url), "utf8");
+const prepareHistorySource = new Function(
+  "assert",
+  "rename",
+  "mkdir",
+  "writeFile",
+  "join",
+  "randomUUID",
+  "lstat",
+  "cp",
+  "requestIdFor",
+  source.slice(
+    source.indexOf("async function prepareHistorySource("),
+    source.indexOf("async function call("),
+  ) + "return prepareHistorySource;",
+)(assert, rename, mkdir, writeFile, join, randomUUID, lstat, cp, requestIdFor);
+
+// 原迁移拒绝非空且无清理凭据的 Store；新夹具必须用全新 Host 登记来承载副本。
+test("history copy publishes a fresh Host source before installing idle bytes", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "areal-history-source-test-")));
+  const coreHome = join(root, "core");
+  const project = { id: "a".repeat(24), root: join(root, "workspace") };
+  await mkdir(project.root);
+  await mkdir(join(coreHome, project.id, "state"), { recursive: true });
+  const history = Buffer.from('{"fixture":"immutable idle history"}');
+  const path = join(project.id, "state", randomUUID() + ".json");
+  await writeFile(join(coreHome, path), history);
+  await writeFile(join(coreHome, "projects.json"), JSON.stringify([project]));
+  const owner = new GuiSourceSession({
+    binary: process.env.AREAL_CORE_BIN,
+    home: join(root, "host"),
+    source: { profile: join(root, "profile"), coreHome, legacyServiceHome: join(root, "host") },
+    singletonHeld: true,
+  });
+  t.after(async () => {
+    try {
+      if (owner.client.generation) {
+        await stopAndAssertFixtureHost(
+          owner.options.binary,
+          {
+            ...process.env,
+            AREAL_HARNESS_HOME: owner.home,
+            AREAL_HARNESS_SERVICE_HOME: owner.home,
+            AREAL_CORE_HOME: coreHome,
+          },
+          root,
+        );
+      }
+    } finally {
+      owner.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  await prepareHistorySource(owner, [project]);
+  assert.ok(owner.sourceId);
+  assert.deepEqual(await readFile(join(coreHome, path)), history);
+  assert.deepEqual(await readFile(join(coreHome + "-history-staging", path)), history);
+  const matchBinding = (state) =>
+    state.bindings.find((entry) => entry.alias.legacyProjectId === project.id);
+  const binding = matchBinding(await owner.client.sourceState(owner.source));
+  assert.equal(binding.workspace, project.root);
+  await assert.rejects(lstat(join(binding.dataDir, "service.lock")), { code: "ENOENT" });
+  const observer = new GuiSourceSession({ ...owner.options, singletonHeld: false });
+  try {
+    await observer.init();
+    assert.equal(observer.sourceId, owner.sourceId);
+    assert.equal(matchBinding(observer.state).projectId, binding.projectId);
+  } finally {
+    observer.close();
+  }
+});

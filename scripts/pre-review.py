@@ -235,6 +235,13 @@ def build_steps(
 
     if scope["needs_gui_manifest_fast"](changed):
         steps.append({"id": "gui-manifest-fast", "cmd": ["make", "gui-manifest-fast"]})
+    elif gui_files:
+        steps.append(
+            {
+                "id": "gui-build-graph",
+                "cmd": ["node", "clients/gui/scripts/test-manifest.mjs", "--build-graph"],
+            }
+        )
 
     journeys = scope["select_journeys"](gui_files) if gui_files else []
     if "reading-continuity" in journeys:

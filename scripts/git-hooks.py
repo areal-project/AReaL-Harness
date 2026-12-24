@@ -133,6 +133,10 @@ def precommit():
                 ],
                 cwd=workspace,
             )
+        if any(path.startswith("clients/gui/") for path in paths):
+            run(
+                ["node", "scripts/test-manifest.mjs", "--build-graph"], cwd=snapshot / "clients/gui"
+            )
         workflows = [
             snapshot / path
             for path in paths

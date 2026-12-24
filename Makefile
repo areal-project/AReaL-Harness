@@ -179,6 +179,7 @@ ci-gui-static: ## 共享计划的 GUI 提交前静态、类型、生产构建与
 	python3 scripts/ci-preflight.py --base "$(CI_BASE)" --groups gui-portable-build,gui-portable --phase commit
 
 ci-gui-health: ## GUI 健康合同与基线检查（使用已安装的固定格式化器）
+	node clients/gui/scripts/test-manifest.mjs --build-graph
 	@set -eu; \
 	test -n "$(CI_BASE)" || { echo 'CI_BASE is required' >&2; exit 1; }; \
 	base="$$(git merge-base "$(CI_BASE)" HEAD)"; \
