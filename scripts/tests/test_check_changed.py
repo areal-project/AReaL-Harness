@@ -914,6 +914,105 @@ class ChangedChecks(unittest.TestCase):
         )
         self.assertEqual(report["progress"]["failed"], ["gui-manifest-fast"])
 
+    def push(self, paths):
+        plan = self.plan(paths)
+        with patch.object(checks, "rust_input_changed", return_value=True):
+            checks.add_push_tests(ROOT, plan)
+        self.assertEqual(plan["planHash"], checks.ci_scope.canonical_plan_hash(plan))
+        selected = checks.select_checks(plan, "push", {})
+        names = {item["id"] for item in selected}
+        for item in selected:
+            self.assertTrue(set(item["dependsOn"]) <= names)
+        return {item["id"]: item for item in selected}
+
+    def test_push_crate_local_integration_tests(self):
+        for path, package in (
+            ("core/engine/tests/http_model.rs", "areal-engine"),
+            ("core/engine/tests/fixtures/provider-replay/text-before-error.json", "areal-engine"),
+            ("core/host/tests/fixture.rs", "areal-host"),
+            ("clients/cli/tests/host_lifecycle.rs", "areal-cli"),
+            ("clients/tui/tests/helpers/state.rs", "areal-tui"),
+            ("core/config/tests/config.rs", "areal-config"),
+        ):
+            with self.subTest(path=path):
+                selected = self.push([path])
+                self.assertEqual(
+                    {n for n in selected if n.startswith("push-test:")}, {f"push-test:{package}"}
+                )
+                self.assertTrue(
+                    {"rust-lint", "format", "architecture-boundary", "workflow"} <= selected.keys()
+                )
+                if path.endswith(".rs"):
+                    self.assertIn("gate-delta", selected)
+                self.assertFalse(set(selected) & (checks.GUI_CHECKS | {"schema", "host-protocol"}))
+                self.assertFalse(any("build:desktop" in i["command"] for i in selected.values()))
+                self.assertEqual("push-build:cli-runtime" in selected, package == "areal-cli")
+
+    def test_push_production_or_mixed_changes_keep_downstream_checks(self):
+        test = "core/engine/tests/http_model.rs"
+        for paths in (
+            ["core/engine/src/lib.rs"],
+            [test, "core/engine/src/lib.rs"],
+            [test, "core/engine/Cargo.toml"],
+            [test, "schemas/areal-core-v1.json"],
+            [test, "core/test-support/tests/common.rs"],
+            [test, "core/engine/tests/nested/Cargo.toml"],
+        ):
+            with self.subTest(paths=paths):
+                selected = self.push(paths)
+                self.assertTrue(
+                    {"schema", "portable:desktop", "gui-check", "gui-design-contracts", "rust-lint"}
+                    <= selected.keys()
+                )
+                self.assertEqual(
+                    {n for n in selected if n.startswith("push-test:")},
+                    {f"push-test:areal-{name}" for name in ("engine", "cli", "host", "tui")},
+                )
+
+    def test_push_focused_web_smokes_use_local_dependencies(self):
+        for path, script in (
+            ("renderer/src/ComposerQueue.tsx", "test:queue"),
+            ("renderer/src/composer/outbox.ts", "test:queue"),
+            ("renderer/src/useComposerQueueEdit.ts", "test:queue"),
+            ("packages/harness-ui/src/conversation/composer-surface/queue.css", "test:queue"),
+            ("renderer/src/ComposerModelMenu.tsx", "test:model-selection-core"),
+            ("renderer/src/lib/draftModelSelection.ts", "test:model-selection-core"),
+            ("packages/workbench/client/model-selection.ts", "test:model-selection-core"),
+            ("renderer/src/settings/ModelSettings.tsx", None),
+            ("renderer/src/ComposerSkills.tsx", None),
+            ("renderer/src/Sidebar.tsx", None),
+        ):
+            with self.subTest(path=path):
+                selected = self.push(["clients/gui/" + path])
+                smokes = [i for i in selected.values() if i["group"] in {"gui-web-core", "smoke"}]
+                self.assertEqual([i["command"][-1] for i in smokes], [script] if script else [])
+                self.assertIn("gui-design-contracts", selected)
+                if script:
+                    self.assertTrue({"portable:renderer", "push-build:core"} <= selected.keys())
+                    self.assertIn("browser", smokes[0]["requires"])
+                    self.assertTrue(all(sys.platform in i["platforms"] for i in selected.values()))
+                else:
+                    self.assertNotIn("push-build:core", selected)
+
+    def test_check_changed_scrubs_inherited_home_for_children_only(self):
+        poison = str(self.root / "poison")
+        item = self.item("push-test:areal-host")
+        item["command"] = [
+            sys.executable,
+            "-c",
+            "import os; assert 'AREAL_HARNESS_HOME' not in os.environ",
+        ]
+        plan = self.plan([])
+        plan["items"] = [item]
+        with (
+            patch.dict(os.environ, {"AREAL_HARNESS_HOME": poison}),
+            patch.object(checks, "ROOT", self.root),
+            patch.object(checks.ci_scope, "repository_plan", return_value=plan),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(checks.main(["--base", self.base, "--phase", "push"]), 0)
+            self.assertEqual(os.environ["AREAL_HARNESS_HOME"], poison)
+
     def test_push_selection_runs_static_checks_and_defers_slow_failed_smoke(self):
         plan = self.plan(["clients/gui/renderer/src/Composer.tsx", "core/host/src/lib.rs"])
         selected = checks.select_checks(plan, "push", {"smoke:test:composer": ["failed"]})

@@ -140,6 +140,10 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `check-changed` 默认运行计划的 `commit` 阶段，加上历史报告中尚未通过的项目及其依赖；`ARGS=--phase=full` 执行完整计划。推送钩子固定选择 `push` 阶段：运行适用的快速结构与静态检查及其构建依赖，完整调度器单测、慢套件和历史失败专项留在默认或完整入口与远端 CI。Clippy 已包含同范围 Rust 类型编译，推送阶段只运行其中的 lint 检查。未选项继续列为 pending，不代表通过。命令读取 `working-tree`，暂存内容影响选检和漂移检测；快检不证明部分暂存内容已执行验收。报告将未选的完整验收列为 `pendingRequired`，其他平台列为 `remoteRequired`。`passed` 只表示本轮所选项通过，`blocked`、`invalidated`、`failed` 均不得作为通过。
 
+仅修改可移植 Rust 工作区成员各自的 `tests/` 时，本地推送运行对应 crate 的完整测试、格式、Clippy 和仓库快检。修改生产代码、清单、共享测试支持或混合路径时沿用原有下游选检。`check-changed` 的子进程会移除外层继承的 `AREAL_HARNESS_HOME`，保留测试显式分配的隔离目录。
+
+本地推送按路径追加网页冒烟。输入框发送、队列和 `queue.css` 等改动运行 `test:queue`，`ComposerModelMenu`、草稿模型选择和工作台模型选择等改动运行 `test:model-selection-core`。两者共用的会话输入框和配置逻辑会选中两项。仅修改设置页、技能或侧栏不会追加这两项。冒烟依赖本机 Core、Renderer、Chrome 和本地模型夹具，无需供应商凭据。
+
 本地 `check-changed` 会在 `target/ci/changed/<run>/report.json` 中记录逐项 `shadowReceipt` 和汇总 `shadowSummary`。输入摘要与上次通过记录一致时，`wouldSkip` 为真，检查照常执行。若实际未通过，`falseSkip` 为真，该项不计入预计节省时间。本地按检查项计算输入摘要。需要比较基准的检查还会记录基准提交、当前 HEAD 是否等于该提交，以及相关路径的暂存状态。文档检查会核对非 Markdown 链接目标是否仍存在。回执写入共享缓存的 `shadow-receipts/`。设置 `CI=true` 或 `GITHUB_ACTIONS=true` 时不写本地回执。CLI 推送测试先在当前 Cargo target 中构建 Runtime 和文件助手，Linux 还会构建 reaper。
 
 同一仓库的工作树按 Git 公共目录共享系统用户缓存中的 `areal-harness/ci/<摘要>/`。可用 `AREAL_CI_CACHE_DIR` 指定独立目录。在 CI 中运行、无法创建目录或临时文件写入与删除探测失败时，使用 `target/ci/`。若随后访问共享缓存时发生 I/O 错误，schema 生成器会改用本地缓存，影子回执读写失败不影响检查执行。

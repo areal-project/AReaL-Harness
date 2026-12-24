@@ -9,7 +9,11 @@ use std::path::PathBuf;
 pub(super) const METHODS: &[&str] = &["plugins.read", "plugins.command"];
 
 /// 插件库目录，与 Core 读取的位置一致（`$AREAL_HARNESS_HOME/plugins`，默认 `~/.areal/plugins`）。
-pub(crate) fn root() -> Result<PathBuf> {
+fn root(host: &Host) -> Result<PathBuf> {
+    // 同一测试进程会并发启动多个 Host。启动导入和后续读写都要落在各自的夹具内。
+    if cfg!(test) {
+        return Ok(host.home.join("plugins"));
+    }
     let home = match std::env::var_os("AREAL_HARNESS_HOME") {
         Some(home) => {
             let home = PathBuf::from(home);
@@ -103,7 +107,7 @@ fn saved_inputs(home: &std::path::Path, project: &str) -> Result<Option<crate::L
 
 /// 项目视图用于读取项目里的市场和本项目的启用结果；没有项目时是用户级视图。
 fn store(host: &Host, project: Option<&str>) -> Result<areal_plugins::Store> {
-    let root = root()?;
+    let root = root(host)?;
     match project {
         None => areal_plugins::Store::open_user(root, user_home()),
         Some(project) => {
@@ -274,7 +278,7 @@ fn execute(store: &areal_plugins::Store, operation: &str, p: &Value) -> Result<V
 /// 2. 旧的“直接添加的 MCP”（工作台 resources.json 的用户级条目、各项目 Core 的
 ///    `desktop/mcp.json`）转成只含一个服务的本地插件。单条失败只跳过那一条。
 pub(super) fn import(host: &Host, projects: &[crate::ProjectRegistration]) {
-    let result = root().and_then(|root| {
+    let result = root(host).and_then(|root| {
         let homes = host.migration.power_sources()?.into_values().collect();
         import_from(&root, homes, projects)
     });
@@ -283,7 +287,7 @@ pub(super) fn import(host: &Host, projects: &[crate::ProjectRegistration]) {
     }
     // 项目 Core 读各自启动时的配置目录；与 Host 目录不同的，也在这次停机导入里一并处理。
     // 单个目录失败只记日志：插件读取会报错，项目照常启动。
-    import_project_roots(&host.home, root().ok(), projects);
+    import_project_roots(&host.home, root(host).ok(), projects);
 }
 
 fn import_project_roots(
@@ -489,6 +493,19 @@ mod tests {
     use super::standalone_server;
     use serde_json::Value;
     use serde_json::json;
+
+    #[test]
+    fn startup_import_uses_the_fixture_plugin_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = super::super::schedules::tests::fixture(temp.path());
+        super::import(&host, &[]);
+        assert!(
+            host.home
+                .join("plugins/local-mcp")
+                .join(super::STANDALONE_IMPORTED)
+                .is_file()
+        );
+    }
 
     #[test]
     fn project_writes_land_where_its_core_reads_plugins() {

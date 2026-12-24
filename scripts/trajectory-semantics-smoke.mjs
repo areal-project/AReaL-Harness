@@ -33,7 +33,7 @@ const env = {
   no_proxy: "127.0.0.1,localhost,::1",
   RUST_LOG: "warn",
 };
-const children = new Set();
+const children = new Map();
 const accepted = [];
 const requests = [];
 const modelErrors = [];
@@ -135,23 +135,24 @@ for (const server of [collector, model]) {
   await once(server, "listening");
 }
 function launch(prompt, extra = []) {
+  return launchCli([
+    "exec",
+    "--config",
+    configPath,
+    "--workspace",
+    workspace,
+    "--output-format",
+    "json",
+    ...extra,
+    prompt,
+  ]);
+}
+function launchCli(args) {
   const child = spawnNative(
     resolve(process.env.AREAL_TEST_BIN_DIR ?? "target/debug", "areal"),
-    [
-      "exec",
-      "--config",
-      configPath,
-      "--workspace",
-      workspace,
-      "--output-format",
-      "json",
-      ...extra,
-      prompt,
-    ],
+    args,
     { stdio: ["ignore", "pipe", "pipe"], env },
   );
-  children.add(child);
-  child.once("exit", () => children.delete(child));
   let stdout = "",
     stderr = "";
   child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -160,6 +161,8 @@ function launch(prompt, extra = []) {
     child.once("error", reject);
     child.once("close", (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
+  children.set(child, done);
+  child.once("close", () => children.delete(child));
   return { child, done, diagnostic: () => ({ stdout, stderr }) };
 }
 async function until(condition, label, timeout = 30000) {
@@ -190,6 +193,61 @@ async function queued() {
       .map(async (f) => JSON.parse(await readFile(join(spool, f), "utf8"))),
   );
 }
+async function manage(args) {
+  const { child, done } = launchCli(args);
+  const timer = setTimeout(() => child.kill("SIGKILL"), 30000);
+  try {
+    const result = await done;
+    assert.equal(
+      result.code,
+      0,
+      args.slice(0, 2).join(" ") + ": " + (result.signal || result.stderr),
+    );
+    return JSON.parse(result.stdout);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function stopWriters() {
+  for (const child of children.keys()) child.kill("SIGKILL");
+  await Promise.all(children.values());
+  // CLI 退出后，项目服务和上传进程仍可独立写入。先停本代 Host，再通过队列锁发布禁用配置并等上传租约释放。
+  const descriptor = await readFile(join(env.AREAL_HARNESS_HOME, "host/host.json"), "utf8").catch(
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+    },
+  );
+  if (descriptor) {
+    const { generation, hostId } = JSON.parse(descriptor);
+    const { requestId } = await manage([
+      "host",
+      "stop",
+      "--expected-generation",
+      generation,
+      "--cancel",
+      "--json",
+    ]);
+    const proof = await manage([
+      "host",
+      "wait-released",
+      "--generation",
+      generation,
+      "--host-id",
+      hostId,
+      "--stop-request-id",
+      requestId,
+    ]);
+    assert.equal(proof.released, true);
+    assert.equal(proof.generation, generation);
+  }
+  const trajectory = (...args) => manage(["trajectory", ...args, "--config", configPath]);
+  await trajectory("set-enabled", "false");
+  await until(async () => {
+    const status = await trajectory("status");
+    return status.state === "disabled" && status.worker_running === false;
+  }, "disabled trajectory worker released its lease");
+}
+let failure, eventCount;
 try {
   await writeFile(
     configPath,
@@ -264,32 +322,34 @@ try {
       ),
     ),
   );
-  for (const [index, payload] of accepted.entries())
-    await writeFile(join(output, `${String(index).padStart(3, "0")}.pb`), payload);
-  await writeFile(join(output, "requests.json"), JSON.stringify(requests, null, 2));
+  eventCount = entries.length;
   await writeFile(join(output, "records.json"), JSON.stringify(entries, null, 2));
   await writeFile(
     join(output, "results.json"),
     JSON.stringify({ first, second, failed, cancelled }, null, 2),
   );
-  console.log(
-    `semantic smoke passed: ${requests.length} actual model requests; ${entries.length} OTLP events; fixtures=${output}`,
-  );
+} catch (error) {
+  failure = error;
 } finally {
-  await writeFile(join(output, "requests.json"), JSON.stringify(requests, null, 2));
-  for (const [index, payload] of accepted.entries())
-    await writeFile(join(output, `${String(index).padStart(3, "0")}.pb`), payload);
   try {
-    const path = join(spool, "control.json");
-    const control = JSON.parse(await readFile(path, "utf8"));
-    control.enabled = false;
-    await writeFile(path, JSON.stringify(control));
-    await delay(1200);
-  } catch {}
-  for (const child of children) child.kill("SIGKILL");
-  for (const server of [model, collector]) {
-    server.closeAllConnections();
-    server.close();
+    await stopWriters();
+    for (const [index, payload] of accepted.entries())
+      await writeFile(join(output, `${String(index).padStart(3, "0")}.pb`), payload);
+    await writeFile(join(output, "requests.json"), JSON.stringify(requests, null, 2));
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (error) {
+    if (failure) throw new AggregateError([failure, error], "trajectory smoke and cleanup failed");
+    throw error;
+  } finally {
+    for (const server of [model, collector]) {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    }
   }
-  await rm(directory, { recursive: true, force: true });
 }
+if (failure) throw failure;
+console.log(
+  `semantic smoke passed: ${requests.length} actual model requests; ${eventCount} OTLP events; fixtures=${output}`,
+);
