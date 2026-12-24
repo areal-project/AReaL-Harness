@@ -9,3 +9,25 @@
 报告包含提交、系统、最小复现、预期边界与实际影响。使用临时目录和合成数据，删除令牌、用户提示、私有代码及内部地址。普通缺陷使用 issue 模板。
 
 尚无稳定版本维护周期或响应时限承诺。修复需按受影响平台验证权限、取消、持久化与资源清理。
+
+## 中断恢复
+
+[Core 重载历史](core/engine/src/store.rs)时，未确认的工具调用、子进程和钩子对应的执行结果必须保留为 `ToolOutcome::Unknown`，严禁自动重放。只有 Core 能判定未完成回合的终态，通常为 `TurnStatus::Interrupted`，进程仍未结算时可判为 `TurnStatus::Failed`。两种状态都不能证明副作用没有发生。
+
+## Renderer 与本机访问
+
+[共享 Renderer](clients/gui/packages/client/src/websocket.ts) 通过业务 WebSocket 连接本机 Host。[回环 HTTP](core/host/src/web_http.rs) 严格校验目标 `Host`，[WebSocket 升级与认证](core/host/src/loopback.rs) 校验 `Origin`、短期 `ticket` 和服务 `generation`。这些校验防止浏览器跨站请求伪造（CSRF）和 DNS 重绑定，不能因监听地址在本机而放宽。
+
+按 [ADR 0017](docs/adr/0017-one-protocol-one-ui.md)，preload IPC 仅开放[已登记的原生系统能力](clients/gui/packages/workbench/client/desktop-contract/shell-capabilities.ts)。Renderer 严禁直接访问 Unix `control.sock`、Node 原语或明文凭据。
+
+**威胁模型边界**　本机 IPC 不防御同一 UID 下已被攻陷的原生进程。禁止自制 IPC 载荷加密或另建客户端审计预写日志（WAL）。仍须保留控制套接字 `0600` 权限、路径与符号链接校验及上述回环防护。
+
+## 子 Agent 权限
+
+[委派](docs/design/multi-agent.md)在创建历史和首次模型请求前冻结最终权限，由 Runtime 执行 `scope.check`。[分析任务](docs/api/core.md#agent-tools)默认 `read-only`（`sharedReadOnly`）。仅当可信配置显式选择 `inherit` 且 Profile 允许时才使用 `sharedInherited`，仍受父 Runtime 权限上限和既有只读限制约束。能力不足就拒绝。越界授权须直接交由人决定，Agent 间传信不能代批，无法取得必要批准时不得执行。
+
+## 凭据与发布
+
+- macOS [钥匙串主密钥服务名](core/host/src/credential_io.rs)目前按规范化服务目录摘要生成，格式为 `org.areal.credential.v1.<digest(home)>`。统一 `master.key` 属于 [ADR 0018 S3b](docs/adr/0018-detached-host-and-unified-vault.md) 待决事项，当前未启用。
+- [GUI 更新器](clients/gui/app/src/update/controller.cjs)设置 `allowDowngrade = false`。macOS 正式和 Beta GUI 均须 Developer ID 签名并公证。本机签名包可以不公证。macOS CLI 可用 Developer ID 签名，打包不执行 Apple 公证。CLI 的 Homebrew 同步校验归档摘要并拒绝 formula 降级。见[发布指南](docs/development/releasing.md)。
+- 安全例外仅在对应检查现有的受控清单中登记。例如[公开卫生检查](scripts/check-public-hygiene.py)集中列出获准的测试密钥文件，禁止另设豁免入口。
