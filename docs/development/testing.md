@@ -518,7 +518,9 @@ cargo test --locked -p areal-engine --lib plugin_host_inherits_proxies_without_o
 
 Main 总行数和业务行数分别通过 `gui-health.mjs --check --metric=mainSourceLines --base=<SHA>` 与 `--metric=mainBusinessLines` 报告；混合文件整计为业务规模上界，不代表新增职责。总量和逐文件统计沿用 `vite-plus/fmt` 固定格式（宽度 100、缩进 2），基点以同一算法实测，压行不会隐藏增长。规模变化输出 `signals` 和诊断，不单独阻断；指标缺失、未知值、owner/direction 变化及新增原生/保留职责豁免仍阻断。Renderer 平台边界继续通过 `pnpm --dir clients/gui exec vp lint --config oxlint.renderer-boundary.json renderer packages/remote packages/remote-client packages/ui-web` 检查。
 
-`cargo test --locked -p areal-host --test host_protocol_conformance` 编译生成类型并调用真实本机 wire。准备匹配的固定路径 Core/Runtime 后，运行 `AREAL_TEST_HOST_KEYCHAIN=1 AREAL_CORE_BIN=/absolute/verified/areal pnpm --dir clients/gui test:host-protocol-conformance`，通过隔离 Host、Core、Relay 和 Noise 对照实际收发及资源边界。macOS 的钥匙串仅使用夹具合成项；该检查不代表安装包、真实数据或手机真机验收。
+`cargo test --locked -p areal-host --test host_protocol_conformance` 编译生成类型并调用真实本机 wire。准备匹配的固定路径 Core/Runtime 后，运行 `AREAL_CORE_BIN=/absolute/verified/areal pnpm --dir clients/gui test:host-protocol-conformance`，通过隔离 Host、Core、Relay 和 Noise 对照实际收发及资源边界。该检查不代表安装包、真实数据或手机真机验收。
+
+运行原生 Remote Node 测试前，先用 `make build` 和 `make gui-build` 准备完整的 Core、Runtime 和 GUI。在仓库根目录执行 `npm ci --ignore-scripts` 和 `npm ci --ignore-scripts --prefix services/remote-relay` 安装桌面 API 示例与 Relay 依赖。将 `AREAL_RELAY_NODE` 指向 Node 24.2.0，`AREAL_CORE_BIN` 指向同次构建的固定路径 `areal`，保持 `AREAL_TEST_HOST_KEYCHAIN` 未设置。Linux 直接使用 Host 文件保管库。macOS 夹具通过 Cargo 构建当前源码的 `areal-host` 库测试程序，在同一 Host 主循环中仅为本次临时 registry 启用文件保管库。测试程序和 Core 产物须来自同一份源码，空白 HOME 下仍需能访问 Rust 工具链与 Cargo 缓存。Host 退出后，夹具核对文件所有者和权限（0600），删除合成条目，并在 `evidence.json` 记录清理结果。只有明确获准验证 macOS 钥匙串契约时才设置 `AREAL_TEST_HOST_KEYCHAIN=1`，使用生产 Host 和合成钥匙串条目。
 
 ### A1 回环状态链路
 
@@ -554,7 +556,7 @@ Main 总行数和业务行数分别通过 `gui-health.mjs --check --metric=mainS
 
 `AREAL_NATIVE_STOP_REPETITIONS=100 cargo test --locked -p areal-host native_stop_admitted_race -- --ignored` 在同一固定组件环境运行 T23 的 100 轮 owner 层竞态；省略轮数时只运行一轮。测试代理在 A 的原停止命令已持久准入后扣住请求，让 A 完成并启动 B，再转发原 A 请求，核对原命令拒绝且 B 不受影响。随后双设备并发停止 B，丢弃真实 Core 成功回复，保留双方原结果，要求至少一个原命令维持 UNKNOWN、无回执且重连查询不重派。每轮保存原 command、operation、Turn、journal 与代理帧。此测试启动真实 Core/Runtime，但模型停在受控响应屏障，不执行 Runtime 工具；不替代 Remote Noise、独立 Host 崩溃或原命令整套验收。
 
-`AREAL_CORE_BIN=/absolute/verified/areal AREAL_TEST_HOST_KEYCHAIN=1 pnpm --dir clients/gui test:remote-crash-recovery` 运行有限 T18。真实 Relay/Noise 请求进入独立 Host 后，测试在原 journal pending 窗口暂停该 Host，从真实 Core 核对原创建完成回执，再终止该 Host。确认旧进程退出、生命周期锁释放与原清理回执后，同 home 重启并用原设备身份读取原命令，要求恢复 accepted、保持 operation/Thread，重复创建不增加 Thread。后续普通 Turn 的 Runtime 单次写入独立验证。未命中暂停窗口即失败，不自动换轮重试；本入口不代表原 100 轮命令整套通过。macOS 仅使用获准的隔离合成 Keychain 条目，收尾核查原停止回执并清理测试条目。
+`AREAL_CORE_BIN=/absolute/verified/areal pnpm --dir clients/gui test:remote-crash-recovery` 运行有限 T18。真实 Relay/Noise 请求进入独立 Host 后，测试在原 journal pending 窗口暂停该 Host，从真实 Core 核对原创建完成回执，再终止该 Host。确认旧进程退出、生命周期锁释放与原清理回执后，同 home 重启并用原设备身份读取原命令，要求恢复 accepted、保持 operation/Thread，重复创建不增加 Thread。后续普通 Turn 的 Runtime 单次写入独立验证。未命中暂停窗口即失败，不自动换轮重试；本入口不代表原 100 轮命令整套通过。收尾核查原停止回执并清理测试条目。
 
 macOS 可使用同一环境下的 `pnpm --dir clients/gui test:remote-crash-recovery-lldb` 选择确定性屏障。该入口显式依赖 LLDB 与系统调试授权，在发送原创建命令前确认唯一 `settle_command` 函数断点已就绪，命中后核对原 pending、无 outcome 与真实 Core 完成回执，再终止原 Host。缺少符号、授权未完成或未命中断点均按失败保留，不降级为概率重试；系统认证由用户确认。
 
@@ -572,7 +574,7 @@ macOS 实际崩溃预算使用 `AREAL_HOST_SERVICE_ROOT=/absolute/authorized/roo
 
 将上述选择变量换为 `RC05_PUBLIC_COMMANDS_ONLY=1`，并分别设置 `AREAL_REMOTE_TRANSPORT=direct` 与 `relay`，运行真实 Rust Host 的公开命令子集。它核对重复发送复用原 operation/Turn、不同设备使用同一 commandId 各自隔离、改变语义返回冲突及每个 Runtime 文件副作用恰好一次。一次合法 create 在本案 journal 目录只读期间必须返回带原 commandId 的 `CORE_UNAVAILABLE`，恢复原权限后核对 journal 字节、Core Thread 集合不变和原命令 `notFound`。迟到的旧 Turn 停止请求必须返回 `TARGET_CHANGED`，当前 held Turn 继续并正常完成。此选择保留 `acceptance=false`，不覆盖受理后崩溃、丢失 Core 回应、outcome 写入失败、已准入 interrupt 屏障或 100 次竞态验收。
 
-使用 `AREAL_TEST_HOST_KEYCHAIN=1 AREAL_CORE_BIN=/absolute/verified/areal node --test clients/gui/scripts/remote-relay-system-ca.test.mjs` 运行 Rust Host 的原 CA 契约。测试以隔离 `SSL_CERT_FILE` 输入两个团队及组合根，真实执行 HTTPS 登记、WSS 和保存登记后的新隔离 Host 恢复；错误根、域名和过期证书检查实际握手失败、配置不变与原操作拒绝回执。操作目录观察只解析已发布的 `.json` 回执，排除原子写入期间的临时文件。此输入不修改系统信任，也不证明 macOS 钥匙串根枚举；独立 Node probe 仅标识测试证书类别，不替代 Rust 验证。证据与精确合成凭据清理保存在 `native-remote-host-*/evidence.json`。
+使用 `AREAL_CORE_BIN=/absolute/verified/areal node --test clients/gui/scripts/remote-relay-system-ca.test.mjs` 运行 Rust Host 的原 CA 契约。测试以隔离 `SSL_CERT_FILE` 输入两个团队及组合根，真实执行 HTTPS 登记、WSS 和保存登记后的新隔离 Host 恢复；错误根、域名和过期证书检查实际握手失败、配置不变与原操作拒绝回执。操作目录观察只解析已发布的 `.json` 回执，排除原子写入期间的临时文件。此输入不修改系统信任，也不证明 macOS 钥匙串根枚举；独立 Node probe 仅标识测试证书类别，不替代 Rust 验证。证据与精确合成凭据清理保存在 `native-remote-host-*/evidence.json`。
 
 同一 CA 和产物环境下，将上述选择条件换为 `pin mismatch|Direct and Relay share device limits|noncanonical base64|unfinished Direct and Relay handshakes|foreign channel injection|paced orderly close`，运行六个原连接与安全场景。它们使用真实 Rust Host、Direct/Relay 和 Noise 客户端，核对邀请、设备与未完成握手预算、授权收缩、攻击连接隔离及健康读取。关闭验证使用原类型化拒绝、实际 socket 关闭和应用流结束，替代 JS 私有缓存计数；不声称测得内部缓存或物理发送次数，也不代表整个传输套件已迁入。
 
