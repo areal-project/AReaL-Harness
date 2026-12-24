@@ -474,6 +474,14 @@ class CiContracts(unittest.TestCase):
         ):
             self.assertIn(f"test({module}::)", timing["filter"])
 
+        host = next(
+            entry
+            for entry in config["profile"]["default"]["overrides"]
+            if entry["filter"] == "package(areal-host)"
+        )
+        self.assertEqual(host["platform"], 'cfg(target_os = "macos")')
+        self.assertEqual(config["test-groups"][host["test-group"]]["max-threads"], 4)
+
     def test_push_rust_routes_without_compiling(self):
         checks = load("check-changed")
 

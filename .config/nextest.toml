@@ -16,3 +16,12 @@ priority = 100
 [[profile.default.overrides]]
 filter = "test(http_model::) | test(command_scopes::) | test(credential_io::) | test(task_mode::delegations::tests::) | test(workgroup::tools::) | test(browser_service::)"
 test-group = "timing-sensitive"
+
+# macOS 上并发启动大量真实 Host 子进程会挤占握手、回执落盘及锁释放的时间预算。
+[test-groups.macos-host]
+max-threads = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = "package(areal-host)"
+test-group = "macos-host"

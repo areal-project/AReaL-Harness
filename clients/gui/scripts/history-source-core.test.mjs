@@ -40,7 +40,6 @@ const prepareHistorySource = new Function(
 // 原迁移拒绝非空且无清理凭据的 Store；新夹具必须用全新 Host 登记来承载副本。
 test("history copy publishes a fresh Host source before installing idle bytes", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "areal-history-source-test-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const coreHome = join(root, "core");
   const project = { id: "a".repeat(24), root: join(root, "workspace") };
   await mkdir(project.root);
@@ -71,6 +70,7 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
       }
     } finally {
       owner.close();
+      await rm(root, { recursive: true, force: true });
     }
   });
   await prepareHistorySource(owner, [project]);
