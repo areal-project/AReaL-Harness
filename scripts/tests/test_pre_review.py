@@ -57,6 +57,7 @@ class PreReviewRoutingTests(unittest.TestCase):
                 "rust-size",
                 "gui-build-graph",
                 "shell-transitions",
+                "popup-anchor-lint",
                 "gui-vp-check",
                 "gui-copy-budget",
                 "gui-ui-honesty",

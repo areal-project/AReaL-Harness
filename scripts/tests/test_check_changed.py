@@ -24,6 +24,15 @@ class ChangedChecks(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="areal-changed-check-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "AREAL_CI_CACHE_DIR": str(self.root / "target/isolated"),
+                    "AREAL_CI_REPORT_HOOK": "",
+                },
+            )
+        )
         self.git("init", "-q")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -78,6 +87,32 @@ class ChangedChecks(unittest.TestCase):
             runner=runner or (lambda *a, **k: subprocess.CompletedProcess(a, 0)),
             capability_probe=lambda *args: set(),
         )
+
+    def test_shadow_existing_read_only_cache_and_late_write_failure(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        cache = Path(os.environ["AREAL_CI_CACHE_DIR"])
+        cache.mkdir(parents=True)
+        item = self.item("format")
+        plan = self.plan([])
+        cache.chmod(0o555)
+        try:
+            if os.access(cache, os.W_OK):
+                self.enterContext(
+                    patch.object(tempfile, "NamedTemporaryFile", side_effect=PermissionError)
+                )
+            shadow = checks.ShadowReceipts(self.root, plan, [item])
+            prediction = shadow.predict(item)
+            self.assertEqual(prediction[0].parent, self.root / "target/ci/shadow-receipts")
+            result = {"status": "passed", "completedAt": "now", "elapsedMs": 1}
+            shadow.record(prediction, result)
+            self.assertTrue(shadow.predict(item)[2])
+            with patch.object(Path, "read_text", side_effect=PermissionError):
+                self.assertFalse(shadow.predict(item)[2])
+            with patch.object(os, "replace", side_effect=PermissionError):
+                shadow.record(prediction, result)
+            self.assertEqual(shadow.summary["evaluated"], 2)
+        finally:
+            cache.chmod(0o755)
 
     def test_shadow_receipts_always_execute_and_observe_false_skips(self):
         for package in ("app", "middle", "leaf"):
@@ -140,11 +175,268 @@ class ChangedChecks(unittest.TestCase):
                 stream.write("# drift\n")
             result = run()["results"][int(name.endswith("yaml"))]
             self.assertFalse(result["shadowReceipt"]["wouldSkip"], name)
-        receipts = self.root / "target/ci/shadow-receipts"
+        receipts = self.root / "target/isolated/shadow-receipts"
         for flag in ("CI", "GITHUB_ACTIONS"):
             before = {file: file.read_bytes() for file in receipts.iterdir()}
             run(fail=True, **{flag: "true"})
             self.assertEqual(before, {file: file.read_bytes() for file in receipts.iterdir()})
+
+    def test_shadow_scopes_follow_crate_dependencies_and_gui_comparison_base(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        for crate in ("host", "engine", "protocol", "app-server"):
+            directory = self.root / "core" / crate
+            (directory / "src").mkdir(parents=True)
+            (directory / "src/lib.rs").write_text("")
+            deps = (
+                ""
+                if crate == "protocol"
+                else '[dependencies]\nareal-protocol={path="../protocol"}\n'
+            )
+            (directory / "Cargo.toml").write_text(
+                f'[package]\nname="areal-{crate}"\nversion="0.1.0"\n{deps}'
+            )
+        (self.root / "Cargo.toml").write_text('[workspace]\nmembers=["core/*"]\nresolver="2"\n')
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.root, check=True)
+        plan = self.plan(["core/host/src/lib.rs"])
+        host, engine = "push-test:areal-host", "push-test:areal-engine"
+        selected = [
+            i
+            for i in plan["items"]
+            if i["id"]
+            in {
+                "gui-check",
+                "portable:ui",
+                "rust-lint",
+                "schema",
+                "gui-health",
+                "desktop-ipc-freeze",
+                "gui-design-contracts",
+            }
+        ]
+        self.assertEqual(len(selected), 7)
+        selected.extend([self.item(host), self.item(engine)])
+
+        def misses():
+            observer = checks.ShadowReceipts(self.root, plan, selected)
+            missing = set()
+            for item in selected:
+                prediction = observer.predict(item)
+                result = {"status": "passed", "completedAt": "now", "elapsedMs": 1}
+                observer.record(prediction, result)
+                if not result["shadowReceipt"]["wouldSkip"]:
+                    missing.add(item["id"])
+            return missing
+
+        self.assertEqual(len(misses()), len(selected))
+        gui = {
+            "gui-check",
+            "portable:ui",
+            "gui-health",
+            "desktop-ipc-freeze",
+            "gui-design-contracts",
+        }
+        rust = {host, engine, "rust-lint", "schema"}
+        for path, expected in [
+            ("core/host/src/lib.rs", {host, "rust-lint", "gui-health"}),
+            ("core/app-server/src/server.rs", {"rust-lint", "gui-health"}),
+            ("sdks/other.ts", set()),
+            ("clients/gui/renderer/src/View.tsx", gui),
+            ("core/protocol/src/lib.rs", rust),
+            ("Cargo.lock", rust),
+            (".config/nextest.toml", {host, engine}),
+            ("schemas/example.json", gui | rust),
+            ("clients/gui/packages/workbench/assets/skill.txt", gui | rust),
+            ("tests/fixtures/mcp-server.py", rust),
+            ("scripts/install.py", rust),
+        ]:
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("# changed\n" + (file.read_text() if file.exists() else ""))
+            self.assertEqual(misses(), expected, path)
+        self.git("commit", "-qm", "other", "--allow-empty")
+        plan["comparisonBase"] = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(misses(), gui - {"portable:ui"})
+
+    def test_shadow_tracks_disk_and_index_inputs_independently(self):
+        plan = self.plan(["core/host/src/lib.rs"])
+        items = {item["id"]: item for item in plan["items"]}
+
+        def digest(name):
+            item = items[name]
+            return checks.ShadowReceipts(self.root, plan, [item]).input_digest(item)
+
+        (self.root / "guide.md").write_text("[source](delete.rs)")
+        self.git("add", "guide.md")
+        before = digest("docs")
+        target = self.root / "delete.rs"
+        target.write_text("content is not parsed")
+        self.assertEqual(before, digest("docs"))
+        target.unlink()
+        self.assertNotEqual(before, digest("docs"))
+
+        before = digest("workbench-core-boundary")
+        (self.root / "services/workbench").mkdir(parents=True)
+        self.assertNotEqual(before, digest("workbench-core-boundary"))
+
+        module = "clients/gui/app/src/new.cjs"
+        (self.root / module).parent.mkdir(parents=True)
+        (self.root / module).write_text("module.exports = {}")
+        before = digest("gui-health")
+        self.git("add", module)
+        self.assertNotEqual(before, digest("gui-health"))
+
+        before = digest("gate-delta")
+        (self.root / "stage.rs").write_text("staged")
+        self.git("add", "stage.rs")
+        (self.root / "stage.rs").write_text("base\n")
+        self.assertNotEqual(before, digest("gate-delta"))
+
+    def test_sibling_check_inputs_cover_transitive_reads(self):
+        for name, paths in {
+            "format": [
+                ".prettierignore",
+                ".editorconfig",
+                ".prettierrc.cjs",
+                "prettier.config.js",
+                "rustfmt.toml",
+                ".rustfmt.toml",
+                "scripts/.ruff.toml",
+                "examples/package.json",
+                ".gitignore",
+            ],
+            "gui-manifest-fast": [
+                "scripts/ci-gate.py",
+                "scripts/dependency-audit.py",
+                "scripts/check-docs.py",
+                "scripts/ci-preflight.py",
+                ".github/workflows/gui.yml",
+                "Makefile",
+            ],
+            "workbench-core-boundary": ["services/workbench/package.json"],
+            "architecture-boundary": [
+                ".cargo/config.toml",
+                "rust-toolchain.toml",
+                "clients/cli/src/main.rs",
+            ],
+            "rust-lint": [
+                ".clippy.toml",
+                "tests/support/proxy.rs",
+                "schemas/host.json",
+                "clients/gui/packages/workbench/assets/skill.txt",
+                "tests/fixtures/proxy/cert.pem",
+            ],
+            "gate-delta": ["scripts/check-journeys.py"],
+        }.items():
+            for path in paths:
+                with self.subTest(name=name, path=path):
+                    self.assertTrue(checks.check_input(name, path, None))
+
+    def test_cross_worktree_receipts_bind_comparison_commit_and_head_equality(self):
+        self.enterContext(patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}))
+        linked = Path(self.enterContext(tempfile.TemporaryDirectory())) / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(linked), self.base)
+        self.git("commit", "-qm", "second", "--allow-empty")
+        second = self.git("rev-parse", "HEAD").strip()
+        self.git("commit", "-qm", "third", "--allow-empty")
+        head = self.git("rev-parse", "HEAD").strip()
+        plan = self.plan(["core/host/src/lib.rs"])
+        selected = [
+            i for i in plan["items"] if i.get("requiresComparisonBase") or i["id"] == "format"
+        ]
+        names = {item["id"] for item in selected}
+        self.assertTrue({"gate-delta", "gui-health", "gui-check", "desktop-ipc-freeze"} <= names)
+
+        def observe(root, revision, base, record=False):
+            plan["source"].update(headRevision=revision, sourceRevision=revision)
+            plan["comparisonBase"] = base
+            shadow = checks.ShadowReceipts(root, plan, selected)
+            hits = set()
+            for item in selected:
+                prediction = shadow.predict(item)
+                if prediction[2]:
+                    hits.add(item["id"])
+                if record:
+                    shadow.record(
+                        prediction, {"status": "passed", "completedAt": "now", "elapsedMs": 1}
+                    )
+            return hits
+
+        self.assertEqual(observe(self.root, head, self.base, record=True), set())
+        self.assertEqual(observe(linked, self.base, self.base), {"format"})
+        self.assertEqual(observe(self.root, head, second), {"format"})
+        self.assertEqual(observe(self.root, head, "HEAD~2"), names)
+
+    def test_cli_runtime_and_static_shadow_inputs(self):
+        packages = {
+            "areal-cli": {"clients/cli/", "core/host/", "core/server/"},
+            "areal-runtime": {"runtime/daemon/", "runtime/protocol/"},
+            "areal-runtime-fs": {"runtime/fs-helper/"},
+            "areal-runtime-exec-native": {"runtime/exec-native/"},
+        }
+        for name in ("push-test:areal-cli", "push-build:cli-runtime"):
+            with patch.object(sys, "platform", "linux"):
+                crates = checks.crate_inputs(name, packages)
+            for directory in set().union(*packages.values()):
+                self.assertTrue(checks.check_input(name, directory + "src/lib.rs", crates))
+            self.assertFalse(checks.check_input(name, "clients/gui/app/src/test.ts", crates))
+            self.assertTrue(checks.check_input(name, "Cargo.lock", crates))
+            self.assertTrue(checks.check_input(name, "rust-toolchain.toml", crates))
+            for path in (
+                "schemas/core.json",
+                "tests/fixtures/mcp-server.py",
+                "tests/support/proxy.rs",
+                "clients/gui/packages/workbench/client/index.ts",
+                "scripts/install.py",
+                "scripts/core-cache.py",
+                "clients/client-core/src/lib.rs",
+                "core/config/Cargo.toml",
+            ):
+                with self.subTest(name=name, path=path):
+                    self.assertTrue(checks.check_input(name, path, crates))
+        for name, path in {
+            "workflow": ".github/workflows/ci.yml",
+            "docs": "docs/development/testing.md",
+            "architecture-boundary": "schemas/architecture-manifest.json",
+            "journey-registry": "clients/gui/scripts/journey-manifest.json",
+            "gate-delta": "clients/gui/bundle-budget.json",
+            "host-protocol": "core/protocol/src/lib.rs",
+            "gui-manifest-fast": "scripts/tests/test_ci_contracts.py",
+        }.items():
+            self.assertTrue(checks.check_input(name, path, None), name)
+            self.assertEqual(
+                checks.check_input(name, "scripts/unrelated.py", None),
+                name in {"gui-manifest-fast", "gate-delta"},
+                name,
+            )
+
+    def test_terminal_report_hook_is_local_and_best_effort(self):
+        hook = self.root / "target/hook with spaces"
+        hook.parent.mkdir()
+        hook.write_text('#!/bin/sh\nprintf "%s" "$1" > "$0.out"\nexit 7\n')
+        hook.chmod(0o755)
+        output = Path(str(hook) + ".out")
+        with (
+            patch.object(checks, "ROOT", self.root),
+            patch.dict(
+                os.environ, {"AREAL_CI_REPORT_HOOK": str(hook), "CI": "", "GITHUB_ACTIONS": ""}
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+
+            def run():
+                self.assertEqual(checks.main(["--base", self.base, "--phase", "push"]), 0)
+
+            run()
+            path = Path(output.read_text())
+            self.assertEqual(path.name, "report.json")
+            self.assertEqual(json.loads(path.read_text())["status"], "not-applicable")
+            output.unlink()
+            for flag in ("CI", "GITHUB_ACTIONS"):
+                with patch.dict(os.environ, {flag: "true"}):
+                    run()
+                    self.assertFalse(output.exists())
+            hook.unlink()
+            run()
 
     def test_smoke_starts_only_after_matching_build_identity(self):
         for code in (0, 1):
@@ -627,7 +919,16 @@ class ChangedChecks(unittest.TestCase):
         selected = checks.select_checks(plan, "push", {"smoke:test:composer": ["failed"]})
         names = {item["id"] for item in selected}
         self.assertTrue(
-            {"format", "workflow", "schema", "gui-health", "gui-check", "rust-lint"} <= names
+            {
+                "format",
+                "workflow",
+                "schema",
+                "gui-health",
+                "gui-check",
+                "gui-design-contracts",
+                "rust-lint",
+            }
+            <= names
         )
         self.assertNotIn("rust-types", names)
         self.assertNotIn("gui-public", names)

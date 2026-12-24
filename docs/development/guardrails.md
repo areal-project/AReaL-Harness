@@ -23,6 +23,7 @@
 | 独立控件抵抗宿主元素重置，渲染器工具类可覆盖默认样式 | `clients/gui/scripts/verify-ui-tarballs.mjs` (`pnpm test:ui-browser`) |
 | 验收脚本禁止 monkey-patch 传输原型、`async` `waitForFunction`、直接导入 `vite`/`vite-plus` `createServer` 与向 Vite `optimizeDeps` 抓取 `package.json` `exports` | `clients/gui/vite.config.mts` `areal/no-smoke-transport-patch`、`areal/no-async-wait-for-function`、`areal/no-direct-vite-smoke-server`、`areal/no-smoke-exports-scrape`（`vp check` / `pre-commit` / CI `gui-check`） |
 | GUI 脚本的 Chromium 启动统一经共享助手保留原生滚动条。 | `areal/no-raw-chromium-launch` · `vp check` · `test:script-units` |
+| HoverActions 内的弹窗触发器必须登记，悬停和打开状态不得引发布局偏移 | `make pre-review` 对 GUI 改动运行 `popup-anchor-lint.mjs`，推送和 CI 在选中 `gui-design-contracts` 时运行完整的 `design-suite` |
 | 布局角色仅允许共享 UI 和指定外壳组件使用七种物理语义字面量。每个文件、角色、计数和理由登记在 `design-system/layout-roles-baseline.json`，修改须经设计系统审查签核。 | `areal/valid-layout-role` · `ui-guardrails-lint.mjs` · `gui-health.mjs --check --base=<commit>` |
 | Linux 浏览器任务安装 Noto CJK。布局违规或设置 `AREAL_LAYOUT_CONTACT_SHEET=1` 时生成带标签的 PNG 和 `report.json`。 | 在 GUI 目录将 `AREAL_LAYOUT_REPORT` 指向日志中的布局报告，向 ux-verifier 传入 `--journey scripts/support/contact-sheet.mjs --always-l3-fast`。CI 只生成证据，不调用模型。 |
 | GUI 自有 test/spec 禁止对从 `vitest` 或 `node:test` 导入的测试调用 `.skip()` 或 `.only()`，保留平台条件跳过。阅读 P0-A、P0-B 必须各自用默认参数检查实际采样 | `areal/no-disabled-test`（`vp check` / `pre-commit` / CI `gui-check`） |

@@ -1,7 +1,7 @@
 """临时生成全部桌面 schema 后比较或原子替换，失败不截断已提交契约。"""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import importlib.util
@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 ROOT = SCRIPT_ROOT
@@ -23,6 +25,75 @@ GENERATORS = [
     ("areal-engine", "desktop-schema", ["--native-host"], "native-host-v2.json"),
     ("areal-protocol", "service-schema", [], "local-service-v1.json"),
 ]
+
+
+def in_ci():
+    return any(os.getenv(key, "").lower() == "true" for key in ("CI", "GITHUB_ACTIONS"))
+
+
+def ci_cache_root(root):
+    fallback = root / "target/ci"
+    if in_ci():
+        return fallback
+    override = os.getenv("AREAL_CI_CACHE_DIR")
+    if override:
+        directory = Path(override)
+    else:
+        try:
+            common = subprocess.check_output(
+                ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                cwd=root,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            repository = Path(common.rstrip("\n")).resolve()
+        except (OSError, subprocess.CalledProcessError):
+            repository = root.resolve()
+        slug = hashlib.sha256(os.fsencode(repository)).hexdigest()[:16]
+        home = (
+            Path.home() / "Library/Caches"
+            if sys.platform == "darwin"
+            else Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
+        )
+        directory = home / "areal-harness/ci" / slug
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        # 已有目录在沙箱中可能只读，实际创建、写入和删除一次。
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".probe-") as probe:
+            probe.write(b"1")
+    except OSError:
+        return fallback
+    return directory
+
+
+@contextmanager
+def atomic_output(path):
+    pending = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        yield pending
+        # Mach-O 必须使用新 inode，replace 会原子解除旧文件名的链接。
+        os.replace(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def prune_generators(cache, current):
+    previous = []
+    for path in cache.iterdir():
+        if path == current or not re.fullmatch("[a-f0-9]{64}", path.name):
+            continue
+        try:
+            if path.is_dir() and not path.is_symlink():
+                previous.append((path.stat().st_mtime, path))
+        except FileNotFoundError:
+            continue
+    cutoff = time.time() - 900
+    for modified, stale in sorted(previous, reverse=True)[5:]:
+        if modified < cutoff:
+            try:
+                shutil.rmtree(stale)
+            except FileNotFoundError:
+                pass
 
 
 def _load_ci_rust_tools():
@@ -79,22 +150,35 @@ def artifact_executable(output, example):
     return paths.pop()
 
 
+def generator_inputs(packages):
+    return {prefix for package, *_ in GENERATORS for prefix in packages[package]}
+
+
 def schema_fingerprint():
     scope = runpy.run_path(str(SCRIPT_ROOT / "scripts/ci-scope.py"))
     packages = scope["cargo_local_inputs"](ROOT)
-    roots = {ROOT / prefix for package, *_ in GENERATORS for prefix in packages[package]}
+    roots = {ROOT / prefix for prefix in generator_inputs(packages)}
     # 生成器在 crate 外还嵌入上游插件契约。保留构建配置与工具链作为独立输入。
     roots.update([ROOT / "upstream/schemas", ROOT / ".cargo"])
     files = {ROOT / "Cargo.toml", ROOT / "Cargo.lock", *ROOT.glob("rust-toolchain*")}
     files.update(ROOT.glob("docs/guides/programmatic-tools*.md"))
     for directory in roots:
         files.update(path for path in directory.rglob("*") if path.is_file())
-    digest = hashlib.sha256(subprocess.check_output(["rustc", "-Vv"], cwd=ROOT))
+    digest = hashlib.sha256(
+        subprocess.check_output([os.environ.get("RUSTC") or "rustc", "-Vv"], cwd=ROOT)
+    )
     flags = {
         key: value
         for key, value in os.environ.items()
         if key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_"))
-        or key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "RUSTC")
+        or key
+        in (
+            "RUSTFLAGS",
+            "CARGO_BUILD_RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_BUILD_TARGET",
+            "RUSTC",
+        )
     }
     digest.update(json.dumps([GENERATORS, flags], sort_keys=True).encode())
     for path in sorted(files):
@@ -119,7 +203,22 @@ def schema_executables(prebuilt_dir):
     if prebuilt_dir is not None:
         yield resolve_prebuilt_executables(prebuilt_dir)
         return
-    cache = ROOT / "target/ci/schema-bin-cache"
+    directory = ci_cache_root(ROOT)
+    fallback = ROOT / "target/ci"
+    # 只在获取生成器时回退。交给调用者后的校验失败不能重试或吞掉。
+    with ExitStack() as stack:
+        try:
+            binaries = stack.enter_context(cached_generators(directory))
+        except OSError:
+            if directory == fallback:
+                raise
+            binaries = stack.enter_context(cached_generators(fallback))
+        yield binaries
+
+
+@contextmanager
+def cached_generators(directory):
+    cache = directory / "schema-bin-cache"
     cache.mkdir(parents=True, exist_ok=True)
     # 持锁直至三个生成进程都已退出，防止并发清理正在使用的版本。
     with (cache / ".lock").open("a") as lock:
@@ -129,7 +228,9 @@ def schema_executables(prebuilt_dir):
         try:
             binaries = resolve_prebuilt_executables(entry)
         except ValueError:
-            with tempfile.TemporaryDirectory(dir=cache) as temp:
+            with tempfile.TemporaryDirectory(
+                dir=cache, prefix=f".{os.getpid()}.{uuid.uuid4().hex}."
+            ) as temp:
                 staged = Path(temp) / "bin"
                 build_generators(staged)
                 resolve_prebuilt_executables(staged)
@@ -143,20 +244,7 @@ def schema_executables(prebuilt_dir):
         else:
             print("schema generator cache hit", fingerprint)
         os.utime(entry, None)
-        previous = sorted(
-            (
-                p
-                for p in cache.iterdir()
-                if p != entry
-                and p.is_dir()
-                and not p.is_symlink()
-                and re.fullmatch("[a-f0-9]{64}", p.name)
-            ),
-            key=lambda p: p.stat().st_mtime_ns,
-            reverse=True,
-        )
-        for stale in previous[2:]:
-            shutil.rmtree(stale)
+        prune_generators(cache, entry)
         yield binaries
 
 
@@ -197,9 +285,8 @@ def verify_schemas(args, executables):
             prepared.append((generated, ROOT / "schemas" / name))
         for generated, committed in prepared:
             if args.write:
-                staged = committed.with_suffix(".json.tmp")
-                staged.write_bytes(generated.read_bytes())
-                staged.replace(committed)
+                with atomic_output(committed) as staged:
+                    staged.write_bytes(generated.read_bytes())
             else:
                 try:
                     require_match(generated.read_bytes(), committed.read_bytes(), committed.name)
