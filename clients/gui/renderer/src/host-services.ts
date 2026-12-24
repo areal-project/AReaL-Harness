@@ -1287,7 +1287,13 @@ export function createHostReadServices(
     return JSON.stringify([
       model?.providerId,
       model?.modelId,
+      value.profile,
+      value.selectedSkills,
       options?.permissionPreset,
+      options?.permissionMode,
+      options?.approvalTools,
+      options?.preapprovedTools,
+      options?.appendInstructions,
       Boolean(
         value.readOnly || (object(value.profile) && value.profile.readOnly) || options?.readOnly,
       ),
@@ -1342,18 +1348,19 @@ export function createHostReadServices(
       dispatch: (config: unknown, thread: ReadProject["state"]["threads"][string]) => void;
       signal?: AbortSignal;
       side?: ReturnType<typeof sideOwner>;
+      background?: boolean;
     }
   >();
   const writes: NonNullable<PlatformServices["writes"]> = {
     isPreparingSend: (requestId) => stagedSends.has(requestId),
-    stageSend(projectId, threadId, requestId, dispatch, signal, isSide) {
+    stageSend(projectId, threadId, requestId, dispatch, signal, isSide, origin) {
       const owner = client.snapshot();
       const target = hostTarget({ projectId, threadId });
       const side = isSide && target ? sideOwner(target.project, threadId) : undefined;
       const expected = sendChoices(
         isSide
           ? target?.project.state.watchedThreads[threadId]?.desktop?.configuration
-          : target?.project.configurations[threadId],
+          : (origin?.configuration ?? target?.project.configurations[threadId]),
       );
       const check = (params: Record<string, unknown>) => {
         signal?.throwIfAborted();
@@ -1372,8 +1379,9 @@ export function createHostReadServices(
           owner.identity.connectionId !== current.identity.connectionId ||
           hostTarget({ projectId, threadId })?.hostProjectId !== target.hostProjectId ||
           (!side &&
+            !origin &&
             (selected?.projectId !== target.hostProjectId || selected.threadId !== threadId)) ||
-          !client.writable("session.send")
+          !client.writable(origin?.steer ? "session.control" : "session.send")
         )
           throw Object.assign(new Error("Original conversation changed"), {
             code: "STALE_CONNECTION",
@@ -1383,7 +1391,16 @@ export function createHostReadServices(
         check,
         signal,
         side,
+        background: !!origin && !isSide,
         dispatch(config, thread) {
+          if (
+            origin &&
+            (origin.projectId !== thread.executionProjectId ||
+              origin.generation !== thread.executionCore.serviceGeneration)
+          )
+            throw Object.assign(new Error("Original conversation changed"), {
+              code: "STALE_CONNECTION",
+            });
           signal?.throwIfAborted();
           if (expected && expected !== sendChoices(config))
             throw Object.assign(new Error("Conversation configuration changed"), {
@@ -1431,7 +1448,7 @@ export function createHostReadServices(
         return { routed: true, snapshot };
       }
       const staged =
-        name === "send" && typeof params.requestId === "string"
+        (name === "send" || name === "steer") && typeof params.requestId === "string"
           ? stagedSends.get(params.requestId)
           : undefined;
       const original = client.snapshot();
@@ -1809,14 +1826,31 @@ export function createHostReadServices(
           // 保留中的 staleHistory / persistedHistory 正文不能提供给 send/steer 当作当前配置 revision；
           // 必须先重读当前执行代际的新鲜基线。
           if (!thread || thread.staleHistory === true || thread.persistedHistory === true) {
-            if (side) await side.refresh();
-            else
-              await reads.selectSession({
-                projectId: target.project.id,
-                threadId: target.threadId,
-              });
-            const refreshed = hostTarget(params)?.project.state;
-            thread = (side ? refreshed?.watchedThreads : refreshed?.threads)?.[target.threadId];
+            if (staged?.background) {
+              // 已提交的输入固定到原执行项目。离开该会话后用独立观察读取，不能抢回当前选区。
+              thread = await client.captureWatchedSession(
+                { projectId: target.hostProjectId, threadId: target.threadId },
+                () => {
+                  frame.flush();
+                  staged.check(params);
+                  const watched = client
+                    .watchedSnapshot()
+                    .get(`${target.hostProjectId}:${target.threadId}`);
+                  if (watched?.state !== "fresh" || watched.value.access?.kind === "persisted")
+                    throw backendUnavailable("原会话尚未就绪");
+                  return hostTarget(params)?.project.state.watchedThreads[target.threadId];
+                },
+              );
+            } else {
+              if (side) await side.refresh();
+              else
+                await reads.selectSession({
+                  projectId: target.project.id,
+                  threadId: target.threadId,
+                });
+              const refreshed = hostTarget(params)?.project.state;
+              thread = (side ? refreshed?.watchedThreads : refreshed?.threads)?.[target.threadId];
+            }
           }
           if (thread?.staleHistory === true || thread?.persistedHistory === true) {
             throw new Error("会话尚未同步到当前执行状态，请稍后重试。");
@@ -1891,7 +1925,7 @@ export function createHostReadServices(
             return { routed: true, value: result };
           }
           staged?.dispatch(config, thread);
-          // 普通空闲发送由 Host 在准入时决定是否排队，插件命令不接受轮次约束。
+          // 普通发送由 Host 在准入时决定是否排队，插件命令不接受轮次约束。
           const send = (revision: number) =>
             client.command(
               "session.send",
@@ -1900,11 +1934,6 @@ export function createHostReadServices(
                 threadId: target.threadId,
                 expectedConfigRevision: revision,
                 ...input,
-                ...(params.command === undefined &&
-                params.enqueue === true &&
-                typeof params.expectedTurnId === "string"
-                  ? { enqueue: true, expectedTurnId: params.expectedTurnId }
-                  : {}),
               },
               commandId,
             );

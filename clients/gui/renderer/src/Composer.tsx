@@ -3,10 +3,24 @@ import { scheduleDelayedTask } from "./lib/scheduleIdle.js";
 import { renderComposerEditor } from "./composer/ComposerEditor.js";
 import { useComposerWorkspaceFiles } from "./lib/workspaceFileComposer.js";
 import type { Translate } from "./i18n/uiMessage.js";
-import { enqueueDraft, takeDraft, updateDraft, type OutgoingDraft } from "./composer/outbox.js";
+import {
+  bindOutbox,
+  drainOutbox,
+  enqueueDraft,
+  failWaitingDrafts,
+  forgetPendingDraft,
+  savePendingDraft,
+  updateDraft,
+  type OutgoingDraft,
+} from "./composer/outbox.js";
 import { detachReviewComments } from "./reviewComments.js";
 import { consumeConversationSelections } from "./conversationSelectionReference.js";
-import { captureMessageContext, persistComposerSend, submitMessage } from "./ComposerSubmission.js";
+import {
+  captureMessageContext,
+  restoreMessageContext,
+  persistComposerSend,
+  submitMessage,
+} from "./ComposerSubmission.js";
 import { requestTurnStart, cancelTurnStart } from "./readingViews.js";
 import {
   acceptPendingMessage,
@@ -27,7 +41,7 @@ import { UiMessageError } from "./i18n/uiMessage.js";
 import { presentError, type PresentedError } from "./errors/errorCopy.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { wasReported } from "./errors/reported.js";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shouldSteer } from "./settings/applicationSettings.js";
 import { planModeOptions } from "./permissions.js";
 import { goalControlError } from "./Goal.js";
@@ -90,10 +104,19 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
   const { project, thread, action, readAction, onSide } = context;
   const { key, t, disabled, readOnly, queueEditor, running, config, setDeliveryNotice, draft } =
     session;
-  useLayoutEffect(() => () => getPendingMessage(key)?.cancel?.(), [key]);
+  const consumed = useRef<typeof draft | undefined>(undefined);
+  useLayoutEffect(() => {
+    session.activeKeyRef.current = key;
+    return () => {
+      session.activeKeyRef.current = "";
+      const preview = getPendingMessage(key);
+      if (!preview?.draftId) preview?.cancel?.();
+    };
+  }, [key]);
   const isSide = thread.conversation?.kind === "side";
   const submit = async (value: string, invert = false, approvePlan = false) => {
     if (
+      consumed.current === draft ||
       draft.workspaceReferencePending ||
       (readOnly && (draft.creatingGoal || approvePlan || queueEditor.edit))
     )
@@ -164,6 +187,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         session.showDeliveryNotice(cause);
         return;
       }
+      // Lexical 与 React 都会延迟提交清空，先同步消费这一版输入（含纯附件和引用）。
+      consumed.current = draft;
       enqueueDraft(key, {
         id: crypto.randomUUID(),
         text: value,
@@ -198,9 +223,9 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       turnStoppingSnapshot(project, thread.id, running)
     )
       return;
-    const job = takeDraft(key);
-    if (job) await deliver(job.text, false, false, null, job);
+    await drainOutbox(key, (job) => deliver(job.text, false, false, null, job));
   };
+  useLayoutEffect(() => bindOutbox(key, drain));
   useEffect(() => {
     void drain();
   }, [
@@ -229,11 +254,14 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         ? prior.turnId
         : undefined;
     const turnId = running?.id ?? acceptedTurn;
-    draft.setAdmissionError("");
-    draft.messageSendingRef.current = true;
+    const isCurrent = () => session.activeKeyRef.current === key;
+    if (isCurrent()) {
+      draft.setAdmissionError("");
+      draft.messageSendingRef.current = true;
+      draft.setGoalError("");
+      if (!job) setDeliveryNotice(null);
+    }
     markSending(key, true);
-    draft.setGoalError("");
-    setDeliveryNotice(null);
     const draftVersion = () => composerDraftStorage.getItem(`${key}:version`) ?? "0";
     const submittedDraftVersion = draftVersion();
     let configurationRequestId: string | undefined;
@@ -248,10 +276,23 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       !sideCommand && (job || !draft.creatingGoal) && !steer && !enqueue
         ? requestTurnStart(project.id, thread.id, thread.turns?.at(-1)?.id)
         : undefined;
+    const origin =
+      job && !isSide && thread.executionCore?.serviceGeneration && config
+        ? {
+            projectId: thread.executionProjectId,
+            generation: thread.executionCore.serviceGeneration,
+            configuration: config,
+            steer,
+          }
+        : undefined;
     const controller =
-      context.stageSend && turnStart && !approvePlan ? new AbortController() : undefined;
+      context.stageSend && (turnStart || origin) && !approvePlan
+        ? new AbortController()
+        : undefined;
     let cancelTimeout: (() => void) | undefined;
-    if (!sideCommand && (job || !draft.creatingGoal) && !enqueue) {
+    const ownsPreview =
+      !sideCommand && (job || !draft.creatingGoal) && !enqueue && !(steer && prior?.accepted);
+    if (ownsPreview) {
       setPendingMessage(key, {
         draftId: job?.id,
         text: submittedInput.text,
@@ -347,6 +388,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         controller?.signal.throwIfAborted();
         if (!job && draftVersion() !== submittedDraftVersion)
           throw new UiMessageError({ id: "chat.submission.retained" });
+        if (job) savePendingDraft(key, sendRequestId, job);
         persistComposerSend(key, sendRequestId);
         preDispatchPendingId = sendRequestId;
         preDispatchKeyKind = "send";
@@ -354,7 +396,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         sendStarted = true;
         cancelTimeout?.();
         const preview = getPendingMessage(key);
-        if (preview?.cancel)
+        if (ownsPreview && preview?.cancel)
           setPendingMessage(key, {
             ...preview,
             cancel: undefined,
@@ -370,6 +412,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           dispatch,
           controller.signal,
           isSide,
+          origin,
         );
       const submission = submitMessage(action, project.id, thread.id, value, [...files], {
         captured: job?.context,
@@ -408,14 +451,16 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       safeRemoveItem(`${key}:pending`);
       safeRemoveItem(`${key}:pending-draft-version`);
       preDispatchPendingId = undefined;
-      if (job) updateDraft(key, job.id);
-      else if (draftVersion() === submittedDraftVersion) session.clear();
+      if (job) {
+        forgetPendingDraft(key);
+        updateDraft(key, job.id);
+      } else if (draftVersion() === submittedDraftVersion) session.clear();
       if (sent?.queued) {
-        if (!enqueue) setPendingMessage(key);
+        if (ownsPreview) setPendingMessage(key);
         cancelTurnStart(turnStart);
-      } else if (!enqueue) acceptPendingMessage(key, sent.turnId ?? turnId);
+      } else if (ownsPreview) acceptPendingMessage(key, sent.turnId ?? turnId);
     } catch (e) {
-      if (!enqueue) setPendingMessage(key);
+      if (ownsPreview) setPendingMessage(key);
       if (
         !job &&
         !sideCommand &&
@@ -431,15 +476,18 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       const resolvedRequestId = preDispatchPendingId
         ? (error.requestId ?? preDispatchPendingId)
         : undefined;
+      if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key);
       if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
       if (
         job &&
         !sendStarted &&
         files.length &&
+        isCurrent() &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
-        !attachmentDrafts.get(key)?.some((file) => !files.includes(file))
+        !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
+        restoreMessageContext(project.id, thread.id, job.context)
       ) {
         // 上传或本地登记未完成，原附件仍可继续编辑。已有新草稿时交给失败行处理。
         updateDraft(key, job.id);
@@ -448,15 +496,17 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         draft.setFiles(files);
         draft.setText(value);
         draft.api.current?.setText(value);
-        draft.setAdmissionError(draft.admissionText(error));
+        window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
+        draft.setAdmissionError(draft.admissionText(error, job.files));
       } else if (job) {
         updateDraft(
           key,
           job.id,
           isUnknown && resolvedRequestId
             ? { status: "unknown", requestId: resolvedRequestId }
-            : { status: "failed" },
+            : { status: "failed", reason: draft.admissionText(error, job.files) },
         );
+        if (isCurrent() && !(isUnknown && resolvedRequestId)) session.showDeliveryNotice(error);
       } else if (
         controller &&
         !sendStarted &&
@@ -495,8 +545,9 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         safeWritePreference(`${key}:pending-draft-version`, submittedDraftVersion);
         if (resolvedRequestId !== preDispatchPendingId) {
           writeSubmissionIdentity(`${key}:pending`, resolvedRequestId);
+          if (job) savePendingDraft(key, resolvedRequestId, job);
         }
-        session.setUnknown(resolvedRequestId);
+        if (isCurrent()) session.setUnknown(resolvedRequestId);
       } else if (preDispatchPendingId) {
         // 明确未发送或已确定拒绝时清理发送前预登记的 pending 标识。
         safeRemoveItem(`${key}:pending`);
@@ -506,7 +557,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       }
     } finally {
       cancelTimeout?.();
-      draft.messageSendingRef.current = false;
+      if (isCurrent()) draft.messageSendingRef.current = false;
       markSending(key, false);
     }
   };
@@ -561,6 +612,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         session.configuration.markUnknown(originalId);
         session.setUnknown(originalId);
       } else {
+        failWaitingDrafts(key, t("chat.queue.configureFailed"));
         session.configuration.clear(requestId);
         draft.setAdmissionError(recoveryMessage(failure, "operation", t));
       }

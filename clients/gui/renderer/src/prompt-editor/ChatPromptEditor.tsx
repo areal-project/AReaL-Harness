@@ -679,7 +679,7 @@ export function ChatPromptEditor({
                 event.target instanceof Element &&
                 (event.target === event.currentTarget ||
                   event.target.matches(
-                    "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions]",
+                    "[data-composer-leading-actions], [data-composer-leading-content], [data-composer-trailing-actions], .composer-model-controls",
                   ))
               ) {
                 event.preventDefault();

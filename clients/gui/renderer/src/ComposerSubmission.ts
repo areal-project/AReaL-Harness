@@ -1,3 +1,4 @@
+import { composerDraftStorage } from "./composerDraftStorage.js";
 import { trackLocalSend } from "./composer/sending.js";
 import { snapShotContext, snapShotAttachmentMeta } from "./snapshots/source.js";
 import { consumeSnapShotFiles } from "./snapshots/drafts.js";
@@ -13,6 +14,7 @@ import {
 import {
   conversationSelectionScope,
   readConversationSelections,
+  addConversationSelection,
   consumeConversationSelections,
 } from "./conversationSelectionReference.js";
 import {
@@ -28,6 +30,7 @@ import {
   reviewCommentKey,
   attachedReviewComments,
   readReviewComments,
+  writeReviewComments,
   recordUnknownReviewSubmission,
   consumeReviewComments,
   reviewContextParts,
@@ -53,6 +56,45 @@ export function captureMessageContext(projectId: string, threadId: string) {
     skills: readComposerSkills(key),
     plugins: readComposerPlugins(key),
   };
+}
+
+// 仅在新输入仍为空且原评论未被编辑时放回附件上下文，否则整份保留在失败行。
+export function restoreMessageContext(
+  projectId: string,
+  threadId: string,
+  context: ReturnType<typeof captureMessageContext>,
+) {
+  const key = "areal-gui:draft:" + projectId + ":" + threadId;
+  try {
+    const current = captureMessageContext(projectId, threadId);
+    if (Object.values(current).some((entries) => entries.length)) return false;
+    const reviewKey = reviewCommentKey(projectId, threadId);
+    const review = readReviewComments(reviewKey);
+    if (
+      review.editing ||
+      context.comments.some(
+        (comment) =>
+          !review.comments.some(
+            (row) => row.id === comment.id && JSON.stringify(row) === JSON.stringify(comment),
+          ),
+      )
+    )
+      return false;
+    if (context.comments.length)
+      writeReviewComments(reviewKey, {
+        ...review,
+        attachedIds: context.comments.map((comment) => comment.id),
+      });
+    if (context.skills.length)
+      composerDraftStorage.setItem(key + ":skills", JSON.stringify(context.skills));
+    if (context.plugins.length)
+      composerDraftStorage.setItem(key + ":plugins", JSON.stringify(context.plugins));
+    for (const reference of context.references)
+      addConversationSelection(conversationSelectionScope(projectId, threadId), reference);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Both the first message and later turns use the same attachment and admission path.

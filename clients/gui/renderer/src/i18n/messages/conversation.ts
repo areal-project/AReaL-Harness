@@ -156,6 +156,8 @@ export const conversationMessages = {
   "chat.queue.failed": { "zh-CN": "未发出", en: "Not sent" },
   "chat.queue.retryItem": { "zh-CN": "重试 {item}", en: "Retry {item}" },
   "chat.queue.delete": { "zh-CN": "删除", en: "Delete" },
+  "chat.queue.more": { "zh-CN": "更多", en: "More" },
+  "chat.queue.moreItem": { "zh-CN": "更多操作 {item}", en: "More actions for {item}" },
   "chat.queue.deleteItem": { "zh-CN": "删除 {item}", en: "Delete {item}" },
   "chat.queue.sendNow": { "zh-CN": "立即发送", en: "Send now" },
   "chat.queue.sendNowItem": { "zh-CN": "立即发送 {item}", en: "Send now {item}" },
@@ -163,13 +165,14 @@ export const conversationMessages = {
     "zh-CN": "不等这一轮结束，现在就发给正在进行的任务",
     en: "Send to the running task without waiting for this turn to finish",
   },
-  "chat.queue.pausedServerDraining": {
-    "zh-CN": "队列已暂停；点击继续后才会执行待发消息。",
-    en: "Queue paused; click Resume to run queued messages.",
+  "chat.queue.rejected": {
+    "zh-CN": "消息未发出，已保留在待发送列表。请检查后重试。",
+    en: "Message not sent. Check the saved message in the queue before retrying.",
   },
-  "chat.queue.pausedByUser": {
-    "zh-CN": "你已暂停队列。",
-    en: "You paused the queue.",
+  "chat.queue.unknown": { "zh-CN": "待确认", en: "Unconfirmed" },
+  "chat.queue.configureFailed": {
+    "zh-CN": "设置未生效，消息已保留。请确认设置后重试。",
+    en: "Settings weren't applied. Your message is saved. Check your settings before retrying.",
   },
   "chat.questions.submittedSummary": {
     "zh-CN": "已提交 {count} 项回答，等待继续执行",

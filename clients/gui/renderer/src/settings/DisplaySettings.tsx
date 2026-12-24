@@ -13,6 +13,12 @@ import {
   SettingsSection,
   ShortcutCapture,
 } from "@areal/harness-ui/compositions";
+import { outcomeUnknown } from "../services.js";
+import {
+  safeReadPreferenceJson,
+  safeRemoveItem,
+  safeWritePreference,
+} from "../resilience/safeStorage.js";
 import { ThemeDiffPreview } from "./ThemeDiffPreview.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
@@ -29,11 +35,7 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import { CODE_PREVIEW_THEME_OPTIONS } from "../lib/codePreviewPreferences.js";
 import { SettingsSwitch } from "./SettingsPageParts.js";
 import { useCodePreferences, setCodePreferences } from "./preferences.js";
-import {
-  followUpPreference,
-  useApplicationPreferences,
-  setApplicationPreferences,
-} from "./applicationPreferences.js";
+import { useApplicationPreferences, setApplicationPreferences } from "./applicationPreferences.js";
 import {
   DEFAULT_PALETTES,
   UI_FONTS,
@@ -105,7 +107,6 @@ export function FollowUpSetting({
   onChange: (value: "queue" | "steer") => void;
 }) {
   const { t } = useI18n();
-  const prefs = useApplicationPreferences();
   return (
     <SettingsRow
       label={t("settings.displaySettings.followUpBehavior")}
@@ -117,7 +118,7 @@ export function FollowUpSetting({
             { label: t("settings.displaySettings.queue"), value: "queue" },
             { label: t("settings.displaySettings.steer"), value: "steer" },
           ]}
-          value={followUpPreference(busyEnter, prefs.followUp)}
+          value={busyEnter === "steer" || busyEnter === "queue" ? busyEnter : ""}
           disabled={disabled}
           onValueChange={(value) => {
             if (value === "queue" || value === "steer") onChange(value);
@@ -127,6 +128,9 @@ export function FollowUpSetting({
     />
   );
 }
+
+const followUpWriteKey = "areal-gui:settings:busyEnter:pending";
+type FollowUpWrite = { commandId?: string; value: "queue" | "steer" };
 
 export function GeneralSettings({
   settings = {},
@@ -164,15 +168,47 @@ export function GeneralSettings({
   const shortcuts = useWorkspaceShortcuts();
   const [savingFollowUp, setSavingFollowUp] = useState(false);
   const [followUpFailed, setFollowUpFailed] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(() =>
+    safeReadPreferenceJson<FollowUpWrite | null>(
+      followUpWriteKey,
+      null,
+      (value): value is FollowUpWrite =>
+        !!value &&
+        typeof value === "object" &&
+        "value" in value &&
+        (value.value === "queue" || value.value === "steer"),
+    ),
+  );
+  const saving = useRef(false);
+  useEffect(() => {
+    // 同一选项已由资料库投影确认，无需重发原写入。
+    if (unconfirmed && settings.busyEnter === unconfirmed.value) {
+      safeRemoveItem(followUpWriteKey);
+      setUnconfirmed(null);
+    }
+  }, [settings.busyEnter, unconfirmed]);
   const saveFollowUp = async (value: "queue" | "steer") => {
-    if (!connected || !action || savingFollowUp) return;
+    if (!connected || !action || saving.current || unconfirmed) return;
+    saving.current = true;
     setSavingFollowUp(true);
     setFollowUpFailed(false);
     try {
       await action("library", { operation: "settings", key: "busyEnter", value });
-    } catch {
-      setFollowUpFailed(true);
+    } catch (error) {
+      if (outcomeUnknown(error)) {
+        const commandId =
+          error &&
+          typeof error === "object" &&
+          "commandId" in error &&
+          typeof error.commandId === "string"
+            ? error.commandId
+            : undefined;
+        const pending = { value, commandId };
+        safeWritePreference(followUpWriteKey, JSON.stringify(pending));
+        setUnconfirmed(pending);
+      } else setFollowUpFailed(true);
     } finally {
+      saving.current = false;
       setSavingFollowUp(false);
     }
   };
@@ -390,10 +426,11 @@ export function GeneralSettings({
               </SettingsSelect>
             }
           />
+          {unconfirmed && <p role="status">{t("settings.scoped.unknownOutcomeNotice")}</p>}
           {followUpFailed && <p role="alert">{t("settings.unsavedChanges.saveFailedTryAgain")}</p>}
           <FollowUpSetting
             busyEnter={settings.busyEnter}
-            disabled={!connected || !action || savingFollowUp}
+            disabled={!connected || !action || savingFollowUp || !!unconfirmed}
             onChange={saveFollowUp}
           />
         </SettingsGroupCard>

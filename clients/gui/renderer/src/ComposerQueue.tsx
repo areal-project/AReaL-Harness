@@ -4,6 +4,7 @@ import { consumeSnapShotFiles } from "./snapshots/drafts.js";
 import { getPendingMessage } from "./pendingMessage.js";
 import { retryDraft, updateDraft, type OutgoingDraft } from "./composer/outbox.js";
 import {
+  HoverActions,
   TitleTooltip,
   Button,
   DropdownMenu,
@@ -131,6 +132,7 @@ export function ComposerQueue({
       setConfirmed({ owner: operationKey, revision: nextRevision });
       safeRemoveItem(operationKey);
       setUnknown(null);
+      return nextRevision;
     } catch (cause) {
       const failure = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (failure.submissionUnknown && failure.requestId) {
@@ -188,13 +190,24 @@ export function ComposerQueue({
       setUnresolved(unknown?.requestId ?? null);
     },
   );
-  // 空闲目标也由服务在轮次准入锁内核对，切换期间不把消息改投另一轮。
-  const sendNow = (queueItemId: string) =>
-    edit({
-      operation: "steer",
-      queueItemId,
-      expectedTurnId: running?.id ?? "idle",
-    });
+  const sendNow = async (queueItemId: string) => {
+    if (running || project.core?.features?.idleQueueSteer === true) {
+      await edit({ operation: "steer", queueItemId, expectedTurnId: running?.id ?? "idle" });
+      return;
+    }
+    // 旧服务只能从队首启动。排序无确定回执时禁止继续，避免启动另一条消息。
+    const revision =
+      items[0]?.id === queueItemId
+        ? queue.revision
+        : await edit({
+            operation: "reorder",
+            queueItemIds: [
+              queueItemId,
+              ...items.filter((item) => item.id !== queueItemId).map((item) => item.id),
+            ],
+          });
+    if (Number.isSafeInteger(revision)) await edit({ operation: "resume" }, revision);
+  };
   const move = (id: string, offset: number) => {
     const ids = items.map((item) => item.id),
       at = ids.indexOf(id);
@@ -325,68 +338,70 @@ export function ComposerQueue({
               <span className="composer-queue-copy">{queueLabel(item)}</span>
             </TitleTooltip>
             {editingId === item.id && <small>编辑中</small>}
-            <div className="composer-queue-actions">
-              <Button
-                variant="ghost"
-                size="xs"
-                type="button"
-                disabled={locked}
-                aria-label={t("chat.queue.sendNowItem", { item: queueLabel(item) })}
-                title={t(running ? "chat.queue.sendNowHint" : "chat.queue.sendNow")}
-                onClick={() => void sendNow(item.id)}
-              >
-                <CornerDownRight size={15} />
-                <span>{t("chat.queue.sendNow")}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="submit"
-                disabled={locked}
-                aria-label={`删除排队消息 ${queueLabel(item)}`}
-                title="删除"
-                onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      type="submit"
-                      disabled={locked}
-                      aria-label={`更多操作 ${queueLabel(item)}`}
-                    >
-                      <Ellipsis className="size-4" />
-                    </Button>
-                  }
-                />
-                <DropdownMenuContent
-                  className="w-50"
-                  side="top"
-                  align="end"
-                  aria-label="排队消息操作"
+            <HoverActions overlay className="absolute end-0">
+              <span className="composer-queue-actions">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  disabled={locked}
+                  aria-label={t("chat.queue.sendNowItem", { item: queueLabel(item) })}
+                  title={t(running ? "chat.queue.sendNowHint" : "chat.queue.sendNow")}
+                  onClick={() => void sendNow(item.id)}
                 >
-                  <DropdownMenuItem onClick={() => onEdit(item)}>
-                    <Pencil size={17} />
-                    编辑消息
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={index === 0} onClick={() => move(item.id, -1)}>
-                    <ArrowUp size={17} />
-                    上移
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={index === items.length - 1}
-                    onClick={() => move(item.id, 1)}
+                  <CornerDownRight size={15} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  disabled={locked}
+                  aria-label={`删除排队消息 ${queueLabel(item)}`}
+                  title={t("chat.queue.delete")}
+                  onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        type="button"
+                        disabled={locked}
+                        title={t("chat.queue.more")}
+                        aria-label={t("chat.queue.moreItem", { item: queueLabel(item) })}
+                      >
+                        <Ellipsis className="size-4" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent
+                    className="w-50"
+                    side="top"
+                    align="end"
+                    aria-label="排队消息操作"
                   >
-                    <ArrowDown size={17} />
-                    下移
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                    <DropdownMenuItem onClick={() => onEdit(item)}>
+                      <Pencil size={17} />
+                      编辑消息
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={index === 0} onClick={() => move(item.id, -1)}>
+                      <ArrowUp size={17} />
+                      上移
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={index === items.length - 1}
+                      onClick={() => move(item.id, 1)}
+                    >
+                      <ArrowDown size={17} />
+                      下移
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
+            </HoverActions>
           </div>
         ))}
         {local.map((item) => {
@@ -398,14 +413,17 @@ export function ComposerQueue({
           return (
             <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
               <span className="composer-queue-handle" aria-hidden="true">
-                {item.status === "failed" ? "!" : "…"}
+                {item.status === "failed" ? "!" : item.status === "unknown" ? "?" : "…"}
               </span>
               <TitleTooltip title={label}>
                 <span className="composer-queue-copy">{label}</span>
               </TitleTooltip>
+              {item.status === "unknown" && <small>{t("chat.queue.unknown")}</small>}
               {item.status === "failed" && (
                 <>
-                  <small>{t("chat.queue.failed")}</small>
+                  <TitleTooltip title={item.reason ?? t("chat.queue.failed")}>
+                    <small aria-label={item.reason}>{t("chat.queue.failed")}</small>
+                  </TitleTooltip>
                   <Button
                     type="button"
                     variant="ghost"

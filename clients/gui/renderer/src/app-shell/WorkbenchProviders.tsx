@@ -33,7 +33,7 @@ export function WorkbenchProviders({
       ready={ready}
       openSettings={() => openSettings("SnapShots")}
     >
-      <FollowUpContext.Provider value={settings?.busyEnter}>
+      <FollowUpContext.Provider value={settings?.busyEnter === "steer" ? "steer" : "queue"}>
         <OpenSettingsContext.Provider value={openSettings}>{children}</OpenSettingsContext.Provider>
       </FollowUpContext.Provider>
     </SnapShotProvider>
