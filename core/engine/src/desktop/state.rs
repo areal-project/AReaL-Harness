@@ -307,9 +307,8 @@ impl Engine {
             let mut thread = thread;
             if !engine.accepting_work()
                 && let Some(d) = &mut thread.desktop
+                && set_queue_pause(&mut d.queue, Some("serverDraining".into()))
             {
-                d.queue.paused = true;
-                d.queue.pause_reason = Some("serverDraining".into());
                 d.queue.revision += 1;
             }
             let cell = Cell::new(

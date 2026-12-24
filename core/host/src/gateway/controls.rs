@@ -265,6 +265,7 @@ impl Session {
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;
         let method = method(&params.operation).unwrap();
+        crate::server::session_commands::check_queue_steer_target(&caps, method, &params.values)?;
         ensure!(
             caps["features"]["atomicObserveOwnership"] == true
                 && caps["features"]["threadCreationJournal"]["binding"].is_object()
@@ -355,7 +356,11 @@ impl Session {
         }
         if matches!(params.operation.as_str(), "steer" | "queueSteer") {
             ensure!(
-                state["activeTurnId"] == params.values["expectedTurnId"],
+                state["activeTurnId"] == params.values["expectedTurnId"]
+                    || (params.operation == "queueSteer"
+                        && params.values["expectedTurnId"]
+                            == areal_engine::desktop::IDLE_QUEUE_TARGET
+                        && state["activeTurnId"].is_null()),
                 "TARGET_CHANGED"
             );
         }
@@ -650,7 +655,9 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
             expected.is_some()
                 && result["queueRevision"].as_u64() == expected
                 && result["queueItemId"] == params["queueItemId"]
-                && result["turnId"] == params["expectedTurnId"]
+                && text(result, "turnId").is_ok()
+                && (params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+                    || result["turnId"] == params["expectedTurnId"])
                 && result["itemId"].is_string()
         }
         Some(
@@ -668,7 +675,13 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
     if !valid {
         return false;
     }
-    if record["method"] == "areal/goal/create" {
+    if record["method"] == "areal/queue/steer"
+        && params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+    {
+        record["turnId"] = result["turnId"].clone();
+        record["receipt"] =
+            json!({"queueItemId":result["queueItemId"],"queueRevision":result["queueRevision"]});
+    } else if record["method"] == "areal/goal/create" {
         record["receipt"] = json!({"goalId":result["goal"]["id"],"revision":result["revision"]});
     }
     record["admissionState"] = json!("accepted");

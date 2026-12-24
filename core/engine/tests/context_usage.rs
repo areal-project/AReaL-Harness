@@ -20,6 +20,7 @@ impl Model for UsageModel {
     async fn chat(&self, messages: Vec<Message>, _: Vec<Value>) -> anyhow::Result<AgentStream> {
         let mode = messages.last().unwrap().text_content();
         let events = match mode.as_str() {
+            "hold capacity" => return Ok(Box::pin(stream::pending())),
             "single" => vec![
                 Ok(ModelEvent::text("one response")),
                 Ok(ModelEvent::Usage(ModelUsage {
@@ -301,6 +302,7 @@ async fn existing_session_uses_current_report_without_rewriting_accepted_context
         Arc::new(UsageModel),
         Limits {
             watchdog_disable: true,
+            max_active_turns: 1,
             ..Limits::default()
         },
     )
@@ -312,11 +314,19 @@ async fn existing_session_uses_current_report_without_rewriting_accepted_context
         .unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
     engine.configure_thread(serde_json::from_value(json!({"threadId":thread.id,"expectedRevision":1,"model":{"providerId":"account","modelId":"gpt-6.1-sol"}})).unwrap()).await.unwrap();
+    // 新入队会恢复调度，先占满执行名额，再暂停已经受理的消息。
+    let blocker = engine.create("/workspace".into()).await.unwrap();
+    let held = engine
+        .start(&blocker.id, vec![Input::text("hold capacity")])
+        .await
+        .unwrap();
+    engine.start_durable("fixture".into(), serde_json::from_value(json!({"threadId":thread.id,"requestId":"accepted-before-report","input":[{"type":"text","text":"queued"}]})).unwrap(), true).await.unwrap();
     engine
         .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
         .await
         .unwrap();
-    engine.start_durable("fixture".into(), serde_json::from_value(json!({"threadId":thread.id,"requestId":"accepted-before-report","input":[{"type":"text","text":"queued"}]})).unwrap(), true).await.unwrap();
+    engine.interrupt(&blocker.id, &held.id).await.unwrap();
+    engine.wait(&blocker.id).await.unwrap();
     let accepted = serde_json::to_value(engine.queue(&thread.id).await.unwrap()).unwrap()["items"]
         [0]["configuration"]
         .clone();

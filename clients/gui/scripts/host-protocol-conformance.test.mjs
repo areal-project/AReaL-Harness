@@ -183,6 +183,36 @@ async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   };
 }
 
+test("idle queue steering declares its capability and preserves a typed receipt", () => {
+  for (const method of ["project.models", "project.models.page"]) {
+    const ref = methodRef("remote", method, "result") + "/properties/features";
+    const features = Object.fromEntries(
+      schema.$defs[ref.split("/")[2]].properties.features.required.map((key) => [key, false]),
+    );
+    conforms(ref, { ...features, idleQueueSteer: true });
+    conforms(ref, { ...features, idleQueueSteer: "true" }, false);
+  }
+  conforms("#/$defs/RemoteSessionControlParams", {
+    threadId: "thread",
+    operation: "queueSteer",
+    expectedRevision: 3,
+    values: { queueItemId: "selected", expectedTurnId: "idle" },
+  });
+  const result = {
+    commandId: randomUUID(),
+    method: "session.control",
+    admissionState: "accepted",
+    submissionUnknown: false,
+    turnId: "started",
+    receipt: { queueItemId: "selected", queueRevision: 4 },
+  };
+  for (const method of ["session.control", "command.read"]) {
+    const ref = methodRef("remote", method, "result");
+    conforms(ref, result);
+    conforms(ref, { ...result, receipt: { ...result.receipt, queueRevision: -1 } }, false);
+  }
+});
+
 test("native settings accept notification preferences on subscribe and push", () => {
   const settings = {
     httpProxy: "",

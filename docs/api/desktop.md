@@ -89,7 +89,7 @@ Core 只经当前认证 principal 已登记的宿主连接读取。调用前后�
 | interaction/list/respond | observe / interact（allowProject 另需不限定 Thread 的 manage） | 追问/审批，绑定 Thread/Turn/requestId |
 | provider/list/read/upsert/remove/probe | manage | 凭据引用、CAS 写入与显式连通性探测；TOML 托管 ID 的 upsert/remove 返回 `CONFIGURATION_MANAGED`，改用共享配置命令 |
 | model/list | observe | providerId/modelId、解析后默认参数、isDefault、能力和可用状态 |
-| turn/start/enqueue/submit, queue/list/update/remove/reorder/pause/resume | observe / interact | 持久提交、冻结配置与队列管理 |
+| turn/start/enqueue/submit, queue/list/update/remove/reorder/pause/resume/steer | observe / interact | 持久提交、冻结配置与队列管理 |
 | goal/get, goal/create/update/pause/resume/clear | observe / interact | 持久目标、CAS 控制与共享预算；显式创建目标后运行，见 [Goal 契约](core.md#goals) |
 | request/read | observe | 按当前身份找回受理收据 |
 | process/start/list/get/read/wait/write/resize/closeStdin/terminate | observe / interact | 受管进程与共享终端 |
@@ -161,7 +161,7 @@ Desktop 在发送外层命令之前分配可恢复写入的原 `requestId`，复
 
 `openThread` 独占观察重试，包括连接仍健康时的读取超时；同一 Thread/连接共用一次有界恢复。权限、认证、大小和游标等确定性失败不自动重试。`observationErrors[threadId]` 使用独立 occurrence `id`、项目/Thread/连接代际、`reason`、`recovery` 与 `refreshPending` 描述读取故障，只在相应观察成功后清除；受理收据与读取故障分别投影。`pnpm --dir clients/gui run test:recovery` 验证真实 Core 上的创建刷新失败、晚到收据、健康连接超时、本机日志落盘失败及配置/Task 回执恢复。
 
-`areal/turn/submit` 是普通会话的原子提交入口，使用 `{requestId,threadId,expectedConfigRevision,intent}`。`intent` 互斥取 `{type:"message",input}`、`{type:"continue",expectedTurnId}` 或 `{type:"edit",expectedTurnId,itemId,input}`，继续分支不接受文本。能力由 `features.ordinaryTurnSubmit=true` 和方法声明共同确认。Core 在 lifecycle、Thread、普通所有权锁内先查收据，再核验配置、归属、归档、压缩、取消结算及 UNKNOWN。Task、Goal、旧版只读 Side 和任务管理会话沿用其既有入口。可执行 Side v2 的新消息使用普通提交入口，编辑与继续仍受各自契约限制。
+`areal/turn/submit` 是普通会话的原子提交入口，使用 `{requestId,threadId,expectedConfigRevision,intent}`。`intent` 互斥取 `{type:"message",input}`、`{type:"continue",expectedTurnId}` 或 `{type:"edit",expectedTurnId,itemId,input}`，继续分支不接受文本。能力由 `features.ordinaryTurnSubmit=true` 和方法声明共同确认。Core 在 lifecycle、Thread、普通所有权锁内先查收据，再核验配置、归属、归档、压缩、取消结算及 UNKNOWN。Task、活动或结算中的 Goal 和只读 Side 沿用既有入口。Goal 结算为 paused、blocked、budgetLimited 或 failed 后，普通归属的会话可以提交新消息。可执行 Side v2 的新消息使用普通提交入口，编辑与继续仍受各自契约限制。
 
 Edit 要求 `features.editLastMessage=true`，仅允许编辑空闲普通会话的最后一条用户消息，且队列无 pending/running 项。`expectedTurnId` 必须匹配最新轮次（包括继续轮次），`itemId` 必须匹配最后一条非继续用户消息。Core 展开归档历史，移除该消息及之后的条目/轮次，废弃上下文 checkpoint，并准备替代 Turn；校验、历史和收据一次持久化后才激活，拒绝时原历史保留。同轮追加指令之前的条目保留，已发生的文件和外部操作不回滚。提交后先发送 `areal/thread/edited {threadId,thread}`，明确替换客户端历史基线，再发送 `turn/started`；普通部分 Turn 事件仍按条目合并。掉响应核对原请求收据，不拆成撤回/发送两步，也不自动重发。
 
@@ -169,9 +169,9 @@ Message 保留输入原文。正常活动轮次存在时追加队尾；空闲且
 
 直接执行返回 `{turn}`。排队返回 `{queueItemId,queueRevision,configRevision}`，其中 Continue 的 `queueItemId` 为 null，Message 的 ID 只指向本次新项。Turn、队列与收据在同一个快照提交后才激活或通知调度器。`areal/request/read {threadId,requestId}` 查询同一方法的收据；掉响应或客户端日志清理失败保留原键，不使用新键重放。基础 `turn/start` 和 durable `areal/turn/start` 拒绝越过 retained pending 或 running 项。
 
-turn/start/enqueue 使用 `{requestId,threadId,input,expectedConfigRevision?,interactionMode?}`。队列最多 128 历史项，每项冻结配置；仅成功自动推进，Stop/失败/UNKNOWN/重启/drain 暂停，必须显式恢复。超时后先 request/read 或读权威状态，不能推断没发生副作用。
+turn/start/enqueue 使用 `{requestId,threadId,input,expectedConfigRevision?,interactionMode?}`。队列最多 128 历史项，每项冻结配置；仅成功自动推进，Stop、失败、UNKNOWN、重启或 drain 暂停待处理项，空队列不保留暂停。重排不能解除暂停。满足执行准入条件后可通过继续队列、跳队或提交新消息恢复。超时后先 request/read 或读权威状态，不能推断没发生副作用。
 
-可选 `turn/start.admissionGuard: {configRevision,ordinarySession:true}` 在冻结配置和持久化 Turn 前原子检查配置版本与普通会话当前所有权。托管子会话、活动或结算中的 Goal、排队/运行/等待中的 Task Run 以及未结算 worker 均拒绝准入；完全结算的历史或仅未来调度不占有 Thread。已归档会话、暂停或未结算队列及既有 busy/UNKNOWN/工具宿主检查仍是准入屏障。Core 保持 Task 预留锁直到持久化激活完成。enqueue 不接受此 guard；`ordinarySession:false` 无效。能力由 `features.turnStartAdmissionGuard` 声明。
+可选 `turn/start.admissionGuard: {configRevision,ordinarySession:true}` 在冻结配置和持久化 Turn 前原子检查配置版本与普通会话当前所有权。托管子会话、活动或结算中的 Goal、排队/运行/等待中的 Task Run 以及未结算 worker 均拒绝准入；完全结算的历史或仅未来调度不占有 Thread。已归档会话、暂停或未结算队列及既有 busy/UNKNOWN/工具宿主检查仍是准入屏障。Core 保持 Task 预留锁直到持久化激活完成。受保护的 enqueue 要求 `features.turnEnqueueAdmissionGuard` 和确切活动轮次 `expectedTurnId`。`ordinarySession:false` 无效。能力由 `features.turnStartAdmissionGuard` 声明。
 
 可选 `thread/start.admissionGuard: {ordinarySession:true}` 在创建 Thread 或启动 Workflow 前检查实际解析的显式/默认 Profile。绑定 Workflow 的 Profile 返回参数错误 `-32602`，消息以 `UNSUPPORTED_PROFILE:` 开头。已受理的 guarded 创建重放返回原 Thread，不再尝试启动 Workflow。能力由 `features.threadStartAdmissionGuard` 声明。省略 guard 保持既有本地行为；省略字段保持旧收据摘要不变。新 guard 检查之前先查询收据，同参数已受理请求返回记录结果，不重新判定变化后的状态。
 
@@ -184,6 +184,8 @@ turn/start/enqueue 使用 `{requestId,threadId,input,expectedConfigRevision?,int
 新建 `areal/thread/start` 的配置解析在创建线程前被明确拒绝时，同样返回 `outcome.kind=rejected`，不创建线程或受理收据。线程写入开始后的失败仍按原请求核对。
 
 `areal/queue/steer` 使用 `{requestId,threadId,expectedRevision,queueItemId,expectedTurnId}` 将 pending 项原子转为指定活动轮次的引导。Core 在同一 Thread 锁下预留引导容量、校验目标轮次与输入，并将消息、队列状态 `steered` 和请求收据一次持久化后通知执行器；失败保留 pending 项。成功返回 `{queueRevision,queueItemId,turnId,itemId}`。执行沿用活动轮次的模型和模式；队列更新仍保留加入时配置。相同身份、业务键和参数返回原结果，参数变化冲突；`areal/request/read` 带 threadId 查询该收据。未知结果只查询、不自动重发。
+
+`session.control` 的 `queueSteer` 和桌面 `queueEdit` 的 `steer` 都使用 `areal/queue/steer`。可指定确切的活动轮次 ID，或传 `expectedTurnId: "idle"` 在空闲线程启动选中的待处理项。空闲目标要求 Core 同时声明该方法和 `features.idleQueueSteer=true`，否则 Host 在准入前返回 `CORE_INCOMPATIBLE`。两种目标均要求当前队列版本，成功后恢复剩余队列。重排保留暂停状态。Core 在同一把锁内确认线程仍空闲，按队列项冻结的配置启动新轮次。目标变化即拒绝，不改投其他轮次。
 
 Composer 队列在主输入区编辑消息：确认暂停后加载内容，保存更新原位置及附件引用，保留原模型/模式；保存或取消恢复原草稿。只有队列版本与暂停原因仍属于该次编辑时才恢复先前的未暂停状态。外部更新、删除或 UNKNOWN 保留编辑草稿，不自动覆盖或恢复旧状态。现有未发送 File 草稿在当前 GUI 进程内跨任务切换保留，不新增磁盘附件缓存。`pnpm --dir clients/gui run test:queue` 使用隔离 Host/Core/Runtime、无 Electron 网页工作台与确定性 HTTP/SSE 模型验证队列路径。
 
@@ -400,7 +402,9 @@ Turn 显示投影保留 Core 的 `goal.origin`、`goal.sequence` 与 `durationMs
 
 正文、推理和工具文本通过 `session.body {threadId, turnId, itemId, cursor?}` 完整读取并交给同一 GUI 消息流渲染，长回复不再只显示预览。该只读入口要求当前项目的 observe 授权和已打开的精确会话订阅；每页重新校验设备授权、连接与 Core 代际。公共消息正文超过内联额度时按最多 32 KiB 的 UTF-8 页读取，每位观察者只保留一个有效期 45 秒、最多 4 MiB 的临时冻结正文版本；游标不能跨消息或订阅使用。媒体与 Core 已归档、不可访问的历史仍不提供。工具参数、文本输出和公开执行状态可以展开；modelContext、凭据、完整配置、instructionSnapshot、钩子负载和私有执行元数据不传输。浏览器仅缓存当前显示范围的正文，切换会话或断开后清空；读取失败可显式重试，不重放发送或工具操作。现有原生历史接收上限仍适用。
 
-`session.send` 不带 `enqueue` 时由 Host 按会话当前状态选择：有活动轮次就映射 `areal/turn/enqueue` 并填入该轮次，否则映射 `areal/turn/start`。也可显式附带 `enqueue: true, expectedTurnId`。排队要求 `turnEnqueueAdmissionGuard`；Core 在锁内确认普通归属与配置版本。队列的 pause、resume、remove 不比对 `expectedRevision`，只有 update、reorder、steer 在版本过期时拒绝。`session.control {threadId, operation, expectedRevision, values}` 使用 submit 能力和既有 commandId journal，仅支持 configure、goalCreate/goalPause/goalResume/goalClear、queueUpdate/queueRemove/queueReorder/queuePause/queueResume/queueSteer、steer。字段严格限定；不接受路径、原生方法名、连接信息或凭据。Task 归属拒绝这些普通会话控制。
+Core 声明 `ordinaryTurnSubmit` 时，`session.send` 省略 `enqueue` 或传 `true` 都使用 `areal/turn/submit`。Core 在锁内核对普通归属与配置，空闲且无待处理项时直接启动，否则追加队尾并恢复队列。传入的 `expectedTurnId` 仍参与命令摘要，但不绑定活动轮次。显式 `enqueue: false` 始终使用受保护的 `areal/turn/start`，要求空闲且无待处理项。没有 `ordinaryTurnSubmit` 时，省略该字段按观察到的活动轮次选择启动或排队，显式 `true` 必须为受保护的 `areal/turn/enqueue` 提供匹配活动轮次的 `expectedTurnId`。
+
+队列的 pause、resume、remove 不比对 `expectedRevision`，只有 update、reorder、steer 在版本过期时拒绝。`session.control {threadId, operation, expectedRevision, values}` 使用 submit 能力和既有 commandId journal，仅支持 configure、goalCreate/goalPause/goalResume/goalClear、queueUpdate/queueRemove/queueReorder/queuePause/queueResume/queueSteer、steer。字段严格限定；不接受路径、原生方法名、连接信息或凭据。Task 归属拒绝这些普通会话控制。
 
 快照包含脱敏模型目录、配置、目标与队列显示投影；队列至多 128 项，每项文本 1024 UTF-8 字节，含附件或截断项不可在 Remote 编辑。模型目录至多 200 项。发送和控制共享 Session 未确认门；结果未知只查原 commandId，不重发。配置/目标/队列及 enqueue 使用原生持久收据核对。直接 `turn/steer` 无可查询原生请求键，回应丢失时保持 UNKNOWN，不将消息回显当作受理证明。
 

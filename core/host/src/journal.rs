@@ -1142,18 +1142,25 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                 if settled || areal_protocol::submissions::remote_control(row) {
                     return false;
                 }
-                // Core 在 Thread 锁内保证这两种写入只在空闲时发生；steer 只能作用于
-                // 原活动轮次。保留它的未决回执，同时允许空闲态的工具准备和新轮次。
-                let requires_idle = match entry["method"].as_str() {
+                // 工具准备和直接启动由 Core 锁内核实空闲。原子消息也可能排队，
+                // 仅放行观察前已存在且目标轮次已结束的 steer，原回执仍保持未决。
+                let disjoint_from_turn = match entry["method"].as_str() {
                     Some("areal/thread/tools/attach") => true,
                     Some("areal/turn/start") => params["admissionGuard"]["ordinarySession"] == true,
+                    Some("areal/turn/submit") => {
+                        entry["remote"]["method"] == "session.send"
+                            && params["intent"]["type"] == "message"
+                            && submission_id(row).is_some_and(|id| {
+                                !id.is_empty() && entry["priorSteerRequestId"] == id
+                            })
+                    }
                     _ => false,
                 };
-                if requires_idle
+                if disjoint_from_turn
                     && row["method"] == "areal/queue/steer"
-                    && row["params"]["expectedTurnId"]
-                        .as_str()
-                        .is_some_and(|id| !id.is_empty())
+                    && row["params"]["expectedTurnId"].as_str().is_some_and(|id| {
+                        !id.is_empty() && id != areal_engine::desktop::IDLE_QUEUE_TARGET
+                    })
                     && row["params"]["queueItemId"]
                         .as_str()
                         .is_some_and(|id| !id.is_empty())
@@ -1278,6 +1285,9 @@ fn remove_transfer(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod queue_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn interaction_target_does_not_alias_command_identity() {
@@ -1329,24 +1339,6 @@ mod tests {
         assert_eq!(snapshot["pending"], json!([]));
         let kept: Vec<_> = snapshot["outcomes"].as_object().unwrap().keys().collect();
         assert_eq!(kept, ["legacy-goal", "local", "native-send"]);
-    }
-    #[test]
-    fn unresolved_steer_preserves_idle_tool_preparation_but_still_guards_queue_edits() {
-        let queued = json!({"method":"areal/queue/steer","params":{
-            "requestId":"old","threadId":"thread","queueItemId":"item","expectedTurnId":"turn"
-        }});
-        let mut snapshot = json!({"pending":[queued],"outcomes":{}});
-        let attach = json!({"method":"areal/thread/tools/attach","params":{
-            "requestId":"attach","threadId":"thread","expectedToolsetRevision":1,
-            "bundleId":"areal.browser.v1"
-        }});
-        assert!(check_admission(&snapshot, &attach, true).is_ok());
-        let edit = json!({"method":"areal/queue/update","params":{
-            "requestId":"edit","threadId":"thread","queueItemId":"item"
-        }});
-        assert!(check_admission(&snapshot, &edit, true).is_err());
-        snapshot["pending"][0]["method"] = json!("areal/turn/start");
-        assert!(check_admission(&snapshot, &attach, true).is_err());
     }
 
     #[test]

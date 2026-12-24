@@ -106,6 +106,17 @@ fn emit(cell: &Cell, thread: &Thread) {
 }
 
 impl Engine {
+    // 在独立测试实例首次调度前暂缓启动，保留真实的唤醒和待派发集合。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_defer_goal_scheduler(self: &Arc<Self>) -> impl FnOnce() + use<> {
+        assert!(!self.goals.started.swap(true, Ordering::AcqRel));
+        let engine = self.clone();
+        move || {
+            engine.goals.started.store(false, Ordering::Release);
+            engine.spawn_goal_scheduler();
+        }
+    }
+
     pub(super) fn spawn_goal_scheduler(self: &Arc<Self>) {
         if self.goals.started.swap(true, Ordering::AcqRel) {
             return;
@@ -509,9 +520,12 @@ impl Engine {
                     goal.waiting_for_capacity = false;
                     goal.report_turn_id = None;
                     let queue = &mut candidate.desktop.as_mut().unwrap().queue;
-                    if !queue.paused {
-                        queue.paused = true;
-                        queue.pause_reason = Some(format!("goal:{}", request.goal_id));
+                    if !queue.paused
+                        && desktop::set_queue_pause(
+                            queue,
+                            Some(format!("goal:{}", request.goal_id)),
+                        )
+                    {
                         queue.revision += 1;
                     }
                 }
@@ -892,9 +906,8 @@ impl Engine {
         if !matches!(goal.status, GoalStatus::Active | GoalStatus::Completed)
             && let Some(data) = &mut thread.desktop
             && !data.queue.paused
+            && desktop::set_queue_pause(&mut data.queue, Some(format!("goal:{}", goal.id)))
         {
-            data.queue.paused = true;
-            data.queue.pause_reason = Some(format!("goal:{}", goal.id));
             data.queue.revision += 1;
         }
         changed(&mut thread.goals);
@@ -922,4 +935,150 @@ impl Engine {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() {
+    #[derive(Default)]
+    struct FirstHeld(tokio::sync::Notify);
+    #[async_trait::async_trait]
+    impl Model for FirstHeld {
+        fn name(&self) -> &str {
+            "drain-gap"
+        }
+        async fn stream(&self, messages: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            if messages.last().unwrap().text_content() == "1" {
+                self.0.notified().await;
+            }
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let model = Arc::new(FirstHeld::default());
+    let engine = Engine::open(home.path(), model.clone(), Limits::default()).unwrap();
+    let thread = engine.create("/workspace".into()).await.unwrap();
+    // 暂缓启动调度任务，保留真实的完成通知和待派发集合，精确停在结算与推进之间。
+    let resume_scheduler = engine.test_defer_goal_scheduler();
+    let send = |text: &str| {
+        engine.submit_turn(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "threadId":thread.id,"expectedConfigRevision":1,"requestId":text,
+                "intent":{"type":"message","input":[{"type":"text","text":text}]}
+            }))
+            .unwrap(),
+        )
+    };
+    let first = send("1").await.unwrap();
+    let second = send("2").await.unwrap();
+    model.0.notify_one();
+    let completed = tokio::time::timeout(Duration::from_secs(5), engine.wait(&thread.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed.turns[0].status, TurnStatus::Completed);
+    assert_eq!(completed.turns[0].id, first["turn"]["id"]);
+    assert!(matches!(completed.status, ThreadStatus::Idle));
+    let queue = engine.queue(&thread.id).await.unwrap();
+    assert!(!queue.paused && queue.items[0].status == "pending");
+    let third = send("3").await.unwrap();
+    let fourth = send("4").await.unwrap();
+    assert_eq!(third, send("3").await.unwrap());
+    let mut events = engine.subscribe(&thread.id).await.unwrap();
+    resume_scheduler();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for _ in 0..3 {
+            while events.recv().await.unwrap()["method"] != "turn/completed" {}
+        }
+    })
+    .await
+    .unwrap();
+    let history = engine.read(&thread.id, true).await.unwrap();
+    assert_eq!(history.turns.len(), 4);
+    let queue = engine.queue(&thread.id).await.unwrap();
+    assert_eq!(queue.items.len(), 3);
+    for (i, turn) in history.turns.iter().enumerate() {
+        assert_eq!(turn.status, TurnStatus::Completed);
+        let Item::UserMessage { content, .. } = &turn.items[0] else {
+            panic!()
+        };
+        assert_eq!(content[0].as_text(), (i + 1).to_string());
+    }
+    for (i, receipt) in [second, third, fourth].iter().enumerate() {
+        assert_eq!(queue.items[i].id, receipt["queueItemId"]);
+        assert_eq!(queue.items[i].status, "completed");
+        assert_eq!(
+            queue.items[i].turn_id.as_ref(),
+            Some(&history.turns[i + 1].id)
+        );
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn ordinary_submit_respects_goal_ownership_and_keeps_settled_goals() {
+    struct Done;
+    #[async_trait::async_trait]
+    impl Model for Done {
+        fn name(&self) -> &str {
+            "ordinary"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let engine = Engine::open(home.path(), Arc::new(Done), Limits::default()).unwrap();
+    for (status, settling, active_turn, ordinary) in [
+        ("active", false, None, false),
+        ("paused", true, None, false),
+        ("blocked", false, Some("unsettled"), false),
+        ("paused", false, None, true),
+        ("blocked", false, None, true),
+        ("budgetLimited", false, None, true),
+        ("failed", false, None, true),
+    ] {
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let cell = engine.raw_cell(&thread.id).await.unwrap();
+        cell.state.lock().await.thread.goals.goal = Some(
+            serde_json::from_value(json!({
+                "id":"goal","threadId":thread.id,"objective":"fixture","status":status,
+                "usage":GoalUsage::default(),"activeTurnId":active_turn,"settling":settling,
+                "waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
+            }))
+            .unwrap(),
+        );
+        let result = engine
+            .submit_turn(
+                "owner".into(),
+                serde_json::from_value(json!({
+                    "threadId":thread.id,"requestId":"ordinary","expectedConfigRevision":1,
+                    "intent":{"type":"message","input":[{"type":"text","text":"new message"}]}
+                }))
+                .unwrap(),
+            )
+            .await;
+        if ordinary {
+            let accepted = result.unwrap();
+            let saved = engine.wait(&thread.id).await.unwrap();
+            assert_eq!(saved.turns[0].id, accepted["turn"]["id"]);
+            assert!(saved.turns[0].goal.is_none());
+            assert_eq!(json!(saved.goals.goal.unwrap().status), status);
+        } else {
+            assert!(matches!(result, Err(Error::Conflict)));
+            assert!(
+                engine
+                    .read(&thread.id, true)
+                    .await
+                    .unwrap()
+                    .turns
+                    .is_empty()
+            );
+        }
+    }
+    engine.shutdown().await;
 }

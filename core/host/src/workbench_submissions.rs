@@ -949,6 +949,7 @@ async fn submit_channel(
         });
     }
     let caps = capabilities(host, project, channel).await?;
+    super::session_commands::check_queue_steer_target(&caps, method, &params)?;
     ensure!(
         caps["methodSemantics"][method]["effect"] == "mutation",
         "FORBIDDEN"

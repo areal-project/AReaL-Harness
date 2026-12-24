@@ -1108,6 +1108,19 @@ async fn queue(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> 
     .await
 }
 
+// 两个入口都在读取原回执之后、写入新日志之前核对这次准入使用的 Core 能力。
+pub(super) fn check_queue_steer_target(caps: &Value, method: &str, params: &Value) -> Result<()> {
+    if method == "areal/queue/steer"
+        && params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+    {
+        ensure!(
+            caps["features"]["idleQueueSteer"] == true && has_method(caps, method),
+            "CORE_INCOMPATIBLE"
+        );
+    }
+    Ok(())
+}
+
 async fn queue_edit(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
     let obj = request.as_object().context("INVALID_PARAMS")?;
     let thread_id = identifier(obj.get("threadId"))?;

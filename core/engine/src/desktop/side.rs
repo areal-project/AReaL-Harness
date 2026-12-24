@@ -845,8 +845,7 @@ impl Engine {
                 let data = candidate.desktop.as_mut().unwrap();
                 data.archived = true;
                 data.prompt_prediction = None;
-                data.queue.paused = true;
-                data.queue.pause_reason = Some("sideClosed".into());
+                set_queue_pause(&mut data.queue, None);
                 data.queue.revision += 1;
                 for item in &mut data.queue.items {
                     if item.status == "pending" { item.status = "cancelled".into(); }
