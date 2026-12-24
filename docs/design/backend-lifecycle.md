@@ -34,6 +34,10 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 
 独立 Host 取得 `host.lock` 后，仅当同一 Host 旧代的停止指针与原操作回执一致时，才解除全局停止意图。原操作缺失或损坏时保留指针，继续阻止激活与新停止。解除后根据派发记录和匹配的服务回执结算原目标，不重放停止。未确认的项目仍受保护，直到取得结算证据，或确认同一 Host 管理的原服务已停止或换代。同代停止仍阻止新激活。
 
+来源登记结束后，Main 只为 `desktop.core.subscribe` 保留一条已认证的 Unix 连接，接收 `host.notice` 和 `host.networkSettings`。订阅断开即撤销附件，并关闭其在途 RPC。每次原生请求都新建短连接，核对原 Host 身份与代际，携带原附件 ID，完成后关闭。丢失响应不自动重发。Renderer 通过自己的 Host WebSocket 读取工作台状态。
+
+Host 在内部处理 `browser_v1` 和 `areal/browser/prepare`，不支持的工具立即失败。v1 仍接受有效附件上的迟到 `desktop.core.callback`，返回 `received: false`。旧客户端显式申请的 Core 租约随原附件断开而撤销。
+
 Main 只在启动、连接断开和明确的生命周期操作时异步调用以下命令，不轮询 CLI。应用换包后，新 CLI 根据现有 Host 的 v1 `hello` 版本和能力协商，沿用上一版的 `host.stopState`、`host.updateStatus`、`host.release`、`host.stop` 和 `host.operation` 等控制方法。
 
 - `areal host ensure-running --json` 校验运行包和附着状态，仅在确认缺席后启动独立 Host，返回获准连接的目标身份。

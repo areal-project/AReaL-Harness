@@ -337,12 +337,12 @@ function startDesktop() {
     } catch (diskError) {
       const current = backend?.snapshot();
       if (current?.connection?.state === "ready" && current.networkSettingsVerified === true) {
-        const authoritativeSettings = current.library?.settings ?? {};
+        const authoritativeSettings = current.library.settings;
         settingsError = undefined;
         appliedNetworkPolicyKey = JSON.stringify({
-          httpProxy: authoritativeSettings.httpProxy ?? "",
-          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy ?? "",
-          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath ?? "",
+          httpProxy: authoritativeSettings.httpProxy,
+          httpProxyNoProxy: authoritativeSettings.httpProxyNoProxy,
+          httpProxyCaCertPath: authoritativeSettings.httpProxyCaCertPath,
         });
         const result = await syncDesktopNetworkPolicies(authoritativeSettings);
         publish();
@@ -381,9 +381,9 @@ function startDesktop() {
       state.networkSettingsVerified &&
       !quitCoordinator.isQuitting()
     ) {
-      menuBar?.sync(state.library.settings?.showInMenuBar !== false);
+      menuBar?.sync(state.library.settings.showInMenuBar);
       void Promise.resolve()
-        .then(() => snapShots?.configure(state.library.settings?.snapShot))
+        .then(() => snapShots?.configure(state.library.settings.snapShot))
         .catch((error) => {
           console.error("SnapShots settings failed", error);
           diagnostics.record({
@@ -393,23 +393,19 @@ function startDesktop() {
             code: "SNAPSHOT_DEGRADED",
           });
         });
-      // 仅当后端明确收到经 Host 校验的权威网络配置时，才允许快照刷新替换桌面网络策略，
-      // 防止未验证的空快照覆盖磁盘重试结果或误解除 ca_cert_invalid / config_unreadable 拦截。
-      if (state.networkSettingsVerified === true) {
-        const nextNetKey = JSON.stringify({
-          httpProxy: state.library.settings?.httpProxy ?? "",
-          httpProxyNoProxy: state.library.settings?.httpProxyNoProxy ?? "",
-          httpProxyCaCertPath: state.library.settings?.httpProxyCaCertPath ?? "",
-        });
-        if (appliedNetworkPolicyKey !== nextNetKey) {
-          appliedNetworkPolicyKey = nextNetKey;
-          settingsError = undefined;
-          void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
-            console.error("Desktop network policy refresh failed", error),
-          );
-        }
+      const nextNetKey = JSON.stringify({
+        httpProxy: state.library.settings.httpProxy,
+        httpProxyNoProxy: state.library.settings.httpProxyNoProxy,
+        httpProxyCaCertPath: state.library.settings.httpProxyCaCertPath,
+      });
+      if (appliedNetworkPolicyKey !== nextNetKey) {
+        appliedNetworkPolicyKey = nextNetKey;
+        settingsError = undefined;
+        void syncDesktopNetworkPolicies(state.library.settings).catch((error) =>
+          console.error("Desktop network policy refresh failed", error),
+        );
       }
-      void updates?.setChannel(state.library.settings?.betaUpdates === true);
+      void updates?.setChannel(state.library.settings.betaUpdates);
     }
     return {
       ...state,
@@ -550,7 +546,7 @@ function startDesktop() {
                 return;
               const delivery = acceptNotice(
                 notice,
-                backend.snapshot().library?.settings ?? {},
+                backend.snapshot().library.settings,
                 window.isFocused(),
               );
               if (delivery)

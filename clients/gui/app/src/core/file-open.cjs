@@ -34,8 +34,7 @@ async function fileOpen({ backend, shell, home, authorize, chooseSave }, request
       }
     }
   }
-  const preference = backend.snapshot().library.settings.fileOpenTarget;
-  const preferred = typeof preference === "string" ? preference : "system";
+  const preferred = backend.snapshot().library.settings.fileOpenTarget;
   if (request.operation === "targets")
     return {
       targets: targets.map(({ id, label }) => ({ id, label })),

@@ -1,6 +1,7 @@
 // @ts-check
 "use strict";
 const { commandSemantics, desktopError } = require("@areal/workbench/desktop-contract");
+const { defaultMainOsSettings } = require("@areal/workbench/desktop-contract/library-media");
 const { startupTrace } = require("@areal/workbench/node/startup-timing");
 const timers = require("node:timers");
 const { randomUUID } = require("node:crypto");
@@ -104,8 +105,8 @@ class SharedCoreBackend {
     this.nativeHostGeneration = undefined;
     /** @type {string|undefined} */
     this.nativeHostSource = undefined;
-    /** @type {Record<string,unknown>} */
-    this.nativeNetworkSettings = {};
+    /** @type {import("@areal/workbench/desktop-contract/library-media").MainOsSettings} */
+    this.nativeNetworkSettings = defaultMainOsSettings;
     this.nativeNetworkSettingsVerified = false;
     this.prerequisiteCheck = prerequisiteCheck;
     this.onNotification = onNotification;
@@ -146,7 +147,7 @@ class SharedCoreBackend {
     /** @type {Promise<HostLifecycleResult>|undefined} */
     this.hostStopInFlight = undefined;
   }
-  /** @param {string} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
+  /** @param {"workspace.resolve"|"worktree.project.add"|"resources.command"} method @param {Record<string,unknown>} params @returns {Promise<unknown>} */
   async nativeHostCall(method, params) {
     const epoch = this.nativeHostEpoch;
     const transport = this.nativeHost ?? (await this.nativeHostConnecting);
@@ -183,7 +184,7 @@ class SharedCoreBackend {
     this.verifiedDesktopHost = undefined;
     this.nativeHostEpoch = undefined;
     this.nativeHostSource = undefined;
-    this.nativeNetworkSettings = {};
+    this.nativeNetworkSettings = defaultMainOsSettings;
     this.nativeNetworkSettingsVerified = false;
     const original = this.nativeHost;
     this.nativeHost = undefined;
@@ -575,29 +576,20 @@ class SharedCoreBackend {
   async command(name, request) {
     if (this.disposed) throw new Error("GUI 连接已关闭");
     if (this.connecting) await this.connecting.catch(() => {});
-    // Only explicit reconnect opens a stopped service. Periodic panel reads must
-    // not undo the user's stop action; in-flight commands are never replayed.
-    if (name === "connect" && !this.status.connected) await this.init();
     if (this.disposed) throw new Error("GUI 连接已关闭");
     if (!this.status.connected) throw new Error("后台尚未连接，请先处理后台连接提示");
-    if (name === "stop")
-      throw Object.assign(new Error("请通过 Host 暂停当前轮次"), {
-        code: "CAPABILITY_UNAVAILABLE",
-        outcome: { kind: "noMutation" },
+    if (
+      !(
+        (name === "manage" && request.operation === "pluginArchiveImport") ||
+        (name === "projectless" && request.operation === "directory")
+      )
+    )
+      throw Object.assign(new Error("Unsupported native operation"), { code: "FORBIDDEN" });
+    if (this.lifecyclePending || this.hostStopInFlight || this.restarting)
+      throw Object.assign(new Error("Host 停止操作尚未结算"), {
+        code: "LIFECYCLE_INCOMPLETE",
+        requestId: this.latestLifecycle?.requestId,
       });
-    this.assertLifecycleScope(name, request);
-    if (["cloud", "cloudSession"].includes(name)) {
-      const epoch = this.nativeHostEpoch;
-      const value = await this.nativeHostCall(
-        name === "cloud" ? "cloud.settings" : "cloud.session",
-        request,
-      );
-      if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
-        throw Object.assign(new Error("Original native source changed"), {
-          code: "RESYNC_REQUIRED",
-        });
-      return value;
-    }
     const { guiOwned: _guiOwned, ...params } = request;
     const semantics = commandSemantics(name, params);
     const epoch = this.nativeHostEpoch;
@@ -635,23 +627,12 @@ class SharedCoreBackend {
       throw error;
     }
   }
-  /** @param {Record<string,unknown>} request @returns {Promise<unknown>} */
-  async nativeResourceRead(request) {
-    const epoch = this.nativeHostEpoch;
-    const value = await this.nativeHostCall("resources.command", request);
-    if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
-      throw Object.assign(new Error("Original native source changed"), { code: "RESYNC_REQUIRED" });
-    return value;
-  }
-  /** @param {Record<string,unknown>} request @returns {Promise<unknown>} */
-  async resources(request) {
-    return require("@areal/workbench/desktop-contract/desktop-control-resources").readResourceInspections(
-      await this.nativeResourceRead(request),
-    );
-  }
   async serviceStatus() {
     if (!this.status.connected) throw new Error("后台尚未连接");
-    const value = await this.nativeResourceRead({ operation: "status" });
+    const epoch = this.nativeHostEpoch;
+    const value = await this.nativeHostCall("resources.command", { operation: "status" });
+    if (!epoch || this.nativeHostEpoch !== epoch || this.disposed)
+      throw Object.assign(new Error("Original native source changed"), { code: "RESYNC_REQUIRED" });
     /** @type {typeof import('@areal/workbench/desktop-contract/desktop-control').validateResponse} */
     const validate = require("@areal/workbench/desktop-contract/desktop-control").validateResponse;
     validate("serviceStatus", {}, value);
@@ -1060,20 +1041,6 @@ class SharedCoreBackend {
     );
     if (view === this.latestLifecycle && status.operation) await this.presentLifecycle(status);
     return this.lifecycleProjection();
-  }
-  /** @param {string} name @param {Record<string,unknown>} [request] */
-  assertLifecycleScope(name, request = {}) {
-    if (
-      ["list", "open", "reconcile", "queue"].includes(name) ||
-      commandSemantics(name, request).effect === "read" ||
-      (name === "manage" && request.operation === "toolAcknowledge")
-    )
-      return;
-    if (this.lifecyclePending || this.hostStopInFlight || this.restarting)
-      throw Object.assign(new Error("Host 停止操作尚未结算"), {
-        code: "LIFECYCLE_INCOMPLETE",
-        requestId: this.latestLifecycle?.requestId,
-      });
   }
   async completeApplicationQuit() {
     await Promise.all(this.handoffs);

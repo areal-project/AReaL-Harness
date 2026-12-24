@@ -59,7 +59,6 @@ const source = new GuiSourceSession({
 const checks = [];
 const requests = [];
 const mains = [];
-const callbacks = [];
 const notices = [];
 let release, modelError, observer, web, created, sent, failure;
 const model = createServer(async (request, response) => {
@@ -141,11 +140,6 @@ try {
       sourceId: source.sourceId,
       launch: launch.options,
       environmentCredentials: source.environmentCredentials,
-      onCallback: async (event) => {
-        callbacks.push({ lease: event.lease, threadId: event.params.threadId });
-        throw new Error("Unexpected native browser callback");
-      },
-      onEvent() {},
       onNotice: (notice) => notices.push(notice),
       onClosed() {},
     });
@@ -279,7 +273,7 @@ try {
   const toolResult = requests[1].messages.find((message) => message.role === "tool");
   assert.ok(toolResult, "Core reports a tool result to the model");
   assert.match(JSON.stringify(toolResult), /unavailable|disconnect|closed/i);
-  assert.deepEqual(callbacks, []);
+  assert.equal(successor.closed, false, "unexpected events invalidate the subscription");
   checks.push("successor does not take the active turn or replay its browser call");
   const originalNotice = await until(
     () => notices.find((notice) => notice.kind === "completion" && notice.threadId === threadId),

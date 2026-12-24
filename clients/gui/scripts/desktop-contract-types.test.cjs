@@ -352,6 +352,26 @@ test("the contract accepts typed examples and rejects invalid requests and respo
     `const invalidResponse${index}: CommandResponse<'${name}', typeof request${index}> = ${JSON.stringify(invalid)};`,
   ]);
   const invalidRequests = [
+    ...[
+      "httpProxy",
+      "httpProxyNoProxy",
+      "httpProxyCaCertPath",
+      "showInMenuBar",
+      "betaUpdates",
+      "snapShot",
+      "fileOpenTarget",
+      "taskNotifications",
+      "turnNotifications",
+      "permissionNotifications",
+      "questionNotifications",
+      "notificationSound",
+    ].map((key) => {
+      const settings =
+        "import(" +
+        JSON.stringify(resolve("packages/workbench/client/desktop-contract/library-media.js")) +
+        ").MainOsSettings";
+      return `declare const without_${key}: Omit<${settings}, "${key}">; const incomplete_${key}: ${settings} = without_${key};`;
+    }),
     `const namedShellOnly: CommandName = "bugReport";`,
     `const badCreator: CommandParams<'prepareCreator'> = {projectId:'p',profile:{id:'id',revision:1}};`,
     `const badContinue: CommandParams<'continue'> = {projectId:'p',threadId:'t'};`,

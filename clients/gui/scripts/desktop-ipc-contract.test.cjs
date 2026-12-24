@@ -465,7 +465,10 @@ test("Desktop commands map to native dispatch and the Core method catalog", () =
 
 test("native notices use current settings and never replay a suppressed event", () => {
   const { nativeNotificationDelivery } = require("@areal/workbench/node/native-notifications");
-  const accept = nativeNotificationDelivery();
+  const { defaultMainOsSettings } = require("@areal/workbench/desktop-contract/library-media");
+  const deliver = nativeNotificationDelivery();
+  const accept = (notice, overrides, focused) =>
+    deliver(notice, { ...defaultMainOsSettings, ...overrides }, focused);
   const completion = {
     id: "turn-original",
     projectId: "logical",

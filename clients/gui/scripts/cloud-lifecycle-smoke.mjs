@@ -277,10 +277,6 @@ try {
       userHome: user,
       configHome: user,
     },
-    onCallback: async () => {
-      throw Error("no callback");
-    },
-    onEvent: () => {},
     onClosed: () => {},
   });
   evidence.reached.push("native Host source and desktop subscription");

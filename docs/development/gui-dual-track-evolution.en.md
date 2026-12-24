@@ -74,14 +74,17 @@ Using the new `conversation_streaming_long_item_budget_and_patch_correctness` be
 2. **Bots Workspace (~17k LOC) & Trajectory Audit (~5k LOC)**: Extract out of the desktop main shell into standalone web/entry surfaces, leaving lightweight navigation links in the desktop shell while preserving Host authority and grant contracts.
 3. **Shared Editor Shell + Separated Workflows**: Share editor primitives and `SessionCapabilities` (visibility & disabled reasons only) while keeping distinct submission/recovery workflows for existing threads, new drafts, Cloud, and SideChat V1/V2.
 
-### 3.3 Embedded Browser `browser_v1` Boundary (Mode B Preparation)
+### 3.3 Electron thin shell and browser ownership
 
-- **Electron track**: Keep existing `WebContentsView` embedded browser untouched for main desktop users.
-- **Interface narrowing & Mode B**: Split `packages/browser-automation/host-tool` + `app/src/core/native-browser-tools.ts` cleanly into tool control (lease, prepare/execute/cancel, callback ownership) vs. presentation/takeover. Future independent browser service and NSH desktop adopt **Mode B**: an independent controlled Chromium process with an optional lightweight live preview in the right pane and one-click takeover popping/docking the real Chrome window. Any switch requires dedicated verification of post-approval user preemption, focus loss during drag, stale callback after page generation change, and document grant revocation on close.
+Renderer uses the Host WebSocket for cloud sessions, resource settings and projectless preparation. Main retains file and directory pickers, single-use plugin archive tokens, provider key reveal and authorized file opening. It uses short-lived requests for workspace checks, initial project registration and installation readiness. Host owns browser tool execution. Main keeps one OS event subscription and no `ShellView` copy.
+
+The desktop bridge has 45 registered members and zero transitional business commands. `MainOsSettings` requires all twelve OS preferences after decoding the v1 response. Older libraries may omit preferences. Explicit mutes survive normalization, and an unverified snapshot cannot replace network policy.
+
+Browser changes still require separate checks for user takeover after approval, loss of focus during a drag, stale callbacks after a page generation change and revocation of document grants on close.
 
 ### 3.4 NSH Experimental Workspace & Host Integration Guardrails
 
-- `clients/nsh/` connects strictly as an **ordinary Host WebSocket protocol client** and must never call `frontend.subscribe` or spoof the Electron native frontend `source` (preventing `COMMAND_CONFLICT` in `core/host/src/workbench_frontend.rs`); Electron retains the Host lifecycle pipe and native tools.
+- `clients/nsh/` connects strictly as an **ordinary Host WebSocket protocol client** and must never call `desktop.core.subscribe` or spoof the Electron native frontend `source` (preventing `COMMAND_CONFLICT` in `core/host/src/workbench_frontend.rs`); Electron owns its OS event subscription.
 - The root and `clients/nsh/rust-toolchain.toml` both pin Rust 1.100.0. NSH keeps its own Cargo workspaces and lockfiles.
 - Added `nsh-ui-kit-isolation` and `nsh-feature-isolation` rules in `schemas/architecture-manifest.json` to block reverse imports into shell wiring, transports, Electron, or `core/host`.
 

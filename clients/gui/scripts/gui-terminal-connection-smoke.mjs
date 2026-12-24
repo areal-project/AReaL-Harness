@@ -138,8 +138,6 @@ function terminalOwner(sourceId, windowEpoch) {
       home:config.home,
       sourceId:config.sourceId,
       launch:config.options,
-      onCallback:()=>Promise.reject(new Error("No browser owner")),
-      onEvent:()=>{},
       onClosed:()=>{},
     }).then(async transport=>{
       await client.connect(config.home);

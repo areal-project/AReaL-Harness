@@ -361,6 +361,31 @@ def lifecycle_writes(source, retirement=False):
             yield source.count("\n", 0, offset) + 1, call
 
 
+THIN_SHELL_RULE = {
+    "id": "desktop-os-events-only",
+    "owner": "clients/gui/app",
+    "reason": "Main owns one OS event subscription. Host and Renderer own tools and ShellView.",
+}
+
+
+def desktop_streams(source, native_transport):
+    forbidden = {
+        "desktop.core.callback",
+        "core.callback",
+        "onCallback",
+        "ShellView",
+        "shell.subscribe",
+        "shell.snapshot",
+    }
+    subscribed = False
+    for token, pos in js_tokens(source):
+        name = JS_ESCAPE.sub(decode_escape, token[1:-1]) if token[0] in ("'", '"', "`") else token
+        if name == "desktop.core.subscribe" and native_transport and not subscribed:
+            subscribed = True
+        elif name in forbidden or name == "desktop.core.subscribe":
+            yield source.count("\n", 0, pos) + 1, name
+
+
 def lifecycle_violations(root):
     for directory in (
         "clients/gui/app/src",
@@ -375,7 +400,11 @@ def lifecycle_violations(root):
             ):
                 continue
             retirement = path == root / "clients/gui/packages/client/src/node/gui-source.ts"
-            for line, call in lifecycle_writes(path.read_text(errors="replace"), retirement):
+            source = path.read_text(errors="replace")
+            native = path == root / "clients/gui/app/src/core/native-host-transport.ts"
+            for line, name in desktop_streams(source, native):
+                yield violation(THIN_SHELL_RULE, path.relative_to(root), line=line, dependency=name)
+            for line, call in lifecycle_writes(source, retirement):
                 yield violation(LIFECYCLE_RULE, path.relative_to(root), line=line, dependency=call)
 
 

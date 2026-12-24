@@ -1,4 +1,4 @@
-//! 本机Main附件复用同一Core租约；订阅断开撤销工具宿主与专用连接。
+//! Main 只订阅系统事件。旧客户端显式申请的 Core 租约仍随原订阅断开撤销。
 use super::*;
 use crate::server::browser_service::BrowserProvider;
 fn exact(value: &Value, keys: &[&str]) -> Result<()> {
@@ -17,7 +17,6 @@ pub(super) struct Frontend {
     options: Value,
     events: mpsc::Sender<Value>,
     leases: BTreeMap<String, String>,
-    callbacks: BTreeMap<String, oneshot::Sender<Result<Value>>>,
 }
 impl Connections {
     pub(crate) async fn frontend_browser_lease(
@@ -241,7 +240,6 @@ impl Connections {
                 options,
                 events,
                 leases: BTreeMap::new(),
-                callbacks: BTreeMap::new(),
             },
         );
         host.changed();
@@ -306,82 +304,7 @@ impl Connections {
             self.frontend_disconnect(&connection);
         }
     }
-    pub(crate) async fn frontend_callback(
-        &self,
-        host: &Host,
-        project: &str,
-        lease: &str,
-        method: &str,
-        params: &Value,
-        core_request_id: &Value,
-    ) -> Option<Result<Value>> {
-        let selected = self
-            .frontends
-            .borrow()
-            .iter()
-            .find(|(_, frontend)| frontend.leases.get(lease).is_some_and(|id| id == project))
-            .map(|(id, frontend)| (id.clone(), frontend.source.clone(), frontend.events.clone()));
-        let (attachment, source, sender) = selected?;
-        let identity = match self.workbench_identity(host, project, lease) {
-            Ok(identity) => identity,
-            Err(error) => return Some(Err(error)),
-        };
-        let target = (|| -> Result<(String, std::path::PathBuf)> {
-            let alias =
-                super::super::workbench_route::backend_project_alias(host, &source, project)?;
-            let home = super::super::library_store::source_home(host, &source)?;
-            let rows = super::super::worktree_catalog::saved_projects(&home)?;
-            let logical = rows
-                .iter()
-                .find(|row| row["id"] == alias)
-                .and_then(|row| row["logicalProjectId"].as_str())
-                .unwrap_or(&alias)
-                .to_owned();
-            let workspace = host
-                .slots
-                .borrow()
-                .get(project)
-                .context("RESOURCE_UNAVAILABLE")?
-                .registration
-                .workspace
-                .clone();
-            Ok((logical, workspace))
-        })();
-        let (logical, workspace) = match target {
-            Ok(target) => target,
-            Err(error) => return Some(Err(error)),
-        };
-        let request = uuid::Uuid::new_v4().to_string();
-        let (send, receive) = oneshot::channel();
-        {
-            let mut frontends = self.frontends.borrow_mut();
-            let frontend = frontends.get_mut(&attachment)?;
-            if frontend.callbacks.len() >= 64 {
-                return Some(Err(unavailable()));
-            }
-            frontend.callbacks.insert(request.clone(), send);
-        }
-        let event = json!({"attachmentId":attachment,"event":{"event":"core.callback","requestId":request,"coreRequestId":core_request_id,"projectId":project,"lease":lease,"coreInstanceId":identity.0,"coreGeneration":identity.1,"connectionId":identity.2,"sourceId":source,"guiProjectId":logical,"workspacePath":workspace,"method":method,"params":params}});
-        let sent = sender.send(event).await;
-        let deadline =
-            if method == "item/tool/call" && params["arguments"]["operation"] == "command" {
-                Duration::from_secs(128)
-            } else {
-                Duration::from_secs(62)
-            };
-        let result = if sent.is_err() {
-            Err(unavailable())
-        } else {
-            match tokio::time::timeout(deadline, receive).await {
-                Ok(Ok(result)) => result,
-                _ => Err(unavailable()),
-            }
-        };
-        if let Some(frontend) = self.frontends.borrow_mut().get_mut(&attachment) {
-            frontend.callbacks.remove(&request);
-        }
-        Some(result)
-    }
+    // v1 保留迟到回执的校验和响应形状。Host 已不向桌面派发工具请求。
     pub(crate) fn frontend_reply(&self, params: &Value) -> Result<Value> {
         exact(params, &["attachmentId", "requestId", "result", "error"])?;
         ensure!(
@@ -393,24 +316,9 @@ impl Connections {
             ensure!(error["message"].is_string(), "INVALID_PARAMS");
         }
         let id = params["attachmentId"].as_str().context("INVALID_PARAMS")?;
-        let request = params["requestId"].as_str().context("INVALID_PARAMS")?;
-        let send = self
-            .frontends
-            .borrow_mut()
-            .get_mut(id)
-            .context("FORBIDDEN")?
-            .callbacks
-            .remove(request);
-        let received = send.is_some();
-        if let Some(send) = send {
-            let reply = if params.get("error").is_some() {
-                Err(unavailable())
-            } else {
-                Ok(params["result"].clone())
-            };
-            let _ = send.send(reply);
-        }
-        Ok(json!({"received":received}))
+        ensure!(params["requestId"].is_string(), "INVALID_PARAMS");
+        ensure!(self.frontends.borrow().contains_key(id), "FORBIDDEN");
+        Ok(json!({"received":false}))
     }
     pub(crate) async fn frontend_desktop_command(
         &self,
@@ -809,7 +717,7 @@ mod tests {
         .unwrap();
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn native_main_uses_independent_callback_socket_and_revokes_original_lease() {
+    async fn unsupported_tool_fails_without_frontend_reply_and_original_lease_is_revoked() {
         tokio::task::LocalSet::new().run_until(async {
             tokio::time::timeout(Duration::from_secs(10),async {
                 let root=tempfile::tempdir().unwrap();let mut host=super::super::super::schedules::tests::fixture(root.path());
@@ -839,7 +747,7 @@ mod tests {
                                 else if index==0 {socket.send(Message::Text(json!({"id":frame["id"],"result":{"alive":true}}).to_string().into())).await.unwrap();}
                                 else if frame["method"]=="areal/capabilities" {socket.send(Message::Text(json!({"id":frame["id"],"result":{"features":{"browserToolAttachment":true},"browserToolBundles":[{"bundleId":"areal.browser.v1"}]}}).to_string().into())).await.unwrap();}
                                 else if frame["method"]=="areal/server/status" {original=frame["id"].clone();socket.send(Message::Text(json!({"id":17,"method":"item/tool/call","params":{"tool":"js"}}).to_string().into())).await.unwrap();}
-                                else {assert_eq!(frame["id"],17);assert_eq!(frame["result"],json!({"handled":true}));socket.send(Message::Text(json!({"id":original,"result":{"alive":true}}).to_string().into())).await.unwrap();}
+                                else {assert_eq!(frame["id"],17);assert_eq!(frame["error"]["code"],-32001);socket.send(Message::Text(json!({"id":original,"result":{"alive":true}}).to_string().into())).await.unwrap();}
                             }
                         });
                     }
@@ -859,12 +767,12 @@ mod tests {
                 let lease=attached["lease"].as_str().unwrap().to_owned();
                 let session=host.schedules.connections.terminals.borrow()[&lease].clone();
                 assert_eq!(host.schedules.connections.terminals.borrow().len(),1);
-                let (mut calls,mut call_writer)=host_socket(host.clone()).await;let (mut replies,mut reply_writer)=host_socket(host.clone()).await;
+                let (mut calls,mut call_writer)=host_socket(host.clone()).await;
                 send(&mut call_writer,"call","desktop.core.call",json!({"attachmentId":attachment,"call":"core.request","params":{"sourceId":source_id,"projectId":"project","lease":lease,"method":"areal/server/status","params":{}}})).await;
-                let event=crate::wire::read(&mut events).await.unwrap().unwrap();assert_eq!(event["method"],"desktop.core.event");assert_eq!(event["params"]["event"]["coreRequestId"],17);assert_eq!(event["params"]["event"]["coreInstanceId"],"fixture-core");assert_eq!(event["params"]["event"]["coreGeneration"],"generation");assert_eq!(event["params"]["event"]["connectionId"],session.connection_id);assert_eq!(event["params"]["event"]["sourceId"],source_id);assert_eq!(event["params"]["event"]["guiProjectId"],execution_alias);assert_eq!(event["params"]["event"]["workspacePath"],json!(session.service.identity.workspace));
-                send(&mut reply_writer,"reply","desktop.core.callback",json!({"attachmentId":attachment,"requestId":event["params"]["event"]["requestId"],"result":{"handled":true}})).await;
-                assert_eq!(crate::wire::read(&mut replies).await.unwrap().unwrap()["result"]["received"],true);
+                // 不读事件也不回复，原请求必须在测试限时内自行完成。
                 assert_eq!(crate::wire::read(&mut calls).await.unwrap().unwrap()["result"]["result"]["alive"],true);
+                send(&mut call_writer,"late","desktop.core.callback",json!({"attachmentId":attachment,"requestId":"retired","result":{}})).await;
+                assert_eq!(crate::wire::read(&mut calls).await.unwrap().unwrap()["result"]["received"],false);
                 assert!(!shared.closed.get());
                 let mut closed_events=session.events.subscribe();
                 event_writer.shutdown().await.unwrap();drop(events);drop(event_writer);
@@ -872,7 +780,7 @@ mod tests {
                 loop {if closed_events.recv().await.unwrap().value["method"]=="host/connectionClosed"{break;}}
                 assert!(host.schedules.connections.frontends.borrow().is_empty());
                 assert_eq!(shared.request("areal/server/status",json!({})).await.unwrap()["alive"],true);
-                assert!(!shared.closed.get());shared.close();core.await.unwrap();drop(call_writer);drop(reply_writer);
+                assert!(!shared.closed.get());shared.close();core.await.unwrap();drop(call_writer);
             }).await.unwrap();
         }).await;
     }

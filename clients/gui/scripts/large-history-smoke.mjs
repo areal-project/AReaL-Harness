@@ -194,10 +194,6 @@ try {
     sourceId: source.sourceId,
     launch: launch.options,
     environmentCredentials: source.environmentCredentials,
-    onCallback: () => {
-      throw new Error("History fixture must not require a native tool");
-    },
-    onEvent() {},
     onClosed() {},
   });
   ({ projectId: sourceProjectId } = await main.call("worktree.project.add", { root: workspace }));

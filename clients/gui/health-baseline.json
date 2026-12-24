@@ -17,7 +17,7 @@
     "owner": "app/src packages ../../schemas"
   },
   "mainSourceLines": {
-    "value": 24236,
+    "value": 9819,
     "direction": "down",
     "owner": "app/src"
   },
@@ -138,7 +138,7 @@
     "app/src/core/desktop-executables.cjs": 0,
     "app/src/core/desktop-ipc.cjs": 120,
     "app/src/core/external-cua.cjs": 0,
-    "app/src/core/file-open.cjs": 291,
+    "app/src/core/file-open.cjs": 158,
     "app/src/core/gui-resource-contract.cjs": 0,
     "app/src/core/host-lifecycle.cjs": 0,
     "app/src/core/host-prerequisites.cjs": 90,
@@ -146,10 +146,11 @@
     "app/src/core/legacy-desktop-recovery.cjs": 0,
     "app/src/core/legacy-service-cancel.cjs": 0,
     "app/src/core/lifecycle.cjs": 0,
-    "app/src/core/main.cjs": 1834,
+    "app/src/core/main.cjs": 830,
     "app/src/core/mcp-apps-images.cjs": 0,
     "app/src/core/mcp-form-resources.cjs": 245,
     "app/src/core/menu-bar.cjs": 68,
+    "app/src/core/native-host-transport.ts": 143,
     "app/src/core/plugin-archives.cjs": 62,
     "app/src/core/preload.cjs": 309,
     "app/src/core/preview-native/actions.cjs": 756,
@@ -190,7 +191,7 @@
     "app/src/core/proxy-relay.cjs": 0,
     "app/src/core/relay-legacy-guard.cjs": 0,
     "app/src/core/service-control.cjs": 0,
-    "app/src/core/service-client.cjs": 1575,
+    "app/src/core/service-client.cjs": 1101,
     "app/src/core/service-command-compatibility.cjs": 47,
     "app/src/core/service-config.cjs": 85,
     "app/src/core/service-connection.cjs": 0,
@@ -868,7 +869,7 @@
     "app/src/update/package-users.cjs": "Electron application update installation, Squirrel readiness and package occupancy"
   },
   "mainBusinessLines": {
-    "value": 7557,
+    "value": 5381,
     "direction": "down",
     "owner": "app/src"
   },

@@ -74,14 +74,17 @@
 2. **Bots 工作台（`renderer/src/bots/` + `host-bots.ts` + `bots-workspace.css`，~1.7 万行）与 Trajectory 审计台（`renderer/src/trajectory/` + `ModelTrajectoryPane.tsx`，~0.5 万行）**：剥离出桌面主壳，改为独立网页/独立入口，桌面主壳仅保留受控跳转；权威状态与 Host 授权契约保持不变。
 3. **单一编辑外壳 + 分离 Workflow**：保留共享编辑输入原语与 `SessionCapabilities`（只管展示与禁用原因），把现有 Thread、新建草稿、Cloud、SideChat V1/V2 的不同提交与恢复状态机拆为独立 Workflow。
 
-### 3.3 内置浏览器 `browser_v1` 边界（形态 B 预备）
+### 3.3 Electron 薄壳与浏览器归属
 
-- **Electron 主力线**：继续保留现有 `WebContentsView` 真内嵌体验，不中断主力用户工作流。
-- **接口收窄与形态 B 演进**：以 `packages/browser-automation/host-tool` 与 `app/src/core/native-browser-tools.ts` 为界，拆清「工具控制层（租约、prepare/execute/cancel、回调归属）」与「呈现/人工接管层」。未来面向独立浏览器服务与 NSH 桌面端采用**形态 B**：底层运行独立受控 Chromium，右栏按需展示轻量实时画面预览，用户点接管时切出或吸边停靠真实 Chrome 窗口。任何浏览器形态切换均须单独验收「批准后用户抢占、拖动中失焦、页面换代旧回调、关闭后文档授权撤销」四项硬场景。
+Renderer 通过 Host WebSocket 处理云会话、资源设置与无项目会话准备。Main 保留文件和目录选择器、一次性插件包票据、供应商密钥显示及授权后的文件打开，并用短连接核对工作区、登记初始项目和检查安装条件。Host 负责浏览器工具执行。Main 只保留一条系统事件订阅，不复制 `ShellView`。
+
+桌面桥登记 45 个成员，过渡业务命令为零。v1 响应解码后，`MainOsSettings` 的十二项系统偏好均为必填。旧资料库可以缺少偏好，补齐默认值时保留用户显式静音设置，未经验证的快照不能覆盖网络策略。
+
+浏览器形态变化时仍须分别验证批准后的用户抢占、拖动中失焦、页面换代后的迟到回调，以及关闭时撤销文档授权。
 
 ### 3.4 NSH 实验目录与 Host 接入红线
 
-- `clients/nsh/` 作为普通 Host WebSocket 协议客户端接入，**禁止调用 `frontend.subscribe` 或伪造 Electron 原生前端 `source`**（避免触发 `core/host/src/workbench_frontend.rs` 的 `COMMAND_CONFLICT` 冲突），生命周期管道与原生工具继续由原 Electron 独占。
+- `clients/nsh/` 作为普通 Host WebSocket 协议客户端接入，**禁止调用 `desktop.core.subscribe` 或伪造 Electron 原生前端 `source`**（避免触发 `core/host/src/workbench_frontend.rs` 的 `COMMAND_CONFLICT` 冲突），Electron 独占本端系统事件订阅。
 - 主仓与 `clients/nsh/rust-toolchain.toml` 均锁定 Rust 1.100.0。NSH 仍使用独立的 Cargo 工作区和锁文件。
 - 已在 `schemas/architecture-manifest.json` 注册 `nsh-ui-kit-isolation` 与 `nsh-feature-isolation` 两条规则，阻断 `ui-kit` / `features/*` 反向依赖壳层、传输层、Electron 或 `core/host`。
 

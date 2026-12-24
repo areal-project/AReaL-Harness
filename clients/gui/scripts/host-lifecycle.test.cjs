@@ -215,6 +215,7 @@ async function fixture(
     hostId,
     generation,
     calls,
+    sockets,
     operations,
     backend,
     receipt,
@@ -796,149 +797,108 @@ test("automatic initialization resumes after a definitively refused Host stop", 
   );
 });
 
-test("native Main handles Host-created leases on independent callback socket", async (t) => {
+test("Main keeps one read-only event socket and closes each authenticated RPC", async (t) => {
   const f = await fixture(t);
-  const {
-    createNativeHostTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  let eventSocket, callSocket;
-  const reply = Promise.withResolvers();
-  const frame = {
-    event: "core.callback",
-    requestId: "host-request",
-    coreRequestId: 17,
-    projectId: "project",
-    lease: "host-created-lease",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    sourceId: "source",
-    connectionId: "original-connection",
-    guiProjectId: "logical",
-    workspacePath: f.root,
-    method: "item/tool/call",
-    params: { tool: "js" },
-  };
+  let events;
+  const closed = [];
   f.setHandler(async (request, socket) => {
     if (request.method === "desktop.core.subscribe") {
-      eventSocket = socket;
-      return { attachmentId: "attachment" };
+      events = socket;
+      return { attachmentId: "native" };
     }
-    if (request.method === "desktop.core.call") {
-      callSocket = socket;
-      eventSocket.write(
+    assert.notEqual(socket, events);
+    assert.equal(request.params.attachmentId, "native");
+    closed.push(once(socket, "close"));
+    return { root: f.root, executionProjectId: "project" };
+  });
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
+  f.backend.status.connected = true;
+  assert.equal(f.sockets.size, 1);
+  await f.backend.resolveWorkspace("project");
+  await f.backend.command("projectless", { operation: "directory", path: f.root });
+  await Promise.all(closed);
+  assert.deepEqual([...f.sockets], [events]);
+  assert.deepEqual(
+    f.calls.map(({ method }) => method),
+    ["hello", "desktop.core.subscribe", "hello", "desktop.core.call", "hello", "desktop.command"],
+  );
+  const notice = Promise.withResolvers();
+  f.backend.onNotification = notice.resolve;
+  events.write(
+    JSON.stringify({
+      version: 1,
+      method: "desktop.core.event",
+      params: {
+        attachmentId: "native",
+        event: { event: "host.notice", notice: { id: "one" } },
+      },
+    }) + "\n",
+  );
+  assert.deepEqual(await notice.promise, { id: "one" });
+});
+
+test(
+  "an unexpected callback revokes the attachment and leaves an in-flight import unknown",
+  { timeout: 5000 },
+  async (t) => {
+    const f = await fixture(t);
+    let events;
+    const requestId = randomUUID();
+    f.setHandler(async (request, socket) => {
+      if (request.method === "desktop.core.subscribe") {
+        events = socket;
+        return { attachmentId: "native" };
+      }
+      assert.equal(request.method, "desktop.command");
+      assert.equal(request.params.command.request.requestId, requestId);
+      const closed = once(socket, "close");
+      events.write(
         JSON.stringify({
           version: 1,
           method: "desktop.core.event",
-          params: { attachmentId: "attachment", event: frame },
+          params: {
+            attachmentId: "native",
+            event: { event: "core.callback", requestId: "unexpected" },
+          },
         }) + "\n",
       );
-      return await reply.promise;
-    }
-    assert.equal(request.method, "desktop.core.callback");
-    assert.notEqual(socket, callSocket);
-    assert.notEqual(socket, eventSocket);
-    assert.deepEqual(request.params, {
-      attachmentId: "attachment",
-      requestId: "host-request",
-      result: { handled: true },
+      await closed;
+      return {};
     });
-    reply.resolve({ result: { alive: true } });
-    return { received: true };
-  });
-  const transport = await createNativeHostTransport({
-    home: f.hostHome,
-    sourceId: "source",
-    launch: {},
-    onCallback: async (received, signal) => {
-      assert.deepEqual(received, frame);
-      assert.equal(signal.aborted, false);
-      return { handled: true };
-    },
-    onEvent: () => {},
-    onClosed: () => {},
-  });
-  t.after(() => transport.close());
-  assert.deepEqual(
-    await transport.call("core.request", { projectId: "project", lease: frame.lease }),
-    { result: { alive: true } },
-  );
-});
-
-test("native callback cancellation binds the original lease and request", async (t) => {
-  const f = await fixture(t);
-  const {
-    createNativeHostTransport,
-  } = require("../app/src/core/generated/native-host-transport.cjs");
-  let eventSocket;
-  const started = Promise.withResolvers(),
-    cancelled = Promise.withResolvers(),
-    answered = Promise.withResolvers(),
-    observed = Promise.withResolvers();
-  f.setHandler(async (request, socket) => {
-    if (request.method === "desktop.core.subscribe") {
-      eventSocket = socket;
-      return { attachmentId: "attachment" };
-    }
-    assert.equal(request.method, "desktop.core.callback");
-    assert.deepEqual(request.params.error, { message: "Desktop tool unavailable" });
-    answered.resolve();
-    return { received: true };
-  });
-  const transport = await createNativeHostTransport({
-    home: f.hostHome,
-    sourceId: "source",
-    launch: {},
-    onCallback: async (_, signal) => {
-      started.resolve(signal);
-      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-      cancelled.resolve();
-      return { lateSuccess: true };
-    },
-    onEvent: () => observed.resolve(),
-    onClosed: () => {},
-  });
-  t.after(() => transport.close());
-  const emit = (event) =>
-    eventSocket.write(
-      JSON.stringify({
-        version: 1,
-        method: "desktop.core.event",
-        params: { attachmentId: "attachment", event },
-      }) + "\n",
+    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+    t.after(() => f.backend.shutdown());
+    f.backend.status.connected = true;
+    await assert.rejects(
+      f.backend.command("manage", {
+        operation: "pluginArchiveImport",
+        requestId,
+        projectId: "project",
+        path: join(f.root, "plugin.zip"),
+        expectedRevision: 0,
+      }),
+      { requestId, submissionUnknown: true },
     );
-  emit({
-    event: "core.callback",
-    requestId: "callback",
-    coreRequestId: 17,
-    projectId: "project",
-    lease: "original",
-    coreInstanceId: "core",
-    coreGeneration: "generation",
-    sourceId: "source",
-    connectionId: "connection",
-    guiProjectId: "logical",
-    workspacePath: f.root,
-    method: "item/tool/call",
-    params: {},
-  });
-  const signal = await started.promise;
-  emit({
-    event: "core.event",
-    lease: "other",
-    method: "areal/tool/cancelled",
-    params: { requestId: 17 },
-  });
-  await observed.promise;
-  assert.equal(signal.aborted, false);
-  emit({
-    event: "core.event",
-    lease: "original",
-    method: "areal/tool/cancelled",
-    params: { requestId: 17 },
-  });
-  await cancelled.promise;
-  await answered.promise;
-  assert.equal(transport.closed, false);
+    assert.equal(f.backend.status.connected, false);
+    assert.deepEqual(
+      f.calls.map((q) => q.method),
+      ["hello", "desktop.core.subscribe", "hello", "desktop.command"],
+    );
+  },
+);
+
+test("native RPC refuses a new Host generation before sending an operation", async (t) => {
+  const f = await fixture(t);
+  f.setHandler(async () => ({ attachmentId: "native" }));
+  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
+  t.after(() => f.backend.closeNativeHost());
+  f.backend.status.connected = true;
+  await f.setGeneration(randomUUID());
+  await assert.rejects(f.backend.resolveWorkspace("project"), { code: "HOST_IDENTITY_CHANGED" });
+  assert.equal(
+    f.calls.some((q) => q.method === "desktop.core.call"),
+    false,
+  );
 });
 
 test("initial workspace registers through the native Host without a Node projection", async (t) => {
@@ -998,9 +958,9 @@ test("cross-generation native reconnect fails closed when old Host exit is uncon
   assert.equal(f.backend.desktopOwner.target.generation, oldGeneration);
 });
 
-test("projectless preparations use the native source without a Node connection", async (t) => {
+test("projectless picker submits the selected directory through the native source", async (t) => {
   const f = await fixture(t);
-  const request = { operation: "prepare", requestId: randomUUID() };
+  const request = { operation: "directory", path: f.root };
   f.setHandler(async (frame) => {
     if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
     assert.equal(frame.method, "desktop.command");
@@ -1019,7 +979,7 @@ test("projectless preparations use the native source without a Node connection",
   });
 });
 
-test("a selected plugin archive imports on the persistent native source without Node", async (t) => {
+test("a selected plugin archive imports through a one-shot RPC without Node", async (t) => {
   const f = await fixture(t);
   const { PluginArchives } = require("../app/src/core/plugin-archives.cjs");
   const requestId = randomUUID();
@@ -1139,12 +1099,11 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   f.backend.status.connected = true;
   await assert.rejects(
     f.backend.command("manage", {
-      operation: "taskDraftSend",
+      operation: "pluginArchiveImport",
       projectId: "project",
-      threadId: "thread",
+      path: join(f.root, "plugin.zip"),
+      expectedRevision: 0,
       requestId,
-      text: "Adjust weekdays",
-      timeZone: "Asia/Shanghai",
     }),
     {
       code: "TASK_REJECTED",
@@ -1155,82 +1114,26 @@ test("a native Core rejection keeps its original ID and no-mutation outcome", as
   );
 });
 
-test("resource settings use the native source without a Node connection", async (t) => {
+test("Main cannot forward Renderer-owned Host commands", async (t) => {
   const f = await fixture(t);
-  const request = { operation: "skills", scope: "user" };
-  const response = { revision: 0, data: [], customDeployment: false };
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
-    assert.deepEqual(frame.params, {
-      attachmentId: "attachment",
-      command: { command: "resources", request },
-    });
-    return response;
-  });
+  f.setHandler(async () => ({ attachmentId: "native" }));
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.command("resources", request), response);
+  for (const [command, operation] of [
+    ["cloud", "status"],
+    ["cloudSession", "create"],
+    ["resources", "skills"],
+    ["prepareCreator", "prepare"],
+    ["projectless", "prepare"],
+    ["manage", "processStart"],
+  ])
+    await assert.rejects(f.backend.command(command, { operation }), { code: "FORBIDDEN" });
+  assert.deepEqual(
+    f.calls.map((q) => q.method),
+    ["hello", "desktop.core.subscribe"],
+  );
 });
-
-test("Skill Creator preparation uses native Host without a Node connection", async (t) => {
-  const f = await fixture(t);
-  const request = { projectId: "project", profile: { id: "standard", revision: "v2" } };
-  const response = {
-    projectId: "project",
-    profile: request.profile,
-    skill: {
-      id: "openai-skill-creator",
-      revision: "pinned",
-      name: "Skill Creator",
-      description: "Create skills",
-    },
-    provenance: {
-      upstream: "https://github.com/openai/skills",
-      revision: "upstream",
-      contentDigest: "digest",
-    },
-  };
-  f.setHandler(async (frame) => {
-    if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-    assert.equal(frame.method, "desktop.command");
-    assert.deepEqual(frame.params, {
-      attachmentId: "attachment",
-      command: { command: "prepareCreator", request },
-    });
-    return response;
-  });
-  await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-  t.after(() => f.backend.closeNativeHost());
-  f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.command("prepareCreator", request), response);
-});
-
-for (const [command, call, request, response] of [
-  ["cloud", "cloud.settings", { operation: "status" }, { baseURL: "", tokenConfigured: false }],
-  [
-    "cloudSession",
-    "cloud.session",
-    { operation: "create", projectId: "project", requestId: "creation" },
-    { threadId: "thread", sessionId: "creation" },
-  ],
-]) {
-  test(`${command} uses the native source without a Node connection`, async (t) => {
-    const f = await fixture(t);
-    f.setHandler(async (frame) => {
-      if (frame.method === "desktop.core.subscribe") return { attachmentId: "attachment" };
-      assert.equal(frame.method, "desktop.core.call");
-      assert.equal(frame.params.call, call);
-      assert.deepEqual(frame.params.params, request);
-      return response;
-    });
-    await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
-    t.after(() => f.backend.closeNativeHost());
-    f.backend.status.connected = true;
-    assert.deepEqual(await f.backend.command(command, request), response);
-  });
-}
 
 test("quit waits for the window cleanup receipt, including an in-flight start", async (t) => {
   const { backend } = await fixture(t);
@@ -1280,7 +1183,9 @@ test("native attachment verifies Host and settings without a second shell subscr
   t.after(() => f.backend.closeNativeHost());
   const snapshot = f.backend.snapshot();
   assert.equal(snapshot.networkSettingsVerified, true);
-  assert.deepEqual(snapshot.library.settings, settings);
+  const { DEFAULT_SNAP_SHOT_SETTINGS } = require("@areal/workbench/desktop-contract/snapshots");
+  const defaults = { fileOpenTarget: "system", snapShot: DEFAULT_SNAP_SHOT_SETTINGS };
+  assert.deepEqual(snapshot.library.settings, { ...defaults, ...settings });
   const changed = Promise.withResolvers();
   f.backend.onChange = changed.resolve;
   const next = { ...settings, taskNotifications: true, turnNotifications: "always" };
@@ -1292,7 +1197,7 @@ test("native attachment verifies Host and settings without a second shell subscr
     }) + "\n",
   );
   await changed.promise;
-  assert.deepEqual(f.backend.snapshot().library.settings, next);
+  assert.deepEqual(f.backend.snapshot().library.settings, { ...defaults, ...next });
   assert.deepEqual(snapshot.verifiedDesktopHost, { hostId: f.hostId, generation: f.generation });
   assert.equal("projects" in snapshot, false);
   assert.equal(
@@ -1319,7 +1224,7 @@ test("workspace resolution refuses a late reply after attachment replacement", a
   await assert.rejects(f.backend.resolveWorkspace("original"), /尚未确认/);
 });
 
-test("Main resource and service status reads use native Host without a Node connection", async (t) => {
+test("Main checks service status for install over native Host RPC", async (t) => {
   const f = await fixture(t);
   const rows = [
     {
@@ -1351,9 +1256,8 @@ test("Main resource and service status reads use native Host without a Node conn
   await f.backend.connectNativeHost({ home: f.hostHome, sourceId: "source" }, {});
   t.after(() => f.backend.closeNativeHost());
   f.backend.status.connected = true;
-  assert.deepEqual(await f.backend.resources({ operation: "inspect", includeTasks: true }), rows);
   assert.deepEqual(await f.backend.serviceStatus(), status);
-  assert.deepEqual(operations, ["inspect", "status"]);
+  assert.deepEqual(operations, ["status"]);
 });
 
 test("native update readiness observes Host resources and treats missing observations as busy", async (t) => {

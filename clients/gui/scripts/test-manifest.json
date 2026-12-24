@@ -137,6 +137,7 @@
   },
   {
     "script": "test:service-connection",
+    "testFiles": ["scripts/support/lifecycle-fault-matrix.mts"],
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["service", "lifecycle"],

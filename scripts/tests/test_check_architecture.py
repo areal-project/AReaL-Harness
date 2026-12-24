@@ -24,6 +24,25 @@ class ArchitectureTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
+    def test_main_cannot_reopen_reverse_callbacks_or_project_shell(self):
+        app = "clients/gui/app/src/core/"
+        self.write(
+            app + "native-host-transport.ts",
+            """
+            events.request("desktop.core.subscribe", {});
+            second.request('desktop.core.subscribe', {});
+            replies.request('desktop.core.callback', {});
+            // shell.subscribe
+        """,
+        )
+        self.write(app + "main.cjs", 'client.request("shell.subscribe", {});')
+        self.write("clients/gui/packages/client/src/node/extra.ts", "let state: ShellView;")
+        self.write(app + "fixture.test.cjs", 'client.request("desktop.core.callback", {});')
+        self.assertCountEqual(
+            [row["dependency"] for row in architecture.lifecycle_violations(self.root)],
+            ["desktop.core.subscribe", "desktop.core.callback", "shell.subscribe", "ShellView"],
+        )
+
     def test_host_lifecycle_has_no_desktop_writer(self):
         app = "clients/gui/app/src/core/"
         node = "clients/gui/packages/client/src/node/"

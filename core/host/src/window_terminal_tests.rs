@@ -98,6 +98,53 @@ async fn window(f: &Fixture, profile: &Path, client: &str, epoch: u64) -> Client
 fn start(alias: &str, id: &str, cols: u32) -> Value {
     json!({"version":1,"method":"manage.command","id":id,"commandId":uuid::Uuid::new_v4(),"params":{"guiOwned":true,"operation":"processStart","threadId":"t","projectId":alias,"requestId":id,"tty":true,"argv":["/bin/sh"],"cols":cols,"rows":24,"lifetime":"thread"}})
 }
+// 同时覆盖当前租约持有人和试图跨窗口接管的连接。
+async fn assert_desktop_process_routes_forbidden(
+    socket: &mut ClientSocket,
+    alias: &str,
+    original: &str,
+) {
+    for op in [
+        "processes",
+        "process",
+        "processWait",
+        "processOutput",
+        "processSubmission",
+        "processWrite",
+        "processResize",
+        "processCloseStdin",
+        "processTerminate",
+        "processStart",
+    ] {
+        let mut request = json!({"projectId":alias,"threadId":"t","operation":op,"requestId":uuid::Uuid::new_v4()});
+        if op == "processStart" {
+            request["tty"] = json!(true);
+            request["terminal"] = json!(true);
+        } else {
+            request["id"] = json!(original);
+        }
+        write(socket,json!({"version":1,"id":"bypass","method":"desktop.command","params":{"command":"manage","request":request}})).await;
+        let reply = read(socket).await;
+        assert_eq!(reply["error"]["code"], "FORBIDDEN", "{op}: {reply}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn desktop_command_forbids_all_process_operations_even_for_current_window() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start().await;
+            let (_, profile, _, alias) = gui_project(&f).await;
+            let mut socket = window(&f, &profile, &uuid::Uuid::new_v4().to_string(), 1).await;
+            assert_desktop_process_routes_forbidden(
+                &mut socket,
+                &alias,
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .await;
+        })
+        .await;
+}
 #[tokio::test(flavor = "current_thread")]
 async fn ticket_window_reconnect_grace_expiry_and_concurrent_start_settlement() {
     tokio::task::LocalSet::new()
@@ -172,29 +219,7 @@ async fn check_windows() {
     drop(first);
     let mut resumed = window(&f, &profile, &client, 1).await;
     let mut next = window(&f, &profile, &client, 2).await;
-    for op in [
-        "processes",
-        "process",
-        "processWait",
-        "processOutput",
-        "processSubmission",
-        "processWrite",
-        "processResize",
-        "processCloseStdin",
-        "processTerminate",
-        "processStart",
-    ] {
-        let mut request = json!({"projectId":alias,"threadId":"t","operation":op,"requestId":uuid::Uuid::new_v4()});
-        if op == "processStart" {
-            request["tty"] = json!(true);
-            request["terminal"] = json!(true);
-        } else {
-            request["id"] = json!(original);
-        }
-        write(&mut next,json!({"version":1,"id":"bypass","method":"desktop.command","params":{"command":"manage","request":request}})).await;
-        let reply = read(&mut next).await;
-        assert_eq!(reply["error"]["code"], "FORBIDDEN", "{op}: {reply}");
-    }
+    assert_desktop_process_routes_forbidden(&mut next, &alias, &original).await;
     let mut unbound = start(&alias, &uuid::Uuid::new_v4().to_string(), 80);
     unbound["params"].as_object_mut().unwrap().remove("argv");
     unbound["params"]["guiOwned"] = json!(false);

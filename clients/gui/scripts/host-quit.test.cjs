@@ -154,7 +154,8 @@ function quitFixture(overrides = {}) {
     announceWindowOpened: () => events.push({ channel: "opened" }),
     settleWindow: async (ownerWin, deadline) => customSettleWindow(ownerWin, deadline),
     getBackend: () =>
-      overrides.noBackend
+      overrides.backend ??
+      (overrides.noBackend
         ? undefined
         : {
             desktopOwner: {
@@ -181,7 +182,7 @@ function quitFixture(overrides = {}) {
               shutdownCalls++;
             },
             reportLifecycleError: overrides.reportLifecycleError ?? (() => {}),
-          },
+          }),
   });
   return {
     coordinator,
@@ -226,6 +227,49 @@ function quitFixture(overrides = {}) {
     }),
   };
 }
+
+test("application quit settles within four seconds after authenticated Host SIGKILL", async (t) => {
+  const { hostLossQuit } = require("./support/lifecycle-fault-matrix.mts");
+  const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
+  const { HostClient } = require("@areal/client/node");
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const { mkdtemp, realpath, rm } = require("node:fs/promises");
+  const { join } = require("node:path");
+  const { setTimeout: delay } = require("node:timers/promises");
+  const binary = process.env.AREAL_CORE_BIN ?? join(__dirname, "../../../target/debug/areal");
+  const home = await realpath(await mkdtemp("/tmp/ah-quit-"));
+  const host = spawn(binary, ["host", "run"], {
+    env: { HOME: home, AREAL_HARNESS_HOME: home },
+    stdio: "ignore",
+  });
+  const client = new HostClient();
+  const done = once(host, "exit");
+  t.after(async () => {
+    client.close();
+    if (host.exitCode === null && host.signalCode === null) host.kill();
+    await done;
+    await rm(home, { recursive: true, force: true });
+  });
+  const deadline = Date.now() + 15000;
+  while (!require("node:fs").existsSync(join(home, "host/host.json"))) {
+    assert.ok(host.exitCode === null && Date.now() < deadline, "isolated Host did not start");
+    await delay(25);
+  }
+  const backend = new SharedCoreBackend({
+    app: { getPath: () => home },
+    home,
+    hostHome: home,
+    guiProfile: home,
+    binary,
+  });
+  await backend.desktopOwner.connect(client, home, binary);
+  const f = quitFixture({ backend });
+  const result = await hostLossQuit(host, client.identity.pid, () => f.context.requestQuit());
+  assert.deepEqual(result, { stopped: false, quitting: true });
+  assert.ok(backend.disposed && f.context.exitReady);
+  assert.deepEqual(f.dialogs, []);
+});
 
 test("explicit stop publishes the original blocker and leaves the application running", async () => {
   const failures = [];

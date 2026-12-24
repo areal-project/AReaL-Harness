@@ -34,6 +34,10 @@ Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/g
 
 After acquiring `host.lock`, a standalone Host releases an earlier generation’s global stop intent only when the pointer matches the original operation for the same Host. A missing or corrupt operation keeps the pointer in place and blocks activation and new stops. After detaching the pointer, the Host reconciles dispatch records and matching service receipts without replaying stops. Unconfirmed targets remain fenced until settlement or proof that a service managed by the same Host has stopped or changed generation. A current-generation stop continues to block activation.
 
+After source registration, Main keeps one authenticated Unix socket for `desktop.core.subscribe`. The subscription carries `host.notice` and `host.networkSettings`. Losing it invalidates the attachment and closes its outstanding RPCs. Each native request opens a separate socket, checks the original Host identity and generation, uses the attachment ID and closes on completion. A lost reply never triggers a second submission. Renderer reads the workbench over its own Host WebSocket.
+
+Host handles `browser_v1` and `areal/browser/prepare` internally. Unsupported tools fail immediately. The v1 wire still accepts a late `desktop.core.callback` for a valid attachment and reports `received: false`. An older client can explicitly acquire a Core lease, which expires with its original attachment.
+
 Main runs the following asynchronous commands at startup, transport loss and explicit lifecycle actions. It never polls the CLI. After an app swap the new CLI negotiates the running Host’s v1 `hello` version and capabilities and uses the previous release’s control methods, including `host.stopState`, `host.updateStatus`, `host.release`, `host.stop` and `host.operation`.
 
 - `areal host ensure-running --json` verifies the runtime and attachment state. Only confirmed absence permits a detached launch. The result identifies the authorized connection target.

@@ -110,10 +110,6 @@ async function check(options, expectedPath, label, explicitSpool = false) {
       sourceId: source.sourceId,
       launch: prepared.options,
       environmentCredentials: source.environmentCredentials,
-      onCallback: async () => {
-        throw new Error("Unexpected desktop tool callback");
-      },
-      onEvent: () => {},
       onClosed: () => {},
     });
     stage = "loopback negotiation";

@@ -71,7 +71,7 @@ function isNotificationContent(value) {
 function nativeNotificationDelivery() {
   /** @type {Set<string>} */
   const seen = new Set();
-  /** @param {unknown} notice @param {Partial<import("@areal/workbench/desktop-contract/library-media").LibrarySettingValues>} settings @param {boolean} focused */
+  /** @param {unknown} notice @param {import("@areal/workbench/desktop-contract/library-media").MainOsSettings} settings @param {boolean} focused */
   return (notice, settings, focused) => {
     if (
       !isNotificationContent(notice) ||
@@ -88,7 +88,7 @@ function nativeNotificationDelivery() {
     }
     if (settings.taskNotifications === false) return;
     if (notice.kind === "completion") {
-      const policy = settings.turnNotifications ?? "unfocused";
+      const policy = settings.turnNotifications;
       if (policy === "never" || (policy === "unfocused" && focused)) return;
     }
     if (notice.kind === "approval" && settings.permissionNotifications === false) return;
