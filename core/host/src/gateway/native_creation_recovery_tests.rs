@@ -7,6 +7,9 @@ use std::{
 };
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
+#[path = "envelope_tests.rs"]
+mod envelope_tests;
+
 #[path = "native_outcome_recovery_tests.rs"]
 mod native_outcome_recovery_tests;
 
