@@ -388,6 +388,8 @@ macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要
 
 `project.models` 是仅需 `observe` 的只读方法，接受空 `params` 和仅含 `projectId` 的 `context`。返回 `{projectId,gatewayGeneration,grantRevision,serviceGeneration,models}`，最多 200 项、128 KiB；每项公开模型身份、名称、参数、能力、默认选择与凭据可用性；不公开端点、凭据引用或密钥。在线项目立即返回原连接已核验的内存目录；首次读取或模型目录版本变化时先返回 Host 本地配置目录，尚未核验的可用性保持 checking。共享 Core 连接在后台补齐模型、能力和配置档，仅原连接、代际及目录版本仍匹配时发布，并推进 `modelCatalogRevision` 触发客户端重读；读取失败在原连接内延迟重查，断连即取消。普通模型来自当前 Core 已应用目录；ChatGPT 名称、模型与可用性来自同一 source 的 Host 订阅 owner。仅已认证且目录 `checking` 时，补入当前 Core 的 `lastAcceptedModel` 和本连接已经观察的当前会话配置；候选省略 `available`，不宣称可用。此集合不恢复旧 GUI 曾加载的全部会话或跨项目历史偏好。读取前后核对授权、Gateway/Core 代际、共享连接和订阅目录；已停止项目直接解析 Host 保存的启动配置返回脱敏目录，不启动 Node 或 Core，不读取钥匙串；此时省略 `serviceGeneration` 和实时 `features`，安全存储凭据只标为检查中。变化返回 `RESYNC_REQUIRED`。读取不启动项目、不创建会话或观察订阅，也不要求 Core 刷新执行目录；旧 Host 不声明该方法。 `session.open` 和 `session.updated` 的 `snapshot.models` 复用后台核验的目录和公开字段投影，不额外等待 Core 模型读取；尚无核验缓存且本地模型配置损坏时，只省略候选模型，不阻塞历史正文，模型设置页仍报告配置错误。候选取自本次已观察的会话配置；发布前再次核对原观察连接，完整快照（含目录）仍受 192 KiB 限制。
 
+协商 `gui-write-v1` 的配对设备可用 `session.create` 提交普通草稿，携带 `requestId`、`model`、`profile`、Core 模型参数 `parameters` 和 `options`。Host 将草稿绑定到原 `commandId`，并单独分配 Core 请求 ID。`options` 只允许 `permissionPreset`、`readOnly`、`appendInstructions` 及空的 `approvalTools` 和 `preapprovedTools`。创建需要 `submit`，`autoReview` 还需要 `answer`，`fullAccess` 还需要 `manage` 或 `answer` 以及 Core 支持。`worktree` 和 `browserEnabled` 仅限本机。新建请求必须携带 `context.serviceGeneration`，缺失或过期时返回 `RESYNC_REQUIRED`。
+
 本机协商 `gui-write-v1` 且绑定 GUI 来源后，`session.create` 接受原桌面 `requestId/parameters/options/profile/model/worktree/browserEnabled`。Host 先在独立工作台命令 scope 保存完整原请求，再调用原 worktree 创建流程；Host 在项目原生 journal 保存 typed Core 请求，同一 requestId 不变；不先创建再配置。`command.read` 只读原创建记录，未完成保持 UNKNOWN；完成回执的 `result.executionProjectId` 是 Host 登记的执行项目 ID。该入口的 `project.models` 读取共享连接后台核验的 Core 模型与配置档、已保存的默认配置，附带 `profiles/defaultProfile/lastAcceptedModel`、模型参数、能力和 `features`（按 Core 公开声明的方法与功能投影出界面入口，如侧边聊天、预测、进程；不据此授权），不公开 provider 端点或凭据；未协商客户端保留精简目录与空创建参数。`session.control` 的 `steer` 同样保留附件、引用与 MCP 内容。
 
 `session.send` 沿用 `{threadId,expectedConfigRevision,text,enqueue?,expectedTurnId?}`，使用当前项目、Gateway、grant 与 Core 代际的写入 `context`。发布版远端客户端的正文非空，正文上限为 64 KiB。可选字段显式 `null` 非法，省略 `enqueue` 与显式 `false` 的命令语义摘要不同。
@@ -400,15 +402,15 @@ Core 声明 `ordinaryTurnSubmit` 时，`session.send` 省略 `enqueue` 或传 `t
 
 | operation | values | expectedRevision |
 | --- | --- | --- |
-| configure | model?, parameters?, options? | 当前配置 revision |
+| configure | model?（显式 null 清除模型覆盖）, parameters?, options? | 当前配置 revision |
 | goalCreate | objective, inferLimits? | 当前 Goal revision |
 | goalPause / goalResume / goalClear | goalId | 当前 Goal revision |
 | queueUpdate | queueItemId, text | 当前队列 revision |
-| queueRemove | queueItemId | 当前队列 revision |
+| queueRemove | queueItemId | 客户端观察到的队列 revision，允许已过期 |
 | queueReorder | queueItemIds | 当前队列 revision |
-| queuePause / queueResume | 空对象 | 当前队列 revision |
+| queuePause / queueResume | 空对象 | 客户端观察到的队列 revision，允许已过期 |
 | queueSteer | queueItemId, expectedTurnId (`idleQueueSteer` → `"idle"`) | 当前队列 revision |
-| steer | text, expectedTurnId；gui-write 下还可带 attachments、conversationQuotes、mcpContent | 保留非负安全整数输入，Core 依据确切 Turn 判定 |
+| steer | text, expectedTurnId；gui-write 下还可带 attachments、conversationQuotes、mcpContent、contextParts | 保留非负安全整数输入，Core 依据确切 Turn 判定 |
 
 `review.read` 的历史文件 diff 仅使用同一已完成 Turn/Item 中已确认成功的 Runtime 原生文件结果，核对路径、完整 before/after 字节及 SHA-256 链。它在隔离临时目录生成 Git hunks；当前工作区后续编辑不参与重建，临时路径不进入响应。缺少完整历史或确认来源时返回 `diff.state:unavailable`，不使用当前磁盘内容补齐。
 

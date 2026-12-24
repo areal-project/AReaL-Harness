@@ -56,7 +56,10 @@ impl NativeSession<'_> {
                     .is_none_or(Value::is_string)
                 && request["params"]
                     .get("command")
-                    .is_none_or(Value::is_object),
+                    .is_none_or(Value::is_object)
+                && request["params"]
+                    .get("contextParts")
+                    .is_none_or(|parts| self.gui_write && parts.is_array()),
             "INVALID_PARAMS"
         );
         let mut params: Message =

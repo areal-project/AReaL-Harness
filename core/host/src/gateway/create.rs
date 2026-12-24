@@ -25,6 +25,57 @@ struct FirstMessageOptions {
     permission_preset: areal_protocol::desktop::PermissionPreset,
 }
 
+// 配对草稿只选择项目内已有配置。客户端 requestId 参与原命令摘要，
+// Core 请求 ID 仍由 Host 分配，避免不同设备共用同一原生请求槽。
+fn validate_paired_draft(params: &Value) -> Result<()> {
+    ensure!(
+        exact(
+            params,
+            &["requestId", "parameters", "options", "profile", "model"]
+        ),
+        "INVALID_PARAMS"
+    );
+    if let Some(id) = params.get("requestId") {
+        uuid::Uuid::parse_str(id.as_str().context("INVALID_PARAMS")?)
+            .map_err(|_| fail("INVALID_PARAMS"))?;
+    }
+    if let Some(profile) = params.get("profile") {
+        ensure!(exact(profile, &["id", "revision"]), "INVALID_PARAMS");
+        text(profile, "id")?;
+        text(profile, "revision")?;
+    }
+    if let Some(model) = params.get("model").filter(|model| !model.is_null()) {
+        ensure!(exact(model, &["providerId", "modelId"]), "INVALID_PARAMS");
+        text(model, "providerId")?;
+        text(model, "modelId")?;
+    }
+    if let Some(parameters) = params.get("parameters") {
+        ensure!(parameters.is_object(), "INVALID_PARAMS");
+        let parameters: areal_protocol::desktop::ModelParameters =
+            serde_json::from_value(parameters.clone()).context("INVALID_PARAMS")?;
+        ensure!(
+            matches!(
+                parameters.service_tier.as_deref(),
+                None | Some("fast" | "default")
+            ),
+            "INVALID_PARAMS"
+        );
+    }
+    controls::validate_options(params)?;
+    if let Some(options) = params.get("options") {
+        // 草稿切换预设时会清空两个列表，不能借创建请求单独授予工具权限。
+        for key in ["approvalTools", "preapprovedTools"] {
+            ensure!(
+                options
+                    .get(key)
+                    .is_none_or(|items| items.as_array().is_some_and(Vec::is_empty)),
+                "INVALID_PARAMS"
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Session {
     pub(super) fn creation_command_scope(&self, project: &str) -> String {
         // 外层工作台命令不占项目原生请求的槽；同一 requestId 仍由后台提交到 Core。
@@ -115,7 +166,7 @@ impl NativeSession<'_> {
                 );
             }
         }
-        // 首条输入随创建一起受理；桌面创建选项仍仅由本机工作台提供。
+        // 首条输入随创建一起受理，不能混用工作台草稿选项。
         ensure!(
             (exact(params, &[])
                 || (first.is_some() && exact(params, &["firstMessage"]))
@@ -164,6 +215,10 @@ impl NativeSession<'_> {
         self.authorize_permission_options(project, params)?;
         self.authorize_permission_options(project, &params["options"])?;
         self.authorize_permission_options(project, &params["firstMessage"]["options"])?;
+        let draft = first.is_none() && !exact(params, &["permissionPreset", "agentProfile"]);
+        if draft && !self.local {
+            validate_paired_draft(params)?;
+        }
         let digest =
             areal_local_service::storage::digest(&serde_json::to_vec(&if exact(params, &[]) {
                 json!({"method":"session.create"})
@@ -191,21 +246,9 @@ impl NativeSession<'_> {
             .connections
             .shared_identity(&self.host, &id)?;
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
-        if [
-            "requestId",
-            "parameters",
-            "options",
-            "profile",
-            "model",
-            "worktree",
-            "browserEnabled",
-        ]
-        .iter()
-        .any(|key| params.get(key).is_some())
-        {
+        if draft && self.local {
             ensure!(
-                self.local
-                    && self.gui_write
+                self.gui_write
                     && params.get("permissionPreset").is_none()
                     && params.get("agentProfile").is_none(),
                 "INVALID_PARAMS"
@@ -336,7 +379,7 @@ impl NativeSession<'_> {
         let configured = crate::launch::remote_profile(
             &crate::server::schedule_connection::inputs(&self.host, &id)?,
         )?;
-        let profile = match params.get("agentProfile") {
+        let profile = match params.get("agentProfile").or_else(|| params.get("profile")) {
             Some(requested) => Some(serde_json::from_value(requested.clone())?),
             None => configured.clone(),
         };
@@ -366,6 +409,7 @@ impl NativeSession<'_> {
         }
         ensure!(
             (params["permissionPreset"] != "fullAccess"
+                && params["options"]["permissionPreset"] != "fullAccess"
                 && params["firstMessage"]["options"]["permissionPreset"] != "fullAccess")
                 || caps["features"]["permissionFullAccess"] == true,
             "CORE_INCOMPATIBLE"
@@ -401,6 +445,19 @@ impl NativeSession<'_> {
         let operation = uuid::Uuid::new_v4().to_string();
         let workspace = self.host.slots.borrow()[&id].registration.workspace.clone();
         let mut native = json!({"requestId":operation,"cwd":workspace,"options":{"permissionPreset":params.get("permissionPreset").cloned().unwrap_or(json!("ask"))},"agentProfile":profile,"admissionGuard":{"ordinarySession":true},"creationAdmission":caps["features"]["threadCreationJournal"]["binding"]});
+        if draft {
+            for key in ["model", "parameters"] {
+                if let Some(value) = params.get(key) {
+                    native[key] = value.clone();
+                }
+            }
+            if let Some(options) = params.get("options") {
+                native["options"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(options.as_object().unwrap().clone());
+            }
+        }
         if let Some(first) = first {
             native["firstInput"] = json!([{"type":"text","text":first.text}]);
             native["model"] = serde_json::to_value(first.model)?;
@@ -441,6 +498,11 @@ impl NativeSession<'_> {
             "firstInput",
         ] {
             ensure!(native[field] == original[field], "INVALID_RESPONSE");
+        }
+        if draft {
+            for key in ["model", "parameters", "options"] {
+                ensure!(native[key] == original[key], "INVALID_RESPONSE");
+            }
         }
         if original.get("firstInput").is_some() {
             if !params["firstMessage"]["model"].is_null() {
