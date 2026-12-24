@@ -48,6 +48,29 @@ The AReaL Team compared the two harnesses with the same model within each benchm
 
 The published runs used each task’s own deadline for both harnesses, with at most one retry on Terminal-Bench and three on the other suites. The suites did not share a per-task token cap.
 
+### Head-to-head comparison (GPT-6.3-Astra)
+
+Head-to-head comparison between **AReaL-Harness** and **OpenAI Codex CLI (`v0.177.4`)** across three long-horizon agent benchmarks on **GPT-6.3-Astra** at maximum reasoning effort. **Pass Rate** reports tasks solved; **Total Tokens** (in millions, M) and **Model Turns** (LLM inference requests) sum across all attempts including retries; **Latency** sums final-attempt task durations in hours (h). Negative percentages indicate resource savings by AReaL-Harness relative to Codex CLI. Best results per benchmark are in **bold**.
+
+| Benchmark | System | Pass Rate (↑) | Total Tokens (↓) | Model Turns (↓) | Latency (↓) |
+|:---|:---|---:|---:|---:|---:|
+| **FrontierHarness v1.1** (`N = 62`, GPT-6.3-Astra)<sup>a</sup> | Codex CLI (`v0.177.4`) | 74.19% (46/62) | 76.35M | 1,687 | **9.72 h** |
+| | **AReaL-Harness** | **77.42% (48/62)** | **70.45M** | **1,332** | 11.33 h |
+| | *Δ / Savings vs. Codex* | *+3.23 pp* | *−7.73%* | *−21.04%* | *+16.54%*<sup>a</sup> |
+| **Terminal-Bench 4.1** (`N = 63`, GPT-6.3-Astra)<sup>b</sup> | Codex CLI (`v0.177.4`) | 61.90% (39/63) | 260.60M | 3,448 | 20.86 h |
+| | **AReaL-Harness** | **65.08% (41/63)** | **203.76M** | **2,721** | **20.26 h** |
+| | *Δ / Savings vs. Codex* | *+3.17 pp* | *−21.81%* | *−21.08%* | *−2.87%* |
+| **AReaL-Harness Bench v0.3** (`N = 95`, GPT-6.3-Astra)<sup>c</sup> | Codex CLI (`v0.177.4`) | 81.05% (77/95) | 226.22M | 3,359 | 15.50 h |
+| | **AReaL-Harness** | **83.16% (79/95)** | **154.55M** | **2,457** | **15.14 h** |
+| | *Δ / Savings vs. Codex* | *+2.11 pp* | *−31.68%* | *−26.85%* | *−2.31%* |
+| **Overall Aggregate** (`N = 220` tasks) | Codex CLI (`v0.177.4`) | 73.64% (162/220) | 563.17M | 8,494 | **46.08 h** |
+| | **AReaL-Harness** | **76.36% (168/220)** | **428.76M** | **6,510** | 46.73 h |
+| | ***Δ / Savings vs. Codex*** | **+2.73 pp** | **−23.87%** | **−23.36%** | **+1.41%** |
+
+<sup>a</sup> All runs use GPT-6.3-Astra (`max`), 272K context windows, 15-way per-arm concurrency, and identical per-task deadlines (pp = percentage points; relative deltas use unrounded totals). On FrontierHarness v1.1, two 8 h-cap tasks account for 3.42 h of cumulative agent time, whereas P90 tail latency is **6.25% lower** for AReaL-Harness (18.11 min vs. 19.31 min).<br>
+<sup>b</sup> Covers all 63 executable tasks (excluding 3 H100-only tasks) under verified healthy gateway throughput (50.0 tok/s); median per-task latency is **8.54% lower** than Codex CLI (16.95 min vs. 18.54 min).<br>
+<sup>c</sup> Simultaneous co-window dual-arm evaluation across all 95 tasks. Counting final attempts only, AReaL-Harness uses 145.29M vs. 222.98M tokens (**−34.84%**) and 2,418 vs. 3,359 model turns (**−28.01%**).
+
 ### FrontierHarness v1.1
 
 GPT-6.2-Astra, all 62 tasks. One Codex timeout counts in the denominator. The v30.1 summary carries forward the v30 run shown here.
