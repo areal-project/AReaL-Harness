@@ -1111,6 +1111,7 @@ impl Engine {
         thread.status = ThreadStatus::Idle;
         desktop::retire_removed_desktop_tools(&mut thread);
         if let Some(desktop) = &mut thread.desktop {
+            desktop::normalize_empty_queue_pause(desktop);
             for hook in &mut desktop.hook_runs {
                 if hook.outcome == "running" {
                     hook.outcome = "unknown".into();

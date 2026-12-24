@@ -1069,3 +1069,165 @@ async fn server_status_publishes_queue_counts_without_message_or_configuration_c
     assert!(!status.to_string().contains("synthetic-private-message"));
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn lazy_catalog_normalizes_stale_empty_queue_pause_without_rewriting_disk() {
+    for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
+        for archived in [false, true] {
+            let (root, mut threads) = fixture(1, 512).await;
+            let thread = &mut threads[0];
+            let mut desktop = areal_protocol::desktop::DesktopState {
+                archived,
+                ..Default::default()
+            };
+            desktop.queue.revision = 2;
+            desktop.queue.paused = true;
+            desktop.queue.pause_reason = Some("serverDraining".into());
+            thread.desktop = Some(desktop);
+            let path = root.path().join(format!("{}.json", thread.id));
+            let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+                "version": 14,
+                "thread": thread
+            }))
+            .unwrap();
+            std::fs::write(&path, &original_bytes).unwrap();
+
+            // 冷启动与只读展开：内存中归零残留暂停标志，磁盘快照字节一字不改。
+            let engine = open(root.path(), mode);
+            let meta = engine.read(&thread.id, false).await.unwrap();
+            let meta_queue = &meta.desktop.as_ref().unwrap().queue;
+            assert!(!meta_queue.paused && meta_queue.pause_reason.is_none());
+            assert_eq!(meta_queue.revision, 2);
+
+            let full = engine.read(&thread.id, true).await.unwrap();
+            let full_queue = &full.desktop.as_ref().unwrap().queue;
+            assert!(!full_queue.paused && full_queue.pause_reason.is_none());
+            assert_eq!(full_queue.revision, 2);
+            assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+            engine.shutdown().await;
+            drop(engine);
+
+            // 热启动命中目录缓存后再展开，仍不失败且不重写磁盘快照。
+            let engine = open(root.path(), mode);
+            let warm = engine.read(&thread.id, true).await.unwrap();
+            let warm_queue = &warm.desktop.as_ref().unwrap().queue;
+            assert!(!warm_queue.paused && warm_queue.pause_reason.is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+            if !archived {
+                // 后续用户真正发起提交时，不应被幽灵暂停阻塞，并自然将归零后的队列状态落盘。
+                let resume_scheduler = engine.test_defer_goal_scheduler();
+                let queued = engine
+                    .start_durable(
+                        "owner".into(),
+                        serde_json::from_value(serde_json::json!({
+                            "requestId": "after-stale-pause",
+                            "threadId": thread.id,
+                            "input": [{"type": "text", "text": "follow up"}]
+                        }))
+                        .unwrap(),
+                        true,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(queued["queueRevision"].as_u64(), Some(3));
+                resume_scheduler();
+                let persisted: Record =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                let persisted_queue = &persisted.thread.desktop.as_ref().unwrap().queue;
+                assert!(!persisted_queue.paused && persisted_queue.pause_reason.is_none());
+                assert_eq!(persisted_queue.items.len(), 1);
+            }
+            engine.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn unarchive_conversation_clears_stale_empty_queue_pause_in_memory_and_on_disk() {
+    for mode in [
+        SessionCatalog::Memory,
+        SessionCatalog::MemoryLazy,
+        SessionCatalog::SqliteLazy,
+    ] {
+        let (root, mut threads) = fixture(1, 128).await;
+        let thread = &mut threads[0];
+        let mut desktop = areal_protocol::desktop::DesktopState {
+            archived: true,
+            ..Default::default()
+        };
+        desktop.queue.revision = 2;
+        desktop.queue.paused = true;
+        desktop.queue.pause_reason = Some("serverDraining".into());
+        thread.desktop = Some(desktop);
+        let path = root.path().join(format!("{}.json", thread.id));
+        let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "version": 14,
+            "thread": thread
+        }))
+        .unwrap();
+        std::fs::write(&path, &original_bytes).unwrap();
+
+        // 打开与只读查看均不能触碰磁盘快照字节。
+        let engine = open(root.path(), mode);
+        let meta = engine.read(&thread.id, false).await.unwrap();
+        let meta_desktop = meta.desktop.as_ref().unwrap();
+        assert!(meta_desktop.archived);
+        assert!(!meta_desktop.queue.paused && meta_desktop.queue.pause_reason.is_none());
+
+        let full = engine.read(&thread.id, true).await.unwrap();
+        let full_desktop = full.desktop.as_ref().unwrap();
+        assert!(full_desktop.archived);
+        assert!(!full_desktop.queue.paused && full_desktop.queue.pause_reason.is_none());
+
+        let (snapshot, _events) = engine.snapshot_and_subscribe(&thread.id).await.unwrap();
+        let snapshot_desktop = snapshot.desktop.as_ref().unwrap();
+        assert!(snapshot_desktop.archived);
+        assert!(!snapshot_desktop.queue.paused && snapshot_desktop.queue.pause_reason.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+        // 取消归档时，内存与落盘快照都必须同时保持 archived=false 且无残留暂停标志。
+        let unarchived = engine
+            .unarchive_conversation(thread.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(unarchived["archived"], false);
+
+        for read_back in [
+            engine.read(&thread.id, false).await.unwrap(),
+            engine.read(&thread.id, true).await.unwrap(),
+        ] {
+            let desktop = read_back.desktop.as_ref().unwrap();
+            assert!(!desktop.archived);
+            assert!(!desktop.queue.paused);
+            assert!(desktop.queue.pause_reason.is_none());
+        }
+        let live_queue = engine.queue(&thread.id).await.unwrap();
+        assert!(!live_queue.paused);
+        assert!(live_queue.pause_reason.is_none());
+
+        let raw_disk_bytes = std::fs::read(&path).unwrap();
+        assert_ne!(raw_disk_bytes, original_bytes);
+        let raw_json: serde_json::Value = serde_json::from_slice(&raw_disk_bytes).unwrap();
+        assert_eq!(raw_json["thread"]["desktop"]["archived"], false);
+        assert_eq!(raw_json["thread"]["desktop"]["queue"]["paused"], false);
+        assert!(raw_json["thread"]["desktop"]["queue"]["pauseReason"].is_null());
+
+        let persisted: Record = serde_json::from_slice(&raw_disk_bytes).unwrap();
+        let persisted_desktop = persisted.thread.desktop.as_ref().unwrap();
+        assert!(!persisted_desktop.archived);
+        assert!(!persisted_desktop.queue.paused);
+        assert!(persisted_desktop.queue.pause_reason.is_none());
+        engine.shutdown().await;
+        drop(engine);
+
+        // 重启后再次读取，归档状态与队列暂停状态保持一致。
+        let engine = open(root.path(), mode);
+        let reopened = engine.read(&thread.id, true).await.unwrap();
+        let reopened_desktop = reopened.desktop.as_ref().unwrap();
+        assert!(!reopened_desktop.archived);
+        assert!(!reopened_desktop.queue.paused);
+        assert!(reopened_desktop.queue.pause_reason.is_none());
+        engine.shutdown().await;
+    }
+}

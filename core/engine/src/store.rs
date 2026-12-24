@@ -780,14 +780,12 @@ impl Store {
                     repaired = true;
                 }
             }
-            if data.queue.paused
-                || data.queue.pause_reason.is_some()
-                || data
-                    .queue
-                    .items
-                    .iter()
-                    .any(|item| matches!(item.status.as_str(), "pending" | "running"))
-            {
+            let has_active_queue_items = data
+                .queue
+                .items
+                .iter()
+                .any(|item| matches!(item.status.as_str(), "pending" | "running"));
+            if data.queue.paused || data.queue.pause_reason.is_some() || has_active_queue_items {
                 let pause_changed = crate::desktop::set_queue_pause(
                     &mut data.queue,
                     Some("Core restarted; inspect execution and explicitly resume".into()),
@@ -799,7 +797,9 @@ impl Store {
                         running_interrupted = true;
                     }
                 }
-                if pause_changed || running_interrupted {
+                // 仅在存在待执行或运行中队列项需要崩溃恢复时落盘修复；
+                // 空队列的残留暂停标志只在内存中归零，避免只读打开历史快照时改写磁盘文件。
+                if running_interrupted || (pause_changed && has_active_queue_items) {
                     data.queue.revision += 1;
                     repaired = true;
                 }
@@ -860,20 +860,25 @@ impl Store {
         if include_history {
             archive::hydrate(root, &mut thread)?;
         }
+        if let Some(desktop) = thread.desktop.as_mut() {
+            crate::desktop::normalize_empty_queue_pause(desktop);
+        }
         Ok(thread)
     }
 
     pub(crate) async fn read_thread_record(&self, id: &str) -> Result<Thread> {
         anyhow::ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
         let bytes = tokio::fs::read(self.root.join(format!("{id}.json"))).await?;
-        Ok(serde_json::from_slice::<Record>(&bytes)?.thread)
+        let mut thread = serde_json::from_slice::<Record>(&bytes)?.thread;
+        if let Some(desktop) = thread.desktop.as_mut() {
+            crate::desktop::normalize_empty_queue_pause(desktop);
+        }
+        Ok(thread)
     }
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Thread> {
-        anyhow::ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
-        let bytes = tokio::fs::read(self.root.join(format!("{id}.json"))).await?;
-        self.hydrate(serde_json::from_slice::<Record>(&bytes)?.thread)
-            .await
+        let thread = self.read_thread_record(id).await?;
+        self.hydrate(thread).await
     }
     pub(crate) async fn collect_blobs(&self) -> Result<serde_json::Value> {
         let serial = self.blob_write.clone().lock_owned().await;
@@ -1747,5 +1752,218 @@ mod tests {
         assert_eq!(threads[0].turns[0].status, TurnStatus::Completed);
         assert!(threads[0].turns[0].interruption.is_none());
         assert_eq!(threads[0].turns[0].trace.activities[0].status, "unknown");
+    }
+
+    #[test]
+    fn readonly_reload_normalizes_stale_empty_queue_pause_without_rewriting_disk() {
+        for items in [
+            serde_json::json!([]),
+            serde_json::json!([{
+                "id": "done-1",
+                "input": [{"type": "text", "text": "completed"}],
+                "configuration": {"revision": 1},
+                "submittedBy": "owner",
+                "status": "completed",
+                "turnId": "turn-1"
+            }]),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = directory.path().join(format!("{id}.json"));
+            let mut desktop =
+                serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+            desktop["queue"] = serde_json::json!({
+                "revision": 3,
+                "paused": true,
+                "pauseReason": "serverDraining",
+                "items": items
+            });
+            let thread = serde_json::json!({
+                "id": id,
+                "sessionId": id,
+                "parentThreadId": null,
+                "preview": "stale empty queue pause",
+                "modelProvider": "test",
+                "createdAt": 1,
+                "updatedAt": 1,
+                "status": {"type": "idle"},
+                "cwd": "/tmp",
+                "cliVersion": "0.1.4",
+                "source": "cli",
+                "ephemeral": false,
+                "turns": [],
+                "desktop": desktop
+            });
+            let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+                "version": 14,
+                "thread": thread
+            }))
+            .unwrap();
+            std::fs::write(&path, &original_bytes).unwrap();
+
+            let store = Store::open(directory.path()).unwrap();
+            let resilient = store.load_resilient(10, 1024 * 1024).unwrap();
+            assert_eq!(resilient.len(), 1);
+            assert!(resilient[0].pending_repair.is_none());
+            let loaded_resilient = resilient.into_iter().next().unwrap().into_thread().unwrap();
+            let queue = &loaded_resilient.desktop.as_ref().unwrap().queue;
+            assert!(!queue.paused);
+            assert!(queue.pause_reason.is_none());
+            assert_eq!(queue.revision, 3);
+            assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+            let eager = store.load(10, 1024 * 1024).unwrap();
+            assert_eq!(eager.len(), 1);
+            let queue = &eager[0].desktop.as_ref().unwrap().queue;
+            assert!(!queue.paused);
+            assert!(queue.pause_reason.is_none());
+            assert_eq!(queue.revision, 3);
+            assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+        }
+    }
+
+    #[test]
+    fn reload_with_pending_or_running_queue_items_still_repairs_and_persists() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = directory.path().join(format!("{id}.json"));
+        let mut desktop =
+            serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+        desktop["queue"] = serde_json::json!({
+            "revision": 2,
+            "paused": false,
+            "pauseReason": null,
+            "items": [
+                {
+                    "id": "q-running",
+                    "input": [{"type": "text", "text": "in flight"}],
+                    "configuration": {"revision": 1},
+                    "submittedBy": "owner",
+                    "status": "running",
+                    "turnId": "turn-1"
+                },
+                {
+                    "id": "q-pending",
+                    "input": [{"type": "text", "text": "waiting"}],
+                    "configuration": {"revision": 1},
+                    "submittedBy": "owner",
+                    "status": "pending",
+                    "turnId": null
+                }
+            ]
+        });
+        let thread = serde_json::json!({
+            "id": id,
+            "sessionId": id,
+            "parentThreadId": null,
+            "preview": "active queue recovery",
+            "modelProvider": "test",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "status": {"type": "idle"},
+            "cwd": "/tmp",
+            "cliVersion": "0.1.4",
+            "source": "cli",
+            "ephemeral": false,
+            "turns": [],
+            "desktop": desktop
+        });
+        let original_bytes = serde_json::to_vec(&serde_json::json!({
+            "version": 14,
+            "thread": thread
+        }))
+        .unwrap();
+        std::fs::write(&path, &original_bytes).unwrap();
+
+        let store = Store::open(directory.path()).unwrap();
+        let resilient = store.load_resilient(10, 1024 * 1024).unwrap();
+        assert_eq!(resilient.len(), 1);
+        assert!(resilient[0].pending_repair.is_some());
+        assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+        let eager = store.load(10, 1024 * 1024).unwrap();
+        let queue = &eager[0].desktop.as_ref().unwrap().queue;
+        assert!(queue.paused);
+        assert_eq!(
+            queue.pause_reason.as_deref(),
+            Some("Core restarted; inspect execution and explicitly resume")
+        );
+        assert_eq!(queue.revision, 3);
+        assert_eq!(queue.items[0].status, "interrupted");
+        assert_eq!(queue.items[1].status, "pending");
+
+        let persisted_bytes = std::fs::read(&path).unwrap();
+        assert_ne!(persisted_bytes, original_bytes);
+        let persisted: Record = serde_json::from_slice(&persisted_bytes).unwrap();
+        let persisted_queue = &persisted.thread.desktop.as_ref().unwrap().queue;
+        assert!(persisted_queue.paused);
+        assert_eq!(persisted_queue.revision, 3);
+        assert_eq!(persisted_queue.items[0].status, "interrupted");
+        assert_eq!(persisted_queue.items[1].status, "pending");
+    }
+
+    #[tokio::test]
+    async fn store_readonly_readers_normalize_stale_empty_queue_pause_without_rewriting_disk() {
+        for items in [
+            serde_json::json!([]),
+            serde_json::json!([{
+                "id": "q-done",
+                "input": [{"type": "text", "text": "done"}],
+                "configuration": {"revision": 1},
+                "submittedBy": "owner",
+                "status": "completed",
+                "turnId": "turn-1"
+            }]),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = directory.path().join(format!("{id}.json"));
+            let mut desktop =
+                serde_json::to_value(areal_protocol::desktop::DesktopState::default()).unwrap();
+            desktop["archived"] = serde_json::json!(true);
+            desktop["queue"] = serde_json::json!({
+                "revision": 3,
+                "paused": true,
+                "pauseReason": "serverDraining",
+                "items": items
+            });
+            let thread = serde_json::json!({
+                "id": id,
+                "sessionId": id,
+                "parentThreadId": null,
+                "preview": "stale empty queue pause on direct read",
+                "modelProvider": "test",
+                "createdAt": 1,
+                "updatedAt": 1,
+                "status": {"type": "idle"},
+                "cwd": "/tmp",
+                "cliVersion": "0.1.4",
+                "source": "cli",
+                "ephemeral": false,
+                "turns": [],
+                "desktop": desktop
+            });
+            let original_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+                "version": 14,
+                "thread": thread
+            }))
+            .unwrap();
+            std::fs::write(&path, &original_bytes).unwrap();
+
+            let store = Store::open(directory.path()).unwrap();
+            for loaded in [
+                store.read_thread(&id).await.unwrap(),
+                store.read_thread_record(&id).await.unwrap(),
+                store
+                    .read_thread_snapshot_sync(&id, 1024 * 1024, true)
+                    .unwrap(),
+            ] {
+                let queue = &loaded.desktop.as_ref().unwrap().queue;
+                assert!(!queue.paused);
+                assert!(queue.pause_reason.is_none());
+                assert_eq!(queue.revision, 3);
+                assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+            }
+        }
     }
 }
