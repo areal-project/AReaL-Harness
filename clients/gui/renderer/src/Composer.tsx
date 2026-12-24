@@ -38,7 +38,7 @@ import {
   writeSubmissionIdentity,
 } from "./resilience/safeStorage.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
-import { presentError, type PresentedError } from "./errors/errorCopy.js";
+import { errorCode, presentError, type PresentedError } from "./errors/errorCopy.js";
 import { FeedbackNotice } from "./FeedbackNotice.js";
 import { wasReported } from "./errors/reported.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -479,17 +479,18 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
       if (job && !(isUnknown && resolvedRequestId)) forgetPendingDraft(key);
       if (!sendStarted || !isUnknown) cancelTurnStart(turnStart);
       else if (turnStart) turnStart.requestId = resolvedRequestId;
+      const unsupportedEffort =
+        !isUnknown && errorCode(error) === "MODEL_REASONING_EFFORT_UNSUPPORTED";
       if (
         job &&
-        !sendStarted &&
-        files.length &&
+        (unsupportedEffort || (!sendStarted && files.length)) &&
         isCurrent() &&
         draftVersion() === submittedDraftVersion &&
         !composerDraftStorage.getItem(key) &&
         !attachmentDrafts.get(key)?.some((file) => !files.includes(file)) &&
         restoreMessageContext(project.id, thread.id, job.context)
       ) {
-        // 上传或本地登记未完成，原附件仍可继续编辑。已有新草稿时交给失败行处理。
+        // 强度被明确拒绝时允许改选后重发。和附件准备失败一样，只能恢复到未被编辑的新草稿。
         updateDraft(key, job.id);
         composerDraftStorage.setItem(key, value);
         attachmentDrafts.set(key, files);
@@ -497,7 +498,8 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
         draft.setText(value);
         draft.api.current?.setText(value);
         window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: key }));
-        draft.setAdmissionError(draft.admissionText(error, job.files));
+        if (unsupportedEffort) session.showDeliveryNotice(error);
+        else draft.setAdmissionError(draft.admissionText(error, job.files));
       } else if (job) {
         updateDraft(
           key,

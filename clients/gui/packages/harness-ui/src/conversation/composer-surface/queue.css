@@ -83,6 +83,8 @@
 /* 操作锚点保持固定，鼠标和键盘进入本行时才让出文字空间。 */
 .composer-queue-actions {
   display: flex;
+  /* 首次命中也要落到按钮上，否则隐藏态会把点击交给下方铺满整行的文字。 */
+  pointer-events: auto;
   color: var(--color-foreground-subtle);
 }
 .composer-queue-row:is(:hover, :has(:focus-visible), :has([data-popup-open])):has(

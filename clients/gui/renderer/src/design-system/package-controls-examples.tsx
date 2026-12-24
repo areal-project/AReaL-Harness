@@ -69,6 +69,7 @@ import {
   CommandList,
 } from "@areal/ui-web/command";
 import { useState } from "react";
+import { ComposerQueue } from "../ComposerQueue.js";
 import { ConversationNavigation } from "../views/ConversationNavigation.js";
 import { createNavigationWorkspace } from "../state/navigationWorkspace.js";
 import { FileTextIcon } from "lucide-react";
@@ -907,7 +908,7 @@ function GalleryCodeViewer(props: CodeViewerProps) {
   return <UI.CodeViewer {...props} theme="github-light" />;
 }
 
-// 直接挂载生产侧栏与任务行；动作仅作用于预览本地状态。
+// 直接挂载生产侧栏、任务行与队列；动作仅作用于预览本地状态。
 export function PopupAnchorExamples() {
   const [navigation] = useState(createNavigationWorkspace);
   const [sidebarWidth, setSidebarWidth] = useState(320);
@@ -973,6 +974,27 @@ export function PopupAnchorExamples() {
           onArchive={act}
         />
       </ul>
+      <ComposerQueue
+        project={{
+          ...project,
+          state: {
+            queues: {
+              sample: {
+                revision: 1,
+                items: [
+                  { id: "queued", status: "pending", input: [{ type: "text", text: "排队消息" }] },
+                ],
+              },
+            },
+          },
+        }}
+        thread={{ id: "sample", turns: [] }}
+        disabled={false}
+        action={async () => {
+          throw new Error("预览不提交真实操作");
+        }}
+        onEdit={act}
+      />
       <p data-testid="popup-anchor-leave" role="status">
         本地项目动作 {count}
       </p>

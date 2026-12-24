@@ -447,6 +447,20 @@ test("a failed send and retry never replace a newer draft", async () => {
   expect(input().textContent).toBe("2");
 });
 
+test.each(["", "next"])("unsupported effort preserves the editable draft (%s)", async (next) => {
+  const { host, action, render, input, draftKey } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  render("A", "completed");
+  await userEvent.click(input());
+  await userEvent.keyboard("original{Enter}" + next);
+  await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+  gate.reject(Object.assign(new Error(), { code: "MODEL_REASONING_EFFORT_UNSUPPORTED" }));
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)).toBeUndefined());
+  expect(input().textContent).toBe(next || "original");
+  expect(host.querySelectorAll('[data-delivery="failed"]')).toHaveLength(next ? 1 : 0);
+});
+
 function pendingQueue(count = 3) {
   return {
     revision: 8,
@@ -562,6 +576,17 @@ test.each([380, 440, 760])("long model, queue and six controls fit a %ipx pane",
   const row = rows.querySelectorAll<HTMLElement>(".composer-queue-row")[1];
   const copy = row.querySelector<HTMLElement>(".composer-queue-copy")!;
   expect(row.getBoundingClientRect().right - copy.getBoundingClientRect().right).toBeLessThan(1);
+  const actions = row.querySelectorAll<HTMLButtonElement>(".composer-queue-actions button");
+  expect(actions).toHaveLength(3);
+  for (const button of actions) {
+    const box = button.getBoundingClientRect();
+    expect(
+      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button"),
+    ).toBe(button);
+  }
+  await userEvent.click(actions[2]);
+  await vi.waitFor(() => expect(actions[2].hasAttribute("data-popup-open")).toBe(true));
+  await userEvent.keyboard("{Escape}");
   await userEvent.hover(row);
   expect(copy.getBoundingClientRect().right).toBeLessThanOrEqual(
     row.querySelector(".composer-queue-actions")!.getBoundingClientRect().left,

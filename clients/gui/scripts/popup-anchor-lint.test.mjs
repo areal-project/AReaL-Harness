@@ -106,5 +106,5 @@ test("AST coverage finds aliased and namespaced triggers, ignoring comments and 
 });
 
 test("all production HoverActions popup triggers are registered", async () => {
-  assert.deepEqual(await verifyPopupCoverage(), { triggers: 3, entries: 3 });
+  assert.deepEqual(await verifyPopupCoverage(), { triggers: 4, entries: 4 });
 });
