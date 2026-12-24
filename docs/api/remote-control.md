@@ -54,11 +54,13 @@ PNG/JPEG/GIF/WebP 的宽高均不得超过 16384，像素乘积最多 16 Mi；�
 
 源码实现 `session.create`、`session.send`、`turn.stop` 与 `command.read`；fixture 与构建检查不等同于原生 T18–T22、发行包或手机验收。新写入使用 C3 的 commandId 与完整 context；查询使用 `{context:{projectId},params:{commandId}}`，仍要求当前设备对项目有原命令的能力（初始查询要求 `observe`，找到后 create/send 要求 `submit`，stop 要求 `interrupt`，interaction.respond/task.question.reply 要求 `answer`）。已有关联可跨授权 revision 和服务代际读取，不能重派发。并发请求在异步准入预检查中遇到拒绝时，先串行核对是否已有同键关联：同语义返回原状态，异语义返回 COMMAND_CONFLICT；当前授权和连接身份校验仍然必须通过。
 
-创建只使用 Host 的默认普通 Profile，要求原生 `threadStartAdmissionGuard`；Workflow 默认 Profile 返回 `UNSUPPORTED_PROFILE`。发送要求 `turnStartAdmissionGuard`，使用原始 threadId、text、expectedConfigRevision，且不自动入队。提交前通过现有有界只读观察所有者临时取原子归属与状态，不替换用户详情引用；Task-owned、忙碌、配置/队列改变分别返回结构化拒绝。Core 锁内再次校验普通归属、空闲与配置 revision，预检查不是最终准入。 空队列的暂停标记不阻止用户主动发起新轮次，也不会自动恢复队列；保留的 pending/running 队列项仍阻止普通新轮次准入。
+创建只使用 Host 的默认普通 Profile，要求原生 `threadStartAdmissionGuard`；Workflow 默认 Profile 返回 `UNSUPPORTED_PROFILE`。Host 通过现有有界只读观察临时核对归属和状态，不替换用户详情引用。Core 在锁内作最终准入判断。
+
+Core 声明 `ordinaryTurnSubmit` 时，`session.send` 省略 `enqueue` 或传 `true` 都使用 `areal/turn/submit`。Core 在锁内核对普通归属与配置，空闲且无待处理项时直接启动，否则追加队尾并恢复队列。传入的 `expectedTurnId` 仍参与命令摘要，但不绑定活动轮次。显式 `enqueue: false` 始终使用受保护的 `areal/turn/start`，要求空闲且无待处理项。没有 `ordinaryTurnSubmit` 时，省略该字段按观察到的活动轮次选择启动或排队，显式 `true` 必须为受保护的 `areal/turn/enqueue` 提供匹配活动轮次的 `expectedTurnId`。
 
 Host 在原 pending/outcomes 文件持久保存作用域关联和生成的日志 UUID（create/send 同时用作原生 requestId），然后才与授权修改共用串行队列完成最后检查及同步 RPC 发起。RPC 回应不占用授权队列。终态含语义摘要、不可变授权来源、受限 Thread/Turn ID 或错误，先保存再移除 pending；不会重复保存文本或 transcript。磁盘写失败不派发，结果写失败保持 unknown，终态已保存时优先于遗留 pending。每项目最多 4096 条 pending 与 outcome 记录，单条 Remote pending 最多 72 KiB，终态最多 4 KiB，不自动淘汰去重证据；正文单独限制 64 KiB UTF-8。
 
-CommandView 返回 `commandId/method/target/operationId/admissionState/submissionUnknown`，有原生请求键的方法还返回 `nativeRequestId`，明确终态可额外带 `threadId/turnId/error:{code,coreCode?,message}`。创建查询使用原生 receipt 的精确 threadId；发送查询使用精确 Turn 结果。查询仅加载本机日志、必要时读取已有在线连接的 `areal/request/read`；不启动 Core、不打开会话、不配置、不重放。已保存终态可在 Core 离线时读取。原生读取或提交之后发布前重新核验当前授权及连接身份。Direct 命令错误只使用固定协议文案；底层文件或网络错误（包括字符串错误码）不透传原始 message、路径或凭据，并保守提示查询原命令。
+CommandView 返回 `commandId/method/target/operationId/admissionState/submissionUnknown`，有原生请求键的方法还返回 `nativeRequestId`，明确终态可额外带 `threadId/turnId/error:{code,coreCode?,message}`。创建查询使用原生 receipt 的精确 threadId；发送查询使用原 `turnId` 或 `receipt.queueItemId`。查询仅加载本机日志、必要时读取已有在线连接的 `areal/request/read`；不启动 Core、不打开会话、不配置、不重放。已保存终态可在 Core 离线时读取。原生读取或提交之后发布前重新核验当前授权及连接身份。Direct 命令错误只使用固定协议文案；底层文件或网络错误（包括字符串错误码）不透传原始 message、路径或凭据，并保守提示查询原命令。
 
 生产页面在第一次传输前于内存保留 commandId、原始参数和草稿。断线/超时只允许核对原命令，重连后自动只读查询；notFound 也不证明未执行。只有明确 accepted 才清空未被用户修改的对应草稿；拒绝/冲突保留草稿，用户显式再次发送才创建新的意图。仅本次使用的身份与命令记录仍随页面消失；记住的设备在传输前等待最小命令定位信息的 IndexedDB 事务提交。定位信息只含 Host、项目、原 commandId、方法和目标身份（审批可含参数摘要），不含正文、回答、决定或 reviewToken。刷新后全部恢复为 unknown，仅查询原 command.read；pending、unknown 和 notFound 都保留，accepted/rejected 在本地清理事务完成后才解除待核对状态。原目标不再显示时仍提供独立查询入口。
 
@@ -186,7 +188,7 @@ Host 的远程管理、配对批准、配置、终端与权限记忆不属于这
 | session.open | observe | threadId | areal/thread/observe；返回有界原子基线、归属并订阅 |
 | session.history | observe | threadId, cursor?, limit? | thread/read 可取得历史的有界投影分页；不假定已有原生分页方法 |
 | session.create | submit | 普通会话，可携带 firstMessage 及其授权范围内的设置 | areal/thread/start + Host 默认 Profile |
-| session.send | submit | threadId, expectedConfigRevision, text | areal/turn/start；仅空闲准入，新增可选 admissionGuard 原子条件 |
+| session.send | submit | threadId, expectedConfigRevision, text, enqueue?, expectedTurnId? | areal/turn/submit, areal/turn/start, areal/turn/enqueue |
 | turn.stop | interrupt | threadId, expectedTurnId | turn/interrupt 指定 turnId |
 | interaction.respond | answer | threadId, turnId, interactionId，审批还需 argumentsDigest + decision；allowOnce/问题还需完整 reviewToken，问题需 answers | areal/interaction/respond |
 | task.question.read | observe | taskId, runId, questionId；原异步问题完整性 | 有界 areal/task/read 与 areal/channel/read |
@@ -201,7 +203,7 @@ Host 的远程管理、配对批准、配置、终端与权限记忆不属于这
 
 所有写方法必须 commandId。session.create 默认创建空闲普通会话；Host 默认 Profile 绑定 Workflow 时不自动启动该 Workflow，应返回 UNSUPPORTED_PROFILE 并提示本地选择可用普通 Profile。项目未在线/不兼容时不通过远程 create 隐式启动服务。
 
-`session.send` 最多 64 KiB UTF-8，非空文本。已有活动 Turn、Task 所有权或待结算未知提交时拒绝；不调用桌面 send 的自动排队分支。Core 的同 Thread 原子准入决定并发结果，Gateway 的预检查仅用于友好提示。已有暂停/待执行队列显示状态；不通过此接口解除队列暂停或绕过 Core 队列规则。
+`session.send` 最多 64 KiB UTF-8，非空文本。Task 归属或同一会话存在冲突的未决提交时拒绝发送。
 
 Task-owned Thread 的普通 send 和 turn.stop 均拒绝，返回 TASK_CONTROL_REQUIRED，避免 Task 的下一轮自动续跑被当作停止失败。Task 暂停走明确的 task.pause。
 
@@ -419,6 +421,8 @@ Service Worker 仅缓存版本化静态 shell，不缓存邀请、正文、审�
 
 项目下的 Session 列表来自 `project.list` / `work.list`，不使用示例数据或 GUI 已打开列表。会话详情复用 GUI 消息与 Composer；附件入口不提供。模型与权限、目标创建/暂停/恢复/清除、运行中 Follow up 队列与引导均使用真实 Core；完整目标编辑与模型目录/凭据设置仍在桌面完成。
 
-`session.send` 可附带 `enqueue: true, expectedTurnId`，映射 `areal/turn/enqueue`，要求 `turnEnqueueAdmissionGuard`；Core 在锁内确认普通归属与配置版本。`session.control {threadId, operation, expectedRevision, values}` 使用 submit 能力和既有 commandId journal，仅支持 configure、goalCreate/goalPause/goalResume/goalClear、queueUpdate/queueRemove/queueReorder/queuePause/queueResume/queueSteer、steer。字段严格限定；不接受路径、原生方法名、连接信息或凭据。Task 归属拒绝这些普通会话控制。
+`session.control` 的 `queueSteer` 和桌面 `queueEdit` 的 `steer` 都使用 `areal/queue/steer`。可指定确切的活动轮次 ID，或传 `expectedTurnId: "idle"` 在空闲线程启动选中的待处理项。空闲目标要求 Core 同时声明该方法和 `features.idleQueueSteer=true`，否则 Host 在准入前返回 `CORE_INCOMPATIBLE`。两种目标均要求当前队列版本，成功后恢复剩余队列。重排保留暂停状态。
+
+`session.control {threadId, operation, expectedRevision, values}` 使用 submit 能力和既有 commandId journal，仅支持 configure、goalCreate/goalPause/goalResume/goalClear、queueUpdate/queueRemove/queueReorder/queuePause/queueResume/queueSteer、steer。字段严格限定；不接受路径、原生方法名、连接信息或凭据。Task 归属拒绝这些普通会话控制。
 
 快照包含脱敏模型目录、配置、目标与队列显示投影；队列至多 128 项，每项文本 1024 UTF-8 字节，含附件或截断项不可在 Remote 编辑。模型目录至多 200 项。发送和控制共享 Session 未确认门；结果未知只查原 commandId，不重发。配置/目标/队列及 enqueue 使用原生持久收据核对。直接 `turn/steer` 无可查询原生请求键，回应丢失时保持 UNKNOWN，不将消息回显当作受理证明。

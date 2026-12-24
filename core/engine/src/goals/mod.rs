@@ -106,6 +106,17 @@ fn emit(cell: &Cell, thread: &Thread) {
 }
 
 impl Engine {
+    // 在独立测试实例首次调度前暂缓启动，保留真实的唤醒和待派发集合。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_defer_goal_scheduler(self: &Arc<Self>) -> impl FnOnce() + use<> {
+        assert!(!self.goals.started.swap(true, Ordering::AcqRel));
+        let engine = self.clone();
+        move || {
+            engine.goals.started.store(false, Ordering::Release);
+            engine.spawn_goal_scheduler();
+        }
+    }
+
     pub(super) fn spawn_goal_scheduler(self: &Arc<Self>) {
         if self.goals.started.swap(true, Ordering::AcqRel) {
             return;
@@ -949,7 +960,7 @@ async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() 
     let engine = Engine::open(home.path(), model.clone(), Limits::default()).unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
     // 暂缓启动调度任务，保留真实的完成通知和待派发集合，精确停在结算与推进之间。
-    assert!(!engine.goals.started.swap(true, Ordering::AcqRel));
+    let resume_scheduler = engine.test_defer_goal_scheduler();
     let send = |text: &str| {
         engine.submit_turn(
             "owner".into(),
@@ -976,8 +987,7 @@ async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() 
     let fourth = send("4").await.unwrap();
     assert_eq!(third, send("3").await.unwrap());
     let mut events = engine.subscribe(&thread.id).await.unwrap();
-    engine.goals.started.store(false, Ordering::Release);
-    engine.spawn_goal_scheduler();
+    resume_scheduler();
     tokio::time::timeout(Duration::from_secs(5), async {
         for _ in 0..3 {
             while events.recv().await.unwrap()["method"] != "turn/completed" {}
@@ -1003,6 +1013,72 @@ async fn ordinary_follow_ups_in_completion_to_dispatch_gap_drain_exactly_once() 
             queue.items[i].turn_id.as_ref(),
             Some(&history.turns[i + 1].id)
         );
+    }
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn ordinary_submit_respects_goal_ownership_and_keeps_settled_goals() {
+    struct Done;
+    #[async_trait::async_trait]
+    impl Model for Done {
+        fn name(&self) -> &str {
+            "ordinary"
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<model::ModelStream> {
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::text("done"),
+            )])))
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let engine = Engine::open(home.path(), Arc::new(Done), Limits::default()).unwrap();
+    for (status, settling, active_turn, ordinary) in [
+        ("active", false, None, false),
+        ("paused", true, None, false),
+        ("blocked", false, Some("unsettled"), false),
+        ("paused", false, None, true),
+        ("blocked", false, None, true),
+        ("budgetLimited", false, None, true),
+        ("failed", false, None, true),
+    ] {
+        let thread = engine.create("/workspace".into()).await.unwrap();
+        let cell = engine.raw_cell(&thread.id).await.unwrap();
+        cell.state.lock().await.thread.goals.goal = Some(
+            serde_json::from_value(json!({
+                "id":"goal","threadId":thread.id,"objective":"fixture","status":status,
+                "usage":GoalUsage::default(),"activeTurnId":active_turn,"settling":settling,
+                "waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
+            }))
+            .unwrap(),
+        );
+        let result = engine
+            .submit_turn(
+                "owner".into(),
+                serde_json::from_value(json!({
+                    "threadId":thread.id,"requestId":"ordinary","expectedConfigRevision":1,
+                    "intent":{"type":"message","input":[{"type":"text","text":"new message"}]}
+                }))
+                .unwrap(),
+            )
+            .await;
+        if ordinary {
+            let accepted = result.unwrap();
+            let saved = engine.wait(&thread.id).await.unwrap();
+            assert_eq!(saved.turns[0].id, accepted["turn"]["id"]);
+            assert!(saved.turns[0].goal.is_none());
+            assert_eq!(json!(saved.goals.goal.unwrap().status), status);
+        } else {
+            assert!(matches!(result, Err(Error::Conflict)));
+            assert!(
+                engine
+                    .read(&thread.id, true)
+                    .await
+                    .unwrap()
+                    .turns
+                    .is_empty()
+            );
+        }
     }
     engine.shutdown().await;
 }

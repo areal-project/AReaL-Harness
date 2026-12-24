@@ -7475,6 +7475,11 @@
         "queueItemId": {
           "type": "string"
         },
+        "queueRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
         "goalId": {
           "type": "string"
         },
@@ -8396,6 +8401,10 @@
             "ordinaryTurnSubmit": {
               "type": "boolean"
             },
+            "idleQueueSteer": {
+              "type": "boolean",
+              "description": "Core supports areal/queue/steer with expectedTurnId set to idle."
+            },
             "editLastMessage": {
               "type": "boolean"
             },
@@ -8434,6 +8443,7 @@
             "conversation",
             "promptPrediction",
             "ordinaryTurnSubmit",
+            "idleQueueSteer",
             "editLastMessage",
             "permissionPresets",
             "permissionFullAccess",
@@ -8697,9 +8707,11 @@
           "additionalProperties": false
         },
         "enqueue": {
+          "description": "With ordinaryTurnSubmit, omission or true lets Core atomically start when idle and empty, otherwise append and resume the queue. False requires idle and no pending items. Without this feature, omission follows the observed active Turn and true requires an exact active target.",
           "type": "boolean"
         },
         "expectedTurnId": {
+          "description": "Required for explicit enqueue on Cores without ordinaryTurnSubmit. Atomic message submission retains this hint in command identity but does not bind the active Turn.",
           "type": "string",
           "x-maxUtf8Bytes": 128
         },
@@ -9372,6 +9384,7 @@
                   "x-maxUtf8Bytes": 128
                 },
                 "expectedTurnId": {
+                  "description": "Exact active Turn ID, or idle with idleQueueSteer to start the selected pending item on an idle thread and resume the remaining queue.",
                   "type": "string",
                   "minLength": 1,
                   "x-maxUtf8Bytes": 128
@@ -63454,6 +63467,10 @@
             "ordinaryTurnSubmit": {
               "type": "boolean"
             },
+            "idleQueueSteer": {
+              "type": "boolean",
+              "description": "Core supports areal/queue/steer with expectedTurnId set to idle."
+            },
             "editLastMessage": {
               "type": "boolean"
             },
@@ -63492,6 +63509,7 @@
             "conversation",
             "promptPrediction",
             "ordinaryTurnSubmit",
+            "idleQueueSteer",
             "editLastMessage",
             "permissionPresets",
             "permissionFullAccess",

@@ -339,7 +339,21 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
         let engine = open(root.path(), mode);
         let warm = engine.catalog_metrics().await;
         assert_eq!(warm["loading"]["cacheHits"], original.len());
+        // 启动时已有 pending 项的会话必须立即恢复。先命中休眠目录，再给其中一个会话入队。
+        assert_eq!(warm["loading"]["historyMaterializations"], 0);
+        let pending = &original[0];
+        let resume_scheduler = engine.test_defer_goal_scheduler();
+        let queued = engine.start_durable("owner".into(), serde_json::from_value(serde_json::json!({
+            "requestId":"pending", "threadId":pending.id, "input":[{"type":"text","text":"pending"}]
+        })).unwrap(), true).await.unwrap();
+        let before = queued["queueRevision"].as_u64().unwrap();
+        assert_eq!(engine.store.loading_metrics()["historyMaterializations"], 1);
         engine.drain("cancel".into(), 5000).await.unwrap();
+        resume_scheduler();
+        assert_eq!(
+            engine.store.loading_metrics()["historyMaterializations"],
+            original.len()
+        );
         for expected in &original {
             let saved: Record = serde_json::from_slice(
                 &std::fs::read(root.path().join(format!("{}.json", expected.id))).unwrap(),
@@ -350,6 +364,13 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
                 serde_json::to_value(&expected.turns).unwrap()
             );
             let queue = &saved.thread.desktop.as_ref().unwrap().queue;
+            if expected.id == pending.id {
+                assert!(queue.paused);
+                assert_eq!(queue.pause_reason.as_deref(), Some("serverDraining"));
+                assert_eq!(queue.revision, before + 1);
+                assert_eq!(queue.items[0].status, "pending");
+                continue;
+            }
             assert!(!queue.paused && queue.pause_reason.is_none());
             assert_eq!(
                 queue.revision,
@@ -366,12 +387,23 @@ async fn drain_materializes_before_persistence_and_keeps_complete_turns() {
                 serde_json::to_value(restored.turns).unwrap(),
                 serde_json::to_value(&expected.turns).unwrap()
             );
-            assert!(!restored.desktop.unwrap().queue.paused);
+            assert_eq!(
+                restored.desktop.unwrap().queue.paused,
+                expected.id == pending.id
+            );
         }
         eprintln!(
             "CATALOG_LIFECYCLE {}",
             serde_json::json!({"mode":mode,"plainShutdown":warm["loading"],"afterDrain":restarted["loading"]})
         );
+        let recovered = engine.queue(&pending.id).await.unwrap();
+        assert_eq!(recovered.revision, before + 2);
+        engine.shutdown().await;
+        drop(engine);
+        let engine = open(root.path(), mode);
+        let unchanged = engine.queue(&pending.id).await.unwrap();
+        assert_eq!(unchanged.revision, recovered.revision);
+        assert_eq!(unchanged.pause_reason, recovered.pause_reason);
         engine.shutdown().await;
     }
 }

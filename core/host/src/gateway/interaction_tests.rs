@@ -2527,11 +2527,14 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let old_steer = json!({"rustOwner":true,"method":"areal/queue/steer","params":{"requestId":"old-steer","threadId":"thread","queueItemId":"old-item","expectedTurnId":"finished-turn","expectedRevision":1}});
             f.host.journal.native_admit("project", revision, snapshot, old_steer.clone(), true).unwrap();
             let sending = Fixture::dispatch(session, send.clone());
-            f.call("areal/capabilities").await.reply(Fixture::capabilities());
+            let mut caps = Fixture::capabilities();
+            caps["features"]["ordinaryTurnSubmit"] = json!(true);
+            caps["methods"].as_array_mut().unwrap().push(json!("areal/turn/submit"));
+            f.call("areal/capabilities").await.reply(caps);
             f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
             f.workspace_admission().await;
-            let turn = f.call("areal/turn/start").await;
-            assert_eq!(turn.request["params"]["input"][0]["text"], "from desktop");
+            let turn = f.call("areal/turn/submit").await;
+            assert_eq!(turn.request["params"]["intent"]["input"][0]["text"], "from desktop");
             turn.reply(json!({"turn":{"id":"desktop-turn"}}));
             let (session, sent) = sending.await.unwrap();
             assert_eq!(sent.unwrap()["admissionState"], "accepted");

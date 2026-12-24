@@ -1,35 +1,51 @@
 use super::*;
+use areal_engine::{Engine, Limits, model};
+use std::sync::Arc;
+
+struct Held(mpsc::UnboundedSender<(String, tokio::sync::oneshot::Sender<()>)>);
+#[async_trait::async_trait]
+impl model::Model for Held {
+    fn name(&self) -> &str {
+        "host-queue"
+    }
+    async fn stream(&self, messages: Vec<model::Message>) -> anyhow::Result<model::ModelStream> {
+        let text = messages.last().unwrap().text_content();
+        if matches!(text.as_str(), "0" | "1" | "2" | "3" | "4") {
+            let (reply, rx) = tokio::sync::oneshot::channel();
+            self.0.send((text, reply)).unwrap();
+            rx.await?;
+        }
+        Ok(Box::pin(futures_util::stream::iter([Ok("done".into())])))
+    }
+}
+
+fn queue_caps() -> Value {
+    let mut caps = Fixture::capabilities();
+    caps["features"]["ordinaryTurnSubmit"] = json!(true);
+    caps["features"]["idleQueueSteer"] = json!(true);
+    caps["methods"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!("areal/turn/submit"), json!("areal/queue/steer")]);
+    caps["methodSemantics"] = json!({"areal/queue/steer":{"effect":"mutation","receipt":"thread"}});
+    caps
+}
 
 #[tokio::test(flavor = "current_thread")]
 async fn ordinary_session_send_crosses_paused_queue_and_active_turn_change_with_real_engine() {
     tokio::task::LocalSet::new()
-        .run_until(run_send_sequence())
+        .run_until(run_send_sequence(false))
         .await;
 }
 
-async fn run_send_sequence() {
-    use areal_engine::{Engine, Limits, model};
-    use std::sync::Arc;
-    struct Held(mpsc::UnboundedSender<(String, tokio::sync::oneshot::Sender<()>)>);
-    #[async_trait::async_trait]
-    impl model::Model for Held {
-        fn name(&self) -> &str {
-            "host-queue"
-        }
-        async fn stream(
-            &self,
-            messages: Vec<model::Message>,
-        ) -> anyhow::Result<model::ModelStream> {
-            let text = messages.last().unwrap().text_content();
-            if matches!(text.as_str(), "0" | "1" | "2" | "3" | "4") {
-                let (reply, rx) = tokio::sync::oneshot::channel();
-                self.0.send((text, reply)).unwrap();
-                rx.await?;
-            }
-            Ok(Box::pin(futures_util::stream::iter([Ok("done".into())])))
-        }
-    }
+#[tokio::test(flavor = "current_thread")]
+async fn ordinary_session_send_in_natural_completion_gap_with_real_engine() {
+    tokio::task::LocalSet::new()
+        .run_until(run_send_sequence(true))
+        .await;
+}
 
+async fn run_send_sequence(natural: bool) {
     let mut f = Fixture::new().await;
     let mut session = f.session("a");
     let root = f.host.slots.borrow()["project"]
@@ -44,15 +60,14 @@ async fn run_send_sequence() {
         .await
         .unwrap()
         .id;
-    let mut caps = Fixture::capabilities();
-    caps["features"]["ordinaryTurnSubmit"] = json!(true);
-    caps["methods"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("areal/turn/submit"));
+    let caps = queue_caps();
+    let mut resume = natural.then(|| engine.test_defer_goal_scheduler());
     let mut running = None;
     for text in ["0", "1", "2", "3", "4"] {
         if text == "4" {
+            if let Some(resume) = resume.take() {
+                resume();
+            }
             let (prompt, release) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await
                 .unwrap()
@@ -65,7 +80,15 @@ async fn run_send_sequence() {
             .await
             .unwrap();
         let data = snapshot.desktop.get_or_insert_with(Default::default);
-        assert_eq!(data.queue.paused, text == "3");
+        assert_eq!(data.queue.paused, !natural && text == "3");
+        if text == "3" {
+            assert!(matches!(
+                snapshot.status,
+                areal_protocol::ThreadStatus::Idle
+            ));
+            assert_eq!(data.queue.items.len(), 1);
+            assert_eq!(data.queue.items[0].status, "pending");
+        }
         let mut params = json!({"threadId":thread,"text":text,"expectedConfigRevision":data.configuration.revision});
         if text == "4" {
             params["enqueue"] = json!(true);
@@ -125,7 +148,7 @@ async fn run_send_sequence() {
         assert_eq!(again.unwrap(), accepted);
         session = current;
         if text == "0" || text == "2" {
-            let (prompt, _held) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            let (prompt, held) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -139,8 +162,20 @@ async fn run_send_sequence() {
                 .unwrap()
                 .id
                 .clone();
-            engine.interrupt(&thread, &turn).await.unwrap();
-            engine.wait(&thread).await.unwrap();
+            if natural && text == "2" {
+                held.send(()).unwrap();
+                let saved = engine.wait(&thread).await.unwrap();
+                assert_eq!(saved.turns[1].status, areal_protocol::TurnStatus::Completed);
+            } else {
+                engine.interrupt(&thread, &turn).await.unwrap();
+                engine.wait(&thread).await.unwrap();
+                tokio::task::yield_now().await;
+                assert!(rx.try_recv().is_err());
+                assert_eq!(
+                    engine.read(&thread, true).await.unwrap().turns.len(),
+                    if text == "0" { 1 } else { 2 }
+                );
+            }
         }
     }
     running.unwrap().send(()).unwrap();
@@ -167,12 +202,7 @@ async fn idle_pending_send_and_steer_preserve_explicit_guards() {
 
 async fn check_idle_guards() {
     let mut f = Fixture::new().await;
-    let mut caps = Fixture::capabilities();
-    caps["features"]["ordinaryTurnSubmit"] = json!(true);
-    caps["methods"]
-        .as_array_mut()
-        .unwrap()
-        .extend([json!("areal/turn/submit"), json!("areal/queue/steer")]);
+    let caps = queue_caps();
     let mut observed = Fixture::idle_thread(1);
     observed["thread"]["desktop"]["queue"] =
         json!({"revision":3,"paused":false,"items":[{"id":"two","status":"pending"}]});
@@ -185,7 +215,7 @@ async fn check_idle_guards() {
         (
             "session.send",
             json!({"threadId":"thread","text":"3","expectedConfigRevision":1,"enqueue":false}),
-            Some("TURN_BUSY"),
+            Some("TARGET_CHANGED"),
         ),
         (
             "session.send",
@@ -204,11 +234,20 @@ async fn check_idle_guards() {
         ),
     ] {
         let request = f.request(method, params, Some(&uuid::Uuid::new_v4().to_string()));
-        let sending = Fixture::dispatch(f.session("a"), request);
+        let sending = Fixture::dispatch(f.session("a"), request.clone());
         f.call("areal/capabilities").await.reply(caps.clone());
         f.call("areal/thread/observe").await.reply(observed.clone());
         if let Some(error) = error {
-            assert_eq!(sending.await.unwrap().1.unwrap_err().to_string(), error);
+            let (session, result) = sending.await.unwrap();
+            let failure = result.unwrap_err();
+            assert_eq!(failure.to_string(), error);
+            if request["params"]["enqueue"] == false {
+                let mut reply = json!({"code":error});
+                gateway_owner::LocalSession(session)
+                    .annotate_submission_rejection(&request, &failure, &mut reply);
+                assert_eq!(reply["submissionUnknown"], false);
+                assert_eq!(reply["commandId"], request["commandId"]);
+            }
             continue;
         }
         f.workspace_admission().await;
@@ -228,4 +267,278 @@ async fn check_idle_guards() {
             "accepted"
         );
     }
+}
+
+// 保留 Host 的真实命令路由、准入和日志，Core 侧直接执行收到的类型化请求。
+async fn dispatch_engine(
+    f: &mut Fixture,
+    engine: &Arc<Engine>,
+    thread: &str,
+    request: Value,
+    caps: Value,
+) -> Result<Value> {
+    let session = if request["method"] == "desktop.command" {
+        f.host.gateway.workbench.test_source(&f.source);
+        Session::local(f.host.clone(), "queue-desktop".into()).unwrap()
+    } else {
+        f.session("a")
+    };
+    let mut sending = Fixture::dispatch(session, request);
+    loop {
+        let call = tokio::select! {
+            result = &mut sending => return result.unwrap().1,
+            call = tokio::time::timeout(Duration::from_secs(5), f.calls.recv()) => call.unwrap().unwrap(),
+        };
+        let params = &call.request["params"];
+        let result = match call.request["method"].as_str().unwrap() {
+            "areal/capabilities" => caps.clone(),
+            "areal/thread/observe" => {
+                assert_eq!(params["threadId"], thread);
+                let (snapshot, ownership, _) = engine
+                    .snapshot_and_subscribe_with_ownership(thread, None)
+                    .await
+                    .unwrap();
+                json!({"thread":snapshot,"ownership":ownership})
+            }
+            "thread/read" => json!({"thread":engine.read(thread,false).await.unwrap()}),
+            "areal/task/list" => json!({"data":[],"nextCursor":null,"hasMore":false}),
+            "areal/turn/submit" => engine
+                .submit_turn(
+                    "owner".into(),
+                    serde_json::from_value(params.clone()).unwrap(),
+                )
+                .await
+                .unwrap(),
+            "areal/queue/steer" => {
+                assert_eq!(params["expectedTurnId"], "idle");
+                assert_eq!(caps["features"]["idleQueueSteer"], true);
+                engine
+                    .steer_queue(
+                        "owner".into(),
+                        serde_json::from_value(params.clone()).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+            }
+            method => panic!("unexpected {method}"),
+        };
+        call.reply(result);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn idle_steer_requires_capability_and_starts_selected_item_from_both_host_routes() {
+    for desktop in [false, true] {
+        tokio::task::LocalSet::new()
+            .run_until(check_idle_steer(desktop))
+            .await;
+    }
+}
+
+async fn check_idle_steer(desktop: bool) {
+    let mut f = Fixture::new().await;
+    let root = f.host.slots.borrow()["project"]
+        .registration
+        .workspace
+        .clone();
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let engine = Engine::open(dir.path(), Arc::new(Held(tx)), Limits::default()).unwrap();
+    let thread = engine
+        .create(root.to_string_lossy().into_owned())
+        .await
+        .unwrap()
+        .id;
+    let turn = engine
+        .start(&thread, vec![areal_protocol::Input::text("1")])
+        .await
+        .unwrap();
+    let (prompt, _held) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prompt, "1");
+    for text in ["2", "3"] {
+        engine
+            .start_durable(
+                "owner".into(),
+                serde_json::from_value(json!({
+                    "threadId":thread,"requestId":text,"input":[{"type":"text","text":text}]
+                }))
+                .unwrap(),
+                true,
+            )
+            .await
+            .unwrap();
+    }
+    engine.interrupt(&thread, &turn.id).await.unwrap();
+    engine.wait(&thread).await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(rx.try_recv().is_err());
+    let queue = engine.queue(&thread).await.unwrap();
+    assert!(queue.paused && queue.items.iter().all(|i| i.status == "pending"));
+    let item = &queue.items[1].id;
+    let command = uuid::Uuid::new_v4().to_string();
+    let request = if desktop {
+        json!({"id":"desktop","method":"desktop.command","params":{"command":"queueEdit","request":{
+            "projectId":"project","threadId":thread,"requestId":command,"operation":"steer",
+            "expectedRevision":queue.revision,"queueItemId":item,"expectedTurnId":"idle"
+        }}})
+    } else {
+        f.request(
+            "session.control",
+            json!({"threadId":thread,"operation":"queueSteer","expectedRevision":queue.revision,
+                    "values":{"queueItemId":item,"expectedTurnId":"idle"}}),
+            Some(&command),
+        )
+    };
+    let mut old = queue_caps();
+    old["features"]
+        .as_object_mut()
+        .unwrap()
+        .remove("idleQueueSteer");
+    let before = f.host.journal.native_snapshot("project").unwrap();
+    let err = dispatch_engine(&mut f, &engine, &thread, request.clone(), old)
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "CORE_INCOMPATIBLE", "desktop={desktop}");
+    assert_eq!(before, f.host.journal.native_snapshot("project").unwrap());
+    assert!(rx.try_recv().is_err());
+    let accepted = dispatch_engine(&mut f, &engine, &thread, request, queue_caps())
+        .await
+        .unwrap();
+    let receipt = if desktop {
+        &accepted
+    } else {
+        &accepted["receipt"]
+    };
+    assert_eq!(receipt["queueItemId"], *item, "{accepted}");
+    assert_eq!(receipt["queueRevision"], queue.revision + 1);
+    if !desktop {
+        assert_eq!(accepted["admissionState"], "accepted");
+        let read = f.request("command.read", json!({"commandId":command}), None);
+        assert_eq!(
+            Fixture::dispatch(f.session("a"), read)
+                .await
+                .unwrap()
+                .1
+                .unwrap(),
+            accepted
+        );
+    }
+    for expected in ["3", "2"] {
+        let (prompt, release) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(prompt, expected);
+        release.send(()).unwrap();
+    }
+    let saved = engine.wait(&thread).await.unwrap();
+    assert_eq!(saved.turns.len(), 3);
+    assert_eq!(accepted["turnId"], saved.turns[1].id);
+    assert_eq!(
+        engine.queue(&thread).await.unwrap().items[1]
+            .turn_id
+            .as_ref(),
+        Some(&saved.turns[1].id)
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn session_send_on_settled_goals_uses_ordinary_admission() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let root = f.host.slots.borrow()["project"]
+                .registration
+                .workspace
+                .clone();
+            struct GoalModel(std::sync::Mutex<Option<&'static str>>);
+            #[async_trait::async_trait]
+            impl model::Model for GoalModel {
+                fn name(&self) -> &str {
+                    "host-goal"
+                }
+                async fn stream(
+                    &self,
+                    messages: Vec<model::Message>,
+                ) -> anyhow::Result<model::ModelStream> {
+                    // 仅对首次 Goal 请求注入。后续普通消息仍可能携带原目标的历史。
+                    let first = self.0.lock().unwrap().take();
+                    if first.is_some() {
+                        assert!(
+                            messages
+                                .iter()
+                                .any(|m| m.text_content().contains("Current authoritative goal: "))
+                        );
+                    }
+                    // 用量未知时 Goal 会阻塞。已结算用量的空回复才能触发普通失败。
+                    if first == Some("blocked") {
+                        anyhow::bail!("fixture lost usage");
+                    }
+                    let mut events = vec![Ok(model::ModelEvent::Usage(Default::default()))];
+                    if first != Some("failed") {
+                        events.push(Ok("done".into()));
+                    }
+                    Ok(Box::pin(futures_util::stream::iter(events)))
+                }
+            }
+            for status in ["paused", "blocked", "failed", "budgetLimited"] {
+                let dir = tempfile::tempdir().unwrap();
+                let limits = Limits {
+                    goals: areal_engine::goals::Policy {
+                        max_unreported_turns: if status == "paused" { 1 } else { 3 },
+                        ..Default::default()
+                    },
+                    max_completion_retries: 0,
+                    max_empty_completion_retries: 0,
+                    ..Default::default()
+                };
+                let engine = Engine::open(
+                    dir.path(),
+                    Arc::new(GoalModel(std::sync::Mutex::new(Some(status)))),
+                    limits,
+                )
+                .unwrap();
+                let thread = engine
+                    .create(root.to_string_lossy().into_owned())
+                    .await
+                    .unwrap()
+                    .id;
+                let params = json!({
+                    "threadId":thread,"requestId":"goal","expectedRevision":0,"objective":status,
+                    "maxTurns":if status == "budgetLimited" {1} else {5}
+                });
+                engine
+                    .goal_create("owner".into(), serde_json::from_value(params).unwrap())
+                    .await
+                    .unwrap();
+                engine.wait(&thread).await.unwrap();
+                let settled = engine.goal_get(&thread).await.unwrap();
+                assert_eq!(settled["goal"]["status"], status, "{settled}");
+                let request = f.request(
+                    "session.send",
+                    json!({"threadId":thread,"expectedConfigRevision":1,"text":"ordinary"}),
+                    Some(&uuid::Uuid::new_v4().to_string()),
+                );
+                let result = dispatch_engine(&mut f, &engine, &thread, request, queue_caps())
+                    .await
+                    .unwrap();
+                let saved = engine.wait(&thread).await.unwrap();
+                assert_eq!(result["admissionState"], "accepted");
+                assert_eq!(result["turnId"], saved.turns.last().unwrap().id);
+                assert!(saved.turns.last().unwrap().goal.is_none());
+                assert_eq!(
+                    saved.turns.last().unwrap().status,
+                    areal_protocol::TurnStatus::Completed,
+                    "{status} {:?}",
+                    saved.turns.last().unwrap().error
+                );
+                assert_eq!(json!(saved.goals.goal.unwrap().status), status);
+                engine.shutdown().await;
+            }
+        })
+        .await;
 }

@@ -61,7 +61,7 @@ impl Engine {
             }
             if !engine.accepting_work() { return Err(Error::Closed); }
             let _ordinary = engine.ordinary_admission(&state.thread).await?;
-            if state.thread.is_read_only_side() || state.thread.goals.goal.as_ref().is_some_and(|goal| !message || goal.status != areal_protocol::goals::GoalStatus::Completed)
+            if state.thread.is_read_only_side() || (!message && state.thread.goals.goal.is_some())
                 || state.thread.goal_owner.is_some()
                 || state.poisoned || state.compacting || data.archived
                 || data.configuration.revision != request.expected_config_revision
@@ -323,6 +323,20 @@ impl Engine {
         identity: String,
         request: QueueSteer,
     ) -> Result<Value> {
+        if request.expected_turn_id == IDLE_QUEUE_TARGET {
+            let cell = self.cell(&request.thread_id).await?;
+            let state = cell.state.lock().await;
+            if let Some(result) = receipt(
+                &desktop(&state.thread),
+                &identity,
+                &request.request_id,
+                "areal/queue/steer",
+                &digest(&request)?,
+            )? {
+                return Ok(result);
+            }
+            self.require_execution_configuration()?;
+        }
         self.mutate(move |engine| async move {
             let cell = engine.cell(&request.thread_id).await?;
             if request.expected_turn_id == IDLE_QUEUE_TARGET {
@@ -506,7 +520,6 @@ impl Engine {
                         .iter()
                         .map(|id| pending.iter().find(|i| &i.id == id).unwrap().clone())
                         .collect();
-                    set_queue_pause(&mut data.queue, None);
                     let mut ordered = ordered.into_iter();
                     for item in &mut data.queue.items {
                         if item.status == "pending" {
@@ -525,7 +538,7 @@ impl Engine {
                 json!({"threadId":thread_id,"queue":queue}),
             );
             drop(state);
-            if matches!(action.as_str(), "resume" | "reorder") {
+            if action == "resume" {
                 engine.spawn_goal_scheduler();
                 engine.goals.request(&cell.id);
             }

@@ -1142,18 +1142,25 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
                 if settled || areal_protocol::submissions::remote_control(row) {
                     return false;
                 }
-                // Core 在 Thread 锁内保证这两种写入只在空闲时发生；steer 只能作用于
-                // 原活动轮次。保留它的未决回执，同时允许空闲态的工具准备和新轮次。
-                let requires_idle = match entry["method"].as_str() {
+                // 工具准备和直接启动由 Core 锁内核实空闲。原子消息也可能排队，
+                // 仅放行观察前已存在且目标轮次已结束的 steer，原回执仍保持未决。
+                let disjoint_from_turn = match entry["method"].as_str() {
                     Some("areal/thread/tools/attach") => true,
                     Some("areal/turn/start") => params["admissionGuard"]["ordinarySession"] == true,
+                    Some("areal/turn/submit") => {
+                        entry["remote"]["method"] == "session.send"
+                            && params["intent"]["type"] == "message"
+                            && submission_id(row).is_some_and(|id| {
+                                !id.is_empty() && entry["priorSteerRequestId"] == id
+                            })
+                    }
                     _ => false,
                 };
-                if requires_idle
+                if disjoint_from_turn
                     && row["method"] == "areal/queue/steer"
-                    && row["params"]["expectedTurnId"]
-                        .as_str()
-                        .is_some_and(|id| !id.is_empty())
+                    && row["params"]["expectedTurnId"].as_str().is_some_and(|id| {
+                        !id.is_empty() && id != areal_engine::desktop::IDLE_QUEUE_TARGET
+                    })
                     && row["params"]["queueItemId"]
                         .as_str()
                         .is_some_and(|id| !id.is_empty())
@@ -1340,7 +1347,31 @@ mod tests {
             "requestId":"attach","threadId":"thread","expectedToolsetRevision":1,
             "bundleId":"areal.browser.v1"
         }});
-        assert!(check_admission(&snapshot, &attach, true).is_ok());
+        let start = json!({"method":"areal/turn/start","params":{
+            "requestId":"start","threadId":"thread","admissionGuard":{"ordinarySession":true}
+        }});
+        let submit = json!({"method":"areal/turn/submit","params":{
+            "requestId":"submit","threadId":"thread","intent":{"type":"message"}
+        },"remote":{"method":"session.send"},"priorSteerRequestId":"old"});
+        for entry in [&attach, &start, &submit] {
+            assert!(check_admission(&snapshot, entry, true).is_ok());
+            snapshot["pending"][0]["params"]["expectedTurnId"] = json!("idle");
+            assert_eq!(
+                check_admission(&snapshot, entry, true)
+                    .unwrap_err()
+                    .to_string(),
+                "SUBMISSION_UNKNOWN"
+            );
+            snapshot["pending"][0]["params"]["expectedTurnId"] = json!("turn");
+        }
+        let mut concurrent = submit.clone();
+        concurrent["priorSteerRequestId"] = Value::Null;
+        assert_eq!(
+            check_admission(&snapshot, &concurrent, true)
+                .unwrap_err()
+                .to_string(),
+            "SUBMISSION_UNKNOWN"
+        );
         let edit = json!({"method":"areal/queue/update","params":{
             "requestId":"edit","threadId":"thread","queueItemId":"item"
         }});

@@ -337,7 +337,7 @@ async fn stopped_or_failed_empty_queue_accepts_new_fifo_submissions() {
     }
 }
 #[tokio::test]
-async fn steer_and_reorder_resume_remaining_items_while_running_or_idle() {
+async fn steer_resumes_but_reorder_preserves_the_hold_while_running_or_idle() {
     for (idle, steer) in [(true, true), (true, false), (false, true), (false, false)] {
         let dir = tempfile::tempdir().unwrap();
         let model = Arc::new(QueueModel::default());
@@ -380,10 +380,47 @@ async fn steer_and_reorder_resume_remaining_items_while_running_or_idle() {
                 engine.steer_queue("owner".into(), req).await.unwrap()
             );
         } else {
-            engine.edit_queue(thread.clone(),queue.revision,"reorder".into(),json!({"queueItemIds":[four["queueItemId"],two["queueItemId"],three["queueItemId"]]})).await.unwrap();
+            let reordered = engine.edit_queue(thread.clone(),queue.revision,"reorder".into(),json!({"queueItemIds":[four["queueItemId"],two["queueItemId"],three["queueItemId"]]})).await.unwrap();
+            assert!(reordered.paused);
+            assert_eq!(reordered.pause_reason, queue.pause_reason);
+            tokio::task::yield_now().await;
+            assert_eq!(engine.read(&thread, true).await.unwrap().turns.len(), 1);
+            assert!(
+                engine
+                    .queue(&thread)
+                    .await
+                    .unwrap()
+                    .items
+                    .iter()
+                    .all(|item| item.status == "pending")
+            );
+            engine
+                .edit_queue(
+                    thread.clone(),
+                    reordered.revision,
+                    "resume".into(),
+                    json!({}),
+                )
+                .await
+                .unwrap();
         }
         model.release.notify_one();
         assert_drained(&engine, &thread, &["1", "4", "2", "3"]).await;
         engine.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn idle_steer_requires_execution_configuration_before_starting() {
+    let (_dir, engine, thread, turn) = setup().await;
+    let pending = enqueue(&engine, &thread, "pending").await;
+    stop(&engine, &thread, &turn).await;
+    let mut req = request(&thread, "idle", &pending, "jump");
+    req.expected_revision = engine.queue(&thread).await.unwrap().revision;
+    engine.disable_execution();
+    assert!(
+        matches!(engine.steer_queue("owner".into(),req).await, Err(Error::Invalid(message)) if message.starts_with("EXECUTION_CONFIGURATION_UNAVAILABLE"))
+    );
+    assert!(engine.queue(&thread).await.unwrap().paused);
+    engine.shutdown().await;
 }
