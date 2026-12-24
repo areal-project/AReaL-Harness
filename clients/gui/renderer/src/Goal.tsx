@@ -3,6 +3,7 @@ import { useI18n } from "./i18n/IntlProvider.js";
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, PauseCircle, PlayCircle, RotateCcw, Target, Trash2 } from "lucide-react";
 import { ControlHintTooltip } from "./ControlHintTooltip.js";
+import { useReadOnly, useTaskReadOnly } from "./PlatformReadContext.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { goalBudgetMessage } from "./conversationPresentation.js";
 import { GoalUsageSummary } from "./GoalUsage.js";
@@ -264,12 +265,14 @@ const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>
   );
 
 export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: () => void }) {
+  const readOnly = useReadOnly();
+  const taskReadOnly = useTaskReadOnly();
   const { goal, revision } = stateOf(thread);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const locked = useRef(false);
   useEffect(() => {
-    if (!goal || (goal.status !== "active" && !goal.settling)) return;
+    if (readOnly || !goal || (goal.status !== "active" && !goal.settling)) return;
     let cancelled = false,
       reading = false;
     const refresh = async () => {
@@ -290,7 +293,7 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
       cancelled = true;
       clearInterval(interval);
     };
-  }, [action, project.id, thread.id, goal?.status, goal?.settling]);
+  }, [action, project.id, thread.id, goal?.status, goal?.settling, readOnly]);
   if (!goal) return null;
   const scheduledTask =
     scheduledRunTask(project.state?.tasks, goal.id) ??
@@ -300,8 +303,9 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
   const scheduledRun = Array.isArray(scheduledTask?.runs)
     ? scheduledTask.runs.find((run: Data) => run?.goalId === goal.id)
     : undefined;
-  const resumeBlockedBySchedule =
-    Boolean(scheduledTask && scheduledRun) && !canRetryScheduledRun(scheduledTask, scheduledRun);
+  const resumeDisabled = scheduledRun
+    ? taskReadOnly || !canRetryScheduledRun(scheduledTask, scheduledRun)
+    : readOnly && (!scheduledTask || taskReadOnly);
   const disabled =
     busy ||
     pendingGoal(project, thread, scheduledTask?.id) ||
@@ -309,7 +313,7 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
     thread.desktop?.archived;
   const control = async (operation: "goalPause" | "goalResume" | "goalClear") => {
     if (locked.current || disabled) return;
-    if (operation === "goalResume" && resumeBlockedBySchedule) return;
+    if (operation === "goalResume" ? resumeDisabled : readOnly) return;
     locked.current = true;
     setBusy(true);
     setError("");
@@ -323,6 +327,8 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
         revision,
         action,
       });
+      // 目录行可能只有 threadId。详情确认归属后，按实际写入路径再次检查权限。
+      if (resolved.scheduled ? taskReadOnly : readOnly) return;
       await action("manage", resolved.request);
       if (resolved.scheduled) {
         window.dispatchEvent(
@@ -358,7 +364,8 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
             variant="row"
             size="none"
             className="h-control-sm min-w-0 flex-1 gap-1"
-            onClick={onEdit}
+            disabled={readOnly}
+            onClick={readOnly ? undefined : onEdit}
           >
             <Target size={14} className="shrink-0" aria-hidden="true" />
             <span className="goal-status">{labels[goal.status]}</span>
@@ -373,7 +380,7 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
             variant="ghost"
             size="icon-sm"
             aria-label="清除目标"
-            disabled={disabled || goal.status === "active" || goal.settling}
+            disabled={readOnly || disabled || goal.status === "active" || goal.settling}
             onClick={() => void control("goalClear")}
           >
             <Trash2 />
@@ -386,7 +393,7 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
               size="icon-sm"
               aria-label={goal.status === "active" ? "暂停目标" : "恢复目标"}
               disabled={
-                disabled || goal.settling || (goal.status !== "active" && resumeBlockedBySchedule)
+                disabled || goal.settling || (goal.status === "active" ? readOnly : resumeDisabled)
               }
               onClick={() => void control(goal.status === "active" ? "goalPause" : "goalResume")}
             >
@@ -395,7 +402,13 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
           </ControlHintTooltip>
         )}
         <ControlHintTooltip title="编辑目标">
-          <Button variant="ghost" size="icon-sm" aria-label="编辑目标" onClick={onEdit}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="编辑目标"
+            disabled={readOnly}
+            onClick={readOnly ? undefined : onEdit}
+          >
             <Maximize2 />
           </Button>
         </ControlHintTooltip>
@@ -447,6 +460,7 @@ function loadDraft(key: string, goal: Goal | null): { base: Draft; draft: Draft 
   return { base: current, draft: current };
 }
 export function GoalEditor({ project, thread, action }: Props) {
+  const readOnly = useReadOnly();
   const { t, intl } = useI18n();
   const { goal, revision } = stateOf(thread);
   const draftKey = `areal-gui:goal-draft:${project.id}:${thread.id}:${goal?.id ?? "new"}`;
@@ -481,7 +495,7 @@ export function GoalEditor({ project, thread, action }: Props) {
     goal?.settling ||
     thread.turns?.some((turn: Data) => turn.status === "inProgress");
   const save = async () => {
-    if (saving.current || active || conflict || !draft.objective.trim()) return;
+    if (readOnly || saving.current || active || conflict || !draft.objective.trim()) return;
     setError("");
     saving.current = true;
     setBusy(true);
@@ -512,7 +526,7 @@ export function GoalEditor({ project, thread, action }: Props) {
         value={draft.objective}
         maxLength={4000}
         placeholder="描述你希望完成的目标"
-        disabled={busy || goal?.status === "completed"}
+        disabled={readOnly || busy || goal?.status === "completed"}
         onChange={(event) => change("objective", event.target.value)}
       />
       {goal && (
@@ -590,8 +604,10 @@ export function GoalEditor({ project, thread, action }: Props) {
           <RotateCcw />
         </Button>
         <Button
+          variant="default"
           size="sm"
           disabled={
+            readOnly ||
             busy ||
             active ||
             pendingGoal(project, thread) ||
