@@ -38,6 +38,7 @@
 | Host 错误码必须登记用户文案，原始错误（含类型断言后的错误）仅经 `errorCopy.ts` 脱敏后进详情和剪贴板（例外须写 `raw-error-ok: <原因>`） | `clients/gui/scripts/ui-honesty-lint.mjs` + `clients/gui/scripts/ui-honesty-lint.test.mjs`（`ci-gui-health` / CI） |
 | 界面文案长度预算、双语词条覆盖与 `.mjs`/`.cjs` 测试边界 | `clients/gui/scripts/copy-budget.mjs`、`clients/gui/scripts/verify-i18n.mjs`、`clients/gui/scripts/check-test-module-boundary.mts`（`ci-gui-health` / `verify:ci` / CI） |
 | `legacy`/`compat` 过渡代码标注删除版本且不超期；脚本/文档/workflow 引用一致 | `make check-transitional`、`make check-refs`、`scripts/check-docs.py`、`make workflow-lint`（`pre-push` / CI） |
+| `PRODUCT.md` 与 `PRODUCT.en.md` 须在首行互链。仅修改根目录的产品与安全文档、Core、GUI 和 NSH 的 `AGENTS.md` 或开发用验证技能时，CI 计划只选 `early` 组。 | `scripts/check-docs.py`, `scripts/ci-scope.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | 根工作区版本号与 GUI `package.json`、根 `Cargo.lock` 及独立 NSH `Cargo.lock` 保持同步 | `python3 scripts/set-version.py --check` · `scripts.tests.test_ci_contracts` · `scripts.tests.test_release`（CI） |
 | Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
 | Rust 与 TS 共享会话补丁、壳层增量、订阅新鲜度与命令回执准入语义 | `schemas/client-state-contract-vectors.json` · `cargo test -p areal-client-core --test client_state_contract_vectors` · `pnpm --dir clients/gui run test:unit` |

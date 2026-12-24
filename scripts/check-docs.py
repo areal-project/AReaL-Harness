@@ -80,6 +80,8 @@ def main():
             "README.en.md",
             "CONTRIBUTING.md",
             "CONTRIBUTING.en.md",
+            "PRODUCT.md",
+            "PRODUCT.en.md",
             "SECURITY.md",
             "SECURITY.en.md",
         }:

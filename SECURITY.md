@@ -12,7 +12,7 @@
 
 ## 中断恢复
 
-[Core 重载历史](core/engine/src/store.rs)时，未确认的工具调用、子进程和钩子对应的执行结果必须保留为 `ToolOutcome::Unknown`，严禁自动重放。只有 Core 能判定未完成回合的终态，通常为 `TurnStatus::Interrupted`，进程仍未结算时可判为 `TurnStatus::Failed`。两种状态都不能证明副作用没有发生。
+[Core 重载历史](core/engine/src/store.rs)时，未确认的工具调用、子进程和钩子对应的执行结果必须保留为 `ToolOutcome::Unknown`，严禁自动重放。只有 Core 能判定未完成回合的终态。若进程或钩子的结果尚未确认，或工具调用（含其钩子和插件操作）的结果为 `ToolOutcome::Unknown`，Core 将回合标记为 `TurnStatus::Failed`。其余未完成回合标记为 `TurnStatus::Interrupted`。两种状态都不能证明副作用没有发生。
 
 ## Renderer 与本机访问
 

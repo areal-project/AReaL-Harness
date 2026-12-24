@@ -12,7 +12,7 @@ There is no stable-version maintenance window or response-time commitment yet. F
 
 ## Interrupted work
 
-When [Core reloads history](core/engine/src/store.rs), unconfirmed tool calls, child processes and hooks must retain `ToolOutcome::Unknown` for the affected execution records. Never replay them automatically. Only Core classifies the unfinished Turn, normally as `TurnStatus::Interrupted` or as `TurnStatus::Failed` when unsettled processes require it. Neither status proves that no side effect occurred.
+When [Core reloads history](core/engine/src/store.rs), unconfirmed tool calls, child processes and hooks must retain `ToolOutcome::Unknown` for the affected execution records. Never replay them automatically. Only Core determines the final status of an unfinished Turn. Core marks it as `TurnStatus::Failed` if a process or hook outcome is unconfirmed or if a tool call, its hook or a plugin operation has the outcome `ToolOutcome::Unknown`. Otherwise, Core marks it as `TurnStatus::Interrupted`. Neither status proves that no side effect occurred.
 
 ## Renderer and local access
 
@@ -24,7 +24,7 @@ Under [ADR 0017](docs/adr/0017-one-protocol-one-ui.en.md), preload IPC exposes o
 
 ## Sub-agent permissions
 
-[Delegation](docs/design/multi-agent.en.md) freezes the final scope and runs Runtime `scope.check` before creating history or making the first model request. [Inspection tasks](docs/api/core.en.md) default to `read-only` (`sharedReadOnly`). Only explicit `inherit` in trusted configuration with a permitting profile selects `sharedInherited`. The parent Runtime ceiling and existing read-only constraints still apply. Reject unavailable scopes. Send requests for additional authority directly to a human. Cross-agent mail cannot grant approval. Deny execution if required approval is unavailable.
+[Delegation](docs/design/multi-agent.en.md) freezes the final scope and runs Runtime `scope.check` before creating history or making the first model request. [Inspection tasks](docs/api/core.en.md#agent-tools) default to `read-only` (`sharedReadOnly`). Only explicit `inherit` in trusted configuration with a permitting profile selects `sharedInherited`. The parent Runtime ceiling and existing read-only constraints still apply. Reject unavailable scopes. Send requests for additional authority directly to a human. Cross-agent mail cannot grant approval. Deny execution if required approval is unavailable.
 
 ## Credentials and releases
 
