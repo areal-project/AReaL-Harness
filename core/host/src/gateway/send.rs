@@ -56,7 +56,10 @@ impl NativeSession<'_> {
                     .is_none_or(Value::is_string)
                 && request["params"]
                     .get("command")
-                    .is_none_or(Value::is_object),
+                    .is_none_or(Value::is_object)
+                && request["params"]
+                    .get("contextParts")
+                    .is_none_or(|parts| self.gui_write && parts.is_array()),
             "INVALID_PARAMS"
         );
         let mut params: Message =
@@ -142,8 +145,22 @@ impl NativeSession<'_> {
         let caps = self
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;
-        // 受理前只观察一次：既用来替没指定的客户端选择“立即发/排队”，也用于下面的前置检查。
-        // Core 的 admissionGuard 在锁内再校验一遍，这里看到的状态过期也不会误受理。
+        let submit = params.command.is_some()
+            || (params.enqueue != Some(false) && caps["features"]["ordinaryTurnSubmit"] == true);
+        // 先固定未决操作身份。观察之后才准入的 steer 不能借用旧观察绕过日志屏障。
+        let prior_steer = if submit {
+            self.host
+                .journal
+                .pending_read(&id)?
+                .into_iter()
+                .find(|row| {
+                    row["method"] == "areal/queue/steer"
+                        && row["params"]["threadId"] == params.thread_id
+                })
+        } else {
+            None
+        };
+        // 普通消息由 Core 在准入锁内选择启动或排队，观察到的活动轮次可能已经结束。
         let (observed, _, _observation) = self
             .host
             .schedules
@@ -161,29 +178,22 @@ impl NativeSession<'_> {
             ],
             &caps["features"],
         )?;
-        let (enqueue, expected_turn) = match params.enqueue {
-            Some(enqueue) => (enqueue, params.expected_turn_id.clone()),
-            // 客户端不指定时由 Host 决定：有进行中的轮次就排到它后面，否则立即发。
-            None => {
-                let turn = state["activeTurnId"].as_str().map(str::to_owned);
-                (turn.is_some(), turn)
-            }
-        };
-        let method = if params.command.is_some() {
-            "areal/turn/submit"
-        } else if enqueue {
-            "areal/turn/enqueue"
+        let active = state["activeTurnId"].as_str();
+        let enqueue = !submit && params.enqueue.unwrap_or(active.is_some());
+        let expected_turn = if params.enqueue.is_some() {
+            params.expected_turn_id.as_deref()
         } else {
-            "areal/turn/start"
+            active
+        };
+        let (method, feature) = if submit {
+            ("areal/turn/submit", "ordinaryTurnSubmit")
+        } else if enqueue {
+            ("areal/turn/enqueue", "turnEnqueueAdmissionGuard")
+        } else {
+            ("areal/turn/start", "turnStartAdmissionGuard")
         };
         ensure!(
-            caps["features"][if params.command.is_some() {
-                "ordinaryTurnSubmit"
-            } else if enqueue {
-                "turnEnqueueAdmissionGuard"
-            } else {
-                "turnStartAdmissionGuard"
-            }] == true
+            caps["features"][feature] == true
                 && caps["features"]["atomicObserveOwnership"] == true
                 && caps["features"]["threadCreationJournal"]["binding"].is_object()
                 && caps["methods"]
@@ -195,12 +205,11 @@ impl NativeSession<'_> {
         );
         let operation = uuid::Uuid::new_v4().to_string();
         let input = message_input(params)?;
-        let (native, native_bytes) = if let Some(reference) = &params.command {
-            // Core 展开已安装插件命令，并在同一把锁内决定启动还是排队。
+        let (native, native_bytes) = if submit {
             let typed: areal_protocol::desktop::TurnSubmit = serde_json::from_value(json!({
                 "requestId":operation,"threadId":params.thread_id,
                 "expectedConfigRevision":params.expected_config_revision,
-                "intent":{"type":"message","input":input,"command":reference},
+                "intent":{"type":"message","input":input,"command":params.command},
             }))?;
             (serde_json::to_value(&typed)?, serde_json::to_vec(&typed)?)
         } else {
@@ -249,20 +258,17 @@ impl NativeSession<'_> {
             state["ownership"]["kind"] == "ordinary",
             "TASK_CONTROL_REQUIRED"
         );
-        if params.command.is_none() {
-            if enqueue {
-                ensure!(
-                    state["activeTurnId"]
-                        .as_str()
-                        .is_some_and(|turn| Some(turn) == expected_turn.as_deref()),
-                    "TARGET_CHANGED"
-                );
-            } else {
-                ensure!(
-                    state["activeTurnId"].is_null() && state["status"] == "idle",
-                    "TURN_BUSY"
-                );
-                ensure!(state["queue"]["pendingCount"] == 0, "TARGET_CHANGED");
+        if enqueue {
+            ensure!(
+                expected_turn.is_some() && active == expected_turn,
+                "TARGET_CHANGED"
+            );
+        } else if !submit {
+            ensure!(active.is_none() && state["status"] == "idle", "TURN_BUSY");
+            // 旧 Core 的 guarded enqueue 必须绑定活动轮次，不能在空闲间隙越过待处理项。
+            if state["queue"]["pendingCount"] != 0 {
+                ensure!(params.enqueue == Some(false), "CORE_INCOMPATIBLE");
+                anyhow::bail!("TARGET_CHANGED");
             }
         }
         ensure!(
@@ -270,7 +276,13 @@ impl NativeSession<'_> {
             "TARGET_CHANGED"
         );
         let native_digest = areal_local_service::storage::digest(&native_bytes);
-        let record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":caps["features"]["threadCreationJournal"]["binding"]},"threadId":params.thread_id,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.send","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":{"threadId":params.thread_id,"expectedConfigRevision":params.expected_config_revision}}});
+        let mut record = json!({"method":method,"operationId":operation,"params":native,"nativeDigest":native_digest,"coreScope":{"serviceId":scope.0,"generation":scope.1,"connectionId":scope.2,"storeBinding":caps["features"]["threadCreationJournal"]["binding"]},"threadId":params.thread_id,"remote":{"hostId":self.host_peer,"devicePeerId":self.peer,"projectId":project,"commandId":command,"method":"session.send","capability":"submit","admittedGrantRevision":self.grant["revision"],"semanticDigest":digest,"target":{"threadId":params.thread_id,"expectedConfigRevision":params.expected_config_revision}}});
+        if let Some(steer) = prior_steer
+            && (state["status"] == "idle" || active.is_some())
+            && steer["params"]["expectedTurnId"] != state["activeTurnId"]
+        {
+            record["priorSteerRequestId"] = steer["params"]["requestId"].clone();
+        }
         ensure!(
             serde_json::to_vec(&record)?.len() <= self.command_pending_bytes(),
             "LIMIT_EXCEEDED"

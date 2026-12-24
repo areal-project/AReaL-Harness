@@ -619,9 +619,9 @@ impl Engine {
                 );
             }
         }
-        if let Some(d) = &mut candidate.desktop {
-            d.queue.paused = true;
-            d.queue.pause_reason = Some("serverDraining".into());
+        if let Some(d) = &mut candidate.desktop
+            && set_queue_pause(&mut d.queue, Some("serverDraining".into()))
+        {
             d.queue.revision += 1;
         }
         self.persist(&candidate).await?;

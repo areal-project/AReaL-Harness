@@ -704,6 +704,7 @@ async fn work_overview_observer_is_scoped_before_paging() {
 async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open(dir.path(), Arc::new(TextModel), Limits::default()).unwrap();
+    let resume_scheduler = engine.test_defer_goal_scheduler();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = CancellationToken::new();
@@ -730,6 +731,8 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
         .unwrap();
     let (caps, _) = call(&mut socket, 2, "areal/capabilities", json!({})).await;
     for feature in [
+        "ordinaryTurnSubmit",
+        "idleQueueSteer",
         "turnStartAdmissionGuard",
         "turnInterruptAdmissionGuard",
         "threadStartAdmissionGuard",
@@ -941,11 +944,8 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     let records = receipt["result"]["data"].as_array().unwrap();
     assert_eq!(records.len(), 1, "{receipt}");
     assert_eq!(records[0]["error"], stale_steer["error"], "{receipt}");
-    // 暂停和继续不覆盖任何内容，版本过期也照常执行。
-    for (request, method, paused) in [
-        (106, "areal/queue/pause", true),
-        (107, "areal/queue/resume", false),
-    ] {
+    // 暂停和继续不覆盖任何内容，版本过期也照常执行，空队列不保留暂停状态。
+    for (request, method) in [(106, "areal/queue/pause"), (107, "areal/queue/resume")] {
         let (done, _) = call(
             &mut socket,
             request,
@@ -953,7 +953,7 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
             json!({"threadId":id,"expectedRevision":99}),
         )
         .await;
-        assert_eq!(done["result"]["paused"], paused, "{done}");
+        assert_eq!(done["result"]["paused"], false, "{done}");
     }
     let mut req = req;
     req["admissionGuard"]["configRevision"] = json!(1);
@@ -1043,14 +1043,61 @@ async fn ordinary_admission_capabilities_and_rpc_errors_are_explicit() {
     )
     .await;
     assert_eq!(legacy["result"], json!({}), "{legacy}");
-    let paused = engine.queue(id).await.unwrap();
-    assert!(paused.paused);
-    assert_eq!(paused.pause_reason.as_deref(), Some("stopped"));
+    assert_eq!(
+        serde_json::to_value(engine.queue(id).await.unwrap()).unwrap(),
+        before
+    );
     let history = engine.read(id, true).await.unwrap();
     let original = history.turns.last().unwrap();
     assert_eq!(original.id, turn.id);
     assert_eq!(original.status, areal_protocol::TurnStatus::Completed);
     assert!(original.interruption.is_none());
+
+    let queued = engine
+        .start_durable(
+            "owner".into(),
+            serde_json::from_value(json!({
+                "requestId":"queued", "threadId":id, "input":[{"type":"text","text":"pending"}]
+            }))
+            .unwrap(),
+            true,
+        )
+        .await
+        .unwrap();
+    let mut revision = queued["queueRevision"].as_u64().unwrap();
+    for (request, method, paused) in [
+        (110, "areal/queue/pause", true),
+        (111, "areal/queue/resume", false),
+    ] {
+        assert_eq!(engine.queue(id).await.unwrap().paused, !paused);
+        let (done, _) = call(
+            &mut socket,
+            request,
+            method,
+            json!({"threadId":id,"expectedRevision":99}),
+        )
+        .await;
+        revision += 1;
+        assert_eq!(done["result"]["revision"], revision, "{done}");
+        assert_eq!(done["result"]["paused"], paused, "{done}");
+        assert_eq!(engine.queue(id).await.unwrap().paused, paused);
+    }
+    let (jump, _) = call(
+        &mut socket,
+        112,
+        "areal/queue/steer",
+        json!({
+            "threadId":id,"requestId":"jump","expectedRevision":revision,
+            "queueItemId":queued["queueItemId"],"expectedTurnId":"idle"
+        }),
+    )
+    .await;
+    assert_eq!(jump["result"]["queueRevision"], revision + 1, "{jump}");
+    assert_eq!(jump["result"]["queueItemId"], queued["queueItemId"]);
+    resume_scheduler();
+    let history = engine.wait(id).await.unwrap();
+    assert_eq!(history.turns.len(), 2);
+    assert_eq!(jump["result"]["turnId"], history.turns[1].id);
 
     socket.close(None).await.unwrap();
     drop(socket);

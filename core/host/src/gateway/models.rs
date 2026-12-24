@@ -846,6 +846,7 @@ fn public_features(caps: &Value) -> Value {
         "conversation": supports(&["thread/start", "turn/start"]),
         "promptPrediction": supports(&["areal/thread/prediction"]),
         "ordinaryTurnSubmit": supports(&["areal/turn/submit"]) && flag("ordinaryTurnSubmit"),
+        "idleQueueSteer": supports(&["areal/queue/steer"]) && flag("idleQueueSteer"),
         "editLastMessage": supports(&["areal/turn/submit"]) && flag("editLastMessage"),
         "permissionPresets": flag("permissionPresets"),
         "permissionFullAccess": flag("permissionFullAccess"),
@@ -1010,10 +1011,19 @@ mod tests {
             }
         });
         let features = public_features(&caps);
-        assert_eq!(features.as_object().unwrap().len(), 14);
+        assert_eq!(features.as_object().unwrap().len(), 15);
         let typed_features: areal_protocol::host::RemoteProjectModelsResultFieldFeatures =
             serde_json::from_value(features.clone())
-                .expect("public_features must emit all 14 required booleans");
+                .expect("public_features must emit all 15 required booleans");
+        assert!(!typed_features.idle_queue_steer);
+        let mut upgraded = caps.clone();
+        upgraded["features"]["idleQueueSteer"] = json!(true);
+        assert_eq!(public_features(&upgraded)["idleQueueSteer"], false);
+        upgraded["methods"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("areal/queue/steer"));
+        assert_eq!(public_features(&upgraded)["idleQueueSteer"], true);
         assert!(typed_features.fork_preview);
         assert!(typed_features.conversation);
         assert!(typed_features.permission_presets);

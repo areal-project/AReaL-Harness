@@ -380,9 +380,11 @@ export function createOrdinaryHostWsAdapter(
     if (mutation && !active.scopes.includes(scope)) throw Error("Permission required");
     const generation =
       serviceGeneration ?? (target?.projectId === projectId ? target.serviceGeneration : undefined);
+    if (method === "session.create" && (typeof generation !== "string" || !generation))
+      throw Object.assign(Error("Operation unavailable"), { submissionUnknown: false });
     const context = {
       projectId,
-      ...(!["project.models", "command.read", "session.create"].includes(method) && {
+      ...(!["project.models", "command.read"].includes(method) && {
         serviceGeneration: generation,
       }),
       ...(mutation && { gatewayGeneration: active.generation, grantRevision: 0 }),

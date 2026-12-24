@@ -72,7 +72,7 @@ async fn ordinary_start_checks_config_before_acceptance_and_replays_after_restar
 }
 
 #[tokio::test]
-async fn ordinary_start_accepts_paused_empty_queue_without_resuming_queue() {
+async fn ordinary_start_accepts_empty_queue_after_pause_is_a_noop() {
     let root = tempfile::tempdir().unwrap();
     let engine = Engine::open(root.path(), Arc::new(Held), Limits::default()).unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
@@ -81,7 +81,7 @@ async fn ordinary_start_accepts_paused_empty_queue_without_resuming_queue() {
         .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
         .await
         .unwrap();
-    assert!(queue.paused && queue.items.is_empty());
+    assert!(!queue.paused && queue.pause_reason.is_none() && queue.items.is_empty());
     let request = |config_revision, key| {
         serde_json::from_value(json!({
         "requestId":key,"threadId":thread.id,"input":[{"type":"text","text":"explicit new turn"}],
@@ -98,7 +98,7 @@ async fn ordinary_start_accepts_paused_empty_queue_without_resuming_queue() {
         .start_durable("owner".into(), request(revision, "once"), false)
         .await
         .unwrap();
-    assert!(engine.queue(&thread.id).await.unwrap().paused);
+    assert!(!engine.queue(&thread.id).await.unwrap().paused);
     assert_eq!(
         engine
             .start_durable("owner".into(), request(revision, "once"), false)
@@ -113,10 +113,19 @@ async fn ordinary_start_accepts_paused_empty_queue_without_resuming_queue() {
 #[tokio::test]
 async fn ordinary_start_still_rejects_pending_queue_while_paused() {
     let root = tempfile::tempdir().unwrap();
-    let engine = Engine::open(root.path(), Arc::new(Held), Limits::default()).unwrap();
+    let engine = Engine::open(
+        root.path(),
+        Arc::new(Held),
+        Limits {
+            max_active_turns: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
     let thread = engine.create("/workspace".into()).await.unwrap();
-    engine
-        .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
+    let blocker = engine.create("/workspace".into()).await.unwrap();
+    let held = engine
+        .start(&blocker.id, vec![areal_protocol::Input::text("hold")])
         .await
         .unwrap();
     let request = |key, guard| {
@@ -133,6 +142,12 @@ async fn ordinary_start_still_rejects_pending_queue_while_paused() {
         )
         .await
         .unwrap();
+    engine
+        .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
+        .await
+        .unwrap();
+    engine.interrupt(&blocker.id, &held.id).await.unwrap();
+    engine.wait(&blocker.id).await.unwrap();
     let guard = json!({"configRevision":areal_protocol::desktop::EffectiveConfig::default().revision,"ordinarySession":true});
     assert!(matches!(
         engine
@@ -337,13 +352,22 @@ async fn pause_targets_current_run_but_accepted_replay_survives_new_run_and_rest
 async fn ordinary_send_preserves_archive_and_paused_queue_barriers() {
     for archived in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let engine = Engine::open(root.path(), Arc::new(Held), Limits::default()).unwrap();
+        let engine = Engine::open(
+            root.path(),
+            Arc::new(Held),
+            Limits {
+                max_active_turns: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
         let thread = engine.create("/workspace".into()).await.unwrap();
         if archived {
             engine.archive_thread(thread.id.clone()).await.unwrap();
         } else {
-            engine
-                .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
+            let blocker = engine.create("/workspace".into()).await.unwrap();
+            let held = engine
+                .start(&blocker.id, vec![areal_protocol::Input::text("hold")])
                 .await
                 .unwrap();
             let queued = serde_json::from_value(json!({"requestId":"retained","threadId":thread.id,"input":[{"type":"text","text":"retain pending"}]})).unwrap();
@@ -351,6 +375,12 @@ async fn ordinary_send_preserves_archive_and_paused_queue_barriers() {
                 .start_durable("owner".into(), queued, true)
                 .await
                 .unwrap();
+            engine
+                .edit_queue(thread.id.clone(), 0, "pause".into(), json!({}))
+                .await
+                .unwrap();
+            engine.interrupt(&blocker.id, &held.id).await.unwrap();
+            engine.wait(&blocker.id).await.unwrap();
         }
         let request = serde_json::from_value(json!({"requestId":"guarded","threadId":thread.id,"input":[{"type":"text","text":"ordinary"}],"admissionGuard":{"ordinarySession":true,"configRevision":1}})).unwrap();
         let result = engine.start_durable("owner".into(), request, false).await;

@@ -1,6 +1,29 @@
 use super::*;
 
 impl Engine {
+    // 已封口的轮次可能仍在清理，失败结算也可能暂停旧队列。释放两把锁等它结算，
+    // 再以最新状态决策，避免把新提交误当成停止前的积压项。
+    async fn follow_up_admission<'a, 'b>(
+        &'a self,
+        cell: &'b Cell,
+    ) -> (tokio::sync::MutexGuard<'a, ()>, dormant::Guard<'b>) {
+        loop {
+            let (gate, state) = self.turn_admission(cell).await;
+            if !self.accepting_work()
+                || !state
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.sealed || a.cancel.is_cancelled())
+            {
+                return (gate, state);
+            }
+            let mut settled = cell.settled.subscribe();
+            drop(state);
+            drop(gate);
+            let _ = settled.changed().await;
+        }
+    }
+
     pub async fn submit_turn(
         self: &Arc<Self>,
         identity: String,
@@ -24,7 +47,12 @@ impl Engine {
         self.refresh_plugins().await?;
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
-            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            let message = matches!(request.intent, TurnSubmitIntent::Message { .. });
+            let (_gate, mut state) = if message {
+                engine.follow_up_admission(&cell).await
+            } else {
+                engine.turn_admission(&cell).await
+            };
             cell.ensure_unarchived(&state)?;
             let method = "areal/turn/submit";
             let mut data = desktop(&state.thread);
@@ -33,7 +61,7 @@ impl Engine {
             }
             if !engine.accepting_work() { return Err(Error::Closed); }
             let _ordinary = engine.ordinary_admission(&state.thread).await?;
-            if state.thread.is_read_only_side() || state.thread.goals.goal.is_some()
+            if state.thread.is_read_only_side() || (!message && state.thread.goals.goal.is_some())
                 || state.thread.goal_owner.is_some()
                 || state.poisoned || state.compacting || data.archived
                 || data.configuration.revision != request.expected_config_revision
@@ -41,7 +69,7 @@ impl Engine {
             { return Err(Error::Conflict); }
             if data.configuration.profile.as_ref().is_some_and(|profile| profile.workflow.is_some())
                 || data.configuration.options.append_instructions.starts_with("AREAL_TASK_DRAFT_V1\n")
-            { return Err(invalid("ordinary submit requires an ordinary conversation profile")); }
+            { return Err(invalid("UNSUPPORTED_PROFILE: ordinary submit requires an ordinary conversation profile")); }
             engine.check_turn_available(&cell, &state).await?;
             if state.thread.is_side() && !matches!(&request.intent, TurnSubmitIntent::Message { .. }) {
                 return Err(invalid("SIDE_POLICY_VIOLATION"));
@@ -109,8 +137,7 @@ impl Engine {
                     data.queue.items.push(item);
                     Some(item_id)
                 } else { None };
-                data.queue.paused = false;
-                data.queue.pause_reason = None;
+                set_queue_pause(&mut data.queue, None);
                 data.queue.revision += 1;
                 result = json!({"queueRevision": data.queue.revision, "configRevision": data.configuration.revision,
                     "queueItemId": queue_item});
@@ -121,9 +148,7 @@ impl Engine {
                 turn.continued_from_turn_id = continued_from;
                 *prepared.turns.last_mut().unwrap() = turn.clone();
                 let queue = &mut prepared.desktop.get_or_insert_with(Default::default).queue;
-                if queue.paused {
-                    queue.paused = false;
-                    queue.pause_reason = None;
+                if set_queue_pause(queue, None) {
                     queue.revision += 1;
                 }
                 let permit = engine.reserve_active_turn()?;
@@ -187,7 +212,11 @@ impl Engine {
         self.mutate(move |engine| async move {
             if !engine.accepting_work() { return Err(Error::Closed); }
             let cell = engine.raw_cell(&request.thread_id).await?;
-            let (_gate, mut state) = engine.turn_admission(&cell).await;
+            let (_gate, mut state) = if enqueue && request.admission_guard.is_none() {
+                engine.follow_up_admission(&cell).await
+            } else {
+                engine.turn_admission(&cell).await
+            };
             if !engine.accepting_work() { return Err(Error::Closed); }
             cell.ensure_unarchived(&state)?;
             engine.ensure_hook_session_open(&cell,&state.thread)?;
@@ -209,9 +238,6 @@ impl Engine {
                     if state.active.as_ref().is_none_or(|active| active.id != expected) { return Err(Error::Conflict); }
                 }
                 if guard.config_revision != data.configuration.revision || data.archived
-                    // Pause controls queued work, not a new explicit turn when
-                    // no queued work remains. Never resume or bypass retained items.
-                    || (!enqueue && data.queue.items.iter().any(|item| matches!(item.status.as_str(), "pending" | "running")))
                 { return Err(Error::Conflict); }
                 if data.configuration.profile.as_ref().is_some_and(|profile| profile.workflow.is_some()) {
                     return Err(invalid("UNSUPPORTED_PROFILE: ordinary sessions cannot use a Workflow profile"));
@@ -237,6 +263,7 @@ impl Engine {
             if enqueue {
                 if data.queue.items.len()>=128 { return Err(Error::Exhausted("queue history capacity reached".into())); }
                 let item = QueueItem {queued_at_ms:Some(crate::execution_trace::now_ms()),id:id(),input:request.input,configuration,submitted_by:identity.clone(),status:"pending".into(),turn_id:None};
+                set_queue_pause(&mut data.queue, None);
                 data.queue.revision+=1;
                 let mut result = json!({"queueItemId":item.id,"queueRevision":data.queue.revision,"configRevision":item.configuration.revision});
                 data.queue.items.push(item);
@@ -296,9 +323,26 @@ impl Engine {
         identity: String,
         request: QueueSteer,
     ) -> Result<Value> {
+        if request.expected_turn_id == IDLE_QUEUE_TARGET {
+            let cell = self.cell(&request.thread_id).await?;
+            let state = cell.state.lock().await;
+            if let Some(result) = receipt(
+                &desktop(&state.thread),
+                &identity,
+                &request.request_id,
+                "areal/queue/steer",
+                &digest(&request)?,
+            )? {
+                return Ok(result);
+            }
+            self.require_execution_configuration()?;
+        }
         self.mutate(move |engine| async move {
             let cell = engine.cell(&request.thread_id).await?;
-            let state = cell.state.lock().await;
+            if request.expected_turn_id == IDLE_QUEUE_TARGET {
+                engine.refresh_plugins().await?;
+            }
+            let (gate, mut state) = engine.turn_admission(&cell).await;
             if state.thread.is_read_only_side() { return Err(invalid("SIDE_POLICY_VIOLATION")); }
             let method = "areal/queue/steer";
             let hash = digest(&request)?;
@@ -311,6 +355,28 @@ impl Engine {
             }
             let index = data.queue.items.iter().position(|item| item.id == request.queue_item_id).ok_or(Error::NotFound)?;
             if data.queue.items[index].status != "pending" { return Err(Error::Conflict); }
+            // 空闲目标只匹配空闲会话。指定轮次即使刚结束也不能改投另一轮。
+            if request.expected_turn_id == IDLE_QUEUE_TARGET {
+                cell.ensure_unarchived(&state)?;
+                if !engine.accepting_work() { return Err(Error::Closed); }
+                if state.active.is_some() || state.compacting { return Err(Error::Conflict); }
+                let _ordinary = engine.ordinary_admission(&state.thread).await?;
+                engine.check_turn_available(&cell, &state).await?;
+                let (mut candidate, turn) = engine.prepare_queued_turn(&state.thread, index)?;
+                let permit = engine.reserve_active_turn()?;
+                let next = candidate.desktop.as_mut().unwrap();
+                let result = json!({"queueRevision":next.queue.revision,"queueItemId":request.queue_item_id,
+                    "turnId":turn.id,"itemId":turn.items[0].id()});
+                remember(next, &identity, &request.request_id, method, hash, result.clone());
+                engine.persist(&candidate).await?;
+                state.thread = candidate;
+                engine.goal_emit(&cell, &state.thread);
+                engine.activate(&cell, &mut state, &turn, engine.shutdown.child_token(), permit);
+                state.active.as_mut().unwrap().hook_user_input = true;
+                cell.emit("areal/queue/updated", json!({"threadId":request.thread_id,"queue":state.thread.desktop.as_ref().unwrap().queue}));
+                return Ok(result);
+            }
+            drop(gate);
             let input=data.queue.items[index].input.clone();
             drop(engine.prepare_steer(&state,&request.expected_turn_id,input.clone())?);
             let cancel=state.active.as_ref().ok_or(Error::Conflict)?.cancel.clone();
@@ -323,6 +389,7 @@ impl Engine {
             let index=data.queue.items.iter().position(|item|item.id==request.queue_item_id&&item.status=="pending").ok_or(Error::Conflict)?;
             let (mut candidate, item, permit) = engine.prepare_steer(&state, &request.expected_turn_id, data.queue.items[index].input.clone())?;
             let next = candidate.desktop.get_or_insert_with(Default::default);
+            set_queue_pause(&mut next.queue, None);
             next.queue.items[index].status = "steered".into();
             next.queue.items[index].turn_id = Some(request.expected_turn_id.clone());
             next.queue.revision += 1;
@@ -400,12 +467,10 @@ impl Engine {
             }
             match action.as_str() {
                 "pause" => {
-                    data.queue.paused = true;
-                    data.queue.pause_reason = Some("user".into());
+                    set_queue_pause(&mut data.queue, Some("user".into()));
                 }
                 "resume" => {
-                    data.queue.paused = false;
-                    data.queue.pause_reason = None;
+                    set_queue_pause(&mut data.queue, None);
                 }
                 "update" | "remove" => {
                     let item = data
@@ -419,6 +484,9 @@ impl Engine {
                     }
                     if action == "remove" {
                         item.status = "removed".into();
+                        if !data.queue.items.iter().any(|item| item.status == "pending") {
+                            set_queue_pause(&mut data.queue, None);
+                        }
                     } else {
                         let input: Vec<Input> =
                             serde_json::from_value(args["input"].clone()).map_err(invalid)?;
@@ -478,6 +546,37 @@ impl Engine {
         })
         .await
     }
+    fn prepare_queued_turn(&self, thread: &Thread, index: usize) -> Result<(Thread, Turn)> {
+        let data = thread.desktop.as_ref().unwrap();
+        let item = &data.queue.items[index];
+        let mut source = thread.clone();
+        self.refresh_goal_usage(&mut source);
+        source.desktop.as_mut().unwrap().configuration = item.configuration.clone();
+        let (mut candidate, mut turn) = self.prepare_turn_from_configuration(
+            &source,
+            item.input.clone(),
+            None,
+            item.configuration.clone(),
+        )?;
+        turn.trace.queued_at_ms = item.queued_at_ms;
+        turn.trace.queue_duration_ms = item.queued_at_ms.map(|start| {
+            crate::execution_trace::now_ms()
+                .saturating_sub(start)
+                .max(0) as u64
+        });
+        turn.configuration
+            .get_or_insert_with(Default::default)
+            .options
+            .interaction_mode = item.configuration.options.interaction_mode;
+        *candidate.turns.last_mut().unwrap() = turn.clone();
+        let next = candidate.desktop.as_mut().unwrap();
+        next.configuration = data.configuration.clone();
+        next.queue.items[index].status = "running".into();
+        next.queue.items[index].turn_id = Some(turn.id.clone());
+        set_queue_pause(&mut next.queue, None);
+        next.queue.revision += 1;
+        Ok((candidate, turn))
+    }
     pub(crate) async fn advance_thread(self: &Arc<Self>, cell: &Arc<Cell>) -> Result<()> {
         self.refresh_plugins().await?;
         let (_gate, mut state) = self.turn_admission(cell).await;
@@ -501,23 +600,17 @@ impl Engine {
         }
         let prepared = async {
             self.check_turn_available(cell, &state).await?;
-            let mut source = state.thread.clone();
-            self.refresh_goal_usage(&mut source);
-            let input = if let Some(index) = index {
-                source.desktop.get_or_insert_with(Default::default).configuration = data.queue.items[index].configuration.clone();
-                data.queue.items[index].input.clone()
-            } else { vec![Input::text("Continue the active goal from confirmed evidence and remaining work. This automatic continuation adds no new user authorization. Report progress or completion with goal_update.")] };
-            let (mut candidate, mut turn) = if let Some(index) = index {
-                self.prepare_turn_from_configuration(&source, input, None, data.queue.items[index].configuration.clone())?
-            } else { self.prepare_turn(&source, input)? };
-            if automatic { if let Some(goal) = &mut turn.goal { goal.origin = "continuation".into(); } *candidate.turns.last_mut().unwrap() = turn.clone(); }
-            if let Some(index) = index {
-                turn.trace.queued_at_ms = data.queue.items[index].queued_at_ms;
-                turn.trace.queue_duration_ms = turn.trace.queued_at_ms.map(|start| crate::execution_trace::now_ms().saturating_sub(start).max(0) as u64);
-                turn.configuration.get_or_insert_with(Default::default).options.interaction_mode = data.queue.items[index].configuration.options.interaction_mode;
+            let (candidate, turn) = if let Some(index) = index {
+                self.prepare_queued_turn(&state.thread, index)?
+            } else {
+                let mut source = state.thread.clone();
+                self.refresh_goal_usage(&mut source);
+                let input = vec![Input::text("Continue the active goal from confirmed evidence and remaining work. This automatic continuation adds no new user authorization. Report progress or completion with goal_update.")];
+                let (mut candidate, mut turn) = self.prepare_turn(&source, input)?;
+                if let Some(goal) = &mut turn.goal { goal.origin = "continuation".into(); }
                 *candidate.turns.last_mut().unwrap() = turn.clone();
-                let next = candidate.desktop.as_mut().unwrap(); next.configuration = data.configuration.clone(); next.queue.items[index].status = "running".into(); next.queue.items[index].turn_id = Some(turn.id.clone()); next.queue.revision += 1;
-            }
+                (candidate, turn)
+            };
             let permit = self.reserve_active_turn()?;
             Ok::<_, Error>((candidate, turn, permit))
         }.await;
@@ -556,8 +649,7 @@ impl Engine {
                 }
                 if index.is_some() {
                     let queue = &mut candidate.desktop.as_mut().unwrap().queue;
-                    queue.paused = true;
-                    queue.pause_reason = Some(error.to_string());
+                    set_queue_pause(queue, Some(error.to_string()));
                     queue.revision += 1;
                 }
                 self.persist_dispatch(cell, &mut state, &candidate).await?;

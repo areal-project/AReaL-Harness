@@ -333,8 +333,7 @@ async fn original_derivation_waits_only_for_its_own_source_and_request() {
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
-async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while_archive_fences_source()
- {
+async fn drain_waits_for_inflight_fork_without_pausing_empty_queue_while_archive_fences_source() {
     let home = tempfile::tempdir().unwrap();
     let e = open(home.path());
     let a = source(&e).await;
@@ -349,7 +348,7 @@ async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while
         .await
         .unwrap();
 
-    // timeout_ms > 0 时，drain("wait", 3000) 应等待已在途的派生提交完成，并对新发布的 Fork 应用队列排空暂停。
+    // timeout_ms > 0 时，drain("wait", 3000) 应等待已在途的派生提交完成，新发布的 Fork 没有待处理项。
     let drain_op = tokio::spawn({
         let e = e.clone();
         async move { e.drain("wait".into(), 3000).await }
@@ -368,10 +367,8 @@ async fn drain_waits_within_timeout_for_inflight_fork_and_pauses_its_queue_while
         .unwrap();
     assert_eq!(drained["restartSafe"], true, "{drained}");
     let reloaded = e.read(&forked.id, false).await.unwrap();
-    assert!(
-        reloaded.desktop.as_ref().unwrap().queue.paused,
-        "Fork published during server drain must have its queue paused"
-    );
+    let queue = &reloaded.desktop.as_ref().unwrap().queue;
+    assert!(queue.items.is_empty() && !queue.paused && queue.pause_reason.is_none());
     e.shutdown().await;
 
     // 归档与 Fork 并发：准备期归档完成后，尚未持久化的 Fork 必须在提交前复检来源归档并拒绝。

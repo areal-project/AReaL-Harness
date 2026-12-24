@@ -131,6 +131,7 @@ fn eligible(thread: &Thread) -> bool {
         && !thread.desktop.as_ref().is_some_and(|d| {
             !d.processes.is_empty()
                 || d.interactions.iter().any(|i| i.status == "pending")
+                || d.queue.paused || d.queue.pause_reason.is_some()
                 || d.queue.items.iter().any(|i| matches!(i.status.as_str(), "pending" | "running"))
                 || (d.configuration.model.is_none() && d.configuration.default_model_revision.is_none()
                     && thread.turns.last().and_then(|t| t.configuration.as_ref()).is_some_and(|c| c.default_model_revision.is_some()))

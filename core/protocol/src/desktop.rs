@@ -888,6 +888,8 @@ pub struct TurnStart {
     pub input: Vec<Input>,
     pub expected_config_revision: Option<u64>,
 }
+/// features.ordinaryTurnSubmit 为 true 时，session.send 省略 enqueue 或传 true 使用 message。
+/// Core 在锁内选择空闲且无待处理项时直接启动，否则追加到队尾并恢复队列。显式 false 使用受保护的 areal/turn/start。
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TurnSubmit {
@@ -957,7 +959,7 @@ pub struct TurnStartAdmissionGuard {
     pub config_revision: u64,
     pub ordinary_session: bool,
 }
-/// 把一个 pending 排队项一次受理到指定活动轮次；不允许客户端拼接 remove/steer。
+/// 将指定 pending 项原子转入活动轮次或在空闲时启动新轮次，并恢复剩余队列。
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueueSteer {
@@ -965,6 +967,7 @@ pub struct QueueSteer {
     pub thread_id: String,
     pub expected_revision: u64,
     pub queue_item_id: String,
+    /// 指定确切的活动轮次 ID。仅在 features.idleQueueSteer 为 true 时可传 "idle"，要求线程仍空闲。
     pub expected_turn_id: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]

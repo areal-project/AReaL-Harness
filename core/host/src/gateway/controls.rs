@@ -38,6 +38,7 @@ fn validate(params: &Message, text_bytes: usize, gui_write: bool) -> Result<()> 
             "attachments",
             "conversationQuotes",
             "mcpContent",
+            "contextParts",
         ],
         "steer" => &["text", "expectedTurnId"],
         _ => unreachable!(),
@@ -116,6 +117,10 @@ fn validate(params: &Message, text_bytes: usize, gui_write: bool) -> Result<()> 
             "INVALID_PARAMS"
         );
     }
+    validate_options(values)
+}
+
+pub(super) fn validate_options(values: &Value) -> Result<()> {
     if let Some(options) = values.get("options") {
         ensure!(
             exact(
@@ -265,6 +270,7 @@ impl Session {
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;
         let method = method(&params.operation).unwrap();
+        crate::server::session_commands::check_queue_steer_target(&caps, method, &params.values)?;
         ensure!(
             caps["features"]["atomicObserveOwnership"] == true
                 && caps["features"]["threadCreationJournal"]["binding"].is_object()
@@ -355,7 +361,11 @@ impl Session {
         }
         if matches!(params.operation.as_str(), "steer" | "queueSteer") {
             ensure!(
-                state["activeTurnId"] == params.values["expectedTurnId"],
+                state["activeTurnId"] == params.values["expectedTurnId"]
+                    || (params.operation == "queueSteer"
+                        && params.values["expectedTurnId"]
+                            == areal_engine::desktop::IDLE_QUEUE_TARGET
+                        && state["activeTurnId"].is_null()),
                 "TARGET_CHANGED"
             );
         }
@@ -390,25 +400,28 @@ impl Session {
             );
         }
         let operation = uuid::Uuid::new_v4().to_string();
-        let mut native = params.values.clone();
-        native["threadId"] = json!(params.thread_id);
-        if params.operation != "steer" {
+        let mut native = if params.operation == "steer" {
+            let input = super::send::rich_message_input(
+                params.values["text"].as_str().unwrap_or_default(),
+                &params.values,
+            )?;
+            // 富消息字段只属于输入项，Core 的引导请求拒绝额外的顶层字段。
+            json!({"threadId":params.thread_id,"expectedTurnId":params.values["expectedTurnId"],"input":input})
+        } else {
+            let mut native = params.values.clone();
+            native["threadId"] = json!(params.thread_id);
             native["requestId"] = json!(operation);
             native["expectedRevision"] = json!(params.expected_revision);
-        }
-        if params.operation == "steer" {
-            native["input"] = serde_json::to_value(super::send::rich_message_input(
-                native["text"].as_str().unwrap_or_default(),
-                &params.values,
-            )?)?;
-            for key in ["text", "attachments", "conversationQuotes", "mcpContent"] {
-                native.as_object_mut().unwrap().remove(key);
+            if let Some(text) = native.get("text").and_then(Value::as_str) {
+                native["input"] = serde_json::to_value(vec![areal_protocol::Input::text(text)])?;
+                native.as_object_mut().unwrap().remove("text");
             }
-        } else if let Some(text) = native.get("text").and_then(Value::as_str) {
-            native["input"] = serde_json::to_value(vec![areal_protocol::Input::text(text)])?;
-            native.as_object_mut().unwrap().remove("text");
-        }
+            native
+        };
         if params.operation == "configure" {
+            if params.values.get("model") == Some(&Value::Null) {
+                native["resetModel"] = json!(true);
+            }
             for key in ["parameters", "options"] {
                 if let Some(values) = params.values.get(key) {
                     let mut merged = inspection["configuration"][key]
@@ -650,16 +663,18 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
             expected.is_some()
                 && result["queueRevision"].as_u64() == expected
                 && result["queueItemId"] == params["queueItemId"]
-                && result["turnId"] == params["expectedTurnId"]
+                && text(result, "turnId").is_ok()
+                && (params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+                    || result["turnId"] == params["expectedTurnId"])
                 && result["itemId"].is_string()
         }
-        Some(
-            "areal/queue/update"
-            | "areal/queue/remove"
-            | "areal/queue/reorder"
-            | "areal/queue/pause"
-            | "areal/queue/resume",
-        ) => expected.is_some() && result["revision"].as_u64() == expected,
+        Some("areal/queue/update" | "areal/queue/reorder") => {
+            expected.is_some() && result["revision"].as_u64() == expected
+        }
+        // 暂停、继续和删除按实际队列执行，回执版本不能从调用方的快照推算。
+        Some("areal/queue/remove" | "areal/queue/pause" | "areal/queue/resume") => {
+            result["revision"].is_u64()
+        }
         Some("turn/steer") => {
             result["turnId"].is_string() && result["turnId"] == params["expectedTurnId"]
         }
@@ -668,7 +683,13 @@ pub(crate) fn apply_result(record: &mut Value, result: &Value) -> bool {
     if !valid {
         return false;
     }
-    if record["method"] == "areal/goal/create" {
+    if record["method"] == "areal/queue/steer"
+        && params["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET
+    {
+        record["turnId"] = result["turnId"].clone();
+        record["receipt"] =
+            json!({"queueItemId":result["queueItemId"],"queueRevision":result["queueRevision"]});
+    } else if record["method"] == "areal/goal/create" {
         record["receipt"] = json!({"goalId":result["goal"]["id"],"revision":result["revision"]});
     }
     record["admissionState"] = json!("accepted");
