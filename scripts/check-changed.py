@@ -379,6 +379,7 @@ RUST_EXTERNAL_ROOTS = (
     "docs/guides/programmatic-tools",
     "schemas/",
     "clients/gui/packages/workbench/",
+    "clients/gui/scripts/fixtures/history-compat/",
     "tests/fixtures/",
     "tests/support/",
 )

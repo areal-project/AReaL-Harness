@@ -496,12 +496,12 @@ class TestRustEmbeddedAssetAudit(unittest.TestCase):
             "core/engine/src/instructions-compact.md",
             "core/engine/src/agent-instructions.md",
             "core/engine/src/summary-instructions.md",
-            "Cargo.lock",
         }
         missing_known = sorted(expected_known - set(discovered))
         self.assertEqual(
             missing_known, [], f"audit missed expected embedded assets: {missing_known}"
         )
+        self.assertIn("Cargo.lock", hashed)
 
         # 确认 #[cfg(test)] 里的文档断言没有被误识别为生产嵌入资产。
         self.assertNotIn("docs/guides/programmatic-tools.md", discovered)

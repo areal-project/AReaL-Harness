@@ -66,6 +66,73 @@ def ci_cache_root(root):
     return directory
 
 
+def _disable_sccache(env) -> bool:
+    raw = (env.get("AREAL_DISABLE_SCCACHE") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _primary_worktree_root(root: Path) -> Path:
+    try:
+        worktrees = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"],
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if worktrees.returncode == 0 and worktrees.stdout:
+            for line in worktrees.stdout.splitlines():
+                if line.startswith("worktree "):
+                    return Path(line.removeprefix("worktree ")).resolve()
+    except OSError:
+        pass
+    return root.resolve()
+
+
+def _detect_local_sccache(root: Path, env) -> str | None:
+    path_env = env.get("PATH")
+    found = (
+        shutil.which("sccache", path=path_env) if path_env is not None else shutil.which("sccache")
+    )
+    if found and os.access(found, os.X_OK):
+        return found
+    primary = _primary_worktree_root(root)
+    for base in (root, primary):
+        for rel in (
+            ".local/tools/sccache/bin/sccache",
+            ".local/tools/sccache/sccache",
+            ".local/tools/ci-rust-tools/bin/sccache",
+            ".local/tools/ci-rust-tools/sccache",
+        ):
+            candidate = base / rel
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
+    """在本地开发与 hooks 中按需启用跨 worktree 共享的 sccache（未安装或禁用时静默 no-op）。"""
+    target = os.environ if env is None else env
+    if in_ci() or _disable_sccache(target):
+        return {}
+    if "RUSTC_WRAPPER" in target:
+        return {}
+    binary = _detect_local_sccache(Path(root), target)
+    if not binary:
+        return {}
+    applied = {"RUSTC_WRAPPER": binary}
+    target["RUSTC_WRAPPER"] = binary
+    if not target.get("SCCACHE_DIR"):
+        cache_dir = ci_cache_root(Path(root)) / "sccache"
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            applied["SCCACHE_DIR"] = str(cache_dir)
+            target["SCCACHE_DIR"] = str(cache_dir)
+        except OSError:
+            pass
+    return applied
+
+
 @contextmanager
 def atomic_output(path):
     pending = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")

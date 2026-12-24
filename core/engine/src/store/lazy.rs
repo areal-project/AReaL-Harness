@@ -102,7 +102,9 @@ impl Cached {
             })
     }
     fn thread(&self) -> Result<Thread> {
-        Ok(serde_json::from_str(&self.metadata)?)
+        let mut thread: Thread = serde_json::from_str(&self.metadata)?;
+        normalize_restored_readonly(&mut thread);
+        Ok(thread)
     }
 }
 
@@ -131,6 +133,7 @@ fn eligible(thread: &Thread) -> bool {
         && !thread.desktop.as_ref().is_some_and(|d| {
             !d.processes.is_empty()
                 || d.interactions.iter().any(|i| i.status == "pending")
+                || d.hook_runs.iter().any(|h| h.outcome == "running")
                 || d.queue.items.iter().any(|i| matches!(i.status.as_str(), "pending" | "running"))
                 || (d.configuration.model.is_none() && d.configuration.default_model_revision.is_none()
                     && thread.turns.last().and_then(|t| t.configuration.as_ref()).is_some_and(|c| c.default_model_revision.is_some()))
@@ -205,72 +208,46 @@ pub(super) struct LazyState {
     materialized: AtomicU64,
 }
 
+/// 延迟目录元数据缓存的显式契约版本。
+/// 仅在 `Cached` 行格式、`catalog_projection` 投影字段、只读归一化规则或
+/// `eligible`/`restored_activity_at` 语义发生不兼容变化时递增；普通源码重构与注释改动不再触发全仓重编。
+const LAZY_CATALOG_SCHEMA_VERSION: u32 = 1;
+
 fn source_key() -> &'static str {
     static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
-        let mut hash = Sha256::new();
-        // 恢复与协议改变即失效，不把同一包版本下的旧派生投影当成新规则已验证的事实。
-        for source in [
-            include_bytes!("../store.rs").as_slice(),
-            include_bytes!("lazy.rs").as_slice(),
-            include_bytes!("../lib.rs").as_slice(),
-            include_bytes!("../catalog.rs").as_slice(),
-            include_bytes!("../default_model.rs").as_slice(),
-            include_bytes!("../dormant.rs").as_slice(),
-            include_bytes!("../tools/registry.rs").as_slice(),
-            include_bytes!("archive.rs").as_slice(),
-            include_bytes!("archive/own.rs").as_slice(),
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/tasks.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/work.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/delegation.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/service.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/lib.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/desktop.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/goals.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/context.rs"
-            ))
-            .as_slice(),
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../protocol/src/plugin_runtime.rs"
-            ))
-            .as_slice(),
-        ] {
-            hash.update(source);
-        }
-        format!("{:x}", hash.finalize())
+        format!("lazy-catalog-v{LAZY_CATALOG_SCHEMA_VERSION}-state-v{STATE_VERSION}")
     })
+}
+
+fn catalog_projection(thread: &Thread) -> Thread {
+    let mut projection = crate::catalog::metadata(thread);
+    projection.history_archive = thread.history_archive.clone();
+    // 全局工作概览需要尾轮身份与状态；正文仍为空，不能用此投影写事实。
+    if !thread.desktop.as_ref().is_some_and(|d| d.archived)
+        && let Some(turn) = thread.turns.last()
+    {
+        projection.turns.push(areal_protocol::Turn {
+            process_receipts: Vec::new(),
+            id: turn.id.clone(),
+            items: Vec::new(),
+            status: turn.status.clone(),
+            error: turn.error.clone(),
+            trace: Default::default(),
+            interruption: turn.interruption.clone(),
+            continued_from_turn_id: turn.continued_from_turn_id.clone(),
+            started_at: turn.started_at,
+            completed_at: turn.completed_at,
+            duration_ms: turn.duration_ms,
+            goal: None,
+            instruction_snapshot: None,
+            instruction_attribution: None,
+            generation: None,
+            configuration: None,
+            usage: turn.usage.clone(),
+        });
+    }
+    projection
 }
 
 impl Store {
@@ -411,32 +388,7 @@ impl Store {
                     })
                     .transpose();
                 if let Ok(dependency) = dependency {
-                    let mut projection = crate::catalog::metadata(&thread);
-                    projection.history_archive = thread.history_archive.clone();
-                    // 全局工作概览需要尾轮身份与状态；正文仍为空，不能用此投影写事实。
-                    if !thread.desktop.as_ref().is_some_and(|d| d.archived)
-                        && let Some(turn) = thread.turns.last()
-                    {
-                        projection.turns.push(areal_protocol::Turn {
-                            process_receipts: Vec::new(),
-                            id: turn.id.clone(),
-                            items: Vec::new(),
-                            status: turn.status.clone(),
-                            error: turn.error.clone(),
-                            trace: Default::default(),
-                            interruption: turn.interruption.clone(),
-                            continued_from_turn_id: turn.continued_from_turn_id.clone(),
-                            started_at: turn.started_at,
-                            completed_at: turn.completed_at,
-                            duration_ms: turn.duration_ms,
-                            goal: None,
-                            instruction_snapshot: None,
-                            instruction_attribution: None,
-                            generation: None,
-                            configuration: None,
-                            usage: turn.usage.clone(),
-                        });
-                    }
+                    let projection = catalog_projection(&thread);
                     let metadata = serde_json::to_string(&projection)?;
                     if metadata.len() <= ROW_LIMIT {
                         let mut row = Cached {
@@ -510,7 +462,7 @@ impl Store {
                 Stamp::read(&path)? == stamp && format!("{:x}", Sha256::digest(&bytes)) == digest,
                 "deferred facts identity mismatch"
             );
-            let record: Record = serde_json::from_slice(&bytes)?;
+            let mut record = Store::decode_and_normalize_readonly(&bytes, None)?;
             anyhow::ensure!(
                 uuid::Uuid::parse_str(&id).is_ok() && eligible(&record.thread),
                 "deferred facts require full recovery; restart Core"
@@ -544,6 +496,7 @@ impl Store {
                 restored_activity_at(&record.thread) == activity_at,
                 "deferred activity differs from authoritative facts; restart Core"
             );
+            normalize_restored_readonly(&mut record.thread);
             Ok(record.thread)
         })
         .await??;

@@ -246,6 +246,10 @@ class ChangedChecks(unittest.TestCase):
             (".config/nextest.toml", {host, engine}),
             ("schemas/example.json", gui | rust),
             ("clients/gui/packages/workbench/assets/skill.txt", gui | rust),
+            (
+                "clients/gui/scripts/fixtures/history-compat/111111111111111111111111/state/11111111-1111-4111-8111-111111111111.json",
+                gui | rust,
+            ),
             ("tests/fixtures/mcp-server.py", rust),
             ("scripts/install.py", rust),
         ]:

@@ -86,6 +86,76 @@ class SchemaArtifactTests(unittest.TestCase):
             with patch.object(Path, "mkdir", side_effect=PermissionError):
                 self.assertEqual(schemas.ci_cache_root(first), first / "target/ci")
 
+    def test_configure_local_sccache_auto_detect_opt_out_and_shared_dir(self):
+        repo = self.cache / "repo-sccache"
+        linked = self.cache / "repo-sccache-wt"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "config", "core.fsmonitor", "false"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "empty",
+                "--allow-empty",
+            ],
+            cwd=repo,
+            check=True,
+        )
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", linked], cwd=repo, check=True)
+        self.addCleanup(
+            lambda: subprocess.run(
+                ["git", "-C", repo, "worktree", "remove", "--force", linked],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+
+        # 未安装 sccache 时静默 no-op。
+        env_missing = {"PATH": str(self.cache / "empty-bin")}
+        self.assertEqual(schemas.configure_local_sccache(repo, env_missing), {})
+        self.assertNotIn("RUSTC_WRAPPER", env_missing)
+
+        # PATH 命中 sccache 时自动配置 RUSTC_WRAPPER 与跨 worktree 共享 SCCACHE_DIR。
+        fake_bin = self.cache / "bin"
+        fake_sccache = _write_executable(fake_bin / "sccache", "#!/bin/sh\nexit 0\n")
+        env_primary = {"PATH": str(fake_bin)}
+        env_linked = {"PATH": str(fake_bin)}
+        applied_primary = schemas.configure_local_sccache(repo, env_primary)
+        applied_linked = schemas.configure_local_sccache(linked, env_linked)
+        self.assertEqual(applied_primary["RUSTC_WRAPPER"], str(fake_sccache))
+        self.assertEqual(applied_linked["RUSTC_WRAPPER"], str(fake_sccache))
+        self.assertEqual(applied_primary["SCCACHE_DIR"], applied_linked["SCCACHE_DIR"])
+        self.assertEqual(env_primary["SCCACHE_DIR"], str(self.cache / "sccache"))
+
+        # AREAL_DISABLE_SCCACHE=1 显式关闭。
+        env_disabled = {"PATH": str(fake_bin), "AREAL_DISABLE_SCCACHE": "1"}
+        self.assertEqual(schemas.configure_local_sccache(repo, env_disabled), {})
+        self.assertNotIn("RUSTC_WRAPPER", env_disabled)
+
+        # 已有 RUSTC_WRAPPER（含显式空串）绝不覆盖。
+        for existing in ("", "/custom/wrapper"):
+            env_existing = {"PATH": str(fake_bin), "RUSTC_WRAPPER": existing}
+            self.assertEqual(schemas.configure_local_sccache(repo, env_existing), {})
+            self.assertEqual(env_existing["RUSTC_WRAPPER"], existing)
+
+        # CI 环境不自动改写。
+        with patch.dict(os.environ, {"CI": "true"}):
+            env_ci = {"PATH": str(fake_bin)}
+            self.assertEqual(schemas.configure_local_sccache(repo, env_ci), {})
+            self.assertNotIn("RUSTC_WRAPPER", env_ci)
+
+        # 回退检测主检出 `.local/tools/sccache/sccache`。
+        local_tool = _write_executable(repo / ".local/tools/sccache/sccache", "#!/bin/sh\nexit 0\n")
+        env_local = {"PATH": str(self.cache / "empty-bin")}
+        applied_local = schemas.configure_local_sccache(linked, env_local)
+        self.assertEqual(applied_local["RUSTC_WRAPPER"], str(local_tool.resolve()))
+
     def test_existing_read_only_cache_falls_back_to_local_directory(self):
         root = self.cache / "repo"
         root.mkdir()

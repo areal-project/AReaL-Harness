@@ -1231,3 +1231,232 @@ async fn unarchive_conversation_clears_stale_empty_queue_pause_in_memory_and_on_
         engine.shutdown().await;
     }
 }
+
+#[test]
+fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector() {
+    // 1. 静态防回退：禁止在 `store/lazy.rs` 重新引入 `include_bytes!` 造成跨文件全量重编译放大。
+    let lazy_source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store/lazy.rs"))
+            .unwrap();
+    assert!(
+        !lazy_source.contains("include_bytes!"),
+        "store/lazy.rs must use LAZY_CATALOG_SCHEMA_VERSION instead of include_bytes!"
+    );
+    assert_eq!(
+        source_key(),
+        format!("lazy-catalog-v{LAZY_CATALOG_SCHEMA_VERSION}-state-v{STATE_VERSION}")
+    );
+
+    // 2. 确定性目录元数据契约向量：若 `catalog_projection`、`Cached` 结构、只读归一化或
+    //    `eligible`/`restored_activity_at` 行为发生变化，测试会立即失败并提示递增 `LAZY_CATALOG_SCHEMA_VERSION`。
+    let canonical_raw = serde_json::json!({
+        "version": 14,
+        "thread": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "sessionId": "11111111-1111-4111-8111-111111111111",
+            "parentThreadId": null,
+            "preview": "Canonical lazy catalog contract vector",
+            "name": "Contract Vector",
+            "modelProvider": "fixture",
+            "createdAt": 1700000000,
+            "updatedAt": 1700000100,
+            "status": {"type": "active", "activeFlags": []},
+            "cwd": "/contract-vector",
+            "cliVersion": "0.1.35",
+            "source": "cli",
+            "ephemeral": false,
+            "desktop": {
+                "configuration": {
+                    "revision": 2,
+                    "model": {"providerId": "fixture", "modelId": "fixture-model"},
+                    "provider": null,
+                    "profile": null
+                },
+                "plan": {"revision": 0, "steps": []},
+                "loadedSkills": {},
+                "queue": {
+                    "revision": 4,
+                    "paused": true,
+                    "pauseReason": "serverDraining",
+                    "items": []
+                },
+                "interactionRevision": 0,
+                "interactions": [],
+                "receipts": [],
+                "uploads": [],
+                "promptPrediction": {
+                    "status": "pending",
+                    "sourceTurnId": "turn-002",
+                    "configurationRevision": 2
+                }
+            },
+            "turns": [
+                {
+                    "id": "turn-001",
+                    "status": "completed",
+                    "error": null,
+                    "startedAt": 1700000010,
+                    "completedAt": 1700000050,
+                    "durationMs": 40000,
+                    "items": [{
+                        "type": "agentMessage",
+                        "id": "msg-1",
+                        "text": "earlier turn body stripped from projection"
+                    }]
+                },
+                {
+                    "id": "turn-002",
+                    "status": "completed",
+                    "error": null,
+                    "startedAt": 1700000060,
+                    "completedAt": 1700000120,
+                    "durationMs": 60000,
+                    "items": [{
+                        "type": "agentMessage",
+                        "id": "msg-2",
+                        "text": "tail turn body stripped from projection"
+                    }]
+                }
+            ]
+        }
+    });
+    let mut record =
+        Store::decode_and_normalize_readonly(&serde_json::to_vec(&canonical_raw).unwrap(), None)
+            .unwrap();
+    assert!(eligible(&record.thread));
+    normalize_restored_readonly(&mut record.thread);
+
+    assert_eq!(restored_activity_at(&record.thread), 1700000120);
+    let projection = catalog_projection(&record.thread);
+    assert_eq!(projection.turns.len(), 1);
+    assert_eq!(projection.turns[0].id, "turn-002");
+    assert!(projection.turns[0].items.is_empty());
+    let projected_desktop = projection.desktop.as_ref().unwrap();
+    assert!(!projected_desktop.queue.paused);
+    assert!(projected_desktop.queue.pause_reason.is_none());
+    assert_eq!(projected_desktop.queue.revision, 4);
+    assert!(matches!(
+        projected_desktop.prompt_prediction,
+        Some(areal_protocol::desktop::PromptPrediction::Unavailable { .. })
+    ));
+
+    let metadata = serde_json::to_string(&projection).unwrap();
+    let mut cached = Cached {
+        id: record.thread.id.clone(),
+        stamp: Stamp {
+            len: 1024,
+            dev: 1,
+            ino: 2,
+            modified: (1700000120, 0),
+            changed: (1700000120, 0),
+            mode: 0o100600,
+        },
+        fact_hash: "a".repeat(64),
+        dependency: None,
+        activity_at: restored_activity_at(&record.thread),
+        metadata,
+        checksum: String::new(),
+    };
+    cached.checksum = cached.checksum().unwrap();
+    let contract_payload = serde_json::json!({
+        "schemaVersion": LAZY_CATALOG_SCHEMA_VERSION,
+        "stateVersion": STATE_VERSION,
+        "sourceKey": source_key(),
+        "activityAt": cached.activity_at,
+        "cached": cached,
+    });
+    let vector_digest = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&contract_payload).unwrap())
+    );
+    // 若此摘要变化，说明 lazy catalog 投影/归一化契约已变更：请先确认兼容性并递增 LAZY_CATALOG_SCHEMA_VERSION。
+    const EXPECTED_CONTRACT_VECTOR_SHA256: &str =
+        "17f838aaae95ea69a8b8fd98bba7d95ced51e4c7872289924c3a553e498f6eda";
+    assert_eq!(
+        vector_digest, EXPECTED_CONTRACT_VECTOR_SHA256,
+        "lazy catalog contract vector drifted; bump LAZY_CATALOG_SCHEMA_VERSION and update EXPECTED_CONTRACT_VECTOR_SHA256"
+    );
+
+    // 3. 验证归档态 activity_at 语义与运行中 hook 不可延迟的边界。
+    let mut archived_thread = record.thread.clone();
+    archived_thread.desktop.as_mut().unwrap().archived = true;
+    assert_eq!(restored_activity_at(&archived_thread), 1700000100);
+    assert!(catalog_projection(&archived_thread).turns.is_empty());
+
+    let mut running_hook_thread = record.thread.clone();
+    running_hook_thread
+        .desktop
+        .as_mut()
+        .unwrap()
+        .hook_runs
+        .push(
+            serde_json::from_value(serde_json::json!({
+                "id": "hook-running",
+                "pluginId": "p",
+                "packageDigest": "pkg",
+                "definitionDigest": "def",
+                "event": "SessionStart",
+                "turnId": null,
+                "toolUseId": null,
+                "operationId": null,
+                "outcome": "running",
+                "asynchronous": false,
+                "delivered": false,
+                "output": null,
+                "inspection": null
+            }))
+            .unwrap(),
+        );
+    assert!(!eligible(&running_hook_thread));
+}
+
+#[tokio::test]
+async fn mismatched_lazy_catalog_source_key_rebuilds_cache_without_touching_facts() {
+    for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
+        let (root, original) = fixture(2, 128).await;
+        let engine = open(root.path(), mode);
+        engine.shutdown().await;
+        drop(engine);
+
+        if mode.is_sqlite() {
+            let connection =
+                rusqlite::Connection::open(root.path().join("catalog/metadata.sqlite3")).unwrap();
+            connection
+                .execute(
+                    "UPDATE header SET source=?1 WHERE singleton=1",
+                    ["stale-sha256-source-key"],
+                )
+                .unwrap();
+        } else {
+            let path = root.path().join("catalog/metadata.json");
+            let mut envelope: Envelope =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            envelope.source = "stale-sha256-source-key".into();
+            std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        }
+
+        let before = facts(root.path());
+        let engine = open(root.path(), mode);
+        assert_eq!(engine.store.loading_metrics()["cacheHits"], 0);
+        assert_eq!(engine.store.loading_metrics()["factsParsed"], 2);
+        assert_eq!(
+            engine
+                .read(&original[0].id, true)
+                .await
+                .unwrap()
+                .turns
+                .len(),
+            1
+        );
+        assert_eq!(facts(root.path()), before);
+        engine.shutdown().await;
+        drop(engine);
+
+        // 重建后下一次打开应当命中新版缓存。
+        let engine = open(root.path(), mode);
+        assert_eq!(engine.store.loading_metrics()["cacheHits"], 2);
+        assert_eq!(engine.store.loading_metrics()["factsParsed"], 0);
+        assert_eq!(facts(root.path()), before);
+        engine.shutdown().await;
+    }
+}

@@ -381,6 +381,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"changed": changed, "steps": steps}, ensure_ascii=False, indent=2))
         return 0
 
+    schemas_path = ROOT / "scripts/desktop-schemas.py"
+    if schemas_path.is_file():
+        runpy.run_path(str(schemas_path))["configure_local_sccache"](ROOT)
+
     for step in steps:
         cmd = [str(part) for part in step["cmd"]]
         extra_env = step.get("env")
