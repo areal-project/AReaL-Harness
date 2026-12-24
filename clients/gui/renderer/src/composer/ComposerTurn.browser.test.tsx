@@ -36,10 +36,14 @@ function mount() {
       revision?: number;
       followUp?: string;
       pending?: Data[];
+      modelId?: string;
     } = {},
   ) => {
     const id = options.id ?? "thread";
-    const model = { providerId: "test", modelId: "areal_3d_self_improve_v2_preview" };
+    const model = {
+      providerId: "test",
+      modelId: options.modelId ?? "areal_3d_self_improve_v2_preview",
+    };
     const config = {
       model,
       revision: options.revision ?? 1,
@@ -944,3 +948,61 @@ test.each(["failed", "rejected"])(
     await vi.waitFor(() => expect(input().textContent).toBe("next"));
   },
 );
+
+test("right-cluster model/effort pair hugs content tightly with crisp grouping and zero popover shift", async () => {
+  const { host, render } = mount();
+  await page.viewport(960, 640);
+  host.style.width = "720px";
+
+  render("A", "completed", [], false, { configured: true, modelId: "local-echo" });
+  const modelBtn = host.querySelector<HTMLButtonElement>('[data-testid="composer-model-trigger"]')!;
+  const effortBtn = host.querySelector<HTMLButtonElement>('button[aria-label^="选择思考强度"]')!;
+  const meterBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-meter"]')!;
+  const sendBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!;
+  const trailing = host.querySelector<HTMLElement>("[data-composer-trailing-actions]")!;
+
+  const m = modelBtn.getBoundingClientRect();
+  const e = effortBtn.getBoundingClientRect();
+  const c = meterBtn.getBoundingClientRect();
+  const s = sendBtn.getBoundingClientRect();
+  const t = trailing.getBoundingClientRect();
+
+  // 短模型名与思考强度紧贴为 2px 对间距，与右侧上下文环拉开 8px 组间距，环到主动作保持 6px。
+  expect(m.width).toBeLessThan(110);
+  expect(Math.abs(e.left - m.right - 2)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(c.left - e.right - 8)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(s.left - c.right - 6)).toBeLessThanOrEqual(0.5);
+
+  // 悬停与打开模型/思考强度弹层期间零布局偏移。
+  await userEvent.hover(modelBtn);
+  expect(modelBtn.getBoundingClientRect().left).toBe(m.left);
+  expect(effortBtn.getBoundingClientRect().left).toBe(e.left);
+  await userEvent.click(modelBtn);
+  await vi.waitFor(() => expect(modelBtn.hasAttribute("data-popup-open")).toBe(true));
+  expect(modelBtn.getBoundingClientRect().left).toBe(m.left);
+  expect(effortBtn.getBoundingClientRect().left).toBe(e.left);
+  expect(trailing.getBoundingClientRect().width).toBe(t.width);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(modelBtn.hasAttribute("data-popup-open")).toBe(false));
+
+  await userEvent.hover(effortBtn);
+  expect(effortBtn.getBoundingClientRect().left).toBe(e.left);
+  await userEvent.click(effortBtn);
+  await vi.waitFor(() => expect(effortBtn.hasAttribute("data-popup-open")).toBe(true));
+  expect(modelBtn.getBoundingClientRect().left).toBe(m.left);
+  expect(effortBtn.getBoundingClientRect().left).toBe(e.left);
+  expect(trailing.getBoundingClientRect().width).toBe(t.width);
+  await userEvent.keyboard("{Escape}");
+
+  // 桌面宽度下长模型名收敛在 148px 上限内，且不挤垮左侧权限入口。
+  render("A", "completed", [], false, {
+    configured: true,
+    modelId: "claude-sonnet-4-6-20260514-extended-reasoning",
+  });
+  const longModelBox = modelBtn.getBoundingClientRect();
+  expect(longModelBox.width).toBeLessThanOrEqual(148.5);
+  const leadingBox = host
+    .querySelector<HTMLElement>("[data-composer-leading-content]")!
+    .getBoundingClientRect();
+  expect(leadingBox.right).toBeLessThan(trailing.getBoundingClientRect().left);
+});

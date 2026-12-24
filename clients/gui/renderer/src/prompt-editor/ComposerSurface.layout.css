@@ -23,6 +23,10 @@
   min-width: 0;
   gap: calc(var(--spacing-inline) / 4);
 }
+/* 将模型与思考强度紧贴为一组，与右侧上下文环/主动作拉开 8px 组间距（6px gap + 2px 尾距）。 */
+[data-composer-trailing-actions] > .composer-model-controls:not(:last-child) {
+  margin-inline-end: calc(var(--spacing-inline) / 4);
+}
 .composer-model-menu .composer-model-browser {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
