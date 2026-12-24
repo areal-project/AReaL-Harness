@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +18,14 @@ import { ConversationWorkspace } from "./ConversationWorkspace.js";
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
+}));
+
+vi.mock("@areal/ui-web", async (original) => ({
+  ...(await original<typeof import("@areal/ui-web")>()),
+  DropdownMenuContent: ({ children, className }: { children: ReactNode; className: string }) =>
+    createElement("div", { className }, children),
+  DropdownMenuItem: ({ children }: { children: ReactNode }) =>
+    createElement("div", { role: "menuitem" }, children),
 }));
 
 let capturedPrepareProject: (() => Promise<unknown>) | undefined;
@@ -73,7 +81,10 @@ vi.mock("../Composer.js", () => ({
 }));
 
 const offlineViews = ["draft", "saved history", "loading", "archived"] as const;
-it.each(offlineViews)("renders offline %s", (view) => {
+function renderOffline(
+  view: (typeof offlineViews)[number],
+  projects = [{ id: "p1", root: "/tmp/demo" }],
+) {
   const thread = view === "saved history" ? { id: "t1", persistedHistory: true } : undefined;
   const html = renderToStaticMarkup(
     createElement(
@@ -83,7 +94,7 @@ it.each(offlineViews)("renders offline %s", (view) => {
         session: {
           project: {
             id: "p1",
-            root: "/tmp/demo",
+            root: projects[0].root,
             summaries: [{ id: "t1", desktop: { archived: view === "archived" } }],
             models: [{ providerId: "fixture", modelId: "saved-model" }],
             state: { connected: false, threads: {} },
@@ -91,7 +102,7 @@ it.each(offlineViews)("renders offline %s", (view) => {
           thread,
           threadId: view === "loading" || view === "archived" ? "t1" : (thread?.id ?? ""),
           readOnly: !!thread,
-          projects: [{ id: "p1", root: "/tmp/demo" }],
+          projects,
           library: { projects: {}, threads: {}, projectOrder: [], settings: {} },
           snapshot: { connection: { state: "ready" }, projects: [] },
           resourceAction: vi.fn(),
@@ -158,6 +169,25 @@ it.each(offlineViews)("renders offline %s", (view) => {
       }),
     ),
   );
+  return { html, thread };
+}
+
+it("distinguishes duplicate project names in the new session trigger and bounded menu", () => {
+  const { html } = renderOffline("draft", [
+    { id: "p1", root: "/one/sp2" },
+    { id: "p2", root: "/two/sp2" },
+    { id: "aaa1110", root: "/one/shared/docs-ws" },
+    { id: "bbb2220", root: "/two/shared/docs-ws" },
+  ]);
+  expect(html).toMatch(/aria-label="[^"]*sp2 · one/);
+  for (const label of ["sp2 · one", "sp2 · two", "docs-ws · shared", "docs-ws · shared · bbb222"])
+    expect(html).toContain(label + "</div>");
+  expect(html).toContain("max-h-[min(360px,var(--available-height))]");
+  expect(html).toContain("overflow-y-auto");
+});
+
+it.each(offlineViews)("renders offline %s", (view) => {
+  const { html, thread } = renderOffline(view);
   if (view === "archived") {
     expect(html).toContain('data-archived="true"');
   } else if (view === "loading") {

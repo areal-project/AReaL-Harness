@@ -440,8 +440,16 @@
   margin-top: calc(var(--spacing-inline) * 7 / 2);
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
-  padding: calc(var(--spacing-inline) / 4) calc(var(--spacing-inline) / 4);
+  scrollbar-width: thin;
+  scroll-padding-inline: var(--spacing-field);
+  padding: calc(var(--spacing-inline) / 4) var(--spacing-field);
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    currentColor var(--spacing-field),
+    currentColor calc(100% - var(--spacing-field)),
+    transparent
+  );
 }
 .plugin-skill-empty {
   margin: calc(var(--spacing-inline) * 5 / 2) calc(var(--spacing-inline) / 2);

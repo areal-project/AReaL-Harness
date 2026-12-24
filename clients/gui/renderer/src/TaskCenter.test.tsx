@@ -100,7 +100,15 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
     name: id,
     state: {
       connected: false,
-      tasks: { t: { mode: "scheduled", id: "t", objective: "Daily review", paused: true } },
+      tasks: {
+        t: {
+          mode: "scheduled",
+          id: "t",
+          objective: "Daily review",
+          paused: true,
+          latestRun: id === "b" ? { status: "completed" } : undefined,
+        },
+      },
     },
   }));
   const catalog = Object.fromEntries(
@@ -129,6 +137,30 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
   expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
   expect(html).not.toContain("task-catalog-error");
   expect(html).toContain("Daily review");
+  expect.soft(html).toMatch(/<details[^>]*>.*<li>a<\/li><li>b<\/li>.*<\/details>/);
+  expect(html).not.toContain("a · Once · Last saved record");
+  expect(html).toContain("b · Finished · Last saved record");
+  const renamed = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={[
+        ...projects.map((p) => ({ ...p, root: "/workspace/" + p.id })),
+        { id: "standalone", root: "/tmp/Custom", projectless: true },
+      ]}
+      projectTitles={{ b: { title: "Custom" } }}
+      catalog={catalog}
+      projection={projection}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  expect(renamed).toContain("<li>Custom</li>");
+  expect(renamed).toContain("Custom · Finished · Last saved record");
 });
 
 it.each([

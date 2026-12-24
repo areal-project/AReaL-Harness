@@ -57,6 +57,7 @@ export type PluginCenterProps = ScopedProps & {
   marketRequest: number;
   surface: "workspace" | "settings";
   projects: Data[];
+  projectTitles?: NonNullable<import("../services.js").Snapshot["library"]>["projects"];
   initialTab?: "plugins" | "mcp" | "skills" | "markets";
   onOpenThread?: (projectId: string, threadId: string) => void;
   apps?: (pluginId: string) => ReactNode;

@@ -25,7 +25,10 @@ export function PluginResourceLists({
   operations: PluginOperations;
   catalogView: PluginCatalogView;
   drafts: PluginDrafts;
-  options: Pick<PluginCenterProps, "projects" | "thread" | "action" | "active" | "onStartDraft">;
+  options: Pick<
+    PluginCenterProps,
+    "projects" | "projectTitles" | "thread" | "action" | "active" | "onStartDraft"
+  >;
   openSkill: (skill: CenterSkill) => void;
   isDetail: boolean;
 }) {
@@ -49,6 +52,7 @@ export function PluginResourceLists({
           active={panelActive}
           action={action}
           projects={projects}
+          projectTitles={options.projectTitles}
           project={project}
           packageSkills={packageSkills}
           selected={route.kind === "skill" ? route.skill : null}

@@ -15,13 +15,15 @@ import { feedbackProps } from "../i18n/IntlProvider.js";
 import { projectUserState } from "../state/userStates.js";
 import { errorText } from "../errors/errorCopy.js";
 import { useI18n, UiMessageError, type UiMessage, formatUiMessage } from "../i18n/IntlProvider.js";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { BookOpen, Check, MoreHorizontal } from "lucide-react";
 import { MessageResponse } from "../components/ai-elements/message.js";
 import { SettingsSearchInput } from "./SettingsSearchInput.js";
 
 import { skillErrorText } from "./pluginResources.js";
 import type { ComposerSkill } from "../ComposerSkills.js";
+import { projectLabels } from "../projectLabels.js";
+import { useSkillInventory } from "./plugin-center/useSkillInventory.js";
 import type { Action, Data } from "../services.js";
 
 export type ResourceDraftSeed =
@@ -109,6 +111,7 @@ export function PluginSkillsPage({
   workspaceNav,
   action,
   projects,
+  projectTitles,
   project,
   packageSkills,
   selected,
@@ -124,6 +127,7 @@ export function PluginSkillsPage({
   workspaceNav?: ReactNode;
   action: Action;
   projects: Data[];
+  projectTitles?: Parameters<typeof projectLabels>[2];
   project?: Data;
   packageSkills: CenterSkill[];
   selected: CenterSkill | null;
@@ -139,10 +143,6 @@ export function PluginSkillsPage({
   const { t, intl } = useI18n();
   const projectCanAct = projectUserState(project).canAct;
   const sourceLabel = (skill: CenterSkill) => formatUiMessage(t, skill.sourceLabel);
-  const [loadFailures, setLoadFailures] = useState<{ source: string | UiMessage; error: string }[]>(
-    [],
-  );
-  const [items, setItems] = useState<CenterSkill[]>([]);
   const [query, setQuery] = useState("");
   const [scopeId, setScopeId] = useState("user");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -152,7 +152,6 @@ export function PluginSkillsPage({
   const [busy, setBusy] = useState(false);
   const [content, setContent] = useState("");
   const [contentLoading, setContentLoading] = useState(false);
-  const generation = useRef(0);
   const draftGeneration = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -162,68 +161,24 @@ export function PluginSkillsPage({
       draftGeneration.current++;
     };
   }, [active, project?.id, selected?.key, selected?.revision]);
-  const projectKey = projects
-    .filter((item) => !item.projectless)
-    .map((item) => `${item.id}:${item.root}`)
-    .join("|");
-  const refresh = useCallback(async () => {
-    const version = ++generation.current;
-    const owners = [
-      {
-        scope: "user" as const,
-        projectId: undefined,
-        label: { id: "settings.pluginSkillsPage.personal" } as UiMessage,
-      },
-      ...projects
-        .filter((item) => !item.projectless)
-        .map((item) => ({
-          scope: "project" as const,
-          projectId: item.id as string,
-          label: item.name || item.root.split(/[\\/]/).pop(),
-        })),
-    ];
-    const results = await Promise.allSettled(
-      owners.map((owner) =>
-        owner.scope === "user"
-          ? action("resources", { operation: "skills", scope: "user" })
-          : action("resources", {
-              operation: "skills",
-              scope: "project",
-              projectId: owner.projectId,
-            }),
-      ),
-    );
-    if (generation.current !== version) return;
-    const failures: { source: string | UiMessage; error: string }[] = [];
-    setItems(
-      results.flatMap((result, index) => {
-        const owner = owners[index];
-        if (result.status === "rejected") {
-          failures.push({ source: owner.label, error: result.reason.message });
-          return [];
-        }
-        return (result.value.data ?? []).map((item) => ({
-          ...item,
-          key: `${owner.scope}:${owner.projectId || "user"}:${item.id}`,
-          scope: owner.scope,
-          projectId: owner.projectId,
-          sourceLabel: owner.label,
-          catalogRevision: result.value.revision,
-        }));
-      }),
-    );
-    setError("");
-    setLoadFailures(failures);
-  }, [action, projectKey]);
-  useEffect(() => {
-    void refresh();
-    const changed = () => void refresh();
-    window.addEventListener("areal-plugins-changed", changed);
-    return () => {
-      generation.current++;
-      window.removeEventListener("areal-plugins-changed", changed);
-    };
-  }, [refresh]);
+  const choices = projects.filter((item) => !item.projectless);
+  const labels = projectLabels(choices, t, projectTitles);
+  const owners = [
+    { label: t("settings.pluginSkillsPage.personal"), value: "user" },
+    ...choices.map((item) => ({
+      label: labels.get(item.id)!,
+      value: item.id as string,
+      root: item.root,
+    })),
+  ];
+  const activeScope = owners.some((owner) => owner.value === scopeId) ? scopeId : "user";
+  const { items, failures, loading, refresh } = useSkillInventory(
+    action,
+    owners,
+    project,
+    activeScope,
+    active,
+  );
   useEffect(() => {
     let current = true;
     setContent("");
@@ -235,7 +190,6 @@ export function PluginSkillsPage({
     }
     setContentLoading(true);
     setError("");
-    setLoadFailures([]);
     void skillBody(
       action,
       selected,
@@ -254,16 +208,10 @@ export function PluginSkillsPage({
       current = false;
     };
   }, [selected?.key, selected?.revision, action, projectCanAct]);
-  const displayedError = [
-    formatUiMessage(t, error),
-    ...loadFailures.map((failure) => `${formatUiMessage(t, failure.source)} · ${failure.error}`),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const displayedError = formatUiMessage(t, error);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
-    setLoadFailures([]);
     setMessage("");
     try {
       await work();
@@ -410,16 +358,50 @@ export function PluginSkillsPage({
       .toLowerCase()
       .includes(query.trim().toLowerCase());
   const visible = all.filter(matches);
-  const owners = [
-    { label: t("settings.pluginSkillsPage.personal"), value: "user" },
-    ...projects
-      .filter((item) => !item.projectless)
-      .map((item) => ({
-        label: item.name || item.root.split(/[\\/]/).pop(),
-        value: item.id as string,
-      })),
-  ];
-  const activeScope = owners.some((owner) => owner.value === scopeId) ? scopeId : "user";
+  const primary =
+    failures.find((item) => item.value === activeScope && activeScope !== "user") ??
+    failures.find((item) => item.value === project?.id) ??
+    failures.find((item) => item.value === activeScope);
+  const others = failures.filter((item) => item !== primary);
+  const failedScopes = new Set(failures.map((item) => item.value));
+  const feedback = (
+    <>
+      <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
+      {!!failures.length && (
+        <div className="mb-4">
+          <FeedbackNotice
+            tone="warning"
+            title={primary ? t("settings.pluginSkillsPage.incomplete") : undefined}
+            message={
+              primary
+                ? primary.label + " · " + errorText(t, primary.cause)
+                : t("settings.pluginSkillsPage.incomplete")
+            }
+            actions={
+              <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+                {t("common.update.retry")}
+              </Button>
+            }
+            detailsLabel={t("settings.pluginSkillsPage.failedSources", { count: others.length })}
+            detail={
+              others.length ? (
+                <ul>
+                  {others.map((item) => (
+                    <li key={item.value}>
+                      {item.label} · {errorText(t, item.cause)}
+                    </li>
+                  ))}
+                </ul>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
+      <DelayedVisible active={loading}>
+        <p role="status">{t("common.loading")}</p>
+      </DelayedVisible>
+    </>
+  );
   const scoped = visible.filter((item) =>
     activeScope === "user" ? item.scope === "user" : item.projectId === activeScope,
   );
@@ -434,6 +416,8 @@ export function PluginSkillsPage({
       clearLabel={t("settings.pluginSkillsPage.clearSkillSearch")}
     />
   );
+  const unavailable = (item: CenterSkill) =>
+    item.scope !== "plugin" && failedScopes.has(item.projectId ?? "user");
   const row = (item: CenterSkill) => (
     <article
       className="plugin-catalog-row"
@@ -446,7 +430,7 @@ export function PluginSkillsPage({
         size="none"
         className="min-w-0 flex-1 shrink"
         aria-label={t("settings.pluginSkillsPage.viewSkillValue", { value0: item.id })}
-        disabled={busy || !!item.error}
+        disabled={busy || !!item.error || unavailable(item)}
         onClick={() => onOpen(item)}
       >
         <span className="plugin-row-info">
@@ -481,7 +465,7 @@ export function PluginSkillsPage({
             value1: item.id,
           })}
           checked={item.enabled}
-          disabled={busy || !!item.error}
+          disabled={busy || !!item.error || unavailable(item)}
           onCheckedChange={() => void toggle(item)}
         />
       ) : (
@@ -544,9 +528,9 @@ export function PluginSkillsPage({
             {t("settings.pluginSkillsPage.createSkill")}
           </Button>
         </div>
-        <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
+        {feedback}
         <div className="plugin-row-list">{visible.map(row)}</div>
-        {!visible.length && (
+        {!visible.length && !loading && !failures.length && (
           <div className="resource-empty">
             <BookOpen size={28} />
             <strong>
@@ -583,9 +567,11 @@ export function PluginSkillsPage({
         </div>
       </header>
       {workspaceNav}
-      <FeedbackNotice layout="stacked" {...feedbackProps(t, displayedError, message)} />
+      {feedback}
       {!all.length ? (
-        !displayedError && (
+        !displayedError &&
+        !loading &&
+        !failures.length && (
           <div className="resource-empty">
             <BookOpen size={28} />
             <strong>{t("settings.pluginSkillsPage.noSkillsInstalled")}</strong>
@@ -613,13 +599,14 @@ export function PluginSkillsPage({
               scrollable
             />
           </div>
-          {preview(
-            scoped,
-            `scope-${activeScope}`,
-            t("settings.pluginSkillsPage.skillsForValue", {
-              value0: owners.find((owner) => owner.value === activeScope)?.label,
-            }),
-          )}
+          {(!failedScopes.has(activeScope) || scoped.length > 0) &&
+            preview(
+              scoped,
+              `scope-${activeScope}`,
+              t("settings.pluginSkillsPage.skillsForValue", {
+                value0: owners.find((owner) => owner.value === activeScope)?.label,
+              }),
+            )}
         </>
       )}
     </section>

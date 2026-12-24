@@ -1235,6 +1235,14 @@ export const pluginMessages = {
     "zh-CN": "撤销钩子信任并停用",
     en: "Revoke hook trust and disable",
   },
+  "settings.pluginSkillsPage.incomplete": {
+    "zh-CN": "部分 Skill 未能刷新，列表可能不是最新的。",
+    en: "Some skills could not be refreshed. The list may be out of date.",
+  },
+  "settings.pluginSkillsPage.failedSources": {
+    "zh-CN": "未能刷新 {count} 个来源",
+    en: "{count, plural, one {# source could not be refreshed} other {# sources could not be refreshed}}",
+  },
   "settings.pluginSkillsPage.personal": {
     "zh-CN": "个人",
     en: "Personal",

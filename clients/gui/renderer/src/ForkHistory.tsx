@@ -10,15 +10,25 @@ export function useForkHistory(projectId: string, thread: Data, action: Action) 
     thread.conversation?.kind === "fork" ? thread.conversation.historySeed?.snapshotId : undefined;
   // 重接同一分支会更换订阅；旧订阅上的失败不能阻止新订阅加载历史。
   const viewGeneration = thread.displayHistory?.viewGeneration;
+  const freshness = thread.displayHistory?.freshness;
+  const readable = !thread.staleHistory && (freshness == null || freshness === "fresh");
   const owner = JSON.stringify([projectId, thread.id, snapshotId]);
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<{ owner: string; turns: Data[]; error?: string }>();
+  const [loaded, setLoaded] = useState<{
+    owner: string;
+    turns: Data[];
+    error?: string;
+    failedGeneration?: string;
+  }>();
   const retry = useCallback(() => {
     setLoaded((current) => (current?.owner === owner && current.error ? undefined : current));
     setAttempt((count) => count + 1);
   }, [owner]);
   useEffect(() => {
-    if (!snapshotId) return;
+    if (!snapshotId || !readable) {
+      setLoaded((current) => (current?.error ? undefined : current));
+      return;
+    }
     let cancelled = false;
     const load = async () => {
       const turns = new Map<string, Data>();
@@ -90,13 +100,23 @@ export function useForkHistory(projectId: string, thread: Data, action: Action) 
       } while (!cancelled);
     };
     void load().catch((cause) => {
-      if (!cancelled) setLoaded({ owner, turns: [], error: currentErrorText(cause) });
+      if (!cancelled)
+        setLoaded({
+          owner,
+          turns: [],
+          error: currentErrorText(cause),
+          failedGeneration: viewGeneration,
+        });
     });
     return () => {
       cancelled = true;
     };
-  }, [action, reads, projectId, thread.id, snapshotId, owner, viewGeneration, attempt]);
-  const current = loaded?.owner === owner ? loaded : undefined;
+  }, [action, reads, projectId, thread.id, snapshotId, owner, readable, viewGeneration, attempt]);
+  const current =
+    loaded?.owner === owner &&
+    (!loaded.error || (readable && loaded.failedGeneration === viewGeneration))
+      ? loaded
+      : undefined;
   return {
     turns: current?.turns ?? [],
     loading: !!snapshotId && !current,

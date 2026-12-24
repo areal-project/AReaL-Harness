@@ -273,6 +273,35 @@ test("settled reduced-motion and sidebar roundtrips retain the same character", 
   );
 });
 
+test("return-to-bottom keeps the scroll viewport stable and the button clear of text", async (t) => {
+  const { page } = await openFixturePage(t, { width: 980, height: 620 });
+  const scroller = page.locator(".messages");
+  const button = page.locator(".timeline-float button");
+  const height = () => scroller.evaluate((el) => el.clientHeight);
+  const initial = await height();
+  await scroller.hover();
+  await page.mouse.wheel(0, -320);
+  await button.waitFor();
+  await waitFrames(page);
+  assert.equal(await height(), initial);
+  assert.equal(
+    await button.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      return (
+        el.contains(document.elementFromPoint(x, y)) &&
+        !document.elementsFromPoint(x, y).some((node) => node.closest(".message-column"))
+      );
+    }),
+    true,
+  );
+  await button.click();
+  await button.waitFor({ state: "hidden" });
+  assert.equal(await height(), initial);
+  assert.ok(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+});
+
 for (const scenario of ["tagged", "jump", "scroll", "following", "growth", "reset"]) {
   test(`narrow panel reflow keeps the original glyph: ${scenario}`, async (t) => {
     const tail = scenario !== "tagged";

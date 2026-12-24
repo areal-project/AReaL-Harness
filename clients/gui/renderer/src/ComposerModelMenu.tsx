@@ -492,33 +492,35 @@ export function ComposerModelMenu({
             if (next) setModelOpen(false);
           }}
         >
-          <PopoverTrigger
-            render={
-              <Button
-                ref={effortTriggerRef}
-                type="button"
-                variant="ghost-subtle"
-                aria-label={effortTriggerAriaLabel}
-                title={effortDisplayLabel}
-                disabled={disabled}
-                aria-disabled={busy || undefined}
-                aria-busy={busy || undefined}
-                className="min-w-16 @md/composer:min-w-37 max-w-55 shrink-0 gap-1"
-              />
-            }
-          >
-            <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1">
-              {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
-              <span className="truncate font-normal text-foreground-subtle">
-                {effortDisplayLabel}
+          <span className="flex min-w-16 @md/composer:min-w-37 max-w-55 shrink-0 justify-end">
+            <PopoverTrigger
+              render={
+                <Button
+                  ref={effortTriggerRef}
+                  type="button"
+                  variant="ghost-subtle"
+                  aria-label={effortTriggerAriaLabel}
+                  title={effortDisplayLabel}
+                  disabled={disabled}
+                  aria-disabled={busy || undefined}
+                  aria-busy={busy || undefined}
+                  className="min-w-0 max-w-full gap-1"
+                />
+              }
+            >
+              <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1">
+                {fast && <Zap size={14} className="composer-fast-indicator" aria-hidden="true" />}
+                <span className="truncate font-normal text-foreground-subtle">
+                  {effortDisplayLabel}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className="shrink-0 text-foreground-subtle"
+                  aria-hidden="true"
+                />
               </span>
-              <ChevronDown
-                size={14}
-                className="shrink-0 text-foreground-subtle"
-                aria-hidden="true"
-              />
-            </span>
-          </PopoverTrigger>
+            </PopoverTrigger>
+          </span>
           <PopoverContent
             aria-label={t("chat.composer.chooseEffort")}
             variant="flush"

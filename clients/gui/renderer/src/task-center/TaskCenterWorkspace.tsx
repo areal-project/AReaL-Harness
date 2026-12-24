@@ -27,6 +27,7 @@ import { errorText } from "../errors/errorCopy.js";
 
 export function TaskCenterWorkspace({
   projects,
+  projectTitles,
   action,
   connected,
   navigation,
@@ -138,6 +139,7 @@ export function TaskCenterWorkspace({
             }
           }}
           projects={projects}
+          projectTitles={projectTitles}
           projection={projection}
           catalog={catalog}
           selected={selected}
