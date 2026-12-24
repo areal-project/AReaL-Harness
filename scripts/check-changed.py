@@ -163,6 +163,36 @@ def add_push_tests(root, plan):
     if affected is not None:
         packages &= affected
     nextest = shutil.which("cargo-nextest")
+    # CLI 的 Host 从同一 target 的 areal 旁加载运行时。只有依赖成功才可开始该套件。
+    runtime = "push-build:cli-runtime"
+    if "areal-cli" in packages:
+        build = [
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "areal-runtime",
+            "--bin",
+            "areal-runtime",
+            "-p",
+            "areal-runtime-fs",
+            "--bin",
+            "areal-runtime-fs",
+        ]
+        if sys.platform == "linux":
+            build.extend(["-p", "areal-runtime-exec-native", "--bin", "areal-runtime-reaper"])
+        plan["items"].append(
+            {
+                "id": runtime,
+                "command": build,
+                "phase": "push",
+                "group": "local",
+                "dependsOn": [],
+                "requires": [],
+                "platforms": ["darwin", "linux"],
+                "reasons": paths,
+            }
+        )
     # --phase push 固定 --test-threads=2，避免 pre-push 受本机环境变量影响而无界并发。
     for package in sorted(packages):
         command = (
@@ -176,7 +206,7 @@ def add_push_tests(root, plan):
                 "command": command,
                 "phase": "push",
                 "group": "local",
-                "dependsOn": [],
+                "dependsOn": [runtime] if package == "areal-cli" else [],
                 "requires": [],
                 "platforms": ["darwin", "linux"],
                 "reasons": paths,
