@@ -66,9 +66,25 @@ def ci_cache_root(root):
     return directory
 
 
+DEFAULT_SCCACHE_PROBE_TIMEOUT_S = 5.0
+_SCCACHE_PROBE_CACHE: dict[tuple[str, str, str], bool] = {}
+
+
 def _disable_sccache(env) -> bool:
     raw = (env.get("AREAL_DISABLE_SCCACHE") or "").strip().lower()
     return raw in {"1", "true", "yes", "on"}
+
+
+def _sccache_probe_timeout(env) -> float:
+    raw = (env.get("AREAL_SCCACHE_PROBE_TIMEOUT") or "").strip()
+    if raw:
+        try:
+            parsed = float(raw)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return DEFAULT_SCCACHE_PROBE_TIMEOUT_S
 
 
 def _primary_worktree_root(root: Path) -> Path:
@@ -110,8 +126,34 @@ def _detect_local_sccache(root: Path, env) -> str | None:
     return None
 
 
+def _probe_sccache_wrapper(binary: str, rustc: str, cache_dir: Path, env) -> bool:
+    """用有界超时的真实 `<sccache> <rustc> -vV` 探测包装器健康度，按进程缓存结果。"""
+    key = (binary, rustc, str(cache_dir))
+    cached = _SCCACHE_PROBE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    probe_env = dict(env)
+    probe_env["SCCACHE_DIR"] = str(cache_dir)
+    timeout = _sccache_probe_timeout(env)
+    try:
+        proc = subprocess.run(
+            [binary, rustc, "-vV"],
+            env=probe_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        healthy = proc.returncode == 0 and bool(proc.stdout and "rustc" in proc.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        healthy = False
+    _SCCACHE_PROBE_CACHE[key] = healthy
+    return healthy
+
+
 def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
-    """在本地开发与 hooks 中按需启用跨 worktree 共享的 sccache（未安装或禁用时静默 no-op）。"""
+    """在本地开发、构建与 hooks 中按需启用经健康探测的跨 worktree 共享 sccache（未安装、禁用或探测失败时静默保持不包装）。"""
     target = os.environ if env is None else env
     if in_ci() or _disable_sccache(target):
         return {}
@@ -120,16 +162,25 @@ def configure_local_sccache(root=ROOT, env=None) -> dict[str, str]:
     binary = _detect_local_sccache(Path(root), target)
     if not binary:
         return {}
+    path_env = target.get("PATH")
+    rustc = shutil.which("rustc", path=path_env) if path_env is not None else shutil.which("rustc")
+    if not rustc:
+        return {}
+    existing_cache_dir = target.get("SCCACHE_DIR")
+    cache_dir = (
+        Path(existing_cache_dir) if existing_cache_dir else ci_cache_root(Path(root)) / "sccache"
+    )
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return {}
+    if not _probe_sccache_wrapper(binary, rustc, cache_dir, target):
+        return {}
     applied = {"RUSTC_WRAPPER": binary}
     target["RUSTC_WRAPPER"] = binary
-    if not target.get("SCCACHE_DIR"):
-        cache_dir = ci_cache_root(Path(root)) / "sccache"
-        try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            applied["SCCACHE_DIR"] = str(cache_dir)
-            target["SCCACHE_DIR"] = str(cache_dir)
-        except OSError:
-            pass
+    if not existing_cache_dir:
+        applied["SCCACHE_DIR"] = str(cache_dir)
+        target["SCCACHE_DIR"] = str(cache_dir)
     return applied
 
 

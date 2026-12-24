@@ -87,6 +87,7 @@ class SchemaArtifactTests(unittest.TestCase):
                 self.assertEqual(schemas.ci_cache_root(first), first / "target/ci")
 
     def test_configure_local_sccache_auto_detect_opt_out_and_shared_dir(self):
+        schemas._SCCACHE_PROBE_CACHE.clear()
         repo = self.cache / "repo-sccache"
         linked = self.cache / "repo-sccache-wt"
         subprocess.run(["git", "init", "-q", repo], check=True)
@@ -121,9 +122,17 @@ class SchemaArtifactTests(unittest.TestCase):
         self.assertEqual(schemas.configure_local_sccache(repo, env_missing), {})
         self.assertNotIn("RUSTC_WRAPPER", env_missing)
 
-        # PATH 命中 sccache 时自动配置 RUSTC_WRAPPER 与跨 worktree 共享 SCCACHE_DIR。
+        # 健康 sccache（真实执行传入的 rustc -vV）时自动配置 RUSTC_WRAPPER 与跨 worktree 共享 SCCACHE_DIR。
         fake_bin = self.cache / "bin"
-        fake_sccache = _write_executable(fake_bin / "sccache", "#!/bin/sh\nexit 0\n")
+        probe_log = self.cache / "probe.log"
+        _write_executable(
+            fake_bin / "rustc",
+            "#!/bin/sh\necho 'rustc 1.100.0 (fixture)'\n",
+        )
+        fake_sccache = _write_executable(
+            fake_bin / "sccache",
+            f'#!/bin/sh\necho "$SCCACHE_DIR" >> "{probe_log}"\nexec "$@"\n',
+        )
         env_primary = {"PATH": str(fake_bin)}
         env_linked = {"PATH": str(fake_bin)}
         applied_primary = schemas.configure_local_sccache(repo, env_primary)
@@ -132,6 +141,8 @@ class SchemaArtifactTests(unittest.TestCase):
         self.assertEqual(applied_linked["RUSTC_WRAPPER"], str(fake_sccache))
         self.assertEqual(applied_primary["SCCACHE_DIR"], applied_linked["SCCACHE_DIR"])
         self.assertEqual(env_primary["SCCACHE_DIR"], str(self.cache / "sccache"))
+        # 同一 (wrapper, rustc, cache_dir) 组合命中进程内探测缓存，不重复探测。
+        self.assertEqual(len(probe_log.read_text(encoding="utf-8").splitlines()), 1)
 
         # AREAL_DISABLE_SCCACHE=1 显式关闭。
         env_disabled = {"PATH": str(fake_bin), "AREAL_DISABLE_SCCACHE": "1"}
@@ -150,11 +161,101 @@ class SchemaArtifactTests(unittest.TestCase):
             self.assertEqual(schemas.configure_local_sccache(repo, env_ci), {})
             self.assertNotIn("RUSTC_WRAPPER", env_ci)
 
-        # 回退检测主检出 `.local/tools/sccache/sccache`。
-        local_tool = _write_executable(repo / ".local/tools/sccache/sccache", "#!/bin/sh\nexit 0\n")
-        env_local = {"PATH": str(self.cache / "empty-bin")}
+        # 探测失败（非零退出、SIGKILL 信号与超时）必须保持不包装，且不泄漏 SCCACHE_DIR/RUSTC_WRAPPER。
+        for name, script in (
+            ("nonzero", "#!/bin/sh\nexit 2\n"),
+            ("sigkill", "#!/bin/sh\nkill -9 $$\n"),
+            ("timeout", "#!/bin/sh\nsleep 10\n"),
+        ):
+            with self.subTest(failure=name):
+                schemas._SCCACHE_PROBE_CACHE.clear()
+                bad_bin = self.cache / f"bad-{name}"
+                _write_executable(bad_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n")
+                _write_executable(bad_bin / "sccache", script)
+                env_bad = {
+                    "PATH": f"{bad_bin}:/usr/bin:/bin",
+                    "AREAL_SCCACHE_PROBE_TIMEOUT": "0.2",
+                }
+                self.assertEqual(schemas.configure_local_sccache(repo, env_bad), {})
+                self.assertNotIn("RUSTC_WRAPPER", env_bad)
+                self.assertNotIn("SCCACHE_DIR", env_bad)
+
+        # 回退检测主检出 `.local/tools/sccache/bin/sccache`。
+        schemas._SCCACHE_PROBE_CACHE.clear()
+        local_tool = _write_executable(
+            repo / ".local/tools/sccache/bin/sccache",
+            '#!/bin/sh\nexec "$@"\n',
+        )
+        rustc_only = self.cache / "rustc-only"
+        _write_executable(rustc_only / "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n")
+        env_local = {"PATH": str(rustc_only)}
         applied_local = schemas.configure_local_sccache(linked, env_local)
         self.assertEqual(applied_local["RUSTC_WRAPPER"], str(local_tool.resolve()))
+
+    def test_local_cargo_wrapper_applies_healthy_sccache_falls_back_on_kill_and_preserves_exit(
+        self,
+    ):
+        local_cargo = ROOT / "scripts/local-cargo.py"
+        # 1. 健康 sccache：向 cargo 传入 RUSTC_WRAPPER 与 SCCACHE_DIR。
+        healthy_bin = self.cache / "lc-healthy"
+        _write_executable(healthy_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n")
+        sccache = _write_executable(healthy_bin / "sccache", '#!/bin/sh\nexec "$@"\n')
+        _write_executable(
+            healthy_bin / "cargo",
+            '#!/bin/sh\necho "WRAP=${RUSTC_WRAPPER-__UNSET__}"\necho "DIR=${SCCACHE_DIR-__UNSET__}"\necho "ARGS=$*"\nexit "${FAKE_CARGO_EXIT:-0}"\n',
+        )
+        env_base = {
+            "PATH": f"{healthy_bin}:/usr/bin:/bin",
+            "AREAL_CI_CACHE_DIR": str(self.cache / "shared"),
+            "CI": "",
+            "GITHUB_ACTIONS": "",
+        }
+        ok = subprocess.run(
+            [os.sys.executable, str(local_cargo), "build", "--release"],
+            cwd=ROOT,
+            env=env_base,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(
+            ok.stdout.splitlines(),
+            [
+                f"WRAP={sccache}",
+                f"DIR={self.cache / 'shared/sccache'}",
+                "ARGS=build --release",
+            ],
+        )
+        # 2. 真实 cargo/rustc 编译失败绝不吞掉退出码。
+        failed = subprocess.run(
+            [os.sys.executable, str(local_cargo), "build"],
+            cwd=ROOT,
+            env={**env_base, "FAKE_CARGO_EXIT": "101"},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(failed.returncode, 101)
+
+        # 3. SIGKILL 杀死的 sccache：保持不包装，cargo 仍正常执行。
+        killed_bin = self.cache / "lc-killed"
+        _write_executable(killed_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n")
+        _write_executable(killed_bin / "sccache", "#!/bin/sh\nkill -9 $$\n")
+        _write_executable(
+            killed_bin / "cargo",
+            '#!/bin/sh\necho "WRAP=${RUSTC_WRAPPER-__UNSET__}"\n',
+        )
+        unwrapped = subprocess.run(
+            [os.sys.executable, str(local_cargo), "check"],
+            cwd=ROOT,
+            env={**env_base, "PATH": f"{killed_bin}:/usr/bin:/bin"},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(unwrapped.returncode, 0, unwrapped.stderr)
+        self.assertEqual(unwrapped.stdout.splitlines(), ["WRAP=__UNSET__"])
 
     def test_existing_read_only_cache_falls_back_to_local_directory(self):
         root = self.cache / "repo"

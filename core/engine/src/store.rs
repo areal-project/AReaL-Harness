@@ -55,7 +55,8 @@ pub(crate) fn fit_history_fragment(
 // 持久化版本与服务状态必须一致，避免客户端误判可恢复的数据格式。
 pub(crate) const STATE_VERSION: u32 = 17;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct Record {
     pub version: u32,
     pub thread: Thread,
@@ -73,10 +74,9 @@ pub(crate) struct PendingRepair {
     recovery_events: Vec<usize>,
 }
 
-/// 纯只读历史兼容性归一化：只在内存中归零历史兼容状态，不产生 `PendingRepair`、
-/// 不递增任何 `revision`、不触发磁盘写入，且对重复调用幂等。
+/// 纯只读历史兼容性归一化：仅对空队列残留暂停标志做无损内存归零，不产生 `PendingRepair`、
+/// 不递增任何 `revision`、不移除持久化的 `dynamic_tools` 事实、不触发磁盘写入，且对重复调用幂等。
 fn normalize_thread_readonly(thread: &mut Thread) {
-    crate::desktop::retire_removed_desktop_tools(thread);
     if let Some(desktop) = thread.desktop.as_mut() {
         crate::desktop::normalize_empty_queue_pause(desktop);
     }
@@ -374,10 +374,15 @@ impl Store {
         Ok(())
     }
 
-    /// 全仓唯一的 `Record` 反序列化与只读兼容性归一化入口。
-    /// 仅执行纯内存只读归一化，不产生 `PendingRepair`、不执行崩溃恢复修复、不写磁盘。
-    fn decode_and_normalize_readonly(bytes: &[u8], source_path: Option<&Path>) -> Result<Record> {
-        let mut record: Record = match serde_json::from_slice(bytes) {
+    /// 全仓唯一的原始 `Record` 反序列化入口：使用函数内私有 `WireRecord`（生产构建中 `Record`
+    /// 不实现 `Deserialize`），从编译期阻止绕过；返回未经破坏性投影的原始持久化事实，供校验、GC 与恢复使用。
+    fn decode_raw_record(bytes: &[u8], source_path: Option<&Path>) -> Result<Record> {
+        #[derive(Deserialize)]
+        struct WireRecord {
+            version: u32,
+            thread: Thread,
+        }
+        let raw: WireRecord = match serde_json::from_slice(bytes) {
             Ok(record) => record,
             Err(parse_err) => {
                 if let Some(path) = source_path {
@@ -411,6 +416,16 @@ impl Store {
                 return Err(parse_err.into());
             }
         };
+        Ok(Record {
+            version: raw.version,
+            thread: raw.thread,
+        })
+    }
+
+    /// 全仓唯一的只读 `Record` 解码与无损兼容性归一化入口。
+    /// 仅执行纯内存无损归一化，不产生 `PendingRepair`、不递增任何 `revision`、不写磁盘。
+    fn decode_and_normalize_readonly(bytes: &[u8], source_path: Option<&Path>) -> Result<Record> {
+        let mut record = Self::decode_raw_record(bytes, source_path)?;
         normalize_thread_readonly(&mut record.thread);
         Ok(record)
     }
@@ -434,7 +449,9 @@ impl Store {
         if let Some(digest) = checksum.as_mut() {
             **digest = format!("{:x}", Sha256::digest(&bytes));
         }
-        let mut record = Self::decode_and_normalize_readonly(&bytes, Some(path))?;
+        // 先解码原始持久化事实并在其上完成全部不变量校验（包括 Side ReadOnlyV1 空工具集校验），
+        // 再执行崩溃恢复修复与只读归一化，避免破坏性投影掩盖损坏或泄漏进恢复写盘。
+        let mut record = Self::decode_raw_record(&bytes, Some(path))?;
 
         if max_bytes > 0
             && record
@@ -927,7 +944,7 @@ impl Store {
             let _serial=serial;let mut keep=std::collections::BTreeSet::<String>::new();
             let mut history = std::collections::BTreeSet::new();
             fn visit(v:&serde_json::Value,keep:&mut std::collections::BTreeSet<String>){match v{serde_json::Value::String(s)=>{if let Some(id)=s.strip_prefix("areal://blob/"){keep.insert(id.into());}},serde_json::Value::Array(v)=>{for x in v{visit(x,keep);}},serde_json::Value::Object(v)=>{for x in v.values(){visit(x,keep);}},_=>{}}}
-            for e in std::fs::read_dir(&root)?{let p=e?.path();if p.extension().and_then(|s|s.to_str())==Some("json"){let record=Store::decode_and_normalize_readonly(&std::fs::read(p)?,None)?;visit(&serde_json::to_value(&record.thread)?,&mut keep);
+            for e in std::fs::read_dir(&root)?{let p=e?.path();if p.extension().and_then(|s|s.to_str())==Some("json"){let record=Store::decode_raw_record(&std::fs::read(p)?,None)?;visit(&serde_json::to_value(&record.thread)?,&mut keep);
                 archive::visit_segments(&root, record.thread.history_archive, &mut history, |turns| { visit(&serde_json::to_value(turns)?, &mut keep); Ok(()) })?;
                 if let Some(areal_protocol::Conversation::Fork { history_seed, .. }) = &record.thread.conversation {
                     history.insert(history_seed.snapshot_id.clone());

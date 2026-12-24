@@ -1247,13 +1247,41 @@ fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector(
         format!("lazy-catalog-v{LAZY_CATALOG_SCHEMA_VERSION}-state-v{STATE_VERSION}")
     );
 
-    // 2. 确定性目录元数据契约向量：若 `catalog_projection`、`Cached` 结构、只读归一化或
-    //    `eligible`/`restored_activity_at` 行为发生变化，测试会立即失败并提示递增 `LAZY_CATALOG_SCHEMA_VERSION`。
+    // 2. 经由真实 Store::load_catalog 行写入器与行读取器（JSON + SQLite）验证确定性目录元数据契约向量：
+    //    填充非默认尾轮（Failed + 非空 error + interruption + continuedFromTurnId + 非默认 usage）、
+    //    真实 history_archive 段依赖（Dependency）与非默认 dynamicTools/toolsetRevision。
+    //    修改任一投影字段（例如将 tail error 改为 None）都会同时触发字段断言与契约摘要失败，迫使递增 LAZY_CATALOG_SCHEMA_VERSION。
+    let scratch = tempfile::tempdir().unwrap();
+    let archive_segment = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "previous": null,
+        "turns": [{
+            "id": "turn-000",
+            "status": "completed",
+            "error": null,
+            "items": [{
+                "type": "agentMessage",
+                "id": "msg-0",
+                "text": "archived segment body"
+            }]
+        }],
+        "source_thread_ids": ["11111111-1111-4111-8111-111111111111"]
+    }))
+    .unwrap();
+    let archive_head = format!("{:x}", Sha256::digest(&archive_segment));
+    std::fs::create_dir_all(scratch.path().join("history")).unwrap();
+    std::fs::write(
+        scratch.path().join("history").join(&archive_head),
+        &archive_segment,
+    )
+    .unwrap();
+
+    let canonical_id = "11111111-1111-4111-8111-111111111111";
     let canonical_raw = serde_json::json!({
         "version": 14,
         "thread": {
-            "id": "11111111-1111-4111-8111-111111111111",
-            "sessionId": "11111111-1111-4111-8111-111111111111",
+            "id": canonical_id,
+            "sessionId": canonical_id,
             "parentThreadId": null,
             "preview": "Canonical lazy catalog contract vector",
             "name": "Contract Vector",
@@ -1265,6 +1293,19 @@ fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector(
             "cliVersion": "0.1.35",
             "source": "cli",
             "ephemeral": false,
+            "historyArchive": {
+                "head": archive_head,
+                "throughItemId": "msg-0",
+                "completedTurns": 1,
+                "items": 1,
+                "bytes": archive_segment.len()
+            },
+            "dynamicTools": [{
+                "name": "contract_custom_tool",
+                "description": "non-default dynamic tool definition",
+                "inputSchema": {"type": "object", "properties": {"k": {"type": "string"}}}
+            }],
+            "toolsetRevision": 5,
             "desktop": {
                 "configuration": {
                     "revision": 2,
@@ -1306,11 +1347,25 @@ fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector(
                 },
                 {
                     "id": "turn-002",
-                    "status": "completed",
-                    "error": null,
+                    "status": "failed",
+                    "error": {
+                        "message": "synthetic failed tail error",
+                        "outcome": {
+                            "code": "SYNTHETIC_FAILURE",
+                            "class": "infrastructure",
+                            "source": "contract_test"
+                        }
+                    },
+                    "interruption": "coreRecovery",
+                    "continuedFromTurnId": "turn-001",
                     "startedAt": 1700000060,
                     "completedAt": 1700000120,
                     "durationMs": 60000,
+                    "usage": {
+                        "inputTokens": 321,
+                        "cachedInputTokens": 45,
+                        "outputTokens": 67
+                    },
                     "items": [{
                         "type": "agentMessage",
                         "id": "msg-2",
@@ -1320,64 +1375,131 @@ fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector(
             ]
         }
     });
-    let mut record =
-        Store::decode_and_normalize_readonly(&serde_json::to_vec(&canonical_raw).unwrap(), None)
+    let canonical_bytes = serde_json::to_vec(&canonical_raw).unwrap();
+    std::fs::write(
+        scratch.path().join(format!("{canonical_id}.json")),
+        &canonical_bytes,
+    )
+    .unwrap();
+
+    // 通过真实 JSON 与 SQLite 写入/读取闭环验证每一非默认字段与行契约。
+    let mut observed_vector_digests = Vec::new();
+    for sqlite in [false, true] {
+        let store_cold = Store::open(scratch.path()).unwrap();
+        let cold_sessions = store_cold
+            .load_catalog(16, 64 * 1024 * 1024, sqlite)
             .unwrap();
-    assert!(eligible(&record.thread));
-    normalize_restored_readonly(&mut record.thread);
+        assert!(
+            store_cold.corrupted_sessions().is_empty(),
+            "unexpected corrupted sessions: {:?}",
+            store_cold.corrupted_sessions()
+        );
+        assert_eq!(cold_sessions.len(), 1);
+        assert!(cold_sessions[0].pending_repair.is_none());
+        assert!(cold_sessions[0].is_deferred());
+        drop(store_cold);
 
-    assert_eq!(restored_activity_at(&record.thread), 1700000120);
-    let projection = catalog_projection(&record.thread);
-    assert_eq!(projection.turns.len(), 1);
-    assert_eq!(projection.turns[0].id, "turn-002");
-    assert!(projection.turns[0].items.is_empty());
-    let projected_desktop = projection.desktop.as_ref().unwrap();
-    assert!(!projected_desktop.queue.paused);
-    assert!(projected_desktop.queue.pause_reason.is_none());
-    assert_eq!(projected_desktop.queue.revision, 4);
-    assert!(matches!(
-        projected_desktop.prompt_prediction,
-        Some(areal_protocol::desktop::PromptPrediction::Unavailable { .. })
-    ));
+        // 真实缓存行热读回：cacheHits 必须为 1、factsParsed 必须为 0。
+        let store_warm = Store::open(scratch.path()).unwrap();
+        let warm_sessions = store_warm
+            .load_catalog(16, 64 * 1024 * 1024, sqlite)
+            .unwrap();
+        assert_eq!(store_warm.loading_metrics()["cacheHits"], 1);
+        assert_eq!(store_warm.loading_metrics()["factsParsed"], 0);
+        assert_eq!(warm_sessions.len(), 1);
+        assert!(warm_sessions[0].is_deferred());
+        drop(store_warm);
 
-    let metadata = serde_json::to_string(&projection).unwrap();
-    let mut cached = Cached {
-        id: record.thread.id.clone(),
-        stamp: Stamp {
-            len: 1024,
-            dev: 1,
-            ino: 2,
-            modified: (1700000120, 0),
-            changed: (1700000120, 0),
-            mode: 0o100600,
-        },
-        fact_hash: "a".repeat(64),
-        dependency: None,
-        activity_at: restored_activity_at(&record.thread),
-        metadata,
-        checksum: String::new(),
-    };
-    cached.checksum = cached.checksum().unwrap();
-    let contract_payload = serde_json::json!({
-        "schemaVersion": LAZY_CATALOG_SCHEMA_VERSION,
-        "stateVersion": STATE_VERSION,
-        "sourceKey": source_key(),
-        "activityAt": cached.activity_at,
-        "cached": cached,
-    });
-    let vector_digest = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&contract_payload).unwrap())
+        let mut cache = MetadataCache::open(scratch.path(), sqlite).unwrap();
+        let rows = cache.read(16).unwrap();
+        let row = rows.get(canonical_id).expect("cached row written and read");
+        assert_eq!(row.activity_at, 1700000120);
+        assert_eq!(
+            row.dependency.as_ref().map(|d| d.digest.as_str()),
+            Some(archive_head.as_str())
+        );
+        assert_eq!(row.checksum().unwrap(), row.checksum);
+
+        let projected = row.thread().unwrap();
+        assert_eq!(projected.turns.len(), 1);
+        let tail = &projected.turns[0];
+        assert_eq!(tail.id, "turn-002");
+        assert!(tail.items.is_empty());
+        assert_eq!(tail.status, TurnStatus::Failed);
+        assert_eq!(
+            tail.error.as_ref().map(|e| e.message.as_str()),
+            Some("synthetic failed tail error"),
+            "tail turn error must survive lazy catalog projection"
+        );
+        assert_eq!(
+            tail.interruption,
+            Some(areal_protocol::TurnInterruption::CoreRecovery)
+        );
+        assert_eq!(tail.continued_from_turn_id.as_deref(), Some("turn-001"));
+        assert_eq!(
+            tail.usage
+                .as_ref()
+                .map(|u| (u.input_tokens, u.cached_input_tokens, u.output_tokens)),
+            Some((321, 45, 67))
+        );
+        assert_eq!(
+            projected.history_archive.as_ref().map(|a| a.head.as_str()),
+            Some(archive_head.as_str())
+        );
+        assert_eq!(projected.dynamic_tools.len(), 1);
+        assert_eq!(projected.dynamic_tools[0].name, "contract_custom_tool");
+        assert_eq!(projected.toolset_revision, 5);
+        let projected_desktop = projected.desktop.as_ref().unwrap();
+        assert!(!projected_desktop.queue.paused);
+        assert!(projected_desktop.queue.pause_reason.is_none());
+        assert_eq!(projected_desktop.queue.revision, 4);
+        assert!(matches!(
+            projected_desktop.prompt_prediction,
+            Some(areal_protocol::desktop::PromptPrediction::Unavailable { .. })
+        ));
+
+        let row_json = serde_json::to_value(row).unwrap();
+        let row_keys: Vec<&str> = row_json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let contract_payload = serde_json::json!({
+            "schemaVersion": LAZY_CATALOG_SCHEMA_VERSION,
+            "stateVersion": STATE_VERSION,
+            "sourceKey": source_key(),
+            "activityAt": row.activity_at,
+            "dependencyDigest": row.dependency.as_ref().map(|d| &d.digest),
+            "rowKeys": row_keys,
+            "projected": projected,
+        });
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&contract_payload).unwrap())
+        );
+        observed_vector_digests.push(digest);
+    }
+    assert_eq!(observed_vector_digests[0], observed_vector_digests[1]);
+
+    // 将版本号与确定性向量摘要绑定为元组：若任一投影字段（尾轮 error/usage/interruption、归档依赖、
+    // toolset、归一化语义或 Cached 字段集）变更，请同步评估兼容性并递增 LAZY_CATALOG_SCHEMA_VERSION。
+    const EXPECTED_CONTRACT_VECTOR: (u32, &str) = (
+        1,
+        "3169b0568c21116b71188829195f1d212f0a6da60c78b90ec07bd19eb87baad7",
     );
-    // 若此摘要变化，说明 lazy catalog 投影/归一化契约已变更：请先确认兼容性并递增 LAZY_CATALOG_SCHEMA_VERSION。
-    const EXPECTED_CONTRACT_VECTOR_SHA256: &str =
-        "17f838aaae95ea69a8b8fd98bba7d95ced51e4c7872289924c3a553e498f6eda";
     assert_eq!(
-        vector_digest, EXPECTED_CONTRACT_VECTOR_SHA256,
-        "lazy catalog contract vector drifted; bump LAZY_CATALOG_SCHEMA_VERSION and update EXPECTED_CONTRACT_VECTOR_SHA256"
+        (
+            LAZY_CATALOG_SCHEMA_VERSION,
+            observed_vector_digests[0].as_str()
+        ),
+        EXPECTED_CONTRACT_VECTOR,
+        "lazy catalog contract vector drifted; bump LAZY_CATALOG_SCHEMA_VERSION and update EXPECTED_CONTRACT_VECTOR"
     );
 
     // 3. 验证归档态 activity_at 语义与运行中 hook 不可延迟的边界。
+    let mut record = Store::decode_and_normalize_readonly(&canonical_bytes, None).unwrap();
+    normalize_restored_readonly(&mut record.thread);
     let mut archived_thread = record.thread.clone();
     archived_thread.desktop.as_mut().unwrap().archived = true;
     assert_eq!(restored_activity_at(&archived_thread), 1700000100);
