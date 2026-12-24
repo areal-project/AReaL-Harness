@@ -117,6 +117,7 @@
     "test:e2e": "node scripts/migration-smoke.mjs",
     "sign:mac": "node scripts/notarize-macos.mjs",
     "test:update": "node scripts/update-smoke.mjs",
+    "test:local-bundle-swap": "node --test scripts/local-bundle-swap-smoke.test.cjs",
     "test:core-process": "node scripts/core-process-smoke.mjs",
     "test:skill-capacity": "node scripts/skill-capacity-smoke.mjs",
     "test:browser-feasibility": "node scripts/browser-feasibility.mjs",

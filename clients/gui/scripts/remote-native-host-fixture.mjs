@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import {
   mkdir,
@@ -28,6 +29,35 @@ const {
 } = require("@areal/workbench/desktop-contract/desktop-control");
 const { readHostReceipt, readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+let isolatedHost;
+async function buildIsolatedHost() {
+  // 只接受本次 Cargo 返回的测试产物。构建失败时禁止退回系统凭据后端。
+  const { stdout } = await promisify(execFile)(
+    "cargo",
+    [
+      "test",
+      "--locked",
+      "-p",
+      "areal-host",
+      "--lib",
+      "--no-run",
+      "--message-format=json-render-diagnostics",
+    ],
+    { cwd: new URL("../../../", import.meta.url), maxBuffer: 16 * 1024 * 1024 },
+  );
+  for (const line of stdout.trim().split("\n")) {
+    const row = JSON.parse(line);
+    if (
+      row.reason === "compiler-artifact" &&
+      row.target.name === "areal_host" &&
+      row.profile.test &&
+      row.executable
+    )
+      return row.executable;
+  }
+  throw new Error("Cargo did not return the isolated Host test binary");
+}
+
 async function until(read, label) {
   const deadline = performance.now() + 30000;
   while (performance.now() < deadline) {
@@ -149,16 +179,12 @@ export async function nativeHostFixture(
   } = {},
 ) {
   assert.ok(
-    (deferNative && !config) ||
-      process.platform !== "darwin" ||
-      process.env.AREAL_TEST_HOST_KEYCHAIN === "1",
-    "Requires isolated synthetic Host vault authorization",
-  );
-  assert.ok(
     process.env.AREAL_CORE_BIN,
     "AREAL_CORE_BIN must identify the locked verification slot",
   );
-  if (process.platform === "darwin" && (!deferNative || config)) {
+  const keychain = process.platform === "darwin" && process.env.AREAL_TEST_HOST_KEYCHAIN === "1";
+  const testHost = process.platform === "darwin" && !keychain;
+  if (keychain && (!deferNative || config)) {
     const probe = spawnSync("/usr/bin/security", ["default-keychain", "-d", "user"], {
       stdio: "ignore",
     });
@@ -169,14 +195,20 @@ export async function nativeHostFixture(
     );
   }
   const binary = resolve(process.env.AREAL_CORE_BIN);
+  const hostBinary = testHost ? await (isolatedHost ??= buildIsolatedHost()) : binary;
+  const hostArgs = testHost
+    ? ["--exact", "server::tests::isolated_remote_host", "--ignored", "--nocapture"]
+    : ["host", "run"];
   const root = await realpath(
     caseRoot ?? (await trackedMkdtemp(join(tmpdir(), "native-remote-host-"))),
   );
   const home = join(root, "registry");
   await mkdir(home, { mode: 0o700 });
+  if (testHost) await mkdir(join(root, "certs"), { mode: 0o700 });
   const host = new HostClient();
   const source = new GuiSourceSession({
     binary,
+    requireAttached: true,
     home,
     singletonHeld: true,
     source: {
@@ -204,12 +236,24 @@ export async function nativeHostFixture(
     });
   };
   const instances = [];
-  const evidence = { root, binary, binarySha256: digest(await readFile(binary)), cleanup: [] };
+  const binarySha256 = digest(await readFile(binary));
+  const evidence = {
+    root,
+    binary,
+    binarySha256,
+    hostBinary,
+    hostArgs,
+    hostSha256: testHost ? digest(await readFile(hostBinary)) : binarySha256,
+    cleanup: [],
+  };
   const startHost = async () => {
     const log = await open(join(root, "host.log"), "a", 0o600);
-    const spawned = spawn(binary, ["host", "run"], {
+    const spawned = spawn(hostBinary, hostArgs, {
       env: {
         ...process.env,
+        ...(testHost
+          ? { TMPDIR: root, AREAL_CORE_BIN: binary, SSL_CERT_DIR: join(root, "certs") }
+          : {}),
         ...(tlsHome ? { SSL_CERT_FILE: join(tlsHome, "ca.pem") } : {}),
         AREAL_HARNESS_HOME: home,
         AREAL_HARNESS_SERVICE_HOME: home,
@@ -357,7 +401,8 @@ export async function nativeHostFixture(
             encoding: "utf8",
           });
           assert.equal(command.status, 0);
-          assert.equal(command.stdout.trim(), `${binary} host run`);
+          assert.equal(command.stdout.trim(), [hostBinary, ...hostArgs].join(" "));
+          assert.equal(digest(await readFile(hostBinary)), evidence.hostSha256);
           assert.equal(digest(await readFile(binary)), evidence.binarySha256);
           observation.harnessTermination = {
             pid: child.pid,
@@ -387,8 +432,8 @@ export async function nativeHostFixture(
       else if (evidence.cleanup.some((entry) => entry.harnessTermination))
         assert(child.exitCode === 0 || child.signalCode === "SIGTERM");
       else assert.equal(child.exitCode, 0);
-      phase = "synthetic-keychain-cleanup";
-      if (process.platform === "darwin") {
+      phase = "synthetic-vault-cleanup";
+      if (keychain) {
         evidence.cleanup.push(...(await cleanupSyntheticHostKeychain(home, root)));
       } else {
         // 非敏感 remote.replace 会沿用同一 entryId；按 entryId 去重避免重复校验/删除同一文件。
@@ -422,6 +467,7 @@ export async function nativeHostFixture(
         }
       }
       phase = "binary-identity";
+      if (testHost) assert.equal(digest(await readFile(hostBinary)), evidence.hostSha256);
       assert.equal(
         digest(await readFile(binary)),
         evidence.binarySha256,
@@ -456,7 +502,11 @@ export async function nativeHostFixture(
     }
   }, "owned Host authenticated startup");
   identity = JSON.parse(await readFile(join(home, "host/host.json"), "utf8"));
+  assert.equal(identity.pid, child.pid);
+  assert.equal(identity.executableDigest, evidence.hostSha256);
   evidence.host = identity;
+  await source.client.connect(home);
+  assert.equal(source.client.generation, identity.generation);
   await source.init();
   const make = async () => {
     const remote = await connectNativeRemote({

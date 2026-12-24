@@ -59,24 +59,32 @@ function hostDescriptors(directory, depth) {
   return found;
 }
 
-function hostExecutable(pid) {
+function hostCommand(pid) {
   try {
-    const args = execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" });
+    const args = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
+      encoding: "utf8",
+    });
+    // 测试二进制只运行指定用例，停机仍须由配套 CLI 核对原代际。
+    if (/\s--exact server::tests::isolated_remote_host --ignored --nocapture\s*$/.test(args))
+      return { cli: process.env.AREAL_CORE_BIN, isolated: true };
     if (!/\shost run(\s|$)/.test(args)) return null;
-    if (process.platform === "linux") return readlinkSync(`/proc/${pid}/exe`);
-    return execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    const cli =
+      process.platform === "linux"
+        ? readlinkSync(`/proc/${pid}/exe`)
+        : execFileSync("ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    return { cli, isolated: false };
   } catch {
     return null;
   }
 }
 
 function stopHost({ path, pid, generation }) {
-  const binary = Number.isInteger(pid) ? hostExecutable(pid) : null;
-  if (!binary) return;
+  const command = Number.isInteger(pid) ? hostCommand(pid) : null;
+  if (!command?.cli) return;
   const home = dirname(dirname(path));
   try {
     execFileSync(
-      binary,
+      command.cli,
       ["host", "stop", "--cancel", "--json", "--expected-generation", generation],
       {
         env: { ...process.env, AREAL_HARNESS_HOME: home, AREAL_HARNESS_SERVICE_HOME: home },
@@ -86,7 +94,9 @@ function stopHost({ path, pid, generation }) {
     );
   } catch {
     // 停止请求被拒或超时：Host 没有 SIGTERM 处理，直接退出；它拥有的项目服务读到生命期管道 EOF 后自行清理。
-    if (hostExecutable(pid) === binary) process.kill(pid, "SIGTERM");
+    const current = hostCommand(pid);
+    if (!command.isolated && !current?.isolated && current?.cli === command.cli)
+      process.kill(pid, "SIGTERM");
   }
 }
 

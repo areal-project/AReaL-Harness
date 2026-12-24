@@ -668,6 +668,14 @@
     "requires": ["electron", "core-binary", "git", "gui-build", "openssl"]
   },
   {
+    "script": "test:local-bundle-swap",
+    "layer": "contract",
+    "platforms": ["darwin"],
+    "areas": ["updates", "lifecycle"],
+    "requires": [],
+    "platformReason": "Uses the macOS command line tools, codesign, proc_pidpath and RENAME_SWAP."
+  },
+  {
     "script": "test:core-process",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
