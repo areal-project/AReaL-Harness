@@ -7,6 +7,7 @@ DESTDIR ?=
 
 ARGS ?=
 CI_BASE ?=
+LOCAL_CARGO := python3 scripts/local-cargo.py
 export RUST_TEST_THREADS ?= 4
 test_args = $(CARGO_TEST_ARGS) $(if $(filter --,$(CARGO_TEST_ARGS)),,--) $(1)
 PYTHON_SOURCES := scripts tests
@@ -54,21 +55,21 @@ fetch: ## 下载 Cargo.lock 中的依赖
 
 build: ## 构建整个 workspace（debug）
 	python3 scripts/prepare-runtime-shell.py --profile debug
-	cargo build --locked --workspace --timings
+	$(LOCAL_CARGO) build --locked --workspace --timings
 	python3 scripts/verification.py record-core --profile debug
 
 release: ## 构建整个 workspace（release）
 	python3 scripts/prepare-runtime-shell.py --profile release
-	cargo build --locked --workspace --release --timings
+	$(LOCAL_CARGO) build --locked --workspace --release --timings
 	python3 scripts/verification.py record-core --profile release
 
 release-local: ## 本地打包快速 release（关闭 ThinLTO，仅编译入包二进制）
 	python3 scripts/prepare-runtime-shell.py --profile release-local
-	cargo build --locked --profile release-local -p areal-cli -p areal-runtime -p areal-runtime-fs --timings
+	$(LOCAL_CARGO) build --locked --profile release-local -p areal-cli -p areal-runtime -p areal-runtime-fs --timings
 	python3 scripts/verification.py record-core --profile release-local
 
 check: ## 类型检查整个 workspace 和测试目标
-	cargo check --locked --workspace --all-targets
+	$(LOCAL_CARGO) check --locked --workspace --all-targets
 
 fmt: ## 格式化 Rust、TypeScript/JavaScript 和 Python
 	cargo fmt --all
@@ -81,20 +82,20 @@ fmt-check: ## 检查各语言格式，不修改文件
 	npm run format:check
 
 lint: ## Rust / Python 静态检查
-	cargo clippy --locked --workspace --all-targets -- -D warnings
+	$(LOCAL_CARGO) clippy --locked --workspace --all-targets -- -D warnings
 	uv run --locked --only-group dev ruff check $(PYTHON_SOURCES)
 
 test: build ## 构建匹配 Runtime 后运行 workspace 测试（不含显式容量测试）
-	AREAL_TEST_BIN_DIR="$${AREAL_TEST_BIN_DIR:-$(CURDIR)/target/debug}" cargo test --locked --workspace --no-fail-fast $(CARGO_TEST_ARGS)
+	AREAL_TEST_BIN_DIR="$${AREAL_TEST_BIN_DIR:-$(CURDIR)/target/debug}" $(LOCAL_CARGO) test --locked --workspace --no-fail-fast $(CARGO_TEST_ARGS)
 
 test-core: ## 运行 Core 模型、会话和并发测试
-	cargo test --locked -p areal-engine $(CARGO_TEST_ARGS)
+	$(LOCAL_CARGO) test --locked -p areal-engine $(CARGO_TEST_ARGS)
 
 test-protocol: ## 运行 app-server 契约与连接测试
-	cargo test --locked -p areal-app-server $(CARGO_TEST_ARGS)
+	$(LOCAL_CARGO) test --locked -p areal-app-server $(CARGO_TEST_ARGS)
 
 test-concurrency: ## 运行并发原语行为测试
-	cargo test --locked -p areal-engine --test concurrency $(CARGO_TEST_ARGS)
+	$(LOCAL_CARGO) test --locked -p areal-engine --test concurrency $(CARGO_TEST_ARGS)
 
 cordis-pin: ## 核对 Cordis 的 Git 来源、lockfile 和 pins.json
 	python3 scripts/cordis-pin.py

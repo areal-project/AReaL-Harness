@@ -1231,3 +1231,354 @@ async fn unarchive_conversation_clears_stale_empty_queue_pause_in_memory_and_on_
         engine.shutdown().await;
     }
 }
+
+#[test]
+fn lazy_catalog_schema_version_has_no_include_bytes_and_matches_contract_vector() {
+    // 1. 静态防回退：禁止在 `store/lazy.rs` 重新引入 `include_bytes!` 造成跨文件全量重编译放大。
+    let lazy_source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/store/lazy.rs"))
+            .unwrap();
+    assert!(
+        !lazy_source.contains("include_bytes!"),
+        "store/lazy.rs must use LAZY_CATALOG_SCHEMA_VERSION instead of include_bytes!"
+    );
+    assert_eq!(
+        source_key(),
+        format!("lazy-catalog-v{LAZY_CATALOG_SCHEMA_VERSION}-state-v{STATE_VERSION}")
+    );
+
+    // 2. 经由真实 Store::load_catalog 行写入器与行读取器（JSON + SQLite）验证确定性目录元数据契约向量：
+    //    填充非默认尾轮（Failed + 非空 error + interruption + continuedFromTurnId + 非默认 usage）、
+    //    真实 history_archive 段依赖（Dependency）与非默认 dynamicTools/toolsetRevision。
+    //    修改任一投影字段（例如将 tail error 改为 None）都会同时触发字段断言与契约摘要失败，迫使递增 LAZY_CATALOG_SCHEMA_VERSION。
+    let scratch = tempfile::tempdir().unwrap();
+    let archive_segment = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "previous": null,
+        "turns": [{
+            "id": "turn-000",
+            "status": "completed",
+            "error": null,
+            "items": [{
+                "type": "agentMessage",
+                "id": "msg-0",
+                "text": "archived segment body"
+            }]
+        }],
+        "source_thread_ids": ["11111111-1111-4111-8111-111111111111"]
+    }))
+    .unwrap();
+    let archive_head = format!("{:x}", Sha256::digest(&archive_segment));
+    std::fs::create_dir_all(scratch.path().join("history")).unwrap();
+    std::fs::write(
+        scratch.path().join("history").join(&archive_head),
+        &archive_segment,
+    )
+    .unwrap();
+
+    let canonical_id = "11111111-1111-4111-8111-111111111111";
+    let canonical_raw = serde_json::json!({
+        "version": 14,
+        "thread": {
+            "id": canonical_id,
+            "sessionId": canonical_id,
+            "parentThreadId": null,
+            "preview": "Canonical lazy catalog contract vector",
+            "name": "Contract Vector",
+            "modelProvider": "fixture",
+            "createdAt": 1700000000,
+            "updatedAt": 1700000100,
+            "status": {"type": "active", "activeFlags": []},
+            "cwd": "/contract-vector",
+            "cliVersion": "0.1.35",
+            "source": "cli",
+            "ephemeral": false,
+            "historyArchive": {
+                "head": archive_head,
+                "throughItemId": "msg-0",
+                "completedTurns": 1,
+                "items": 1,
+                "bytes": archive_segment.len()
+            },
+            "dynamicTools": [{
+                "name": "contract_custom_tool",
+                "description": "non-default dynamic tool definition",
+                "inputSchema": {"type": "object", "properties": {"k": {"type": "string"}}}
+            }],
+            "toolsetRevision": 5,
+            "desktop": {
+                "configuration": {
+                    "revision": 2,
+                    "model": {"providerId": "fixture", "modelId": "fixture-model"},
+                    "provider": null,
+                    "profile": null
+                },
+                "plan": {"revision": 0, "steps": []},
+                "loadedSkills": {},
+                "queue": {
+                    "revision": 4,
+                    "paused": true,
+                    "pauseReason": "serverDraining",
+                    "items": []
+                },
+                "interactionRevision": 0,
+                "interactions": [],
+                "receipts": [],
+                "uploads": [],
+                "promptPrediction": {
+                    "status": "pending",
+                    "sourceTurnId": "turn-002",
+                    "configurationRevision": 2
+                }
+            },
+            "turns": [
+                {
+                    "id": "turn-001",
+                    "status": "completed",
+                    "error": null,
+                    "startedAt": 1700000010,
+                    "completedAt": 1700000050,
+                    "durationMs": 40000,
+                    "items": [{
+                        "type": "agentMessage",
+                        "id": "msg-1",
+                        "text": "earlier turn body stripped from projection"
+                    }]
+                },
+                {
+                    "id": "turn-002",
+                    "status": "failed",
+                    "error": {
+                        "message": "synthetic failed tail error",
+                        "outcome": {
+                            "code": "SYNTHETIC_FAILURE",
+                            "class": "infrastructure",
+                            "source": "contract_test"
+                        }
+                    },
+                    "interruption": "coreRecovery",
+                    "continuedFromTurnId": "turn-001",
+                    "startedAt": 1700000060,
+                    "completedAt": 1700000120,
+                    "durationMs": 60000,
+                    "usage": {
+                        "inputTokens": 321,
+                        "cachedInputTokens": 45,
+                        "outputTokens": 67
+                    },
+                    "items": [{
+                        "type": "agentMessage",
+                        "id": "msg-2",
+                        "text": "tail turn body stripped from projection"
+                    }]
+                }
+            ]
+        }
+    });
+    let canonical_bytes = serde_json::to_vec(&canonical_raw).unwrap();
+    std::fs::write(
+        scratch.path().join(format!("{canonical_id}.json")),
+        &canonical_bytes,
+    )
+    .unwrap();
+
+    // 通过真实 JSON 与 SQLite 写入/读取闭环验证每一非默认字段与行契约。
+    let mut observed_vector_digests = Vec::new();
+    for sqlite in [false, true] {
+        let store_cold = Store::open(scratch.path()).unwrap();
+        let cold_sessions = store_cold
+            .load_catalog(16, 64 * 1024 * 1024, sqlite)
+            .unwrap();
+        assert!(
+            store_cold.corrupted_sessions().is_empty(),
+            "unexpected corrupted sessions: {:?}",
+            store_cold.corrupted_sessions()
+        );
+        assert_eq!(cold_sessions.len(), 1);
+        assert!(cold_sessions[0].pending_repair.is_none());
+        assert!(cold_sessions[0].is_deferred());
+        drop(store_cold);
+
+        // 真实缓存行热读回：cacheHits 必须为 1、factsParsed 必须为 0。
+        let store_warm = Store::open(scratch.path()).unwrap();
+        let warm_sessions = store_warm
+            .load_catalog(16, 64 * 1024 * 1024, sqlite)
+            .unwrap();
+        assert_eq!(store_warm.loading_metrics()["cacheHits"], 1);
+        assert_eq!(store_warm.loading_metrics()["factsParsed"], 0);
+        assert_eq!(warm_sessions.len(), 1);
+        assert!(warm_sessions[0].is_deferred());
+        drop(store_warm);
+
+        let mut cache = MetadataCache::open(scratch.path(), sqlite).unwrap();
+        let rows = cache.read(16).unwrap();
+        let row = rows.get(canonical_id).expect("cached row written and read");
+        assert_eq!(row.activity_at, 1700000120);
+        assert_eq!(
+            row.dependency.as_ref().map(|d| d.digest.as_str()),
+            Some(archive_head.as_str())
+        );
+        assert_eq!(row.checksum().unwrap(), row.checksum);
+
+        let projected = row.thread().unwrap();
+        assert_eq!(projected.turns.len(), 1);
+        let tail = &projected.turns[0];
+        assert_eq!(tail.id, "turn-002");
+        assert!(tail.items.is_empty());
+        assert_eq!(tail.status, TurnStatus::Failed);
+        assert_eq!(
+            tail.error.as_ref().map(|e| e.message.as_str()),
+            Some("synthetic failed tail error"),
+            "tail turn error must survive lazy catalog projection"
+        );
+        assert_eq!(
+            tail.interruption,
+            Some(areal_protocol::TurnInterruption::CoreRecovery)
+        );
+        assert_eq!(tail.continued_from_turn_id.as_deref(), Some("turn-001"));
+        assert_eq!(
+            tail.usage
+                .as_ref()
+                .map(|u| (u.input_tokens, u.cached_input_tokens, u.output_tokens)),
+            Some((321, 45, 67))
+        );
+        assert_eq!(
+            projected.history_archive.as_ref().map(|a| a.head.as_str()),
+            Some(archive_head.as_str())
+        );
+        assert_eq!(projected.dynamic_tools.len(), 1);
+        assert_eq!(projected.dynamic_tools[0].name, "contract_custom_tool");
+        assert_eq!(projected.toolset_revision, 5);
+        let projected_desktop = projected.desktop.as_ref().unwrap();
+        assert!(!projected_desktop.queue.paused);
+        assert!(projected_desktop.queue.pause_reason.is_none());
+        assert_eq!(projected_desktop.queue.revision, 4);
+        assert!(matches!(
+            projected_desktop.prompt_prediction,
+            Some(areal_protocol::desktop::PromptPrediction::Unavailable { .. })
+        ));
+
+        let row_json = serde_json::to_value(row).unwrap();
+        let row_keys: Vec<&str> = row_json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let contract_payload = serde_json::json!({
+            "schemaVersion": LAZY_CATALOG_SCHEMA_VERSION,
+            "stateVersion": STATE_VERSION,
+            "sourceKey": source_key(),
+            "activityAt": row.activity_at,
+            "dependencyDigest": row.dependency.as_ref().map(|d| &d.digest),
+            "rowKeys": row_keys,
+            "projected": projected,
+        });
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&contract_payload).unwrap())
+        );
+        observed_vector_digests.push(digest);
+    }
+    assert_eq!(observed_vector_digests[0], observed_vector_digests[1]);
+
+    // 将版本号与确定性向量摘要绑定为元组：若任一投影字段（尾轮 error/usage/interruption、归档依赖、
+    // toolset、归一化语义或 Cached 字段集）变更，请同步评估兼容性并递增 LAZY_CATALOG_SCHEMA_VERSION。
+    const EXPECTED_CONTRACT_VECTOR: (u32, &str) = (
+        1,
+        "3169b0568c21116b71188829195f1d212f0a6da60c78b90ec07bd19eb87baad7",
+    );
+    assert_eq!(
+        (
+            LAZY_CATALOG_SCHEMA_VERSION,
+            observed_vector_digests[0].as_str()
+        ),
+        EXPECTED_CONTRACT_VECTOR,
+        "lazy catalog contract vector drifted; bump LAZY_CATALOG_SCHEMA_VERSION and update EXPECTED_CONTRACT_VECTOR"
+    );
+
+    // 3. 验证归档态 activity_at 语义与运行中 hook 不可延迟的边界。
+    let mut record = Store::decode_and_normalize_readonly(&canonical_bytes, None).unwrap();
+    normalize_restored_readonly(&mut record.thread);
+    let mut archived_thread = record.thread.clone();
+    archived_thread.desktop.as_mut().unwrap().archived = true;
+    assert_eq!(restored_activity_at(&archived_thread), 1700000100);
+    assert!(catalog_projection(&archived_thread).turns.is_empty());
+
+    let mut running_hook_thread = record.thread.clone();
+    running_hook_thread
+        .desktop
+        .as_mut()
+        .unwrap()
+        .hook_runs
+        .push(
+            serde_json::from_value(serde_json::json!({
+                "id": "hook-running",
+                "pluginId": "p",
+                "packageDigest": "pkg",
+                "definitionDigest": "def",
+                "event": "SessionStart",
+                "turnId": null,
+                "toolUseId": null,
+                "operationId": null,
+                "outcome": "running",
+                "asynchronous": false,
+                "delivered": false,
+                "output": null,
+                "inspection": null
+            }))
+            .unwrap(),
+        );
+    assert!(!eligible(&running_hook_thread));
+}
+
+#[tokio::test]
+async fn mismatched_lazy_catalog_source_key_rebuilds_cache_without_touching_facts() {
+    for mode in [SessionCatalog::MemoryLazy, SessionCatalog::SqliteLazy] {
+        let (root, original) = fixture(2, 128).await;
+        let engine = open(root.path(), mode);
+        engine.shutdown().await;
+        drop(engine);
+
+        if mode.is_sqlite() {
+            let connection =
+                rusqlite::Connection::open(root.path().join("catalog/metadata.sqlite3")).unwrap();
+            connection
+                .execute(
+                    "UPDATE header SET source=?1 WHERE singleton=1",
+                    ["stale-sha256-source-key"],
+                )
+                .unwrap();
+        } else {
+            let path = root.path().join("catalog/metadata.json");
+            let mut envelope: Envelope =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            envelope.source = "stale-sha256-source-key".into();
+            std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        }
+
+        let before = facts(root.path());
+        let engine = open(root.path(), mode);
+        assert_eq!(engine.store.loading_metrics()["cacheHits"], 0);
+        assert_eq!(engine.store.loading_metrics()["factsParsed"], 2);
+        assert_eq!(
+            engine
+                .read(&original[0].id, true)
+                .await
+                .unwrap()
+                .turns
+                .len(),
+            1
+        );
+        assert_eq!(facts(root.path()), before);
+        engine.shutdown().await;
+        drop(engine);
+
+        // 重建后下一次打开应当命中新版缓存。
+        let engine = open(root.path(), mode);
+        assert_eq!(engine.store.loading_metrics()["cacheHits"], 2);
+        assert_eq!(engine.store.loading_metrics()["factsParsed"], 0);
+        assert_eq!(facts(root.path()), before);
+        engine.shutdown().await;
+    }
+}

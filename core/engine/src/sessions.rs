@@ -603,6 +603,7 @@ impl Engine {
                 .read_thread(thread_id)
                 .await
                 .map_err(|e| Error::Storage(e.to_string()))?;
+            crate::desktop::project_live_thread(&mut thread);
         }
         if include_turns {
             thread = self
@@ -660,10 +661,13 @@ impl Engine {
         let state = cell.state.lock().await;
         let (ownership, _tasks) = self.ownership_and_lock(&state.thread, allowed).await;
         let mut thread = if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            self.store
+            let mut archived = self
+                .store
                 .read_thread(thread_id)
                 .await
-                .map_err(|e| Error::Storage(e.to_string()))?
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            crate::desktop::project_live_thread(&mut archived);
+            archived
         } else {
             self.store
                 .hydrate(state.thread.clone())
@@ -741,10 +745,13 @@ impl Engine {
         let locked = started.elapsed();
         let (ownership, _tasks) = self.ownership_and_lock(&state.thread, allowed).await;
         let mut thread = if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            self.store
+            let mut archived = self
+                .store
                 .read_thread_record(thread_id)
                 .await
-                .map_err(|e| Error::Storage(e.to_string()))?
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            crate::desktop::project_live_thread(&mut archived);
+            archived
         } else {
             state.thread.clone()
         };
@@ -813,10 +820,13 @@ impl Engine {
         let cell = self.raw_cell(thread_id).await?;
         let state = cell.state.lock().await;
         let thread = if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            self.store
+            let mut archived = self
+                .store
                 .read_thread_record(thread_id)
                 .await
-                .map_err(|e| Error::Storage(e.to_string()))?
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            crate::desktop::project_live_thread(&mut archived);
+            archived
         } else {
             state.thread.clone()
         };

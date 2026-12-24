@@ -385,7 +385,7 @@ impl Cell {
         Self::restored(thread, depth, bindings, parent_scratch, None, None)
     }
     fn restored(
-        mut thread: Thread,
+        thread: Thread,
         depth: usize,
         bindings: tools::Bindings,
         parent_scratch: Option<&Path>,
@@ -394,17 +394,6 @@ impl Cell {
     ) -> Arc<Self> {
         let deferred = pending_registry.is_some();
         debug_assert_eq!(deferred, activity_at.is_some());
-        if let Some(data) = &mut thread.desktop
-            && let Some(areal_protocol::desktop::PromptPrediction::Pending {
-                source_turn_id,
-                configuration_revision,
-            }) = data.prompt_prediction.clone()
-        {
-            data.prompt_prediction = Some(areal_protocol::desktop::PromptPrediction::Unavailable {
-                source_turn_id,
-                configuration_revision,
-            });
-        }
         Arc::new(Self {
             scratch_path: parent_scratch
                 .unwrap_or_else(|| Path::new(""))
@@ -600,7 +589,7 @@ fn restore_sessions(
             let deferred = session.is_deferred();
             let activity_at = session.deferred_activity_at();
             let mut thread = session.into_thread()?;
-            desktop::retire_removed_desktop_tools(&mut thread);
+            desktop::project_live_thread(&mut thread);
             let mut bindings = tools::Bindings {
                 registry: if thread.is_read_only_side() {
                     registry.clone().side_only(thread.side_workspace_read())
@@ -1108,27 +1097,7 @@ impl Engine {
                 return Err(Error::Storage(error.to_string()));
             }
         };
-        thread.status = ThreadStatus::Idle;
-        desktop::retire_removed_desktop_tools(&mut thread);
-        if let Some(desktop) = &mut thread.desktop {
-            desktop::normalize_empty_queue_pause(desktop);
-            for hook in &mut desktop.hook_runs {
-                if hook.outcome == "running" {
-                    hook.outcome = "unknown".into();
-                }
-            }
-            if let Some(areal_protocol::desktop::PromptPrediction::Pending {
-                source_turn_id,
-                configuration_revision,
-            }) = desktop.prompt_prediction.clone()
-            {
-                desktop.prompt_prediction =
-                    Some(areal_protocol::desktop::PromptPrediction::Unavailable {
-                        source_turn_id,
-                        configuration_revision,
-                    });
-            }
-        }
+        desktop::project_live_thread(&mut thread);
         if serde_json::to_value(catalog::metadata(&thread))
             .map_err(|e| Error::Storage(e.to_string()))?
             != serde_json::to_value(catalog::metadata(&state.thread))

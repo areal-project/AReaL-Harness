@@ -1394,6 +1394,13 @@ def bootstrap_local_runtime(root=ROOT):
                 prepend.append(directory)
     if prepend:
         os.environ["PATH"] = os.pathsep.join([*prepend, *current_parts])
+    schemas_spec = importlib.util.spec_from_file_location(
+        "areal_desktop_schemas", ROOT / "scripts/desktop-schemas.py"
+    )
+    if schemas_spec is not None and schemas_spec.loader is not None:
+        schemas_mod = importlib.util.module_from_spec(schemas_spec)
+        schemas_spec.loader.exec_module(schemas_mod)
+        schemas_mod.configure_local_sccache(root)
 
 
 if __name__ == "__main__":

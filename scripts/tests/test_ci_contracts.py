@@ -5434,6 +5434,8 @@ class PreflightExecution(unittest.TestCase):
             "ci-scope.py",
             "check-journeys.py",
             "verification-evidence.py",
+            "local-cargo.py",
+            "desktop-schemas.py",
         ):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
         (self.root / "scripts/ci-fingerprint.py").write_text("print('{}')\n")
@@ -5448,7 +5450,7 @@ class PreflightExecution(unittest.TestCase):
             " log.write(json.dumps({'tool': pathlib.Path(sys.argv[0]).name, "
             "'args': sys.argv[1:], 'base': os.environ.get('AREAL_DESIGN_BASE'), "
             "'core': os.environ.get('AREAL_CORE_BIN'), 'runtimeBin': os.environ.get('AREAL_TEST_BIN_DIR')}) + '\\n')\n"
-            "if sys.argv[1:2] == ['scripts/ci-preflight.py']:\n"
+            "if sys.argv[1:2] in (['scripts/ci-preflight.py'], ['scripts/local-cargo.py']):\n"
             " os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
             "sys.exit(43 if os.environ.get('FAIL_ARG') and "
             "os.environ['FAIL_ARG'] in sys.argv[1:] else 0)\n"
@@ -5470,6 +5472,8 @@ class PreflightExecution(unittest.TestCase):
             "COMMAND_LOG": str(self.log),
             # 此夹具使用自有假 Core，不能继承真实 pre-push 的固定产物路径。
             "AREAL_CORE_BIN": "",
+            # 夹具只验证 Make 编排与环境变量透传，不探测宿主 sccache 也不写入宿主缓存目录。
+            "AREAL_DISABLE_SCCACHE": "1",
         }
         self.git("init", "-q")
         self.git("config", "user.email", "fixture@example.invalid")

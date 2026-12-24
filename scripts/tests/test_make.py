@@ -33,6 +33,19 @@ class MakeArgumentsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("cargo run --locked -p areal-cli -- --prompt hello", result.stdout)
 
+    def test_standalone_build_targets_route_through_local_cargo_wrapper(self):
+        for target in ("build", "release", "release-local"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", "-n", target],
+                    cwd=ROOT,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("python3 scripts/local-cargo.py build", result.stdout)
+
 
 class DesktopSchemaGenerationTest(unittest.TestCase):
     # Planned failures: a generator dies or emits invalid JSON after earlier

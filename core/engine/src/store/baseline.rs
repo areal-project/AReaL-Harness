@@ -2,7 +2,7 @@
 //! Core 作为唯一写入方在事实提交、归档和后台回填后发布纯历史尾窗投影；
 //! Host 以只读 WAL 模式绕过项目生命周期写锁点查首屏，坏库或失配时由 Core 重建、读取方回退原事实路径。
 use super::{
-    Record, STATE_VERSION,
+    STATE_VERSION, Store,
     archive::own::{
         self, BASELINE_MAX_ITEMS, BaselineBoundary, build_baseline, bytes, stamp_baseline_cursors,
     },
@@ -754,7 +754,7 @@ impl BaselineStore {
         if FileStamp::read(&path).ok().as_ref() != Some(&stamp) {
             return Ok(false);
         }
-        let record: Record = serde_json::from_slice(&raw)?;
+        let record = Store::decode_and_normalize_readonly(&raw, None)?;
         if !(1..=STATE_VERSION).contains(&record.version) || record.thread.id != thread_id {
             return Ok(false);
         }

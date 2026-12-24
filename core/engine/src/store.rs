@@ -11,6 +11,8 @@ use std::{
 use tokio::sync::Semaphore;
 pub(crate) mod archive;
 pub(crate) mod baseline;
+#[cfg(test)]
+mod contract_tests;
 mod lazy;
 pub(crate) mod persisted;
 mod recovery;
@@ -53,7 +55,8 @@ pub(crate) fn fit_history_fragment(
 // 持久化版本与服务状态必须一致，避免客户端误判可恢复的数据格式。
 pub(crate) const STATE_VERSION: u32 = 17;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct Record {
     pub version: u32,
     pub thread: Thread,
@@ -69,6 +72,39 @@ pub(crate) struct CachedOwnHistoryEntry {
 pub(crate) struct PendingRepair {
     thread: Thread,
     recovery_events: Vec<usize>,
+}
+
+/// 纯只读历史兼容性归一化：仅对空队列残留暂停标志做无损内存归零，不产生 `PendingRepair`、
+/// 不递增任何 `revision`、不移除持久化的 `dynamic_tools` 事实、不触发磁盘写入，且对重复调用幂等。
+fn normalize_thread_readonly(thread: &mut Thread) {
+    if let Some(desktop) = thread.desktop.as_mut() {
+        crate::desktop::normalize_empty_queue_pause(desktop);
+    }
+}
+
+/// 冷启动/延迟物化只读归一化：在 `normalize_thread_readonly` 之上重置跨进程重启后必然失效的
+/// 内存瞬态字段；同样零 `PendingRepair`、零 `revision` 变更、零磁盘写入。
+fn normalize_restored_readonly(thread: &mut Thread) {
+    normalize_thread_readonly(thread);
+    thread.status = ThreadStatus::Idle;
+    if let Some(goal) = thread.goals.goal.as_mut() {
+        goal.active_turn_id = None;
+        goal.settling = false;
+        goal.waiting_for_input = false;
+        goal.waiting_for_agents = false;
+        goal.waiting_for_capacity = false;
+    }
+    if let Some(desktop) = thread.desktop.as_mut()
+        && let Some(areal_protocol::desktop::PromptPrediction::Pending {
+            source_turn_id,
+            configuration_revision,
+        }) = desktop.prompt_prediction.clone()
+    {
+        desktop.prompt_prediction = Some(areal_protocol::desktop::PromptPrediction::Unavailable {
+            source_turn_id,
+            configuration_revision,
+        });
+    }
 }
 
 fn emit_recovery_events(thread: &Thread, recovery_events: &[usize]) {
@@ -338,6 +374,62 @@ impl Store {
         Ok(())
     }
 
+    /// 全仓唯一的原始 `Record` 反序列化入口：使用函数内私有 `WireRecord`（生产构建中 `Record`
+    /// 不实现 `Deserialize`），从编译期阻止绕过；返回未经破坏性投影的原始持久化事实，供校验、GC 与恢复使用。
+    fn decode_raw_record(bytes: &[u8], source_path: Option<&Path>) -> Result<Record> {
+        #[derive(Deserialize)]
+        struct WireRecord {
+            version: u32,
+            thread: Thread,
+        }
+        let raw: WireRecord = match serde_json::from_slice(bytes) {
+            Ok(record) => record,
+            Err(parse_err) => {
+                if let Some(path) = source_path {
+                    // 更高版本写入的会话或未知的受限会话角色即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
+                    #[derive(Deserialize)]
+                    struct VersionHeader {
+                        version: u32,
+                    }
+                    if let Ok(header) = serde_json::from_slice::<VersionHeader>(bytes)
+                        && header.version > STATE_VERSION
+                    {
+                        return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                            "unsupported or inconsistent session: {}",
+                            path.display()
+                        ))));
+                    }
+                    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes)
+                        && let Some(kind) = raw
+                            .pointer("/thread/conversation/kind")
+                            .and_then(serde_json::Value::as_str)
+                        && !matches!(kind, "fork" | "side")
+                    {
+                        return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
+                            "unsupported conversation kind '{kind}': {}",
+                            path.display()
+                        ))));
+                    }
+                    return Err(parse_err)
+                        .with_context(|| format!("invalid session: {}", path.display()));
+                }
+                return Err(parse_err.into());
+            }
+        };
+        Ok(Record {
+            version: raw.version,
+            thread: raw.thread,
+        })
+    }
+
+    /// 全仓唯一的只读 `Record` 解码与无损兼容性归一化入口。
+    /// 仅执行纯内存无损归一化，不产生 `PendingRepair`、不递增任何 `revision`、不写磁盘。
+    fn decode_and_normalize_readonly(bytes: &[u8], source_path: Option<&Path>) -> Result<Record> {
+        let mut record = Self::decode_raw_record(bytes, source_path)?;
+        normalize_thread_readonly(&mut record.thread);
+        Ok(record)
+    }
+
     fn load_record(
         &self,
         path: &Path,
@@ -357,37 +449,9 @@ impl Store {
         if let Some(digest) = checksum.as_mut() {
             **digest = format!("{:x}", Sha256::digest(&bytes));
         }
-        let mut record: Record = match serde_json::from_slice(&bytes) {
-            Ok(record) => record,
-            Err(parse_err) => {
-                // 更高版本写入的会话或未知的受限会话角色即使字段结构不兼容，也必须 fail-closed，避免被静默降级为坏会话隔离。
-                #[derive(Deserialize)]
-                struct VersionHeader {
-                    version: u32,
-                }
-                if let Ok(header) = serde_json::from_slice::<VersionHeader>(&bytes)
-                    && header.version > STATE_VERSION
-                {
-                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                        "unsupported or inconsistent session: {}",
-                        path.display()
-                    ))));
-                }
-                if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && let Some(kind) = raw
-                        .pointer("/thread/conversation/kind")
-                        .and_then(serde_json::Value::as_str)
-                    && !matches!(kind, "fork" | "side")
-                {
-                    return Err(anyhow::Error::new(UnsupportedSessionVersion(format!(
-                        "unsupported conversation kind '{kind}': {}",
-                        path.display()
-                    ))));
-                }
-                return Err(parse_err)
-                    .with_context(|| format!("invalid session: {}", path.display()));
-            }
-        };
+        // 先解码原始持久化事实并在其上完成全部不变量校验（包括 Side ReadOnlyV1 空工具集校验），
+        // 再执行崩溃恢复修复与只读归一化，避免破坏性投影掩盖损坏或泄漏进恢复写盘。
+        let mut record = Self::decode_raw_record(&bytes, Some(path))?;
 
         if max_bytes > 0
             && record
@@ -563,10 +627,39 @@ impl Store {
                 "Side snapshot size mismatch"
             );
         }
+        let (repaired, recovery_events) = self.repair_for_recovery(&mut record.thread);
+        normalize_restored_readonly(&mut record.thread);
+        let pending_repair = if repaired {
+            if persist_repair {
+                atomic_write(&self.root, &record.thread)?;
+                if let Some(digest) = checksum.as_mut() {
+                    **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
+                }
+                emit_recovery_events(&record.thread, &recovery_events);
+                None
+            } else {
+                Some(PendingRepair {
+                    thread: record.thread.clone(),
+                    recovery_events,
+                })
+            }
+        } else {
+            None
+        };
+        if !retain_archived && record.thread.desktop.as_ref().is_some_and(|d| d.archived) {
+            record.thread.turns.clear();
+            record.thread.context_checkpoint = None;
+        }
+        Ok((record.thread, pending_repair))
+    }
+
+    /// 真正的崩溃恢复修复：仅针对重启时仍在飞行中的 Turn、工具、进程、交互、活跃目标及
+    /// 待执行/运行中队列项生成持久化修复；纯只读历史兼容性归一化由 `normalize_thread_readonly` 独立处理。
+    fn repair_for_recovery(&self, thread: &mut Thread) -> (bool, Vec<usize>) {
         let mut repaired = false;
         let mut recovery_events = Vec::new();
         let mut unconfirmed_hook_turns = std::collections::HashSet::new();
-        if let Some(desktop) = &mut record.thread.desktop {
+        if let Some(desktop) = &mut thread.desktop {
             for run in &mut desktop.hook_runs {
                 // 独立 hook 的持久准入状态是 running。无所有者的会话 hook 不映射到当前 Turn。
                 if run.outcome == "running" {
@@ -581,31 +674,25 @@ impl Store {
                 }
             }
         }
-        let unconfirmed_process_turns: std::collections::HashSet<_> = record
-            .thread
+        let unconfirmed_process_turns: std::collections::HashSet<_> = thread
             .desktop
             .iter()
             .flat_map(|data| &data.processes)
             .filter(|process| process.lifetime == "turn" && !process.cleanup_confirmed)
             .filter_map(|process| process.turn_id.as_deref())
             .collect();
-        if let Some(goal) = &mut record.thread.goals.goal {
-            if goal.status == areal_protocol::goals::GoalStatus::Active {
-                goal.status = areal_protocol::goals::GoalStatus::Paused;
-                goal.reason = Some("serverRestarted".into());
-                goal.usage.accounting_complete = false;
-                goal.report_turn_id = None;
-                record.thread.goals.revision += 1;
-                record.thread.goals.event_sequence += 1;
-                repaired = true;
-            }
-            goal.active_turn_id = None;
-            goal.settling = false;
-            goal.waiting_for_input = false;
-            goal.waiting_for_agents = false;
-            goal.waiting_for_capacity = false;
+        if let Some(goal) = &mut thread.goals.goal
+            && goal.status == areal_protocol::goals::GoalStatus::Active
+        {
+            goal.status = areal_protocol::goals::GoalStatus::Paused;
+            goal.reason = Some("serverRestarted".into());
+            goal.usage.accounting_complete = false;
+            goal.report_turn_id = None;
+            thread.goals.revision += 1;
+            thread.goals.event_sequence += 1;
+            repaired = true;
         }
-        for (index, turn) in record.thread.turns.iter_mut().enumerate() {
+        for (index, turn) in thread.turns.iter_mut().enumerate() {
             let unfinished = turn.status == TurnStatus::InProgress;
             let mut recovered = false;
             let mut issues = crate::outcome::SettlementIssues::default();
@@ -745,7 +832,7 @@ impl Store {
                 recovery_events.push(index);
             }
         }
-        if let Some(data) = &mut record.thread.desktop {
+        if let Some(data) = &mut thread.desktop {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -780,12 +867,13 @@ impl Store {
                     repaired = true;
                 }
             }
+            // 空队列残留暂停标志已在只读归一化阶段归零；此处仅对真正存在待执行或运行中队列项的会话执行崩溃恢复。
             let has_active_queue_items = data
                 .queue
                 .items
                 .iter()
                 .any(|item| matches!(item.status.as_str(), "pending" | "running"));
-            if data.queue.paused || data.queue.pause_reason.is_some() || has_active_queue_items {
+            if has_active_queue_items {
                 let pause_changed = crate::desktop::set_queue_pause(
                     &mut data.queue,
                     Some("Core restarted; inspect execution and explicitly resume".into()),
@@ -797,37 +885,13 @@ impl Store {
                         running_interrupted = true;
                     }
                 }
-                // 仅在存在待执行或运行中队列项需要崩溃恢复时落盘修复；
-                // 空队列的残留暂停标志只在内存中归零，避免只读打开历史快照时改写磁盘文件。
-                if running_interrupted || (pause_changed && has_active_queue_items) {
+                if running_interrupted || pause_changed {
                     data.queue.revision += 1;
                     repaired = true;
                 }
             }
         }
-        record.thread.status = ThreadStatus::Idle;
-        let pending_repair = if repaired {
-            if persist_repair {
-                atomic_write(&self.root, &record.thread)?;
-                if let Some(digest) = checksum.as_mut() {
-                    **digest = format!("{:x}", Sha256::digest(encode(&record.thread)?));
-                }
-                emit_recovery_events(&record.thread, &recovery_events);
-                None
-            } else {
-                Some(PendingRepair {
-                    thread: record.thread.clone(),
-                    recovery_events,
-                })
-            }
-        } else {
-            None
-        };
-        if !retain_archived && record.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            record.thread.turns.clear();
-            record.thread.context_checkpoint = None;
-        }
-        Ok((record.thread, pending_repair))
+        (repaired, recovery_events)
     }
 
     pub(crate) fn read_thread_snapshot_sync(
@@ -852,7 +916,7 @@ impl Store {
             "Thread exceeds snapshot read bound"
         );
         let bytes = std::fs::read(path)?;
-        let mut thread = serde_json::from_slice::<Record>(&bytes)?.thread;
+        let mut thread = Self::decode_and_normalize_readonly(&bytes, None)?.thread;
         anyhow::ensure!(
             include_history || thread.history_archive.is_none(),
             "Thread requires archived history inspection"
@@ -860,20 +924,13 @@ impl Store {
         if include_history {
             archive::hydrate(root, &mut thread)?;
         }
-        if let Some(desktop) = thread.desktop.as_mut() {
-            crate::desktop::normalize_empty_queue_pause(desktop);
-        }
         Ok(thread)
     }
 
     pub(crate) async fn read_thread_record(&self, id: &str) -> Result<Thread> {
         anyhow::ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
         let bytes = tokio::fs::read(self.root.join(format!("{id}.json"))).await?;
-        let mut thread = serde_json::from_slice::<Record>(&bytes)?.thread;
-        if let Some(desktop) = thread.desktop.as_mut() {
-            crate::desktop::normalize_empty_queue_pause(desktop);
-        }
-        Ok(thread)
+        Ok(Self::decode_and_normalize_readonly(&bytes, None)?.thread)
     }
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Thread> {
@@ -887,7 +944,7 @@ impl Store {
             let _serial=serial;let mut keep=std::collections::BTreeSet::<String>::new();
             let mut history = std::collections::BTreeSet::new();
             fn visit(v:&serde_json::Value,keep:&mut std::collections::BTreeSet<String>){match v{serde_json::Value::String(s)=>{if let Some(id)=s.strip_prefix("areal://blob/"){keep.insert(id.into());}},serde_json::Value::Array(v)=>{for x in v{visit(x,keep);}},serde_json::Value::Object(v)=>{for x in v.values(){visit(x,keep);}},_=>{}}}
-            for e in std::fs::read_dir(&root)?{let p=e?.path();if p.extension().and_then(|s|s.to_str())==Some("json"){let record:Record=serde_json::from_slice(&std::fs::read(p)?)?;visit(&serde_json::to_value(&record.thread)?,&mut keep);
+            for e in std::fs::read_dir(&root)?{let p=e?.path();if p.extension().and_then(|s|s.to_str())==Some("json"){let record=Store::decode_raw_record(&std::fs::read(p)?,None)?;visit(&serde_json::to_value(&record.thread)?,&mut keep);
                 archive::visit_segments(&root, record.thread.history_archive, &mut history, |turns| { visit(&serde_json::to_value(turns)?, &mut keep); Ok(()) })?;
                 if let Some(areal_protocol::Conversation::Fork { history_seed, .. }) = &record.thread.conversation {
                     history.insert(history_seed.snapshot_id.clone());

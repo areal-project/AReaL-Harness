@@ -1,5 +1,5 @@
 //! 持久会话的固定只读投影；不打开 Store、不执行恢复、不创建 Runtime。
-use super::{CachedOwnHistoryEntry, Record, STATE_VERSION, archive};
+use super::{CachedOwnHistoryEntry, STATE_VERSION, Store, archive};
 use anyhow::{Context, Result, ensure};
 use areal_protocol::{Thread, TurnStatus};
 use serde_json::{Value, json};
@@ -101,7 +101,7 @@ impl PersistedConversation {
     pub fn read(root: &Path, workspace: &Path, id: &str) -> Result<Self> {
         ensure!(uuid::Uuid::parse_str(id).is_ok(), "invalid thread ID");
         let bytes = read_file(root, Path::new(&format!("{id}.json")), MAX_BYTES)?;
-        let mut record: Record = serde_json::from_slice(&bytes)?;
+        let mut record = Store::decode_and_normalize_readonly(&bytes, None)?;
         ensure!(
             (1..=STATE_VERSION).contains(&record.version)
                 && record.thread.id == id

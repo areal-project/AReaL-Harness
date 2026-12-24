@@ -140,6 +140,12 @@ pub(crate) fn retire_removed_desktop_tools(thread: &mut Thread) {
     }
 }
 
+/// 统一的运行时会话投影：原始持久化校验、GC 根遍历与崩溃恢复写盘保留原始事实，
+/// 凡磁盘数据作为或替换活跃 `Engine` 会话视图（恢复、延迟物化、归档完整读取、取消归档）均经此入口投影。
+pub(crate) fn project_live_thread(thread: &mut Thread) {
+    retire_removed_desktop_tools(thread);
+}
+
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
