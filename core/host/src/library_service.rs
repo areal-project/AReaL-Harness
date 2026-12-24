@@ -119,6 +119,11 @@ const NATIVE_SETTINGS: [&str; 9] = [
 ];
 
 pub(super) fn desktop_network_settings(library: &Value) -> Value {
+    fn validated<T: serde::de::DeserializeOwned>(settings: &Value, key: &str) -> Option<T> {
+        let value = library_commands::validate_non_navigation_setting(key, &settings[key]).ok()?;
+        serde_json::from_value(value).ok()
+    }
+
     let settings = &library["settings"];
     let setting = |key| settings[key].as_str().unwrap_or("");
     // 旧资料库可能带含鉴权信息的代理 URL；窗口只接收当前准入允许的设置。
@@ -135,13 +140,21 @@ pub(super) fn desktop_network_settings(library: &Value) -> Value {
     } else {
         ""
     };
-    let mut native = json!({"httpProxy":proxy,"httpProxyNoProxy":bypass,"httpProxyCaCertPath":ca});
-    for key in NATIVE_SETTINGS {
-        if let Ok(value) = library_commands::validate_non_navigation_setting(key, &settings[key]) {
-            native[key] = value;
-        }
-    }
-    native
+    serde_json::to_value(areal_protocol::host::LocalDesktopNetworkSettings {
+        http_proxy: proxy,
+        http_proxy_no_proxy: bypass,
+        http_proxy_ca_cert_path: ca.into(),
+        show_in_menu_bar: validated(settings, "showInMenuBar"),
+        beta_updates: validated(settings, "betaUpdates"),
+        task_notifications: validated(settings, "taskNotifications"),
+        turn_notifications: validated(settings, "turnNotifications"),
+        permission_notifications: validated(settings, "permissionNotifications"),
+        question_notifications: validated(settings, "questionNotifications"),
+        notification_sound: validated(settings, "notificationSound"),
+        snap_shot: validated(settings, "snapShot"),
+        file_open_target: validated(settings, "fileOpenTarget"),
+    })
+    .expect("serializable desktop network settings")
 }
 
 #[cfg(test)]
@@ -161,10 +174,20 @@ fn desktop_network_settings_only_publish_supported_fields() {
 
 #[cfg(test)]
 #[test]
-fn desktop_notification_settings_preserve_mutes_and_reject_invalid_values() {
-    let settings = json!({"taskNotifications":false,"turnNotifications":"never","permissionNotifications":false,
-        "questionNotifications":false,"notificationSound":"silent"});
+fn desktop_network_settings_preserve_all_valid_preferences_and_omit_invalid_values() {
+    let settings = json!({
+        "taskNotifications":false,"turnNotifications":"never","permissionNotifications":false,
+        "questionNotifications":false,"notificationSound":"silent","showInMenuBar":false,
+        "betaUpdates":true,"fileOpenTarget":"finder",
+        "snapShot":{
+            "snapShotEnabled":true,"snapShotIncludeAccessibility":true,
+            "snapShotShortcut":{"kind":"both-shift-keys"},
+            "snapShotPlaySound":true,"snapShotSound":"soft-pop",
+            "snapShotFlash":true,"snapShotAnimations":true,"setupStep":"complete"
+        }
+    });
     let projected = desktop_network_settings(&json!({"settings":settings}));
+    assert_eq!(settings.as_object().unwrap().len(), NATIVE_SETTINGS.len());
     for (key, value) in settings.as_object().unwrap() {
         assert!(NATIVE_SETTINGS.contains(&key.as_str()));
         assert_eq!(&projected[key], value);

@@ -134,14 +134,26 @@ impl Connections {
     }
 
     pub(crate) fn frontend_network_settings(&self, source: &str, settings: Value) {
-        let frontends = self.frontends.borrow();
-        if let Some((attachment, frontend)) = frontends
+        let selected = self
+            .frontends
+            .borrow()
             .iter()
             .find(|(_, frontend)| frontend.source == source)
-        {
-            let _ = frontend.events.try_send(json!({
+            .map(|(id, frontend)| {
+                (
+                    id.clone(),
+                    frontend.connection.clone(),
+                    frontend.events.clone(),
+                )
+            });
+        let Some((attachment, connection, sender)) = selected else {
+            return;
+        };
+        // 设置不能像通知一样丢弃。撤销原订阅，让 Main 重连时读取最新快照。
+        if sender.try_send(json!({
                 "attachmentId":attachment,"event":{"event":"host.networkSettings","settings":settings}
-            }));
+            })).is_err() {
+            self.frontend_disconnect(&connection);
         }
     }
 
@@ -686,6 +698,50 @@ mod tests {
     use tokio::io::{AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, UnixStream};
     use tokio_tungstenite::tungstenite::Message;
+
+    #[test]
+    fn full_network_settings_queue_disconnects_only_the_affected_frontend() {
+        let connections = Connections::default();
+        let subscribe = |source: &str| {
+            let (events, receiver) = mpsc::channel(1);
+            connections.frontends.borrow_mut().insert(
+                format!("attachment-{source}"),
+                Frontend {
+                    connection: format!("connection-{source}"),
+                    source: source.into(),
+                    options: json!({}),
+                    events,
+                    leases: BTreeMap::new(),
+                },
+            );
+            receiver
+        };
+        let mut slow = subscribe("slow");
+        let mut healthy = subscribe("healthy");
+        connections.frontend_network_settings("slow", json!({"taskNotifications":true}));
+        connections.frontend_network_settings("slow", json!({"taskNotifications":false}));
+        assert!(slow.is_closed());
+        assert_eq!(
+            slow.try_recv().unwrap()["event"]["settings"]["taskNotifications"],
+            true
+        );
+        assert!(
+            !connections
+                .frontends
+                .borrow()
+                .contains_key("attachment-slow")
+        );
+        connections.frontend_network_settings("healthy", json!({"taskNotifications":false}));
+        assert_eq!(
+            healthy.try_recv().unwrap(),
+            json!({
+                "attachmentId":"attachment-healthy",
+                "event":{"event":"host.networkSettings","settings":{"taskNotifications":false}}
+            })
+        );
+        assert!(!healthy.is_closed());
+    }
+
     async fn host_socket(
         host: Rc<Host>,
     ) -> (
