@@ -104,6 +104,8 @@ PY
   return "$status"
 }
 
+node --experimental-transform-types --test "$NSH_DIR/tests/localHostTransport.test.mjs"
+
 echo "[nsh-smoke] running nsh check ."
 run_nsh_clean check
 echo "[nsh-smoke] running nsh test ."
