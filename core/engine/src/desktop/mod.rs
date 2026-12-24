@@ -155,6 +155,17 @@ pub(crate) fn set_queue_pause(queue: &mut Queue, reason: Option<String>) -> bool
     queue.pause_reason = reason;
     changed
 }
+// 只读加载历史快照时仅在内存中清除空队列残留暂停标志，不触碰磁盘版本与字节。
+pub(crate) fn normalize_empty_queue_pause(desktop: &mut DesktopState) {
+    if !desktop
+        .queue
+        .items
+        .iter()
+        .any(|item| matches!(item.status.as_str(), "pending" | "running"))
+    {
+        set_queue_pause(&mut desktop.queue, None);
+    }
+}
 fn desktop(thread: &Thread) -> DesktopState {
     thread.desktop.clone().unwrap_or_default()
 }

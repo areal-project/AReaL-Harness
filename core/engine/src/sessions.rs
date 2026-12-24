@@ -603,6 +603,9 @@ impl Engine {
                 .read_thread(thread_id)
                 .await
                 .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(desktop) = thread.desktop.as_mut() {
+                desktop::normalize_empty_queue_pause(desktop);
+            }
         }
         if include_turns {
             thread = self
@@ -660,10 +663,15 @@ impl Engine {
         let state = cell.state.lock().await;
         let (ownership, _tasks) = self.ownership_and_lock(&state.thread, allowed).await;
         let mut thread = if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            self.store
+            let mut archived = self
+                .store
                 .read_thread(thread_id)
                 .await
-                .map_err(|e| Error::Storage(e.to_string()))?
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(desktop) = archived.desktop.as_mut() {
+                desktop::normalize_empty_queue_pause(desktop);
+            }
+            archived
         } else {
             self.store
                 .hydrate(state.thread.clone())
@@ -741,10 +749,15 @@ impl Engine {
         let locked = started.elapsed();
         let (ownership, _tasks) = self.ownership_and_lock(&state.thread, allowed).await;
         let mut thread = if state.thread.desktop.as_ref().is_some_and(|d| d.archived) {
-            self.store
+            let mut archived = self
+                .store
                 .read_thread_record(thread_id)
                 .await
-                .map_err(|e| Error::Storage(e.to_string()))?
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(desktop) = archived.desktop.as_mut() {
+                desktop::normalize_empty_queue_pause(desktop);
+            }
+            archived
         } else {
             state.thread.clone()
         };
