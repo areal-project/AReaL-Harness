@@ -4,8 +4,13 @@
 import argparse
 import json
 import re
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    # Ubuntu 22.04 发布环境使用 Python 3.10，缺省不含标准库 tomllib。
+    tomllib = None
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERN = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?")
@@ -33,8 +38,21 @@ def current(root):
 
 
 def _local_lock_packages(lock):
-    data = tomllib.loads(lock.read_text())
-    return [(pkg["name"], pkg["version"]) for pkg in data.get("package", []) if "source" not in pkg]
+    text = lock.read_text()
+    if tomllib is not None:
+        data = tomllib.loads(text)
+        return [
+            (pkg["name"], pkg["version"]) for pkg in data.get("package", []) if "source" not in pkg
+        ]
+    packages = []
+    for block in re.split(r"(?m)^\[\[package\]\]\s*$", text)[1:]:
+        if re.search(r'(?m)^source\s*=\s*"', block):
+            continue
+        name_match = re.search(r'(?m)^name\s*=\s*"([^"]+)"', block)
+        version_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', block)
+        if name_match and version_match:
+            packages.append((name_match.group(1), version_match.group(1)))
+    return packages
 
 
 def _workspace_members(root):
