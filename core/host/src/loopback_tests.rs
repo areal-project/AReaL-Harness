@@ -2236,16 +2236,24 @@ async fn check_workspace_media() {
     std::fs::write(&outside, &pdf).unwrap();
     std::os::unix::fs::symlink(&outside, root.join("link.pdf")).unwrap();
     std::os::unix::fs::symlink(&fixture.host.home, root.join("link")).unwrap();
-    assert_eq!(request("sample.pdf").send().await.unwrap().status(), 403);
-    assert_eq!(
-        http.request(reqwest::Method::OPTIONS, &url)
-            .header("origin", ELECTRON_ORIGIN)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        204
-    );
+    let secure = |response: &reqwest::Response| {
+        assert_eq!(response.headers()["connection"], "close");
+        assert_eq!(
+            response.headers()["content-security-policy"],
+            "default-src 'none'; sandbox"
+        );
+    };
+    let denied = request("sample.pdf").send().await.unwrap();
+    assert_eq!(denied.status(), 403);
+    secure(&denied);
+    let preflight = http
+        .request(reqwest::Method::OPTIONS, &url)
+        .header("origin", ELECTRON_ORIGIN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), 204);
+    secure(&preflight);
     for (name, expected, mime) in [
         ("sample.pdf", pdf, "application/pdf"),
         ("./sample.png", png, "image/png"),
@@ -2253,6 +2261,7 @@ async fn check_workspace_media() {
         let secret = ticket();
         let reply = request(name).bearer_auth(&secret).send().await.unwrap();
         assert_eq!(reply.status(), 200);
+        secure(&reply);
         assert_eq!(reply.headers()["content-type"], mime);
         assert_eq!(
             reply.headers()["access-control-allow-origin"],

@@ -192,7 +192,7 @@ Main 默认启动先准备来源和配置，再连接原生附件与 Host 外壳
 
 本机 Main 用 `desktop.core.subscribe` 绑定来源和已校验的启动选项。可选的 `environmentCredentials` 只携带配置名称，值保留在 Host 内存中。原生附件不持有浏览器回调权限。
 
-原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
+原生附件的订阅结果及 `host.networkSettings` 事件向当前本机来源提供 HTTP 代理、排除列表和 CA 路径。Host 保存有效变更后发布新值，拒绝旧资料库中带用户信息的代理 URL。浏览器共享快照继续屏蔽这三个字段。订阅和推送还携带菜单栏、更新通道、SnapShots、文件打开方式及通知偏好（任务、回合、权限、提问和声音）。Main 在没有页面订阅时也应用已验证的设置。Main 的本地 `desktop.command` 使用当前附件标识，Host 从附件获取来源和所属连接，再交给桌面命令的同一 Rust 分发器。
 
 Main 在已附接的窗口通过 `desktop.core.call` 调用 `lifecycle.read`。冷启动核查通过已运行 Host 的认证 Unix 连接直接调用 `lifecycle.read`，由 Host 按已登记的 GUI `profile` 找到来源，无需启动桌面工作台。两种入口均按原 `requestId`、`desktopGeneration` 查找回执。核对只推进由 Rust Host 持有的回执，旧 Node 回执及其 UNKNOWN 状态原样保留。
 

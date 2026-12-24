@@ -12,7 +12,18 @@ pub(super) async fn request(
     req: Request<Incoming>,
 ) -> Response<Full<Bytes>> {
     let headers = req.headers();
-    let reject = |status| response(status, Bytes::new(), "text/plain");
+    let media_response = |status, bytes: Bytes, mime: &str| {
+        let mut reply = response(status, bytes, mime);
+        let headers = reply.headers_mut();
+        // Loopback 对整条连接设有时限，不让浏览器复用即将到期的媒体连接。
+        headers.insert("connection", "close".parse().unwrap());
+        headers.insert(
+            "content-security-policy",
+            "default-src 'none'; sandbox".parse().unwrap(),
+        );
+        reply
+    };
+    let reject = |status| media_response(status, Bytes::new(), "text/plain");
     if req.uri().query().is_some()
         || headers.contains_key("cookie")
         || headers.get_all("origin").iter().count() != 1
@@ -24,7 +35,7 @@ pub(super) async fn request(
         reject(StatusCode::NO_CONTENT)
     } else {
         match read(host, endpoint, req).await {
-            Ok((bytes, mime)) => response(StatusCode::OK, bytes, mime),
+            Ok((bytes, mime)) => media_response(StatusCode::OK, bytes.into(), mime),
             Err(status) => reject(status),
         }
     };
@@ -111,8 +122,32 @@ async fn read(host: &Rc<Host>, endpoint: &LoopbackEndpoint, req: Request<Incomin
 }
 
 fn load(root: &Path, path: &Path, pdf: bool) -> Media {
+    let real_root = root.canonicalize().map_err(|_| DENIED)?;
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(DENIED);
+    }
     let relative = if path.is_absolute() {
-        path.strip_prefix(root).map_err(|_| DENIED)?
+        // 登记路径可能已规范化，而文档中的绝对路径仍经系统别名（如 /tmp）进入工作区。
+        let prefix = if path.starts_with(&real_root) {
+            &real_root
+        } else if path.starts_with(root) {
+            root
+        } else {
+            // 取最外层匹配，避免工作区内同名软链再次指向根目录时跳过 NOFOLLOW。
+            path.ancestors()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .find(|parent| {
+                    parent.file_name() == real_root.file_name()
+                        && parent
+                            .canonicalize()
+                            .is_ok_and(|actual| actual == real_root)
+                })
+                .ok_or(DENIED)?
+        };
+        path.strip_prefix(prefix).map_err(|_| DENIED)?
     } else {
         path
     };
@@ -131,13 +166,8 @@ fn load(root: &Path, path: &Path, pdf: bool) -> Media {
     };
     // 从根目录逐级固定目录描述符，拒绝父目录、末级软链及检查后替换目录的竞态。
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let mut fd = open("/", flags | OFlags::DIRECTORY, Mode::empty()).map_err(|_| DENIED)?;
-    let mut parts = root
-        .strip_prefix("/")
-        .map_err(|_| DENIED)?
-        .components()
-        .chain(relative.components())
-        .peekable();
+    let mut fd = open(&real_root, flags | OFlags::DIRECTORY, Mode::empty()).map_err(|_| DENIED)?;
+    let mut parts = relative.components().peekable();
     while let Some(part) = parts.next() {
         let name = match part {
             Component::Normal(name) => name,
@@ -186,4 +216,35 @@ fn load(root: &Path, path: &Path, pdf: bool) -> Media {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
     Ok((bytes, mime))
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_media_allows_root_aliases_but_never_interior_links() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().canonicalize().unwrap().join("real");
+    let alias = temp.path().join("alias");
+    let workspace = real.join("project");
+    let logical = alias.join("project");
+    std::fs::create_dir_all(workspace.join("docs")).unwrap();
+    symlink(&real, &alias).unwrap();
+    let file = Path::new("docs/read.pdf");
+    std::fs::write(workspace.join(file), b"%PDF-1.7").unwrap();
+    symlink(workspace.join("docs"), workspace.join("link")).unwrap();
+    symlink(workspace.join(file), workspace.join("link.pdf")).unwrap();
+    symlink(&workspace, workspace.join("project")).unwrap();
+    for root in [&logical, &workspace] {
+        for path in [file.to_owned(), logical.join(file), workspace.join(file)] {
+            assert_eq!(load(root, &path, true).unwrap().0, b"%PDF-1.7");
+        }
+        for path in [
+            "link/read.pdf",
+            "link.pdf",
+            "project/docs/read.pdf",
+            "../project/docs/read.pdf",
+        ] {
+            assert_eq!(load(root, &logical.join(path), true), Err(DENIED));
+        }
+    }
 }

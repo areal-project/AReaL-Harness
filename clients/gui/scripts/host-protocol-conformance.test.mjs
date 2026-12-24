@@ -183,6 +183,29 @@ async function remoteConnection(t, fixture, relay, projectId, capabilities) {
   };
 }
 
+test("native settings accept notification preferences on subscribe and push", () => {
+  const settings = {
+    httpProxy: "",
+    httpProxyNoProxy: "",
+    httpProxyCaCertPath: "",
+    taskNotifications: false,
+    permissionNotifications: false,
+    questionNotifications: false,
+    turnNotifications: "never",
+    notificationSound: "silent",
+  };
+  conforms("#/$defs/LocalDesktopCoreSubscribeResult", {
+    attachmentId: randomUUID(),
+    networkSettings: settings,
+  });
+  const push = (value) => ({ event: "host.networkSettings", settings: value });
+  const ref = "#/$defs/WorkbenchPrivateDesktopCoreEventPayload";
+  conforms(ref, push(settings));
+  conforms(ref, push({ ...settings, turnNotifications: true }), false);
+  conforms(ref, push({ ...settings, notificationSound: "always" }), false);
+  conforms(ref, push({ ...settings, questionNotifications: "false" }), false);
+});
+
 test("local native notice has a bounded logical target and body", () => {
   const ref = schema["x-current"].local.events["desktop.core.event"].schema;
   const notice = {

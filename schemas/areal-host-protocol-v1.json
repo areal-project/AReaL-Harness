@@ -45776,6 +45776,30 @@
         "betaUpdates": {
           "type": "boolean"
         },
+        "taskNotifications": {
+          "type": "boolean"
+        },
+        "turnNotifications": {
+          "type": "string",
+          "enum": [
+            "always",
+            "unfocused",
+            "never"
+          ]
+        },
+        "permissionNotifications": {
+          "type": "boolean"
+        },
+        "questionNotifications": {
+          "type": "boolean"
+        },
+        "notificationSound": {
+          "type": "string",
+          "enum": [
+            "default",
+            "silent"
+          ]
+        },
         "snapShot": {
           "$ref": "#/$defs/WorkbenchSnapShotSettings"
         },
