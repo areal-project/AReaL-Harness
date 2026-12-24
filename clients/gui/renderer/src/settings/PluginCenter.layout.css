@@ -178,9 +178,6 @@
 .plugin-skills-workspace .plugin-row-info {
   gap: calc(var(--spacing-inline) * 3 / 2);
 }
-.plugin-skill-source-tabs::-webkit-scrollbar {
-  display: none;
-}
 .plugin-skill-source-tabs .settings-segmented-tabs {
   margin-bottom: 0;
 }

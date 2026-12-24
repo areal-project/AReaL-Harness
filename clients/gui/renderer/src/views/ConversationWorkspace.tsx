@@ -1,3 +1,4 @@
+import { projectLabels } from "../projectLabels.js";
 import {
   DelayedVisible,
   Button,
@@ -845,6 +846,15 @@ function DraftConversation() {
   const { newTask, choose, leaveProject, open } = navigationCommands;
   const { setWorktreeSettingsTarget, setSettingsTab, setSettingsOpen } = surfaces;
   const { t } = useI18n();
+  const choices = projects.filter((item) => !item.projectless);
+  const labels = projectLabels(choices, t, library.projects);
+  const projectName = project
+    ? (labels.get(project.id) ??
+      library.projects?.[project.id]?.title ??
+      (project.projectless
+        ? thread?.title || t("operations.schedules.newTitle")
+        : project.root.split("/").pop()))
+    : t("common.conversation.projectless");
   const canSelectEnvironment = Boolean(
     project &&
     !project.projectless &&
@@ -929,14 +939,7 @@ function DraftConversation() {
             draftOwner?.modelCatalogReady &&
             draftOwner.models.length === 0
           }
-          projectName={
-            project
-              ? library.projects?.[project.id]?.title ||
-                (project.projectless
-                  ? thread?.title || t("operations.schedules.newTitle")
-                  : project.root.split("/").pop())
-              : undefined
-          }
+          projectName={project ? projectName : undefined}
         />
       </div>
       <div className="draft-composer">
@@ -951,37 +954,25 @@ function DraftConversation() {
                     className="shrink-0"
                     aria-label={
                       project
-                        ? t("common.conversation.newInProject", {
-                            project:
-                              library.projects?.[project.id]?.title ||
-                              (project.projectless
-                                ? thread?.title || t("operations.schedules.newTitle")
-                                : project.root.split("/").pop()),
-                          })
+                        ? t("common.conversation.newInProject", { project: projectName })
                         : t("common.conversation.projectless")
                     }
                   >
                     {project ? <ProjectFolderIcon /> : <LeaveProjectIcon />}
-                    <span className="max-w-80 truncate">
-                      {project
-                        ? library.projects?.[project.id]?.title ||
-                          (project.projectless
-                            ? thread?.title || t("operations.schedules.newTitle")
-                            : project.root.split("/").pop())
-                        : t("common.conversation.projectless")}
-                    </span>
+                    <span className="max-w-80 truncate">{projectName}</span>
                   </Button>
                 }
               />
-              <DropdownMenuContent align="start" className="gap-0">
-                {projects
-                  .filter((p) => !p.projectless)
-                  .map((p) => (
-                    <DropdownMenuItem key={p.id} onClick={() => newTask(p.id)}>
-                      <ProjectFolderIcon />
-                      {library.projects?.[p.id]?.title || p.root.split("/").pop()}
-                    </DropdownMenuItem>
-                  ))}
+              <DropdownMenuContent
+                align="start"
+                className="gap-0 max-h-[min(360px,var(--available-height))] overflow-y-auto"
+              >
+                {choices.map((p) => (
+                  <DropdownMenuItem key={p.id} onClick={() => newTask(p.id)}>
+                    <ProjectFolderIcon />
+                    {labels.get(p.id)}
+                  </DropdownMenuItem>
+                ))}
                 {!readOnly && (
                   <DropdownMenuItem onClick={() => void choose()}>
                     <NewProjectIcon />

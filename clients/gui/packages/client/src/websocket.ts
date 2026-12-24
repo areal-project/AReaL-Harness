@@ -21,6 +21,7 @@ const GENERIC_ERRORS = new Set([
   "Host read request failed",
 ]);
 const ERROR_TEXT: Record<string, string> = {
+  CAPACITY_EXCEEDED: "同时进行的工作太多，请等一会儿再试。",
   CAPABILITY_UNAVAILABLE: "部分功能暂不可用，请检查桌面应用配置后重试。",
   CORE_UNAVAILABLE: "项目暂时没有响应。你的内容已保留，请稍后重试。",
   CORE_CONNECTION_TIMEOUT: "等待项目连接超时，你的内容已保留，请稍后重试。",

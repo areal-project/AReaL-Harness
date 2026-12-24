@@ -1,4 +1,5 @@
-import { Button, Input } from "@areal/ui-web";
+import { projectLabels } from "../projectLabels.js";
+import { Button, Disclosure, Input } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState, type RefObject } from "react";
@@ -41,7 +42,9 @@ export function TaskList({
   const readOnly = useTaskReadOnly();
   const { listed, catalogSupported, initialLoading, fresh, loading, moreAvailable } = projection;
   const unavailable = (p: Data) => p.state?.connected === false || !!p.scheduling?.activationError;
-  const incomplete = projects.some(unavailable);
+  const disconnected = projects.filter(unavailable);
+  const incomplete = disconnected.length > 0;
+  const labels = projectLabels(projects, t);
   const [searching, setSearching] = useState(false),
     [search, setSearch] = useState("");
   const visibleRows = listed.filter(
@@ -89,10 +92,12 @@ export function TaskList({
               : row.nextRunAt != null
                 ? `${describeMoment(row.nextRunAt, t, scheduleZone(row))} · ${describeSchedule(row, t)}`
                 : taskStatus(row, t);
+    const lastRun = row.latestRun ?? row.runs?.at(-1);
+    const hasRecord = lastRun?.status || lastRun?.startedAt != null || lastRun?.completedAt != null;
     return [
-      owner && !owner.projectless && projectLabel(owner),
+      owner && !owner.projectless && labels.get(owner.id),
       text,
-      cached && t("operations.schedules.cached"),
+      cached && hasRecord && t("operations.schedules.cached"),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -148,7 +153,15 @@ export function TaskList({
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
         )}
         {connected && incomplete && (
-          <p role="status">{t("operations.schedules.disconnectedProjects")}</p>
+          <Disclosure variant="text-action" title={t("operations.schedules.disconnectedProjects")}>
+            <ul>
+              {disconnected.map((owner) => (
+                <li key={owner.id}>
+                  {owner.projectless ? t("common.conversation.projectless") : labels.get(owner.id)}
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
         )}
         {!connected && <p role="status">{t("operations.schedules.disconnectedCatalog")}</p>}
         {projects.map((owner) => {
@@ -156,7 +169,7 @@ export function TaskList({
           return (
             <TaskCatalogNotice
               key={owner.id}
-              projectName={projectLabel(owner)}
+              projectName={labels.get(owner.id) ?? projectLabel(owner)}
               paused={owner.scheduling?.suppressed === true}
               onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
               error={
@@ -174,8 +187,8 @@ export function TaskList({
         {!listed.length && initialLoading && (
           <p role="status">{t("operations.schedules.readingCatalog")}</p>
         )}
-        {connected && catalogSupported && incompleteRead && !initialLoading && (
-          <Button variant="ghost" size="sm" disabled={loading} onClick={() => void refresh()}>
+        {connected && catalogSupported && (incompleteRead || incomplete) && !initialLoading && (
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
             {t("operations.schedules.retryCatalog")}
           </Button>
         )}

@@ -483,6 +483,7 @@ describe("unavailable model guidance", () => {
       }),
     );
     expect(normalMarkup).toContain("@md/composer:min-w-37");
+    expect(normalMarkup).not.toMatch(/<button[^>]*@md\/composer:min-w-37/);
     expect(normalMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
 
     const fastMarkup = renderToStaticMarkup(
@@ -497,6 +498,7 @@ describe("unavailable model guidance", () => {
       }),
     );
     expect(fastMarkup).toContain("@md/composer:min-w-37");
+    expect(fastMarkup).not.toMatch(/<button[^>]*@md\/composer:min-w-37/);
     expect(fastMarkup).toContain("@md/composer:max-w-55 @2xl/composer:max-w-85");
   });
 });

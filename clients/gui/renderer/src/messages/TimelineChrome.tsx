@@ -23,12 +23,12 @@ export const TimelineChrome = memo(function TimelineChrome({
         aria-hidden="true"
         className={
           overflowBelow
-            ? "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background transition-opacity duration-(--motion-fast)"
-            : "pointer-events-none absolute inset-x-0 bottom-0 z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background opacity-0 transition-opacity duration-(--motion-fast)"
+            ? "pointer-events-none absolute inset-x-0 bottom-[var(--timeline-clearance,0)] z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background transition-opacity duration-(--motion-fast)"
+            : "pointer-events-none absolute inset-x-0 bottom-[var(--timeline-clearance,0)] z-1 h-(--conversation-fade) bg-linear-to-b from-transparent to-background opacity-0 transition-opacity duration-(--motion-fast)"
         }
       />
       {/* 回看历史时显示“滚动到底部”入口。 */}
-      <div className="timeline-float pointer-events-none absolute bottom-3 left-1/2 z-3 flex -translate-x-1/2 items-center gap-(--spacing-inline) *:pointer-events-auto">
+      <div className="timeline-float pointer-events-none absolute bottom-(--spacing-inline) left-1/2 z-3 flex -translate-x-1/2 items-center gap-(--spacing-inline) *:pointer-events-auto">
         {readingHistory && <TimelineBottomButton onClick={onReturnToBottom} />}
       </div>
     </>

@@ -38,6 +38,7 @@ export function WorkbenchPlugins({
       initialTab={settingsTab === "Skills" ? "skills" : settingsTab === "MCP" ? "mcp" : "plugins"}
       project={project}
       projects={snapshot.projects}
+      projectTitles={session.library.projects}
       thread={thread}
       action={resourceAction}
       onOpenThread={(pid, tid) => {

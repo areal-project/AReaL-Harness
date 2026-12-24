@@ -1909,7 +1909,7 @@ test("a queue-full rejection keeps its message readable and its method and reaso
   assert.equal(failure.code, "CAPACITY_EXCEEDED");
   assert.equal(failure.method, "session.open");
   assert.equal(failure.reason, "commandQueueFull");
-  assert.notEqual(failure.message, "Host command failed");
+  assert.equal(failure.message, "同时进行的工作太多，请等一会儿再试。");
   assert.match(failure.detail, /session\.open/);
   assert.match(failure.detail, /commandQueueFull/);
   assert.doesNotMatch(failure.message, /CAPACITY_EXCEEDED|session\.open|commandQueueFull/);

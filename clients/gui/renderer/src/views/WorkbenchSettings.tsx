@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { Button } from "@areal/ui-web";
 import { useChooseProject } from "../ProjectPathDialog.js";
 import { HostServiceSettings } from "../settings/HostServiceSettings.js";
@@ -213,7 +214,13 @@ export function WorkbenchSettings({
         <LabsSettings />
       ) : ["diagnostics", "service"].includes(settingsTab) ? (
         <>
-          <Button variant="ghost" onClick={() => setSettingsTab("general")}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start justify-self-start"
+            onClick={() => setSettingsTab("general")}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
             {t("settings.diagnostics.back")}
           </Button>
           <p className="settings-section-desc">{t("settings.diagnostics.description")}</p>

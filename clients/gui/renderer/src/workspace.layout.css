@@ -57,6 +57,11 @@
 }
 .messages-shell > .messages {
   min-width: 0;
+  margin-bottom: var(--timeline-clearance, 0);
+}
+/* 仅回看时为按钮和两侧留白预留独立区域，渐隐仍贴着正文视口。 */
+.messages-shell:has(> .timeline-float > *) {
+  --timeline-clearance: calc(var(--spacing-control-lg) + var(--spacing-inline) * 2);
 }
 
 .theme-diff-marker {

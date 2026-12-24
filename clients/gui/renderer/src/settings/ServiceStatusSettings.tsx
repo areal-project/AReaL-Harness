@@ -99,6 +99,25 @@ export function ServiceStatusSettings({
       clearTimeout(timer);
     };
   }, [read]);
+  function stopRequirements() {
+    if (!connected)
+      return runningState === "stopped"
+        ? t("settings.serviceStatusSettings.theBackgroundServiceIsConfirmedStopped")
+        : t("settings.serviceStatusSettings.disconnectedCheckWhetherTheBackgroundServiceIs");
+    if (blocker && !["blocked", "completed"].includes(blocker.state ?? ""))
+      return t(blockerReason(blocker));
+    if (readError || status?.connected === false)
+      return t("settings.serviceStatusSettings.theInterfaceIsConnectedWorkspaceStatusNeeds");
+    if (!status) return t("common.loading");
+    if (status.canStop) return t("settings.serviceStatusSettings.theCurrentCheckAllowsASafeStop");
+    if (
+      status.starting ||
+      status.providerUpdating ||
+      status.projects.some((item) => item.started && !item.restartSafe)
+    )
+      return t("settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe");
+    return t("settings.serviceStatusSettings.stopNotConfirmed");
+  }
   const run = async (operation: "connect" | "quitInterface") => {
     if (locked.current) return;
     locked.current = true;
@@ -200,19 +219,7 @@ export function ServiceStatusSettings({
           <SettingsRow
             control={null}
             label={t("settings.serviceStatusSettings.quitRequirements")}
-            description={
-              !connected
-                ? runningState === "stopped"
-                  ? t("settings.serviceStatusSettings.theBackgroundServiceIsConfirmedStopped")
-                  : t(
-                      "settings.serviceStatusSettings.disconnectedCheckWhetherTheBackgroundServiceIs",
-                    )
-                : blocker && !["blocked", "completed"].includes(blocker.state ?? "")
-                  ? t(blockerReason(blocker))
-                  : status?.canStop
-                    ? t("settings.serviceStatusSettings.theCurrentCheckAllowsASafeStop")
-                    : t("settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe")
-            }
+            description={stopRequirements()}
           />
         </SettingsGroupCard>
         <DelayedVisible active={busy || (reading && refreshing)}>

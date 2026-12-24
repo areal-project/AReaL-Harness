@@ -1220,8 +1220,12 @@ export const remoteMessages = {
     en: "Disconnected. Check whether the background service is still running.",
   },
   "settings.serviceStatusSettings.theCurrentCheckAllowsASafeStop": {
-    "zh-CN": "当前检查允许安全停止。",
-    en: "The current check allows a safe stop.",
+    "zh-CN": "当前无阻塞事项，可以安全停止。",
+    en: "No blockers. The service can stop safely.",
+  },
+  "settings.serviceStatusSettings.stopNotConfirmed": {
+    "zh-CN": "暂未确认可以安全停止，请稍后刷新状态。",
+    en: "A safe stop hasn’t been confirmed. Refresh the status in a moment.",
   },
   "settings.serviceStatusSettings.blockingItemsAreListedBelowOpenThe": {
     "zh-CN": "阻塞事项列在下方；打开对应对话、任务或进程处理后再检查。",
