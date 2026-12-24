@@ -4053,7 +4053,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     }
 
     struct MultiScreenshotHost {
-        payload_len: usize,
+        payload_lens: Vec<usize>,
     }
     #[async_trait::async_trait]
     impl areal_engine::tools::DynamicToolHost for MultiScreenshotHost {
@@ -4068,8 +4068,8 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
             request: Value,
             _: tokio_util::sync::CancellationToken,
         ) -> anyhow::Result<DynamicToolResponse> {
-            let idx = request["arguments"]["index"].as_u64().unwrap();
-            let png = valid_png_with_tag(b'A' + (idx as u8), self.payload_len);
+            let idx = request["arguments"]["index"].as_u64().unwrap() as usize;
+            let png = valid_png_with_tag(b'A' + (idx as u8), self.payload_lens[idx - 1]);
             Ok(DynamicToolResponse {
                 raw_mcp_result: None,
                 success: true,
@@ -4091,9 +4091,9 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     }
 
     async fn run_vision_loop(
-        payload_len: usize,
-        shot_rounds: usize,
+        payload_lens: &[usize],
     ) -> (areal_protocol::Thread, usize, Vec<String>) {
+        let shot_rounds = payload_lens.len();
         let solve_bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let summary_count = Arc::new(AtomicUsize::new(0));
         let solve_clone = solve_bodies.clone();
@@ -4217,7 +4217,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
                     input_schema: json!({"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}),
                     output_schema: None,
                 }],
-                Arc::new(MultiScreenshotHost { payload_len }),
+                Arc::new(MultiScreenshotHost { payload_lens: payload_lens.to_vec() }),
             )
             .await
             .unwrap();
@@ -4247,7 +4247,7 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     }
 
     // 1. 低水位多图回归保护：9 张小图（6 张陈旧图、远低于 24 张与 8 MiB 水位）严禁提前触发压缩风暴，且每轮请求严格追加前缀以保持 KV Cache 命中。
-    let (low_finished, low_summaries, low_solves) = run_vision_loop(2048, 9).await;
+    let (low_finished, low_summaries, low_solves) = run_vision_loop(&[2048; 9]).await;
     assert_eq!(
         low_summaries, 0,
         "small screenshot batches below media watermarks must not thrash compaction"
@@ -4271,9 +4271,11 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
         );
     }
 
-    // 2. 高水位主动脱水保护：单张约 1.67 MiB base64，累计 5 张陈旧图（~8.33 MiB >= 8 MiB 水位，且全包 < 14 MiB wire_byte_trigger 与 256k token 窗口）时自动触发 1 次媒体水位压缩。
-    let hi_payload = 1_310_720;
-    let (finished, summaries, solves) = run_vision_loop(hi_payload, 8).await;
+    // 前 5 张合计 6.25 MiB，编码后约 8.33 MiB，单张均低于 8 MiB 水位。
+    // 把大图放在第 5 轮，避免每轮全量重发多张大图，仍在第 7 轮后触发压缩。
+    let mut hi_payloads = [128 * 1024; 8];
+    hi_payloads[4] = 5_888 * 1024;
+    let (finished, summaries, solves) = run_vision_loop(&hi_payloads).await;
     let checkpoint = finished
         .context_checkpoint
         .as_ref()
@@ -4285,16 +4287,21 @@ async fn stale_tool_media_watermark_auto_compacts_without_waiting_for_token_wind
     );
     assert_eq!(
         summaries, 1,
-        "8 large screenshots should trigger exactly 1 media-watermark compaction"
+        "8 screenshots should trigger exactly 1 media-watermark compaction"
     );
 
     assert_eq!(solves.len(), 9);
     let marker_b64 =
-        |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), hi_payload));
+        |idx: usize| STANDARD.encode(valid_png_with_tag(b'A' + (idx as u8), hi_payloads[idx - 1]));
     let final_wire = solves.last().unwrap();
     for stale_idx in 1..=5 {
+        let marker = marker_b64(stale_idx);
         assert!(
-            !final_wire.contains(&marker_b64(stale_idx)),
+            solves[6].contains(&marker),
+            "screenshot {stale_idx} must be present before compaction"
+        );
+        assert!(
+            !final_wire.contains(&marker),
             "stale screenshot {stale_idx} base64 must be dehydrated from final Solve wire body"
         );
     }
