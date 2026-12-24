@@ -158,6 +158,11 @@ async function main() {
     console.log(JSON.stringify(smokeMatrix(manifest, areasForPaths(paths))));
     return;
   }
+  if (root === resolve(gui) && (!args.includes("--list") || args.includes("--build-graph"))) {
+    const { checkBuildGraph } = await import("./support/build-graph.mts");
+    checkBuildGraph();
+    if (args.includes("--build-graph")) return;
+  }
   if (!args.includes("--list")) {
     const { auditPlatformPaths } = await import("./support/platform-paths.mjs");
     const violations = await auditPlatformPaths(root);

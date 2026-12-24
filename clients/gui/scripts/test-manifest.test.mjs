@@ -793,3 +793,12 @@ await new Promise((resolve) => setTimeout(resolve, (index % 4) * 5));
   );
   assert.deepEqual(await readdir(dirname(reportPath)), ["report.json"]);
 });
+
+test("cold snapshot builds require workbench in their own dependency closure", async () => {
+  const { buildTasks, checkBuildGraph } = await import("./support/build-graph.mts");
+  checkBuildGraph();
+  const tasks = structuredClone(buildTasks);
+  const snapshots = tasks["snapshots-build"];
+  snapshots.dependsOn = snapshots.dependsOn.filter((id) => id !== "workbench-build");
+  assert.throws(() => checkBuildGraph(tasks), /snapshots-build needs workbench-build.*app/);
+});
