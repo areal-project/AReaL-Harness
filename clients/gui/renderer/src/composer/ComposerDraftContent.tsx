@@ -23,10 +23,18 @@ export function ComposerDraftContent({
   const { project, thread, executionBlocked, action, readAction, onAnnotate } = context;
   const { key, queueEditor, t, editorDisabled, draft } = session;
   return (
-    <div hidden={!!session.outgoing}>
+    <div
+      hidden={
+        !!session.outgoing ||
+        (!!session.activeDraft &&
+          draft.files.some((file) => session.activeDraft?.files.includes(file)))
+      }
+    >
       {queueEditor.edit && (
-        <div className="composer-queue-edit-banner" aria-label="编辑排队消息">
-          <span>{queueEditor.edit.phase === "opening" ? "等待确认暂停队列" : "编辑排队消息"}</span>
+        <div className="composer-queue-edit-banner" aria-label={t("chat.queue.edit")}>
+          <span>
+            {t(queueEditor.edit.phase === "opening" ? "chat.queue.loading" : "chat.queue.edit")}
+          </span>
           <Button
             type="button"
             size="sm"

@@ -177,6 +177,10 @@ button.composer-project:hover > svg,
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.composer-input-stack:has(> .composer-queue)
+  :is(.composer-submit-feedback, .composer-preference-notice) {
+  position: static;
+}
 .composer-dock {
   position: relative;
 }

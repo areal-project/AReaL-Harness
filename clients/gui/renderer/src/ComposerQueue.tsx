@@ -1,11 +1,16 @@
+import { isComposerFile } from "./ComposerAttachments.js";
+import { composerUploadOwner, forgetComposerUploads } from "./ComposerUploadState.js";
+import { consumeSnapShotFiles } from "./snapshots/drafts.js";
+import { getPendingMessage } from "./pendingMessage.js";
+import { retryDraft, updateDraft, type OutgoingDraft } from "./composer/outbox.js";
 import {
+  HoverActions,
   TitleTooltip,
   Button,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
 } from "@areal/ui-web";
 import { errorText } from "./errors/errorCopy.js";
 import { isRequest } from "./services.js";
@@ -19,8 +24,6 @@ import {
   Pencil,
   ArrowUp,
   ArrowDown,
-  Pause,
-  Play,
 } from "lucide-react";
 import { queueText, type QueueEditInput } from "./Queue.js";
 import { imageAnnotationTitle } from "./imageAnnotations.js";
@@ -38,12 +41,14 @@ import { recoveredOutcome } from "./recoveryPresentation.js";
 
 const queueLabel = (item: Data) => imageAnnotationTitle(queueText(item));
 
-/** 队列仅展示 Core 投影；排序、删除和引导均等待确认，不先移除本地行。 */
+/** 排序、删除和引导只对已确认的服务队列生效。本地待发与失败行单独呈现。 */
 export function ComposerQueue({
   project,
   thread,
   action,
   disabled,
+  outbox = [],
+  retryDisabled,
   editingId,
   onEdit,
 }: {
@@ -51,6 +56,8 @@ export function ComposerQueue({
   thread: Data;
   action: Action;
   disabled: boolean;
+  outbox?: readonly OutgoingDraft[];
+  retryDisabled?: boolean;
   editingId?: string;
   onEdit: (item: Data) => void;
 }) {
@@ -93,6 +100,8 @@ export function ComposerQueue({
   const running = thread.turns?.find((turn: Data) => turn.status === "inProgress");
   const locked =
     disabled ||
+    thread.staleHistory ||
+    thread.persistedHistory ||
     busy ||
     !!editingId ||
     !!unknown ||
@@ -119,12 +128,11 @@ export function ComposerQueue({
         requestId: unresolved.requestId,
         ...request,
       });
-      setConfirmed({
-        owner: operationKey,
-        revision: "revision" in result ? result.revision : result.queueRevision,
-      });
+      const nextRevision = "revision" in result ? result.revision : result.queueRevision;
+      setConfirmed({ owner: operationKey, revision: nextRevision });
       safeRemoveItem(operationKey);
       setUnknown(null);
+      return nextRevision;
     } catch (cause) {
       const failure = cause as Error & { submissionUnknown?: boolean; requestId?: string };
       if (failure.submissionUnknown && failure.requestId) {
@@ -182,6 +190,24 @@ export function ComposerQueue({
       setUnresolved(unknown?.requestId ?? null);
     },
   );
+  const sendNow = async (queueItemId: string) => {
+    if (running || project.core?.features?.idleQueueSteer === true) {
+      await edit({ operation: "steer", queueItemId, expectedTurnId: running?.id ?? "idle" });
+      return;
+    }
+    // 旧服务只能从队首启动。排序无确定回执时禁止继续，避免启动另一条消息。
+    const revision =
+      items[0]?.id === queueItemId
+        ? queue.revision
+        : await edit({
+            operation: "reorder",
+            queueItemIds: [
+              queueItemId,
+              ...items.filter((item) => item.id !== queueItemId).map((item) => item.id),
+            ],
+          });
+    if (Number.isSafeInteger(revision)) await edit({ operation: "resume" }, revision);
+  };
   const move = (id: string, offset: number) => {
     const ids = items.map((item) => item.id),
       at = ids.indexOf(id);
@@ -224,9 +250,12 @@ export function ComposerQueue({
       {t("recovery.checkOriginal")}
     </Button>
   );
-  if (!queue && !corruptOperation) return null;
-  if (!items.length && !error && !unresolved && !unknown && !corruptOperation) return null;
-  if (!items.length)
+  const draftKey = "areal-gui:draft:" + project.id + ":" + thread.id;
+  const previewId = getPendingMessage(draftKey)?.draftId;
+  const local = outbox.filter((item) => item.id !== previewId);
+  if (!items.length && !local.length && !error && !unresolved && !unknown && !corruptOperation)
+    return null;
+  if (!items.length && !local.length)
     return (
       <div className="composer-queue-feedback">
         {corruptNotice}
@@ -241,23 +270,6 @@ export function ComposerQueue({
     <section className="composer-queue" aria-label="待发送消息">
       {corruptNotice}
       {checkOriginal}
-      {queue.paused && items.length > 0 && (
-        <div className="composer-queue-pause">
-          <Pause size={12} />
-          <span>{editingId ? "编辑期间队列暂停" : "队列已暂停"}</span>
-          {!editingId && (
-            <Button
-              variant="inline-link"
-              size="none"
-              type="submit"
-              disabled={locked}
-              onClick={() => void edit({ operation: "resume" })}
-            >
-              继续队列
-            </Button>
-          )}
-        </div>
-      )}
       {error && (
         <FeedbackNotice transient tone="error" message={error} onDismiss={() => setError("")} />
       )}
@@ -326,83 +338,121 @@ export function ComposerQueue({
               <span className="composer-queue-copy">{queueLabel(item)}</span>
             </TitleTooltip>
             {editingId === item.id && <small>编辑中</small>}
-            <div className="composer-queue-actions">
-              <Button
-                variant="ghost"
-                size="xs"
-                type="button"
-                disabled={locked || !running}
-                aria-label={t("chat.queue.sendNowItem", { item: queueLabel(item) })}
-                title={t("chat.queue.sendNowHint")}
-                onClick={() =>
-                  void edit({
-                    operation: "steer",
-                    queueItemId: item.id,
-                    expectedTurnId: running.id,
-                  })
-                }
-              >
-                <CornerDownRight size={15} />
-                <span>{t("chat.queue.sendNow")}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="submit"
-                disabled={locked}
-                aria-label={`删除排队消息 ${queueLabel(item)}`}
-                title="删除"
-                onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      type="submit"
-                      disabled={locked}
-                      aria-label={`更多操作 ${queueLabel(item)}`}
-                    >
-                      <Ellipsis className="size-4" />
-                    </Button>
-                  }
-                />
-                <DropdownMenuContent
-                  className="w-50"
-                  side="top"
-                  align="end"
-                  aria-label="排队消息操作"
+            <HoverActions overlay className="absolute end-0">
+              <span className="composer-queue-actions">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  disabled={locked}
+                  aria-label={t("chat.queue.sendNowItem", { item: queueLabel(item) })}
+                  title={t(running ? "chat.queue.sendNowHint" : "chat.queue.sendNow")}
+                  onClick={() => void sendNow(item.id)}
                 >
-                  <DropdownMenuItem onClick={() => onEdit(item)}>
-                    <Pencil size={17} />
-                    编辑消息
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={index === 0} onClick={() => move(item.id, -1)}>
-                    <ArrowUp size={17} />
-                    上移
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={index === items.length - 1}
-                    onClick={() => move(item.id, 1)}
+                  <CornerDownRight size={15} />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  disabled={locked}
+                  aria-label={`删除排队消息 ${queueLabel(item)}`}
+                  title={t("chat.queue.delete")}
+                  onClick={() => void edit({ operation: "remove", queueItemId: item.id })}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        type="button"
+                        disabled={locked}
+                        title={t("chat.queue.more")}
+                        aria-label={t("chat.queue.moreItem", { item: queueLabel(item) })}
+                      >
+                        <Ellipsis className="size-4" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent
+                    className="w-50"
+                    side="top"
+                    align="end"
+                    aria-label="排队消息操作"
                   >
-                    <ArrowDown size={17} />
-                    下移
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => void edit({ operation: queue.paused ? "resume" : "pause" })}
-                  >
-                    {queue.paused ? <Play size={17} /> : <Pause size={17} />}
-                    {queue.paused ? "继续队列" : "暂停队列"}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                    <DropdownMenuItem onClick={() => onEdit(item)}>
+                      <Pencil size={17} />
+                      编辑消息
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={index === 0} onClick={() => move(item.id, -1)}>
+                      <ArrowUp size={17} />
+                      上移
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={index === items.length - 1}
+                      onClick={() => move(item.id, 1)}
+                    >
+                      <ArrowDown size={17} />
+                      下移
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
+            </HoverActions>
           </div>
         ))}
+        {local.map((item) => {
+          const file = item.files[0];
+          const label =
+            item.text ||
+            (file && ("name" in file ? file.name : file.text)) ||
+            t("chat.queue.message");
+          return (
+            <div key={item.id} className="composer-queue-row" data-delivery={item.status}>
+              <span className="composer-queue-handle" aria-hidden="true">
+                {item.status === "failed" ? "!" : item.status === "unknown" ? "?" : "…"}
+              </span>
+              <TitleTooltip title={label}>
+                <span className="composer-queue-copy">{label}</span>
+              </TitleTooltip>
+              {item.status === "unknown" && <small>{t("chat.queue.unknown")}</small>}
+              {item.status === "failed" && (
+                <>
+                  <TitleTooltip title={item.reason ?? t("chat.queue.failed")}>
+                    <small aria-label={item.reason}>{t("chat.queue.failed")}</small>
+                  </TitleTooltip>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    disabled={retryDisabled}
+                    aria-label={t("chat.queue.retryItem", { item: label })}
+                    onClick={() => retryDraft(draftKey, item.id)}
+                  >
+                    {t("errors.action.retry")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("chat.queue.deleteItem", { item: label })}
+                    onClick={() => {
+                      const files = item.files.filter(isComposerFile);
+                      forgetComposerUploads(composerUploadOwner(project, thread.id), files);
+                      void consumeSnapShotFiles(files);
+                      updateDraft(draftKey, item.id);
+                    }}
+                  >
+                    {t("chat.queue.delete")}
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

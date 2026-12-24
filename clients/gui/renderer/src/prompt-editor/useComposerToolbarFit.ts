@@ -49,7 +49,7 @@ function fitComposerToolbar(root: HTMLElement) {
     if (!model) return;
     const modelWidth = Math.max(28, model.getBoundingClientRect().width - excess);
     // 收起左侧文案后，剩余空间必须让给同一行的模型与发送按钮，不能靠换行掩盖溢出。
-    if (modelWidth < 80) root.dataset.composerModelIcon = "true";
+    if (modelWidth < 56) root.dataset.composerModelIcon = "true";
     else root.style.setProperty("--composer-model-max-width", `${modelWidth}px`);
   }
 }

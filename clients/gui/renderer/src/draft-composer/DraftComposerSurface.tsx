@@ -13,6 +13,7 @@ import { snapShotCommandEntries } from "../snapshots/shortcut.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
 import { PendingMessageView } from "../UserMessageBody.js";
 import { getPendingMessage } from "../pendingMessage.js";
+import { ContextMeter } from "../ContextMeter.js";
 import { ComposerModelMenu } from "../ComposerModelMenu.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { type PermissionPreset } from "../permissions.js";
@@ -33,6 +34,7 @@ import type { ActiveCreation } from "./useWorktreeProgress.js";
 export function renderDraftComposerSurface(
   {
     project,
+    readAction,
     onPanel,
     appEntries = [],
     surfaceLayout = "default",
@@ -464,17 +466,22 @@ export function renderDraftComposerSurface(
           }
           betweenCancelAndSubmitAction={
             modelReady && (
-              <ComposerModelMenu
-                value={effectiveModel}
-                disabled={modelSelectionDisabled}
-                effort={effort}
-                serviceTier={serviceTier}
-                onServiceTierChange={controls.changeServiceTier}
-                onEffortChange={controls.changeEffort}
-                options={models.options}
-                onChange={controls.changeModel}
-                onClose={() => api.current?.focus()}
-              />
+              <>
+                <ComposerModelMenu
+                  value={effectiveModel}
+                  disabled={modelSelectionDisabled}
+                  effort={effort}
+                  serviceTier={serviceTier}
+                  onServiceTierChange={controls.changeServiceTier}
+                  onEffortChange={controls.changeEffort}
+                  options={models.options}
+                  onChange={controls.changeModel}
+                  onClose={() => api.current?.focus()}
+                />
+                {!readOnly && (
+                  <ContextMeter project={project} action={readAction} anchor={menuAnchor} />
+                )}
+              </>
             )
           }
         />

@@ -270,7 +270,7 @@ function Session({ view, api }: { view: View; api: API }) {
     root: "",
     pending: view.blocked ? [{ params: { threadId: s.threadId } }] : [],
     models: s.models ?? [],
-    core: { features: {} },
+    core: { features: s.features ?? {} },
     state: {
       connected: view.connected && view.canSubmit,
       queues: { [s.threadId]: s.queue },
@@ -331,8 +331,8 @@ function Session({ view, api }: { view: View; api: API }) {
     if (name === "manage" && params?.operation === "goal") return {};
     if (name === "manage" && ["goalPause", "goalResume", "goalClear"].includes(params?.operation))
       return control(params!.operation, { goalId: params!.goalId }, params!.expectedRevision);
-    if (name === "queueEdit")
-      return control(
+    if (name === "queueEdit") {
+      const result = await control(
         `queue${params!.operation[0].toUpperCase() + params!.operation.slice(1)}`,
         Object.fromEntries(
           ["queueItemId", "queueItemIds", "expectedTurnId"]
@@ -341,6 +341,11 @@ function Session({ view, api }: { view: View; api: API }) {
         ),
         params!.expectedRevision,
       );
+      // 远端只返回已接受状态。服务已校验队列修改的结果版本为请求版本加一。
+      return params!.operation === "reorder"
+        ? { ...result, revision: params!.expectedRevision + 1 }
+        : result;
+    }
     throw new Error("此操作请在桌面处理");
   }) as Action;
   async function submit(value: string, invert = false) {

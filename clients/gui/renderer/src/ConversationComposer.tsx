@@ -113,7 +113,6 @@ export function ConversationComposer({
       }
       betweenCancelAndSubmitAction={
         <>
-          {contextControl}
           {modelControl ?? (
             <ComposerModelMenu
               disabled={modelDisabled}
@@ -158,6 +157,7 @@ export function ConversationComposer({
               onClose={() => editor.inputApiRef?.current?.focus()}
             />
           )}
+          {contextControl}
         </>
       }
     />

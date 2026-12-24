@@ -123,7 +123,7 @@ export function renderComposerEditor({
                   : t("chat.composer.placeholder")
       }
       disabled={session.draftDisabled}
-      submitPending={session.configuring}
+      submitPending={session.configuring && (canContinue || !!queueEditor.edit || creatingGoal)}
       blockedSubmitMessage={
         session.stopping
           ? t(session.ordinary ? "chat.turn.pauseRequested" : "chat.turn.stopRequested")
@@ -156,7 +156,7 @@ export function renderComposerEditor({
               ? t("chat.composer.annotationEditingBlocksSend")
               : undefined
       }
-      submitting={session.busy && !session.configuring}
+      submitting={session.sendingMessage}
       submitLabel={session.inspection.submitLabel(!!queueEditor.edit, creatingGoal, canContinue)}
       enterSubmits={prefs.sendShortcut === "enter"}
       enableMentionPanel={false}
@@ -175,7 +175,7 @@ export function renderComposerEditor({
         prefs.sendShortcut === "enter"
           ? (value) => {
               if (canContinue) void continueExecution();
-              else void submit(value, !!running);
+              else void submit(value, true);
               return false;
             }
           : undefined

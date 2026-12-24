@@ -1,3 +1,4 @@
+import { recordItems } from "./data-shapes.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { useEffect, useState } from "react";
 import { Package } from "lucide-react";
@@ -114,7 +115,8 @@ async function pluginCatalog(
     const connection = (connections.data ?? []).find(
       (row: Data) => row.pluginId === plugin.id && row.installedDigest === plugin.installedDigest,
     );
-    const supportedMcp = report.components.some(
+    const components = recordItems(report.components);
+    const supportedMcp = components.some(
       (row: Data) => row.kind === "mcp" && row.status !== "unsupported",
     );
     const mcpServers: string[] = supportedMcp
@@ -128,10 +130,8 @@ async function pluginCatalog(
           .map((row: Data) => row.serverId)
       : [];
     const hasSkills =
-      report.components.some(
-        (row: Data) => row.kind === "skills" && row.status !== "unsupported",
-      ) &&
-      plugin.installedSkills?.some(
+      components.some((row: Data) => row.kind === "skills" && row.status !== "unsupported") &&
+      recordItems(plugin.installedSkills).some(
         (row: Data) => !(plugin.componentChoices?.disabledSkills ?? []).includes(row.id),
       );
     if (!skills.length && !mcpServers.length && !(isSide(context) && hasSkills)) return [];
@@ -157,15 +157,16 @@ export async function revalidateComposerPlugins(
   key: string,
   text: string,
   unavailableMessage: string,
+  snapshot?: ComposerPluginSelection[],
 ) {
   const ids = mentionIds(text);
   if (!ids.length) {
-    clearComposerPlugins(key);
+    if (!snapshot) clearComposerPlugins(key);
     return [];
   }
   let captured: ComposerPluginSelection[];
   try {
-    captured = readComposerPlugins(key).filter((row) => ids.includes(row.id));
+    captured = (snapshot ?? readComposerPlugins(key)).filter((row) => ids.includes(row.id));
   } catch {
     throw unavailableError(unavailableMessage);
   }
@@ -185,7 +186,7 @@ export async function revalidateComposerPlugins(
       throw unavailableError(unavailableMessage);
     return previous ?? current;
   });
-  writeSelections(key, selected);
+  if (!snapshot) writeSelections(key, selected);
   return selected;
 }
 export function composerPluginIntent(

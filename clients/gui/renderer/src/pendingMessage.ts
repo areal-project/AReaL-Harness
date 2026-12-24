@@ -8,6 +8,8 @@ export type PendingMessage = {
   previousUserIds: readonly string[];
   starting?: boolean;
   accepted?: boolean;
+  turnId?: string;
+  draftId?: string;
   cancel?: () => void;
   status?: MessageId;
   /** 实时计时起始时间戳（ms），用于云端沙箱启动等长耗时阶段。 */
@@ -45,9 +47,9 @@ export function pendingMessageProjected(turns: Turns | undefined, message: Pendi
   if (message.cancel) return false;
   return userMessageIds(turns).some((id) => !message.previousUserIds.includes(id));
 }
-export function acceptPendingMessage(key: string) {
+export function acceptPendingMessage(key: string, turnId?: string) {
   const message = messages.get(key);
-  if (message) setPendingMessage(key, { ...message, accepted: true });
+  if (message) setPendingMessage(key, { ...message, accepted: true, turnId });
 }
 export function getPendingMessage(key: string) {
   return messages.get(key);

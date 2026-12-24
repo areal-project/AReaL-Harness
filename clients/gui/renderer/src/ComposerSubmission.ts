@@ -1,3 +1,4 @@
+import { composerDraftStorage } from "./composerDraftStorage.js";
 import { trackLocalSend } from "./composer/sending.js";
 import { snapShotContext, snapShotAttachmentMeta } from "./snapshots/source.js";
 import { consumeSnapShotFiles } from "./snapshots/drafts.js";
@@ -13,9 +14,11 @@ import {
 import {
   conversationSelectionScope,
   readConversationSelections,
+  addConversationSelection,
   consumeConversationSelections,
 } from "./conversationSelectionReference.js";
 import {
+  readComposerPlugins,
   revalidateComposerPlugins,
   composerPluginIntent,
   mergeComposerPluginSkills,
@@ -27,6 +30,7 @@ import {
   reviewCommentKey,
   attachedReviewComments,
   readReviewComments,
+  writeReviewComments,
   recordUnknownReviewSubmission,
   consumeReviewComments,
   reviewContextParts,
@@ -44,6 +48,55 @@ export function persistComposerSend(draftKey: string, requestId: string) {
   trackLocalSend(draftKey, requestId);
 }
 
+export function captureMessageContext(projectId: string, threadId: string) {
+  const key = "areal-gui:draft:" + projectId + ":" + threadId;
+  return {
+    comments: attachedReviewComments(readReviewComments(reviewCommentKey(projectId, threadId))),
+    references: readConversationSelections(conversationSelectionScope(projectId, threadId)),
+    skills: readComposerSkills(key),
+    plugins: readComposerPlugins(key),
+  };
+}
+
+// 仅在新输入仍为空且原评论未被编辑时放回附件上下文，否则整份保留在失败行。
+export function restoreMessageContext(
+  projectId: string,
+  threadId: string,
+  context: ReturnType<typeof captureMessageContext>,
+) {
+  const key = "areal-gui:draft:" + projectId + ":" + threadId;
+  try {
+    const current = captureMessageContext(projectId, threadId);
+    if (Object.values(current).some((entries) => entries.length)) return false;
+    const reviewKey = reviewCommentKey(projectId, threadId);
+    const review = readReviewComments(reviewKey);
+    if (
+      review.editing ||
+      context.comments.some(
+        (comment) =>
+          !review.comments.some(
+            (row) => row.id === comment.id && JSON.stringify(row) === JSON.stringify(comment),
+          ),
+      )
+    )
+      return false;
+    if (context.comments.length)
+      writeReviewComments(reviewKey, {
+        ...review,
+        attachedIds: context.comments.map((comment) => comment.id),
+      });
+    if (context.skills.length)
+      composerDraftStorage.setItem(key + ":skills", JSON.stringify(context.skills));
+    if (context.plugins.length)
+      composerDraftStorage.setItem(key + ":plugins", JSON.stringify(context.plugins));
+    for (const reference of context.references)
+      addConversationSelection(conversationSelectionScope(projectId, threadId), reference);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Both the first message and later turns use the same attachment and admission path.
 export async function submitMessage(
   action: Action,
@@ -56,11 +109,15 @@ export async function submitMessage(
   if (hasMissingComposerFiles(files))
     throw new UiMessageError({ id: "chat.composer.missingAttachmentsBlockSend" });
   const reviewKey = reviewCommentKey(projectId, threadId);
-  const comments = options.appMessage ? [] : attachedReviewComments(readReviewComments(reviewKey));
+  const captured: ReturnType<typeof captureMessageContext> | undefined = options.captured;
+  const comments =
+    captured?.comments ??
+    (options.appMessage ? [] : attachedReviewComments(readReviewComments(reviewKey)));
   const key = `areal-gui:draft:${projectId}:${threadId}`;
   const uploadOwner = options.uploadOwner ?? JSON.stringify([projectId, threadId]);
   const selectionScope = conversationSelectionScope(projectId, threadId);
-  const capturedReferences = options.appMessage ? [] : readConversationSelections(selectionScope);
+  const capturedReferences =
+    captured?.references ?? (options.appMessage ? [] : readConversationSelections(selectionScope));
   const command: ComposerCommand =
     options.command ??
     (options.steer
@@ -68,7 +125,7 @@ export async function submitMessage(
       : { kind: "send", threadId, enqueue: options.enqueue === true });
   const input = composerInput(text, files);
   const imageSnapshot = snapshotImageAnnotations(input.files);
-  const skills = options.appMessage ? [] : readComposerSkills(key);
+  const skills = captured?.skills ?? (options.appMessage ? [] : readComposerSkills(key));
   const plugins = options.appMessage
     ? []
     : await revalidateComposerPlugins(
@@ -77,6 +134,7 @@ export async function submitMessage(
         key,
         input.text,
         options.pluginMessages?.unavailable ?? "chat.composer.pluginReferenceUnavailable",
+        captured?.plugins,
       );
   const pluginIntent = composerPluginIntent(
     plugins,
@@ -170,6 +228,10 @@ export async function submitMessage(
   }
   // Host 可能把“立即发”改成排队（对话刚好开始了新一轮）；调用方据此撤掉乐观显示。
   return {
+    turnId:
+      sent && typeof sent === "object" && "turnId" in sent && typeof sent.turnId === "string"
+        ? sent.turnId
+        : undefined,
     queued: !!sent && typeof sent === "object" && "queued" in sent && sent.queued === true,
   };
 }

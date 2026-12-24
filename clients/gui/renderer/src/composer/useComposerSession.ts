@@ -1,3 +1,4 @@
+import { useOutbox } from "./outbox.js";
 import { useReadOnly, useConversationSubmitReadOnly } from "../PlatformReadContext.js";
 import { uploadComposerFiles } from "../ComposerUploads.js";
 import { pendingMessageProjected, usePendingMessage } from "../pendingMessage.js";
@@ -51,19 +52,21 @@ export function useComposerSession({
   const threadRef = useRef(thread);
   threadRef.current = thread;
   const busy = useSyncExternalStore(subscribeSending, () => sending.has(key));
+  const outbox = useOutbox(key);
+  const activeDraft = outbox.find((row) => row.status === "active");
   const configuration = useComposerConfiguration(project, thread.id, busy);
   const { configuring, pending } = composerPending(
-    project.pending,
+    project.pending.filter((entry: Data) => !isLocalSend(key, entry.params?.requestId ?? null)),
     thread.id,
     configuration.requestId ?? null,
   );
   const pendingMessage = usePendingMessage(key);
-  // 不依赖对话列表是否挂载：投影出现新用户消息即解锁，否则会一直禁止发送。
+  // 有轮次回执即可投递后续消息，选择器则要等投影接管，避免短暂开放配置。
   const awaitingProjection =
     pendingMessage?.accepted === true && !pendingMessageProjected(thread.turns, pendingMessage);
-  const outgoing = busy ? pendingMessage : undefined;
+  const outgoing = busy && !activeDraft ? pendingMessage : undefined;
   // 配置请求也占用提交锁，但不应刷新消息草稿。
-  const sendingMessage = busy && !configuring;
+  const sendingMessage = busy && !configuring && !activeDraft;
   const draft = useComposerDraft(key, project, thread, sendingMessage, outgoing, t);
   const { api, input } = draft;
   const readUnknown = () => {
@@ -152,7 +155,7 @@ export function useComposerSession({
     setFiles: draft.setFiles,
     setGoalMode: draft.setGoalMode,
     annotationBlocked: draft.annotationEditing || draft.invalidAnnotation,
-    inFlight: busy,
+    inFlight: busy && !activeDraft,
     configuring,
     setInFlight: (active) => markSending(key, active),
     uploadFiles: (selected) =>
@@ -278,7 +281,7 @@ export function useComposerSession({
   useEffect(() => {
     // 提交身份统一走持久存储 safeStorage，不受侧聊临时草稿内存存储影响。
     setUnknown(readUnknown());
-  }, [key, sendingMessage]);
+  }, [key, busy, sendingMessage]);
   useComposerDraftRestoration(key, sendingMessage, draft);
   return {
     draft,
@@ -289,10 +292,12 @@ export function useComposerSession({
     activeKeyRef,
     threadRef,
     busy,
+    outbox,
+    activeDraft,
     configuration,
     configuring,
     pending,
-    awaitingProjection,
+    awaitingProjection: awaitingProjection && !pendingMessage?.turnId,
     outgoing,
     sendingMessage,
     unknown,
@@ -320,6 +325,7 @@ export function useComposerSession({
     editorDisabled,
     controlsDisabled,
     selectorsLocked:
+      !!activeDraft ||
       awaitingProjection ||
       !!running ||
       !!queueEditor.edit ||

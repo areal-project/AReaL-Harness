@@ -153,17 +153,6 @@ export function renderComposerDock({
             )}
           </ComposerRequestStack>
         )}
-        <ComposerQueue
-          key={key}
-          project={project}
-          thread={thread}
-          action={action}
-          disabled={session.readOnly || session.editorDisabled || executionBlocked}
-          editingId={queueEditor.edit?.id}
-          onEdit={(item) => {
-            if (!session.readOnly && !session.disabled) void queueEditor.begin(item);
-          }}
-        />
         {draft.goalError && (
           <FeedbackNotice
             tone="error"
@@ -210,6 +199,25 @@ export function renderComposerDock({
             </Button>
           </div>
         )}
+        <ComposerQueue
+          key={key}
+          project={project}
+          thread={thread}
+          action={action}
+          disabled={
+            session.readOnly ||
+            session.editorDisabled ||
+            executionBlocked ||
+            session.configuring ||
+            !!session.activeDraft
+          }
+          retryDisabled={session.controlsDisabled || desktopUnsupported}
+          outbox={session.outbox}
+          editingId={queueEditor.edit?.id}
+          onEdit={(item) => {
+            if (!session.readOnly && !session.disabled) void queueEditor.begin(item);
+          }}
+        />
         {editor}
       </div>
       <div className="composer-caption sr-only">

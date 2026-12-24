@@ -1,9 +1,14 @@
+import "@areal/harness-ui/surfaces.css";
 import type {} from "@vitest/browser-playwright";
 import { HostClient } from "@areal/client";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import { GeneralSettings } from "../settings/DisplaySettings.js";
+import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
+import { getPendingMessage } from "../pendingMessage.js";
+import type { ComposerProps } from "./types.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
@@ -21,33 +26,66 @@ function mount() {
     status = "inProgress",
     cards: Data[] = [],
     staleHistory = false,
+    options: {
+      queue?: Data;
+      idleQueueSteer?: boolean;
+      stageSend?: ComposerProps["stageSend"];
+      outcomes?: Data;
+      id?: string;
+      configured?: boolean;
+      revision?: number;
+      followUp?: string;
+      pending?: Data[];
+    } = {},
   ) => {
-    const thread = { id: "thread", staleHistory, turns: [{ id: turnId, status, items: [] }] };
+    const id = options.id ?? "thread";
+    const model = { providerId: "test", modelId: "areal_3d_self_improve_v2_preview" };
+    const config = {
+      model,
+      revision: options.revision ?? 1,
+      parameters: { reasoningEffort: "high" },
+      options: { permissionPreset: "autoReview" },
+      permissions: { reviewer: "model", fullAccessAvailable: true, resources: "deployment" },
+    };
+    const thread = { id, staleHistory, turns: [{ id: turnId, status, items: [] }] };
     const project = {
       id: projectId,
-      models: [],
-      pending: [],
-      configurations: {},
-      core: { features: { ordinaryTurnSubmit: true } },
+      outcomes: options.outcomes,
+      models: options.configured
+        ? [{ ...model, available: true, reasoningEffortOptions: ["low", "high"] }]
+        : [],
+      pending: options.pending ?? [],
+      configurations: options.configured ? { [id]: config } : {},
+      core: {
+        features: {
+          idleQueueSteer: options.idleQueueSteer,
+          ordinaryTurnSubmit: true,
+          permissionPresets: true,
+        },
+      },
       state: {
         connected: !staleHistory,
-        queues: {},
-        threads: { thread },
+        queues: { [id]: options.queue },
+        threads: { [id]: thread },
         interactions: { thread: { data: cards } },
       },
     };
     flushSync(() =>
       root.render(
         <ApplicationIntlProvider>
-          <Composer
-            project={project}
-            thread={thread}
-            action={action as unknown as Action}
-            readAction={readAction}
-            onPanel={vi.fn()}
-            onNew={vi.fn()}
-            executionBlocked={false}
-          />
+          <FollowUpContext.Provider value={options.followUp}>
+            <Composer
+              key={id}
+              stageSend={options.stageSend}
+              project={project}
+              thread={thread}
+              action={action as unknown as Action}
+              readAction={readAction}
+              onPanel={vi.fn()}
+              onNew={vi.fn()}
+              executionBlocked={false}
+            />
+          </FollowUpContext.Provider>
         </ApplicationIntlProvider>,
       ),
     );
@@ -60,7 +98,15 @@ function mount() {
   const input = () => host.querySelector<HTMLElement>(".lexical-chat-input")!;
   const stop = () => host.querySelector<HTMLButtonElement>('[data-action-mode="stop"]')!;
   const send = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!;
-  return { host, action, render, input, stop, send };
+  return {
+    host,
+    action,
+    render,
+    input,
+    stop,
+    send,
+    draftKey: "areal-gui:draft:" + projectId + ":thread",
+  };
 }
 
 function key(target: HTMLElement, values: KeyboardEventInit, type = "keydown") {
@@ -337,3 +383,564 @@ test.each(["approval", "question"])("a held Escape cannot act on a new %s card",
   expect(action).not.toHaveBeenCalled();
   expect(host.querySelector("form[hidden]")).toBeNull();
 });
+
+function deferredReceipt() {
+  let resolve!: (value: object) => void;
+  let reject!: (cause: Error) => void;
+  const promise = new Promise<object>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { resolve, reject, promise };
+}
+
+test("rapid sends keep focus, a stable dock and one action while receipts serialize", async () => {
+  const { host, action, render, input, send, stop } = mount();
+  render("A");
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  const dock = host.querySelector<HTMLElement>(".composer-dock")!;
+  const surface = host.querySelector<HTMLElement>(".composer-surface")!;
+  const height = surface.offsetHeight;
+  const dockHeight = dock.offsetHeight;
+  for (const text of ["1", "2", "3"]) {
+    await userEvent.keyboard(text);
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    expect(stop()).toBeNull();
+    if (text === "2") await userEvent.click(send());
+    else await userEvent.keyboard("{Enter}");
+    expect(input().textContent).toBe("");
+    expect(input().isContentEditable).toBe(true);
+    expect(document.activeElement).toBe(input());
+    expect(host.textContent).not.toContain("发送中");
+    expect(surface.offsetHeight - height).toBe(0);
+    expect(
+      dock.offsetHeight - host.querySelector<HTMLElement>(".composer-queue")!.offsetHeight,
+    ).toBe(dockHeight);
+    expect(stop()).toBeTruthy();
+  }
+  expect(action).toHaveBeenCalledOnce();
+  expect(
+    [...host.querySelectorAll(".composer-queue-copy")].map((node) => node.textContent),
+  ).toEqual(["1", "2", "3"]);
+  gate.resolve({ queued: true });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([, p]) => p.text)).toEqual(["1", "2", "3"]);
+});
+
+test("a failed send and retry never replace a newer draft", async () => {
+  const { host, action, render, input } = mount();
+  render("A", "completed");
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2");
+  expect(input().textContent).toBe("2");
+  gate.reject(new Error("offline"));
+  const retry = () => host.querySelector<HTMLButtonElement>('[aria-label="重试 1"]')!;
+  await vi.waitFor(() => expect(retry()).toBeTruthy());
+  expect(input().textContent).toBe("2");
+  await userEvent.click(retry());
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls.map(([, p]) => p.text)).toEqual(["1", "1"]);
+  expect(input().textContent).toBe("2");
+});
+
+test.each(["", "next"])("unsupported effort preserves the editable draft (%s)", async (next) => {
+  const { host, action, render, input, draftKey } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  render("A", "completed");
+  await userEvent.click(input());
+  await userEvent.keyboard("original{Enter}" + next);
+  await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+  gate.reject(Object.assign(new Error(), { code: "MODEL_REASONING_EFFORT_UNSUPPORTED" }));
+  await vi.waitFor(() => expect(getPendingMessage(draftKey)).toBeUndefined());
+  expect(input().textContent).toBe(next || "original");
+  expect(host.querySelectorAll('[data-delivery="failed"]')).toHaveLength(next ? 1 : 0);
+});
+
+function pendingQueue(count = 3) {
+  return {
+    revision: 8,
+    paused: true,
+    items: Array.from({ length: count }, (_, index) => ({
+      id: String(index + 1),
+      status: "pending",
+      input: [{ type: "text", text: index ? "message".repeat(30) + index : "2" }],
+    })),
+  };
+}
+
+test.each(["inProgress", "completed"])(
+  "send now while %s targets the selected item in one atomic operation",
+  async (status) => {
+    const { host, render, action } = mount();
+    render("A", status, [], false, {
+      queue: pendingQueue(),
+      idleQueueSteer: status === "completed",
+    });
+    expect(host.textContent).not.toMatch(/队列已暂停|继续队列/);
+    const running = status === "inProgress";
+    action.mockResolvedValueOnce({
+      queueRevision: 9,
+      queueItemId: "3",
+      turnId: running ? "A" : "new",
+      itemId: "sent",
+    });
+    await userEvent.hover(host.querySelectorAll<HTMLElement>(".composer-queue-row")[2]);
+    await userEvent.click(host.querySelectorAll<HTMLButtonElement>('[aria-label^="立即发送 "]')[2]);
+    expect(action).toHaveBeenCalledExactlyOnceWith(
+      "queueEdit",
+      expect.objectContaining({
+        expectedRevision: 8,
+        operation: "steer",
+        queueItemId: "3",
+        expectedTurnId: running ? "A" : "idle",
+      }),
+    );
+  },
+);
+
+test("Escape belongs to composition, then the open catalog, then the active turn", async () => {
+  const { host, render, input, action } = mount();
+  render("A");
+  await userEvent.click(input());
+  key(input(), { key: "Escape", isComposing: true });
+  expect(action).not.toHaveBeenCalled();
+  for (const trigger of ["/", "+", "@"]) {
+    if (trigger === "+")
+      await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!);
+    else await userEvent.keyboard(trigger);
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeTruthy());
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="listbox"]')).toBeNull();
+      expect(document.activeElement).toBe(input());
+    });
+    expect(action).not.toHaveBeenCalled();
+    if (trigger !== "+") await userEvent.keyboard("{Backspace}");
+  }
+  await userEvent.keyboard("{Escape}");
+  expect(action).toHaveBeenCalledExactlyOnceWith("stop", expect.objectContaining({ turnId: "A" }));
+});
+
+test.each([380, 440, 760])("long model, queue and six controls fit a %ipx pane", async (width) => {
+  const { host, render, input } = mount();
+  await page.viewport(960, 800);
+  host.style.width = width + "px";
+
+  render("A", "completed", [], false, { queue: pendingQueue(6), configured: true });
+  const toolbar = host.querySelector<HTMLElement>(".composer-toolbar")!;
+  const buttons = Array.from(toolbar.querySelectorAll("button"));
+  expect(buttons).toHaveLength(6);
+  expect(buttons[2].dataset.testid).toBe("composer-model-trigger");
+  expect(buttons[4].dataset.testid).toBe("context-meter");
+  expect(buttons[5].dataset.testid).toBe("chat-send-button");
+  await userEvent.click(input());
+  const boxes = buttons.map((button) => button.getBoundingClientRect());
+  for (const [index, box] of boxes.entries()) {
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.left).toBeGreaterThanOrEqual(
+      index ? boxes[index - 1].right : toolbar.getBoundingClientRect().left,
+    );
+    expect(box.right).toBeLessThanOrEqual(toolbar.getBoundingClientRect().right + 0.5);
+    expect(Math.abs(box.top + box.height / 2 - boxes[0].top - boxes[0].height / 2)).toBeLessThan(1);
+  }
+  const text = buttons[2].querySelector<HTMLElement>(".truncate")!;
+  expect(text.clientWidth).toBeGreaterThan(0);
+  if (width <= 440) expect(text.clientWidth).toBeLessThan(text.scrollWidth);
+  expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
+  const rows = host.querySelector<HTMLElement>(".composer-queue-rows")!;
+  expect(rows.scrollHeight).toBeGreaterThan(rows.offsetHeight);
+  const index = rows.querySelector(".composer-queue-index")!;
+  expect(index.getBoundingClientRect().right).toBeLessThan(
+    rows.querySelector(".composer-queue-copy")!.getBoundingClientRect().left,
+  );
+  const gapX = (boxes[1].right + boxes[2].left) / 2;
+  const bounds = toolbar.getBoundingClientRect();
+  expect(
+    document.elementFromPoint(gapX, boxes[1].top + boxes[1].height / 2)?.closest("button"),
+  ).toBeNull();
+  await userEvent.click(toolbar, {
+    position: { x: gapX - bounds.left, y: boxes[1].top + boxes[1].height / 2 - bounds.top },
+  });
+  expect(document.activeElement).toBe(input());
+  const group = host.querySelector<HTMLElement>(".composer-model-controls")!;
+  const gap = (boxes[2].right + group.lastElementChild!.getBoundingClientRect().left) / 2;
+  const y = boxes[2].top + boxes[2].height / 2;
+  expect(document.elementFromPoint(gap, y)).toBe(group);
+  await userEvent.click(toolbar, { position: { x: gap - bounds.left, y: y - bounds.top } });
+  expect(document.activeElement).toBe(input());
+  const row = rows.querySelectorAll<HTMLElement>(".composer-queue-row")[1];
+  const copy = row.querySelector<HTMLElement>(".composer-queue-copy")!;
+  expect(row.getBoundingClientRect().right - copy.getBoundingClientRect().right).toBeLessThan(1);
+  const actions = row.querySelectorAll<HTMLButtonElement>(".composer-queue-actions button");
+  expect(actions).toHaveLength(3);
+  for (const button of actions) {
+    const box = button.getBoundingClientRect();
+    expect(
+      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button"),
+    ).toBe(button);
+  }
+  await userEvent.click(actions[2]);
+  await vi.waitFor(() => expect(actions[2].hasAttribute("data-popup-open")).toBe(true));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.hover(row);
+  expect(copy.getBoundingClientRect().right).toBeLessThanOrEqual(
+    row.querySelector(".composer-queue-actions")!.getBoundingClientRect().left,
+  );
+});
+
+test("switching threads isolates the active send, failed row and next draft without shelf animation", async () => {
+  const { host, render, action, input } = mount();
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  render("A");
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2");
+  render("B", "inProgress", [], false, { id: "other" });
+  await userEvent.click(input());
+  await userEvent.keyboard("other");
+  gate.reject(Error("offline"));
+  await vi.waitFor(() => expect(action.mock.settledResults[0]?.type).toBe("rejected"));
+  expect(input().textContent).toBe("other");
+  expect(host.querySelector(".composer-queue")).toBeNull();
+  render("A");
+  await vi.waitFor(() => expect(input().textContent).toBe("2"));
+  const shelf = host.querySelector<HTMLElement>(".composer-queue")!;
+  expect(shelf.querySelector(".composer-queue-copy")?.textContent).toBe("1");
+  expect(getComputedStyle(shelf).animationName).toBe("none");
+  expect(shelf.getAnimations()).toHaveLength(0);
+  const top = shelf.getBoundingClientRect().top;
+  await userEvent.click(input());
+  expect(shelf.getBoundingClientRect().top).toBe(top);
+});
+
+test("queue waits for configuration and carries the preferred steer intent across early receipts", async () => {
+  const { render, action, input } = mount();
+  const options = { configured: true, followUp: "steer" };
+  render("A", "completed", [], false, {
+    ...options,
+    pending: [
+      {
+        method: "areal/thread/configure",
+        awaitingResponse: true,
+        params: { threadId: "thread", requestId: "setting" },
+      },
+    ],
+  });
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2{Enter}3{Meta>}{Enter}{/Meta}");
+  expect(action).not.toHaveBeenCalled();
+  expect(input().textContent).toBe("");
+  action.mockResolvedValueOnce({ turnId: "live" });
+  render("A", "completed", [], false, { ...options, revision: 2 });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([name, p]) => [name, p.text, p.expectedTurnId])).toEqual([
+    ["send", "1", undefined],
+    ["steer", "2", "live"],
+    ["send", "3", "live"],
+  ]);
+});
+
+test("general settings writes the same library preference consumed by the scoped workspace", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+  });
+  const action = vi.fn(async () => ({}));
+  flushSync(() =>
+    root.render(
+      <ApplicationIntlProvider>
+        <GeneralSettings
+          connected
+          action={action as unknown as Action}
+          settings={{ busyEnter: "steer" }}
+        />
+      </ApplicationIntlProvider>,
+    ),
+  );
+  const button = (text: string) =>
+    Array.from(host.querySelectorAll("button")).find((node) => node.textContent === text)!;
+  expect(button("调整方向").getAttribute("aria-selected")).toBe("true");
+  await userEvent.click(button("加入队列"));
+  await vi.waitFor(() =>
+    expect(action).toHaveBeenCalledWith("library", {
+      operation: "settings",
+      key: "busyEnter",
+      value: "queue",
+    }),
+  );
+});
+
+test("same-tick send re-entry consumes a draft once during an active send", async () => {
+  const { host, action, render, input, send } = mount();
+  render("A");
+  const gate = deferredReceipt();
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2");
+  const button = send();
+  button.click();
+  button.click();
+  gate.resolve({ queued: true });
+  await vi.waitFor(() => expect(host.querySelector(".composer-queue")).toBeNull());
+  expect(action.mock.calls.map(([, params]) => params.text)).toEqual(["1", "2"]);
+});
+
+test("double click crossing from Send to Stop does not interrupt", async () => {
+  const { host, render, input, send, action } = mount();
+  render("A");
+  await userEvent.click(input());
+  await userEvent.keyboard("send");
+  const hits = trackClicks(host);
+  await userEvent.dblClick(send());
+  expect(hits).toEqual(["chat-send-button", "stop"]);
+  expect(action.mock.calls.map(([name]) => name)).toEqual(["send"]);
+});
+
+test.each(["head", "move", "conflict"])(
+  "older idle queues only resume a confirmed head (%s)",
+  async (mode) => {
+    const { host, render, action } = mount();
+    render("A", "completed", [], false, { queue: pendingQueue() });
+    if (mode === "conflict") action.mockRejectedValueOnce(Error("changed"));
+    else action.mockResolvedValueOnce({ revision: 11 });
+    await userEvent.hover(
+      host.querySelectorAll<HTMLElement>(".composer-queue-row")[mode === "head" ? 0 : 2],
+    );
+    await userEvent.click(
+      host.querySelectorAll<HTMLButtonElement>('[aria-label^="立即发送 "]')[
+        mode === "head" ? 0 : 2
+      ],
+    );
+    expect(
+      action.mock.calls.map(([name, p]) => [name, p.operation, p.expectedRevision, p.queueItemIds]),
+    ).toEqual([
+      ...(mode === "head" ? [] : [["queueEdit", "reorder", 8, ["3", "1", "2"]]]),
+      ...(mode === "conflict"
+        ? []
+        : [["queueEdit", "resume", mode === "head" ? 8 : 11, undefined]]),
+    ]);
+    expect(host.textContent).not.toMatch(/队列已暂停|继续队列/);
+  },
+);
+
+test("failed steer leaves the accepted preview and target for the next steer", async () => {
+  const { render, action, input, draftKey } = mount();
+  render("A", "completed", [], false, { followUp: "steer" });
+  const first = deferredReceipt(),
+    second = deferredReceipt();
+  action.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2{Enter}3{Enter}");
+  first.resolve({ turnId: "live" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect
+    .soft(getPendingMessage(draftKey))
+    .toMatchObject({ text: "1", accepted: true, turnId: "live" });
+  second.reject(Error("offline"));
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([name, p]) => [name, p.text, p.expectedTurnId])).toEqual([
+    ["send", "1", undefined],
+    ["steer", "2", "live"],
+    ["steer", "3", "live"],
+  ]);
+  expect(getPendingMessage(draftKey)).toMatchObject({ text: "1", accepted: true, turnId: "live" });
+});
+
+test("a staged idle send and subsequent jobs finish in the original thread after leaving", async () => {
+  const { render, action, input } = mount();
+  const gate = deferredReceipt();
+  let dispatch!: () => void;
+  let signal: AbortSignal | undefined;
+  render("A", "completed", [], false, {
+    stageSend: (_p, _t, _id, start, abort) => {
+      signal = abort;
+      dispatch = () => start([]);
+      return () => {};
+    },
+  });
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2{Enter}3{Enter}");
+  render("B", "completed", [], false, { id: "other" });
+  await userEvent.click(input());
+  await userEvent.keyboard("other");
+  expect(signal?.aborted).toBe(false);
+  dispatch();
+  gate.resolve({ turnId: "live" });
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(3));
+  expect(action.mock.calls.map(([, p]) => [p.threadId, p.text])).toEqual([
+    ["thread", "1"],
+    ["thread", "2"],
+    ["thread", "3"],
+  ]);
+  expect(input().textContent).toBe("other");
+});
+
+test("a configure rejection blocks waiting sends until an explicit retry", async () => {
+  const { render, action, input, host } = mount();
+  const gate = deferredReceipt();
+  render("A", "completed", [], false, { configured: true });
+  action.mockImplementationOnce(() => gate.promise);
+  await userEvent.click(
+    host.querySelectorAll<HTMLButtonElement>(".composer-model-controls button")[1],
+  );
+  await vi.waitFor(() =>
+    expect(document.querySelector(".composer-effort-menu > button[aria-pressed]")).toBeTruthy(),
+  );
+  await userEvent.click(
+    document.querySelector<HTMLButtonElement>(".composer-effort-menu > button[aria-pressed]")!,
+  );
+  await vi.waitFor(() => expect(action).toHaveBeenCalledWith("configure", expect.anything()));
+  await userEvent.click(input());
+  await userEvent.keyboard("1{Enter}2{Enter}next");
+  gate.reject(Error("configure rejected"));
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-delivery="failed"]')).toHaveLength(2));
+  expect(action).toHaveBeenCalledOnce();
+  await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-label="重试 1"]')!);
+  await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]).toEqual(["send", expect.objectContaining({ text: "1" })]);
+  expect(input().textContent).toBe("next");
+});
+
+test("Escape closes an open toolbar popover before it can stop the turn", async () => {
+  const { render, action, host } = mount();
+  render("A", "inProgress", [], false, { configured: true });
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="context-meter"]')!;
+  await userEvent.click(trigger);
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).not.toBe("true"));
+  expect(action).not.toHaveBeenCalled();
+});
+
+test("an unset library preference can be saved directly and an unknown write survives remount", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const root = createRoot(host);
+  const commandId = crypto.randomUUID();
+  const action = vi
+    .fn()
+    .mockRejectedValueOnce(Object.assign(Error("lost"), { code: "SUBMISSION_UNKNOWN", commandId }));
+  const render = (id: string, busyEnter?: string) =>
+    flushSync(() =>
+      root.render(
+        <ApplicationIntlProvider>
+          <GeneralSettings key={id} settings={{ busyEnter }} connected action={action as Action} />
+        </ApplicationIntlProvider>,
+      ),
+    );
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find((item) => item.textContent === label)!;
+  onTestFinished(() => {
+    root.unmount();
+    host.remove();
+    setApplicationPreferences({ followUp: "queue" });
+    localStorage.removeItem("areal-gui:settings:busyEnter:pending");
+  });
+  setApplicationPreferences({ followUp: "steer" });
+  render("first");
+  await userEvent.click(button("调整方向"));
+  await vi.waitFor(() => expect(host.textContent).toContain("上次保存尚未确认"));
+  expect(action).toHaveBeenCalledExactlyOnceWith("library", {
+    operation: "settings",
+    key: "busyEnter",
+    value: "steer",
+  });
+  expect(localStorage.getItem("areal-gui:settings:busyEnter:pending")).toContain(commandId);
+  render("second");
+  expect(
+    button("加入队列").disabled || button("加入队列").getAttribute("aria-disabled") === "true",
+  ).toBe(true);
+  button("加入队列").click();
+  expect(action).toHaveBeenCalledOnce();
+  render("second", "steer");
+  await vi.waitFor(() => expect(host.textContent).not.toContain("上次保存尚未确认"));
+  await userEvent.click(button("加入队列"));
+  expect(action).toHaveBeenCalledTimes(2);
+});
+
+test("request stack and queue stay in flow and share one edge with the editor", () => {
+  const { host, render } = mount();
+  render("A", "inProgress", [card("A", "approval"), card("A", "question")], false, {
+    configured: true,
+    queue: pendingQueue(6),
+  });
+  const rect = (selector: string) => host.querySelector(selector)!.getBoundingClientRect();
+  const shelf = rect(".composer-queue");
+  expect(rect(".composer-dock").top).toBeLessThanOrEqual(rect(".areal-composer-request-stack").top);
+  expect(rect(".areal-composer-request-stack").bottom).toBeLessThanOrEqual(shelf.top);
+  expect(shelf.bottom).toBe(rect(".composer-surface").top);
+  expect(shelf.width).toBe(rect(".composer-surface").width);
+});
+
+test.each(["failed", "rejected"])(
+  "a recovered %s outbox send keeps the next draft and reports the outcome",
+  async (mode) => {
+    const { render, input, host, draftKey, action } = mount();
+    const requestId = crypto.randomUUID();
+    const operation = {
+      requestId,
+      method: "areal/turn/start",
+      target: { kind: "thread", threadId: "thread" },
+    };
+    const notices: string[] = [];
+    const handler = (event: Event) => notices.push((event as CustomEvent).detail.message);
+    document.addEventListener("areal:toast", handler);
+    onTestFinished(() => document.removeEventListener("areal:toast", handler));
+    localStorage.setItem(draftKey, "next");
+    localStorage.setItem(draftKey + ":pending", requestId);
+    localStorage.setItem(draftKey + ":pending-draft-version", "0");
+    localStorage.setItem(
+      draftKey + ":pending-outbox",
+      JSON.stringify({
+        requestId,
+        id: "job",
+        text: "original",
+        steer: false,
+        context: { comments: [], references: [], skills: [], plugins: [] },
+      }),
+    );
+    localStorage.setItem(
+      draftKey + ":pending-outbox:attachments",
+      JSON.stringify([{ kind: "pasted-text", text: "pasted" }]),
+    );
+    render("A", "completed");
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-delivery="unknown"]')?.textContent).toContain("待确认"),
+    );
+    await vi.waitFor(() => expect(input().textContent).toBe("next"));
+    expect(action).not.toHaveBeenCalled();
+    render("A", "completed", [], false, {
+      outcomes: {
+        [requestId]: {
+          operation,
+          message: "detail",
+          ...(mode === "failed" ? { status: "failed", accepted: true } : { accepted: false }),
+        },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(notices.join()).toContain(mode === "failed" ? "这一轮没有完成" : "已保留在待发送列表"),
+    );
+    expect(localStorage.getItem(draftKey + ":pending")).toBeNull();
+    expect(localStorage.getItem(draftKey + ":pending-outbox")).toBeNull();
+    if (mode === "rejected") {
+      await userEvent.click(host.querySelector<HTMLButtonElement>('[aria-label="重试 original"]')!);
+      await vi.waitFor(() =>
+        expect(action).toHaveBeenCalledExactlyOnceWith(
+          "send",
+          expect.objectContaining({ text: "original\n\npasted" }),
+        ),
+      );
+    } else expect(host.querySelector(".composer-queue")).toBeNull();
+    await vi.waitFor(() => expect(input().textContent).toBe("next"));
+  },
+);

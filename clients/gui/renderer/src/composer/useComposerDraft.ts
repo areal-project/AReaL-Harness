@@ -86,9 +86,11 @@ export function useComposerDraft(
     else attachmentErrors.delete(key);
   }, [key, admissionError]);
   // 附件失败以“文件名: 原因”标出是哪个附件；原因同样取自错误文案表。
-  const admissionText = (cause: unknown) => {
+  const admissionText = (cause: unknown, submittedFiles = files) => {
     const message = rawText(cause) ?? "";
-    const file = input.files.find((file) => message.startsWith(`${file.name}:`));
+    const file = submittedFiles
+      .filter(isComposerFile)
+      .find((file) => message.startsWith(`${file.name}:`));
     return file
       ? `${file.name}: ${errorText(t, cause)}`
       : recoveryMessage(cause as RecoveryFailure, "operation", t);

@@ -1,6 +1,5 @@
 import { ComposerActionButton } from "@areal/harness-ui/compositions";
 import { Spinner, Button } from "@areal/ui-web";
-import { Pause } from "lucide-react";
 import { setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { ComposerPermissionMenu } from "../ComposerPermissionMenu.js";
 import { permissionOptions, planModeOptions } from "../permissions.js";
@@ -122,7 +121,7 @@ export function composerSubmitControl(
         variant="secondary"
         size="icon"
         mode="stop"
-        emphasis={session.activePendingRequest || hasFollowUp ? "secondary" : "primary"}
+        emphasis={session.activePendingRequest ? "secondary" : "primary"}
         aria-label={stopLabel}
         aria-busy={session.stopping || undefined}
         disabled={executionBlocked || session.stopping}
@@ -131,13 +130,7 @@ export function composerSubmitControl(
           draft.api.current?.focus();
         }}
       >
-        {session.stopping ? (
-          <Spinner className="size-4" />
-        ) : ordinary ? (
-          <Pause className="size-4" fill="currentColor" />
-        ) : (
-          <StopIcon className="size-4" />
-        )}
+        {session.stopping ? <Spinner className="size-4" /> : <StopIcon className="size-4" />}
       </ComposerActionButton>
     </ControlHintTooltip>
   );
@@ -163,40 +156,36 @@ export function composerSubmitControl(
   ) : running && !hasFollowUp ? (
     stopControl
   ) : running ? (
-    <div className="flex items-center gap-[calc(var(--spacing-inline)/2)]">
-      {stopControl}
-      <ControlHintTooltip
-        title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
-        shortcut={session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
+    <ControlHintTooltip
+      title={desktopUnsupported ? t("backend.updateRequired") : "发送"}
+      shortcut={session.prefs.sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}
+    >
+      <ComposerActionButton
+        type="button"
+        size="icon"
+        aria-label="发送"
+        mode="send"
+        data-testid={submitTestId}
+        aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
+        disabled={
+          session.controlsDisabled ||
+          session.sendingMessage ||
+          session.awaitingProjection ||
+          desktopUnsupported ||
+          session.taskManagement ||
+          (session.readOnly && draft.creatingGoal) ||
+          session.emptyDraft
+        }
+        onClick={(event) =>
+          void submit(
+            draft.api.current?.getMarkdown() ?? draft.text,
+            event.metaKey || event.ctrlKey,
+          )
+        }
       >
-        <ComposerActionButton
-          type="button"
-          size="icon"
-          aria-label="发送"
-          mode="send"
-          data-testid={submitTestId}
-          aria-describedby={desktopUnsupported ? session.compatibilityDescription : undefined}
-          disabled={
-            session.controlsDisabled ||
-            session.sendingMessage ||
-            session.awaitingProjection ||
-            desktopUnsupported ||
-            session.taskManagement ||
-            (session.readOnly && draft.creatingGoal) ||
-            session.emptyDraft
-          }
-          aria-disabled={session.configuring || undefined}
-          onClick={(event) =>
-            void submit(
-              draft.api.current?.getMarkdown() ?? draft.text,
-              event.metaKey || event.ctrlKey,
-            )
-          }
-        >
-          <SendMessageIcon className="size-5" />
-        </ComposerActionButton>
-      </ControlHintTooltip>
-    </div>
+        <SendMessageIcon className="size-5" />
+      </ComposerActionButton>
+    </ControlHintTooltip>
   ) : session.canContinue ? (
     <ControlHintTooltip title={desktopUnsupported ? t("backend.updateRequired") : "继续执行"}>
       <ComposerActionButton

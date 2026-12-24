@@ -1,3 +1,9 @@
+import {
+  failWaitingDrafts,
+  forgetPendingDraft,
+  recoverPendingDraft,
+  updateDraft,
+} from "./outbox.js";
 import { cancelTurnStart, readingViews } from "../readingViews.js";
 import { composerDraftStorage } from "../composerDraftStorage.js";
 import { safeReadString, safeRemoveItem, safeWritePreference } from "../resilience/safeStorage.js";
@@ -31,6 +37,7 @@ export function useComposerRecovery(
   }, [key]);
   useEffect(() => {
     if (!unknown) return;
+    const queued = recoverPendingDraft(key, unknown);
     const pendingOperation = project.pending.find(
       (entry: Data) => entry.params?.requestId === unknown,
     )?.operation;
@@ -61,19 +68,32 @@ export function useComposerRecovery(
     safeRemoveItem(`${key}:pending-continue`);
     const wasConfigure = safeReadString(`${key}:pending-configure`) === unknown;
     safeRemoveItem(`${key}:pending-configure`);
+
+    if (queued) {
+      forgetPendingDraft(key);
+      updateDraft(
+        key,
+        queued.id,
+        outcome.accepted === false
+          ? { status: "failed", reason: t("chat.queue.rejected") }
+          : undefined,
+      );
+    }
+    if (wasConfigure && (outcome.status === "failed" || outcome.accepted === false))
+      failWaitingDrafts(key, t("chat.queue.configureFailed"));
     if (outcome.status === "failed")
       setDeliveryNotice({ message: t("errors.turnFailed"), detail: outcome.message || undefined });
     else if (outcome.accepted === false)
       setDeliveryNotice({
-        message: t("errors.turnRejected"),
+        message: t(queued ? "chat.queue.rejected" : "errors.turnRejected"),
         detail: outcome.message || undefined,
       });
-    else if (wasContinue || wasConfigure) setDeliveryNotice(null);
+    else if (queued || wasContinue || wasConfigure) setDeliveryNotice(null);
     else if (wasGoal && draftUnchanged) {
       draft.clearText();
       draft.changeGoalMode(false);
     } else if (draftUnchanged) session.clear();
-  }, [unknown, session.pending, project.outcomes]);
+  }, [key, unknown, session.pending, session.outbox, project.pending, project.outcomes]);
   const reconcileUnknown = async (manual = false) => {
     const requestId = unknown;
     if (!requestId) return;

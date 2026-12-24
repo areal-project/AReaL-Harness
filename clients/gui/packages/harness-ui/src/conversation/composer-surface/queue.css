@@ -1,21 +1,27 @@
-/* 队列紧贴 Composer；主编辑器承载编辑，不建立队列内输入框。 */
+/* 队列占据阅读区下方的独立空间，底边与编辑器共用。 */
 .composer-queue {
-  position: relative;
-  /* 卡片底边藏进输入框：缩进与重叠都跟着输入框内边距走。 */
-  margin: 0 var(--composer-inset) calc(-1 * (var(--composer-inset) + var(--spacing-inline)));
-  background: var(--color-composer-catalog);
-  border: var(--border-width-default) solid var(--color-border);
+  background: var(--color-surface-composer);
+  border: var(--border-width-default) solid var(--color-border-hairline);
   border-bottom: 0;
   border-radius: var(--radius-composer) var(--radius-composer) 0 0;
-  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline)
-    calc(var(--composer-inset) + var(--spacing-inline) * 3 / 2) calc(var(--spacing-inline) / 2);
+  corner-shape: superellipse(1.5);
+  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
+}
+.composer-input-stack:has(> .composer-queue) .composer-surface {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.composer-input-stack:has(.composer-surface:focus-within) > .composer-queue {
+  border-color: var(--color-border-hover);
 }
 .composer-queue-rows {
-  max-height: calc(var(--spacing-1) * 55);
+  max-height: min(28dvh, calc((var(--spacing-control) + var(--spacing-inline)) * 4));
+  overscroll-behavior: contain;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 .composer-queue-row {
+  position: relative;
   min-height: calc(var(--spacing-control) + var(--spacing-inline));
   display: flex;
   align-items: center;
@@ -31,13 +37,18 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--icon-size-control);
+  width: var(--spacing-section);
   flex-shrink: 0;
 }
 .composer-queue-index {
+  min-width: var(--icon-size-control);
+  text-align: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-secondary);
+  padding-inline: calc(var(--spacing-inline) / 2);
   font-size: var(--text-ui-xs);
   font-variant-numeric: tabular-nums;
-  color: var(--color-foreground-subtlest);
+  color: var(--color-foreground-subtle);
 }
 .composer-queue-copy {
   font-size: var(--text-ui-base);
@@ -69,34 +80,22 @@
 .composer-queue-row:focus-within .composer-queue-index {
   opacity: 0;
 }
-/* 操作只在悬停或聚焦这一行时出现，平时只读消息本身；触屏常显。 */
+/* 操作锚点保持固定，鼠标和键盘进入本行时才让出文字空间。 */
 .composer-queue-actions {
   display: flex;
-  align-items: center;
-  gap: calc(var(--spacing-inline) / 4);
+  /* 首次命中也要落到按钮上，否则隐藏态会把点击交给下方铺满整行的文字。 */
+  pointer-events: auto;
   color: var(--color-foreground-subtle);
-  opacity: 0;
 }
-.composer-queue-row:hover .composer-queue-actions,
-.composer-queue-row:focus-within .composer-queue-actions {
-  opacity: 1;
+.composer-queue-row:is(:hover, :has(:focus-visible), :has([data-popup-open])):has(
+    .composer-queue-actions
+  ) {
+  padding-inline-end: calc(var(--spacing-section) * 3 + var(--spacing-inline));
 }
 @media (hover: none) {
-  .composer-queue-actions {
-    opacity: 1;
+  .composer-queue-row:has(.composer-queue-actions) {
+    padding-inline-end: calc(var(--spacing-section) * 3 + var(--spacing-inline));
   }
-}
-.composer-queue-actions > button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: calc((var(--spacing-control) - var(--icon-size-control)) / 2);
-  border-radius: var(--radius-control);
-  height: var(--spacing-control);
-}
-.composer-queue-actions button:hover {
-  background: var(--color-hover);
-  color: var(--color-foreground);
 }
 .composer-queue-row.editing {
   color: var(--color-foreground-subtle);
@@ -107,17 +106,6 @@
 }
 .composer-queue-row.drop-target {
   box-shadow: inset 0 calc(var(--spacing-1) / 2) var(--color-brand);
-}
-.composer-queue-pause {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--spacing-inline) / 2);
-  padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
-  font-size: var(--text-ui-xs);
-  color: var(--color-foreground-subtle);
-}
-.composer-queue-pause button {
-  margin-left: auto;
 }
 .composer-queue-edit-banner {
   display: flex;
@@ -135,24 +123,4 @@
   padding: calc(var(--spacing-inline) / 2) var(--spacing-inline);
   font-size: var(--text-ui-sm);
   overflow-wrap: anywhere;
-}
-@media (max-width: 760px) {
-  .composer-queue {
-    margin-inline: var(--spacing-inline);
-  }
-  .composer-queue-actions {
-    gap: 0;
-  }
-  .composer-queue-actions > button {
-    padding: calc(var(--spacing-inline) / 2);
-  }
-  .composer-queue-copy {
-    font-size: var(--text-ui-base);
-  }
-  .composer-queue-grip {
-    opacity: 0.6;
-  }
-  .composer-queue-actions .composer-queue-steer {
-    font-size: var(--text-ui-sm);
-  }
 }

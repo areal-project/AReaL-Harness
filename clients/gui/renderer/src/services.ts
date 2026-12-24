@@ -283,6 +283,7 @@ export interface PlatformServices {
       dispatch: (previousUserIds: readonly string[]) => void,
       signal?: AbortSignal,
       side?: boolean,
+      origin?: { projectId: string; generation: string; configuration: unknown; steer: boolean },
     ): () => void;
     isPreparingSend?(requestId: string): boolean;
     route(

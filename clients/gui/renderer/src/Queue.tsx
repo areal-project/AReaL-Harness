@@ -100,16 +100,7 @@ export function Queue({
   return (
     <div className="utility-content">
       <div className="utility-actions">
-        <strong>{queue.paused ? "队列已暂停" : "消息队列"}</strong>
-        <Button
-          variant="outline"
-          size="sm"
-          type="submit"
-          disabled={disabled || busy}
-          onClick={() => run({ operation: queue.paused ? "resume" : "pause" })}
-        >
-          {queue.paused ? "继续队列" : "暂停队列"}
-        </Button>
+        <strong>消息队列</strong>
         <Button
           variant="outline"
           size="sm"
@@ -123,18 +114,6 @@ export function Queue({
           刷新
         </Button>
       </div>
-      <p className="text-foreground-subtle">
-        暂停队列不会停止当前执行。排队消息保留加入时的模型与模式。
-      </p>
-      {queue.pauseReason && (
-        <p>
-          {queue.pauseReason === "serverDraining"
-            ? t("chat.queue.pausedServerDraining")
-            : queue.pauseReason === "user"
-              ? t("chat.queue.pausedByUser")
-              : queue.pauseReason}
-        </p>
-      )}
       {reason && (
         <FeedbackNotice transient tone="error" message={reason} onDismiss={() => setError("")} />
       )}

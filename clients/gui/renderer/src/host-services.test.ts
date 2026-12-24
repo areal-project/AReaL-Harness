@@ -3848,7 +3848,6 @@ describe("Host renderer read authority", () => {
         mcpContent: message.mcpContent,
       },
     });
-    // 立即发还是排队由 Host 决定；界面不再替它断言当前轮次。
     expect(writes.at(-1)?.params).not.toHaveProperty("enqueue");
     expect(writes.at(-1)?.params).not.toHaveProperty("expectedTurnId");
     await call(services, "steer", message);
@@ -6476,3 +6475,202 @@ it("retains authorized Web capabilities across transient disconnect and updates 
     disposeHostReadServices(services);
   }
 });
+
+it.each([
+  "revision",
+  "same",
+  "choices",
+  "unknown",
+  "twice",
+  "profile",
+  "permissionMode",
+  "approvalTools",
+  "preapprovedTools",
+  "appendInstructions",
+  "selectedSkills",
+])(
+  "retries a pre-admission stale configuration only once and only for unchanged intent (%s)",
+  async (mode) => {
+    const configuration = { revision: 7, parameters: { reasoningEffort: "high" } };
+    const wire = transport({
+      ...observation,
+      thread: { ...observation.thread, desktop: { configuration } },
+    });
+    const writes: { revision: unknown; id?: string }[] = [];
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const base = await wire.factory(lifecycle);
+        return {
+          ...base,
+          identity: { ...base.identity, writeMethods: ["session.send"] },
+          transport: {
+            ...base.transport,
+            async request(method, params, context) {
+              return structuredClone(await base.transport.request(method, params, context));
+            },
+            async write(method, params, _context, id) {
+              expect(method).toBe("session.send");
+              expect(params).not.toHaveProperty("enqueue");
+              writes.push({ revision: params.expectedConfigRevision, id });
+              if (writes.length === 1 || mode === "twice") {
+                if (mode !== "same") configuration.revision++;
+                if (mode === "choices") configuration.parameters.reasoningEffort = "low";
+                if (mode === "profile")
+                  Object.assign(configuration, {
+                    profile: {
+                      id: "plan",
+                      revision: "2",
+                      displayName: "Plan",
+                      instructions: "Review",
+                    },
+                  });
+                if (mode === "selectedSkills")
+                  Object.assign(configuration, {
+                    selectedSkills: [{ id: "changed", revision: "1" }],
+                  });
+                if (
+                  [
+                    "permissionMode",
+                    "approvalTools",
+                    "preapprovedTools",
+                    "appendInstructions",
+                  ].includes(mode)
+                )
+                  Object.assign(configuration, {
+                    options: { [mode]: mode.endsWith("Tools") ? ["write"] : "changed" },
+                  });
+                throw Object.assign(Error("changed"), {
+                  code: "TARGET_CHANGED",
+                  submissionUnknown: mode === "unknown",
+                });
+              }
+              return {
+                admissionState: "accepted",
+                commandId: id,
+                turnId: "accepted",
+                threadId: "thread",
+              };
+            },
+          },
+        };
+      }),
+    );
+    try {
+      await until(services);
+      await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+      const requestId = crypto.randomUUID();
+      const result = call(services, "send", {
+        projectId: "alias",
+        threadId: "thread",
+        requestId,
+        text: "1",
+        enqueue: false,
+      });
+      if (mode === "revision") await expect(result).resolves.toMatchObject({ turnId: "accepted" });
+      else await expect(result).rejects.toBeTruthy();
+      const retries = mode === "revision" || mode === "twice";
+      expect(writes).toEqual(
+        (retries ? [7, 8] : [7]).map((revision) => ({ revision, id: requestId })),
+      );
+    } finally {
+      disposeHostReadServices(services);
+    }
+  },
+);
+
+it.each(["matching", "changed generation", "changed policy"])(
+  "preserves the original staged target without reselecting it (%s)",
+  async (mode) => {
+    const configuration = { revision: 7, options: { approvalTools: ["read"] } };
+    const native = {
+      ...observation,
+      thread: { ...observation.thread, desktop: { configuration } },
+    };
+    const wire = transport(native);
+    const write = vi.fn(
+      async (_method: string, _params: unknown, _context: unknown, id?: string) => ({
+        admissionState: "accepted",
+        commandId: id,
+        threadId: "thread",
+        turnId: "accepted",
+      }),
+    );
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const base = await wire.factory(lifecycle);
+        return {
+          ...base,
+          identity: { ...base.identity, writeMethods: ["session.send"] },
+          transport: {
+            ...base.transport,
+            write,
+            async request(method, params, context) {
+              if (method === "session.watch")
+                return {
+                  ...identity,
+                  ...context,
+                  subscriptionId: "watch",
+                  threadId: params.threadId,
+                  snapshot: native,
+                };
+              return base.transport.request(method, params, context);
+            },
+          },
+        };
+      }),
+    );
+    try {
+      await until(services);
+      await services.reads!.selectSession({ projectId: "alias", threadId: "thread" });
+      const dispatch = vi.fn();
+      const requestId = crypto.randomUUID();
+      const release = services.writes!.stageSend!(
+        "alias",
+        "thread",
+        requestId,
+        dispatch,
+        undefined,
+        false,
+        {
+          projectId: "alias",
+          generation: mode === "changed generation" ? "old" : "core-gen",
+          configuration: structuredClone(configuration),
+          steer: false,
+        },
+      );
+      try {
+        await services.reads!.selectSession(null);
+        if (mode === "changed policy") configuration.options.approvalTools = ["write"];
+        const result = call(services, "send", {
+          projectId: "alias",
+          threadId: "thread",
+          requestId,
+          text: "staged",
+        });
+        if (mode === "matching") {
+          await expect(result).resolves.toMatchObject({ turnId: "accepted" });
+          expect(dispatch).toHaveBeenCalledOnce();
+          expect(write.mock.calls.map(([method, params]) => [method, params])).toEqual([
+            [
+              "session.send",
+              expect.objectContaining({ threadId: "thread", expectedConfigRevision: 7 }),
+            ],
+          ]);
+        } else {
+          await expect(result).rejects.toMatchObject({
+            code: mode === "changed generation" ? "STALE_CONNECTION" : "RESYNC_REQUIRED",
+          });
+          expect(dispatch).not.toHaveBeenCalled();
+          expect(write).not.toHaveBeenCalled();
+        }
+        expect(wire.requests.filter((row) => row.method === "session.open")).toHaveLength(1);
+      } finally {
+        release();
+      }
+    } finally {
+      disposeHostReadServices(services);
+    }
+  },
+);

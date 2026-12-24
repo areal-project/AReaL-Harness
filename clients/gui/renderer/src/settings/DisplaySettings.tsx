@@ -13,6 +13,12 @@ import {
   SettingsSection,
   ShortcutCapture,
 } from "@areal/harness-ui/compositions";
+import { outcomeUnknown } from "../services.js";
+import {
+  safeReadPreferenceJson,
+  safeRemoveItem,
+  safeWritePreference,
+} from "../resilience/safeStorage.js";
 import { ThemeDiffPreview } from "./ThemeDiffPreview.js";
 import { currentErrorText } from "../errors/currentErrorText.js";
 import {
@@ -91,6 +97,41 @@ function CodeThemeSample({ theme }: { theme: CodePreviewTheme }) {
   );
 }
 
+export function FollowUpSetting({
+  busyEnter,
+  disabled,
+  onChange,
+}: {
+  busyEnter: unknown;
+  disabled: boolean;
+  onChange: (value: "queue" | "steer") => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <SettingsRow
+      label={t("settings.displaySettings.followUpBehavior")}
+      description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
+      control={
+        <SegmentedControl
+          ariaLabel={t("settings.displaySettings.followUpBehavior")}
+          items={[
+            { label: t("settings.displaySettings.queue"), value: "queue" },
+            { label: t("settings.displaySettings.steer"), value: "steer" },
+          ]}
+          value={busyEnter === "steer" || busyEnter === "queue" ? busyEnter : ""}
+          disabled={disabled}
+          onValueChange={(value) => {
+            if (value === "queue" || value === "steer") onChange(value);
+          }}
+        />
+      }
+    />
+  );
+}
+
+const followUpWriteKey = "areal-gui:settings:busyEnter:pending";
+type FollowUpWrite = { commandId?: string; value: "queue" | "steer" };
+
 export function GeneralSettings({
   settings = {},
   power,
@@ -125,6 +166,52 @@ export function GeneralSettings({
   const { t } = useI18n();
   const prefs = useApplicationPreferences();
   const shortcuts = useWorkspaceShortcuts();
+  const [savingFollowUp, setSavingFollowUp] = useState(false);
+  const [followUpFailed, setFollowUpFailed] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(() =>
+    safeReadPreferenceJson<FollowUpWrite | null>(
+      followUpWriteKey,
+      null,
+      (value): value is FollowUpWrite =>
+        !!value &&
+        typeof value === "object" &&
+        "value" in value &&
+        (value.value === "queue" || value.value === "steer"),
+    ),
+  );
+  const saving = useRef(false);
+  useEffect(() => {
+    // 同一选项已由资料库投影确认，无需重发原写入。
+    if (unconfirmed && settings.busyEnter === unconfirmed.value) {
+      safeRemoveItem(followUpWriteKey);
+      setUnconfirmed(null);
+    }
+  }, [settings.busyEnter, unconfirmed]);
+  const saveFollowUp = async (value: "queue" | "steer") => {
+    if (!connected || !action || saving.current || unconfirmed) return;
+    saving.current = true;
+    setSavingFollowUp(true);
+    setFollowUpFailed(false);
+    try {
+      await action("library", { operation: "settings", key: "busyEnter", value });
+    } catch (error) {
+      if (outcomeUnknown(error)) {
+        const commandId =
+          error &&
+          typeof error === "object" &&
+          "commandId" in error &&
+          typeof error.commandId === "string"
+            ? error.commandId
+            : undefined;
+        const pending = { value, commandId };
+        safeWritePreference(followUpWriteKey, JSON.stringify(pending));
+        setUnconfirmed(pending);
+      } else setFollowUpFailed(true);
+    } finally {
+      saving.current = false;
+      setSavingFollowUp(false);
+    }
+  };
   const [shortcutFailed, setShortcutFailed] = useState(false);
   const saveShortcut = (key: keyof typeof shortcuts, combo?: string) => {
     try {
@@ -339,24 +426,12 @@ export function GeneralSettings({
               </SettingsSelect>
             }
           />
-          <SettingsRow
-            label={t("settings.displaySettings.followUpBehavior")}
-            description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
-            control={
-              <SegmentedControl
-                ariaLabel={t("settings.displaySettings.followUpBehavior")}
-                items={[
-                  { label: t("settings.displaySettings.queue"), value: "queue" },
-                  { label: t("settings.displaySettings.steer"), value: "steer" },
-                ]}
-                value={prefs.followUp}
-                onValueChange={(val) =>
-                  setApplicationPreferences({
-                    followUp: val as "queue" | "steer",
-                  })
-                }
-              />
-            }
+          {unconfirmed && <p role="status">{t("settings.scoped.unknownOutcomeNotice")}</p>}
+          {followUpFailed && <p role="alert">{t("settings.unsavedChanges.saveFailedTryAgain")}</p>}
+          <FollowUpSetting
+            busyEnter={settings.busyEnter}
+            disabled={!connected || !action || savingFollowUp || !!unconfirmed}
+            onChange={saveFollowUp}
           />
         </SettingsGroupCard>
       </SettingsSection>

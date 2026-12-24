@@ -523,10 +523,30 @@ try {
   checks.push(
     "pause confirmed before main Composer editing; save/cancel restores body, original File and Skill tag; queued blob URL, position, model/mode retained",
   );
-  // 原暂停状态与外部变更：不覆盖新 revision、不自动恢复外部状态。
+  // 暂停只保留为服务状态。用真实外部写入模拟已暂停队列，等对应版本投影后再从行菜单编辑。
+  const setExternalPause = async (paused) => {
+    const before = queue(await state());
+    assert.equal(before.paused, !paused);
+    const result = await call("queueEdit", {
+      projectId: pid,
+      threadId: tid,
+      operation: paused ? "pause" : "resume",
+      expectedRevision: before.revision,
+    });
+    assert.ok(result.revision > before.revision);
+    await until(
+      (s) => queue(s)?.revision === result.revision && queue(s).paused === paused,
+      "external pause state and revision projected",
+    );
+    assert.equal((await call("queue", { projectId: pid, threadId: tid })).paused, paused);
+    assert.equal(await page.locator(".composer-queue-pause").count(), 0);
+    assert.doesNotMatch(await page.locator(".composer-queue").innerText(), /队列已暂停|继续队列/);
+  };
   await more("1");
-  await page.getByRole("menuitem", { name: "暂停队列", exact: true }).click();
-  await until((s) => queue(s).paused, "user paused");
+  await page.getByRole("menuitem", { name: "编辑消息", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitem", { name: /暂停队列|继续队列/ }).count(), 0);
+  await page.keyboard.press("Escape");
+  await setExternalPause(true);
   await startEdit("1");
   await input().fill("未提交外部冲突");
   const changed = queue(await state());
@@ -564,13 +584,7 @@ try {
   );
   // 在真实 Host 传输上丢弃已完成响应，原 requestId 留给显式对账。
   queueFaults.calls.length = 0;
-  await call("queueEdit", {
-    projectId: pid,
-    threadId: tid,
-    operation: "resume",
-    expectedRevision: queue(await state()).revision,
-  });
-  await page.locator(".composer-queue-pause").waitFor({ state: "hidden" });
+  await setExternalPause(false);
   dropQueueReply("pause");
   await more("2 外部更新");
   await page.getByRole("menuitem", { name: "编辑消息", exact: true }).click();
@@ -607,13 +621,7 @@ try {
   checks.push(
     "pause/resume lost accepted responses reconcile automatically; actual Host WebSocket disconnect preserves edit and disables save until reconnect",
   );
-  await call("queueEdit", {
-    projectId: pid,
-    threadId: tid,
-    operation: "pause",
-    expectedRevision: queue(await state()).revision,
-  });
-  await page.locator(".composer-queue-pause").waitFor();
+  await setExternalPause(true);
   await startEdit("2 外部更新");
   await input().fill("2 对账更新");
   dropQueueReply("update");

@@ -27,5 +27,14 @@
     "row": "#popup-anchor-examples .sidebar-custom-section-heading",
     "trigger": "button[aria-haspopup=\"menu\"]",
     "leave": "[data-testid=\"popup-anchor-leave\"]"
+  },
+  {
+    "id": "composer-queue-row-more",
+    "page": "ui-library",
+    "source": "renderer/src/ComposerQueue.tsx",
+    "triggerName": "DropdownMenuTrigger",
+    "row": "#popup-anchor-examples .composer-queue-row",
+    "trigger": "button[aria-haspopup=\"menu\"]",
+    "leave": "[data-testid=\"popup-anchor-leave\"]"
   }
 ]

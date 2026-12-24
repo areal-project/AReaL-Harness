@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import {
   UI_FONTS,
   CODE_FONTS,
@@ -42,11 +42,21 @@ export function subscribeApplicationPreferences(listener: () => void): () => voi
     listeners.delete(listener);
   };
 }
+export const FollowUpContext = createContext<unknown>(undefined);
+export function followUpPreference(busyEnter: unknown, fallback: ApplicationSettings["followUp"]) {
+  return busyEnter === "queue" || busyEnter === "steer" ? busyEnter : fallback;
+}
 export function useApplicationPreferences() {
-  return useSyncExternalStore(
+  const busyEnter = useContext(FollowUpContext);
+  const preferences = useSyncExternalStore(
     subscribeApplicationPreferences,
     getApplicationPreferences,
     getApplicationPreferences,
+  );
+  const followUp = followUpPreference(busyEnter, preferences.followUp);
+  return useMemo(
+    () => (followUp === preferences.followUp ? preferences : { ...preferences, followUp }),
+    [preferences, followUp],
   );
 }
 // One effective motion preference serves CSS and Web Animations/scrolling.

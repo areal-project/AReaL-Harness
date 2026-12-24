@@ -1,12 +1,4 @@
-import {
-  ActionButton,
-  Badge,
-  Button,
-  EmptyState,
-  FeedbackNotice,
-  Input,
-  SegmentedControl,
-} from "@areal/ui-web";
+import { ActionButton, Badge, Button, EmptyState, FeedbackNotice, Input } from "@areal/ui-web";
 import { applyThemeWithoutTransitions } from "@areal/ui-web/theme";
 import { SettingsGroupCard, SettingsRow, SettingsSection } from "@areal/harness-ui/compositions";
 import { Activity } from "lucide-react";
@@ -32,7 +24,7 @@ import type {
   Snapshot,
 } from "../services.js";
 import { modelRecord, outcomeUnknown, readLibraryRequest } from "../services.js";
-import { AppearanceSettings } from "./DisplaySettings.js";
+import { AppearanceSettings, FollowUpSetting } from "./DisplaySettings.js";
 import { NotificationSettings } from "./NotificationSettings.js";
 import { SettingsBadge, SettingsSelect, SettingsSwitch } from "./SettingsPageParts.js";
 import {
@@ -558,21 +550,10 @@ function ScopedGeneralPage({
               />
             }
           />
-          <SettingsRow
-            label={t("settings.displaySettings.followUpBehavior")}
-            description={t("settings.displaySettings.howNewMessagesAreSentWhileRunning")}
-            control={
-              <SegmentedControl
-                ariaLabel={t("settings.displaySettings.followUpBehavior")}
-                items={[
-                  { label: t("settings.displaySettings.queue"), value: "queue" },
-                  { label: t("settings.displaySettings.steer"), value: "steer" },
-                ]}
-                value={settings.busyEnter === "steer" ? "steer" : "queue"}
-                disabled={!canWriteLibrary || savingKey !== null || isControlLocked("busyEnter")}
-                onValueChange={(value) => void saveLibrary("busyEnter", value)}
-              />
-            }
+          <FollowUpSetting
+            busyEnter={settings.busyEnter}
+            disabled={!canWriteLibrary || savingKey !== null || isControlLocked("busyEnter")}
+            onChange={(value) => void saveLibrary("busyEnter", value)}
           />
         </SettingsGroupCard>
       </SettingsSection>
