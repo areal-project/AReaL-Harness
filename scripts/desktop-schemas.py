@@ -1,7 +1,7 @@
 """临时生成全部桌面 schema 后比较或原子替换，失败不截断已提交契约。"""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import importlib.util
@@ -58,6 +58,9 @@ def ci_cache_root(root):
         directory = home / "areal-harness/ci" / slug
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        # 已有目录在沙箱中可能只读，实际创建、写入和删除一次。
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".probe-") as probe:
+            probe.write(b"1")
     except OSError:
         return fallback
     return directory
@@ -200,7 +203,22 @@ def schema_executables(prebuilt_dir):
     if prebuilt_dir is not None:
         yield resolve_prebuilt_executables(prebuilt_dir)
         return
-    cache = ci_cache_root(ROOT) / "schema-bin-cache"
+    directory = ci_cache_root(ROOT)
+    fallback = ROOT / "target/ci"
+    # 只在获取生成器时回退。交给调用者后的校验失败不能重试或吞掉。
+    with ExitStack() as stack:
+        try:
+            binaries = stack.enter_context(cached_generators(directory))
+        except OSError:
+            if directory == fallback:
+                raise
+            binaries = stack.enter_context(cached_generators(fallback))
+        yield binaries
+
+
+@contextmanager
+def cached_generators(directory):
+    cache = directory / "schema-bin-cache"
     cache.mkdir(parents=True, exist_ok=True)
     # 持锁直至三个生成进程都已退出，防止并发清理正在使用的版本。
     with (cache / ".lock").open("a") as lock:

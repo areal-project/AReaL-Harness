@@ -86,6 +86,44 @@ class SchemaArtifactTests(unittest.TestCase):
             with patch.object(Path, "mkdir", side_effect=PermissionError):
                 self.assertEqual(schemas.ci_cache_root(first), first / "target/ci")
 
+    def test_existing_read_only_cache_falls_back_to_local_directory(self):
+        root = self.cache / "repo"
+        root.mkdir()
+        self.cache.chmod(0o555)
+        try:
+            if os.access(self.cache, os.W_OK):
+                self.enterContext(
+                    patch.object(tempfile, "NamedTemporaryFile", side_effect=PermissionError)
+                )
+            self.assertEqual(schemas.ci_cache_root(root), root / "target/ci")
+        finally:
+            self.cache.chmod(0o755)
+
+    def test_shared_cache_errors_retry_locally_only_before_yield(self):
+        root = self.cache / "repo"
+        shared = self.cache / "schema-bin-cache"
+        shared.mkdir()
+        lock = shared / ".lock"
+        lock.mkdir()
+        self.enterContext(patch.object(schemas, "ROOT", root))
+        self.enterContext(patch.object(schemas, "schema_fingerprint", return_value="a" * 64))
+
+        def build(directory):
+            for _, example, *_ in schemas.GENERATORS:
+                _write_executable(directory / example, "#!/bin/sh\nexit 0\n")
+
+        self.enterContext(patch.object(schemas, "build_generators", side_effect=build))
+        local = (root / "target/ci").resolve()
+        with schemas.schema_executables(None) as binaries:
+            self.assertTrue(all(path.is_relative_to(local) for path in binaries.values()))
+        lock.rmdir()
+        with patch.object(os, "replace", side_effect=PermissionError):
+            with schemas.schema_executables(None) as binaries:
+                self.assertTrue(all(path.is_relative_to(local) for path in binaries.values()))
+        with self.assertRaisesRegex(PermissionError, "verification failed"):
+            with schemas.schema_executables(None):
+                raise PermissionError("verification failed")
+
     def test_atomic_output_never_exposes_partial_writes(self):
         path = self.cache / "receipt.json"
 

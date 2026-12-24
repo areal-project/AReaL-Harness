@@ -28,6 +28,7 @@ ci_scope = load("ci-scope")
 schemas = load("desktop-schemas")
 rust_lexer = load("check-fault-isolation-gates")
 preflight = load("ci-preflight")
+is_source_input_path = load("package").is_source_input_path
 changed_paths = ci_scope.changed_paths
 input_key = ci_scope.input_key
 
@@ -277,12 +278,14 @@ GUI_ROOTS = (
 )
 RUST_ROOTS = ("core/", "runtime/", "clients/cli/", "clients/tui/", "clients/client-core/")
 CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
-MANIFEST_SCRIPTS = {
-    "scripts/ci-scope.py",
-    "scripts/check-journeys.py",
-    "scripts/tests/test_ci_contracts.py",
-    "scripts/tests/test_architecture_journeys.py",
-}
+RUST_EXTERNAL_ROOTS = (
+    "upstream/schemas/",
+    "docs/guides/programmatic-tools",
+    "schemas/",
+    "clients/gui/packages/workbench/",
+    "tests/fixtures/",
+    "tests/support/",
+)
 
 
 def crate_inputs(name, packages):
@@ -304,39 +307,64 @@ def crate_inputs(name, packages):
 
 
 def check_input(name, path, crates):
-    cargo = path in CARGO_FILES or path.startswith(("rust-toolchain", ".cargo/"))
-    if crates is not None:
-        if cargo or path.startswith(
-            crates + ("upstream/schemas/", "docs/guides/programmatic-tools")
-        ):
+    filename = path.rsplit("/", 1)[-1]
+    cargo = filename in CARGO_FILES or path.startswith(("rust-toolchain", ".cargo/"))
+    # Cargo 元数据只给出 crate 依赖。宏嵌入、外部测试夹具及 Server 构建脚本另读仓库文件。
+    if crates is not None or name == "rust-lint":
+        roots = RUST_ROOTS if crates is None else crates
+        if cargo or path.startswith(roots + RUST_EXTERNAL_ROOTS) or path == "scripts/install.py":
+            return True
+        if (name == "rust-lint" or "core/server/" in roots) and is_source_input_path(path):
             return True
         if name == "schema":
-            return path.startswith(("schemas/", "clients/gui/packages/")) or path in {
+            return path.startswith("clients/gui/packages/") or path in {
                 "Makefile",
                 "scripts/desktop-schemas.py",
                 "scripts/ci-rust-tools.py",
                 "scripts/ci-scope.py",
+                "scripts/check-journeys.py",
             }
-        return name.startswith("push-test:") and path == ".config/nextest.toml"
+        if name != "rust-lint":
+            return name.startswith("push-test:") and path.startswith(".config/")
     if name in {"rust-lint", "format"}:
-        # make lint 和 fmt-check 还会执行 Ruff，不能遗漏 Python 输入。
+        # make lint 和 fmt-check 还会执行 Ruff，配置和忽略规则也参与文件选择。
         if (
             cargo
             or path.startswith(RUST_ROOTS)
-            or path in {"Makefile", "clippy.toml", "rustfmt.toml", "pyproject.toml", "uv.lock"}
+            or path in {"Makefile", "uv.lock", ".python-version"}
+            or filename in {"pyproject.toml", "ruff.toml", ".ruff.toml", ".gitignore", ".ignore"}
+            or path.startswith(("scripts/", "tests/"))
+            and path.endswith((".py", ".pyi", ".ipynb", ".rs"))
         ):
             return True
-        if path.startswith(("scripts/", "tests/")) and path.endswith((".py", ".pyi")):
-            return True
-        if name == "format":
-            return (
-                path.startswith(("examples/", "scripts/"))
-                and path.endswith(".mjs")
-                or path in {"package.json", "package-lock.json", ".prettierrc.json"}
-            )
-        return path.startswith(("upstream/schemas/", "docs/guides/programmatic-tools"))
+        if name == "rust-lint":
+            return filename in {"clippy.toml", ".clippy.toml"}
+        return (
+            path.startswith(("examples/", "scripts/"))
+            and path.endswith(".mjs")
+            or filename.startswith((".prettierrc", "prettier.config."))
+            or filename
+            in {
+                "package.json",
+                "package-lock.json",
+                ".prettierignore",
+                ".editorconfig",
+                "rustfmt.toml",
+                ".rustfmt.toml",
+                ".npmrc",
+            }
+        )
     if name in GUI_CHECKS or name == "host-protocol":
-        if path.startswith(GUI_ROOTS) or path in {"pnpm-lock.yaml", ".node-version", "Makefile"}:
+        if path.startswith(GUI_ROOTS) or path in {
+            "pnpm-lock.yaml",
+            ".node-version",
+            "Makefile",
+            "package.json",
+            "package-lock.json",
+            ".npmrc",
+            ".gitignore",
+            ".editorconfig",
+        }:
             return True
         if name == "host-protocol":
             return (
@@ -345,7 +373,11 @@ def check_input(name, path, crates):
                 or (path.startswith("scripts/") and "protocol" in path)
             )
         if name == "gui-manifest-fast":
-            return path in MANIFEST_SCRIPTS
+            return path.startswith(("scripts/", ".github/"))
+        if name == "gui-health":
+            return path.startswith(("core/host/src/", "core/app-server/src/"))
+        if name == "workbench-core-boundary":
+            return path == "services/workbench" or path.startswith("services/workbench/")
         return name == "gui-design-contracts" and path in {
             "clients/nsh/ui-kit/tokens.ts",
             "clients/nsh/theme.json",
@@ -364,14 +396,11 @@ def check_input(name, path, crates):
         )
     if name == "architecture-boundary":
         return (
-            path
-            in {"scripts/check-architecture.py", "schemas/architecture-manifest.json", *CARGO_FILES}
-            or path.endswith("/Cargo.toml")
+            cargo
+            or path in {"scripts/check-architecture.py", "schemas/architecture-manifest.json"}
+            or path.startswith(RUST_ROOTS)
             or path.startswith(
                 (
-                    "core/",
-                    "runtime/",
-                    "clients/client-core/",
                     "clients/gui/renderer/src/",
                     "clients/gui/app/src/",
                     "clients/gui/packages/client/src/node/",
@@ -389,14 +418,7 @@ def check_input(name, path, crates):
             "clients/gui/scripts/test-manifest.json",
             "docs/design/recovery-verification-map.md",
         } or path.startswith(".agents/skills/verify-areal-harness/features/")
-    if name == "gate-delta":
-        return path.endswith(".rs") or path in {
-            ci_scope.BUNDLE_BUDGET,
-            ci_scope.READING_P0,
-            "scripts/check-gate-delta.py",
-            "scripts/check-fault-isolation-gates.py",
-            "scripts/ci-scope.py",
-        }
+    # gate-delta 的 git diff -M 在全仓匹配重命名，候选不限于 Rust 文件。
     return True
 
 
@@ -407,7 +429,10 @@ class ShadowReceipts:
         self.root = root
         self.directory = schemas.ci_cache_root(root) / "shadow-receipts"
         self.head = plan["source"]["headRevision"]
-        self.base = plan.get("comparisonBase", plan["source"]["baseRevision"])
+        base = plan.get("comparisonBase", plan["source"]["baseRevision"])
+        self.base = ci_scope.resolve_commit(root, base) if base else None
+        # PR 合并检出时，实际 HEAD 是 sourceRevision，可能不同于分支头。
+        self.head_equals_base = plan["source"].get("sourceRevision", self.head) == self.base
         self.summary = dict(
             mode="shadow", evaluated=0, wouldSkipCount=0, falseSkipCount=0, potentialSavedMs=0
         )
@@ -423,21 +448,30 @@ class ShadowReceipts:
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
                 # 无法解析局部闭包时保守地纳入整个工作树。
                 pass
-        # 文档链接与旅程路径匹配还依赖被引用文件是否纳入 Git。
-        self.tracked = ci_scope.git(root, "ls-files", "--cached", "-z")
-        names = self.tracked + ci_scope.git(
-            root, "ls-files", "--others", "--exclude-standard", "-z"
-        )
-        for raw in sorted(set(names.split(b"\0")) - {b""}):
+        # 基准比较还读取暂存区。按路径保留索引条目，避免无关文件影响 GUI 检查。
+        self.index = {}
+        for row in ci_scope.git(root, "ls-files", "--stage", "-z").split(b"\0"):
+            if row:
+                metadata, raw = row.split(b"\t", 1)
+                self.index[raw] = self.index.get(raw, b"") + metadata + b"\0"
+        self.tracked = b"\0".join(sorted(self.index))
+        self.workbench_exists = (root / "services/workbench").exists()
+        existing = hashlib.sha256()
+        others = ci_scope.git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        for raw in sorted(set(self.index).union(others.split(b"\0")) - {b""}):
             name = os.fsdecode(raw)
             path = root / name
             if path.is_symlink():
                 content = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+                if path.exists():
+                    existing.update(raw + b"\0")
             elif path.is_file():
                 content = preflight.digest(path)
+                existing.update(raw + b"\0")
             else:
                 content = "missing"
             self.inputs[name] = raw + b"\0" + content.encode() + b"\0"
+        self.existing_paths = existing.digest()
         self.digests = {}
 
     def input_digest(self, item):
@@ -448,12 +482,19 @@ class ShadowReceipts:
             for path, entry in self.inputs.items():
                 if check_input(name, path, crates):
                     digest.update(entry)
+                    if item.get("requiresComparisonBase"):
+                        digest.update(self.index.get(os.fsencode(path), b"untracked\0"))
             if name in {"docs", "journey-registry"}:
                 digest.update(self.tracked)
+            if name == "docs":
+                # 非 Markdown 链接只检查目标存在性，未暂存删除不会改变 Git 清单。
+                digest.update(self.existing_paths)
+            if name == "workbench-core-boundary":
+                digest.update(bytes([self.workbench_exists]))
             self.digests[name] = digest.hexdigest()
         key = [name, item["command"], self.digests[name], sys.platform, item.get("expectedTests")]
         if item.get("requiresComparisonBase"):
-            key.append(self.base)
+            key.extend([self.base, self.head_equals_base])
         return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
     def predict(self, item):
