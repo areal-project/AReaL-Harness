@@ -793,6 +793,7 @@ def run_plan(
     dependencies=(),
     platform=None,
     metadata=None,
+    shadow=None,
 ):
     if (output / "report.json").exists():
         raise ValueError("refusing to overwrite an existing verification attempt")
@@ -831,6 +832,8 @@ def run_plan(
         ),
         "startedAt": datetime.now(timezone.utc).isoformat(),
     }
+    if shadow is not None:
+        report["shadowSummary"] = shadow.summary
     started = time.monotonic()
     if metadata is not None:
         write_report(
@@ -846,6 +849,7 @@ def run_plan(
     for item in selected:
         if platform not in item["platforms"]:
             continue
+        prediction = shadow.predict(item) if shadow is not None else None
         began = time.monotonic()
         result = {
             "id": item["id"],
@@ -1083,6 +1087,8 @@ def run_plan(
         result["completedAt"] = datetime.now(timezone.utc).isoformat()
         if result["status"] != "passed" and "firstFailureAt" not in report:
             report["firstFailureAt"] = result["completedAt"]
+        if prediction is not None:
+            shadow.record(prediction, result)
         previous[item["id"]] = result
         results.append(result)
         report.pop("activeItem", None)

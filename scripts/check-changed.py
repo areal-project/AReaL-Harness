@@ -1,12 +1,16 @@
 """从本地与 CI 共用的计划运行快检；完整验收由 preflight 执行。"""
 
 import argparse
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -221,6 +225,124 @@ def select_checks(plan, phase, failures):
         names = expanded
 
 
+class ShadowReceipts:
+    """同次计划只读取一次工作树。预测永不参与选检或通过判定。"""
+
+    def __init__(self, root, plan, selected):
+        self.root = root
+        self.directory = root / "target/ci/shadow-receipts"
+        self.head = plan["source"]["headRevision"]
+        self.base = plan.get("comparisonBase", plan["source"]["baseRevision"])
+        self.summary = dict(
+            mode="shadow", evaluated=0, wouldSkipCount=0, falseSkipCount=0, potentialSavedMs=0
+        )
+        self.inputs = {}
+        self.packages = {}
+        if any(item["id"].startswith("push-test:") for item in selected):
+            try:
+                self.packages = ci_scope.cargo_local_inputs(root)
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+                # 无法解析局部闭包时保守地纳入整个工作树。
+                pass
+        names = ci_scope.git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        for raw in sorted(set(names.split(b"\0")) - {b""}):
+            name = os.fsdecode(raw)
+            path = root / name
+            if path.is_symlink():
+                content = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+            elif path.is_file():
+                content = preflight.digest(path)
+            else:
+                content = "missing"
+            self.inputs[name] = raw + b"\0" + content.encode() + b"\0"
+        self.digests = {}
+
+    def input_digest(self, item):
+        name = item["id"]
+        package = name.removeprefix("push-test:") if name.startswith("push-test:") else None
+        owner = (
+            package
+            if package in self.packages
+            else "gui"
+            if item["group"].startswith("gui-")
+            else "all"
+        )
+        if owner not in self.digests:
+            digest = hashlib.sha256()
+            if owner in self.packages:
+                dependencies = set(self.packages[owner])
+                if owner == "areal-cli":
+                    for sibling in (
+                        "areal-runtime",
+                        "areal-runtime-fs",
+                        "areal-runtime-exec-native",
+                    ):
+                        dependencies.update(self.packages.get(sibling, ()))
+                unrelated = tuple(set().union(*self.packages.values()) - dependencies)
+            for path, entry in self.inputs.items():
+                if owner in self.packages and path.startswith(unrelated):
+                    continue
+                if owner == "gui" and not (
+                    ci_scope.impact([path])["health"]
+                    or path.startswith(("clients/gui/", "design/", "scripts/"))
+                ):
+                    continue
+                digest.update(entry)
+            self.digests[owner] = digest.hexdigest()
+        key = [name, item["command"], self.digests[owner], sys.platform, item.get("expectedTests")]
+        if item.get("requiresComparisonBase"):
+            key.append(self.base)
+        return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+
+    def predict(self, item):
+        digest = self.input_digest(item)
+        path = self.directory / (re.sub(r"[^a-zA-Z0-9_.-]", "_", item["id"]) + ".json")
+        try:
+            prior = json.loads(path.read_text())
+        except (OSError, ValueError):
+            prior = None
+        hit = (
+            isinstance(prior, dict)
+            and prior.get("status") == "passed"
+            and prior.get("inputDigest") == digest
+        )
+        return path, digest, hit
+
+    def record(self, prediction, result):
+        path, digest, hit = prediction
+        passed = result["status"] == "passed"
+        saved = result["elapsedMs"] if hit and passed else 0
+        result["shadowReceipt"] = dict(
+            mode="shadow",
+            inputDigest=digest,
+            wouldSkip=hit,
+            actualStatus=result["status"],
+            falseSkip=hit and not passed,
+            potentialSavedMs=saved,
+        )
+        self.summary["evaluated"] += 1
+        self.summary["wouldSkipCount"] += int(hit)
+        self.summary["falseSkipCount"] += int(hit and not passed)
+        self.summary["potentialSavedMs"] += saved
+        if any(os.getenv(key, "").lower() == "true" for key in ("CI", "GITHUB_ACTIONS")):
+            return
+        receipt = dict(
+            inputDigest=digest,
+            status=result["status"],
+            headSha=self.head,
+            recordedAt=result["completedAt"],
+            elapsedMs=result["elapsedMs"],
+        )
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.directory) as stage:
+                pending = Path(stage) / path.name
+                pending.write_text(json.dumps(receipt) + "\n")
+                pending.replace(path)
+        except OSError as error:
+            print(f"Shadow receipt unavailable: {error}", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -251,7 +373,12 @@ def main(argv=None):
     if args.plan:
         return 0
     output = ROOT / "target/ci/changed" / str(time.time_ns())
-    report = preflight.run_plan(plan, ROOT, selected, output)
+    try:
+        shadow = ShadowReceipts(ROOT, plan, selected)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"Shadow inputs unavailable: {error}", file=sys.stderr)
+        shadow = None
+    report = preflight.run_plan(plan, ROOT, selected, output, shadow=shadow)
     print(
         json.dumps(
             {
