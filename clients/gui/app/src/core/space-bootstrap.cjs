@@ -56,6 +56,16 @@ async function commandAsync(binary, args, env) {
   return JSON.parse(stdout);
 }
 
+/** @param {unknown} error */
+function spaceErrorCode(error) {
+  if (!(error instanceof Error && "stdout" in error && typeof error.stdout === "string")) return;
+  try {
+    return JSON.parse(error.stdout)?.error?.code;
+  } catch {
+    return;
+  }
+}
+
 /** 仅 CLI 校验过的活动空间可影响原生启动路径。
  * @param {import('electron').App} app
  * @param {NodeJS.ProcessEnv} env
@@ -159,14 +169,25 @@ async function prepareUpgrade(options) {
     "--source-host-home",
     options.hostHome,
   ];
-  // 只有 CLI 明确返回 blocked 才能邀请创建空间。执行失败不能冒充升级建议。
-  const status = await commandAsync(options.binary, ["preflight", ...source], process.env);
+  const chinese = options.app.getLocale().toLowerCase().startsWith("zh");
+  let status;
+  try {
+    status = await commandAsync(options.binary, ["preflight", ...source], process.env);
+  } catch (error) {
+    if (spaceErrorCode(error) === "SPACE_IDENTITY_CONFLICT")
+      throw new Error(
+        chinese
+          ? "无法验证数据目录，请检查目录路径、所有者和权限后重试。"
+          : "Cannot verify the data directories. Check their paths, ownership and permissions, then try again.",
+      );
+    // 只有 CLI 明确返回 blocked 才能邀请创建空间。
+    throw error;
+  }
   if (status?.kind === "normal") {
     return false;
   }
   if (!["upgradeRequired", "blocked"].includes(status?.kind))
     throw new Error("Upgrade status is unavailable");
-  const chinese = options.app.getLocale().toLowerCase().startsWith("zh");
   const choice = await options.dialog.showMessageBox({
     type: "info",
     message: chinese ? "开始使用新版" : "Start using the new version",

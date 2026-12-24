@@ -84,6 +84,18 @@ function readPendingReset() {
       typeof value.expectedRevision === "string",
   );
 }
+function validBaseUrl(value: string) {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    ["http:", "https:"].includes(url.protocol) &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash
+  );
+}
+
 export function ModelSettings({
   action,
   subscription,
@@ -193,8 +205,7 @@ export function ModelSettings({
   );
   let discoveryConnection: DiscoveryConnection | null = null;
   if (provider && ["chatCompletions", "responses"].includes(provider.protocol)) {
-    const url = URL.canParse(provider.baseUrl) ? new URL(provider.baseUrl) : null;
-    if (url) {
+    if (validBaseUrl(provider.baseUrl)) {
       const credential: DiscoveryConnection["credential"] | null =
         authentication === "none"
           ? { kind: "none" }
@@ -207,14 +218,7 @@ export function ModelSettings({
                   expectedRevision: draft?.basedOnRevision ?? state.value.revision,
                 }
               : null;
-      if (
-        credential &&
-        ["http:", "https:"].includes(url.protocol) &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash
-      )
+      if (credential)
         discoveryConnection = {
           protocol: provider.protocol,
           baseUrl: provider.baseUrl,
@@ -236,6 +240,7 @@ export function ModelSettings({
       ...patch,
       basedOnRevision: draft?.basedOnRevision ?? state.value?.revision,
     });
+    setError("");
     setMessage("");
   };
   const editConnection = (patch: Data) => {
@@ -260,6 +265,8 @@ export function ModelSettings({
   const choose = (id: string) => navigate(() => select({ id }));
   const save = async (candidate = provider, apiKey = key) => {
     if (!candidate) throw new UiMessageError({ id: "settings.modelSettings.noProviderToSave" });
+    if (!validBaseUrl(candidate.baseUrl))
+      throw new UiMessageError({ id: "settings.modelProvider.invalidBaseUrl" });
     let result: Data;
     try {
       result = await api({
@@ -841,7 +848,6 @@ export function ModelSettings({
                         editConnection({
                           authentication: value as "apiKey" | "none",
                         });
-                        setError("");
                         if (value === "none") setKey(undefined);
                       }}
                     >
@@ -971,6 +977,7 @@ export function ModelSettings({
                           variant="secondary"
                           disabled={!discoveryConnection || discovery.state.kind === "loading"}
                           onClick={() => {
+                            setError("");
                             setChecked([]);
                             discovery.refresh();
                           }}

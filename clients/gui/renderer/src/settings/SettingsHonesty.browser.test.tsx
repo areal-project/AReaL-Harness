@@ -465,11 +465,8 @@ test("a failed schedule refresh exposes a read-only retry even after a successfu
   }
 });
 
-test.each([
-  ["invalid", true],
-  ["https://example.com", false],
-] as const)("discovery admission checks the provider address %s", async (baseUrl, disabled) => {
-  const action = vi.fn().mockResolvedValue({
+function providerList(baseUrl: string) {
+  return {
     data: [
       {
         id: "provider",
@@ -483,7 +480,14 @@ test.each([
       },
     ],
     revision: "r",
-  });
+  };
+}
+
+test.each([
+  ["invalid", true],
+  ["https://example.com", false],
+] as const)("discovery admission checks the provider address %s", async (baseUrl, disabled) => {
+  const action = vi.fn().mockResolvedValue(providerList(baseUrl));
   const { host, dispose } = render(<ModelSettings action={action} subscription={{}} />);
   try {
     await vi.waitFor(() =>
@@ -502,8 +506,67 @@ test.each([
   }
 });
 
-function editText(input: HTMLTextAreaElement, value: string) {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
+test.each(["edit", "discover", "add"])("provider validation clears on %s", async (step) => {
+  const action = vi.fn().mockImplementation(async (_, request) => {
+    if (request.operation === "discover") return { models: ["local-demo"] };
+    if (request.operation === "save") throw new Error("save rejected");
+    return providerList("https://example.com");
+  });
+  const { host, dispose } = render(<ModelSettings action={action} subscription={{}} />);
+  const alert = () => host.querySelector('[role="alert"]');
+  const button = (label: RegExp) =>
+    Array.from(host.querySelectorAll("button")).find((item) => label.test(item.textContent))!;
+  const save = async () => {
+    const submit = () =>
+      host.querySelector<HTMLButtonElement>(".provider-save-buttons button:last-child")!;
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    submit().click();
+    await vi.waitFor(() => {
+      expect(submit().disabled).toBe(false);
+      expect(alert()).toBeTruthy();
+    });
+  };
+  try {
+    const url = await vi.waitFor(() => {
+      const input = host.querySelector<HTMLInputElement>('[aria-label="Base URL"]');
+      expect(input).toBeTruthy();
+      return input!;
+    });
+    if (step === "edit") {
+      editText(url, "invalid");
+      await save();
+      expect(alert()?.textContent).toMatch(/请输入有效的 Base URL|Enter a valid Base URL/);
+      expect(action).not.toHaveBeenCalledWith(
+        "providers",
+        expect.objectContaining({ operation: "save" }),
+      );
+    }
+    editText(url, "https://example.com/v1");
+    await vi.waitFor(() => expect(button(/获取模型|Fetch models/).disabled).toBe(false));
+    if (step === "edit") expect(alert()).toBeNull();
+    if (step === "discover") await save();
+    button(/获取模型|Fetch models/).click();
+    await vi.waitFor(() =>
+      expect(host.querySelector(".provider-discovered-models")?.textContent).toContain(
+        "local-demo",
+      ),
+    );
+    expect(alert()).toBeNull();
+    if (step === "add") await save();
+    host.querySelector<HTMLElement>('.provider-discovered-models [role="checkbox"]')!.click();
+    await vi.waitFor(() => expect(button(/添加所选模型|Add selected models/).disabled).toBe(false));
+    button(/添加所选模型|Add selected models/).click();
+    await vi.waitFor(() =>
+      expect(host.querySelector(".provider-model-row")?.textContent).toContain("local-demo"),
+    );
+    expect(alert()).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+function editText(input: HTMLTextAreaElement | HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
