@@ -2854,6 +2854,100 @@ class CiContracts(unittest.TestCase):
                     )
                     self.assertTrue(gate.validate(plan, [], groups, ("run", "2"), event_name=name))
 
+    def test_non_gui_pr_selection_and_gate(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        source = {
+            "baseRevision": "base",
+            "sourceRevision": "merge",
+            "headRevision": "head",
+            "inputHash": "inputs",
+        }
+        relay = {"gui-portable-build", "gui-web-core-build", "relay", "linux-core-contracts"}
+        full = scope.WORKFLOW_GROUPS["gui"] - scope.ALL_MACOS_GROUPS
+        for path, expected in (
+            ("services/remote-relay/package-lock.json", relay),
+            ("services/remote-relay/src/server.mjs", relay),
+            ("core/engine/tests/http_model.rs", set()),
+            ("clients/cli/tests/host_lifecycle.rs", set()),
+            ("PRODUCT.md", set()),
+            (".agents/skills/testing/SKILL.md", set()),
+            ("clients/gui/renderer/src/Composer.tsx", full),
+            ("clients/gui/AGENTS.md", full),
+            ("core/host/src/gateway/send.rs", full),
+            ("runtime/client/tests/example.rs", full),
+            ("core/engine/tests/nested/Cargo.toml", full),
+            ("core/test-support/tests/helper.rs", full),
+        ):
+            with self.subTest(path=path):
+                plan = scope.build_plan([path], source, manifest, trusted_pr=True)
+                groups = {i["group"] for i in plan["items"]}
+                self.assertEqual(groups & full, expected)
+                items = {i["id"]: i for i in plan["items"]}
+                self.assertTrue(all(set(i["dependsOn"]) <= items.keys() for i in items.values()))
+                if path.startswith("services/remote-relay/"):
+                    self.assertEqual(items["relay-contracts"]["command"][-1], "test:remote-relay")
+                    self.assertIn("node-24.2.0", items["relay-contracts"]["requires"])
+                    self.assertIn("relay-install", items)
+                    self.assertEqual(
+                        items["linux-core-contracts"]["expectedTests"]["linux"],
+                        ["test:host-protocol-conformance"],
+                    )
+                    if path.endswith("package-lock.json"):
+                        self.assertIn("dependency-audit", items)
+                if path.endswith("http_model.rs"):
+                    self.assertIn("rust-tests:engine-1", items)
+                if not expected or expected == relay:
+                    self.assertFalse(scope.browser_matrix(plan)["include"])
+                    self.assertFalse(scope.web_core_shards(plan, manifest)["include"])
+                    self.assertFalse(scope.linux_web_core_matrix(plan, manifest)["include"])
+                jobs = {
+                    name: {"result": "success" if not required or groups & required else "skipped"}
+                    for name, required in scope.JOB_GROUPS["gui"].items()
+                }
+                self.assertEqual(
+                    gate.validate_jobs(plan, "gui", jobs, event_name="pull_request"), []
+                )
+                for name, result in jobs.items():
+                    if result["result"] == "success":
+                        broken = {**jobs, name: {"result": "skipped"}}
+                        self.assertTrue(
+                            gate.validate_jobs(plan, "gui", broken, event_name="pull_request")
+                        )
+
+    def test_non_gui_pr_fails_closed(self):
+        manifest = json.loads((ROOT / "clients/gui/scripts/test-manifest.json").read_text())
+        full = scope.WORKFLOW_GROUPS["gui"] - scope.ALL_MACOS_GROUPS
+        for path in ("core/engine/tests/http_model.rs", "services/remote-relay/package.json"):
+            for options in (
+                {"trusted_pr": False},
+                {"selection_mode": "conservative-full"},
+                {"selection_mode": "error-fallback"},
+                {"require_native": True},
+                *(
+                    {"safety_paths": [path, other]}
+                    for other in (
+                        "clients/gui/renderer/src/Composer.tsx",
+                        "schemas/example.json",
+                        "core/host/src/gateway/send.rs",
+                        "runtime/client/tests/test.rs",
+                        "Cargo.toml",
+                        "Cargo.lock",
+                        ".github/workflows/gui.yml",
+                        "scripts/check-changed.py",
+                        "services/remote-relay/../unknown",
+                        "unknown/file",
+                    )
+                ),
+            ):
+                with self.subTest(path=path, options=options):
+                    plan = scope.build_plan(
+                        [path],
+                        {"baseRevision": "base"},
+                        manifest,
+                        **{"trusted_pr": True, **options},
+                    )
+                    self.assertTrue(full <= {item["group"] for item in plan["items"]})
+
     def test_docs_only_skip_is_derived_from_an_empty_gui_projection(self):
         jobs = {
             name: {"result": "success" if name == "scope" else "skipped"}

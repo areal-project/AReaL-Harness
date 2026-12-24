@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location(
 )
 journey_registry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journey_registry)
+CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
 SCOPES = {
     "gui": [
         "design/**",
@@ -999,6 +1000,25 @@ def rust_workspace_graph(root):
     return owners, reverse
 
 
+def integration_test_crates(root, paths):
+    if not paths:
+        return set()
+    roots = set()
+    for path in paths:
+        directory, sep, relative = path.partition("/tests/")
+        if not sep or not relative or ".." in Path(path).parts or Path(path).name in CARGO_FILES:
+            return set()
+        roots.add(Path(directory))
+    # 只承认可移植工作区成员自己的 tests/，共享夹具和无法确认归属的路径保持原选检。
+    try:
+        owners, _ = rust_workspace_graph(root)
+        packages = {owners[directory] for directory in roots}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return set()
+    portable = {name for shard in RUST_TEST_SHARDS for name in shard["packages"]}
+    return packages if packages <= portable else set()
+
+
 def rust_reverse_dependencies(root, paths):
     """只有所有输入都能归属已分片的工作区成员时，才缩小测试范围。"""
     if not paths or any(not p.startswith(("core/", "runtime/", "clients/")) for p in paths):
@@ -1185,6 +1205,7 @@ def repository_plan(
             and eligible_for_all_macos(paths, impact(paths))
         ),
         queue_governance=governance if verified and merge_queue_all_macos else None,
+        root=root,
         trusted_pr=trusted_pr,
         rust_packages=rust_reverse_dependencies(root, safety_paths or paths)
         if trusted_pr and selection_mode == "diff" and not impact(safety_paths or paths)["unknown"]
@@ -1245,6 +1266,7 @@ def build_plan(
     comparison_base=_UNSET,
     merge_queue_tiering=False,
     queue_governance=None,
+    root=ROOT,
     trusted_pr=False,
     rust_packages=None,
     require_native=False,
@@ -1261,6 +1283,35 @@ def build_plan(
     registry = journey_registry.load_manifest(JOURNEY_MANIFEST)
     journeys = registry["journeys"]
     affected_journeys = select_journeys(selection, registry)
+    # GUI 目录内的说明文件也是 PR 输入，不能借用纯文档或 crate 测试的例外。
+    if (trusted_pr or source.get("prComparison")) and any(
+        p.startswith("clients/gui/") for p in selection
+    ):
+        affected.update(gui=True, health=True, relay=True)
+    relay_only = False
+    if (
+        trusted_pr
+        and selection_mode == "diff"
+        and selection
+        and not require_native
+        and not affected_journeys
+        and not affected["unknown"]
+        and all(
+            _normalize_posix_path(p) == p
+            and Path(p).as_posix() == p
+            and ".." not in Path(p).parts
+            and Path(p).name not in CARGO_FILES
+            for p in selection
+        )
+    ):
+        relay_only = all(p.startswith("services/remote-relay/") for p in selection)
+        if all(
+            p.startswith(("core/", "clients/"))
+            and not p.startswith("clients/gui/")
+            and "/src/" not in p
+            for p in selection
+        ) and integration_test_crates(root, selection):
+            affected.update(gui=False, health=False, relay=False)
     journey_authorities = {
         journey["id"]: journey["authorities"]
         for journey in journeys
@@ -1920,6 +1971,7 @@ def build_plan(
             if "linux" in entry["platforms"]
             and entry["layer"] != "e2e"
             and "core-binary" in entry["requires"]
+            and (not relay_only or "remote" in entry["areas"])
         ]
         darwin_only_core_tests = [
             entry["script"]
@@ -1999,6 +2051,11 @@ def build_plan(
                         tuple(sorted(reqs - {"core-binary", "gui-build"})) + ("node-24.22.1",),
                         platforms=tuple(p for p in entry["platforms"] if p == "darwin"),
                     )
+    if relay_only:
+        # 传输测试读取 renderer 产物并启动 Host。协议一致性测试也经真实中继连接，
+        # 保留两组检查及同次构建的完整产物校验，其他 GUI 旅程不消费中继服务。
+        required = {"gui-portable-build", "gui-web-core-build", "relay", "linux-core-contracts"}
+        items = [item for item in items if item["group"] not in WORKFLOW_GROUPS["gui"] - required]
     # clients/cli 生成 GUI 用来启动 Host 的 areal。只有新旧差异并集也限于 CLI
     # 和文档时，才能移除独立前端检查与使用夹具的原生合同。
     if (
