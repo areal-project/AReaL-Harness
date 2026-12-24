@@ -240,6 +240,78 @@ class SchemaArtifactTests(unittest.TestCase):
             [str(rejected_rustc), str(accepted_rustc)],
         )
 
+        # 4) 显式相对路径 RUSTC（如 ./rustc、subdir/rustc 与符号链接）：按 cwd 解析为绝对路径、绝不丢掉目录语境落回 PATH，也不解引用 rustup 代理链接。
+        schemas._SCCACHE_PROBE_CACHE.clear()
+        cwd_dir = self.cache / "rel-rustc-cwd"
+        _write_executable(cwd_dir / "rustc", "#!/bin/sh\necho 'rustc 1.100.0 (cwd)'\n")
+        _write_executable(
+            cwd_dir / "bin/custom-rustc",
+            "#!/bin/sh\necho 'rustc 1.100.0 (subdir)'\n",
+        )
+        proxy_target = _write_executable(
+            self.cache / "rustup-proxy-target",
+            "#!/bin/sh\necho 'rustc 1.100.0 (proxy)'\n",
+        )
+        (cwd_dir / "rustc-link").symlink_to(proxy_target)
+
+        rel_path_bin = self.cache / "rel-path-bin"
+        _write_executable(rel_path_bin / "rustc", "#!/bin/sh\necho 'rustc 1.100.0 (path)'\n")
+        rel_probe_log = self.cache / "rel-probe.log"
+        prev_cwd = os.getcwd()
+        os.chdir(cwd_dir)
+        try:
+            real_cwd = os.getcwd()
+            expected_dot_rustc = os.path.join(real_cwd, "rustc")
+            expected_subdir_rustc = os.path.join(real_cwd, "bin", "custom-rustc")
+            expected_link_rustc = os.path.join(real_cwd, "rustc-link")
+            rel_sccache = _write_executable(
+                rel_path_bin / "sccache",
+                f'#!/bin/sh\necho "$1" >> "{rel_probe_log}"\n'
+                f'if [ "$1" = "{expected_dot_rustc}" ]; then exit 2; fi\n'
+                'exec "$@"\n',
+            )
+
+            # ./rustc 被包装器拒绝：即使 PATH 上存在健康 rustc，也必须传出带目录的绝对路径并保持不包装。
+            env_dot_rejected = {
+                "PATH": f"{rel_path_bin}:/usr/bin:/bin",
+                "RUSTC": "./rustc",
+            }
+            self.assertEqual(schemas.configure_local_sccache(repo, env_dot_rejected), {})
+            self.assertNotIn("RUSTC_WRAPPER", env_dot_rejected)
+            self.assertNotIn("SCCACHE_DIR", env_dot_rejected)
+
+            # ./missing-rustc 不存在：直接保守跳过，不触发探测也不落回 PATH。
+            env_dot_missing = {
+                "PATH": f"{rel_path_bin}:/usr/bin:/bin",
+                "RUSTC": "./missing-rustc",
+            }
+            self.assertEqual(schemas.configure_local_sccache(repo, env_dot_missing), {})
+            self.assertNotIn("RUSTC_WRAPPER", env_dot_missing)
+
+            # bin/custom-rustc 与 ./rustc-link 均保留各自目录/符号链接名而非解引用目标。
+            env_subdir = {
+                "PATH": f"{rel_path_bin}:/usr/bin:/bin",
+                "RUSTC": "bin/custom-rustc",
+            }
+            self.assertEqual(
+                schemas.configure_local_sccache(repo, env_subdir)["RUSTC_WRAPPER"],
+                str(rel_sccache),
+            )
+            env_link = {
+                "PATH": f"{rel_path_bin}:/usr/bin:/bin",
+                "RUSTC": "./rustc-link",
+            }
+            self.assertEqual(
+                schemas.configure_local_sccache(repo, env_link)["RUSTC_WRAPPER"],
+                str(rel_sccache),
+            )
+            self.assertEqual(
+                rel_probe_log.read_text(encoding="utf-8").splitlines(),
+                [expected_dot_rustc, expected_subdir_rustc, expected_link_rustc],
+            )
+        finally:
+            os.chdir(prev_cwd)
+
     def test_local_cargo_wrapper_applies_healthy_sccache_falls_back_on_kill_and_preserves_exit(
         self,
     ):

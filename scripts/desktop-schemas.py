@@ -158,8 +158,10 @@ def _resolve_probe_rustc(env) -> str | None:
     explicit = (env.get("RUSTC") or "").strip()
     if explicit:
         if os.sep in explicit or (os.altsep and os.altsep in explicit):
-            candidate = Path(explicit)
-            return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+            # 保留目录语境并转为不解引用符号链接的绝对路径，避免 Path("./rustc") 丢掉 ./ 后误落回 PATH 查找，也避免解引用 rustup 代理链接。
+            if os.path.isfile(explicit) and os.access(explicit, os.X_OK):
+                return os.path.abspath(explicit)
+            return None
         resolved = (
             shutil.which(explicit, path=path_env)
             if path_env is not None
