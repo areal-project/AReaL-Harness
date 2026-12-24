@@ -354,6 +354,9 @@ const record = (event) => {
       ts: Date.now(),
       tmpdir: process.env.TMPDIR,
       arealTestTmpdir: process.env.AREAL_TEST_TMPDIR,
+      core: process.env.AREAL_CORE_BIN,
+      home: process.env.HOME,
+      config: process.env.XDG_CONFIG_HOME,
       arealScratchDir: process.env.AREAL_TEST_SCRATCH_DIR,
       arealHome: process.env.AREAL_HOME,
       nodeTestConcurrency: process.env.NODE_TEST_CONCURRENCY ?? null,
@@ -383,6 +386,7 @@ record("end");
   await mkdir(barrierDir, { recursive: true });
   const reportPath = join(fixtureEnv.root, "reports/barrier/report.json");
   const run = fixtureEnv.runSync(["--concurrency=4"], {
+    AREAL_CORE_BIN: fixtureEnv.core,
     TRACE_LOG: traceLog,
     PHASE2_BARRIER_DIR: barrierDir,
     AREAL_PORTABLE_TEST_REPORT: reportPath,
@@ -455,6 +459,9 @@ record("end");
   assert.equal(new Set(starts.map((entry) => entry.arealScratchDir)).size, 8);
   assert.equal(new Set(starts.map((entry) => entry.arealHome)).size, 8);
   for (const entry of starts) {
+    assert.equal(entry.core, "/nonexistent/areal-forbidden-in-portable-suite");
+    assert.equal(entry.home, join(dirname(entry.tmpdir), "home"));
+    assert.equal(entry.config, join(entry.home, ".config"));
     assert.equal(entry.tmpdir, entry.arealTestTmpdir);
     assert.equal(existsSync(entry.tmpdir), false, `Expected temp dir cleaned up: ${entry.tmpdir}`);
     assert.equal(

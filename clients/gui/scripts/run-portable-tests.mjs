@@ -172,7 +172,9 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
   const packageScripts = packageJson.scripts ?? {};
   const coreContracts = argv.includes("--core-contracts");
   const concurrency = parseConcurrency({ argv, env: process.env, coreContracts });
-  const available = detectCapabilities();
+  const available = detectCapabilities({
+    env: coreContracts ? process.env : { ...process.env, AREAL_CORE_BIN: undefined },
+  });
   const coreAvailable = available.includes("core-binary");
   const planPath = readFlagValue(argv, "--plan");
   const plan = planPath ? JSON.parse(await readFile(planPath, "utf8")) : null;
@@ -392,6 +394,22 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
           AREAL_TEST_SCRATCH_DIR: childScratchDir,
           AREAL_HOME: childArealHome,
         };
+        if (!coreContracts && !manifestByScript.get(script).requires.includes("rust")) {
+          const home = join(workerTmpDir, "home");
+          const config = join(home, ".config");
+          await mkdir(config, { recursive: true });
+          Object.assign(childEnv, {
+            HOME: home,
+            XDG_CONFIG_HOME: config,
+            AREAL_CORE_BIN: "/nonexistent/areal-forbidden-in-portable-suite",
+            AREAL_CORE_HOME: join(home, "core"),
+            AREAL_GUI_USER_DATA: join(home, "gui"),
+            AREAL_HARNESS_SERVICE_HOME: join(home, "service"),
+            AREAL_HARNESS_HOME: join(home, "harness"),
+            ...(process.platform === "darwin" && { CFFIXED_USER_HOME: home }),
+          });
+          delete childEnv.AREAL_TEST_BIN_DIR;
+        }
         if (phase === "phase2-parallel" && concurrency > 1) {
           childEnv.NODE_TEST_CONCURRENCY = "1";
         } else {
