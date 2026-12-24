@@ -100,6 +100,8 @@ Verify 和 GUI checks 只按 PR 编号取消旧运行。其他事件按 run ID �
 
 纯说明文档保留轻量格式、合同和链接门禁，不下载 Cargo 依赖或恢复 Rust 构建缓存，也不运行依赖审计；内置 Skill Markdown 等产品输入仍按代码处理。工作流本身不使用 paths 跳过必需检查，最终门禁继续验证明确的不适用结果。Linux GUI 安装使用 setup-node 的 pnpm store 缓存，Relay 使用独立 Node 版本和 npm 锁文件缓存；依赖审计下载固定版本与 SHA-256 校验的官方 cargo-audit 二进制。
 
+只有目标为 main、比较基线可信、未要求扩展检查且未命中业务旅程的 PR 才适用以下两种缩减。计划使用事件差异与实际合并第一父差异的并集。仅改可移植 Rust 工作区成员自己的 `tests/` 时，保留 Verify 和 `GUI gate`，省去 GUI 矩阵。Runtime、GUI、生产源码和 Cargo 清单不适用。仅改 `services/remote-relay/` 时，保留专用传输测试和 Linux Core 合同中标记 `remote` 的真实 Host 协议测试。两者仍依赖本次 GUI 和 Core 构建及产物校验。main 推送、合并候选和手动运行沿用原有适用范围。
+
 浏览器导航冒烟仅在可核实的 main 目标 PR 且差异完全属于 `ci-scope.py` 的 `NAVIGATION_UNRELATED` 清单（阅读布局、提示编辑器及其单测）时从 GUI 计划移除。旅程显式要求时仍保留。浏览器、预览、共享外壳、Host、Runtime 和 CI 路径不能通过队列开关推迟此检查。main 推送、合并候选和手动运行保留适用的完整 GUI 计划。导航分片按系统、架构和实际安装的 Playwright 版本缓存浏览器，并使用同次 macOS Core 归档内的 `areal-browser-worker`。
 
 **发版前本机原生检查。** Verify 和 GUI checks 的计划与门禁均使用 `--local-macos`。PR（含 `run-macos`）、main 推送、合并候选、定时和默认手动运行均保留 Linux 检查，原生项在计划 `localMacOS` 和门禁摘要中列为待本机验证。标签保留原有 Linux 扩展范围。每日 soak 仅自动运行 Linux。远端原生诊断须显式选择 Verify 或 GUI 的 `macos_diagnostic`、GUI 的 `macos-baseline`、soak 的 `macos` 或 `both`，或手动运行 NSH。正式发行流程不变。

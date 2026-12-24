@@ -149,26 +149,6 @@ def rust_input_changed(root, base, path):
     return rust_code(previous) != rust_code((root / path).read_text())
 
 
-def integration_test_crates(root, plan):
-    paths = plan.get("safetyPaths", plan["paths"])
-    if plan.get("selectionMode", "diff") != "diff" or not paths:
-        return set()
-    roots = set()
-    for path in paths:
-        directory, sep, relative = path.partition("/tests/")
-        if not sep or not relative or ".." in Path(path).parts or Path(path).name in CARGO_FILES:
-            return set()
-        roots.add(Path(directory))
-    # 只承认可移植工作区成员自己的 tests/，共享夹具和无法确认归属的路径保持原选检。
-    try:
-        owners, _ = ci_scope.rust_workspace_graph(root)
-        packages = {owners[directory] for directory in roots}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return set()
-    portable = {name for shard in ci_scope.RUST_TEST_SHARDS for name in shard["packages"]}
-    return packages if packages <= portable else set()
-
-
 COMPOSER_SURFACE = "packages/harness-ui/src/conversation/composer-surface/"
 PUSH_SMOKES = {
     "test:queue": (
@@ -243,7 +223,11 @@ def add_push_smokes(plan):
 
 
 def add_push_tests(root, plan):
-    local = integration_test_crates(root, plan)
+    local = (
+        ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
+        if plan.get("selectionMode", "diff") == "diff"
+        else set()
+    )
     if local:
         plan["pushTestCrates"] = sorted(local)
         add_rust_tests(plan, local, plan["paths"])
@@ -390,7 +374,6 @@ GUI_ROOTS = (
     "design/",
 )
 RUST_ROOTS = ("core/", "runtime/", "clients/cli/", "clients/tui/", "clients/client-core/")
-CARGO_FILES = {"Cargo.toml", "Cargo.lock"}
 RUST_EXTERNAL_ROOTS = (
     "upstream/schemas/",
     "docs/guides/programmatic-tools",
@@ -421,7 +404,7 @@ def crate_inputs(name, packages):
 
 def check_input(name, path, crates):
     filename = path.rsplit("/", 1)[-1]
-    cargo = filename in CARGO_FILES or path.startswith(("rust-toolchain", ".cargo/"))
+    cargo = filename in ci_scope.CARGO_FILES or path.startswith(("rust-toolchain", ".cargo/"))
     # Cargo 元数据只给出 crate 依赖。宏嵌入、外部测试夹具及 Server 构建脚本另读仓库文件。
     if crates is not None or name == "rust-lint":
         roots = RUST_ROOTS if crates is None else crates

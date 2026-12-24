@@ -27,7 +27,10 @@ ajv.addKeyword({
   schemaType: "number",
   validate: (limit: number, value: string) => Buffer.byteLength(value, "utf8") <= limit,
 });
-addHostProtocolSchemas(ajv, host, core);
+// Ajv 首次解析片段时会先编译根 schema。这里只按方法校验，保留全部定义及引用作用域，
+// 避免为第一个 mock 编译根 anyOf 中所有无关的 Host 请求。
+const { $schema, $id, $defs } = host;
+addHostProtocolSchemas(ajv, { $schema, $id, $defs }, core);
 
 // 本地 Host mock 只提供参数和结果，补齐固定信封后按当前方法的两个引用分别校验。
 export function assertHostProtocolFrame(method: string, params: unknown, result: unknown) {
