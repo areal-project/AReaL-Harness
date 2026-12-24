@@ -51,7 +51,7 @@ struct Args {
     allow_network: bool,
     #[arg(long)]
     allow_concurrent_writes: bool,
-    #[arg(long, default_value_t = 300_000)]
+    #[arg(long, default_value_t = areal_local_service::DEFAULT_COMMAND_TIMEOUT_MS)]
     command_timeout_ms: u64,
     #[arg(long)]
     desktop_process_timeout_ms: Option<u64>,
@@ -1431,6 +1431,14 @@ mod tests {
 
     #[test]
     fn invalid_runtime_budgets_fail_before_startup() {
+        let mut defaults = Args::try_parse_from(["areal launcher", "--workspace", "/tmp"]).unwrap();
+        defaults.validate().unwrap();
+        assert_eq!(defaults.command_timeout_ms, 1_800_000);
+        assert_eq!(
+            defaults.command_timeout_ms,
+            areal_local_service::DEFAULT_COMMAND_TIMEOUT_MS
+        );
+
         for extra in [
             ["--runtime-output-bytes", "1"],
             ["--runtime-output-bytes", "17179869185"],

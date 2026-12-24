@@ -587,8 +587,8 @@ fn definitions_with_policy(policy: &ToolPolicy) -> Vec<Value> {
         ),
         tool(
             "search_files",
-            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines. Respects gitignore; no symlink following. Correct invalid regex before repeating this read. limited=true means the scope scan stopped early; narrow path/pattern when limited, and treat empty matches as conclusive only when limited=false. Long lines omit inline text (text=null, lineBytes, textOmitted=true) while preserving coordinates and continuing the scan; inspect those lines with read_file.",
-            json!({"path":path,"pattern":{"type":"string","description":"Ripgrep regex. In tool_program pass it through input to avoid a second string-escaping layer; see its regex example."},"glob":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"limit":{"type":"integer","minimum":1,"maximum":100}}),
+            "Search a workspace path using ripgrep regex; returns file names, line numbers and nearby lines (limit defaults to 50 and is capped at 100). Respects gitignore; no symlink following. Correct invalid regex before repeating this read. limited=true means the scope scan stopped early; narrow path/pattern when limited, and treat empty matches as conclusive only when limited=false. Long lines omit inline text (text=null, lineBytes, textOmitted=true) while preserving coordinates and continuing the scan; inspect those lines with read_file.",
+            json!({"path":path,"pattern":{"type":"string","description":"Ripgrep regex. In tool_program pass it through input to avoid a second string-escaping layer; see its regex example."},"glob":{"type":"string"},"context":{"type":"integer","minimum":0,"maximum":10},"limit":{"type":"integer","minimum":1,"default":50}}),
             &["pattern"],
         ),
         tool(
@@ -835,6 +835,9 @@ fn request_with_policy(
         fields.entry("path").or_insert(json!("workspace://repo"));
         fields.entry("context").or_insert(json!(2));
         fields.entry("limit").or_insert(json!(50));
+        if let Some(limit) = fields["limit"].as_u64() {
+            fields.insert("limit".into(), json!(limit.min(SEARCH_FILES_MAX_LIMIT)));
+        }
     }
     if call.name == "read_process" && args.get("waitMs").is_none() {
         args["waitMs"] = json!(policy.read_wait_ms);
@@ -890,7 +893,9 @@ fn request_with_policy(
         }
         fields.remove("permissionRequest");
         fields.entry("cwd").or_insert(json!("workspace://repo"));
-        fields.entry("timeoutMs").or_insert(json!(600_000));
+        fields
+            .entry("timeoutMs")
+            .or_insert(json!(DEFAULT_COMMAND_TIMEOUT_MS));
         let command: Command = serde_json::from_value(args)?;
         anyhow::ensure!(
             !command.argv.is_empty(),
@@ -2451,13 +2456,24 @@ async fn process_output(
     };
     let stdout_text = String::from_utf8_lossy(&stdout).into_owned();
     let stderr_text = String::from_utf8_lossy(&stderr).into_owned();
+    let timed_out = info.stop_reason.as_deref() == Some("wallTimeMs exceeded");
+    let next_action = if !closed {
+        "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume."
+    } else if timed_out {
+        "Command exceeded its execution deadline (timeoutMs / wallTimeMs) and was terminated with SIGKILL. Pass a larger timeoutMs within the Runtime ceiling if the workload legitimately requires longer, or inspect why it stalled before rerunning."
+    } else {
+        "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness."
+    };
     // 保留 Runtime 的退出事实；137 也可能是程序自行返回，不能据此猜测信号或终止来源。
     let mut result = json!({"processId":read.process_id, "state":info.state, "returnReason":return_reason, "exitCode":info.exit_code, "signal":info.signal, "sandboxDenied":info.sandbox_denied, "stopReason":info.stop_reason, "stdout":stdout_text, "stderr":stderr_text, "stdoutBytes":stdout.len(), "stderrBytes":stderr.len(), "outputPageBytes":output_page_bytes, "nextCursor":after, "outputClosed":closed, "gap":gap, "truncated":truncated,
         "commandStatus":command_status,"cleanupConfirmed":info.cleanup_confirmed,"processComplete":info.state == rt::ProcessState::Exited,"outputReadComplete":closed,
         "collectedFromCursor":from_cursor,"collectionLimitBytes":collection_limit,"collectionPages":pages,
         "evidenceStatus":if gap || truncated { "incomplete" } else if closed { "collected" } else { "partial" },
         "outputIntegrity":if gap || truncated { "incomplete" } else { "retained" },
-        "nextAction":if !closed { "Process or collection remains unfinished. Continue the same process within the remaining budget when necessary; omit after to resume." } else { "Retained output has been read to its end. Evaluate the actual checks; exit zero alone does not prove correctness." }});
+        "nextAction":next_action});
+    if timed_out {
+        result["timedOut"] = json!(true);
+    }
     if info.background_descendants_signalled {
         result["backgroundDescendantsSignalled"] = json!(true);
         result["warning"] = json!(BACKGROUND_CLEANUP_WARNING);
@@ -2514,8 +2530,12 @@ fn permission_guidance(name: &str, value: &mut Value, can_request: bool) {
     }
 }
 
+pub(super) const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 600_000;
+pub(super) const SEARCH_FILES_MAX_LIMIT: u64 = 100;
+
 pub(super) fn compact_settled_command_metadata(result: &mut Value) {
     let clean_settled = result["state"] == "exited"
+        && result["stopReason"].is_null()
         && result["outputClosed"] == true
         && result["outputReadComplete"] == true
         && result["gap"] == false
@@ -2793,6 +2813,47 @@ mod request_tests {
         let expected = unfinished.clone();
         compact_settled_command_metadata(&mut unfinished);
         assert_eq!(unfinished, expected);
+
+        let mut timed_out = json!({
+            "processId": "p-timeout",
+            "state": "exited",
+            "returnReason": "completed",
+            "exitCode": null,
+            "signal": "9",
+            "sandboxDenied": false,
+            "stopReason": "wallTimeMs exceeded",
+            "timedOut": true,
+            "stdout": "",
+            "stderr": "",
+            "stdoutBytes": 0,
+            "stderrBytes": 0,
+            "outputPageBytes": 8192,
+            "nextCursor": "c1",
+            "outputClosed": true,
+            "gap": false,
+            "truncated": false,
+            "commandStatus": "terminated",
+            "cleanupConfirmed": true,
+            "processComplete": true,
+            "outputReadComplete": true,
+            "nextAction": "Command exceeded its execution deadline (timeoutMs / wallTimeMs) and was terminated with SIGKILL.",
+            "effectiveTimeoutMs": 600000
+        });
+        let expected_timed_out = timed_out.clone();
+        compact_settled_command_metadata(&mut timed_out);
+        assert_eq!(timed_out, expected_timed_out);
+
+        for (raw_limit, expected_limit) in [(25, 25), (100, 100), (200, 100), (5000, 100)] {
+            let search = ToolCall {
+                id: "search-limit".into(),
+                name: "search_files".into(),
+                arguments: json!({"pattern": "needle", "limit": raw_limit}).to_string(),
+            };
+            assert!(matches!(
+                request(&search).unwrap(),
+                Request::File(rt::FileCommand::Search { limit, .. }) if limit == expected_limit
+            ));
+        }
 
         let mut shim_readonly = json!({
             "processComplete": true,

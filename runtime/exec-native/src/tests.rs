@@ -921,5 +921,117 @@ async fn public_inputs_block_mutation_and_ancestor_replacement_in_full_access() 
     backend.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn full_access_enoent_distinguishes_missing_path_executable_interpreter_and_cwd() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let backend = NativeBackend::launch_with_profile(SandboxProfile::FullAccess)
+        .await
+        .unwrap();
+    let unrestricted_exec = |id: &str| {
+        let mut exec = execution(&root, "unused");
+        exec.process_id = id.into();
+        exec.scope_access = ScopeAccess::Unrestricted;
+        exec.network = areal_runtime_protocol::NetworkRequest::Inherit;
+        exec
+    };
+
+    let mut missing_in_path = unrestricted_exec("missing-in-path");
+    missing_in_path.argv = vec!["nonexistent-areal-bin-xyz-991".into(), "--version".into()];
+    let err = match backend.start(missing_in_path).await {
+        Err(err) => err,
+        Ok(_) => panic!("expected missing executable in PATH to fail"),
+    };
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert!(
+        err.message
+            .contains("executable \"nonexistent-areal-bin-xyz-991\" not found in PATH"),
+        "{}",
+        err.message
+    );
+
+    let mut missing_file = unrestricted_exec("missing-file");
+    missing_file.argv = vec!["./missing-local-binary".into()];
+    let err = match backend.start(missing_file).await {
+        Err(err) => err,
+        Ok(_) => panic!("expected missing explicit executable path to fail"),
+    };
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert!(
+        err.message
+            .contains("executable \"./missing-local-binary\" does not exist"),
+        "{}",
+        err.message
+    );
+
+    let broken_script = root.join("broken-shebang.sh");
+    std::fs::write(&broken_script, "#!/nonexistent-areal-interp/sh\necho hi\n").unwrap();
+    std::fs::set_permissions(&broken_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut bad_interp = unrestricted_exec("bad-interp");
+    bad_interp.argv = vec!["./broken-shebang.sh".into()];
+    let err = match backend.start(bad_interp).await {
+        Err(err) => err,
+        Ok(_) => panic!("expected script with missing interpreter to fail"),
+    };
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert!(
+        err.message
+            .contains("exists, but its #! interpreter or dynamic linker was not found"),
+        "{}",
+        err.message
+    );
+
+    let missing_cwd_path = root.join("removed-cwd");
+    let mut missing_cwd = unrestricted_exec("missing-cwd");
+    missing_cwd.cwd = missing_cwd_path.clone();
+    missing_cwd.argv = vec!["/bin/true".into()];
+    let err = match backend.start(missing_cwd).await {
+        Err(err) => err,
+        Ok(_) => panic!("expected missing cwd to fail"),
+    };
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert!(
+        err.message.contains("working directory") && err.message.contains("does not exist"),
+        "{}",
+        err.message
+    );
+
+    // 验证受限沙箱模式不会探测宿主路径存在性，同时验证 Linux reaper 回执修饰逻辑一致。
+    let restricted_exec = execution(&root, "unused");
+    let restricted_err = spawn_execution_error(
+        io::Error::from_raw_os_error(libc::ENOENT),
+        &restricted_exec,
+        SandboxProfile::Native,
+    );
+    assert_eq!(
+        restricted_err.message,
+        format!(
+            "cannot start sandboxed process: {}",
+            io::Error::from_raw_os_error(libc::ENOENT)
+        )
+    );
+    let mut reaper_err = Error::new(
+        ErrorCode::InvalidArgument,
+        "cannot start sandboxed process: No such file or directory (os error 2)",
+    );
+    let mut reaper_exec = execution(&root, "unused");
+    reaper_exec.argv = vec!["git-missing-xyz".into()];
+    annotate_reaper_enoent(
+        &mut reaper_err,
+        &FullAccessEnoentContext::from_execution(&reaper_exec),
+    );
+    assert!(
+        reaper_err
+            .message
+            .contains("executable \"git-missing-xyz\" not found in PATH"),
+        "{}",
+        reaper_err.message
+    );
+
+    backend.shutdown().await.unwrap();
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod browser_supervision;

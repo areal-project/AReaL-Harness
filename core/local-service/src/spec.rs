@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
+pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 1_800_000;
 pub const DEFAULT_RUNTIME_OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn effective_runtime_output_bytes(command: u64, cumulative: Option<u64>) -> u64 {
@@ -453,7 +454,7 @@ impl LaunchSpec {
             ),
             (
                 "runtime",
-                json!({"timeout":args.command_timeout_ms.unwrap_or(300000),
+                json!({"timeout":args.command_timeout_ms.unwrap_or(DEFAULT_COMMAND_TIMEOUT_MS),
                 "desktopTimeout":args.desktop_process_timeout_ms,
                 "output":args.command_output_bytes.unwrap_or(8*1024*1024),
                 "maxProcesses":args.runtime_max_processes.unwrap_or(16),
