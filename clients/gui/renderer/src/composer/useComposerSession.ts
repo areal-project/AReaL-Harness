@@ -321,7 +321,8 @@ export function useComposerSession({
     setRequestIndex,
     activePendingRequest,
     queueEditor,
-    draftDisabled,
+    draftDisabled:
+      outgoing?.firstTurn && !unknown ? baseDisabled || queueEditor.locked : draftDisabled,
     editorDisabled,
     controlsDisabled,
     selectorsLocked:

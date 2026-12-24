@@ -1,3 +1,4 @@
+import { takeDraftFocus } from "../draft-composer/firstTurn.js";
 import type { PendingMessage } from "../pendingMessage.js";
 import { useSnapShotDraft } from "../snapshots/activeDraft.js";
 import { consumeSnapShotFiles } from "../snapshots/drafts.js";
@@ -45,12 +46,17 @@ export function useComposerDraft(
   const api = useRef<LexicalChatInputHandle | null>(null);
   useEffect(() => {
     // 待提交预览只清空现有编辑器，保留 Enter 发送时的焦点与选区所有权。
-    if (outgoing) api.current?.clear();
+    if (outgoing && !outgoing.firstTurn) api.current?.clear();
   }, [outgoing]);
   const clearingPending = useRef(false);
   const [workspaceReferencePending, setWorkspaceReferencePending] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(() => composerDraftStorage.getItem(key) ?? "");
+  useEffect(() => {
+    const focus = takeDraftFocus(key);
+    if (outgoing?.firstTurn && text) api.current?.setText(text, !focus);
+    if (focus) api.current?.focus();
+  }, [key]);
   const [goalMode, setGoalMode] = useState(
     () => composerDraftStorage.getItem(`${key}:goal`) === "true",
   );

@@ -109,8 +109,8 @@ button.composer-project:hover > svg,
 .active-composer::before {
   content: "";
   position: absolute;
-  inset: calc(-1 * var(--spacing-section)) 0 auto;
-  height: var(--spacing-section);
+  inset: calc(-1 * var(--spacing-inline)) 0 auto;
+  height: var(--spacing-inline);
   background: linear-gradient(to bottom, transparent, var(--color-background));
   pointer-events: none;
 }

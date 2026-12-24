@@ -674,10 +674,7 @@ function startDesktop() {
                 label: "AReaL Harness",
                 submenu: [
                   { role: "about" },
-                  {
-                    label: "检查更新…",
-                    click: () => void updater.check(true),
-                  },
+                  { label: "检查更新…", click: () => void updater.check(true) },
                   {
                     label: "导出诊断包…",
                     click: async () => {
@@ -723,6 +720,14 @@ function startDesktop() {
                   },
                 ],
               },
+              ...(process.platform === "darwin"
+                ? /** @type {Electron.MenuItemConstructorOptions[]} */ ([
+                    {
+                      role: "fileMenu",
+                      submenu: [{ role: "close", accelerator: "CmdOrCtrl+W" }],
+                    },
+                  ])
+                : []),
               { role: "editMenu" },
               { role: "viewMenu" },
               { role: "windowMenu" },

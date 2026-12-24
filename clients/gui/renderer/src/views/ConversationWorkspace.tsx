@@ -965,6 +965,7 @@ function DraftConversation() {
               />
               <DropdownMenuContent
                 align="start"
+                side="top"
                 className="gap-0 max-h-[min(360px,var(--available-height))] overflow-y-auto"
               >
                 {choices.map((p) => (

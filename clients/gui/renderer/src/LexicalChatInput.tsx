@@ -96,6 +96,7 @@ export interface LexicalChatInputHandle {
   blur: () => void;
   clear: () => void;
   focus: () => void;
+  isFocused: () => boolean;
   getEditorState: () => EditorState;
   getMarkdown: () => string;
   getText: () => string;
@@ -110,7 +111,7 @@ export interface LexicalChatInputHandle {
   prependMentionIfMissing: (mention: ComposerMentionPrefill) => boolean;
   setMention: (mention: ComposerMentionPrefill, trailingText?: string) => void;
   insertMention: (mention: ComposerMentionPrefill, selectionState?: EditorState) => void;
-  setText: (text: string) => void;
+  setText: (text: string, preserveFocus?: boolean) => void;
   setTextWithPluginMentions: (text: string) => void;
   setEditorStateJson: (editorStateJson: string) => void;
   setSkillMention: (skillName: string, markdown?: string, trailingText?: string) => void;
@@ -428,7 +429,7 @@ function KeyboardPlugin({
   enterSubmits,
 }: {
   onSubmit: (text: string) => LexicalSubmitResult;
-  onBlockedSubmit?: () => void;
+  onBlockedSubmit?: "prevent" | (() => void);
   onModifiedSubmit?: (text: string) => LexicalSubmitResult;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -472,9 +473,9 @@ function KeyboardPlugin({
           return false;
         }
         const explainBlockedSubmit = () => {
-          if (!onBlockedSubmit || !text.trim()) return false;
+          if (!onBlockedSubmit || (onBlockedSubmit !== "prevent" && !text.trim())) return false;
           event.preventDefault();
-          onBlockedSubmit();
+          if (onBlockedSubmit !== "prevent") onBlockedSubmit();
           return true;
         };
         if (scopedAction === "send") {
@@ -1196,6 +1197,7 @@ function EditorApiPlugin({
       },
       clear: () => resetEditor(editor),
       focus,
+      isFocused: () => editor.getRootElement() === document.activeElement,
       getEditorState: () => editor.getEditorState(),
       getMarkdown: () => getEditorMarkdown(editor.getEditorState()),
       getText: () => getEditorMarkdown(editor.getEditorState()),
@@ -1212,7 +1214,8 @@ function EditorApiPlugin({
       prependMentionIfMissing: (mention) => prependEditorMentionIfMissing(editor, mention),
       setMention: (mention, trailingText) =>
         replaceEditorWithMention(editor, mention, trailingText),
-      setText: (text: string) => replaceEditorTextWithMentions(editor, text, touchInput),
+      setText: (text, preserveFocus) =>
+        replaceEditorTextWithMentions(editor, text, touchInput || preserveFocus),
       setTextWithPluginMentions: (text: string) => replaceEditorTextWithMentions(editor, text),
       setEditorStateJson: (editorStateJson: string) =>
         replaceEditorStateJson(editor, editorStateJson),
@@ -1311,7 +1314,7 @@ function PromptPredictionPlugin({ text, disabled }: { text?: string; disabled: b
 }
 
 interface LexicalChatInputProps {
-  onBlockedSubmit?: () => void;
+  onBlockedSubmit?: "prevent" | (() => void);
   nextPrompt?: string;
   placeholder?: string;
   hidePlaceholder?: boolean;
@@ -1385,7 +1388,10 @@ export function LexicalChatInput({
     (text: string) => {
       const submitResult = onSubmit(text);
       if (!touchInput) {
-        requestAnimationFrame(() => editorApiRef?.current?.focus());
+        requestAnimationFrame(() => {
+          const api = editorApiRef?.current;
+          if (api?.isFocused()) api.focus();
+        });
       }
       return submitResult;
     },

@@ -276,17 +276,23 @@ try {
   const preview = page.getByTestId("pending-message");
   const userBubble = (text) => page.locator(".user-message-body").filter({ hasText: text });
   gate = { method: "session.create" };
-  await input.fill(originalText);
+  await input.click();
+  await page.keyboard.type(originalText);
   await sendReady(page);
-  await send.click();
+  await page.keyboard.press("Enter");
   const create = await until(() => gate.command, "Original session.create intercepted");
   await preview.waitFor();
   assert.equal(await editorText(), "");
   assert.equal(await preview.locator(".user-bubble").innerText(), originalText);
   assert.match(await preview.getByRole("status").innerText(), /正在启动聊天|Starting your chat/);
   assert.equal(requests.length, 0);
+  await page.keyboard.type("2");
+  assert.equal(await editorText(), "2", "typing during session.create");
+  await page.keyboard.press("Enter");
+  assert.equal(await editorText(), "2");
   await capture("create-pending");
   gate.release();
+  gate = { method: "session.send" };
   const creation = await accepted(create);
   const threadId = creation.threadId;
   const readThread = () => readCoreThread({ binary, env, gui, workspace, threadId });
@@ -334,9 +340,21 @@ try {
   );
   assert.equal(first.params.text, originalText);
   assert.equal(first.context.projectId, projectId);
+  await until(
+    async () => (await workbench.getAttribute("data-thread-id")) === threadId,
+    "Created thread selected",
+  );
+  await preview.filter({ hasText: /正在发送消息|Sending your message/ }).waitFor();
+  assert.equal(await editorText(), "2");
+  await page.keyboard.type("3");
+  assert.equal(await editorText(), "23", "typing during initial session.send");
+  await page.keyboard.press("Enter");
+  assert.equal(await editorText(), "23");
+  assert.equal(commands.length, 2);
+  gate.release();
   await completedTurn(await accepted(first), originalText);
   assert.equal(directory.released, undefined);
-  assert.equal(await editorText(), "");
+  assert.equal(await editorText(), "23");
   assert.equal(await workbench.getAttribute("data-thread-id"), threadId);
   assert.equal(requests.length, 1);
   assert.equal(commands.filter((item) => item.method === "session.create").length, 1);
@@ -350,6 +368,23 @@ try {
   await capture("directory-held");
   directory.release();
   holdDirectory = false;
+  await sendReady(page);
+  assert.equal(commands.length, 2);
+  assert.equal(await editorText(), "23");
+  gate = { method: "session.send" };
+  await page.keyboard.press("Enter");
+  const next = await until(() => gate.command, "Explicit next draft submission");
+  assert.equal(next.params.text, "23");
+  gate.release();
+  await completedTurn(await accepted(next), "23");
+  assert.equal(commands.length, 3);
+  assert.equal(requests.length, 2);
+  await page
+    .locator('section[data-turn-id="' + next.result.turnId + '"] > .message-actions')
+    .waitFor();
+  checks.push(
+    "2 during create + 3 during first send stay as 23 until explicit Enter delivers exactly once",
+  );
   checks.push(
     "Original source creation and first send settle once in Host and Core while the post-create shell response is held",
   );
@@ -377,7 +412,11 @@ try {
     assert.match(await preview.innerText(), /message.txt/);
     assert.match(await preview.locator(".user-bubble").innerText(), new RegExp(text));
     assert.equal(await page.getByTestId("composer-attachments").isVisible(), false);
-    assert.equal(await draft(), text);
+    const saved = JSON.parse(await draft(":pending-outbox"));
+    assert.equal(saved.requestId, command.commandId);
+    assert.equal(saved.text, text);
+    assert.equal(JSON.parse(await draft(":pending-outbox:attachments"))[0].name, "message.txt");
+    assert.equal(await draft(), null);
     assert.equal(requests.length, count);
     await input.press("Enter");
     await capture(`send-pending-${mode}`);
@@ -443,8 +482,12 @@ try {
       }
     } else {
       assert.equal(mode === "reject" ? gate.rejected : gate.dropped, true);
-      await until(async () => (await editorText()) === text, "Original unaccepted draft restored");
-      assert.equal(await page.getByTestId("composer-attachments").isVisible(), true);
+      const row = page
+        .locator(mode === "reject" ? '[data-delivery="failed"]' : '[data-delivery="unknown"]')
+        .filter({ hasText: text });
+      await row.waitFor();
+      assert.equal(await row.locator(".composer-queue-copy").innerText(), text);
+      assert.equal(await editorText(), "");
       const journal = await readJournal(projectId);
       assert.ok(
         ![...journal.pending, ...Object.values(journal.outcomes)].some(
@@ -454,6 +497,8 @@ try {
       if (mode === "reject") {
         assert.equal(await draft(":pending"), null);
         assert.equal(await input.isEditable(), true);
+        await row.getByRole("button", { name: "重试 " + text }).waitFor();
+        assert.equal(await draft(":pending-outbox"), null);
         await input.fill(text + " edited");
         assert.equal(await editorText(), text + " edited");
       }
@@ -461,7 +506,10 @@ try {
         assert.equal(await draft(":pending"), command.commandId);
         await page.reload();
         await input.waitFor();
-        await until(async () => (await editorText()) === text, "UNKNOWN draft survives reload");
+        await row.waitFor();
+        assert.equal(await row.locator(".composer-queue-copy").innerText(), text);
+        assert.deepEqual(JSON.parse(await draft(":pending-outbox")), saved);
+        assert.equal(JSON.parse(await draft(":pending-outbox:attachments"))[0].name, "message.txt");
         assert.equal(await draft(":pending"), command.commandId);
         assert.equal(await send.isDisabled(), true);
       }

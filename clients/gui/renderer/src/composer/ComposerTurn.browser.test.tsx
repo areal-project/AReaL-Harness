@@ -9,6 +9,7 @@ import { GeneralSettings } from "../settings/DisplaySettings.js";
 import { FollowUpContext, setApplicationPreferences } from "../settings/applicationPreferences.js";
 import { getPendingMessage } from "../pendingMessage.js";
 import type { ComposerProps } from "./types.js";
+import { DraftComposer } from "../DraftComposer.js";
 import { Composer } from "../Composer.js";
 import { releaseSettledStops } from "../conversationStop.js";
 import { ApplicationIntlProvider } from "../i18n/IntlProvider.js";
@@ -100,6 +101,8 @@ function mount() {
   const send = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-send-button"]')!;
   return {
     host,
+    root,
+    projectId,
     action,
     render,
     input,
@@ -393,6 +396,99 @@ function deferredReceipt() {
   });
   return { resolve, reject, promise };
 }
+
+test.each(["accepted", "rejected", "blurred", "create rejected", "unknown"])(
+  "new chat keeps the next draft and only transfers owned focus (%s)",
+  async (mode) => {
+    const { host, root, projectId, action, render, input, send, draftKey } = mount();
+    const create = deferredReceipt();
+    const first = deferredReceipt();
+    const read = vi.fn(async (name: string) => (name === "create" ? create.promise : { data: [] }));
+    const onOpen = async () => render("A", "completed", [], false, { configured: true });
+    const project = {
+      id: projectId,
+      root: "/workspace",
+      pending: [],
+      profiles: [],
+      state: { connected: true },
+      core: { features: { permissionPresets: true } },
+      models: [{ providerId: "test", modelId: "model", enabled: true }],
+    };
+    localStorage.setItem("areal-gui:draft:" + projectId + ":new:model", "test/model");
+    action.mockImplementationOnce(() => first.promise);
+    flushSync(() =>
+      root.render(
+        <ApplicationIntlProvider>
+          <DraftComposer
+            project={project}
+            backendReady
+            action={action as unknown as Action}
+            readAction={read as unknown as Action}
+            onOpen={onOpen}
+            onPanel={vi.fn()}
+          />
+        </ApplicationIntlProvider>,
+      ),
+    );
+    await userEvent.click(input());
+    await userEvent.keyboard("1{Enter}");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith("create", expect.anything()));
+    await userEvent.keyboard("2{Enter}");
+    expect(input().textContent).toBe("2");
+    expect(read.mock.calls.filter(([name]) => name === "create")).toHaveLength(1);
+    expect(action).not.toHaveBeenCalled();
+    if (mode === "create rejected") {
+      create.reject(new Error("offline"));
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="pending-message"]')).toBeNull(),
+      );
+      expect(input().textContent).toContain("1");
+      expect(input().textContent).toContain("2");
+      return;
+    }
+    const other = document.createElement("input");
+    document.body.append(other);
+    onTestFinished(() => other.remove());
+    if (mode === "blurred") other.focus();
+    create.resolve({ threadId: "thread" });
+    await vi.waitFor(() => expect(action).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(input().textContent).toBe("2"));
+    expect(document.activeElement).toBe(mode === "blurred" ? other : input());
+    if (mode !== "blurred") {
+      await userEvent.keyboard("3{Enter}");
+      expect(input().textContent).toBe("23");
+    }
+    expect(action.mock.calls.map(([, params]) => params.text)).toEqual(["1"]);
+    if (mode === "rejected" || mode === "unknown") {
+      first.reject(Object.assign(new Error("offline"), { submissionUnknown: mode === "unknown" }));
+      const status = mode === "unknown" ? "unknown" : "failed";
+      await vi.waitFor(() =>
+        expect(
+          host.querySelector('[data-delivery="' + status + '"] .composer-queue-copy')?.textContent,
+        ).toBe("1"),
+      );
+      expect(input().textContent).toBe("23");
+      if (mode === "unknown") {
+        expect(localStorage.getItem(draftKey + ":pending")).toBe(action.mock.calls[0][1].requestId);
+        await userEvent.keyboard("{Enter}");
+        expect(action).toHaveBeenCalledOnce();
+      }
+      return;
+    }
+    first.resolve({ turnId: "A" });
+    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    expect(action).toHaveBeenCalledOnce();
+    if (mode === "blurred") {
+      expect(document.activeElement).toBe(other);
+      return;
+    }
+    expect(input().textContent).toBe("23");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(action.mock.calls.map(([, params]) => params.text)).toEqual(["1", "23"]),
+    );
+  },
+);
 
 test("rapid sends keep focus, a stable dock and one action while receipts serialize", async () => {
   const { host, action, render, input, send, stop } = mount();

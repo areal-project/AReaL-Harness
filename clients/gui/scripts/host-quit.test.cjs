@@ -7,6 +7,37 @@ const { validateShellResponse } = require("@areal/workbench/shell-ipc");
 
 const { active, operation, quitFixture } = require("./support/quit-fixture.cjs");
 
+test("macOS File menu closes the focused window independently of quit and Host stop", () => {
+  const source = require("node:fs").readFileSync(
+    require.resolve("../app/src/core/main.cjs"),
+    "utf8",
+  );
+  const start = source.indexOf("Menu.setApplicationMenu(");
+  const end = source.indexOf(";", source.indexOf('{ role: "windowMenu" }', start));
+  const calls = [];
+  const template = (platform) =>
+    require("node:vm").runInNewContext(source.slice(start, end), {
+      Menu: { setApplicationMenu: (menu) => menu, buildFromTemplate: (items) => items },
+      process: { platform },
+      nativeText: String,
+      app: { quit: () => calls.push("quit") },
+      quitCoordinator: { requestStopAndQuit: async () => calls.push("stop") },
+    });
+  const items = (platform) => template(platform).flatMap((item) => item.submenu ?? []);
+  const mac = items("darwin");
+  const close = mac.filter((item) => item.role === "close");
+  assert.equal(close.length, 1);
+  assert.equal(close[0].accelerator, "CmdOrCtrl+W");
+  assert.equal(close[0].click, undefined);
+  mac.find((item) => item.accelerator === "CmdOrCtrl+Q").click();
+  mac.find((item) => item.id === "host-stop-and-quit").click();
+  assert.deepEqual(calls, ["quit", "stop"]);
+  assert.equal(
+    items("linux").some((item) => item.role === "close"),
+    false,
+  );
+});
+
 function fixture(activity, choices = []) {
   const dialogs = [];
   const stops = [];

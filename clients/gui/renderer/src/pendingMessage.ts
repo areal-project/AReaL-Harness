@@ -7,6 +7,7 @@ export type PendingMessage = {
   files: readonly File[];
   previousUserIds: readonly string[];
   starting?: boolean;
+  firstTurn?: import("./draft-composer/firstTurn.js").FirstTurn;
   accepted?: boolean;
   turnId?: string;
   draftId?: string;

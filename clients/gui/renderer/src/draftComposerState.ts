@@ -116,10 +116,10 @@ export function useDraftComposerState(
   });
   const [plan, setPlan] = useState(() => safeReadString(`${key}:plan`) === "true");
   const [goalMode, setGoalMode] = useState(() => safeReadString(`${key}:goal`) === "true");
-  const changeGoalMode = (enabled: boolean) => {
+  const changeGoalMode = (enabled: boolean, focus = true) => {
     setGoalMode(enabled);
     safeWritePreference(`${key}:goal`, String(enabled));
-    api.current?.focus();
+    if (focus) api.current?.focus();
   };
   return {
     text,
