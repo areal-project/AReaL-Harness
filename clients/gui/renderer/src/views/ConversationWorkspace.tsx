@@ -965,6 +965,7 @@ function DraftConversation() {
               />
               <DropdownMenuContent
                 align="start"
+                side="top"
                 className="gap-0 max-h-[min(360px,var(--available-height))] overflow-y-auto"
               >
                 {choices.map((p) => (
@@ -1007,7 +1008,7 @@ function DraftConversation() {
                     </Button>
                   }
                 />
-                <DropdownMenuContent align="start" className="gap-0">
+                <DropdownMenuContent side="top" align="start" className="gap-0">
                   <DropdownMenuItem
                     data-testid="draft-environment-local"
                     onClick={() => selectEnvironment("local")}

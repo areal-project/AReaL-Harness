@@ -122,6 +122,7 @@ export function renderDraftComposerSurface(
     serviceTier,
     preferenceNotice,
   } = editor;
+  const nextDraft = !unknown && !reviewDraft.error ? outgoing?.firstTurn : undefined;
   return (
     <ComposerDock>
       {outgoing && (
@@ -263,7 +264,13 @@ export function renderDraftComposerSurface(
           onFileDrop={(files) => setFiles((current) => [...current, ...files])}
           onWorkspaceReferencePendingChange={setWorkspaceReferencePending}
           taskId={null}
-          initialValue={outgoing || (activeCreation?.worktree && busy) ? "" : text}
+          initialValue={
+            nextDraft
+              ? (composerDraftStorage.getItem(nextDraft.nextKey) ?? "")
+              : outgoing || (activeCreation?.worktree && busy)
+                ? ""
+                : text
+          }
           inputApiRef={api}
           inputTestId="chat-input"
           submitTestId="chat-send-button"
@@ -279,7 +286,8 @@ export function renderDraftComposerSurface(
                   ? "描述任务，生成计划…"
                   : t("chat.composer.placeholder")
           }
-          disabled={editLocked}
+          disabled={editLocked && !nextDraft}
+          guardPendingSubmit={!!nextDraft}
           submitDisabled={
             workspaceReferencePending ||
             submitDisabled ||
@@ -366,7 +374,12 @@ export function renderDraftComposerSurface(
             ],
           }}
           onChange={(value) => {
-            if (outgoing || getPendingMessage(key) || (activeCreation?.worktree && busy)) return;
+            const pending = getPendingMessage(key);
+            if (pending?.firstTurn) {
+              composerDraftStorage.scheduleItem(pending.firstTurn.nextKey, value);
+              return;
+            }
+            if (outgoing || pending || (activeCreation?.worktree && busy)) return;
             setText(value);
             composerDraftStorage.scheduleItem(key, value);
           }}

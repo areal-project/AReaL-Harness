@@ -89,7 +89,10 @@ export function renderComposerEditor({
       onFileDrop={draft.addFiles}
       onWorkspaceReferencePendingChange={draft.setWorkspaceReferencePending}
       taskId={thread.id}
-      initialValue={session.outgoing ? "" : draft.text}
+      initialValue={session.outgoing && !session.outgoing.firstTurn ? "" : draft.text}
+      guardPendingSubmit={
+        !!session.outgoing?.firstTurn || !!session.activeDraft || !!session.unknown
+      }
       inputApiRef={api}
       inputTestId={inputTestId}
       submitTestId={submitTestId}
@@ -163,7 +166,7 @@ export function renderComposerEditor({
       workspaceFiles={workspaceFiles}
       {...catalogs}
       onChange={(value) => {
-        if (!session.outgoing) draft.onTextChange(value);
+        if (!session.outgoing || session.outgoing.firstTurn) draft.onTextChange(value);
       }}
       allowSubmitWhenEmpty={canContinue || !!draft.references.length}
       onSubmit={(value) => {

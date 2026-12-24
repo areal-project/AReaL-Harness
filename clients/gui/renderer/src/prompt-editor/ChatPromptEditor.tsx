@@ -68,6 +68,7 @@ export function ChatPromptEditor({
   disabled = false,
   disabledReason,
   submitting = false,
+  guardPendingSubmit = false,
   submitDisabled = false,
   submitPending = false,
   submitDisabledReason,
@@ -135,6 +136,7 @@ export function ChatPromptEditor({
   disabled?: boolean;
   disabledReason?: string;
   submitting?: boolean;
+  guardPendingSubmit?: boolean;
   submitDisabled?: boolean;
   /** 仅阻止键盘提交并向辅助技术标示忙碌，不给发送按钮套原生 disabled 避免配置保存时闪烁。 */
   submitPending?: boolean;
@@ -640,9 +642,11 @@ export function ChatPromptEditor({
             enterSubmits={enterSubmits}
             onSubmit={handleEditorSubmit}
             onBlockedSubmit={
-              blockedSubmitMessage && !submitPending && !pendingReferences && !submitting
-                ? () => setBlockedAttempt(true)
-                : undefined
+              guardPendingSubmit
+                ? "prevent"
+                : blockedSubmitMessage && !submitPending && !pendingReferences && !submitting
+                  ? () => setBlockedAttempt(true)
+                  : undefined
             }
             onModifiedSubmit={
               onModifiedSubmit

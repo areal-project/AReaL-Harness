@@ -1,3 +1,11 @@
+import { nextDraftKey, releaseDraftFocus } from "./draft-composer/firstTurn.js";
+import {
+  enqueueDraft,
+  forgetPendingDraft,
+  savePendingDraft,
+  type OutgoingDraft,
+} from "./composer/outbox.js";
+import { captureMessageContext, restoreMessageContext } from "./ComposerSubmission.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { composerDraftStorage } from "./composerDraftStorage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
@@ -12,13 +20,17 @@ import { requestTurnStart, cancelTurnStart, type TurnStartRequest } from "./read
 import type { DraftComposerProps } from "./draftComposerTypes.js";
 import { getPendingMessage, setPendingMessage, type PendingMessage } from "./pendingMessage.js";
 import { setApplicationPreferences } from "./settings/applicationPreferences.js";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { composerInput, hasMissingComposerFiles } from "./ComposerAttachments.js";
-import { transferComposerPlugins } from "./ComposerPlugins.js";
-import { transferComposerSkills } from "./ComposerSkills.js";
+import { clearComposerPlugins, transferComposerPlugins } from "./ComposerPlugins.js";
+import { clearComposerSkills, transferComposerSkills } from "./ComposerSkills.js";
 import type { Data } from "./services.js";
 import { recoveredOutcome, recoveryMessage, type RecoveryFailure } from "./recoveryPresentation.js";
-import { transferNewReviewComments } from "./reviewComments.js";
+import {
+  detachReviewComments,
+  reviewCommentKey,
+  transferNewReviewComments,
+} from "./reviewComments.js";
 import {
   attachmentDrafts,
   attachmentErrors,
@@ -97,6 +109,13 @@ export function DraftComposer(props: DraftComposerProps) {
     annotationBlocked,
     skills,
   } = editor;
+  const focusTarget = useRef<string | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      if (focusTarget.current) releaseDraftFocus(focusTarget.current, api.current);
+    },
+    [key],
+  );
   const finishRecoveredCreation = async (id: string) => {
     if (acceptedRecovery.current === unknown) return;
     transferNewReviewComments(project.id, id);
@@ -281,6 +300,7 @@ export function DraftComposer(props: DraftComposerProps) {
         files: submittedInput.files,
         previousUserIds: [],
         starting: true,
+        firstTurn: { requestId: creationRequestId, nextKey: nextDraftKey(key, creationRequestId) },
       };
       setPendingMessage(key, preview);
       // 就地清空输入内容，不再通过切换 ChatPromptEditor key 强制卸载重挂载编辑器。
@@ -290,6 +310,7 @@ export function DraftComposer(props: DraftComposerProps) {
     let turnStart: TurnStartRequest | undefined;
     let sendStarted = false;
     let targetKey: string | undefined;
+    let first: (OutgoingDraft & { projectId: string; threadId: string }) | undefined;
     let opening = false;
     let inFlightRequestId: string | undefined;
     const settle = () => {
@@ -337,16 +358,41 @@ export function DraftComposer(props: DraftComposerProps) {
       transferComposerSkills(key, targetKey);
       transferComposerPlugins(key, targetKey);
       if (goalMode) localStorage.setItem(`${targetKey}:goal`, "true");
+      if (preview?.firstTurn) {
+        const handoff = preview.firstTurn;
+        first = {
+          id: handoff.requestId,
+          projectId: owner.id,
+          threadId: result.threadId,
+          text: value,
+          files,
+          steer: false,
+          status: "active",
+          context: captureMessageContext(owner.id, result.threadId),
+        };
+        // 首发只使用已捕获的副本，挂载会话前就把输入区交给下一条消息。
+        clearComposerSkills(targetKey);
+        clearComposerPlugins(targetKey);
+        attachmentDrafts.delete(targetKey);
+        detachReviewComments(reviewCommentKey(owner.id, result.threadId));
+        const next = composerDraftStorage.getItem(handoff.nextKey) ?? "";
+        if (next) composerDraftStorage.setItem(targetKey, next);
+        else composerDraftStorage.removeItem(targetKey);
+        composerDraftStorage.removeItem(handoff.nextKey);
+        handoff.nextKey = targetKey;
+        focusTarget.current = targetKey;
+      }
       markSending(targetKey, true);
       if (!goalMode) {
         turnStart = requestTurnStart(owner.id, result.threadId);
         setPendingMessage(targetKey, {
+          firstTurn: preview?.firstTurn,
           text: submittedInput.text,
           files: submittedInput.files,
           previousUserIds: [],
         });
       }
-      clear();
+      clear(!!first);
       // 首条模型请求仍在等待时，也应立即打开已受理的任务。
       if (mounted.current) {
         const opened = Promise.resolve(onOpen(owner.id, result.threadId));
@@ -354,6 +400,7 @@ export function DraftComposer(props: DraftComposerProps) {
         void opened.then(settle, settle);
       }
       await sendFirstDraftTurn(props, {
+        first,
         owner,
         threadId: result.threadId,
         value,
@@ -367,11 +414,14 @@ export function DraftComposer(props: DraftComposerProps) {
           if (!goalMode && requestId) sendStarted = true;
         },
       });
-      composerDraftStorage.removeItem(targetKey);
-      window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
+      if (first) forgetPendingDraft(targetKey);
+      else {
+        composerDraftStorage.removeItem(targetKey);
+        window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
+      }
     } catch (e) {
       if (targetKey) setPendingMessage(targetKey);
-      else if (!goalMode && selection?.mode !== "worktree") api.current?.setText(value);
+
       const failure = e as RecoveryFailure;
       if (stoppedCreation.current.has(creationRequestId)) return;
       // 建会、首条消息与目标各有自己的回执；附件的未决结果仍留在附件上。
@@ -380,6 +430,27 @@ export function DraftComposer(props: DraftComposerProps) {
           ? (failure.requestId ?? inFlightRequestId)
           : undefined;
       if (!sendStarted || !requestId) cancelTurnStart(turnStart);
+      if (first && targetKey) {
+        if (requestId) savePendingDraft(targetKey, requestId, first);
+        else forgetPendingDraft(targetKey);
+        if (
+          !requestId &&
+          !composerDraftStorage.getItem(targetKey) &&
+          !attachmentDrafts.get(targetKey)?.length &&
+          restoreMessageContext(first.projectId, first.threadId, first.context)
+        ) {
+          composerDraftStorage.setItem(targetKey, value);
+          attachmentDrafts.set(targetKey, files);
+          window.dispatchEvent(new CustomEvent("areal-draft-change", { detail: targetKey }));
+        } else {
+          enqueueDraft(targetKey, {
+            ...first,
+            requestId,
+            status: requestId ? "unknown" : "failed",
+            reason: recoveryMessage(failure),
+          });
+        }
+      }
       if (!requestId) {
         safeRemoveItem(`${key}:pending-create`);
         safeRemoveItem(`${key}:pending-create-request`);
@@ -407,6 +478,14 @@ export function DraftComposer(props: DraftComposerProps) {
         }
       }
     } finally {
+      if (!targetKey && preview?.firstTurn) {
+        const next = composerDraftStorage.getItem(preview.firstTurn.nextKey);
+        const restored = next ? [value, next].join("\n\n") : value;
+        composerDraftStorage.setItem(key, restored);
+        composerDraftStorage.removeItem(preview.firstTurn.nextKey);
+        api.current?.setText(restored, !api.current.isFocused());
+        editor.setText(restored);
+      }
       if (!opening) settle();
       if (targetKey) {
         markSending(targetKey, false);

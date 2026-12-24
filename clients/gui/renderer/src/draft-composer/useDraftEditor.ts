@@ -183,7 +183,7 @@ export function useDraftEditor(
     attachmentDrafts.set(key, files);
     window.dispatchEvent(new CustomEvent("areal-attachments-change", { detail: key }));
   }, [key, files]);
-  const clear = () => {
+  const clear = (keepEditor = false) => {
     detachReviewComments(reviewKey);
     composerDraftStorage.removeItem(key);
     localStorage.removeItem(`${key}:permission`);
@@ -201,8 +201,8 @@ export function useDraftEditor(
     attachmentDrafts.delete(key);
     skills.clear();
     plugins.clear();
-    changeGoalMode(false);
-    api.current?.clear();
+    changeGoalMode(false, !keepEditor);
+    if (!keepEditor) api.current?.clear();
     setText("");
     setFiles([]);
   };

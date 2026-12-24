@@ -1,5 +1,6 @@
 import { UiMessageError } from "../i18n/uiMessage.js";
 import { composerUploadOwner } from "../ComposerUploadState.js";
+import { savePendingDraft, type OutgoingDraft } from "../composer/outbox.js";
 import { persistComposerSend } from "../ComposerSubmission.js";
 import type { DraftComposerProps } from "../draftComposerTypes.js";
 import type { Data } from "../services.js";
@@ -19,6 +20,7 @@ export async function sendFirstDraftTurn(
   { action, readAction }: Pick<DraftComposerProps, "action" | "readAction">,
   {
     owner,
+    first,
     threadId,
     value,
     files,
@@ -29,6 +31,7 @@ export async function sendFirstDraftTurn(
     onDispatch,
   }: {
     owner: Data;
+    first?: OutgoingDraft;
     threadId: string;
     value: string;
     files: ComposerDraftAttachment[];
@@ -80,9 +83,11 @@ export async function sendFirstDraftTurn(
   if (!attachmentOwner) throw new UiMessageError({ id: "errors.draftAttachmentOwner" });
   const firstSendRequestId = crypto.randomUUID();
 
-  await submitMessage(action, owner.id, threadId, value, files, {
+  const sent = await submitMessage(action, owner.id, threadId, value, files, {
+    captured: first?.context,
     requestId: firstSendRequestId,
     onSendStart: () => {
+      if (first) savePendingDraft(targetKey, firstSendRequestId, first);
       persistComposerSend(targetKey, firstSendRequestId);
       onDispatch(firstSendRequestId);
     },
@@ -102,10 +107,14 @@ export async function sendFirstDraftTurn(
   });
   onDispatch(undefined);
   safeRemoveItem(`${targetKey}:pending`);
-  const remaining = (attachmentDrafts.get(targetKey) ?? []).filter((file) => !files.includes(file));
-  if (remaining.length) attachmentDrafts.set(targetKey, remaining);
-  else attachmentDrafts.delete(targetKey);
-  clearComposerSkills(targetKey);
-  clearComposerPlugins(targetKey);
-  acceptPendingMessage(targetKey);
+  if (!first) {
+    const remaining = (attachmentDrafts.get(targetKey) ?? []).filter(
+      (file) => !files.includes(file),
+    );
+    if (remaining.length) attachmentDrafts.set(targetKey, remaining);
+    else attachmentDrafts.delete(targetKey);
+    clearComposerSkills(targetKey);
+    clearComposerPlugins(targetKey);
+  }
+  acceptPendingMessage(targetKey, sent.turnId);
 }
