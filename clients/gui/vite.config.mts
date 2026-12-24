@@ -338,17 +338,12 @@ export default defineConfig({
       },
       "desktop-build": {
         command: 'node -e ""',
-        dependsOn: [
-          "client-node-build",
-          "workbench-build",
-          "browser-automation-build",
-          "browser-data-build",
-          "snapshots-build",
-        ],
+        dependsOn: ["browser-automation-build", "browser-data-build", "snapshots-build"],
         cache: false,
       },
       "snapshots-build": {
         command: "node scripts/build-snapshots.mjs",
+        dependsOn: ["client-node-build", "workbench-build"],
         cache: false,
       },
       "build-suite": {
