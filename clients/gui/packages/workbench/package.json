@@ -31,7 +31,6 @@
       "browser": "./client/history-projection.ts",
       "default": "./dist/history-projection.js"
     },
-    "./core-model": "./client/core-model.js",
     "./core-panels": "./client/core-panels.js",
     "./core-model-contract": {
       "types": "./client/core-model-contract.js",

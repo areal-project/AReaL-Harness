@@ -14,7 +14,6 @@ export const WORKBENCH_BROWSER_OPTIMIZE_DEPS = Object.freeze([
   "@areal/workbench/desktop-contract/plugin-store",
   "@areal/workbench/model-selection",
   "@areal/workbench/history-projection",
-  "@areal/workbench/core-model",
   "@areal/workbench/core-panels",
   "@areal/workbench/core-model-contract",
   "@areal/workbench/desktop-contract/shared",

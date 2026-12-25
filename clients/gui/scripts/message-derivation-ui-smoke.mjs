@@ -77,7 +77,7 @@ const report = {
   baseline,
   passed: false,
   boundary:
-    "real Messages and CoreTaskModel in development React Chrome fixture; no Core, Electron, provider, or package; Profiler includes the Messages subtree",
+    "real Messages and Host conversation projection (applyConversationPatch) in development React Chrome fixture; no Core, Electron, provider, or package; Profiler includes the Messages subtree",
   sourceRevision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: gui, encoding: "utf8" }).trim(),
   sourceHashes,
   local: null,

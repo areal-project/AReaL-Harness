@@ -1,8 +1,115 @@
 import { expect, test } from "vite-plus/test";
+import { HostClient, type JsonObject } from "@areal/client";
 import { mergeHistory } from "@areal/workbench/history-projection";
+import { readObservationResult } from "./host-services.js";
 import { retryProgress, runningCompaction, turnTimelineNotices } from "./conversationEvents.js";
 import { executionSegments } from "./conversationPresentation.js";
-import { CoreTaskModel } from "../../packages/workbench/client/core-model.js";
+
+const HOST_IDENTITY = {
+  hostId: "host-1",
+  hostGeneration: "host-gen-1",
+  connectionId: "conn-1",
+  gatewayGeneration: "gw-1",
+  projectId: "project-1",
+  serviceGeneration: "svc-1",
+  subscriptionId: "session-1",
+};
+
+async function openHostConversation(thread: JsonObject) {
+  const threadId = String(thread.id);
+  let deliver: (event: unknown) => void = () => {
+    throw new Error("Host projection transport not connected");
+  };
+  let sequence = 0;
+  const client = new HostClient({
+    origin: "areal-ui://app",
+    bootstrap: async () => undefined,
+    transport: async ({ onEvent }) => {
+      deliver = onEvent;
+      return {
+        identity: {
+          hostId: HOST_IDENTITY.hostId,
+          hostGeneration: HOST_IDENTITY.hostGeneration,
+          connectionId: HOST_IDENTITY.connectionId,
+          gatewayGeneration: HOST_IDENTITY.gatewayGeneration,
+        },
+        transport: {
+          close() {},
+          async request(method) {
+            if (method === "shell.subscribe") {
+              return {
+                connectionId: HOST_IDENTITY.connectionId,
+                gatewayGeneration: HOST_IDENTITY.gatewayGeneration,
+                subscriptionId: "shell",
+                sequence: 0,
+                snapshot: {
+                  projects: [
+                    {
+                      projectId: HOST_IDENTITY.projectId,
+                      workspace: "/workspace",
+                      state: "ready",
+                      projectless: false,
+                      serviceGeneration: HOST_IDENTITY.serviceGeneration,
+                      summaries: { state: "fresh", items: [] },
+                      attention: { state: "fresh", count: 0 },
+                    },
+                  ],
+                  navigation: [],
+                },
+              };
+            }
+            if (method === "session.open") {
+              return {
+                connectionId: HOST_IDENTITY.connectionId,
+                gatewayGeneration: HOST_IDENTITY.gatewayGeneration,
+                subscriptionId: HOST_IDENTITY.subscriptionId,
+                sequence: 0,
+                projectId: HOST_IDENTITY.projectId,
+                serviceGeneration: HOST_IDENTITY.serviceGeneration,
+                threadId,
+                view: "conversation",
+                snapshot: { thread },
+              };
+            }
+            return {};
+          },
+        },
+      };
+    },
+  });
+  await client.retry();
+  await client.selectSession({ projectId: HOST_IDENTITY.projectId, threadId });
+  return {
+    client,
+    patch(
+      patch: JsonObject,
+      overrides: Partial<{ sequence: number; subscriptionId: string }> = {},
+    ) {
+      const nextSequence = overrides.sequence ?? ++sequence;
+      deliver({
+        connectionId: HOST_IDENTITY.connectionId,
+        gatewayGeneration: HOST_IDENTITY.gatewayGeneration,
+        subscriptionId: overrides.subscriptionId ?? HOST_IDENTITY.subscriptionId,
+        projectId: HOST_IDENTITY.projectId,
+        serviceGeneration: HOST_IDENTITY.serviceGeneration,
+        threadId,
+        event: "session.updated",
+        sequence: nextSequence,
+        view: "conversation",
+        patch,
+      });
+    },
+    observedThread() {
+      const session = client.readsSnapshot().session;
+      expect(session.state).toBe("fresh");
+      if (session.state !== "fresh") throw new Error("Expected fresh Host session");
+      return readObservationResult(session.value.snapshot).thread;
+    },
+    close() {
+      client.close();
+    },
+  };
+}
 
 const activity = (id: string, kind: string, status: string, more = {}) => ({
   id,
@@ -47,9 +154,8 @@ test("retry states retain the logical request outcome across unrelated failures"
     })[0].state,
   ).toBe("exhausted");
 });
-test("Core events preserve retry facts, message creation time and consecutive model changes", () => {
-  const model = new CoreTaskModel();
-  model.replace({
+test("Host conversation projection preserves retry facts, message creation time and consecutive model changes", async () => {
+  const projection = await openHostConversation({
     id: "thread",
     desktop: { configuration: { revision: 1 } },
     turns: [
@@ -60,50 +166,81 @@ test("Core events preserve retry facts, message creation time and consecutive mo
       },
     ],
   });
-  const changes = [
-    {
-      revision: 2,
-      occurredAt: 123,
-      from: { providerId: null, modelId: "a" },
-      to: { providerId: "p", modelId: "b" },
-    },
-    {
-      revision: 3,
-      occurredAt: 124,
-      from: { providerId: "p", modelId: "b" },
-      to: { providerId: "p", modelId: "c" },
-    },
-  ];
-  model.event("areal/thread/configured", {
-    threadId: "thread",
-    configuration: { revision: 3 },
-    modelChanges: changes,
-  });
-  model.event("areal/thread/configured", {
-    threadId: "thread",
-    configuration: { revision: 2 },
-    modelChanges: changes.slice(0, 1),
-  });
-  model.event("areal/turn/traceActivity", {
-    threadId: "thread",
-    turnId: "turn",
-    activity: activity("first", "model", "running"),
-  });
-  model.event("areal/turn/traceActivity", {
-    threadId: "thread",
-    turnId: "turn",
-    activity: activity("first", "model", "failed"),
-  });
-  model.event("item/agentMessage/delta", {
-    threadId: "thread",
-    turnId: "turn",
-    itemId: "message",
-    delta: "answer",
-  });
-  const thread = model.state.threads.thread;
-  expect(thread.desktop?.modelChanges).toEqual(changes);
-  expect(thread.turns?.[0].items?.[0].createdAt).toBe(123);
-  expect(thread.turns?.[0].trace).toEqual({ activities: [activity("first", "model", "failed")] });
+  try {
+    const changes = [
+      {
+        revision: 2,
+        occurredAt: 123,
+        from: { providerId: null, modelId: "a" },
+        to: { providerId: "p", modelId: "b" },
+      },
+      {
+        revision: 3,
+        occurredAt: 124,
+        from: { providerId: "p", modelId: "b" },
+        to: { providerId: "p", modelId: "c" },
+      },
+    ];
+    projection.patch({
+      head: {
+        thread: {
+          id: "thread",
+          desktop: { configuration: { revision: 3 }, modelChanges: changes },
+        },
+      },
+      turns: [],
+    });
+    // 迟到/重放的旧序号事件不得覆盖较新的配置与模型切换记录。
+    projection.patch(
+      {
+        head: {
+          thread: {
+            id: "thread",
+            desktop: { configuration: { revision: 2 }, modelChanges: changes.slice(0, 1) },
+          },
+        },
+        turns: [],
+      },
+      { sequence: 1 },
+    );
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            trace: { activities: [activity("first", "model", "running")] },
+          },
+          items: [],
+        },
+      ],
+    });
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            trace: { activities: [activity("first", "model", "failed")] },
+          },
+          items: [],
+        },
+      ],
+    });
+    projection.patch({
+      turns: [{ id: "turn", items: [{ id: "message", textAppend: "answer" }] }],
+    });
+    const thread = projection.observedThread();
+    expect(thread.desktop?.configuration).toEqual({ revision: 3 });
+    expect(thread.desktop?.modelChanges).toEqual(changes);
+    expect(thread.turns[0].items[0].createdAt).toBe(123);
+    expect(thread.turns[0].items[0].text).toBe("answer");
+    expect(thread.turns[0].trace).toEqual({ activities: [activity("first", "model", "failed")] });
+  } finally {
+    projection.close();
+  }
 });
 
 test("an inner HTTP retry budget does not announce terminal exhaustion while Core continues", () => {
@@ -136,70 +273,116 @@ test("retryProgress preserves the latest non-empty trace error on stopped retrie
   });
 });
 
-test("CoreTaskModel clears transient modelRetry once a new model request begins running", () => {
-  const model = new CoreTaskModel();
-  model.replace({
+test("Host conversation projection clears transient modelRetry once a new model request begins running", async () => {
+  const projection = await openHostConversation({
     id: "thread",
     turns: [{ id: "turn", status: "inProgress", items: [] }],
   });
-  model.event("areal/model/watchdogRetry", {
-    threadId: "thread",
-    turnId: "turn",
-    purpose: "solve",
-    retry: 2,
-    delayMs: 250,
-  });
-  expect(model.state.threads.thread.turns?.[0].modelRetry).toEqual({
-    purpose: "solve",
-    retry: 2,
-    delayMs: 250,
-  });
-  model.event("areal/turn/traceActivity", {
-    threadId: "thread",
-    turnId: "turn",
-    activity: activity("m2", "model", "running"),
-  });
-  expect(model.state.threads.thread.turns?.[0].modelRetry).toBeUndefined();
+  try {
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            modelRetry: { purpose: "solve", retry: 2, delayMs: 250 },
+          },
+          items: [],
+        },
+      ],
+    });
+    expect(projection.observedThread().turns[0].modelRetry).toEqual({
+      purpose: "solve",
+      retry: 2,
+      delayMs: 250,
+    });
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            trace: { activities: [activity("m2", "model", "running")] },
+          },
+          items: [],
+        },
+      ],
+    });
+    const turn = projection.observedThread().turns[0];
+    expect(turn.modelRetry).toBeUndefined();
+    expect(turn.trace).toEqual({ activities: [activity("m2", "model", "running")] });
+  } finally {
+    projection.close();
+  }
 });
 
-test("CoreTaskModel accepts live compaction traceActivity without logicalId", () => {
-  const model = new CoreTaskModel();
-  model.replace({
+test("Host conversation projection accepts live compaction traceActivity without logicalId", async () => {
+  const projection = await openHostConversation({
     id: "thread",
     turns: [
       { id: "turn", status: "inProgress", items: [{ id: "tool-1", type: "dynamicToolCall" }] },
     ],
   });
-  model.event("areal/turn/traceActivity", {
-    threadId: "thread",
-    turnId: "turn",
-    activity: {
-      id: "cmp-1",
-      kind: "compaction",
-      label: "上下文压缩",
-      afterItemId: "tool-1",
-      logicalId: null,
-      status: "running",
-    },
-  });
-  expect(runningCompaction(model.state.threads.thread.turns![0])).toBe(true);
-  expect(turnTimelineNotices(model.state.threads.thread.turns![0])).toEqual([]);
-  model.event("areal/turn/traceActivity", {
-    threadId: "thread",
-    turnId: "turn",
-    activity: {
-      id: "cmp-1",
-      kind: "compaction",
-      label: "上下文压缩",
-      afterItemId: "tool-1",
-      logicalId: null,
-      status: "completed",
-    },
-  });
-  expect(runningCompaction(model.state.threads.thread.turns![0])).toBe(false);
-  expect(turnTimelineNotices(model.state.threads.thread.turns![0])).toMatchObject([
-    { id: "compaction:cmp-1", noticeKind: "compaction", afterItemId: "tool-1" },
-  ]);
+  try {
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            trace: {
+              activities: [
+                {
+                  id: "cmp-1",
+                  kind: "compaction",
+                  label: "上下文压缩",
+                  afterItemId: "tool-1",
+                  logicalId: null,
+                  status: "running",
+                },
+              ],
+            },
+          },
+          items: [],
+        },
+      ],
+    });
+    expect(runningCompaction(projection.observedThread().turns[0])).toBe(true);
+    expect(turnTimelineNotices(projection.observedThread().turns[0])).toEqual([]);
+    projection.patch({
+      turns: [
+        {
+          id: "turn",
+          head: {
+            id: "turn",
+            status: "inProgress",
+            trace: {
+              activities: [
+                {
+                  id: "cmp-1",
+                  kind: "compaction",
+                  label: "上下文压缩",
+                  afterItemId: "tool-1",
+                  logicalId: null,
+                  status: "completed",
+                },
+              ],
+            },
+          },
+          items: [],
+        },
+      ],
+    });
+    expect(runningCompaction(projection.observedThread().turns[0])).toBe(false);
+    expect(turnTimelineNotices(projection.observedThread().turns[0])).toMatchObject([
+      { id: "compaction:cmp-1", noticeKind: "compaction", afterItemId: "tool-1" },
+    ]);
+  } finally {
+    projection.close();
+  }
 });
 
 test("turnTimelineNotices preserves trace order and retry afterItemId", () => {
@@ -271,12 +454,23 @@ test("mergeHistory adopts Core's remapped public afterItemId from older pages wh
   expect(segments.map((s) => s.id)).toEqual(["u1", "compaction:c1", "execution:t2"]);
 });
 
-test("CoreTaskModel updates contextCheckpoint metadata on live areal/context/compacted", () => {
-  const model = new CoreTaskModel();
-  model.replace({ id: "fork-child", turns: [] });
-  model.event("areal/context/compacted", { threadId: "fork-child", throughItemId: "parent-a1" });
-  expect(model.state.threads["fork-child"].contextCheckpoint).toEqual({
-    compactions: 1,
-    throughItemId: "parent-a1",
-  });
+test("Host conversation projection updates contextCheckpoint metadata on live compaction", async () => {
+  const projection = await openHostConversation({ id: "fork-child", turns: [] });
+  try {
+    projection.patch({
+      head: {
+        thread: {
+          id: "fork-child",
+          contextCheckpoint: { compactions: 1, throughItemId: "parent-a1" },
+        },
+      },
+      turns: [],
+    });
+    expect(projection.observedThread().contextCheckpoint).toEqual({
+      compactions: 1,
+      throughItemId: "parent-a1",
+    });
+  } finally {
+    projection.close();
+  }
 });

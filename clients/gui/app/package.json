@@ -12,7 +12,6 @@
   "dependencies": {
     "@areal/browser-automation": "workspace:*",
     "@areal/client": "workspace:*",
-    "@areal/runtime-client": "workspace:*",
     "@areal/workbench": "workspace:*",
     "@crowecawcaw/xa11y": "0.13.0",
     "electron-updater": "6.8.9",
