@@ -8,8 +8,6 @@ import {
   selectRemoteTransport,
   startConformanceTransport,
 } from "./remote-conformance-transport.mjs";
-const relayProtocol = process.env.AREAL_RC13_MODE === "relay-protocol";
-const transport = selectRemoteTransport(relayProtocol ? "relay" : undefined);
 import assert from "node:assert/strict";
 import { selectConversation, captureSmokeFailure } from "./smoke-navigation.mjs";
 import { createRequire } from "node:module";
@@ -59,8 +57,47 @@ function modelDelta(stage) {
       }
     : { content: "RC13 original turn completed." };
 }
-// 纯模型检查不载入 Electron，也不启动网络或服务。
+function resolveTransportSelection(env = process.env) {
+  const mode = env.AREAL_RC13_MODE;
+  if (mode !== undefined && mode !== "" && mode !== "relay-protocol") {
+    throw new Error(`Unsupported AREAL_RC13_MODE: ${mode} (expected relay-protocol or unset)`);
+  }
+  const hasExplicitTransport =
+    env.AREAL_REMOTE_TRANSPORT !== undefined && env.AREAL_REMOTE_TRANSPORT !== "";
+  const explicitTransport = hasExplicitTransport
+    ? selectRemoteTransport(env.AREAL_REMOTE_TRANSPORT)
+    : undefined;
+  if (mode === "relay-protocol") {
+    if (explicitTransport && explicitTransport !== "relay") {
+      throw new Error(
+        `Conflicting transport selection: AREAL_RC13_MODE=relay-protocol conflicts with AREAL_REMOTE_TRANSPORT=${explicitTransport}`,
+      );
+    }
+    return "relay";
+  }
+  return selectRemoteTransport(explicitTransport);
+}
+// 纯模型与传输选择检查不载入 Electron，也不启动网络或服务。
 if (process.argv.includes("--self-test")) {
+  assert.equal(resolveTransportSelection({}), "direct");
+  assert.equal(resolveTransportSelection({ AREAL_REMOTE_TRANSPORT: "direct" }), "direct");
+  assert.equal(resolveTransportSelection({ AREAL_REMOTE_TRANSPORT: "relay" }), "relay");
+  assert.equal(resolveTransportSelection({ AREAL_RC13_MODE: "relay-protocol" }), "relay");
+  assert.equal(
+    resolveTransportSelection({
+      AREAL_RC13_MODE: "relay-protocol",
+      AREAL_REMOTE_TRANSPORT: "relay",
+    }),
+    "relay",
+  );
+  assert.throws(() =>
+    resolveTransportSelection({
+      AREAL_RC13_MODE: "relay-protocol",
+      AREAL_REMOTE_TRANSPORT: "direct",
+    }),
+  );
+  assert.throws(() => resolveTransportSelection({ AREAL_RC13_MODE: "invalid" }));
+  assert.throws(() => resolveTransportSelection({ AREAL_REMOTE_TRANSPORT: "invalid" }));
   const first = { stream: true, messages: [{ role: "user", content: prompt }] };
   assert.equal(modelStage(first), "approval");
   assert.equal(
@@ -77,10 +114,14 @@ if (process.argv.includes("--self-test")) {
     path: "approved.txt",
     text: effect,
   });
-  console.log("PASS: deterministic two-stage model and rejection checks (source-only)");
+  console.log(
+    "PASS: deterministic two-stage model, transport resolution, and rejection checks (source-only)",
+  );
 } else await run();
 
 async function run() {
+  const transport = resolveTransportSelection(process.env);
+  const useRelay = transport === "relay";
   const gui = process.env.AREAL_VERIFY_ROOT
     ? resolve(process.env.AREAL_VERIFY_ROOT, "clients/gui")
     : resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,13 +145,15 @@ async function run() {
   const stages = [],
     modelErrors = [],
     checks = [];
+  let executedTransport = null;
   const report = {
     status: "failed",
     scratch,
     checks,
     clientSurface: "production-RemoteConnection-protocol",
     transport,
-    excludes: relayProtocol ? ["physical phone"] : ["Relay", "physical phone"],
+    executedTransport,
+    excludes: useRelay ? ["physical phone"] : ["Relay", "physical phone"],
     cleanup: [],
     summaryRequests: 0,
     fixture: {
@@ -514,7 +557,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     assert.equal(await generation(), report.coreGeneration);
   };
   try {
-    if (relayProtocol) {
+    if (useRelay) {
       conformance = await startConformanceTransport("relay");
       report.relay = conformance.evidence;
       Object.assign(env, conformance.childEnv, {
@@ -565,7 +608,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     await button("手机连接").click();
     // 生产后台 safeStorage gate 是唯一 oracle；不替换加密实现。
     try {
-      if (relayProtocol) {
+      if (useRelay) {
         await call("remoteControl", {
           operation: "enable",
           ...conformance.hostOptions,
@@ -578,9 +621,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       } else await call("remoteControl", { operation: "enableDirect" });
     } catch (error) {
       report.status = "blocked";
-      report.blockedAt = relayProtocol
-        ? "production Relay enable gate"
-        : "production enableDirect gate";
+      report.blockedAt = useRelay ? "production Relay enable gate" : "production enableDirect gate";
       throw error;
     }
     await button("添加设备").click();
@@ -604,7 +645,13 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     const locator = new URL(invite);
     const fragment = new URLSearchParams(locator.hash.slice(1));
     const identity = await createIdentity();
-    if (!relayProtocol) {
+    if (useRelay) {
+      assert.equal(locator.origin, conformance.hostOptions.relay, "Relay invite uses Relay origin");
+      assert.ok(fragment.get("room"), "Relay invite includes room identifier");
+      executedTransport = "relay";
+      report.executedTransport = executedTransport;
+    } else {
+      assert.equal(fragment.get("room"), null, "Direct invite has no Relay room");
       assert.equal((await fetch(locator.origin + "/")).status, 404, "Direct root serves no PWA");
       assert.equal((await fetch(locator.origin + "/health")).status, 200, "Direct health ready");
       const rejectedOrigin = await new Promise((resolve) => {
@@ -622,23 +669,28 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
         bad.once("error", () => resolve(0));
       });
       assert.equal(rejectedOrigin, 404, "Direct socket rejects mismatched Origin");
+      executedTransport = "direct";
+      report.executedTransport = executedTransport;
       checks.push("Direct listener serves transport-only 404 on / and rejects mismatched Origin");
     }
-    const relayCa = relayProtocol
-      ? await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS)
-      : undefined;
+    assert.equal(
+      executedTransport,
+      report.transport,
+      "executed transport matches reported transport",
+    );
+    const relayCa = useRelay ? await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS) : undefined;
     reconnectProtocol = async (pairing) => {
       protocolSocket = new WebSocket(
         locator.origin.replace(/^http/, "ws") + "/remote/socket",
-        relayProtocol ? { origin: locator.origin, ca: relayCa } : { origin: locator.origin },
+        useRelay ? { origin: locator.origin, ca: relayCa } : { origin: locator.origin },
       );
       protocol = new RemoteConnection({
         socket: protocolSocket,
         identity,
         host: fragment.get("host"),
-        room: relayProtocol ? fragment.get("room") : null,
+        room: useRelay ? fragment.get("room") : null,
         hello: {
-          displayName: relayProtocol ? "RC13 Relay protocol phone" : "RC13 Direct protocol client",
+          displayName: useRelay ? "RC13 Relay protocol phone" : "RC13 Direct protocol client",
           clientKind: "ios",
           ...(pairing ? { inviteSecret: fragment.get("invite") } : {}),
         },
@@ -667,7 +719,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     protocolReady.catch(() => {});
     await until(
       async () => (await call("remoteControl", { operation: "status" })).pending.length === 1,
-      relayProtocol ? "production Relay pairing pending" : "production Direct pairing pending",
+      useRelay ? "production Relay pairing pending" : "production Direct pairing pending",
     );
     const pending = (await call("remoteControl", { operation: "status" })).pending;
     assert.equal(pending.length, 1);
@@ -847,7 +899,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       exitedPid: headlessPower.helper.pid,
     });
     checks.push(
-      relayProtocol
+      useRelay
         ? "Relay protocol allowOnce after window close completes the original turn and filesystem effect"
         : "Direct protocol allowOnce after window close completes the original turn and filesystem effect",
     );
@@ -987,6 +1039,11 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     assert.equal(openedAfterRelaunch.snapshot.turns[0].status, "completed");
     assert.deepEqual(stages, ["approval", "completion"]);
     assert.deepEqual(modelErrors, []);
+    assert.equal(
+      executedTransport,
+      report.transport,
+      "executed transport matches reported transport",
+    );
     checks.push(
       "Quit stops the Desktop-owned Host and disconnects Remote. Relaunch reconnects the approved device.",
     );
@@ -1106,7 +1163,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       report.cleanupRequired =
         "Inspect isolated Host original operations; UNKNOWN requests were retained, not replayed.";
     if (!app) await fixture.close();
-    if (relayProtocol) {
+    if (useRelay) {
       try {
         const original = (
           await json(join(env.AREAL_CORE_HOME, "host-remote-gateway-operation.json"))

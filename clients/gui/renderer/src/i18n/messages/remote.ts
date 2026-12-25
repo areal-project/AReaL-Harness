@@ -2200,8 +2200,8 @@ export const remoteMessages = {
     en: "Scan the code with your phone",
   },
   "settings.mobileConnect.scanDescription": {
-    "zh-CN": "用 AReaL App 或手机相机扫码，也可以复制下方链接。",
-    en: "Scan with the AReaL app or your phone camera, or copy the link below.",
+    "zh-CN": "在受支持的原生 App 中扫码，或复制下方链接。",
+    en: "Scan in a supported native app, or copy the link below.",
   },
   "settings.mobileConnect.waiting": {
     "zh-CN": "正在等待手机 · {time} 后失效",

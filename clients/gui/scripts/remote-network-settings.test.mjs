@@ -303,7 +303,10 @@ test("relay enrollment retains failed input and invitations render QR images in 
     assert.match(await enrolledStatus.innerText(), /注册码已使用，无需再次填写/);
     await page.getByRole("button", { name: "添加设备", exact: true }).click();
     await image.waitFor();
-    assert.match(await page.getByRole("dialog").innerText(), /用手机扫描二维码/);
+    const httpsDialogText = await page.getByRole("dialog").innerText();
+    assert.match(httpsDialogText, /用手机扫描二维码/);
+    assert.match(httpsDialogText, /在受支持的原生 App 中扫码，或复制下方链接。/);
+    assert.doesNotMatch(httpsDialogText, /手机相机/);
     assert.equal(
       await page.getByLabel("配对链接", { exact: true }).inputValue(),
       "https://relay.example.org/#invite=test",
