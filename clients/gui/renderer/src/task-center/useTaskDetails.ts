@@ -46,6 +46,7 @@ export function useTaskDetails({
     return id;
   });
   const [controlView, setControlView] = useState<Data | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [channelError, setChannelError] = useState("");
   const [confirmedWatch, setConfirmedWatch] = useState<{
     owner: string;
@@ -83,6 +84,8 @@ export function useTaskDetails({
             projectId: listedTask.projectId,
             executionProjectId: listedTask.executionProjectId,
             executionConnected: taskConnected,
+            executionWorkspaceAvailable:
+              liveTask?.executionWorkspaceAvailable ?? listedTask.executionWorkspaceAvailable,
             publishedDetail: !taskConnected,
             openedCold: confirmedWatch?.openedCold,
             executionCore: liveTask?.executionCore,
@@ -101,7 +104,7 @@ export function useTaskDetails({
   const disabled =
     !detailsReady ||
     !watchConfirmed ||
-    (liveTask?.executionWorkspaceAvailable ?? project?.workspaceAvailable) === false ||
+    (task?.executionWorkspaceAvailable ?? project?.workspaceAvailable) === false ||
     project?.scheduling?.suppressed ||
     busy ||
     pending.length > 0 ||
@@ -268,6 +271,7 @@ export function useTaskDetails({
     listedTask?.channelSequence,
     task?.id,
     viewId,
+    detailAttempt,
   ]);
   useLayoutEffect(() => {
     const owner = task && project ? `${project.id}:${task.id}` : "";
@@ -299,6 +303,10 @@ export function useTaskDetails({
     taskGeneration,
     executionProjectId,
     detailsReady,
+    retryDetails: () => {
+      setError("");
+      setDetailAttempt((attempt) => attempt + 1);
+    },
     ownerFailed,
     busy,
     pending,

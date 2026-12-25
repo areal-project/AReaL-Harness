@@ -82,7 +82,10 @@ export function useScheduledTaskControl(
     (entry: Data) => entry.params?.taskId === task.id && entry.method?.startsWith("areal/task/"),
   );
   const blocked =
-    disabled || busy || pending || (!project.state?.connected && !task.publishedDetail);
+    disabled ||
+    busy ||
+    pending ||
+    (!(task.executionConnected ?? project.state?.connected) && !task.publishedDetail);
   const run = task.activeRun ?? (task.runs ?? []).find((run: Data) => !settledRun(run));
   const control = async (operation: ControlOperation, runId?: string) => {
     if (blocked || locked.current) return;
@@ -153,7 +156,6 @@ export function ScheduledTaskMenu({
   disabled = false,
   onChanged,
   onOpen,
-  onEdit,
 }: {
   task: Data;
   project: Data;
@@ -161,7 +163,6 @@ export function ScheduledTaskMenu({
   disabled?: boolean;
   onChanged?: (task: Data) => void;
   onOpen?: () => void;
-  onEdit?: () => void;
 }) {
   const { t } = useI18n();
   const { control, reconcile, busy, error, pending, blocked, run } = useScheduledTaskControl(
@@ -171,6 +172,26 @@ export function ScheduledTaskMenu({
     onChanged,
     disabled,
   );
+  type Editor = (typeof import("./ScheduledTaskEditDialog.js"))["ScheduledTaskEditDialog"];
+  const [{ editor: Editor, loading: editorLoading, error: editorError, editing }, setEditorState] =
+    useState<ScheduleEditorState<Editor>>({
+      editor: null,
+      loading: false,
+      error: "",
+      editing: false,
+    });
+  const loader = useMemo(
+    () =>
+      createScheduleEditorLoader(
+        async () => (await import("./ScheduledTaskEditDialog.js")).ScheduledTaskEditDialog,
+        setEditorState,
+      ),
+    [],
+  );
+  useEffect(() => {
+    loader.reset();
+    return loader.invalidate;
+  }, [task.id, project.id, loader]);
   const [confirming, setConfirming] = useState(false);
   const state = scheduledTaskState(task, project, t);
   const live = task.deletedAt == null;
@@ -224,8 +245,11 @@ export function ScheduledTaskMenu({
               {t("operations.schedules.stopRun")}
             </DropdownMenuItem>
           )}
-          {live && onEdit && (
-            <DropdownMenuItem disabled={blocked || task.cancelled} onClick={onEdit}>
+          {live && (
+            <DropdownMenuItem
+              disabled={blocked || task.cancelled}
+              onClick={() => void loader.open()}
+            >
               {t("operations.schedules.edit")}
             </DropdownMenuItem>
           )}
@@ -266,6 +290,23 @@ export function ScheduledTaskMenu({
           {error}
         </p>
       )}
+      <DelayedVisible active={editorLoading}>
+        <p role="status">{t("common.loading")}</p>
+      </DelayedVisible>
+      {editorError && (
+        <p role="alert" className="scheduled-task-error">
+          {editorError}
+        </p>
+      )}
+      {editing && Editor && (
+        <Editor
+          task={task}
+          project={project}
+          action={action}
+          onClose={() => setEditorState((state) => ({ ...state, editing: false }))}
+          onChanged={onChanged}
+        />
+      )}
     </>
   );
 }
@@ -289,26 +330,6 @@ export function ScheduledTaskRow({
   onOpen?: (task: Data) => void;
 } & Record<`data-${string}`, string | undefined>) {
   const { t } = useI18n();
-  type Editor = (typeof import("./ScheduledTaskEditDialog.js"))["ScheduledTaskEditDialog"];
-  const [{ editor: Editor, loading: editorLoading, error: editorError, editing }, setEditorState] =
-    useState<ScheduleEditorState<Editor>>({
-      editor: null,
-      loading: false,
-      error: "",
-      editing: false,
-    });
-  const loader = useMemo(
-    () =>
-      createScheduleEditorLoader(
-        async () => (await import("./ScheduledTaskEditDialog.js")).ScheduledTaskEditDialog,
-        setEditorState,
-      ),
-    [],
-  );
-  useEffect(() => {
-    loader.reset();
-    return loader.invalidate;
-  }, [task.id, project.id, loader]);
   const state = scheduledTaskState(task, project, t);
   const name = scheduledTaskName(task);
   const summary =
@@ -372,28 +393,10 @@ export function ScheduledTaskRow({
               disabled={disabled}
               onChanged={onChanged}
               onOpen={onOpen ? () => onOpen(task) : undefined}
-              onEdit={() => void loader.open()}
             />
           </>
         }
       />
-      <DelayedVisible active={editorLoading}>
-        <p role="status">{t("common.loading")}</p>
-      </DelayedVisible>
-      {editorError && (
-        <p role="alert" className="scheduled-task-error">
-          {editorError}
-        </p>
-      )}
-      {editing && Editor && (
-        <Editor
-          task={task}
-          project={project}
-          action={action}
-          onClose={() => setEditorState((state) => ({ ...state, editing: false }))}
-          onChanged={onChanged}
-        />
-      )}
     </>
   );
 }

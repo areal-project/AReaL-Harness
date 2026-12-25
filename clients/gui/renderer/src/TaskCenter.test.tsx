@@ -236,3 +236,81 @@ it.each([
     );
   },
 );
+
+it("offers a detail retry only after the selected task fails to load", async () => {
+  const { TaskCenterWorkspace } = await import("./task-center/TaskCenterWorkspace.js");
+  const { projectCatalog } = await import("./task-center/catalogProjection.js");
+  type Props = ComponentProps<typeof TaskCenterWorkspace>;
+  const task = { id: "daily", mode: "scheduled", objective: "Daily review", projectId: "p" };
+  const project = { id: "p", state: { connected: false, tasks: { daily: task } } };
+  const action = vi.fn();
+  const view = (error: string) =>
+    renderToStaticMarkup(
+      <TaskCenterWorkspace
+        projects={[project]}
+        connected
+        navigation={null}
+        action={action}
+        onOpenThread={vi.fn()}
+        onOpenModelSettings={vi.fn()}
+        renderConversation={vi.fn()}
+        renderResources={vi.fn()}
+        creating={false}
+        setCreating={vi.fn()}
+        selected="p:daily"
+        onSelect={vi.fn()}
+        newTaskButton={{ current: null }}
+        closeDetails={vi.fn()}
+        projection={projectCatalog([project], {}, true, "", 1)}
+        catalog={{}}
+        refresh={vi.fn()}
+        error={error}
+        setError={vi.fn()}
+        creation={{} as Props["creation"]}
+        details={
+          {
+            task,
+            project,
+            detailsReady: false,
+            pending: [],
+            retryDetails: vi.fn(),
+          } as Props["details"]
+        }
+        runHistory={null}
+      />,
+    );
+  expect(view("")).not.toContain("Read again");
+  expect(view("Could not load task")).toMatch(
+    /role="alert"[^>]*>Could not load task<button[^>]*>Read again/,
+  );
+  expect(action).not.toHaveBeenCalled();
+});
+
+it("keeps the current run accessible on a cold project while Host is connected", async () => {
+  const { RunHistory } = await import("./task-center/RunHistory.js");
+  type Props = ComponentProps<typeof RunHistory>;
+  const view = (connected: boolean) =>
+    renderToStaticMarkup(
+      <RunHistory
+        task={{ id: "daily", runs: [{ id: "r", status: "running", threadId: "thread" }] }}
+        project={{ id: "p" }}
+        details={
+          {
+            taskConnected: false,
+            messages: [],
+            runs: { history: {}, displayedRuns: [] },
+          } as Props["details"]
+        }
+        selected="p:daily"
+        connected={connected}
+        action={vi.fn()}
+        onOpenThread={vi.fn()}
+        allRunsShown={false}
+        setAllRunsShown={vi.fn()}
+        refresh={vi.fn()}
+        Question={() => null}
+      />,
+    );
+  expect(view(true)).toMatch(/<button(?![^>]*disabled)[^>]*>View current run/);
+  expect(view(false)).toMatch(/<button[^>]*disabled[^>]*>View current run/);
+});

@@ -70,6 +70,10 @@ const action = async (name: string, params: Data) => {
   if (name === "manage" && params.operation === "taskRuns")
     return { data: [], runCount: 0, hasMore: false };
   if (name === "manage" && (params.operation === "taskWatch" || params.operation === "task")) {
+    if (params.operation === "task" && query.has("failDetail")) {
+      query.delete("failDetail");
+      throw Error("Fixture detail unavailable");
+    }
     const task = rows.find((row) => row.id === params.taskId);
     if (!task) throw Error("Fixture task unavailable");
     // 与生产观察一致：先发布被观察任务，再确认 watch，不能只返回目录行。

@@ -323,9 +323,7 @@ pub(super) async fn run(host: Rc<Host>) {
                 continue;
             }
             // 只为即将到期或尚未结算的任务保活；未来计划由 Host 提前唤醒。
-            if !host.schedules.suppressed(&id)
-                && !matches!(schedules::activation_due(&registration).await, Ok(false))
-            {
+            if !host.schedules.suppressed(&id) && schedules::keep_alive_due(&registration).await {
                 if let Some(slot) = host.slots.borrow_mut().get_mut(&id) {
                     slot.idle.reset();
                 }
@@ -577,6 +575,59 @@ mod tests {
             assert!(remote_enabled(&config).is_err(), "{config}");
         }
         assert!(!remote_enabled(&json!({"enabled":false,"directEnabled":false})).unwrap());
+    }
+
+    #[tokio::test]
+    async fn missing_scheduled_workspace_does_not_restart_the_ready_idle_window() {
+        let root = tempfile::tempdir().unwrap();
+        let host = schedules::tests::fixture(root.path());
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+        super::super::task_catalog::tests::publish_daily(&registration.data_dir).await;
+        assert!(schedules::enabled_catalog(&registration).await.unwrap());
+        // 模拟就绪槽位的服务已释放锁，空闲巡检仍需完成原代的停机确认。
+        let host = Rc::new(host);
+        let id = Host::service_id(&registration);
+        let directory = storage::registry(&host.home, &id).unwrap();
+        storage::private_dir(&directory).unwrap();
+        for name in ["service.lock", "owner.lock"] {
+            storage::open_private(&registration.data_dir.join(name), true).unwrap();
+        }
+        let service: Service = serde_json::from_value(json!({
+            "protocolVersion":1, "serviceId":id, "generation":uuid::Uuid::new_v4().to_string(),
+            "workspace":registration.workspace, "dataDir":registration.data_dir,
+            "configFingerprint":"fixture", "owner":host.owner(), "endpoint":"", "webUrl":"",
+            "authFile":directory.join("auth.json"), "logFile":directory.join("host.log"),
+            "hostPid":1, "corePid":1, "state":"ready"
+        }))
+        .unwrap();
+        storage::write(&directory.join("service.json"), &service).unwrap();
+        {
+            let mut slots = host.slots.borrow_mut();
+            let slot = slots.get_mut("project").unwrap();
+            slot.state = "ready".into();
+            slot.service = Some(service);
+            assert!(!slot.idle.observe_idle(Instant::now() - TTL));
+        }
+        std::fs::remove_dir(&registration.workspace).unwrap();
+        tokio::select! {
+            _ = run(host.clone()) => panic!("idle loop exited"),
+            _ = async {
+                while host.slots.borrow()["project"].state != "stopped" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => (),
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("idle stop was not settled"),
+        }
+        assert!(host.slots.borrow()["project"].service.is_none());
+        assert!(!host.schedules.suppressed("project"));
+        std::fs::write(registration.data_dir.join("desktop/task-mode.json"), b"bad").unwrap();
+        assert!(schedules::keep_alive_due(&registration).await);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use areal_local_service::CatalogTarget;
 use std::{
     collections::{BTreeSet, VecDeque},
     path::Path,
@@ -387,27 +388,36 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     Ok(())
 }
 pub(super) async fn enabled_catalog(registration: &ProjectRegistration) -> Result<bool> {
-    let value = read_catalog(registration).await?;
-    let enabled = catalog_enabled(value, registration)?;
-    Ok(enabled && registration.workspace.try_exists()?)
+    let (target, value) = read_catalog(registration).await?;
+    let enabled = catalog_enabled(value, &target)?;
+    Ok(enabled && target.workspace_available)
 }
 
 pub(super) async fn activation_due(registration: &ProjectRegistration) -> Result<bool> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    let value = read_catalog(registration).await?;
-    if !registration.workspace.try_exists()? {
+    let (target, value) = read_catalog(registration).await?;
+    if !target.workspace_available {
         ensure!(
-            !catalog_enabled(value, registration)?,
+            !catalog_enabled(value, &target)?,
             error(MISSING_WORKSPACE, "scheduled workspace is missing")
         );
         return Ok(false);
     }
-    catalog_due(value, registration, now + 60)
+    catalog_due(value, &target, now + 60)
 }
 
-async fn read_catalog(registration: &ProjectRegistration) -> Result<Value> {
+pub(super) async fn keep_alive_due(registration: &ProjectRegistration) -> bool {
+    match activation_due(registration).await {
+        Ok(due) => due,
+        Err(err) => err
+            .downcast_ref::<wire::Error>()
+            .is_none_or(|e| e.code != MISSING_WORKSPACE),
+    }
+}
+
+async fn read_catalog(registration: &ProjectRegistration) -> Result<(CatalogTarget, Value)> {
     let registration = registration.clone();
     let (target, catalog) = tokio::task::spawn_blocking(move || {
         super::task_catalog::published_catalog(&registration, None)
@@ -419,14 +429,13 @@ async fn read_catalog(registration: &ProjectRegistration) -> Result<Value> {
             "published catalog read failed",
         )
     })?;
-    Ok(
-        json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog}),
-    )
+    let value = json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog});
+    Ok((target, value))
 }
 
-fn catalog_due(value: Value, registration: &ProjectRegistration, wake_before: i64) -> Result<bool> {
+fn catalog_due(value: Value, target: &CatalogTarget, wake_before: i64) -> Result<bool> {
     // 不把快照当成执行准入；缺页或旧目录缺少时间时保守唤醒，由 Core 核对原触发与 Run。
-    catalog_enabled(value.clone(), registration)?;
+    catalog_enabled(value.clone(), target)?;
     let catalog = &value["catalog"];
     Ok(catalog["hasMore"] == true
         || catalog["data"].as_array().is_some_and(|rows| {
@@ -437,11 +446,7 @@ fn catalog_due(value: Value, registration: &ProjectRegistration, wake_before: i6
             })
         }))
 }
-fn catalog_enabled(value: Value, registration: &ProjectRegistration) -> Result<bool> {
-    let (target, _) = areal_local_service::published_catalog_target(
-        &registration.workspace,
-        &registration.data_dir,
-    )?;
+fn catalog_enabled(value: Value, target: &CatalogTarget) -> Result<bool> {
     ensure!(
         value["version"] == 2
             && value["source"] == "published"
@@ -567,20 +572,24 @@ pub(super) mod tests {
             credentials: BTreeMap::new(),
         }
     }
-    fn catalog(host: &Host, catalog: Value) -> Value {
+    fn catalog_target(host: &Host) -> CatalogTarget {
         let registration = host.slots.borrow()["project"].registration.clone();
         let (target, _) = areal_local_service::published_catalog_target(
             &registration.workspace,
             &registration.data_dir,
         )
         .unwrap();
+        target
+    }
+    fn catalog(host: &Host, catalog: Value) -> Value {
+        let target = catalog_target(host);
         json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog})
     }
     #[test]
     fn future_schedules_keep_the_host_but_only_due_or_unsettled_work_needs_core() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
-        let registration = &host.slots.borrow()["project"].registration;
+        let target = &catalog_target(&host);
         let future = catalog(
             &host,
             json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
@@ -589,35 +598,35 @@ pub(super) mod tests {
         for delay in [29, 31, 59, 86400] {
             let mut planned = future.clone();
             planned["catalog"]["data"][0]["nextRunAt"] = json!(1000 + delay);
-            assert!(catalog_enabled(planned.clone(), registration).unwrap());
+            assert!(catalog_enabled(planned.clone(), target).unwrap());
             assert_eq!(
-                catalog_due(planned.clone(), registration, 1060).unwrap(),
+                catalog_due(planned.clone(), target, 1060).unwrap(),
                 delay <= 60
             );
             planned["catalog"]["data"][0]["enabled"] = json!(false);
-            assert!(!catalog_enabled(planned, registration).unwrap());
+            assert!(!catalog_enabled(planned, target).unwrap());
         }
-        assert!(catalog_enabled(future.clone(), registration).unwrap());
-        assert!(!catalog_due(future.clone(), registration, 1999).unwrap());
-        assert!(catalog_due(future.clone(), registration, 2000).unwrap());
+        assert!(catalog_enabled(future.clone(), target).unwrap());
+        assert!(!catalog_due(future.clone(), target, 1999).unwrap());
+        assert!(catalog_due(future.clone(), target, 2000).unwrap());
         let mut unsettled = future.clone();
         unsettled["catalog"]["data"][0]["enabled"] = json!(false);
         unsettled["catalog"]["data"][0]["hasUnsettledWork"] = json!(true);
-        assert!(catalog_due(unsettled, registration, 1000).unwrap());
+        assert!(catalog_due(unsettled, target, 1000).unwrap());
         let mut incomplete = future.clone();
         incomplete["catalog"]["hasMore"] = json!(true);
-        assert!(catalog_due(incomplete, registration, 1000).unwrap());
+        assert!(catalog_due(incomplete, target, 1000).unwrap());
         let mut unknown_time = future;
         unknown_time["catalog"]["data"][0]["nextRunAt"] = Value::Null;
-        assert!(catalog_due(unknown_time, registration, 1000).unwrap());
+        assert!(catalog_due(unknown_time, target, 1000).unwrap());
     }
 
     #[test]
     fn catalog_requires_positive_published_evidence_and_keeps_incomplete_distinct() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
-        let registration = &host.slots.borrow()["project"].registration;
-        assert!(!catalog_enabled(catalog(&host, json!({"kind":"empty"})), registration).unwrap());
+        let target = &catalog_target(&host);
+        assert!(!catalog_enabled(catalog(&host, json!({"kind":"empty"})), target).unwrap());
         for (catalog_value, code) in [
             (
                 json!({"kind":"requiresCore","reason":"legacyFormat"}),
@@ -628,14 +637,14 @@ pub(super) mod tests {
                 "scheduleCatalogIncomplete",
             ),
         ] {
-            let error = catalog_enabled(catalog(&host, catalog_value), registration).unwrap_err();
+            let error = catalog_enabled(catalog(&host, catalog_value), target).unwrap_err();
             assert_eq!(error.downcast_ref::<wire::Error>().unwrap().code, code);
         }
-        assert!(catalog_enabled(catalog(&host,json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":true}]})),registration).unwrap());
+        assert!(catalog_enabled(catalog(&host,json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":true}]})),target).unwrap());
         let mut wrong = catalog(&host, json!({"kind":"empty"}));
         wrong["target"]["workspace"] = json!("/foreign");
         assert_eq!(
-            catalog_enabled(wrong, registration)
+            catalog_enabled(wrong, target)
                 .unwrap_err()
                 .downcast_ref::<wire::Error>()
                 .unwrap()
@@ -869,7 +878,7 @@ pub(super) mod tests {
         assert!(!host.schedules.retry_needed());
         assert!(!enabled_catalog(&registration).await.unwrap());
         assert_eq!(
-            read_catalog(&registration).await.unwrap()["catalog"]["data"][0]["id"],
+            read_catalog(&registration).await.unwrap().1["catalog"]["data"][0]["id"],
             "daily"
         );
         storage::private_dir(&registration.workspace).unwrap();

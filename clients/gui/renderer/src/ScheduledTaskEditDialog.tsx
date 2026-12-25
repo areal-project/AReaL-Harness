@@ -500,11 +500,15 @@ export function ScheduledTaskEditDialog({
             : {}),
         };
         if (!Object.keys(changes).length) return;
+        const target = {
+          projectId: project.id,
+          ...(task.executionProjectId ? { executionProjectId: task.executionProjectId } : {}),
+          taskId: base.id,
+        };
         try {
           const result = await action("manage", {
-            projectId: project.id,
+            ...target,
             operation: "taskUpdate",
-            taskId: base.id,
             expectedRevision: base.revision,
             ...changes,
           });
@@ -514,9 +518,8 @@ export function ScheduledTaskEditDialog({
           );
         } catch (cause) {
           const latest = await action("manage", {
-            projectId: project.id,
+            ...target,
             operation: "task",
-            taskId: base.id,
           }).catch((failure) => {
             throw new ScheduleReadbackError([cause, failure]);
           });

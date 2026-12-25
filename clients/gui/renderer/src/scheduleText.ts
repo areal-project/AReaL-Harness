@@ -151,6 +151,8 @@ export function scheduledTaskState(task: Data, project: Data | undefined, t: Tra
   if (task.deletedAt != null) return { kind: "deleted" } as const;
   if (task.cancelled || (task.nextRunAt == null && (settled(run) || !run)))
     return { kind: "finished" } as const;
+  if ((task.executionWorkspaceAvailable ?? project?.workspaceAvailable) === false)
+    return { kind: "attention", reason: t("operations.schedules.workspaceMissing") } as const;
   if (task.paused) return { kind: "paused" } as const;
   const activation = project?.scheduling?.activationError;
   if (project?.scheduling?.suppressed)

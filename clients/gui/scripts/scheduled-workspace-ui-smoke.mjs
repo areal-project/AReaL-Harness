@@ -120,6 +120,33 @@ try {
   await page.goto(url + "?empty&readonly");
   await page.getByText("尚无定时任务", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: /新建定时任务|整理每日计划/ }).count(), 0);
+  await page.goto(url + "?published&failDetail");
+  await page.getByRole("button", { name: "打开定时任务 每日进展", exact: true }).click();
+  const retry = page.getByRole("alert").getByRole("button", { name: "重新读取", exact: true });
+  await retry.waitFor();
+  await page.screenshot({ path: join(evidence, "detail-retry.png") });
+  await retry.click();
+  await page.locator(".scheduled-task-pinned-summary").waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls
+        .filter((call) => call.params.operation === "task")
+        .map((call) => call.params.taskId),
+    ),
+    ["active", "active"],
+  );
+  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  for (const name of ["暂停", "立即运行", "编辑…", "删除…"]) {
+    const item = page.getByRole("menuitem", { name, exact: true });
+    await item.waitFor();
+    assert.ok(await item.isEnabled());
+  }
+  await page.screenshot({ path: join(evidence, "detail-menu.png") });
+  assert.equal(
+    await page.evaluate(() => window.calls.some((call) => call.name === "connect")),
+    false,
+  );
   await page.goto(url + "?published");
   await page.getByRole("button", { name: "打开定时任务 每日进展", exact: true }).click();
   await page.locator(".scheduled-task-pinned-summary").waitFor();

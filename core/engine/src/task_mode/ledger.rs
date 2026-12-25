@@ -458,7 +458,8 @@ impl Snapshot {
             return Err(storage("task catalog exceeds capacity"));
         }
         let catalog: Catalog = serde_json::from_slice(bytes).map_err(storage)?;
-        if catalog.version != 6
+        if !matches!(catalog.version, 5..=6)
+            || (catalog.version == 6) != catalog.schedules.is_some()
             || catalog.index_version != 3
             || catalog.tasks.len() > MAX_TASKS
             || catalog.receipts.len() > 256
@@ -466,10 +467,12 @@ impl Snapshot {
         {
             return Err(storage("unsupported or oversized Task catalog"));
         }
-        let directory =
-            std::fs::symlink_metadata(root.join("desktop/task-ledger")).map_err(storage)?;
-        if !directory.is_dir() || directory.file_type().is_symlink() {
-            return Err(storage("invalid Task ledger directory"));
+        if !catalog.tasks.is_empty() {
+            let directory =
+                std::fs::symlink_metadata(root.join("desktop/task-ledger")).map_err(storage)?;
+            if !directory.is_dir() || directory.file_type().is_symlink() {
+                return Err(storage("invalid Task ledger directory"));
+            }
         }
         Ok(Self {
             root: root.into(),

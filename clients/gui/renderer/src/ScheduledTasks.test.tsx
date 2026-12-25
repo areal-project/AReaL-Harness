@@ -297,3 +297,53 @@ test("ScheduledTaskCards hydrates cached scheduled task synchronously on remount
   expect(action).not.toHaveBeenCalled();
   turnResourceCache.clear();
 });
+
+test("a connected execution worktree can pause even when its parent is stopped", () => {
+  const row = (executionConnected: boolean) =>
+    renderToStaticMarkup(
+      <ScheduledTaskRow
+        variant="compact"
+        task={{
+          id: "worktree",
+          executionProjectId: "child",
+          executionConnected,
+          objective: "Review",
+          nextRunAt: 2000000000,
+        }}
+        project={{ id: "parent", state: { connected: false } }}
+        action={vi.fn()}
+      />,
+    );
+  expect(row(true)).toMatch(/<button(?![^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);
+  expect(row(false)).toMatch(/<button(?=[^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);
+});
+
+test("threadless cold details retain the task menu and explain a missing execution workspace", () => {
+  const action = vi.fn();
+  const view = (executionWorkspaceAvailable: boolean) =>
+    renderToStaticMarkup(
+      <ScheduledTaskConversation
+        task={{
+          id: "daily",
+          mode: "scheduled",
+          objective: "Review",
+          publishedDetail: true,
+          runs: [],
+          nextRunAt: 2000000000,
+          executionWorkspaceAvailable,
+        }}
+        project={{ id: "parent", workspaceAvailable: true, state: { connected: false } }}
+        action={action}
+        disabled={!executionWorkspaceAvailable}
+        history={null}
+        onClose={vi.fn()}
+        onOpenThread={vi.fn()}
+        renderConversation={vi.fn()}
+        renderResources={vi.fn()}
+      />,
+    );
+  expect(view(true)).toContain('data-scheduled-task-menu="daily"');
+  expect(view(false)).toContain("operations.schedules.workspaceMissing");
+  expect(view(false)).not.toContain("operations.schedules.enabled");
+  expect(action).not.toHaveBeenCalled();
+});

@@ -12,6 +12,8 @@ pub struct CatalogTarget {
     pub workspace: PathBuf,
     pub data_dir: PathBuf,
     pub instance_id: String,
+    #[serde(skip)]
+    pub workspace_available: bool,
 }
 
 /// Resolves a trusted local, unrestricted catalog target without starting a service.
@@ -29,7 +31,8 @@ pub fn published_catalog_target(
         workspace.is_absolute() && data_dir.is_absolute(),
         "catalog paths must be absolute"
     );
-    let workspace = if workspace.try_exists()? {
+    let workspace_available = workspace.try_exists()?;
+    let workspace = if workspace_available {
         ensure!(workspace.is_dir(), "workspace must be a directory");
         workspace.canonicalize()?
     } else {
@@ -45,6 +48,7 @@ pub fn published_catalog_target(
         workspace,
         data_dir,
         instance_id,
+        workspace_available,
     };
     match std::fs::symlink_metadata(&target.data_dir) {
         Ok(metadata) => ensure!(

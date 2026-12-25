@@ -265,7 +265,7 @@ pub(super) fn published_catalog(
         )?)?
     } else if (matches!(registration.source, crate::ProjectSource::Gui { .. })
         && !target.data_dir.try_exists()?)
-        || (!target.workspace.try_exists()?
+        || (!target.workspace_available
             && matches!(std::fs::symlink_metadata(target.data_dir.join("desktop/task-mode.json")),Err(e) if e.kind()==std::io::ErrorKind::NotFound))
     {
         // GUI 预分配的槽位可能从未启动。已有未绑定数据不可当成空目录。
@@ -919,11 +919,11 @@ fn cold_read(
 pub(super) async fn manage_read(host: &Rc<Host>, params: &Value) -> Result<Value> {
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let project = resolve_project(host, params).await?;
-    let stopped = host
+    let non_ready = host
         .slots
         .borrow()
         .get(&project)
-        .filter(|slot| slot.state == "stopped")
+        .filter(|slot| slot.state != "ready")
         .map(|slot| slot.registration.clone());
     if matches!(
         operation,
@@ -933,7 +933,7 @@ pub(super) async fn manage_read(host: &Rc<Host>, params: &Value) -> Result<Value
         .connections
         .shared_identity(host, &project)
         .is_err()
-        && let Some(registration) = stopped
+        && let Some(registration) = non_ready
     {
         if operation == "taskWatch" {
             ensure!(
@@ -1519,7 +1519,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn stopped_detail_and_history_do_not_admit_an_activation() {
+    async fn non_ready_detail_and_history_do_not_admit_an_activation() {
         let root = tempfile::tempdir().unwrap();
         let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
         let registration = host.slots.borrow()["project"].registration.clone();
@@ -1530,34 +1530,39 @@ pub(super) mod tests {
         )
         .unwrap();
         publish_daily(&registration.data_dir).await;
-        for operation in [
-            "task",
-            "taskWatch",
-            "taskRuns",
-            "taskRun",
-            "taskChannel",
-            "taskHistoryCapabilities",
-        ] {
-            let params = json!({"projectId":"project","operation":operation,"taskId":"daily","viewId":"view","runId":"missing"});
-            let result = manage_read(&host, &params).await;
-            match operation {
-                "task" | "taskWatch" => assert_eq!(result.unwrap()["objective"], "Daily review"),
-                "taskRun" => assert!(matches!(
-                    result.unwrap_err().downcast_ref::<areal_engine::Error>(),
-                    Some(areal_engine::Error::NotFound)
-                )),
-                "taskHistoryCapabilities" => assert_eq!(result.unwrap()["enabled"], true),
-                _ => assert_eq!(result.unwrap()["data"], json!([])),
+        for state in ["stopped", "stopping", "starting", "failed", "unavailable"] {
+            host.slots.borrow_mut().get_mut("project").unwrap().state = state.into();
+            for operation in [
+                "task",
+                "taskWatch",
+                "taskRuns",
+                "taskRun",
+                "taskChannel",
+                "taskHistoryCapabilities",
+            ] {
+                let params = json!({"projectId":"project","operation":operation,"taskId":"daily","viewId":"view","runId":"missing"});
+                let result = manage_read(&host, &params).await;
+                match operation {
+                    "task" | "taskWatch" => {
+                        assert_eq!(result.unwrap()["objective"], "Daily review")
+                    }
+                    "taskRun" => assert!(matches!(
+                        result.unwrap_err().downcast_ref::<areal_engine::Error>(),
+                        Some(areal_engine::Error::NotFound)
+                    )),
+                    "taskHistoryCapabilities" => assert_eq!(result.unwrap()["enabled"], true),
+                    _ => assert_eq!(result.unwrap()["data"], json!([])),
+                }
             }
+            assert!(host.schedules.task_views.borrow().is_empty());
+            assert_eq!(host.slots.borrow()["project"].state, state);
+            assert_eq!(
+                std::fs::read_dir(host.home.join("host/operations"))
+                    .unwrap()
+                    .count(),
+                0
+            );
         }
-        assert!(host.schedules.task_views.borrow().is_empty());
-        assert_eq!(host.slots.borrow()["project"].state, "stopped");
-        assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
-                .unwrap()
-                .count(),
-            0
-        );
     }
 
     #[tokio::test(flavor = "current_thread")]

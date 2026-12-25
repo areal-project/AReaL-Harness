@@ -72,7 +72,7 @@ export function RunHistory({
   Question: ComponentType<ChannelQuestionProps>;
 }) {
   const { t, intl } = useI18n();
-  const { taskConnected, messages, channelError, control, disabled } = details;
+  const { messages, channelError, control, disabled } = details;
   const { history, readRuns, displayedRuns, targetRead, setTargetRead, historyEpoch } =
     details.runs;
   const activeRun = task?.runs?.find((run: Data) => !terminal(run));
@@ -96,7 +96,7 @@ export function RunHistory({
           <Button
             size="sm"
             variant="ghost"
-            disabled={!connected || !taskConnected}
+            disabled={!connected}
             onClick={() =>
               activeRun.threadId
                 ? onOpenThread(project.id, activeRun.threadId)

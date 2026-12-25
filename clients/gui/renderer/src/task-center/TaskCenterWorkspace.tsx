@@ -120,6 +120,20 @@ export function TaskCenterWorkspace({
       {error && (
         <p role="alert" className="task-plan-note">
           {error}
+          {task && project && !creating && !detailsReady && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!connected}
+              onClick={
+                ownerFailed
+                  ? () => void refresh(false, project.id, task.executionProjectId)
+                  : details.retryDetails
+              }
+            >
+              {t("operations.schedules.retry")}
+            </Button>
+          )}
         </p>
       )}
       <ScheduledWorkspace>

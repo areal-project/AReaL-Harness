@@ -1038,11 +1038,67 @@ async fn published_detail_matches_live_pages_without_touching_the_ledger() {
     );
     assert_eq!(before, files());
     engine.shutdown().await;
-    let root: Value = serde_json::from_slice(&std::fs::read(catalog).unwrap()).unwrap();
-    let head = root["tasks"].as_object().unwrap().values().next().unwrap();
+    let read_pages = || {
+        let runs = TaskRunsList {
+            task_id: "fixture".into(),
+            cursor: None,
+            limit: Some(50),
+        };
+        json!([
+            detail().unwrap(),
+            read_published_task_runs(root, runs).unwrap(),
+            read_published_task_run(
+                root,
+                TaskRunRead {
+                    task_id: "fixture".into(),
+                    run_id: "run-00000".into(),
+                }
+            )
+            .unwrap(),
+            read_published_task_channel(
+                root,
+                ChannelRead {
+                    task_id: "fixture".into(),
+                    after_sequence: None,
+                    limit: None,
+                }
+            )
+            .unwrap(),
+        ])
+    };
+    let expected = read_pages();
+    let mut published: Value = serde_json::from_slice(&std::fs::read(&catalog).unwrap()).unwrap();
+    published["version"] = json!(5);
+    std::fs::write(&catalog, serde_json::to_vec(&published).unwrap()).unwrap();
+    assert!(detail().is_err());
+    published.as_object_mut().unwrap().remove("schedules");
+    std::fs::write(&catalog, serde_json::to_vec(&published).unwrap()).unwrap();
+    let before_v5 = files();
+    assert_eq!(read_pages(), expected);
+    assert_eq!(before_v5, files());
+    let head = published["tasks"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
     let body = ledger.join(head["body"].as_str().unwrap());
     std::fs::write(&body, b"{}").unwrap();
     assert!(detail().is_err());
     std::fs::remove_file(body).unwrap();
     assert!(detail().is_err());
+}
+
+#[test]
+fn empty_published_detail_needs_no_ledger_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let desktop = dir.path().join("desktop");
+    std::fs::create_dir(&desktop).unwrap();
+    let catalog = json!({"version":6,"index_version":3,"tasks":{},"receipts":{},"bindings":{},
+        "schedules":{"digest":"a".repeat(64),"bytes":1,"rows":0}});
+    std::fs::write(desktop.join("task-mode.json"), catalog.to_string()).unwrap();
+    assert!(matches!(
+        areal_engine::read_published_task_detail(dir.path(), "missing"),
+        Err(areal_engine::Error::NotFound)
+    ));
 }
