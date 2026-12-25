@@ -509,6 +509,18 @@ mod tests {
         assert!(ServiceRun::prepare(&home, false, &publication, false, Some(&lease)).is_err());
         assert_eq!(std::fs::read(&path)?, bytes);
         std::fs::remove_file(update)?;
+        let service =
+            crate::ServiceInstallation::at(home.clone(), root.path(), &std::env::current_exe()?)?;
+        storage::write_bytes(&service.descriptor, service.contents()?.as_bytes())?;
+        let installed = dir.join("service-install.json");
+        storage::write(&installed, &service)?;
+        assert_eq!(
+            crate::ServiceInstallation::status(&home)?["installed"],
+            true
+        );
+        assert!(ServiceRun::prepare(&home, false, &publication, false, Some(&lease)).is_err());
+        assert_eq!(std::fs::read(&path)?, bytes);
+        std::fs::remove_file(installed)?;
         assert_eq!(
             ServiceRun::prepare(&home, false, &publication, false, Some(&lease))?,
             Some(Duration::ZERO)

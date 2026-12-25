@@ -25,7 +25,7 @@ Before editing `clients/gui/packages/client/src/node/host-client.ts`, `clients/g
 | --- | --- | --- |
 | `host/lifecycle.json`, `host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | The separate `lifecycle.lock` serializes active and retired request references. Only Host owns receipts, SQLite and Vault. |
 | `host/stop.json` | Host `server.rs` | Current Host stop receipt. Recovery reads the durable operation by its original request ID and checks the Host identity and generation. |
-| `host/service-run.json` | Host `service_run.rs` | Runtime state and clean-exit proof. `lastCleanExitHostId` and `lastCleanExitGeneration` must bind to the same generation; an earlier generation's `clean` exit never proves the current generation exited cleanly. |
+| `host/service-run.json` | Host `service_run.rs` | `lastCleanExitHostId` and `lastCleanExitGeneration` must bind to the same generation. An earlier generation's `clean` exit never proves the current generation exited cleanly. Only explicit unmanaged startup can recover a corrupt record. While holding `host.lock`, the Host confirms that no system service is installed and no stop or handoff remains pending, then backs up the original bytes and records `exitProof:"unknown"`. |
 
 - **Cross-language parity anchors**:
   - Private file reads: `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular file + owner + `0600` mode, 256 KiB cap (Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`).

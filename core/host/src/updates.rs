@@ -235,6 +235,10 @@ fn verify_lifecycle_ledger(home: &Path, prepare_only: bool) -> Result<()> {
 
 pub(crate) fn verify_ordinary_start(home: &Path) -> Result<()> {
     ensure!(
+        crate::ServiceInstallation::status(home)?["installed"] == false,
+        "installed service owns Host"
+    );
+    ensure!(
         !unsettled_update(home)?,
         "cannot exclude a controlled update"
     );
@@ -480,9 +484,12 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
 
 fn matching_stop(apply: &Operation, stop: &Operation, id: &str) -> bool {
     is_valid_stop_receipt(stop, id)
-        && ["hostId", "generation"]
-            .iter()
-            .all(|&key| apply.receipt[key] == stop.receipt[key])
+        && ["hostId", "generation"].iter().all(|&key| {
+            apply.receipt[key]
+                .as_str()
+                .is_some_and(|value| !value.trim().is_empty())
+                && apply.receipt[key] == stop.receipt[key]
+        })
 }
 
 fn reservation(
@@ -1287,9 +1294,6 @@ impl Host {
                 .to_owned();
             ensure!(
                 is_valid_update_receipt(&record, id, "apply")
-                    && ["hostId", "generation"]
-                        .iter()
-                        .all(|&key| record.receipt[key].as_str().is_some_and(|v| !v.is_empty()))
                     && self
                         .receipt(&stop_id)?
                         .is_some_and(|stop| matching_stop(&record, &stop, &stop_id)),

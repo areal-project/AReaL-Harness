@@ -25,7 +25,7 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 | --- | --- | --- |
 | `host/lifecycle.json`、`host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | 独立的 `lifecycle.lock` 串行保护待办和已核查的请求引用，回执、SQLite 与 Vault 仍归 Host 所有。 |
 | `host/stop.json` | Host `server.rs` | Host 级停止回执指针。恢复按原请求 ID 查询持久回执并核对 Host 与代际。 |
-| `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
+| `host/service-run.json` | Host `service_run.rs` | `lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，更早一代的 `clean` 无法证明当前代退出。仅显式非托管启动可恢复损坏记录。Host 持有 `host.lock`，确认未安装系统服务且无未决停机或换代后，备份原始字节并记录 `exitProof:"unknown"`。 |
 
 - **跨语言对齐锚点**：
   - 私有文件读取：`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`、普通文件 + 属主 + `0600` 权限、256 KiB 上限（Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`）。

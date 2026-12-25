@@ -341,6 +341,31 @@ async fn writer_rejects_oversize_records_replaced_locks_and_untrusted_profiles()
 }
 
 #[tokio::test]
+async fn offline_damaged_history_stays_unknown_without_import_or_absence() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = storage::prepare_host_home(&root.path().join("home"))?;
+    storage::private_dir(&home.join("host"))?;
+    let profile = root.path().to_owned();
+    for (path, source) in [
+        (profile.join("host-intents.json"), "desktopIntents"),
+        (home.join("host/lifecycle.json"), "pending"),
+    ] {
+        storage::write_bytes(&path, b"{")?;
+        let view = execute(&home, status(Some(profile.clone()))).await;
+        assert_eq!(view["warnings"][0]["source"], source, "{view}");
+        assert_eq!(view["outcome"], "UNKNOWN");
+        assert_eq!(view["settled"], false);
+        assert_ne!(view["state"], "absent");
+        assert_ne!(view["readiness"], "offline");
+        assert_ne!(view["live"], true);
+        assert_eq!(std::fs::read(&path)?, b"{");
+        assert!(!home.join("host/lifecycle.lock").exists());
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn plain_status_authenticates_before_history_and_never_admits_on_damage() -> Result<()> {
     tokio::task::LocalSet::new()
         .run_until(async {

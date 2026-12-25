@@ -204,6 +204,71 @@ async fn pointer_recovery_refuses_spoofed_terminal_operations() {
 }
 
 #[tokio::test]
+async fn damaged_matching_identities_do_not_bind_an_update_to_a_stop() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let target = json!({"version":"99.0.0"});
+    record(
+        &host,
+        "prepare",
+        "prepare",
+        "prepared",
+        "notStarted",
+        &target,
+    );
+    record(
+        &host,
+        "apply",
+        "apply",
+        "acceptedPending",
+        "started",
+        &target,
+    );
+    pointer(&host, true);
+    let mut apply = host.receipt("apply")?.unwrap();
+    let mut stop = Operation {
+        digest: "fixture".into(),
+        receipt: json!({"version":VERSION,"requestId":"stop","method":"host.stop",
+            "state":"acceptedPending","hostId":host.identity.host_id,
+            "generation":host.identity.generation}),
+        evidence: Value::Null,
+    };
+    for key in ["hostId", "generation"] {
+        let original = apply.receipt[key].clone();
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!(" ")),
+            Some(json!(42)),
+        ] {
+            for receipt in [&mut apply.receipt, &mut stop.receipt] {
+                if let Some(value) = &value {
+                    receipt[key] = value.clone();
+                } else {
+                    receipt.as_object_mut().unwrap().remove(key);
+                }
+            }
+            host.write_operation("apply", &apply)?;
+            host.write_operation("stop", &stop)?;
+            assert!(!protected_update_operation_ids(&host.home).complete);
+            assert_eq!(
+                host.reserved_update_stop()?,
+                UpdateStopReservation::BlockedUnknown
+            );
+            assert_eq!(
+                host.update_status()?["operation"]["state"],
+                "admissionUnknown"
+            );
+            assert!(host.reconcile_update("apply").await.is_err());
+        }
+        apply.receipt[key] = original.clone();
+        stop.receipt[key] = original;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Result<()> {
     let root = tempfile::tempdir()?;
     let host = schedules::tests::fixture(root.path());
