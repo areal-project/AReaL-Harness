@@ -1,8 +1,5 @@
 use super::*;
-use areal_protocol::{
-    ToolDefinition,
-    desktop::{EffectiveConfig, ThreadStart, ThreadStartAdmissionGuard},
-};
+use areal_protocol::{ToolDefinition, desktop::EffectiveConfig};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -251,14 +248,6 @@ impl Engine {
         Ok(())
     }
 
-    async fn schedule_source_task(&self, owner: &str, source: &str, task_id: &str) -> Result<Task> {
-        let task = self.task_read(task_id).await?;
-        if task.owner != owner || task.source_thread_id.as_deref() != Some(source) {
-            return Err(invalid("TASK_PERMISSION_DENIED"));
-        }
-        Ok(task)
-    }
-
     pub(crate) async fn scheduled_task_tool(
         self: &Arc<Self>,
         cell: &Cell,
@@ -300,176 +289,31 @@ impl Engine {
             }
             let source_thread = cell.state.lock().await.thread.clone();
             let host = self.schedule_source_host(cell, &source_thread).await?;
-            let owner = host.identity().to_owned();
-            if tool == "scheduled_task_list" {
-                let tasks = if let Some(task_id) = args["taskId"].as_str() {
-                    vec![self.schedule_source_task(&owner, &source, task_id).await?]
-                } else {
-                    self.task_list_for_threads(None)
-                        .await?
-                        .into_iter()
-                        .filter(|task| {
-                            task.owner == owner && task.source_thread_id.as_deref() == Some(&source)
-                        })
-                        .collect()
-                };
-                return Ok(json!({"tasks":tasks.iter().map(summary).collect::<Vec<_>>()}));
+            let (operation,params)=match tool{
+            "scheduled_task_list"=>("list",json!({"taskId":args["taskId"]})),
+            "scheduled_task_receipt"=>("receipt",json!({"requestId":args["requestId"]})),
+            "scheduled_task_create"=>{
+             let input:Create=serde_json::from_value(args.clone()).map_err(invalid)?;
+             if input.objective.trim().is_empty()||input.objective.chars().count()>4000{return Err(invalid("invalid objective"))}
+             let plan=schedule::resolve(input.schedule_v2,self.schedule_now())?;
+             let config=source_thread.desktop.as_ref().ok_or(Error::Conflict)?.configuration.clone();
+             let (model,parameters)=self.fixed_schedule_model(&config);
+             ("create",json!({"requestId":request_id,"expectedRevision":0,"objective":input.objective,"schedule":plan,"model":model,"parameters":parameters}))
             }
-            if tool == "scheduled_task_receipt" {
-                let id = args["requestId"]
-                    .as_str()
-                    .ok_or_else(|| invalid("requestId required"))?;
-                let mut receipts = Vec::new();
-                for record in self.task_receipts(&owner, id).await? {
-                    if let Some(task_id) = record["taskId"].as_str()
-                        && self
-                            .schedule_source_task(&owner, &source, task_id)
-                            .await
-                            .is_ok()
-                    {
-                        receipts.push(record);
-                    }
-                }
-                return Ok(json!({"receipts":receipts,"retention":"taskLifetime"}));
+            "scheduled_task_update"=>{
+             let input:Update=serde_json::from_value(args.clone()).map_err(invalid)?;
+             let plan=input.schedule_v2.map(|s|schedule::resolve(s,self.schedule_now())).transpose()?;
+             ("edit",json!({"requestId":request_id,"expectedRevision":input.expected_revision,"taskId":input.task_id,"objective":input.objective,"schedule":plan}))
             }
-            let task = match tool {
-                "scheduled_task_create" => {
-                    let input: Create = serde_json::from_value(args.clone()).map_err(invalid)?;
-                    let previous = self
-                        .task_receipts(&owner, &request_id)
-                        .await?
-                        .into_iter()
-                        .find(|record| record["method"] == "areal/task/create");
-                    // 和 Codex/T3 一致：对话里建的任务接在这段对话里，模型固定为当前所用。
-                    let (model, parameters) = {
-                        let state = cell.state.lock().await;
-                        let configuration = state
-                            .thread
-                            .desktop
-                            .as_ref()
-                            .map(|d| d.configuration.clone())
-                            .unwrap_or_default();
-                        self.fixed_schedule_model(&configuration)
-                    };
-                    let anchor_id = if let Some(record) = previous {
-                        record["result"]["threadId"]
-                            .as_str()
-                            .ok_or_else(|| {
-                                Error::Storage("schedule receipt has no execution anchor".into())
-                            })?
-                            .to_owned()
-                    } else {
-                        if input.objective.trim().is_empty()
-                            || input.objective.chars().count() > 4000
-                        {
-                            return Err(invalid("objective must contain 1..4000 characters"));
-                        }
-                        schedule::resolve(input.schedule_v2.clone(), self.schedule_now())?;
-                        let cwd = cell.state.lock().await.thread.cwd.clone();
-                        let anchor = self
-                            .create_configured(
-                                owner.clone(),
-                                ThreadStart {
-                                    first_input: None,
-                                    prepare_task_directory: None,
-                                    creation_admission: None,
-                                    request_id: format!("anchor:{request_id}"),
-                                    cwd: Some(cwd),
-                                    agent_profile: None,
-                                    model: None,
-                                    parameters: Default::default(),
-                                    dynamic_tools: vec![],
-                                    options: None,
-                                    admission_guard: Some(ThreadStartAdmissionGuard {
-                                        ordinary_session: true,
-                                    }),
-                                },
-                                host.clone(),
-                            )
-                            .await?;
-                        anchor.id
-                    };
-                    self.task_create(
-                        owner,
-                        TaskCreate {
-                            request_id: request_id.clone(),
-                            mode: TaskMode::Scheduled,
-                            objective: input.objective,
-                            source_thread_id: Some(source),
-                            delivery: Some(TaskDelivery::Thread),
-                            model,
-                            parameters,
-                            thread_id: Some(anchor_id),
-                            interaction_mode: Some(InteractionMode::Interactive),
-                            schedule: None,
-                            schedule_v2: Some(input.schedule_v2),
-                            token_budget: None,
-                            max_turns: None,
-                            max_active_seconds: None,
-                        },
-                    )
-                    .await?
-                }
-                "scheduled_task_update" => {
-                    let input: Update = serde_json::from_value(args.clone()).map_err(invalid)?;
-                    self.schedule_source_task(&owner, &source, &input.task_id)
-                        .await?;
-                    self.task_update(
-                        owner,
-                        TaskUpdate {
-                            request_id: request_id.clone(),
-                            task_id: input.task_id,
-                            expected_revision: input.expected_revision,
-                            objective: input.objective,
-                            schedule: None,
-                            schedule_v2: input.schedule_v2,
-                            delivery: None,
-                            model: None,
-                            parameters: None,
-                        },
-                    )
-                    .await?
-                }
-                "scheduled_task_control" => {
-                    let input: Control = serde_json::from_value(args.clone()).map_err(invalid)?;
-                    self.schedule_source_task(&owner, &source, &input.task_id)
-                        .await?;
-                    if matches!(input.action, Action::RunNow) {
-                        match self
-                            .task_run_now(
-                                owner,
-                                TaskRunNow {
-                                    request_id: request_id.clone(),
-                                    task_id: input.task_id.clone(),
-                                    expected_revision: input.expected_revision,
-                                },
-                            )
-                            .await?
-                        {
-                            TaskRunNowAdmission::Accepted(_) => {
-                                self.task_summary_for_threads(&input.task_id, None).await?
-                            }
-                            TaskRunNowAdmission::ActiveRun { .. } => {
-                                return Err(invalid("activeRun"));
-                            }
-                        }
-                    } else {
-                        self.task_control(
-                            owner,
-                            input.action.method().into(),
-                            TaskControl {
-                                request_id: request_id.clone(),
-                                task_id: input.task_id,
-                                expected_revision: input.expected_revision,
-                                expected_run_id: input.expected_run_id,
-                            },
-                        )
-                        .await?
-                    }
-                }
-                _ => return Err(invalid("unknown schedule tool")),
+            "scheduled_task_control"=>{
+             let input:Control=serde_json::from_value(args.clone()).map_err(invalid)?;
+             (input.action.method(),json!({"requestId":request_id,"expectedRevision":input.expected_revision,"taskId":input.task_id,"expectedRunId":input.expected_run_id}))
+            }
+            _=>return Err(invalid("unknown schedule tool"))
             };
-            Ok(json!({"task":task,"receipt":receipt}))
+            let reply=host.prepare_schedule(json!({"intent":"scheduleControl","source":source,"operation":operation,"params":params}),self.shutdown.child_token()).await.map_err(|e|Error::Storage(e.to_string()))?;
+            if reply.get("tasks").is_some()||reply.get("receipts").is_some(){return Ok(reply)}
+            Ok(json!({"task":reply["task"],"receipt":receipt,"result":reply["result"]}))
         }
         .await;
         match result {

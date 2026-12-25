@@ -874,26 +874,21 @@ try {
     );
     return project?.state === "ready" && snapshotProject(project).serviceGeneration && project;
   }, "The browser's own initial draft is ready before switching workspaces");
-  const { workspace, dataDir } = draftProject.registration;
-  const { stdout: published } = await execute(
-    coreBin,
-    ["service", "task-catalog", "--workspace", workspace, "--data-dir", dataDir, "--json"],
-    { env, timeout: 20000 },
-  );
-  const { source, target, catalog } = JSON.parse(published);
-  assert.equal(source, "published");
-  assert.equal(target.workspace, workspace);
-  assert.equal(target.dataDir, dataDir);
-  assert.ok(
-    catalog.kind === "empty" ||
-      (catalog.kind === "snapshot" && catalog.hasMore === false && catalog.data.length === 0),
+  const { stdout } = await execute(coreBin, ["schedule", "list", "--json"], {
+    env,
+    timeout: 20000,
+  });
+  const schedules = JSON.parse(stdout);
+  assert.deepEqual(schedules.warnings, []);
+  assert.deepEqual(
+    schedules.tasks.filter((t) => t.projectId === draftProject.registration.projectId),
+    [],
     "The isolated draft has a readable, empty schedule catalog",
   );
   await persist("browser-draft-prerequisite.json", {
     ...snapshotProject(draftProject),
-    catalogKind: catalog.kind,
+    catalogKind: "empty",
   });
-
   stage = explorationMode ? "prerequisites" : "automaticRecovery";
   const categories = page.locator('button[aria-label="项目分类"]');
   if ((await categories.getAttribute("aria-expanded")) === "false") await categories.click();

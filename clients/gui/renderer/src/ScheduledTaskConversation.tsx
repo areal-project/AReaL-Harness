@@ -3,11 +3,7 @@ import { currentErrorText } from "./errors/currentErrorText.js";
 import { NavigationBackIcon } from "./interfaceIcons.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import {
-  ScheduledTaskMenu,
-  ScheduledWorkspace,
-  useScheduledTaskControl,
-} from "./ScheduledTasks.js";
+import { ScheduledTaskMenu, ScheduledWorkspace } from "./ScheduledTasks.js";
 import {
   scheduledTaskConversation,
   scheduledTaskName,
@@ -56,11 +52,6 @@ export function ScheduledTaskConversation({
   });
   const [retry, setRetry] = useState(0);
   const state = scheduledTaskState(task, project, t);
-  const {
-    control: controlTask,
-    blocked: controlBlocked,
-    error: controlError,
-  } = useScheduledTaskControl(task, project, action, undefined, disabled);
   // 运行接在这段对话里时，详情就是这段对话；旧的“每次新开”任务列出各次运行的对话。
   const bound = scheduledTaskConversation(task);
   const target: string | undefined = bound ?? task.sourceThreadId ?? task.threadId ?? undefined;
@@ -142,22 +133,13 @@ export function ScheduledTaskConversation({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={onResumeRun ? disabled : controlBlocked}
-                onClick={() =>
-                  void (onResumeRun
-                    ? onResumeRun(state.retryRunId!)
-                    : controlTask("taskResumeRun", state.retryRunId))
-                }
+                disabled={disabled || !onResumeRun}
+                onClick={() => void onResumeRun?.(state.retryRunId!)}
               >
                 {t("operations.schedules.retryRun")}
               </Button>
             )}
         </div>
-        {controlError && (
-          <p role="alert" className="task-plan-note">
-            {controlError}
-          </p>
-        )}
       </section>
       {target && effectiveRead.status === "error" && (
         <p role="alert" className="task-plan-note">

@@ -146,6 +146,11 @@ pub struct HostIdentity {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ProjectSource {
+    // 只由 Host 内部构造。公开的项目注册、迁移和序列化均不得接纳该来源。
+    #[serde(skip)]
+    InternalGlobal {
+        task_id: String,
+    },
     Cli,
     Gui {
         profile: PathBuf,

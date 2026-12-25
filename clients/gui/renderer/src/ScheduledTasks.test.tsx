@@ -1,3 +1,4 @@
+import { ScheduleContext } from "./task-center/scheduleClient.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vite-plus/test";
@@ -301,18 +302,22 @@ test("ScheduledTaskCards hydrates cached scheduled task synchronously on remount
 test("a connected execution worktree can pause even when its parent is stopped", () => {
   const row = (executionConnected: boolean) =>
     renderToStaticMarkup(
-      <ScheduledTaskRow
-        variant="compact"
-        task={{
-          id: "worktree",
-          executionProjectId: "child",
-          executionConnected,
-          objective: "Review",
-          nextRunAt: 2000000000,
-        }}
-        project={{ id: "parent", state: { connected: false } }}
-        action={vi.fn()}
-      />,
+      <ScheduleContext.Provider
+        value={executionConnected ? { call: vi.fn(), listen: vi.fn() } : undefined}
+      >
+        <ScheduledTaskRow
+          variant="compact"
+          task={{
+            id: "worktree",
+            executionProjectId: "child",
+            executionConnected,
+            objective: "Review",
+            nextRunAt: 2000000000,
+          }}
+          project={{ id: "parent", state: { connected: false } }}
+          action={vi.fn()}
+        />
+      </ScheduleContext.Provider>,
     );
   expect(row(true)).toMatch(/<button(?![^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);
   expect(row(false)).toMatch(/<button(?=[^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);

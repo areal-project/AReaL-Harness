@@ -11,6 +11,7 @@ export type TaskTarget = {
 };
 
 export type TaskCenterProps = {
+  schedules?: import("../services.js").PlatformServices["schedules"];
   projects: Data[];
   projectTitles?: NonNullable<Snapshot["library"]>["projects"];
   connected: boolean;

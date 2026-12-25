@@ -224,13 +224,15 @@ Rust Host owns Cloud session bindings in the original source’s `cloud-sessions
 
 ## Scheduled project activation and preparation
 
-Host registers for `scheduledPreparation` over an authenticated Core connection and handles `areal/task/prepare`. Core owns tasks, runs and triggering. Host checks the principal, source thread and execution directory.
+Host owns the schedule clock and persists definitions, watermarks, usage and receipts in `host/schedules.db`. Core admits each run under one gate shared with cancellation. An absent receipt alone cannot settle cancellation.
 
 A healthy provider keeps scheduled browser tools available after the desktop disconnects. Host preserves the original Core connection, Turn, call, plan digest and fence through prepare, approval and one execution. Provider loss settles the run and removes unavailable tools from subsequent runs. Scheduled read-only describe remains discovery. An explicit ask-preset describe follows the approval path.
 
 The `scheduledActivation` capability identifies Host-owned scheduled project activation. GUI reads `scheduleActivationSuppressed:boolean` and optional `scheduleActivationError:string` from `host.status.projects`. Errors contain domain codes, not child-process stderr or secrets.
 
-Host scans published task catalogs at startup and after registration, migration, or launch-input changes. It requests activation only when the catalog proves an enabled task exists and saved launch inputs are available. Core owns due-time triggering, misfire, and overlap admission. A `requiresCore` or inconclusive catalog produces an error rather than activation. Scans use two workers; failures back off from 5 to 300 seconds. Unknown admission is reconciled using the original request ID.
+Local Unix and unrestricted desktop connections use `schedules.list`, `read`, `subscribe`, `unsubscribe` and `receipt` without starting a project. A subscription returns a baseline. Refresh it on `schedules.changed` and resubscribe on a sequence gap or changed `viewEpoch`. Writes use `create`, `edit`, `pause`, `resume`, `runNow`, `stop` and `delete` under the same prefix. Supply `requestId` and `expectedRevision` (zero on create), plus `expectedRunId` on stop. Inspect `status` for durable rejection. Manual runs preserve the next scheduled slot. The CLI uses `areal schedule create --global --title ... --objective ... --schedule-file plan.json` or `--project <id-or-path>`. The file contains a version 1 ScheduleIntent. Reads and writes return `HOST_OFFLINE` when disconnected.
+
+Use `schedules.runHistory` with `taskId` and `runId` to load public assistant messages for that run. A general task runs in a private directory under `host/global-schedule-sandbox`. It has no project registration and no file, browser, MCP or delegation tools.
 
 Explicit `project.stop` durably records scheduling suppression within its original lifecycle operation. Maintenance shutdown passes `suppressScheduling:false` to avoid adding suppression while retaining existing user intent; the field defaults to true. Host restart, status reads, and ordinary `project.ensure` do not clear it. Explicit resume uses `resumeScheduling:true` under the same project lock and receipt as activation. `host.stop` preserves global stop intent without independently suppressing every project. Legacy GUI lifecycle target suppression is imported once through source and project bindings; Host owns subsequent changes.
 

@@ -1,4 +1,4 @@
-//! 离线控制面底座。仅由持有 Host 锁的写者显式打开，不注册时钟。
+//! Host 持锁期间的定时控制面。
 use anyhow::{Result, ensure};
 use areal_engine::schedule::{Plan, Recovery};
 use areal_protocol::{goals::GoalUsage, tasks::ScheduleV2};
@@ -22,8 +22,8 @@ pub use runs::{Attempt, Observation};
 mod tests;
 
 pub struct ScheduleStore {
-    db: Connection,
-    generation: String,
+    pub(crate) db: Connection,
+    pub(crate) generation: String,
 }
 
 /// 由 Host 验权后提供，不允许从请求正文反序列化。
@@ -62,16 +62,17 @@ impl Change<'_> {
     fn method(&self) -> &'static str {
         match self {
             Self::Create { .. } => "create",
-            Self::Edit { .. } => "update",
-            Self::Pause(_) => "toggle",
+            Self::Edit { .. } => "edit",
+            Self::Pause(true) => "pause",
+            Self::Pause(false) => "resume",
             Self::RunNow => "runNow",
-            Self::Stop { .. } => "stopRun",
+            Self::Stop { .. } => "stop",
             Self::Delete => "delete",
         }
     }
 }
 
-fn commit(tx: Transaction<'_>) -> Result<()> {
+pub(crate) fn commit(tx: Transaction<'_>) -> Result<()> {
     ensure!(tx.execute("UPDATE meta SET value=value+1 WHERE key='global_seq'", [])? == 1);
     tx.commit()?;
     Ok(())
@@ -170,7 +171,7 @@ impl ScheduleStore {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let revision=tx.query_row("SELECT revision,owner_principal=?2 AND logical_project_id=?3 AND source_id=?4
+        let revision=tx.query_row("SELECT revision,owner_principal=?2 AND logical_project_id IS nullif(?3,'') AND source_id=?4
           AND execution_registration_id=?5 AND source_thread_id IS ?6,delete_requested_at_ms IS NOT NULL
           FROM scheduled_tasks WHERE task_id=?1",params![task,scope.principal,scope.project,scope.source,scope.registration,scope.source_thread],
           |r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?;
@@ -214,11 +215,17 @@ impl ScheduleStore {
                     schedule,
                     thread,
                 } => {
+                    ensure!(
+                        !scope.project.is_empty() || thread.is_none(),
+                        "global thread binding forbidden"
+                    );
                     let next = Plan::versioned(schedule)?.next(now, &mut vec![])?;
-                    tx.execute("INSERT INTO project_schedule_controls(project_id,updated_at_ms) VALUES(?,?) ON CONFLICT(project_id) DO NOTHING",params![scope.project,now_ms])?;
+                    if !scope.project.is_empty() {
+                        tx.execute("INSERT INTO project_schedule_controls(project_id,updated_at_ms) VALUES(?,?) ON CONFLICT(project_id) DO NOTHING",params![scope.project,now_ms])?;
+                    }
                     tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,
                     title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id)
-                    VALUES(?,?,?,'project',?,?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,scope.project,scope.registration,scope.source_thread,
+                    VALUES(?,?,?,?,nullif(?,''),?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,if scope.project.is_empty(){"global_internal"}else{"project"},scope.project,scope.registration,scope.source_thread,
                     title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread])?;
                     tx.execute(
                         "INSERT INTO task_usage_totals(task_id,updated_at_ms) VALUES(?,?)",
@@ -236,7 +243,7 @@ impl ScheduleStore {
                         let next = Plan::versioned(schedule)?.reschedule(now, watermark)?;
                         tx.execute("UPDATE scheduled_tasks SET schedule_json=?,next_run_at_s=? WHERE task_id=?",params![serde_json::to_string(schedule)?,next,task])?;
                     }
-                    tx.execute("UPDATE scheduled_tasks SET title=?,objective=?,model_json=? WHERE task_id=?",params![title,objective,model.map(Value::to_string),task])?;
+                    tx.execute("UPDATE scheduled_tasks SET title=?,objective=?,model_json=coalesce(?,model_json) WHERE task_id=?",params![title,objective,model.map(Value::to_string),task])?;
                 }
                 Change::Pause(paused) => {
                     tx.execute(

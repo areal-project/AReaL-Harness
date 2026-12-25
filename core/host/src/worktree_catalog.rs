@@ -1654,6 +1654,7 @@ async fn register_target(
                 profile: profile.clone(),
                 legacy_project_id: execution_alias.clone(),
             },
+            ProjectSource::InternalGlobal { .. } => anyhow::bail!("reserved schedule workspace"),
             ProjectSource::Cli => ProjectSource::Cli,
         },
         default_binding: !host.slots.borrow().values().any(|slot| {

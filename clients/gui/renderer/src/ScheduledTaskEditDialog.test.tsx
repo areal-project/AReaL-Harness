@@ -25,6 +25,7 @@ it.each([
   const dialog = ScheduledTaskEditDialog({
     task: { id: "task", revision: 2, objective, model },
     project: { id: "project" },
+    schedules: { call: action, listen: vi.fn() },
     action: action as Action,
     onClose: vi.fn(),
   });
@@ -44,9 +45,17 @@ it("carries the conflict message into the remounted dialog with the authoritativ
   const latest = { ...task, revision: 3, objective: "updated elsewhere" };
   const action = vi
     .fn()
-    .mockRejectedValueOnce(new Error("private backend error"))
-    .mockResolvedValueOnce(latest);
-  const props = { task, project: { id: "project" }, action: action as Action, onClose: vi.fn() };
+    .mockResolvedValueOnce({ status: "rejected", error: "revisionConflict" })
+    .mockResolvedValueOnce({
+      task: { ...latest, taskId: latest.id, runs: [], projectId: "project" },
+    });
+  const props = {
+    task,
+    schedules: { call: action, listen: vi.fn() },
+    project: { id: "project" },
+    action: action as Action,
+    onClose: vi.fn(),
+  };
   const dialog = ScheduledTaskEditDialog(props);
   try {
     const conflict = await dialog.props
@@ -55,9 +64,9 @@ it("carries the conflict message into the remounted dialog with the authoritativ
     expect(currentErrorText(conflict)).toBe(currentTranslate("operations.schedules.conflict"));
     const remounted = ScheduledTaskEditDialog(props);
     expect(remounted.key).not.toBe(dialog.key);
-    expect(remounted.props.task).toEqual(latest);
+    expect(remounted.props.task).toMatchObject(latest);
     expect(remounted.props.initialError).toBe(conflict);
-    expect(action.mock.calls.map(([, params]) => params.operation)).toEqual(["taskUpdate", "task"]);
+    expect(action.mock.calls.map(([method]) => method)).toEqual(["edit", "read"]);
   } finally {
     state.updated = undefined;
   }
@@ -66,11 +75,16 @@ it("carries the conflict message into the remounted dialog with the authoritativ
 it("keeps both task update and readback failures and never repeats the write", async () => {
   const write = new Error("write rejected");
   const read = new Error("read unavailable");
-  const action = vi.fn().mockRejectedValueOnce(write).mockRejectedValueOnce(read);
+  const action = vi
+    .fn()
+    .mockRejectedValueOnce(write)
+    .mockRejectedValueOnce(new Error("receipt unavailable"))
+    .mockRejectedValueOnce(read);
   const model = { providerId: "local", modelId: "fixture" };
   const dialog = ScheduledTaskEditDialog({
     task: { id: "task", revision: 2, objective: "original", model, executionProjectId: "worktree" },
     project: { id: "project" },
+    schedules: { call: action, listen: vi.fn() },
     action,
     onClose: vi.fn(),
   });
@@ -81,12 +95,11 @@ it("keeps both task update and readback failures and never repeats the write", a
       model,
       reasoningEffort: null,
     }),
-  ).rejects.toMatchObject({ errors: [write, read] });
-  for (const [, params] of action.mock.calls)
-    expect(params).toMatchObject({
-      projectId: "project",
-      executionProjectId: "worktree",
-      taskId: "task",
-    });
-  expect(action.mock.calls.map(([, params]) => params.operation)).toEqual(["taskUpdate", "task"]);
+  ).rejects.toMatchObject({ errors: [{ errors: [write, expect.any(Error)] }, read] });
+  const [[, input], [, lookup], [, reread]] = action.mock.calls;
+  expect(input).toMatchObject({ taskId: "task", expectedRevision: 2 });
+  expect(input).not.toHaveProperty("executionProjectId");
+  expect(lookup).toEqual({ method: "edit", requestId: input.requestId });
+  expect(reread).toEqual({ taskId: "task" });
+  expect(action.mock.calls.map(([method]) => method)).toEqual(["edit", "receipt", "read"]);
 });

@@ -160,6 +160,10 @@ impl Engine {
             config.options.read_only |= config.read_only;
             config.options.permission_preset = Some(PermissionPreset::Ask);
             self.project_permissions(config);
+            if record.key.registration.starts_with("internal-global:") {
+                // 通用任务没有项目边界，不能继承任何项目、文件或委派工具。
+                config.tool_allowlist = Some(vec!["goal_read".into(), "goal_update".into()]);
+            }
         }
         Ok(())
     }
@@ -382,5 +386,67 @@ impl Engine {
             engine.dispatch_status(&r).await
         })
         .await
+    }
+}
+
+impl Engine {
+    /// 服务端提供工作目录，派发 RPC 不接受任意路径。
+    pub async fn schedule_command(
+        self: &Arc<Self>,
+        method: &str,
+        p: Value,
+        internal: Option<&Path>,
+    ) -> Result<Value> {
+        let key: DispatchKey = serde_json::from_value(p["key"].clone()).map_err(invalid)?;
+        if key.owner != "desktop-owner"
+            || key.registration.starts_with("internal-global:") != internal.is_some()
+        {
+            return Err(Error::Conflict);
+        }
+        let status = match method {
+            "areal/task/dispatch" => {
+                let frozen = p["frozen"].as_str().ok_or(Error::Conflict)?;
+                if internal.is_some() {
+                    let input: Frozen = serde_json::from_str(frozen).map_err(invalid)?;
+                    if input.thread.is_some()
+                        || input.policy != Policy::ReadOnly
+                        || self.runtime.is_some()
+                    {
+                        return Err(Error::Conflict);
+                    }
+                }
+                let root = internal
+                    .or_else(|| self.runtime.as_ref().map(|r| r.workspace.as_path()))
+                    .ok_or(Error::Conflict)?;
+                self.dispatch_schedule(
+                    key.clone(),
+                    p["attempt"].as_str().ok_or(Error::Conflict)?.into(),
+                    frozen.into(),
+                    root.to_str().ok_or(Error::Conflict)?.into(),
+                )
+                .await?
+            }
+            "areal/task/dispatch/cancel" => {
+                self.cancel_dispatch(
+                    key.clone(),
+                    p["cancel"].as_str().ok_or(Error::Conflict)?.into(),
+                )
+                .await?
+            }
+            "areal/task/dispatch/receipt" => self.dispatch_receipt(&key).await?,
+            _ => return Err(Error::Conflict),
+        };
+        let mut result = json!({"state":status,"usage":GoalUsage::default()});
+        match self.task_read(&key.goal_id()).await {
+            Ok(t) => {
+                let r = t.runs.last().ok_or(Error::Conflict)?;
+                result["usage"] = json!(r.usage);
+                result["threadId"] = json!(r.thread_id);
+                result["goalId"] = json!(key.goal_id());
+            }
+            Err(Error::NotFound) if status != DispatchState::Completed => {}
+            Err(e) => return Err(e),
+        }
+        Ok(result)
     }
 }

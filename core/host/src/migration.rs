@@ -309,6 +309,7 @@ fn remote_fallback_id(registration: &ProjectRegistration) -> String {
 }
 fn workbench_fallback_id(registration: &ProjectRegistration) -> String {
     match registration.source {
+        ProjectSource::InternalGlobal { .. } => unreachable!("internal slot has no public alias"),
         ProjectSource::Cli => registration.project_id.clone(),
         ProjectSource::Gui { .. } => remote_fallback_id(registration),
     }

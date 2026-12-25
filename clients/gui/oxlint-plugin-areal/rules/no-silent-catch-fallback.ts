@@ -77,7 +77,6 @@ const baseline = new Map<string, number>([
   ["renderer/src/state/useSessionNavigation.ts", 6],
   ["renderer/src/state/useSideConversations.ts", 1],
   ["renderer/src/state/useStartupPresentation.ts", 1],
-  ["renderer/src/task-center/useTaskDetails.ts", 2],
   ["renderer/src/terminal/TerminalPane.tsx", 1],
   ["renderer/src/terminal/TerminalSession.tsx", 2],
   ["renderer/src/terminal/coreTerminalService.ts", 1],

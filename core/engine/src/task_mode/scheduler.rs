@@ -67,8 +67,9 @@ impl Engine {
                     .lock()
                     .await
                     .tasks
-                    .keys()
-                    .cloned()
+                    .iter()
+                    .filter(|(_, task)| task.mode != TaskMode::Scheduled)
+                    .map(|(id, _)| id.clone())
                     .collect();
                 // 任务按 ID 排序；名额用完时，下次从上次派发位置继续。
                 let start = last_dispatched

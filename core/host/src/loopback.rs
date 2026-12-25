@@ -100,6 +100,19 @@ const WRITE_METHODS: &[&str] = &[
     "analytics.sync",
     "library.command",
     "worktree.read",
+    "schedules.list",
+    "schedules.read",
+    "schedules.runHistory",
+    "schedules.subscribe",
+    "schedules.unsubscribe",
+    "schedules.create",
+    "schedules.edit",
+    "schedules.pause",
+    "schedules.resume",
+    "schedules.runNow",
+    "schedules.stop",
+    "schedules.delete",
+    "schedules.receipt",
     "tasks.read",
     "trajectory.read",
     "trajectory.command",
@@ -222,6 +235,11 @@ struct ClientConnection {
 }
 impl Drop for ClientConnection {
     fn drop(&mut self) {
+        self.host
+            .schedules
+            .streams
+            .borrow_mut()
+            .remove(&self.connection);
         self.host
             .loopback
             .native
@@ -1753,6 +1771,7 @@ async fn connection(
             }
             _=changes.changed()=>{
                 if !alive() { break; }
+                if writable && device_id.is_none(){for event in host.schedule_events(&connection_id)? {notify(&mut socket,event).await?;}}
                 // 先送出最新目录状态，再发 session.invalidated，避免客户端在过期 ready 状态下误重开正在停止的会话。
                 if let Some(active)=shell.as_mut() {
                     let refreshed = active.refresh(&host).await;

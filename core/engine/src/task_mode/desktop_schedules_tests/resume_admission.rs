@@ -219,6 +219,12 @@ async fn accepted_resume_run_blocks_idle_drain_rotation_and_model_reload() {
         )
         .await
         .unwrap();
+    // Core 时钟不再扫描定时任务。显式推进这次已经受理的恢复，验证原准入门。
+    let drive = tokio::spawn({
+        let engine = engine.clone();
+        let task_id = task_id.clone();
+        async move { engine.advance_task(&task_id).await }
+    });
     tokio::time::timeout(Duration::from_secs(2), host.entered.notified())
         .await
         .expect("scheduler must enter Host resume preparation");
@@ -256,6 +262,7 @@ async fn accepted_resume_run_blocks_idle_drain_rotation_and_model_reload() {
     assert_eq!(*engine.configuration_status.read().unwrap(), old);
 
     host.release.notify_one();
+    drive.await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
         while engine.task_read(&task_id).await.unwrap().runs[0].status != RunStatus::Running {
             tokio::time::sleep(Duration::from_millis(10)).await;

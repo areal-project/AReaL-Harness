@@ -77,7 +77,7 @@ export function TaskList({
     const published =
       ownerRows(read)?.source === "published" ||
       (owner?.state?.connected === false && read?.status !== "error");
-    const cached = published || !connected || read?.status === "error";
+    const cached = (!row.scopeKind && published) || !connected || read?.status === "error";
     const state = scheduledTaskState(row, owner, t);
     const pausedGroupRow = row.paused && !row.cancelled && !finished(row);
     const text =
@@ -95,7 +95,12 @@ export function TaskList({
     const lastRun = row.latestRun ?? row.runs?.at(-1);
     const hasRecord = lastRun?.status || lastRun?.startedAt != null || lastRun?.completedAt != null;
     return [
-      owner && !owner.projectless && labels.get(owner.id),
+      row.scopeKind === "global_internal"
+        ? t("operations.schedules.global")
+        : owner && !owner.projectless && labels.get(owner.id),
+      row.importBlocked || (row.healthState && row.healthState !== "healthy")
+        ? t("operations.schedules.attention")
+        : null,
       (row.executionWorkspaceAvailable ?? owner?.workspaceAvailable) === false
         ? t("operations.schedules.workspaceMissing")
         : text,
@@ -222,7 +227,7 @@ export function TaskList({
                     })}
                     aria-pressed={taskKey(row) === selected}
                     disabled={!connected}
-                    title={row.objectivePreview ?? row.objective}
+                    title={row.title ?? row.objectivePreview ?? row.objective}
                     description={rowDescription(row)}
                     onClick={(event) => onSelect(taskKey(row), event.currentTarget)}
                   />

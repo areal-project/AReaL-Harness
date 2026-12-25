@@ -236,7 +236,7 @@ impl ScheduleStore {
             return Ok(None);
         }
         let token = Uuid::new_v4().to_string();
-        tx.execute("UPDATE scheduled_task_runs SET status='dispatching',attempt_token=?,host_generation=?,dispatch_request_id=? WHERE run_id=?",
+        tx.execute("UPDATE scheduled_task_runs SET status='dispatching',attempt_token=?,host_generation=?,dispatch_request_id=?,core_service_id=NULL,core_generation=NULL WHERE run_id=?",
         params![token,self.generation,Uuid::new_v4().to_string(),run])?;
         commit(tx)?;
         Ok(Some(Attempt {

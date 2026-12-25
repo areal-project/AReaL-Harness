@@ -2243,6 +2243,11 @@ export function createHostReadServices(
         return workbench.call(name, params);
       },
     },
+    schedules: {
+      call: async (method, params) =>
+        (await client.workbench("schedules." + method, params)) as Data,
+      listen: (listener) => client.onSchedules(listener),
+    },
     bots: hostBots.bots,
     snapshot: async () => {
       if (frame.hasPending()) frame.flush();

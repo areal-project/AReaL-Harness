@@ -298,6 +298,10 @@ export interface PlatformServices {
     call(name: string, params: Record<string, unknown>): Promise<{ value: unknown } | undefined>;
   };
   /** Personal Agent / Bot 服务（经由 Host 统一驱动，桌面与网页共享）。 */
+  schedules?: {
+    call(method: string, params: Data): Promise<Data>;
+    listen(listener: (event: Data) => void): () => void;
+  };
   bots?: import("./host-bots.js").BotServices;
   /** 默认桌面的受阻历史视图；null 关闭视图，不能恢复执行或重放原请求。 */
   recoverPersistedHistory?(target: { projectId: string; threadId: string } | null): Promise<void>;

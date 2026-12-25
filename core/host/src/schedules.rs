@@ -1,11 +1,24 @@
 use super::*;
-use areal_local_service::CatalogTarget;
-use std::{
-    collections::{BTreeSet, VecDeque},
-    path::Path,
-};
+use std::{collections::BTreeSet, path::Path};
 
-const MISSING_WORKSPACE: &str = "scheduleWorkspaceMissing";
+use crate::schedule_store::{ScheduleStore, commit};
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+#[path = "schedule_cutover.rs"]
+mod cutover;
+#[path = "schedule_runtime.rs"]
+mod runtime;
+pub(super) use runtime::run;
+#[path = "schedule_rpc.rs"]
+mod rpc;
+pub(super) struct Stream {
+    id: String,
+    seq: i64,
+    revision: i64,
+}
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -17,6 +30,10 @@ struct Project {
     request_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     import_blocked: bool,
+    #[serde(default)]
+    cutover_blocked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cutover_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,7 +47,9 @@ struct State {
 }
 pub(super) struct Schedules {
     pub recovered_at: Cell<i64>,
-    path: PathBuf,
+    pub(super) store: RefCell<ScheduleStore>,
+    pub(super) streams: RefCell<BTreeMap<String, Vec<Stream>>>,
+    engines: RefCell<BTreeMap<String, runtime::InternalGlobal>>,
     state: RefCell<State>,
     pub wake: Notify,
     pub connections: super::schedule_connection::Connections,
@@ -43,10 +62,23 @@ pub(super) struct Schedules {
 impl Schedules {
     pub fn load(home: &Path) -> Result<Self> {
         let path = home.join("host/scheduling.json");
-        Ok(Self {
+        let store = ScheduleStore::open(&home.join("host"), Uuid::new_v4().to_string())?;
+        let saved: Option<String> = store
+            .db
+            .query_row("SELECT value FROM meta WHERE key='controls'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let state = match &saved {
+            Some(v) => serde_json::from_str(v)?,
+            None => storage::read_optional(&path)?.unwrap_or_default(),
+        };
+        let value = Self {
             recovered_at: Cell::new(0),
-            state: RefCell::new(storage::read_optional(&path)?.unwrap_or_default()),
-            path,
+            state: RefCell::new(state),
+            store: RefCell::new(store),
+            streams: Default::default(),
+            engines: Default::default(),
             wake: Notify::new(),
             connections: super::schedule_connection::Connections::default(),
             task_connections: RefCell::default(),
@@ -54,12 +86,26 @@ impl Schedules {
             task_views: RefCell::default(),
             task_views_gate: tokio::sync::Mutex::new(()),
             task_rows: RefCell::default(),
-        })
+        };
+        if saved.is_none() {
+            value.update(|_| {})?;
+        }
+        Ok(value)
     }
     fn update(&self, change: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state.borrow().clone();
         change(&mut state);
-        storage::write(&self.path, &state)?;
+        let mut store = self.store.borrow_mut();
+        let tx = store.db.transaction()?;
+        tx.execute("INSERT INTO meta VALUES('controls',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[serde_json::to_string(&state)?])?;
+        for (id, p) in &state.projects {
+            tx.execute("INSERT INTO project_schedule_controls VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET suppressed=excluded.suppressed,import_blocked=excluded.import_blocked,pending_request_id=excluded.pending_request_id,updated_at_ms=excluded.updated_at_ms",params![id,p.suppressed,p.import_blocked||p.cutover_blocked,p.request_id,now()])?;
+        }
+        for source in &state.imported_sources {
+            tx.execute("INSERT INTO imported_suppression_sources VALUES(?,?) ON CONFLICT(source_id) DO NOTHING",params![source,now()])?;
+        }
+        commit(tx)?;
+        self.wake.notify_one();
         *self.state.borrow_mut() = state;
         Ok(())
     }
@@ -75,7 +121,7 @@ impl Schedules {
             .borrow()
             .projects
             .get(id)
-            .is_some_and(|project| project.import_blocked)
+            .is_some_and(|project| project.import_blocked || project.cutover_blocked)
     }
     pub(super) fn preparation_error(&self, id: &str) -> Option<String> {
         self.state
@@ -88,6 +134,13 @@ impl Schedules {
         self.state.borrow().projects.get(id).and_then(|p| {
             if p.suppressed == Some(true) {
                 return None;
+            }
+            if p.cutover_blocked {
+                return Some(
+                    p.cutover_reason
+                        .clone()
+                        .unwrap_or_else(|| "scheduleCutoverBlocked".into()),
+                );
             }
             p.preparation_error.clone().or_else(|| p.error.clone())
         })
@@ -209,88 +262,11 @@ impl Schedules {
         })
     }
     pub(super) fn has_unsettled_work(&self) -> bool {
-        self.state.borrow().projects.values().any(|p| {
-            p.request_id.is_some()
-                || p.import_blocked
-                || (p.suppressed != Some(true)
-                    && (p
-                        .error
-                        .as_deref()
-                        .is_some_and(|code| code != MISSING_WORKSPACE)
-                        || p.preparation_error.is_some()))
-        })
+        self.store.borrow().demand().map_or(true, |v| v.1)
     }
-    fn retry_needed(&self) -> bool {
-        self.state.borrow().projects.values().any(|p| {
-            p.suppressed != Some(true)
-                && p.error
-                    .as_deref()
-                    .is_some_and(|code| code != MISSING_WORKSPACE)
-        })
+    pub(super) fn project_demand(&self, id: &str, active_only: bool) -> Result<bool> {
+        Ok(self.store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks t JOIN active_runs USING(task_id) WHERE logical_project_id=?1) OR (?2=0 AND EXISTS(SELECT 1 FROM eligible_tasks WHERE logical_project_id=?1 AND paused=0 AND next_run_at_s IS NOT NULL))",params![id,active_only],|r|r.get(0))?)
     }
-}
-
-pub(super) async fn run(host: Rc<Host>) {
-    let mut attempt = 0u32;
-    loop {
-        scan(&host).await;
-        host.changed();
-        if host.schedules.retry_needed() {
-            let delay = Duration::from_secs((5u64 << attempt.min(6)).min(30));
-            attempt = attempt.saturating_add(1);
-            tokio::select! { _ = host.schedules.wake.notified() => {attempt = 0;}, _ = tokio::time::sleep(delay) => {} }
-        } else {
-            attempt = 0;
-            // 休眠项目没有 Core 定时器通知；Host 只按 published 的下一次时间提前唤醒。
-            tokio::select! {
-                _ = host.schedules.wake.notified() => {},
-                _ = tokio::time::sleep(Duration::from_secs(30)) => {},
-            }
-        }
-    }
-}
-async fn scan(host: &Host) {
-    let projects = host
-        .slots
-        .borrow()
-        .values()
-        .map(|slot| slot.registration.clone())
-        .collect::<Vec<_>>();
-    if host.schedules.import(&host.migration, &projects).is_err() {
-        eprintln!("Host scheduling import could not be read");
-        return;
-    }
-    let queue = RefCell::new(host.slots.borrow().keys().cloned().collect::<VecDeque<_>>());
-    let worker = || async {
-        loop {
-            let Some(id) = queue.borrow_mut().pop_front() else {
-                return;
-            };
-            if host.schedules.suppressed(&id)
-                || host.schedules.import_blocked(&id)
-                || host.admission().is_err()
-            {
-                continue;
-            }
-            let result = match host.schedule_recovery_due(&id, std::time::Instant::now()) {
-                // 冷却不是成功结算，保留原调度错误与关联请求。
-                Ok(false) => continue,
-                Ok(true) => activate(host, &id).await,
-                Err(cause) => Err(cause),
-            };
-            if host.schedules.result(&id, result).is_err() {
-                host.schedules
-                    .state
-                    .borrow_mut()
-                    .projects
-                    .entry(id)
-                    .or_default()
-                    .error = Some("scheduleStateUnavailable".into());
-                eprintln!("Host scheduling state could not be saved");
-            }
-        }
-    };
-    tokio::join!(worker(), worker());
 }
 async fn activate(host: &Host, id: &str) -> Result<()> {
     host.admission()?;
@@ -335,9 +311,7 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     if status.state == "ready" && status.service.is_some() {
         return Ok(());
     }
-    if !activation_due(&registration).await? {
-        return Ok(());
-    }
+
     let inputs = host
         .home
         .join("host/launch")
@@ -387,120 +361,6 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     result?;
     Ok(())
 }
-pub(super) async fn enabled_catalog(registration: &ProjectRegistration) -> Result<bool> {
-    let (target, value) = read_catalog(registration).await?;
-    let enabled = catalog_enabled(value, &target)?;
-    Ok(enabled && target.workspace_available)
-}
-
-pub(super) async fn activation_due(registration: &ProjectRegistration) -> Result<bool> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs() as i64;
-    let (target, value) = read_catalog(registration).await?;
-    if !target.workspace_available {
-        ensure!(
-            !catalog_enabled(value, &target)?,
-            error(MISSING_WORKSPACE, "scheduled workspace is missing")
-        );
-        return Ok(false);
-    }
-    catalog_due(value, &target, now + 60)
-}
-
-pub(super) async fn keep_alive_due(registration: &ProjectRegistration) -> bool {
-    match activation_due(registration).await {
-        Ok(due) => due,
-        Err(err) => err
-            .downcast_ref::<wire::Error>()
-            .is_none_or(|e| e.code != MISSING_WORKSPACE),
-    }
-}
-
-async fn read_catalog(registration: &ProjectRegistration) -> Result<(CatalogTarget, Value)> {
-    let registration = registration.clone();
-    let (target, catalog) = tokio::task::spawn_blocking(move || {
-        super::task_catalog::published_catalog(&registration, None)
-    })
-    .await?
-    .map_err(|_| {
-        error(
-            "scheduleCatalogUnavailable",
-            "published catalog read failed",
-        )
-    })?;
-    let value = json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog});
-    Ok((target, value))
-}
-
-fn catalog_due(value: Value, target: &CatalogTarget, wake_before: i64) -> Result<bool> {
-    // 不把快照当成执行准入；缺页或旧目录缺少时间时保守唤醒，由 Core 核对原触发与 Run。
-    catalog_enabled(value.clone(), target)?;
-    let catalog = &value["catalog"];
-    Ok(catalog["hasMore"] == true
-        || catalog["data"].as_array().is_some_and(|rows| {
-            rows.iter().any(|row| {
-                row["hasUnsettledWork"] == true
-                    || (row["enabled"] == true
-                        && row["nextRunAt"].as_i64().is_none_or(|at| at <= wake_before))
-            })
-        }))
-}
-fn catalog_enabled(value: Value, target: &CatalogTarget) -> Result<bool> {
-    ensure!(
-        value["version"] == 2
-            && value["source"] == "published"
-            && value["executionState"] == "unobserved"
-            && value["target"] == serde_json::to_value(target)?,
-        error(
-            "scheduleCatalogInvalid",
-            "published catalog identity mismatch"
-        )
-    );
-    match value["catalog"]["kind"].as_str() {
-        Some("empty") => Ok(false),
-        Some("requiresCore") => Err(error(
-            "scheduleCatalogRequiresCore",
-            "published catalog requires Core",
-        )),
-        Some("snapshot") => {
-            let catalog = &value["catalog"];
-            ensure!(
-                catalog["hasMore"].is_boolean(),
-                error("scheduleCatalogInvalid", "invalid catalog coverage")
-            );
-            ensure!(
-                catalog["rootDigest"]
-                    .as_str()
-                    .is_some_and(|d| d.len() == 64 && d.bytes().all(|c| c.is_ascii_hexdigit())),
-                error("scheduleCatalogInvalid", "invalid catalog digest")
-            );
-            let data = catalog["data"]
-                .as_array()
-                .ok_or_else(|| error("scheduleCatalogInvalid", "invalid catalog rows"))?;
-            ensure!(
-                data.len() <= 1024
-                    && data
-                        .iter()
-                        .all(|row| row["mode"] == "scheduled" && row["enabled"].is_boolean()),
-                error("scheduleCatalogInvalid", "invalid schedule rows")
-            );
-            let enabled = data
-                .iter()
-                .any(|row| row["enabled"] == true || row["hasUnsettledWork"] == true);
-            ensure!(
-                enabled || catalog["hasMore"] == false,
-                error(
-                    "scheduleCatalogIncomplete",
-                    "published catalog is incomplete"
-                )
-            );
-            Ok(enabled)
-        }
-        _ => Err(error("scheduleCatalogInvalid", "invalid published catalog")),
-    }
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -571,86 +431,6 @@ pub(super) mod tests {
             launch_inputs: None,
             credentials: BTreeMap::new(),
         }
-    }
-    fn catalog_target(host: &Host) -> CatalogTarget {
-        let registration = host.slots.borrow()["project"].registration.clone();
-        let (target, _) = areal_local_service::published_catalog_target(
-            &registration.workspace,
-            &registration.data_dir,
-        )
-        .unwrap();
-        target
-    }
-    fn catalog(host: &Host, catalog: Value) -> Value {
-        let target = catalog_target(host);
-        json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog})
-    }
-    #[test]
-    fn future_schedules_keep_the_host_but_only_due_or_unsettled_work_needs_core() {
-        let directory = tempfile::tempdir().unwrap();
-        let host = fixture(directory.path());
-        let target = &catalog_target(&host);
-        let future = catalog(
-            &host,
-            json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
-            "data":[{"mode":"scheduled","enabled":true,"nextRunAt":2000,"hasUnsettledWork":false}]}),
-        );
-        for delay in [29, 31, 59, 86400] {
-            let mut planned = future.clone();
-            planned["catalog"]["data"][0]["nextRunAt"] = json!(1000 + delay);
-            assert!(catalog_enabled(planned.clone(), target).unwrap());
-            assert_eq!(
-                catalog_due(planned.clone(), target, 1060).unwrap(),
-                delay <= 60
-            );
-            planned["catalog"]["data"][0]["enabled"] = json!(false);
-            assert!(!catalog_enabled(planned, target).unwrap());
-        }
-        assert!(catalog_enabled(future.clone(), target).unwrap());
-        assert!(!catalog_due(future.clone(), target, 1999).unwrap());
-        assert!(catalog_due(future.clone(), target, 2000).unwrap());
-        let mut unsettled = future.clone();
-        unsettled["catalog"]["data"][0]["enabled"] = json!(false);
-        unsettled["catalog"]["data"][0]["hasUnsettledWork"] = json!(true);
-        assert!(catalog_due(unsettled, target, 1000).unwrap());
-        let mut incomplete = future.clone();
-        incomplete["catalog"]["hasMore"] = json!(true);
-        assert!(catalog_due(incomplete, target, 1000).unwrap());
-        let mut unknown_time = future;
-        unknown_time["catalog"]["data"][0]["nextRunAt"] = Value::Null;
-        assert!(catalog_due(unknown_time, target, 1000).unwrap());
-    }
-
-    #[test]
-    fn catalog_requires_positive_published_evidence_and_keeps_incomplete_distinct() {
-        let directory = tempfile::tempdir().unwrap();
-        let host = fixture(directory.path());
-        let target = &catalog_target(&host);
-        assert!(!catalog_enabled(catalog(&host, json!({"kind":"empty"})), target).unwrap());
-        for (catalog_value, code) in [
-            (
-                json!({"kind":"requiresCore","reason":"legacyFormat"}),
-                "scheduleCatalogRequiresCore",
-            ),
-            (
-                json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":false}]}),
-                "scheduleCatalogIncomplete",
-            ),
-        ] {
-            let error = catalog_enabled(catalog(&host, catalog_value), target).unwrap_err();
-            assert_eq!(error.downcast_ref::<wire::Error>().unwrap().code, code);
-        }
-        assert!(catalog_enabled(catalog(&host,json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":true}]})),target).unwrap());
-        let mut wrong = catalog(&host, json!({"kind":"empty"}));
-        wrong["target"]["workspace"] = json!("/foreign");
-        assert_eq!(
-            catalog_enabled(wrong, target)
-                .unwrap_err()
-                .downcast_ref::<wire::Error>()
-                .unwrap()
-                .code,
-            "scheduleCatalogInvalid"
-        );
     }
     #[tokio::test(flavor = "current_thread")]
     async fn suppression_survives_passive_status_and_only_explicit_resume_clears_it() {
@@ -735,7 +515,7 @@ pub(super) mod tests {
         assert!(storage::available(&reg.data_dir.join("service.lock")).unwrap());
         assert!(storage::store_available(&reg.data_dir).unwrap());
         storage::validate_service_directory(&service, &service.identity.service_id).unwrap();
-        assert!(activation_due(&reg).await.unwrap());
+        assert!(reg.data_dir.join("desktop/task-mode.json").is_file());
         let launch = host
             .home
             .join("host/launch")
@@ -796,97 +576,6 @@ pub(super) mod tests {
             1
         );
     }
-    #[tokio::test(flavor = "current_thread")]
-    async fn published_scan_never_spawns_children_and_retires_deleted_cli_errors() {
-        let directory = tempfile::tempdir().unwrap();
-        let host = fixture(directory.path());
-        storage::private_dir(&host.bin).unwrap();
-        let meter = host.bin.join("spawned");
-        std::fs::write(
-            host.bin.join("areal"),
-            "#!/bin/sh\ntouch \"$(dirname \"$0\")/spawned\"\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            host.bin.join("areal"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        let registration = host.slots.borrow()["project"].registration.clone();
-        host.schedules
-            .result("project", Err(error("scheduleCatalogUnavailable", "old")))
-            .unwrap();
-        for index in 0..4 {
-            let mut project = registration.clone();
-            project.project_id = format!("project-{index}");
-            project.data_dir = host.home.join(format!("data-{index}"));
-            project.workspace = host.home.join(format!("workspace-{index}"));
-            storage::private_dir(&project.workspace).unwrap();
-            storage::private_dir(&project.data_dir).unwrap();
-            storage::write(
-                &project.data_dir.join("service-workspace"),
-                &project.workspace,
-            )
-            .unwrap();
-            host.slots
-                .borrow_mut()
-                .insert(project.project_id.clone(), Slot::imported(project));
-        }
-        std::fs::remove_dir(&registration.workspace).unwrap();
-        scan(&host).await;
-        assert!(!meter.exists());
-        assert!(!host.schedules.has_unsettled_work());
-        assert!(!host.schedules.retry_needed());
-        assert!(!Schedules::load(&host.home).unwrap().has_unsettled_work());
-        for id in host.slots.borrow().keys() {
-            assert!(host.schedules.error(id).is_none());
-            assert!(
-                !host
-                    .home
-                    .join("host/launch")
-                    .join(storage::digest(id.as_bytes()))
-                    .exists()
-            );
-        }
-        assert_eq!(
-            std::fs::read_dir(host.home.join("host/operations"))
-                .unwrap()
-                .count(),
-            0
-        );
-    }
-
-    #[tokio::test]
-    async fn missing_schedule_workspace_retains_published_tasks_without_idle_demand() {
-        let directory = tempfile::tempdir().unwrap();
-        let host = fixture(directory.path());
-        let registration = host.slots.borrow()["project"].registration.clone();
-        storage::private_dir(&registration.data_dir).unwrap();
-        storage::write(
-            &registration.data_dir.join("service-workspace"),
-            &registration.workspace,
-        )
-        .unwrap();
-        super::super::task_catalog::tests::publish_daily(&registration.data_dir).await;
-        std::fs::remove_dir(&registration.workspace).unwrap();
-        scan(&host).await;
-        assert_eq!(
-            host.schedules.error("project").as_deref(),
-            Some(MISSING_WORKSPACE)
-        );
-        assert!(!host.schedules.has_unsettled_work());
-        assert!(!host.schedules.retry_needed());
-        assert!(!enabled_catalog(&registration).await.unwrap());
-        assert_eq!(
-            read_catalog(&registration).await.unwrap().1["catalog"]["data"][0]["id"],
-            "daily"
-        );
-        storage::private_dir(&registration.workspace).unwrap();
-        scan(&host).await;
-        assert!(host.schedules.error("project").is_none());
-        assert!(enabled_catalog(&registration).await.unwrap());
-    }
-
     #[test]
     fn legacy_import_failure_is_source_local_and_resume_wins_when_import_recovers() {
         let directory = tempfile::tempdir().unwrap();
@@ -1021,7 +710,7 @@ pub(super) mod tests {
                 )),
             )
             .unwrap();
-        scan(&host).await;
+        host.schedules.result("project", Ok(())).unwrap();
         assert_eq!(
             host.schedules.error("project").as_deref(),
             Some("scheduleAdmissionUnknown")

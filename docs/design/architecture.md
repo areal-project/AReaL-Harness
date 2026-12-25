@@ -2,6 +2,8 @@
 
 # 架构与目录
 
+Host 时钟通过 SQLite 领取到期任务。每个注册源在启动锁、服务锁和存储锁下导入一次，完成标记与数据一同提交。项目运行通过已认证的 Core 连接派发。仅本机可用的通用任务不注册项目，每项使用 `host/global-schedule-sandbox` 下独立的私有目录和内嵌 Core，以只读无人值守策略执行，不接入外部工具。未能确认运行退出时，Host 保持运行并阻止删除完成。
+
 Core 负责审批、工具历史和线程媒体。Host BrowserService 负责工作区租约、连接与页面身份、控制轮次、授权及命令回执。Runtime 监督固定版本的 Chromium 工作进程。Electron 通过 Host 提交请求并绘制获授权的画面，Main 保留应用生命周期、通知与安全的系统打开器。提供方失联即停止派发。恢复时查询原回执，证据不足保留 UNKNOWN。
 
 共享 Host 的[目标设计与阶段](../development/shared-host-spec.md)由 [ADR 0016](../adr/0016-shared-host.md)确定，契约见 [Host API](../api/host.md)。每用户 Rust Host 持有认证控制、项目监督、凭据、提交 journal、定时激活与执行准备，以及已实现的 Remote Gateway 和 provider subscription 传输；Core 保留执行和历史权威。GUI 默认连接 Rust Host。Main 提供嵌入式浏览器适配和系统通知。Electron 先核对系统服务归属，认证并附着兼容的现有 Host。仅确认缺席后才启动独立 Host。普通关窗保留应用，退出只清理本端连接和资源。其他客户端、运行中的对话、定时任务与 Remote 可继续使用原代。空闲项目按十五分钟连续空闲窗口休眠，不改变用户调度意图。Host 按来源保存的休眠偏好保护真实运行中的工作。Host-owned 与 `legacyPending` 分别报告；旧后台仅经显式恢复路径检查和退役。Remote 方法按实际能力协商，不因入口可连接而推断所有客户端方法已受支持。
@@ -111,17 +113,15 @@ Goal 模式由 `core/engine/src/goals` 管理持久目标、请求账本与跨 T
 
 Core 的生命周期判定区分普通停止准入与取消后的执行结算。Desktop 仅叠加自身连接和在途操作条件，可信 Main 的共用生命周期入口负责观察、确认范围及原实例退出核验；应用退出、重启和安装更新复用此入口。取消意图贯穿公共服务宿主，Queue 输入持久保留；部分停止和未知回执保持恢复状态，不由客户端推断全局回滚。接口见[桌面 API](../api/desktop.md)。
 
-Task Mode 由 `core/engine/src/task_mode` 管理 Task/TaskRun、定时触发、独立 Channel 和 worker。它复用 Goal 账本与 Thread 准入，通信状态由 Core 持有；Inbox 是授权问题的查询投影。TaskRun worker 可跨协调 Turn，在独立 Session 中执行，仍由 Core 负责取消和结算。接口见 [Task 契约](../api/tasks.md)。
+Task Mode 由 `core/engine/src/task_mode` 管理 非定时 Task/TaskRun、独立 Channel 和 worker。它复用 Goal 账本与 Thread 准入，通信状态由 Core 持有；Inbox 是授权问题的查询投影。TaskRun worker 可跨协调 Turn，在独立 Session 中执行，仍由 Core 负责取消和结算。接口见 [Task 契约](../api/tasks.md)。
 
-手动 Run Now 复用 Task 的原子提交、总预算与 queued Run 执行链。Core 持久保存 Run、目标快照和收据后才调用 Host 准备；客户端通过原请求的只读收据核对恢复，不改写计划或重放未知提交。
+手动运行在 Host 写入回执，保留下次计划时间和定时决策水位。
 
 Task 持久化的唯一提交点为版本 6 的 `desktop/task-mode.json`。紧凑根引用不可变热 Task、按 Task 链接的历史与固定桶头的压缩 radix 收据/归属索引，索引深度受 256 位键宽限制，终止叶最多 64 行、普通打包 128 KiB，合法大单条仍受 256 MiB 硬上限约束。控制不触发历史扫描，只发布变更 Task、原始收据与根；普通保留检查有界，无法确认的历史继续留热。冷 Run 用量与计数同根提交，旧 Goal 身份不因归档变成普通 Goal。完整 Task 与历史读取继续在捕获快照上完成授权和投影；可信 Desktop 的轻量目录单独读取最近成功发布的有界视图，不等待 Task 写锁或克隆完整 Snapshot。文件先同步，根最后原子替换并同步目录；结果不明时冻结写入，重启校验、同步全部可达引用后再恢复。版本 1 至 5 的原字节先备份，原根引用的不可变文件保留；版本 6 阻止旧二进制忽略新摘要约束，迁移不依赖孤儿扫描。
 
-可信本机的任务目录预览由 Core 读取一次原子发布根及其不可变定时摘要包，不打开 Store 或执行恢复。摘要与 Task、收据和归属索引同根提交，不另设可变索引。版本 5 保留原可信读取路径，用于升级前展示和发现启用安排，Core 合法启动后原子迁移。预览不证明实时运行状态或未知提交结果，也不能提供控制修订。Desktop 每个执行 owner 只维护一个目录缓存和 watch，任务中心、来源侧栏与通知共同消费；缺号、换代和背压后保留旧展示并重建基线。执行激活归 Rust Host，Core 仍独占触发、漏执行与重叠准入。Host 仅激活已发布目录中含启用任务且保存了启动输入的项目。Host 常驻认证连接负责 `areal/task/host/ready` 与 `areal/task/prepare`，校验运行目录并准备当前模型和资源 profile。资源变化沿原生命周期路径受控重启，保留原 Run 身份及历史资源版本。项目停止抑制持久化于 Host，只有显式恢复定时执行才解除。Desktop 只投影抑制及激活错误。边界见[本地服务 API](../api/local-service.md#已发布任务目录预览)与[Task API](../api/tasks.md#轻量目录与-owner-更新)。
+Host 在启动锁、服务锁和所有者锁保护下逐个读取已停机的来源。导入数据和完成标记一起提交，后续 Core 写入混合账本不会重新触发导入。无法确认停机时仅阻止该来源。见[本地服务契约](../api/local-service.md#定时任务)。
 
-普通可写桌面会话通过 Core 的 `scheduled_task_*` 工具创建和管理定时任务。工具上下文绑定当前已注册 Host 的身份与连接、来源 Thread 及 cwd，冻结的权限和工具 allowlist 继续生效。`sourceThreadId` 仅负责来源关联，`threadId` 保留独立执行锚点，每次 Run 另建 Thread。写入键来自持久 tool-call 身份，回执核对保留 UNKNOWN，修订冲突不能静默覆盖。`deletedAt` 墓碑复用取消与停止结算路径，保留历史、回执和容量占用。来源对话中的持久任务卡、右上角列表和全局中心读取同一 Task。新建独立任务也使用普通会话工具链路，不依赖 Renderer 轮询确认。
-
-历史 task-draft 定时任务管理界面复用普通 Messages 与 Composer，直接复用普通会话的 TaskResourcesPopover；ConversationStatusCard 增加任务描述与状态概要，不建立固定右栏。宿主 task-draft 在同一管理 Thread 中解释 Agent 回复并校验保存；Core 历史保持原样，界面只读取解码后的显示投影。创建收据和逐轮修改收据阻止重复处理；执行限制不由 Renderer 的权限菜单解除。新建自动准备独立工作目录和管理 Thread，目录归 ProjectlessWorkspaces 分配；已有任务保留原归属，宿主和 Core 校验目录边界。管理 Thread 与执行 Thread 分离，执行锚点继承管理 Thread 的 cwd。提案摘要绑定原始结构化时间意图；Core 先重放原收据，再按一次捕获的时钟解析新提交。日历规则与固定间隔由同一 Core 计算器验证、预览和推进，宿主只格式化展示。旧固定间隔保持秒数和原游标，日历按保存时区处理缺日和夏令时。最近触发决定与游标原子提交；新 Run 保存已受理规则，后续修改不改写其规则、目标或准备事实。安排与控制消息的成功状态仅来自匹配宿主收据。定时 Task 的根 Thread 只定位执行环境；每个 Run 新建会话并冻结配置。Core 持有触发、离线补执行和忙碌跳过，经认证桌面 Host 通过 prepare/ready 提供配置及工具。暂停安排只影响后续触发，停止或恢复通过 Run 控制，审批超时保留受阻执行。
+桌面会话的定时工具经认证连接向 Host 提交，权限限于来源对话和项目。桌面与 CLI 读取同一份 Host 目录。写入结果未知时，按原方法和请求 ID 核对回执。Host 独占定时触发决策，Core 执行已冻结的目标预算和无人值守权限策略。
 
 ![Task Mode](diagrams/task-mode-mailbox-architecture.svg)
 
@@ -135,7 +135,7 @@ macOS Runtime 还随包提供独立 Bash，作为受限命令的私有 shell 资
 
 ## 状态与执行
 
-定时任务第二阶段的底座尚未接入生产时钟。Host 的 `ScheduleStore` 仅在显式打开时使用 `host/schedules.db`，将定时水位、累计用量、写回执与展示历史分开保存。Core 的派发、取消和回执查询共用准入门，先持久化意图再启动有预算的无交互 Goal。迁移预演只读已绑定的 v5/v6 任务账本，不启动项目。
+Host 启动时打开 `host/schedules.db`，将定时水位、累计用量、写回执与展示历史分开保存。Core 的派发、取消和回执查询共用准入门，先持久化意图再启动有预算的无交互 Goal。切换时只读已绑定的 v5/v6 任务账本，不启动项目。未确认停机时阻断该来源，更早版本的账本报告 `RequiresCore`。
 
 历史读取与执行准入在同一 Core 内分离：Host 固定项目及存储身份，Core 在执行配置不可用时仍提供鉴权后的历史与回执读取，并阻止新执行。客户端分别投影读取与执行状态，不能因供应商删除或凭据缺失隐藏已保存消息。恢复沿原生命周期与回执完成，不新增历史副本；详见[凭据与历史边界](credential-history-independence.md)。
 

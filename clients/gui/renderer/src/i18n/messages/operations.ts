@@ -1,4 +1,9 @@
 export const operationMessages = {
+  "operations.schedules.global": {
+    "zh-CN": "通用任务（不绑定项目）",
+    en: "General task (no project)",
+  },
+  "operations.schedules.scope": { "zh-CN": "任务所属项目", en: "Task project" },
   "operations.schedules.workspaceMissing": {
     "zh-CN": "项目文件夹已移除，恢复到原位置后可继续运行。",
     en: "Restore the missing project folder to its original location to run tasks.",

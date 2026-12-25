@@ -10,6 +10,7 @@ mod models;
 mod plugins;
 mod rpc;
 mod run;
+mod schedules;
 mod service;
 mod space;
 mod tasks;
@@ -49,7 +50,9 @@ enum Command {
     Browser(browser::Options),
     /// 创建或选择隔离空间，不导入旧任务或凭据。
     Space(space::Options),
-    /// 经 Host 管理定时任务与收件箱，无需 GUI。
+    /// 管理当前 Host 的定时任务。
+    Schedule(schedules::Options),
+    /// 经 Host 读取任务和收件箱。
     Tasks(tasks::Options),
     /// 经 Host 管理 Git 工作树，无需 GUI。
     Worktree(worktree::WorktreeArgs),
@@ -280,6 +283,7 @@ async fn main() {
         }
         Some(Command::Browser(options)) => browser::execute(options).await,
         Some(Command::Tasks(options)) => tasks::execute(options).await,
+        Some(Command::Schedule(options)) => schedules::execute(options).await,
         Some(Command::Worktree(options)) => worktree::run(options).await,
         Some(Command::Host { command }) => host::execute(command).await,
         Some(Command::Service { command }) => {
