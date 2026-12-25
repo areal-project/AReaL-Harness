@@ -1,3 +1,4 @@
+import { withFrameTimeout } from "../../frame-wait.mjs";
 import { composerViewport, shellSidePaneCase, shellViewports } from "./shell-side-pane.mts";
 import { launchTestChromium } from "../../test-browser-launch.mjs";
 import assert from "node:assert/strict";
@@ -58,7 +59,7 @@ async function historyCase(page: Page, plan: Recipe, mutation: boolean, observe:
   await page.getByRole("button", { name: "Locate" }).click();
   await page.locator("[data-located]").waitFor();
   oracle((await root.getAttribute("data-located")) === "located", "locate");
-  const frames = await page.evaluate(async (anchor) => {
+  const sampling = page.evaluate(async (anchor) => {
     const reader = document.querySelector<HTMLElement>(".messages")!;
     const sample = () => {
       const rows = reader.querySelectorAll("section[data-turn-id]");
@@ -84,6 +85,7 @@ async function historyCase(page: Page, plan: Recipe, mutation: boolean, observe:
     }
     return frames;
   }, anchor);
+  const frames = await withFrameTimeout(sampling);
   const resident = Number(await root.getAttribute("data-resident"));
   observe("append", { count, anchor, resident, frames });
   const first = frames[0];
@@ -109,7 +111,7 @@ async function historyCase(page: Page, plan: Recipe, mutation: boolean, observe:
 
 async function splitCase(page: Page, mutation: boolean, observe: Observe) {
   await page.locator('[data-shows="A"]').waitFor();
-  const { frames, releasedAt } = await page.evaluate(async () => {
+  const sampling = page.evaluate(async () => {
     const sample = () => {
       const root = document.getElementById("root")!;
       const reader = root.querySelector<HTMLElement>(".messages");
@@ -152,6 +154,7 @@ async function splitCase(page: Page, mutation: boolean, observe: Observe) {
     }
     return { frames, releasedAt };
   });
+  const { frames, releasedAt } = await withFrameTimeout(sampling);
   await page.locator('[data-shows="AB"][data-late="A"]').waitFor();
   const overwritten = (await page.locator("#root").getAttribute("data-overwrite")) === "A";
   observe("release", { frames, releasedAt, overwritten });

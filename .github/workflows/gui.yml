@@ -473,12 +473,22 @@ jobs:
         uses: ./.github/actions/shared-cache
         with:
           path: ~/.local/share/fonts/areal-cjk
-          key: cjk-v1-${{ runner.os }}-ubuntu-24.04-fonts-noto-cjk
+          key: cjk-v2-${{ runner.os }}-ubuntu-24.04-fonts-noto-cjk
       - name: Install and verify CJK fonts for browser layout checks
         shell: bash
         run: |
           fonts="$HOME/.local/share/fonts/areal-cjk"
-          if [[ ! -d "$fonts" ]]; then
+          config=70-fonts-noto-cjk.conf
+          verify_cjk_fonts() {
+            local lang
+            [[ -s "$fonts/NotoSansCJK-Regular.ttc" ]] || return 1
+            fc-cache -f "$(dirname "$fonts")" || return 1
+            for lang in zh-cn ja ko; do
+              fc-list ":lang=$lang" -f '%{file}\n' | grep -Fx "$fonts/NotoSansCJK-Regular.ttc" >/dev/null || return 1
+            done
+          }
+          if ! verify_cjk_fonts; then
+            rm -rf -- "$fonts"
             if ! dpkg-query -W -f='${Status}' fonts-noto-cjk 2>/dev/null | grep -q 'install ok installed'; then
               apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Lock::Timeout=60)
               for attempt in 1 2 3; do
@@ -496,11 +506,13 @@ jobs:
             dpkg-query -L fonts-noto-cjk | grep -E '\.(ttc|otf|ttf)$' | while read -r file; do
               cp "$file" "$fonts/"
             done
+            if [[ -f "/etc/fonts/conf.d/$config" ]]; then
+              cp -L "/etc/fonts/conf.d/$config" "$fonts/"
+            fi
+            verify_cjk_fonts
+          elif [[ -f "$fonts/$config" && ! -e "/etc/fonts/conf.d/$config" ]]; then
+            install -Dm644 "$fonts/$config" "$HOME/.config/fontconfig/conf.d/$config"
           fi
-          fc-cache -f "$fonts"
-          for lang in zh-cn ja ko; do
-            fc-list ":lang=$lang" -f '%{file}\n' | grep -Fx "$fonts/NotoSansCJK-Regular.ttc"
-          done
       - name: Restore and verify matching browser build
         run: python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
       - name: Run ${{ matrix.shard }} browser checks
