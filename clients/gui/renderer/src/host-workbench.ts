@@ -73,7 +73,6 @@ const MANAGE_READS = new Set([
 const MANAGE_WRITES = new Set([
   "taskPause",
   "taskResume",
-  "taskUpdate",
   "taskCancel",
   "taskDelete",
   "archive",
@@ -97,7 +96,6 @@ const MANAGE_WRITES = new Set([
   "processTerminate",
   "contextCompact",
   "taskStopRun",
-  "taskRunNow",
   "taskResumeRun",
 ]);
 

@@ -46,7 +46,6 @@ const baseline = new Map<string, number>([
   ["renderer/src/BugReportDialog.tsx", 1],
   ["renderer/src/ComposerAttachments.tsx", 1],
   ["renderer/src/ConversationHistory.tsx", 4],
-  ["renderer/src/Goal.tsx", 1],
   ["renderer/src/HostBrowserPanel.tsx", 1],
   ["renderer/src/ModelTrajectoryPane.tsx", 1],
   ["renderer/src/ProjectlessDraft.tsx", 1],

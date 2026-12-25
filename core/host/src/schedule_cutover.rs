@@ -14,6 +14,14 @@ pub(super) fn binding(r: &ProjectRegistration) -> Result<String> {
     ))?))
 }
 
+fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
+    areal_local_service::retirement::verify_registry(
+        dir,
+        Some((&Host::service_id(r), &r.data_dir, &r.workspace)),
+    )
+    .context("unconfirmed schedule shutdown")
+}
+
 impl Host {
     pub(in crate::server) fn import_schedules(&self, rs: &[ProjectRegistration]) -> Result<()> {
         self.schedules.import(&self.migration, rs)?;
@@ -87,17 +95,7 @@ impl Host {
                 storage::check_lock_identity(&f, &path)?;
                 locks.push((path, f));
             }
-            for name in [
-                "service.json",
-                "replacement.json",
-                "recovery.json",
-                "control.sock",
-            ] {
-                ensure!(
-                    !dir.join(name).try_exists()?,
-                    "unconfirmed schedule shutdown"
-                );
-            }
+            verify_source(&dir, r)?;
             if data.join("desktop/task-mode.json").try_exists()? {
                 // 过渡：到 0.2.0 删，已切换的源不再访问旧账本。
                 areal_engine::export_legacy_schedules_readonly(data, &r.workspace)?
@@ -141,7 +139,12 @@ impl Host {
                             tasks += 1;
                             runs += n;
                         }
-                        Err(e) if e.downcast_ref::<rusqlite::Error>().is_none() => {
+                        Err(e)
+                            if e.downcast_ref::<rusqlite::Error>().is_none_or(|e| {
+                                e.sqlite_error_code()
+                                    == Some(rusqlite::ErrorCode::ConstraintViolation)
+                            }) =>
+                        {
                             drop(sp);
                             tx.execute("INSERT INTO migration_quarantined_tasks VALUES(?,?,'invalidTask',NULL,?)",params![source,old,ms])?;
                             bad += 1;
@@ -153,6 +156,9 @@ impl Host {
         };
         for (p, f) in &locks {
             storage::check_lock_identity(f, p)?;
+        }
+        if !locks.is_empty() {
+            verify_source(&storage::registry(&self.home, &Host::service_id(r))?, r)?;
         }
         tx.execute("UPDATE migration_sources SET imported_tasks=?,imported_runs=?,quarantined_tasks=?,cutover_completed=1 WHERE source_key=?",params![tasks,i64::try_from(runs)?,bad,source])?;
         commit(tx)
@@ -228,7 +234,13 @@ fn import_task(
         .model
         .map(|m| json!({"model":m,"parameters":t.parameters.unwrap_or_default()}).to_string());
     // 过渡：到 0.2.0 删，旧额度和离线语义一次性固化。
-    tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,title,objective,delivery_mode,bound_thread_id,schedule_json,paused,recovery_mode,health_state,budget_scope,max_turns,max_active_seconds,token_budget,model_json,next_run_at_s,revision,created_at_ms,updated_at_ms) VALUES(?,'desktop-owner','local','project',?,?,?,?,?,?,?,?,?,'legacy_offline_skip',?,'cumulative_legacy',?,?,?,?,?,?,?,?)",params![id,project,binding,source_thread,t.objective.lines().next().unwrap_or_default(),t.objective,if thread.is_some(){"thread"}else{"new_thread"},thread,serde_json::to_string(&plan)?,t.paused||t.cancelled,if available{"healthy"}else{"orphan"},i64::try_from(t.max_turns.unwrap_or(20))?,i64::try_from(t.max_active_seconds.unwrap_or(600))?,i64::try_from(t.token_budget.unwrap_or(200000))?,model,t.next_run_at,i64::try_from(t.revision)?,ms,ms])?;
+    tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,title,objective,delivery_mode,bound_thread_id,schedule_json,paused,recovery_mode,health_state,budget_scope,max_turns,max_active_seconds,token_budget,model_json,next_run_at_s,revision,created_at_ms,updated_at_ms) VALUES(?,'desktop-owner','local','project',?,?,?,?,?,?,?,?,?,'legacy_offline_skip',?,'cumulative_legacy',?,?,?,?,?,?,?,?)",params![id,project,binding,source_thread,t.objective.trim().lines().next().unwrap_or("Task"),t.objective,if thread.is_some(){"thread"}else{"new_thread"},thread,serde_json::to_string(&plan)?,t.paused||t.cancelled,if available{"healthy"}else{"orphan"},i64::try_from(t.max_turns.unwrap_or(20))?,i64::try_from(t.max_active_seconds.unwrap_or(600))?,i64::try_from(t.token_budget.unwrap_or(200000))?,model,t.next_run_at,i64::try_from(t.revision)?,ms,ms])?;
+    if t.cancelled {
+        tx.execute(
+            "UPDATE scheduled_tasks SET delete_requested_at_ms=?,deleted_at_ms=? WHERE task_id=?",
+            params![ms, ms, id],
+        )?;
+    }
     let u = item.usage;
     tx.execute(
         "INSERT INTO task_usage_totals VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -261,6 +273,25 @@ fn import_task(
         }
         tx.execute("INSERT INTO scheduled_task_runs(run_id,task_id,trigger_kind,scheduled_for_s,status,frozen_task_revision,frozen_dispatch_digest,frozen_params_json,host_generation,attempt_token,session_ref_json,usage_json,created_at_ms,completed_at_ms) VALUES(?,?,?,?,?,?,?,'{}','import','import',?,?,?,?)",params![rid,id,if matches!(run.trigger,RunTrigger::Manual){"manual"}else{"scheduled"},run.scheduled_at,state,i64::try_from(t.revision)?,digest,json!({"threadId":run.thread_id,"goalId":run.goal_id}).to_string(),serde_json::to_string(&run.usage)?,ms,run.completed_at.map_or(ms,|s|s.saturating_mul(1000))])?;
         count += 1;
+    }
+    // 手动运行不推进日历水位，历史裁剪和时钟回拨也不能重新受理已决时隙。
+    tx.execute("INSERT INTO schedule_watermarks(task_id,plan_revision,last_decision_seq,last_decided_through_s,last_outcome,updated_at_ms)
+      SELECT task_id,?,count(*),max(scheduled_for_s),'admitted',? FROM scheduled_task_runs WHERE task_id=? AND trigger_kind='scheduled' GROUP BY task_id",params![i64::try_from(t.revision)?,ms,id])?;
+    if let Some(last) = tx
+        .query_row(
+            "SELECT last_decided_through_s FROM schedule_watermarks WHERE task_id=?",
+            [&id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        && t.next_run_at.is_some_and(|n| n <= last)
+    {
+        let next = areal_engine::schedule::Plan::versioned(&plan)?
+            .next(last.checked_add(1).context("slot overflow")?, &mut vec![])?;
+        tx.execute(
+            "UPDATE scheduled_tasks SET next_run_at_s=? WHERE task_id=?",
+            params![next, id],
+        )?;
     }
     Ok(count)
 }

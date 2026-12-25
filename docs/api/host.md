@@ -232,6 +232,8 @@ Host 负责调度时钟，在 `host/schedules.db` 保存定义、水位、用量
 
 本机 Unix 和不限域桌面连接通过 `schedules.list`、`read`、`subscribe`、`unsubscribe`、`receipt` 读取，项目无需启动。订阅返回基线，收到 `schedules.changed` 后重读，序号不连续或 `viewEpoch` 变化时重订。同前缀的写方法有 `create`、`edit`、`pause`、`resume`、`runNow`、`stop`、`delete`。写入携带 `requestId`、`expectedRevision`（创建为零），停止另带 `expectedRunId`。通过 `status` 识别持久拒绝。手动执行保留下次计划时间。CLI 用 `areal schedule create --global --title ... --objective ... --schedule-file plan.json`，项目任务改用 `--project <ID或路径>`。文件内容为第一版 ScheduleIntent。Host 离线时读写均返回 `HOST_OFFLINE`。
 
+项目任务的 `projectId` 使用 Host 注册 ID，桌面端在界面层转换本地别名。Agent 创建的任务通过 `sourceThreadId` 标识授权来源，每次运行使用独立会话和已保存的模型及参数。绑定会话缺失或注册发生变化时，任务标记为 `orphan`，所有者仍可查看、暂停和删除。配对浏览器和远端设备无权访问定时任务。
+
 用 `schedules.runHistory` 传入 `taskId` 和 `runId`，读取该次运行的公开回答。通用任务使用 `host/global-schedule-sandbox` 下各自的私有目录，不登记为项目，不开放文件、浏览器、MCP 和委派工具。
 
 显式 `project.stop` 在原生命周期请求中持久化定时激活抑制。维护停机传 `suppressScheduling:false`，只跳过新增抑制，不解除已有用户抑制；该字段默认 true。Host 重启、状态读取和普通 `project.ensure` 不解除抑制；显式恢复使用 `resumeScheduling:true`，与启动操作共享项目锁及回执。`host.stop` 保留全局停止意图，不把所有项目改为独立停止。旧 GUI 的 lifecycle 目标抑制通过来源与项目映射导入一次；后续状态由 Host 管理。

@@ -352,3 +352,32 @@ test("threadless cold details retain the task menu and explain a missing executi
   expect(view(false)).not.toContain("operations.schedules.enabled");
   expect(action).not.toHaveBeenCalled();
 });
+
+test("cold task cards and sidebar share a Host push feed and release it on unmount", async () => {
+  const { watchSchedules } = await import("./task-center/scheduleClient.js");
+  let changed: ((event: Record<string, unknown>) => void) | undefined;
+  const off = vi.fn();
+  const api = {
+    call: vi.fn(async () => ({ subscriptionId: "active" })),
+    listen: (listener: (event: Record<string, unknown>) => void) => {
+      changed = listener;
+      return off;
+    },
+  };
+  const card = vi.fn(),
+    sidebar = vi.fn();
+  const closeCard = watchSchedules(api, card);
+  await Promise.resolve();
+  const closeSidebar = watchSchedules(api, sidebar);
+  expect(api.call).toHaveBeenCalledTimes(1);
+  changed?.({ subscriptionId: "other" });
+  expect(card).toHaveBeenCalledTimes(1);
+  changed?.({ subscriptionId: "active" });
+  expect(card).toHaveBeenCalledTimes(2);
+  expect(sidebar).toHaveBeenCalledTimes(2);
+  closeCard();
+  expect(off).not.toHaveBeenCalled();
+  closeSidebar();
+  expect(off).toHaveBeenCalledTimes(1);
+  expect(api.call).toHaveBeenCalledWith("unsubscribe", { subscriptionId: "active" });
+});

@@ -96,15 +96,8 @@ describe("resolveAuthoritativeGoalControlRequest", () => {
       scheduled: true,
       executionProjectId: "wt-1",
       taskId: "task-wt",
-      request: {
-        projectId: "proj-1",
-        executionProjectId: "wt-1",
-        operation: "taskResumeRun",
-        taskId: "task-wt",
-        expectedRevision: 12,
-        expectedRunId: "run-9",
-      },
     });
+    expect(resolved.request).toBeUndefined();
   });
 
   it("observes directory when project.state.tasks is not loaded yet", async () => {
@@ -144,12 +137,8 @@ describe("resolveAuthoritativeGoalControlRequest", () => {
     });
 
     expect(resolved.scheduled).toBe(true);
-    expect(resolved.request).toMatchObject({
-      operation: "taskResumeRun",
-      taskId: "task-1",
-      expectedRevision: 4,
-      expectedRunId: "run-4",
-    });
+    expect(resolved.taskId).toBe("task-1");
+    expect(resolved.request).toBeUndefined();
   });
 
   it("falls back cleanly to goalResume on Remote where tasks/observe is desktop-only", async () => {
@@ -245,7 +234,7 @@ describe("resolveGoalControlRequest", () => {
     },
   };
 
-  it("routes scheduled-task goal resume through taskResumeRun", () => {
+  it("does not emit a retired scheduled run command or a direct goal resume", () => {
     expect(
       resolveGoalControlRequest({
         operation: "goalResume",
@@ -258,13 +247,6 @@ describe("resolveGoalControlRequest", () => {
       scheduled: true,
       executionProjectId: undefined,
       taskId: "task-1",
-      request: {
-        projectId: "proj-1",
-        operation: "taskResumeRun",
-        taskId: "task-1",
-        expectedRevision: 60,
-        expectedRunId: "run-7",
-      },
     });
   });
 

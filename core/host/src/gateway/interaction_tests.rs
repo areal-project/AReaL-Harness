@@ -4259,3 +4259,23 @@ fn insert_cold_dispatch(host: &Host, project: &str) -> String {
         .unwrap();
     id
 }
+
+#[tokio::test]
+async fn remote_peer_cannot_access_internal_global_schedules() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let mut peer = f.session("a");
+            peer.gui_write = true;
+            assert!(!peer.local);
+            peer.authorize(None, "observe").unwrap();
+            for method in ["schedules.list", "schedules.subscribe", "schedules.create"] {
+                let frame = f.request(method, json!({}), None);
+                assert_eq!(
+                    peer.request(&frame).await.unwrap_err().to_string(),
+                    "FORBIDDEN"
+                );
+            }
+        })
+        .await;
+}

@@ -55,23 +55,15 @@ impl Host {
         cutover::binding(r)
     }
     fn schedule_rows(&self, db: &Connection, task: Option<&str>) -> Result<Vec<Value>> {
-        let mut stmt=db.prepare("SELECT t.task_id,t.logical_project_id,t.execution_registration_id,t.bound_thread_id,json_object(
- 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true')))
+        let mut stmt=db.prepare("SELECT t.task_id,json_object(
+ 'taskId',t.task_id,'projectId',logical_project_id,'scopeKind',scope_kind,'revision',revision,'title',title,'objective',objective,'schedule',json(schedule_json),'paused',json(iif(paused,'true','false')),'healthState',health_state,'healthReason',health_reason,'sourceThreadId',source_thread_id,'threadId',bound_thread_id,'nextRunAt',next_run_at_s,'importBlocked',json(iif(import_blocked,'true','false')),'tokenBudget',token_budget,'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'remainingBudget',remaining_budget,'tokensUsed',tokens_used,'reservedTokens',reserved_tokens,'deleteRequested',json(iif(delete_requested_at_ms IS NULL,'false','true')))
  FROM scheduled_tasks t JOIN task_usage_totals USING(task_id) JOIN task_budgets USING(task_id) LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id WHERE t.owner_principal='desktop-owner' AND t.source_id='local' AND t.deleted_at_ms IS NULL AND (?1 IS NULL OR t.task_id=?1) ORDER BY t.updated_at_ms DESC,t.task_id")?;
         let mut runs=db.prepare("SELECT json_object('runId',run_id,'status',status,'scheduledAt',scheduled_for_s,'trigger',trigger_kind,'threadId',json_extract(session_ref_json,'$.threadId'),'completedAt',completed_at_ms/1000,'cancelRequested',json(iif(cancel_requested,'true','false'))) FROM scheduled_task_runs WHERE task_id=? ORDER BY created_at_ms DESC,rowid DESC LIMIT ?")?;
         let mut rows = stmt.query([task])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             let id: String = r.get(0)?;
-            let project = r.get::<_, Option<String>>(1)?.unwrap_or_default();
-            if self
-                .schedule_binding(&project, &id, r.get::<_, Option<String>>(3)?.as_deref())
-                .ok()
-                != Some(r.get(2)?)
-            {
-                continue;
-            }
-            let mut value: Value = serde_json::from_str(&r.get::<_, String>(4)?)?;
+            let mut value: Value = serde_json::from_str(&r.get::<_, String>(1)?)?;
             let records = runs
                 .query_map(params![id, if task.is_some() { 200 } else { 1 }], |r| {
                     r.get::<_, String>(0)
@@ -84,7 +76,7 @@ impl Host {
         Ok(out)
     }
     pub(crate) fn schedule_rpc(&self, connection: &str, name: &str, p: &Value) -> Result<Value> {
-        self.schedule_for(connection, name, p, None)
+        self.schedule_for(connection, name, p, None, None)
     }
     fn schedule_for(
         &self,
@@ -92,10 +84,15 @@ impl Host {
         name: &str,
         p: &Value,
         agent: Option<&str>,
+        model: Option<&Value>,
     ) -> Result<Value> {
         self.admission()?;
         let m = name.strip_prefix("schedules.").context("INVALID_PARAMS")?;
         validate(m, p)?;
+        self.refresh_schedule_registrations()?;
+        if matches!(m, "list" | "subscribe" | "read") {
+            self.schedules.audit.notify_one();
+        }
         let mut store = self.schedules.store.borrow_mut();
         match m {
             "list" | "subscribe" => {
@@ -152,7 +149,11 @@ impl Host {
             "runHistory" => {
                 let id = field(p, "taskId")?;
                 let run = field(p, "runId")?;
-                let (project, _) = self.checked_task(&store.db, id)?;
+                let (project, _, registration) = self.checked_task(&store.db, id)?;
+                ensure!(
+                    self.schedule_binding(&project, id, None)? == registration,
+                    "FORBIDDEN"
+                );
                 let (thread,goal):(String,String)=store.db.query_row("SELECT json_extract(session_ref_json,'$.threadId'), json_extract(session_ref_json,'$.goalId') FROM scheduled_task_runs JOIN scheduled_tasks USING(task_id) WHERE task_id=? AND run_id=? AND deleted_at_ms IS NULL",params![id,run],|row|Ok((row.get(0)?,row.get(1)?))).context("FORBIDDEN")?;
                 drop(store);
                 let (data, work) = if project.is_empty() {
@@ -184,13 +185,15 @@ impl Host {
             }
             "receipt" => {
                 let v = receipt(&store.db, field(p, "method")?, field(p, "requestId")?)?;
-                self.checked_task(&store.db, field(&v, "taskId")?)?;
+                if p["method"] != "create" || v["status"] != "rejected" {
+                    self.checked_task(&store.db, field(&v, "taskId")?)?;
+                }
                 return Ok(v);
             }
             _ => {}
         }
         let request = field(p, "requestId")?;
-        let (id, project, thread) = if m == "create" {
+        let (id, project, thread, registration) = if m == "create" {
             let id=store.db.query_row("SELECT task_id FROM schedule_write_receipts WHERE principal='desktop-owner' AND method='create' AND request_id=?",[request],|r|r.get::<_,String>(0)).optional()?.unwrap_or_else(||Uuid::new_v4().to_string());
             let project = match field(p, "scopeKind")? {
                 "global_internal" => {
@@ -203,13 +206,20 @@ impl Host {
                 "project" => field(p, "projectId")?.into(),
                 _ => anyhow::bail!("INVALID_PARAMS"),
             };
-            (id, project, p["threadId"].as_str().map(str::to_owned))
+            let thread = p["threadId"].as_str().map(str::to_owned);
+            let registration = self.schedule_binding(&project, &id, thread.as_deref())?;
+            (id, project, thread, registration)
         } else {
             let id = field(p, "taskId")?;
-            let (project, thread) = self.checked_task(&store.db, id)?;
-            (id.into(), project, thread)
+            let (project, thread, registration) = self.checked_task(&store.db, id)?;
+            if !matches!(m, "pause" | "stop" | "delete" | "runNow") || agent.is_some() {
+                ensure!(
+                    self.schedule_binding(&project, id, None)? == registration,
+                    "FORBIDDEN"
+                );
+            }
+            (id.into(), project, thread, registration)
         };
-        let registration = self.schedule_binding(&project, &id, thread.as_deref())?;
         let source_thread: Option<String> = if m == "create" {
             agent.map(str::to_owned)
         } else {
@@ -244,6 +254,7 @@ impl Host {
                 objective,
                 schedule: schedule.as_ref().context("INVALID_PARAMS")?,
                 thread: thread.as_deref(),
+                model,
             },
             "edit" => Change::Edit {
                 title,
@@ -265,7 +276,7 @@ impl Host {
             request,
             p["expectedRevision"].as_i64().context("INVALID_PARAMS")?,
             change,
-            now(),
+            anchor,
         )?;
         let result = receipt(&store.db, m, request)?;
         drop(store);
@@ -273,13 +284,9 @@ impl Host {
         self.changed();
         Ok(result)
     }
-    fn checked_task(&self, db: &Connection, id: &str) -> Result<(String, Option<String>)> {
+    fn checked_task(&self, db: &Connection, id: &str) -> Result<(String, Option<String>, String)> {
         let (project,reg,thread):(String,String,Option<String>)=db.query_row("SELECT coalesce(logical_project_id,''),execution_registration_id,bound_thread_id FROM scheduled_tasks WHERE task_id=? AND owner_principal='desktop-owner' AND source_id='local'",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("FORBIDDEN")?;
-        ensure!(
-            self.schedule_binding(&project, id, thread.as_deref())? == reg,
-            "FORBIDDEN"
-        );
-        Ok((project, thread))
+        Ok((project, thread, reg))
     }
     pub(in crate::server) fn schedule_events(&self, connection: &str) -> Result<Vec<Value>> {
         let mut streams = self.schedules.streams.borrow_mut();
@@ -307,12 +314,12 @@ impl Host {
     ) -> Result<Value> {
         self.admission()?;
         let source = field(request, "source")?;
-        self.schedule_binding(project, "", Some(source))?;
+        let binding = self.schedule_binding(project, "", Some(source))?;
         let p = &request["params"];
         let op = field(request, "operation")?;
         let store = self.schedules.store.borrow();
         let allowed = |id: &str| -> Result<bool> {
-            Ok(store.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE task_id=? AND logical_project_id=? AND source_thread_id=? AND bound_thread_id=? AND owner_principal='desktop-owner')",[id,project,source,source],|r|r.get(0))?)
+            Ok(store.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE task_id=? AND logical_project_id=? AND source_thread_id=? AND execution_registration_id=? AND owner_principal='desktop-owner')",[id,project,source,binding.as_str()],|r|r.get(0))?)
         };
         if op == "list" {
             let mut tasks = vec![];
@@ -343,7 +350,6 @@ impl Host {
         if op == "create" {
             input["scopeKind"] = json!("project");
             input["projectId"] = json!(project);
-            input["threadId"] = json!(source);
         } else {
             let id = field(p, "taskId")?;
             ensure!(allowed(id)?, "FORBIDDEN");
@@ -378,7 +384,21 @@ impl Host {
             "FORBIDDEN"
         );
         drop(store);
-        let result = self.schedule_for("", &format!("schedules.{method}"), &input, Some(source))?;
+        let choice = if op == "create" && !p["model"].is_null() {
+            let choice: areal_protocol::goals::GoalModel = serde_json::from_value(
+                json!({"model":p["model"],"parameters":p.get("parameters").filter(|v|!v.is_null()).cloned().unwrap_or_else(||json!({}))}),
+            )?;
+            Some(serde_json::to_value(choice)?)
+        } else {
+            None
+        };
+        let result = self.schedule_for(
+            "",
+            &format!("schedules.{method}"),
+            &input,
+            Some(source),
+            choice.as_ref(),
+        )?;
         let mut task = self
             .schedule_rows(&self.schedules.store.borrow().db, result["taskId"].as_str())?
             .pop()

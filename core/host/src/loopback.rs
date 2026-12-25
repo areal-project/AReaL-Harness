@@ -475,6 +475,9 @@ impl Loopback {
             .is_some_and(|auth| auth.permits(device_id, capability))
     }
     fn browser_method_permitted(&self, device_id: &str, method: &str) -> bool {
+        if method.starts_with("schedules.") {
+            return false;
+        }
         let capability = match method {
             method if super::browser_service::is_read(method) => "observe",
             method if method.starts_with("browser.") => "submit",
@@ -1464,6 +1467,15 @@ async fn connection(
                                 send(&mut socket, &json!({"version":VERSION,"id":id,
                                     "error":error
                                 })).await?;
+                            } else if matches!(method,"schedules.subscribe"|"schedules.unsubscribe") {
+                                // 同一写循环内发布订阅基线，再允许发送首个增量。
+                                let mut local = match &device_id {
+                                    Some(device)=>super::gateway_owner::LocalSession::browser_with_key(host.clone(),connection_id.clone(),device.clone(),token_key)?,
+                                    None=>super::gateway_owner::LocalSession::new_with_key(host.clone(),connection_id.clone(),token_key)?,
+                                };
+                                let response=local_request(&host,&mut local,device_id.as_deref(),activation_errors,raw).await;
+                                ensure!(alive(),"authentication failed");
+                                send(&mut socket,&response).await?;
                             } else if lane == RemoteMethodLane::Mutation {
                                 commands.push_back(raw);
                                 #[cfg(test)]

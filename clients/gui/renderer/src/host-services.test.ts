@@ -6674,3 +6674,32 @@ it.each(["matching", "changed generation", "changed policy"])(
     }
   },
 );
+
+it.each([false, true])(
+  "exposes a stable schedule API only with the Host grant (%s)",
+  async (granted) => {
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const wire = transport();
+    const services = createHostReadServices(
+      undefined,
+      options(async (lifecycle) => {
+        const opened = await wire.factory(lifecycle);
+        return {
+          ...opened,
+          identity: { ...opened.identity, writeMethods: granted ? ["schedules.list"] : [] },
+          transport: { ...opened.transport, write: vi.fn() },
+        };
+      }),
+    );
+    try {
+      expect(services.schedules).toBeUndefined();
+      await until(services);
+      expect(Boolean(services.schedules)).toBe(granted);
+      expect(services.schedules).toBe(services.schedules);
+    } finally {
+      disposeHostReadServices(services);
+      vi.unstubAllGlobals();
+    }
+  },
+);

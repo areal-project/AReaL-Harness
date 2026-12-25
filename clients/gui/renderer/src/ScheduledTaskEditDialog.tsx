@@ -1,4 +1,11 @@
-import { type ScheduleApi, scheduleRow, scheduleMutation } from "./task-center/scheduleClient.js";
+import {
+  type ScheduleApi,
+  scheduleRow,
+  scheduleMutation,
+  scheduleProjectId,
+  scheduleTarget,
+  scheduleTitle,
+} from "./task-center/scheduleClient.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
@@ -92,9 +99,12 @@ export function ScheduledTaskDialog({
     setSaving(true);
     setError("");
     try {
+      const target = projects.find((p) => p.id === projectId && scheduleTarget(p));
+      if (!target && projectId !== "global_internal")
+        throw new UiMessageError({ id: "errors.scheduleIdentity" });
       await onSubmit(
         {
-          projectId,
+          projectId: target ? scheduleProjectId(target) : "global_internal",
           objective,
           scheduleV2,
         },
@@ -142,13 +152,11 @@ export function ScheduledTaskDialog({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="global_internal">{t("operations.schedules.global")}</SelectItem>
-              {projects
-                .filter((p) => !p.projectless)
-                .map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name ?? p.root}
-                  </SelectItem>
-                ))}
+              {projects.filter(scheduleTarget).map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name ?? p.root}
+                </SelectItem>
+              ))}
             </SelectContent>{" "}
           </Select>
           <Textarea
@@ -341,19 +349,20 @@ export function ScheduledTaskEditDialog({
             ...target,
             requestId: crypto.randomUUID(),
             expectedRevision: base.revision,
-            title: base.title ?? values.objective.split("\n")[0],
+            title: scheduleTitle(base.title, values.objective),
             objective: values.objective,
             ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
           });
           if (result.status !== "completed") throw new Error(result.error);
-          if (onChanged) onChanged(scheduleRow((await schedules.call("read", target)).task));
+          if (onChanged)
+            onChanged(scheduleRow((await schedules.call("read", target)).task, [project]));
           window.dispatchEvent(
             new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
           );
         } catch (cause) {
           const latest = await schedules
             .call("read", target)
-            .then((value) => scheduleRow(value.task))
+            .then((value) => scheduleRow(value.task, [project]))
             .catch((failure) => {
               throw new ScheduleReadbackError([cause, failure]);
             });

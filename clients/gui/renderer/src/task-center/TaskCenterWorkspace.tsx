@@ -10,7 +10,7 @@ import { NavigationBackIcon } from "../interfaceIcons.js";
 import { ScheduledTaskDialog } from "../ScheduledTaskEditDialog.js";
 import { errorText } from "../errors/errorCopy.js";
 import { useTaskReadOnly } from "../PlatformReadContext.js";
-import { scheduleRow, scheduleMutation } from "./scheduleClient.js";
+import { scheduleRow, scheduleMutation, scheduleProject, scheduleTitle } from "./scheduleClient.js";
 import { useHostSchedules } from "./useTaskDetails.js";
 import { describeSchedule } from "../scheduleText.js";
 import { RunHistory } from "./RunHistory.js";
@@ -53,8 +53,8 @@ export function TaskCenterWorkspace({
     connected,
     selected,
   );
-  const task = detail ? scheduleRow(detail) : undefined;
-  const listed = rows.map(scheduleRow);
+  const task = detail ? scheduleRow(detail, projects) : undefined;
+  const listed = rows.map((row) => scheduleRow(row, projects));
   const current = task?.runs.find((r: Data) =>
     ["pending", "held", "running", "dispatching", "cancelling", "unknown_live"].includes(r.status),
   );
@@ -95,7 +95,7 @@ export function TaskCenterWorkspace({
       />
       {warnings.map((w) => (
         <p className="task-plan-note" key={w.projectId + w.reason}>
-          {projects.find((p) => p.id === w.projectId)?.name ?? w.projectId} ·{" "}
+          {scheduleProject(projects, w.projectId)?.name ?? w.projectId} ·{" "}
           {t("operations.schedules.attention")}
         </p>
       ))}
@@ -226,7 +226,7 @@ export function TaskCenterWorkspace({
             await mutate(
               draft.task ? "edit" : "create",
               {
-                title: draft.task?.title ?? values.objective.split("\n")[0].slice(0, 80),
+                title: scheduleTitle(draft.task?.title, values.objective),
                 objective: values.objective,
                 ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
                 ...(draft.task

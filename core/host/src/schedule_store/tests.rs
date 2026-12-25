@@ -23,6 +23,7 @@ fn plan() -> ScheduleV2 {
 }
 fn create() -> Change<'static> {
     Change::Create {
+        model: None,
         title: "title",
         objective: "objective",
         schedule: &PLAN,
@@ -367,6 +368,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
         "new",
         0,
         Change::Create {
+            model: None,
             title: "inspect",
             objective: "inspect",
             schedule: &PLAN,
@@ -589,6 +591,7 @@ fn blank_fields_rejected_before_create_or_edit() -> Result<()> {
                 "new",
                 0,
                 Change::Create {
+                    model: None,
                     title,
                     objective,
                     schedule: &PLAN,
@@ -705,6 +708,7 @@ fn schedule_calendar_five_literal_slots_survive_reopen() -> Result<()> {
             "create",
             0,
             Change::Create {
+                model: None,
                 title: name,
                 objective: name,
                 schedule: &plan,

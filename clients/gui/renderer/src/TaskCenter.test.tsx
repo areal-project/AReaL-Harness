@@ -329,3 +329,71 @@ it("recovers an uncertain schedule by original method and id without resubmissio
     ["receipt", { method: "pause", requestId: "original" }],
   ]);
 });
+
+it("round-trips a GUI alias through Host identity without offering virtual cloud projects", async () => {
+  const { scheduleProjectId, scheduleTarget, scheduleRow, scheduleTitle } =
+    await import("./task-center/scheduleClient.js");
+  const project = {
+    id: "local-alias",
+    hostProjectId: "registered-id",
+    name: "Rocket",
+    state: { connected: false },
+  };
+  const choices = [
+    project,
+    { id: "cloud-session:abc" },
+    { id: "cloud", kind: "cloud" },
+    { id: "remote", hostProjectId: "cloud-session:via-alias" },
+    { id: "space", projectless: true },
+  ].filter(scheduleTarget);
+  expect(choices).toEqual([project]);
+  const projectId = scheduleProjectId(choices[0]);
+  expect(projectId).toBe("registered-id");
+  const row = scheduleRow(
+    {
+      taskId: "task",
+      scopeKind: "project",
+      projectId,
+      objective: "Review",
+      title: "",
+      runs: [{ runId: "run", threadId: "thread", status: "running", scheduledAt: 100 }],
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: 2000000000 },
+        misfire: { kind: "coalesce" },
+        overlap: "skip",
+      },
+    },
+    choices,
+  );
+  expect(row.projectId).toBe(project.id);
+  expect(row.title).toBe("Review");
+  expect(scheduleTitle("  ", " Next review\nMore")).toBe("Next review");
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={[project]}
+      catalog={{}}
+      projection={{
+        listed: [row],
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  expect(html).toContain("Rocket");
+  expect(html).not.toContain("registered-id");
+});

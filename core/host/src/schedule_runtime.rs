@@ -100,12 +100,148 @@ impl Host {
     }
 }
 
+impl Host {
+    // 注册身份只在内存中比较。原所有者保留查看和停止权，漂移的新注册不能取得执行或历史权限。
+    pub(super) fn refresh_schedule_registrations(&self) -> Result<()> {
+        let mut store = self.schedules.store.borrow_mut();
+        let bindings=store.db.prepare("SELECT DISTINCT logical_project_id,execution_registration_id FROM scheduled_tasks WHERE deleted_at_ms IS NULL AND logical_project_id IS NOT NULL AND health_state NOT IN ('orphan','unknown_quarantined')")?.query_map([],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (project, binding) in bindings {
+            let current = self
+                .slots
+                .borrow()
+                .get(&project)
+                .map(|s| cutover::binding(&s.registration))
+                .transpose()?;
+            if current.as_ref() != Some(&binding) {
+                let tx = store.db.transaction()?;
+                tx.execute("UPDATE scheduled_tasks SET health_state='orphan',health_reason='registrationChanged',health_checked_at_ms=? WHERE logical_project_id=? AND execution_registration_id=? AND deleted_at_ms IS NULL AND health_state NOT IN ('orphan','unknown_quarantined')",params![now(),project,binding])?;
+                tx.execute("UPDATE scheduled_task_runs SET status='failed',reason='registrationChanged',completed_at_ms=? WHERE status IN ('pending','held') AND task_id IN (SELECT task_id FROM scheduled_tasks WHERE logical_project_id=? AND execution_registration_id=?)",params![now(),project,binding])?;
+                commit(tx)?;
+                self.changed();
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::server) fn global_schedule_busy(&self) -> Result<bool> {
+        Ok(!self.schedules.engines.borrow().is_empty() || self.schedules.store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE scope_kind='global_internal')",[],|r|r.get::<_,bool>(0))?)
+    }
+
+    pub(in crate::server) async fn drain_global_engines(&self) {
+        // 关闭准入后才移走所有权。三把锁贯穿整个 shutdown，避免继任者提前进入。
+        let engines = std::mem::take(&mut *self.schedules.engines.borrow_mut());
+        for (_, slot) in engines {
+            slot.engine.shutdown().await;
+        }
+    }
+
+    fn mark_unavailable(&self, task: &str, reason: &str) -> Result<()> {
+        let mut store = self.schedules.store.borrow_mut();
+        let tx = store.db.transaction()?;
+        let state = if matches!(reason, "workspaceUnavailable" | "probeTimeout") {
+            "degraded"
+        } else {
+            "orphan"
+        };
+        let n=tx.execute("UPDATE scheduled_tasks SET health_state=?,health_reason=?,health_checked_at_ms=? WHERE task_id=? AND deleted_at_ms IS NULL AND health_state NOT IN ('unknown_quarantined','orphan') AND health_reason IS NOT ?",params![state,reason,now(),task,reason])?;
+        let runs=tx.execute("UPDATE scheduled_task_runs SET status='failed',reason=?,completed_at_ms=? WHERE task_id=? AND status IN ('pending','held')",params![reason,now(),task])?;
+        if n + runs > 0 {
+            commit(tx)?;
+            self.changed();
+        }
+        Ok(())
+    }
+
+    async fn check_bound_threads(&self) -> Result<()> {
+        let tasks=self.schedules.store.borrow().db.prepare("SELECT task_id,logical_project_id,execution_registration_id,bound_thread_id FROM scheduled_tasks WHERE bound_thread_id IS NOT NULL AND logical_project_id IS NOT NULL AND deleted_at_ms IS NULL AND health_state NOT IN ('unknown_quarantined','orphan')")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (task, project, binding, thread) in tasks {
+            let r = self
+                .slots
+                .borrow()
+                .get(&project)
+                .map(|s| s.registration.clone());
+            if let Some(r) = r
+                && cutover::binding(&r)? == binding
+                && Uuid::parse_str(&thread).is_ok()
+            {
+                let path = r.data_dir.join(format!("{thread}.json"));
+                if let Some(reason) = self
+                    .probe(move || match path.symlink_metadata() {
+                        Ok(m) if m.is_file() => None,
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                            Some("workspaceUnavailable")
+                        }
+                        _ => Some("threadMissing"),
+                    })
+                    .await?
+                    && self.admission().is_ok()
+                {
+                    self.mark_unavailable(&task, reason)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn probe(
+        &self,
+        f: impl FnOnce() -> Option<&'static str> + Send + 'static,
+    ) -> Result<Option<&'static str>> {
+        let Ok(Ok(permit)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.schedules.probes.clone().acquire_owned(),
+        )
+        .await
+        else {
+            return Ok(Some("probeTimeout"));
+        };
+        let work = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            f()
+        });
+        Ok(
+            match tokio::time::timeout(Duration::from_secs(2), work).await {
+                Ok(result) => result?,
+                Err(_) => Some("probeTimeout"),
+            },
+        )
+    }
+}
+
+fn workspace_error(result: std::io::Result<std::fs::Metadata>) -> Option<&'static str> {
+    match result {
+        Ok(m) if m.is_dir() => None,
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Some("workspaceUnavailable"),
+        _ => Some("workspaceMissing"),
+    }
+}
+
+async fn watch_bindings(host: &Host) {
+    let mut changes = host.changes.subscribe();
+    loop {
+        if host.admission().is_ok() && host.check_bound_threads().await.is_err() {
+            eprintln!("schedule binding check failed");
+        }
+        tokio::select! {_=changes.changed()=>{},_=host.schedules.audit.notified()=>{}}
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
+    host.refresh_schedule_registrations()?;
     let mut store = host.schedules.store.borrow_mut();
     let ms = now();
     let due=store.db.prepare("SELECT task_id FROM eligible_tasks WHERE paused=0 AND next_run_at_s<=? ORDER BY next_run_at_s LIMIT 64")?.query_map([ms/1000],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in due {
-        store.claim(&id, ms, host.schedules.recovered_at.get())?;
+        if store
+            .claim(&id, ms, host.schedules.recovered_at.get())
+            .is_err()
+        {
+            // 单条计划的解析或时隙冲突只隔离自身，不中断其他任务和已受理取消。
+            let tx = store.db.transaction()?;
+            tx.execute("UPDATE scheduled_tasks SET health_state='unknown_quarantined',health_reason='claimFailed',health_checked_at_ms=? WHERE task_id=?",params![ms,id])?;
+            commit(tx)?;
+        }
     }
     let next = store.db.query_row(
         "SELECT min(next_run_at_s) FROM eligible_tasks WHERE paused=0",
@@ -114,13 +250,23 @@ fn cycle(host: &Host) -> Result<(Vec<String>, Option<i64>)> {
     )?;
     let runs = store
         .db
-        .prepare("SELECT run_id FROM active_runs ORDER BY created_at_ms")?
+        .prepare("SELECT run_id FROM active_runs ORDER BY cancel_requested DESC, status IN ('held','pending'),created_at_ms")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
+    host.schedules
+        .held_retry
+        .borrow_mut()
+        .retain(|id, _| runs.contains(id));
     Ok((runs, next))
 }
 
 pub(in crate::server) async fn run(host: Rc<Host>) {
+    tokio::join!(clock(host.clone()), watch_bindings(&host));
+}
+async fn clock(host: Rc<Host>) {
+    let mut pending_ticks = stream::FuturesUnordered::new();
+    let mut last_poll = BTreeMap::new();
+    let mut busy = BTreeSet::new();
     loop {
         let mut delay = None;
         if host.admission().is_ok() {
@@ -144,16 +290,38 @@ pub(in crate::server) async fn run(host: Rc<Host>) {
                 }
             }
             match cycle(&host) {
-                Ok((runs, next)) => {
+                Ok((mut runs, next)) => {
+                    last_poll.retain(|id, _| runs.contains(id));
+                    runs.sort_by_key(|run| last_poll.get(run).copied());
                     if !runs.is_empty() {
-                        let owner = &host;
-                        stream::iter(runs)
-                            .for_each_concurrent(4, |run| async move {
-                                if tick(owner, &run).await.is_err() {
+                        for run in runs {
+                            if busy.contains(&run)
+                                || host
+                                    .schedules
+                                    .held_retry
+                                    .borrow()
+                                    .get(&run)
+                                    .is_some_and(|t| *t > now())
+                            {
+                                continue;
+                            }
+                            if busy.len() >= 8 {
+                                break;
+                            }
+                            busy.insert(run.clone());
+                            let owner = host.clone();
+                            last_poll.insert(run.clone(), now());
+                            pending_ticks.push(async move {
+                                let before = owner.schedules.store.borrow().demand().ok();
+                                if tick(&owner, &run).await.is_err() && owner.admission().is_ok() {
                                     eprintln!("schedule reconciliation pending");
                                 }
-                            })
-                            .await;
+                                if before != owner.schedules.store.borrow().demand().ok() {
+                                    owner.changed();
+                                }
+                                run
+                            });
+                        }
                         delay = Some(1000);
                     }
                     if let Some(t) = next {
@@ -173,7 +341,21 @@ pub(in crate::server) async fn run(host: Rc<Host>) {
                 host.changed();
             }
         }
-        tokio::select! {_=host.schedules.wake.notified()=>{},_=async{if let Some(ms)=delay{tokio::time::sleep(Duration::from_millis(ms as u64)).await}else{std::future::pending::<()>().await}}=>{}}
+        let timer = async {
+            if let Some(ms) = delay {
+                tokio::time::sleep(Duration::from_millis(ms as u64)).await
+            } else {
+                std::future::pending::<()>().await
+            }
+        };
+        tokio::pin!(timer);
+        loop {
+            tokio::select! {
+                _=host.schedules.wake.notified()=>break,
+                _=&mut timer=>break,
+                Some(result)=pending_ticks.next(),if !pending_ticks.is_empty()=>{busy.remove(&result);}
+            }
+        }
     }
 }
 
@@ -185,22 +367,43 @@ fn current_attempt(s: &mut ScheduleStore, run: &str) -> Result<(Attempt, Option<
     })
 }
 
+fn previous_core_exited(
+    store: &ScheduleStore,
+    run: &str,
+    service: &str,
+    generation: &str,
+) -> Result<bool> {
+    Ok(store.db.query_row("SELECT (core_service_id=? AND core_generation<>?) OR (core_service_id IS NULL AND core_generation IS NULL AND session_ref_json IS NULL AND status='dispatching') FROM active_runs WHERE run_id=?",params![service,generation,run],|r|r.get::<_,Option<bool>>(0)).optional()?.flatten().unwrap_or(false))
+}
+fn attempt_state(store: &ScheduleStore, attempt: &Attempt) -> Result<Option<(String, bool)>> {
+    Ok(store.db.query_row("SELECT status,cancel_requested FROM active_runs WHERE run_id=? AND attempt_token=? AND host_generation=?",params![attempt.run,attempt.token,store.generation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
+}
+fn attach_session(store: &mut ScheduleStore, attempt: &Attempt, value: &Value) -> Result<()> {
+    let tx = store.db.transaction()?;
+    if tx.execute("UPDATE scheduled_task_runs SET session_ref_json=? WHERE run_id=? AND attempt_token=? AND host_generation=? AND session_ref_json IS NULL",params![json!({"threadId":value["threadId"],"goalId":value["goalId"]}).to_string(),attempt.run,attempt.token,store.generation])?>0 {commit(tx)?;}
+    Ok(())
+}
+fn held_retry_at(ms: i64, deadline: i64) -> i64 {
+    let elapsed = ms.saturating_sub(deadline.saturating_sub(900_000)).max(0);
+    (ms + (5000 + elapsed).min(60_000)).min(deadline)
+}
 async fn tick(host: &Host, run: &str) -> Result<()> {
     let store = &host.schedules.store;
-    let (task,project,binding,status):(String,Option<String>,String,String)=store.borrow().db.query_row("SELECT task_id,logical_project_id,execution_registration_id,status FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE run_id=?",[run],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    if host.admission().is_err() {
+        return Ok(());
+    }
+    let Some((task,project,binding,status,thread))=store.borrow().db.query_row("SELECT task_id,logical_project_id,execution_registration_id,status,bound_thread_id FROM active_runs JOIN scheduled_tasks USING(task_id) WHERE run_id=?",[run],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?))).optional()? else{return Ok(())};
     let fresh = matches!(status.as_str(), "pending" | "held");
     let previous_exited;
     let mut global = None;
     let mut connection = None;
     if let Some(id) = &project {
-        let r = host
-            .slots
-            .borrow()
-            .get(id)
-            .context("missing registration")?
-            .registration
-            .clone();
-        ensure!(cutover::binding(&r)? == binding);
+        let Some(r) = host.slots.borrow().get(id).map(|s| s.registration.clone()) else {
+            return host.mark_unavailable(&task, "registrationChanged");
+        };
+        if cutover::binding(&r)? != binding {
+            return host.mark_unavailable(&task, "registrationChanged");
+        }
         let blocked = host.schedules.suppressed(id) || host.schedules.import_blocked(id);
         if fresh {
             if blocked {
@@ -209,12 +412,34 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 tx.execute("UPDATE scheduled_task_runs SET status='missed',reason='blocked',completed_at_ms=? WHERE run_id=? AND status IN ('pending','held')",params![now(),run])?;
                 return commit(tx);
             }
-            if !tokio::fs::try_exists(&r.workspace).await? {
-                let mut s = store.borrow_mut();
-                let tx = s.db.transaction()?;
-                tx.execute("UPDATE scheduled_tasks SET health_state='orphan',health_reason='workspaceMissing' WHERE task_id=?",[&task])?;
-                tx.execute("UPDATE scheduled_task_runs SET status='failed',reason='workspaceMissing',completed_at_ms=? WHERE run_id=? AND status IN ('pending','held')",params![now(),run])?;
-                return commit(tx);
+            let target = r.clone();
+            let reason = host
+                .probe(move || {
+                    if let Some(e) = workspace_error(target.workspace.metadata()) {
+                        return Some(e);
+                    }
+                    if let Some(thread) = thread
+                        && !areal_engine::PersistedConversation::read(
+                            &target.data_dir,
+                            &target.workspace,
+                            &thread,
+                        )
+                        .is_ok_and(|t| t.thread().cwd == target.workspace.to_string_lossy())
+                    {
+                        return Some("threadMissing");
+                    }
+                    None
+                })
+                .await?;
+            if host.admission().is_err() || !store.borrow().db.query_row("SELECT EXISTS(SELECT 1 FROM active_runs WHERE run_id=? AND status IN ('pending','held'))",[run],|r|r.get::<_,bool>(0))? {return Ok(())}
+            if let Some(reason) = reason {
+                return host.mark_unavailable(&task, reason);
+            }
+            if host.schedules.suppressed(id)
+                || host.schedules.import_blocked(id)
+                || host.schedules.has_request(id)
+            {
+                return Ok(());
             }
         }
         let c = &host.schedules.connections;
@@ -223,11 +448,13 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 let dir = storage::registry(&host.home, &Host::service_id(&r))?;
                 // 仅在源已封停且三锁均可持有时结束未知运行。可恢复的回执优先由继任 Core 查询。
                 if !host.schedules.has_request(id)
-                    && let Ok(locks) = areal_local_service::retirement::RetirementLocks::acquire(
-                        &dir,
-                        &r.data_dir,
-                        &r.workspace,
-                    )
+                    && let Ok(locks) =
+                        areal_local_service::retirement::RetirementLocks::acquire_for_schedule(
+                            &dir,
+                            &r.data_dir,
+                            &r.workspace,
+                            &Host::service_id(&r),
+                        )
                 {
                     locks.verify()?;
                     let mut s = store.borrow_mut();
@@ -243,6 +470,15 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 return Ok(());
             }
             let result = activate(host, id).await;
+            if host.admission().is_err()
+                || !store.borrow().db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM active_runs WHERE run_id=?)",
+                    [run],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Ok(());
+            }
             if result.is_ok() && host.schedules.error(id).is_some() {
                 host.schedules.result(id, Ok(()))?;
             }
@@ -264,7 +500,8 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         }
         let identity = c.shared_identity(host, id)?;
         // 后继 Core 已取得同一数据目录的 owner.lock，旧代 Runtime 租约必已退出。
-        previous_exited=!host.schedules.has_request(id)&&store.borrow().db.query_row("SELECT core_service_id=? AND core_generation<>? FROM active_runs WHERE run_id=?",params![identity.0,identity.1,run],|r|r.get::<_,Option<bool>>(0))?.unwrap_or(false);
+        previous_exited = !host.schedules.has_request(id)
+            && previous_core_exited(&store.borrow(), run, &identity.0, &identity.1)?;
         connection = Some(identity);
     } else {
         ensure!(binding == format!("internal-global:{task}"));
@@ -284,11 +521,20 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
             Err(e) => return Err(e),
         }
     }
-    host.admission()?;
+    if host.admission().is_err() {
+        return Ok(());
+    }
     let (attempt, cancel) = {
         let mut s = store.borrow_mut();
         if fresh {
-            let Some(a) = s.dispatch(run, now())? else {
+            let Some(a) = s.dispatch_to(
+                run,
+                now(),
+                connection
+                    .as_ref()
+                    .map(|(s, g, _)| (s.as_str(), g.as_str())),
+            )?
+            else {
                 return Ok(());
             };
             (a, None)
@@ -311,7 +557,6 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
             .map_err(Into::into)
     } else {
         let (service, generation, session) = connection.context("missing connection")?;
-        store.borrow().db.execute("UPDATE scheduled_task_runs SET core_service_id=?,core_generation=? WHERE run_id=? AND attempt_token=? AND core_generation IS NULL",params![service,generation,run,attempt.token])?;
         host.schedules
             .connections
             .remote_request(
@@ -322,6 +567,12 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
                 payload,
             )
             .await
+    };
+    if host.admission().is_err() {
+        return Ok(());
+    }
+    let Some((status, cancelled)) = attempt_state(&store.borrow(), &attempt)? else {
+        return Ok(());
     };
     let value = match result {
         Ok(v) => v,
@@ -337,7 +588,7 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
     let usage = serde_json::from_value(value["usage"].clone())?;
     let state: DispatchState = serde_json::from_value(value["state"].clone())?;
     if value["threadId"].is_string() {
-        store.borrow().db.execute("UPDATE scheduled_task_runs SET session_ref_json=? WHERE run_id=? AND attempt_token=? AND session_ref_json IS NULL",params![json!({"threadId":value["threadId"],"goalId":value["goalId"]}).to_string(),run,attempt.token])?;
+        attach_session(&mut store.borrow_mut(), &attempt, &value)?;
     }
     if let Some(thread) = value["threadId"].as_str()
         && matches!(
@@ -349,10 +600,9 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         store.borrow().db.execute("INSERT INTO cleanup_refs(ref_id,task_id,run_id,registration_id,thread_id,eligible_after_ms,status) VALUES(?,?,?,?,?,?,'pending') ON CONFLICT(ref_id) DO NOTHING",params![run,task,run,binding,thread,now()+30*86400000])?;
     }
     let event = match state {
+        DispatchState::ThreadBusy if cancelled => return Ok(()),
         DispatchState::ThreadBusy => Observation::ThreadBusy,
-        DispatchState::Running | DispatchState::Accepted
-            if status == "running" || cancel.is_some() =>
-        {
+        DispatchState::Running | DispatchState::Accepted if status == "running" || cancelled => {
             return Ok(());
         }
         DispatchState::Running | DispatchState::Accepted => Observation::Running,
@@ -381,6 +631,17 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
         DispatchState::NotFound => Observation::UnknownLive,
     };
     store.borrow_mut().observe(&attempt, event, now())?;
+    if state == DispatchState::ThreadBusy {
+        let deadline = store.borrow().db.query_row(
+            "SELECT hold_expires_at_ms FROM scheduled_task_runs WHERE run_id=?",
+            [run],
+            |r| r.get(0),
+        )?;
+        host.schedules
+            .held_retry
+            .borrow_mut()
+            .insert(run.into(), held_retry_at(now(), deadline));
+    }
     if project.is_none()
         && matches!(
             state,
@@ -399,10 +660,11 @@ async fn tick(host: &Host, run: &str) -> Result<()> {
 mod tests {
     use super::super::tests::fixture;
     use super::*;
-    fn create() -> Value {
+
+    pub(super) fn create() -> Value {
         json!({"scopeKind":"global_internal","requestId":Uuid::new_v4(),"expectedRevision":0,"title":"Greeting","objective":"hello","schedule":{"version":1,"rule":{"kind":"once","at":now()/1000+3600},"misfire":{"kind":"coalesce"},"overlap":"skip"}})
     }
-    fn add(host: &Host) -> Result<String> {
+    pub(super) fn add(host: &Host) -> Result<String> {
         Ok(
             host.schedule_rpc("local", "schedules.create", &create())?["taskId"]
                 .as_str()
@@ -703,3 +965,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "schedule_regression_tests.rs"]
+mod regressions;

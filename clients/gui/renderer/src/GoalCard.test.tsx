@@ -113,7 +113,7 @@ it.each([
   expect(onEdit).toHaveBeenCalledTimes(2);
 });
 
-it("keeps authorized scheduled run resume independent of desktop commands", async () => {
+it("keeps migrated scheduled run recovery under Host ownership", async () => {
   vi.stubGlobal("window", new EventTarget());
   const task = {
     id: "schedule",
@@ -122,17 +122,10 @@ it("keeps authorized scheduled run resume independent of desktop commands", asyn
     runs: [{ id: "run", goalId: "g", status: "paused" }],
   };
   const { action } = renderGoal("paused", true, task, false);
-  expect(buttons.get("恢复目标")?.disabled).toBeFalsy();
+  expect(buttons.get("恢复目标")?.disabled).toBe(true);
   buttons.get("恢复目标")?.onClick?.();
-  await vi.waitFor(() =>
-    expect(action).toHaveBeenCalledWith("manage", {
-      projectId: "p",
-      operation: "taskResumeRun",
-      taskId: "schedule",
-      expectedRevision: 7,
-      expectedRunId: "run",
-    }),
-  );
+  await Promise.resolve();
+  expect(action).not.toHaveBeenCalled();
   expect(buttons.get("清除目标")?.disabled).toBe(true);
 });
 

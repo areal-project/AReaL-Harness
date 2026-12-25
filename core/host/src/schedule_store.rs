@@ -43,6 +43,8 @@ pub enum Change<'a> {
         objective: &'a str,
         schedule: &'a ScheduleV2,
         thread: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<&'a Value>,
     },
     Edit {
         title: &'a str,
@@ -106,6 +108,12 @@ impl ScheduleStore {
                 Err(e) => return Err(e.into()),
             }
         }
+        // 首次切 WAL 会升级 SQLite 锁，不能让两个新连接同时升级。独立文件避免干扰数据库自身的锁。
+        let init = areal_local_service::storage::open_private(
+            &host_dir.join("schedules.init.lock"),
+            true,
+        )?;
+        fs2::FileExt::lock_exclusive(&init)?;
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -144,6 +152,7 @@ impl ScheduleStore {
             );
         }
         tx.commit()?;
+        drop(init);
         Ok(Self { db, generation })
     }
 
@@ -214,6 +223,7 @@ impl ScheduleStore {
                     objective,
                     schedule,
                     thread,
+                    model,
                 } => {
                     ensure!(
                         !scope.project.is_empty() || thread.is_none(),
@@ -224,9 +234,9 @@ impl ScheduleStore {
                         tx.execute("INSERT INTO project_schedule_controls(project_id,updated_at_ms) VALUES(?,?) ON CONFLICT(project_id) DO NOTHING",params![scope.project,now_ms])?;
                     }
                     tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,
-                    title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id)
-                    VALUES(?,?,?,?,nullif(?,''),?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,if scope.project.is_empty(){"global_internal"}else{"project"},scope.project,scope.registration,scope.source_thread,
-                    title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread])?;
+                    title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id,model_json)
+                    VALUES(?,?,?,?,nullif(?,''),?,?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,if scope.project.is_empty(){"global_internal"}else{"project"},scope.project,scope.registration,scope.source_thread,
+                    title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread,model.map(Value::to_string)])?;
                     tx.execute(
                         "INSERT INTO task_usage_totals(task_id,updated_at_ms) VALUES(?,?)",
                         params![task, now_ms],

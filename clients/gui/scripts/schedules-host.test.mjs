@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { scheduleProjectId, scheduleProject } from "../renderer/src/task-center/scheduleProject.ts";
 import { createRequire } from "node:module";
 const WebSocket = createRequire(new URL("../app/package.json", import.meta.url))("ws");
 import { createServer } from "node:http";
@@ -58,6 +60,7 @@ const plan = {
   overlap: "skip",
 };
 let child, socket;
+let diagnostics = "";
 let modelCalls = 0;
 const toolSets = [];
 const fixture = createServer(async (req, res) => {
@@ -95,7 +98,7 @@ models=[{id="fixture",enabled=true}]
 const shutdown = async () => {
   socket?.destroy();
   if (child && child.exitCode === null && child.signalCode === null) {
-    const done = once(child, "exit");
+    const done = once(child, "close");
     const halt = spawnSync(bin, ["host", "stop", "--json", "--cancel"], {
       env,
       encoding: "utf8",
@@ -104,6 +107,16 @@ const shutdown = async () => {
     if (halt.status !== 0) child.kill("SIGTERM");
     await done;
     assert.equal(halt.status, 0, halt.stderr);
+    assert.equal(
+      (diagnostics.match(/schedule reconciliation pending/g) ?? []).length,
+      0,
+      "unexpected schedule reconciliation warning",
+    );
+    assert.equal(
+      (diagnostics.match(/INVALID_PARAMS|COMMAND_FAILED/g) ?? []).length,
+      0,
+      "unexpected Host command error",
+    );
   }
 };
 try {
@@ -137,7 +150,11 @@ try {
     }
   };
   const start = async () => {
-    child = spawn(bin, ["host", "run"], { env, stdio: ["ignore", "ignore", "inherit"] });
+    child = spawn(bin, ["host", "run"], { env, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      diagnostics += chunk;
+    });
     for (
       let i = 0;
       i < 300 &&
@@ -170,6 +187,33 @@ try {
       defaultBinding: true,
     },
   });
+  const source = {
+    profile: tmp + "/gui",
+    coreHome: tmp + "/gui-core",
+    legacyServiceHome: tmp + "/previous",
+  };
+  for (const path of Object.values(source)) mkdirSync(path, { recursive: true, mode: 0o700 });
+  await call("gui.registerSource", {
+    requestId: randomUUID(),
+    expectedGeneration: identity.generation,
+    source,
+  });
+  const gui = { id: randomUUID().replaceAll("-", "").slice(0, 24), hostProjectId: randomUUID() };
+  const workspace = tmp + "/gui-project";
+  mkdirSync(workspace);
+  const registration = await call("projects.register", {
+    requestId: randomUUID(),
+    expectedGeneration: identity.generation,
+    registration: {
+      projectId: gui.hostProjectId,
+      workspace,
+      dataDir: source.coreHome + "/" + gui.id + "/state",
+      source: { kind: "gui", profile: source.profile, legacyProjectId: gui.id },
+      defaultBinding: true,
+    },
+  });
+  assert.equal(registration.registration.source.legacyProjectId, gui.id);
+  assert.notEqual(gui.id, gui.hostProjectId);
   const ticket = await call("web.ticket", {
     origin: "areal-ui://app",
     expectedGeneration: identity.generation,
@@ -178,6 +222,8 @@ try {
   const messages = on(desktop, "message", { signal: AbortSignal.timeout(20000) });
   try {
     await once(desktop, "open");
+    let subscription;
+    let desktopSeq = 0;
     const send = async (method, params) => {
       const req = { id: randomUUID(), method, params };
       const contract = schema["x-current"].remote.methods[method];
@@ -185,6 +231,18 @@ try {
       desktop.send(JSON.stringify({ version: 1, ...req }));
       for (;;) {
         const msg = JSON.parse((await messages.next()).value[0].toString());
+        if (
+          msg.method === "schedules.changed" ||
+          msg.event === "schedules.changed" ||
+          msg.params?.event === "schedules.changed"
+        ) {
+          const event = msg.params ?? msg;
+          assert.ok(subscription, "subscription reply must precede schedule notifications");
+          assert.equal(event.subscriptionId, subscription.subscriptionId);
+          assert.equal(event.prevStreamSeq, desktopSeq);
+          assert.equal(event.streamSeq, ++desktopSeq);
+          continue;
+        }
         if (msg.id !== req.id) continue;
         assert.ok(!msg.error, method + " " + JSON.stringify(msg.error));
         if (method !== "hello") {
@@ -202,6 +260,38 @@ try {
     });
     assert.ok(hello.writeMethods.includes("schedules.create"));
     const sub = await send("schedules.subscribe", {});
+    subscription = sub;
+    const scoped = {
+      scopeKind: "project",
+      projectId: scheduleProjectId(gui),
+      title: "Alias",
+      objective: "Review",
+      schedule: plan,
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    };
+    const alias = await send("schedules.create", scoped);
+    const row = (await send("schedules.read", { taskId: alias.taskId })).task;
+    assert.equal(row.projectId, gui.hostProjectId);
+    assert.equal(scheduleProject([gui], row.projectId)?.id, gui.id);
+    assert.ok(
+      (await send("schedules.list", {})).tasks.some(
+        (t) => t.taskId === row.taskId && t.projectId === gui.hostProjectId,
+      ),
+    );
+    await send("schedules.delete", {
+      taskId: alias.taskId,
+      expectedRevision: 1,
+      requestId: randomUUID(),
+    });
+    const invalid = { ...scoped, title: " ", requestId: randomUUID() };
+    const rejected = await send("schedules.create", invalid);
+    assert.equal(rejected.status, "rejected");
+    assert.deepEqual(
+      await send("schedules.receipt", { method: "create", requestId: invalid.requestId }),
+      rejected,
+    );
+    console.log("aliased GUI project and rejected receipt passed");
     const result = await send("schedules.create", {
       title: "Desktop",
       objective: "test",
@@ -221,30 +311,34 @@ try {
       (await send("schedules.unsubscribe", { subscriptionId: sub.subscriptionId })).closed,
       true,
     );
-    console.log("desktop websocket write/reread passed");
+    assert.ok(desktopSeq > 0, "missing desktop subscription events");
+    console.log("desktop websocket write/reread passed", desktopSeq);
   } finally {
     desktop.terminate();
   }
   // 保存真实的项目启动配置后停机。冷读不能启动 Core，手动执行才需要唤醒它。
-  const opened = spawnSync(
-    bin,
-    [
-      "host",
-      "ensure",
-      "--json",
-      "--project-id",
-      "demo",
-      "--workspace",
-      ws,
-      "--data-dir",
-      tmp + "/data",
-      "--config",
-      env.AREAL_CORE_CONFIG,
-    ],
-    { env, cwd: ws, encoding: "utf8", timeout: 90000 },
-  );
-  assert.equal(opened.status, 0, opened.stderr);
-  const original = JSON.parse(opened.stdout).service;
+  const ensureDemo = () => {
+    const opened = spawnSync(
+      bin,
+      [
+        "host",
+        "ensure",
+        "--json",
+        "--project-id",
+        "demo",
+        "--workspace",
+        ws,
+        "--data-dir",
+        tmp + "/data",
+        "--config",
+        env.AREAL_CORE_CONFIG,
+      ],
+      { env, cwd: ws, encoding: "utf8", timeout: 90000 },
+    );
+    assert.equal(opened.status, 0, opened.stderr);
+    return JSON.parse(opened.stdout).service;
+  };
+  const original = ensureDemo();
   const stopped = await call("project.stop", {
     requestId: randomUUID(),
     expectedGeneration: identity.generation,
@@ -333,8 +427,8 @@ try {
             if (scopeKind === "global_internal") {
               const status = await call("host.status", {});
               assert.deepEqual(
-                status.projects.map((p) => p.registration.projectId),
-                ["demo"],
+                status.projects.map((p) => p.registration.projectId).sort(),
+                ["demo", gui.hostProjectId].sort(),
               );
               assert.ok(toolSets.slice(beforeCalls).some((tools) => tools.includes("goal_read")));
               for (const tools of toolSets.slice(beforeCalls)) {
@@ -401,7 +495,71 @@ try {
       await sleep(100);
     }
   }
-  console.log({ frames, seq, INVALID_PARAMS: 0, COMMAND_FAILED: 0 });
+  // 只改已停机的隔离夹具，重现旧版本停机留下的 service.json 和未结算派发。
+  const service = ensureDemo();
+  assert.ok(service);
+  const probe = await call("schedules.create", {
+    title: "Restart",
+    objective: "Review",
+    schedule: plan,
+    scopeKind: "project",
+    projectId: "demo",
+    requestId: randomUUID(),
+    expectedRevision: 0,
+  });
+  assert.equal(
+    (
+      await call("project.stop", {
+        requestId: randomUUID(),
+        expectedGeneration: identity.generation,
+        projectId: "demo",
+        serviceGeneration: service.generation,
+        strategy: "cancel",
+        suppressScheduling: true,
+      })
+    ).state,
+    "completed",
+  );
+  await shutdown();
+  const persisted = read(home + "/services/" + original.serviceId + "/service.json");
+  assert.equal(persisted.state, "stopped");
+  assert.equal(persisted.generation, service.generation);
+  const db = new DatabaseSync(home + "/host/schedules.db");
+  try {
+    assert.equal(
+      db
+        .prepare("DELETE FROM migration_sources WHERE canonical_data_dir=? AND imported_tasks=0")
+        .run(tmp + "/data").changes,
+      1,
+    );
+    db.prepare(
+      "INSERT INTO scheduled_task_runs(run_id,task_id,trigger_kind,scheduled_for_s,status,frozen_task_revision,frozen_dispatch_digest,frozen_params_json,host_generation,attempt_token,dispatch_request_id,created_at_ms,core_service_id,core_generation) VALUES(?,?,'manual',?,'dispatching',1,'fixture','{}',?,?,?,?,?,?)",
+    ).run(
+      randomUUID(),
+      probe.taskId,
+      Math.floor(Date.now() / 1000),
+      identity.generation,
+      randomUUID(),
+      randomUUID(),
+      Date.now(),
+      persisted.serviceId,
+      persisted.generation,
+    );
+  } finally {
+    db.close();
+  }
+  await start();
+  assert.ok(!(await call("schedules.list", {})).warnings.some((w) => w.projectId === "demo"));
+  for (let i = 0; i < 120; i++) {
+    const task = (await call("schedules.read", { taskId: probe.taskId })).task;
+    if (task.runs[0]?.status === "unknown_historical") break;
+    assert.ok(i < 119, "blocked run never released its lease");
+    await sleep(100);
+  }
+  assert.ok(!(await call("host.status", {})).projects.some((p) => p.service));
+  await shutdown();
+  console.log("real stopped service cutover and blocked recovery passed");
+  console.log({ frames, seq, INVALID_PARAMS: 0, COMMAND_FAILED: 0, reconciliationWarnings: 0 });
 } finally {
   fixture.close();
   fixture.closeAllConnections();

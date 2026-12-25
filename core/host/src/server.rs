@@ -4683,6 +4683,7 @@ impl Host {
     }
     async fn stop_after_owner_exit(&self) -> Result<()> {
         let guard = self.host_stop_gate.lock().await;
+        self.drain_global_engines().await;
         if let Some(original) = self.stop.borrow().as_ref().filter(|r| !settled_refusal(r)) {
             ensure!(
                 ReceiptState::is(original, ReceiptState::Completed),
@@ -4785,6 +4786,22 @@ impl Host {
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         self.gateway.local_relay.quiesce(true);
         self.changed();
+        if matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()? {
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!("Host has an active general task");
+            self.save_host_refusal(
+                &input.request_id,
+                &digest,
+                &receipt,
+                json!({"activeWork":true}),
+            )?;
+            return Ok(receipt);
+        }
         if matches!(input.strategy, StopStrategy::IfIdle) && self.browsers().blocks_idle_stop() {
             // 浏览器忙态属于 Host 自身的准入边界，不能伪装成某个项目拒绝，
             // 也不能关闭页面或改变现有 cancel 语义。
@@ -4825,6 +4842,7 @@ impl Host {
             return Ok(receipt);
         }
         if matches!(input.strategy, StopStrategy::Cancel) {
+            self.drain_global_engines().await;
             self.gateway.workbench.windows.cancel_all(self).await;
         }
         let ids: Vec<_> = self.slots.borrow().keys().cloned().collect();

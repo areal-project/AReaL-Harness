@@ -1,4 +1,10 @@
-import { ScheduleContext, scheduleMutation, scheduleRow } from "./task-center/scheduleClient.js";
+import {
+  ScheduleContext,
+  scheduleMutation,
+  scheduleRow,
+  scheduleProjectId,
+  watchSchedules,
+} from "./task-center/scheduleClient.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { ScheduledWorkspace } from "@areal/harness-ui/compositions";
 import {
@@ -115,7 +121,7 @@ export function useScheduledTaskControl(
       });
       if (result.status !== "completed") throw new Error(result.error);
       if (method !== "delete" && onChanged)
-        onChanged(scheduleRow((await schedules.call("read", { taskId: task.id })).task));
+        onChanged(scheduleRow((await schedules.call("read", { taskId: task.id })).task, [project]));
       changed(project.id);
     } catch (cause) {
       setError(currentErrorText(cause));
@@ -402,51 +408,47 @@ export function ThreadScheduledTasks({
   }>({ tasks: [], status: "pending" });
   const [retry, setRetry] = useState(0);
   const schedules = useContext(ScheduleContext);
-  // 只在连接变化或控制后重读；任务变化通过 project.state.tasks 推送合并，不随目录版本整页重读。
+  const registration = scheduleProjectId(project);
   useEffect(() => {
-    if (!project.state?.connected) return;
+    if (!schedules) return;
     let live = true,
-      reading = false;
-    const refresh = async () => {
-      if (!live || reading) return;
-      reading = true;
+      revision = 0;
+    const refresh = async (error?: unknown) => {
+      const read = ++revision;
       try {
-        if (!schedules)
-          throw new UiMessageError({ id: "operations.schedules.backendUpdateRequired" });
+        if (error) throw error;
         const result = await schedules.call("list", {});
         const tasks = result.tasks
-          .filter((task: Data) => task.projectId === project.id && task.threadId === thread.id)
-          .map(scheduleRow);
-        if (live) setRead({ tasks, status: "ready" });
+          .filter(
+            (task: Data) =>
+              task.projectId === registration &&
+              (task.threadId === thread.id || task.sourceThreadId === thread.id),
+          )
+          .map((task: Data) =>
+            scheduleRow(task, [{ id: project.id, hostProjectId: registration }]),
+          );
+        if (live && read === revision) setRead({ tasks, status: "ready" });
       } catch (cause) {
-        if (live)
+        if (live && read === revision)
           setRead((previous) => ({
             ...previous,
             status: "error",
             error: currentErrorText(cause),
           }));
-      } finally {
-        reading = false;
       }
     };
+    const off = watchSchedules(schedules, (error) => void refresh(error));
     const listener = (event: Event) => {
       if ((event as CustomEvent).detail === project.id) void refresh();
     };
-    void refresh();
     window.addEventListener("areal-scheduled-tasks-changed", listener);
     return () => {
       live = false;
+      off();
       window.removeEventListener("areal-scheduled-tasks-changed", listener);
     };
-  }, [
-    schedules,
-    project.id,
-    thread.id,
-    project.state?.connected,
-    project.core?.connectionGeneration,
-    retry,
-  ]);
-  const visible = read.tasks.filter(activeScheduledTask);
+  }, [schedules, project.id, registration, thread.id, retry]);
+  const visible = schedules ? read.tasks.filter(activeScheduledTask) : [];
   // 摘要卡只列有内容的行；没有安排时由卡片底部的“添加”入口承担。
   // 读取中也不占位，避免摘要卡打开后先出现“读取中”再消失。
   if (hideWhenEmpty && !visible.length && read.status !== "error") return null;
@@ -460,8 +462,8 @@ export function ThreadScheduledTasks({
           </Button>
         )}
       </h3>
-      {!project.state?.connected && <p role="status">{t("operations.schedules.unavailable")}</p>}
-      {project.state?.connected && read.status === "pending" && !visible.length && (
+      {!schedules && <p role="status">{t("operations.schedules.unavailable")}</p>}
+      {schedules && read.status === "pending" && !visible.length && (
         <p role="status">{t("operations.schedules.loading")}</p>
       )}
       {read.status === "error" && (
@@ -637,8 +639,9 @@ function ScheduledTaskCard({
       saved.task.id,
     ],
   );
+  const registration = scheduleProjectId(project);
+  const schedules = useContext(ScheduleContext);
   const readCached = (): { task?: Data; status: "pending" | "ready" | "error" } => {
-    if (!project.state?.connected) return { status: "pending" };
     const cached = turnResourceCache.get<Data>(cacheKey);
     if (!cached) return { status: "pending" };
     if (cached.status === "ready") return { task: cached.value, status: "ready" };
@@ -648,22 +651,23 @@ function ScheduledTaskCard({
     readCached,
   );
   const [retry, setRetry] = useState(0);
-  const schedules = useContext(ScheduleContext);
-  // 只在打开、重连和控制后读取一次；虚拟化卸载重挂时同步命中缓存，之后跟随 project.state.tasks 推送。
   useEffect(() => {
-    if (!project.state?.connected) return;
+    if (!schedules) return;
     let live = true;
     const loadTask = (forceRefresh: boolean) =>
       turnResourceCache
         .fetch<Data>(
           cacheKey,
           async () => {
-            if (!schedules)
-              throw new UiMessageError({ id: "operations.schedules.backendUpdateRequired" });
             const task = scheduleRow(
               (await schedules.call("read", { taskId: saved.task.id })).task,
+              [{ id: project.id, hostProjectId: registration }],
             );
-            if (task.id !== saved.task.id || task.mode !== "scheduled")
+            if (
+              task.id !== saved.task.id ||
+              task.projectId !== project.id ||
+              task.mode !== "scheduled"
+            )
               throw new UiMessageError({ id: "errors.scheduleIdentity" });
             return task;
           },
@@ -680,30 +684,28 @@ function ScheduledTaskCard({
     const listener = (event: Event) => {
       if ((event as CustomEvent).detail === project.id) void loadTask(true);
     };
-    const cached = retry === 0 ? turnResourceCache.get<Data>(cacheKey) : undefined;
-    if (cached) {
-      if (cached.status === "ready") setRead({ task: cached.value, status: "ready" });
-      else setRead((previous) => ({ ...previous, status: "error" }));
-    } else {
-      void loadTask(retry > 0);
-    }
+    const off = watchSchedules(schedules, (error) => {
+      if (error) setRead({ status: "error" });
+      else void loadTask(true);
+    });
     window.addEventListener("areal-scheduled-tasks-changed", listener);
     return () => {
       live = false;
+      off();
       window.removeEventListener("areal-scheduled-tasks-changed", listener);
     };
   }, [
     cacheKey,
     schedules,
     project.id,
-    project.state?.connected,
+    registration,
     project.core?.connectionGeneration,
     saved.task.id,
     saved.receipt.requestId,
     retry,
   ]);
   const task = read.task;
-  const ready = !!project.state?.connected && read.status === "ready" && !!task;
+  const ready = read.status === "ready" && !!task;
   return (
     <div
       className="scheduled-task-message-card"
@@ -731,16 +733,16 @@ function ScheduledTaskCard({
           summary={describeSchedule(saved.task, t)}
           state="paused"
           stateLabel={
-            read.status === "pending" && project.state?.connected
+            read.status === "pending" && schedules
               ? t("operations.schedules.reading")
               : t("operations.schedules.unavailable")
           }
           actions={
-            (!project.state?.connected || read.status === "error") && (
+            (!schedules || read.status === "error") && (
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!project.state?.connected}
+                disabled={!schedules}
                 onClick={() => setRetry((value) => value + 1)}
               >
                 {t("operations.schedules.retryStatus")}

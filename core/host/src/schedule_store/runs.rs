@@ -201,7 +201,16 @@ impl ScheduleStore {
     }
 
     /// 只有从未派发或已证实未受理的行可以领取。派发前先落盘本次尝试身份。
+    #[cfg(test)]
     pub fn dispatch(&mut self, run: &str, ms: i64) -> Result<Option<Attempt>> {
+        self.dispatch_to(run, ms, None)
+    }
+    pub fn dispatch_to(
+        &mut self,
+        run: &str,
+        ms: i64,
+        core: Option<(&str, &str)>,
+    ) -> Result<Option<Attempt>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -236,8 +245,8 @@ impl ScheduleStore {
             return Ok(None);
         }
         let token = Uuid::new_v4().to_string();
-        tx.execute("UPDATE scheduled_task_runs SET status='dispatching',attempt_token=?,host_generation=?,dispatch_request_id=?,core_service_id=NULL,core_generation=NULL WHERE run_id=?",
-        params![token,self.generation,Uuid::new_v4().to_string(),run])?;
+        tx.execute("UPDATE scheduled_task_runs SET status='dispatching',attempt_token=?,host_generation=?,dispatch_request_id=?,core_service_id=?,core_generation=? WHERE run_id=?",
+        params![token,self.generation,Uuid::new_v4().to_string(),core.map(|c|c.0),core.map(|c|c.1),run])?;
         commit(tx)?;
         Ok(Some(Attempt {
             run: run.into(),

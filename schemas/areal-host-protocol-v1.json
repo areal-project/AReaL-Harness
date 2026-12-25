@@ -63948,6 +63948,18 @@
         "importBlocked": {
           "type": "boolean"
         },
+        "sourceThreadId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "threadId": {
           "anyOf": [
             {
