@@ -496,8 +496,8 @@ export const operationMessages = {
     en: "Let AReaL handle ongoing tasks on a schedule.",
   },
   "operations.schedules.backendUpdateRequired": {
-    "zh-CN": "当前版本无法读取任务目录。请前往设置 → 常规 → 应用更新，完成切换后重试。",
-    en: "This version can’t read the task catalog. Switch versions in Settings > General > App updates, then try again.",
+    "zh-CN": "当前连接不支持定时任务。请在桌面应用中管理。",
+    en: "Scheduled tasks are unavailable on this connection. Manage them in the desktop app.",
   },
   "operations.schedules.partialLoad": {
     "zh-CN": "部分任务未能加载",

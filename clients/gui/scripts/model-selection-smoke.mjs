@@ -2,7 +2,11 @@ import { readCoreThread as observeCoreThread } from "./support/core-observation.
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import { desktopBridge, until as untilValue } from "./support/desktop-fixture.mjs";
-import { launchWebWorkbenchBrowser, submitProjectPath } from "./support/journey-fixture.mjs";
+import {
+  launchWebWorkbenchBrowser,
+  submitProjectPath,
+  verifyDesktopSchedule,
+} from "./support/journey-fixture.mjs";
 import {
   assertApplicationStopped,
   cleanupSyntheticHostKeychain,
@@ -2007,32 +2011,10 @@ async function runFullModelSelection() {
     animations: "disabled",
   });
   await page.keyboard.press("Escape");
-  await button("定时任务").click();
-  const taskDraftKey = "areal-gui:ordinary-schedule-creation";
   const taskDescription = "保留凭据修复前的任务描述";
-  await page.evaluate(
-    ({ key, text }) =>
-      localStorage.setItem(
-        key,
-        JSON.stringify({ prepareId: crypto.randomUUID(), requestId: crypto.randomUUID(), text }),
-      ),
-    { key: taskDraftKey, text: taskDescription },
-  );
-  await button("新建定时任务").click();
-  await page.getByRole("alert").filter({ hasText: /凭据/ }).waitFor();
-  assert.equal(requests.length, 0, "a rejected task configuration cannot issue a model request");
-  const rejectedDraft = await page.evaluate(
-    (key) => JSON.parse(localStorage.getItem(key)),
-    taskDraftKey,
-  );
-  assert.ok(rejectedDraft.projectId);
-  assert.equal(rejectedDraft.pending, false);
-  assert.equal(
-    rejectedDraft.text,
-    taskDescription,
-    "credential rejection retains the complete local scheduling draft",
-  );
-  assert.equal(rejectedDraft.threadId, undefined);
+  const pendingSchedule = await verifyDesktopSchedule(page, webSession.host, taskDescription);
+  assert.equal(requests.length, 0, "saving an independent schedule must not contact a model");
+  assert.equal((await state()).projects.length, ready.projects.length, "no project is allocated");
   await page.screenshot({
     path: join(scratch, "scheduled-model-recovery.png"),
     animations: "disabled",
@@ -2228,44 +2210,21 @@ async function runFullModelSelection() {
   recordCheck(
     "Projects + opens the existing picker directly; cancel preserves the project and draft; reopening a directory keeps one registration",
   );
-  await button("定时任务").click();
-  await button("新建定时任务").click();
-  await page.getByTestId("chat-input").waitFor();
-  await page.waitForFunction((key) => localStorage.getItem(key) === null, taskDraftKey);
-  await page.waitForFunction(
-    (text) => document.querySelector('[data-testid="chat-input"]')?.textContent?.trim() === text,
-    taskDescription,
-  );
-  const recoveredProjectId = await page
-    .getByTestId("areal-workbench")
-    .getAttribute("data-project-id");
-  assert.equal(
-    recoveredProjectId,
-    rejectedDraft.projectId,
-    "credential repair reuses the originally allocated independent workspace",
-  );
-  const recoveredThreadId = await page
-    .getByTestId("areal-workbench")
-    .getAttribute("data-thread-id");
-  assert.ok(recoveredThreadId);
-  assert.equal(
-    (await state()).projects.find((item) => item.id === recoveredProjectId)?.state?.threads[
-      recoveredThreadId
-    ]?.turns?.length,
-    0,
-  );
-  assert.equal((await page.getByTestId("chat-input").textContent()).trim(), taskDescription);
-  assert.equal(
-    requests.length,
-    0,
-    "repairing credentials and reopening the same task draft cannot replay or send input",
-  );
+  const { task: recovered } = await webSession.host.gatewayRead("schedules.read", {
+    taskId: pendingSchedule.taskId,
+  });
+  assert.equal(recovered.taskId, pendingSchedule.taskId);
+  assert.equal(recovered.revision, pendingSchedule.revision);
+  assert.equal(recovered.objective, taskDescription);
+  assert.deepEqual(recovered.schedule, pendingSchedule.schedule);
+  assert.deepEqual(recovered.runs, []);
+  assert.equal(requests.length, 0, "repairing credentials must not start a scheduled run");
   await page.screenshot({
     path: join(scratch, "scheduled-model-recovered.png"),
     animations: "disabled",
   });
   recordCheck(
-    "scheduled creation explains unavailable credentials, opens model settings, and restores the same independent draft after a saved-key repair without sending input",
+    "the paired browser cannot schedule and a desktop schedule survives credential repair without a project or a model request",
   );
   await createProjectConversation(page, "workspace");
   await button(/^选择模型/).click();

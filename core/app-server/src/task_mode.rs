@@ -327,7 +327,20 @@ mod tests {
             "areal/task/dispatch/cancel",
             "areal/task/dispatch/receipt",
         ] {
-            assert!(dispatch(&engine, &owner, method, json!({})).await.is_err());
+            let params = json!({"key":{"owner":"desktop-owner","registration":"fixture","run_id":"run","digest":"a".repeat(64)},
+                "attempt":"attempt","frozen":"{}","cancel":if method.ends_with("/cancel") {Some("cancel")} else {None}});
+            validate("requests", method, &params);
+            validate(
+                "responses",
+                method,
+                &json!({"state":"not_found","usage":areal_protocol::goals::GoalUsage::default()}),
+            );
+            validate(
+                "responses",
+                method,
+                &json!({"state":"running","usage":areal_protocol::goals::GoalUsage::default(),"threadId":"thread","goalId":"goal"}),
+            );
+            assert!(dispatch(&engine, &owner, method, params).await.is_err());
         }
         engine.shutdown().await;
     }

@@ -91,6 +91,7 @@ export function useScheduledTaskControl(
 ) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const { t } = useI18n();
   const locked = useRef(false);
   const schedules = useContext(ScheduleContext);
   const pending = (Array.isArray(project.pending) ? project.pending : []).some(
@@ -105,6 +106,9 @@ export function useScheduledTaskControl(
     locked.current = true;
     setBusy(true);
     setError("");
+    const read = async () =>
+      scheduleRow((await schedules.call("read", { taskId: task.id })).task, [project]);
+    let accepted = false;
     try {
       const method = {
         taskPause: "pause",
@@ -119,14 +123,27 @@ export function useScheduledTaskControl(
         expectedRevision: task.revision,
         ...(method === "stop" ? { expectedRunId: runId ?? run?.id } : {}),
       });
-      if (result.status !== "completed") throw new Error(result.error);
-      if (method !== "delete" && onChanged)
-        onChanged(scheduleRow((await schedules.call("read", { taskId: task.id })).task, [project]));
-      changed(project.id);
+      if (result.status !== "completed")
+        throw Object.assign(new Error(result.error), { code: result.error });
+      accepted = true;
+      if (method !== "delete" && onChanged) onChanged(await read());
     } catch (cause) {
-      setError(currentErrorText(cause));
-      changed(project.id);
+      // 写入已确认后，回读失败不能再当成写入拒绝，也不能重放控制操作。
+      const reason = currentErrorText(cause instanceof AggregateError ? cause.errors[0] : cause);
+      if (accepted) setError([t("operations.schedules.readFailed"), reason].join(" · "));
+      else {
+        setError(reason);
+        try {
+          const latest = await read();
+          onChanged?.(latest);
+        } catch (failure) {
+          setError(
+            [reason, t("operations.schedules.readFailed"), currentErrorText(failure)].join(" · "),
+          );
+        }
+      }
     } finally {
+      changed(project.id);
       locked.current = false;
       setBusy(false);
     }

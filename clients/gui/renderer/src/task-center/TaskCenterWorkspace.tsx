@@ -103,7 +103,7 @@ export function TaskCenterWorkspace({
         <TaskList
           hidden={!!selected}
           newTaskButton={button}
-          connected={connected && !!schedules}
+          connected={connected}
           beginCreate={async (text = "") => setDraft({ text })}
           resumeScheduling={async (id) => {
             try {
@@ -122,7 +122,7 @@ export function TaskCenterWorkspace({
             catalogSupported: !!schedules,
             failedProjects: [],
             loading: !loaded,
-            initialLoading: !loaded,
+            initialLoading: !!schedules && connected && !loaded,
             fresh: loaded,
             moreAvailable: false,
           }}

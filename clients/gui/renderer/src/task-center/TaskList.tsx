@@ -129,9 +129,10 @@ export function TaskList({
         {!readOnly && (
           <Button
             ref={newTaskButton}
+            variant="default"
             type="button"
             size="sm"
-            disabled={!connected}
+            disabled={!connected || !catalogSupported}
             onClick={() => void beginCreate()}
           >
             <Plus size={16} />

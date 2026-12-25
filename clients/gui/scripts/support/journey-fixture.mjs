@@ -368,6 +368,42 @@ export async function approveWebWorkbench(page, host, waitForTestId, timeout, bi
   await page.getByTestId(waitForTestId).first().waitFor({ timeout });
 }
 
+// 配对网页没有调度权限。写入走本机桌面来源，回读走独立的桌面票据连接。
+export async function verifyDesktopSchedule(page, host, objective) {
+  await page.getByRole("button", { name: "定时任务", exact: true }).click();
+  await page.getByText("当前连接不支持定时任务。请在桌面应用中管理。", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "新建定时任务", exact: true }).isDisabled(),
+    true,
+  );
+  const schedule = {
+    version: 1,
+    rule: { kind: "once", at: Math.floor(Date.now() / 1000) + 3600 },
+    misfire: { kind: "coalesce" },
+    overlap: "skip",
+  };
+  const receipt = await host.session.client.request("schedules.create", {
+    requestId: crypto.randomUUID(),
+    expectedRevision: 0,
+    scopeKind: "global_internal",
+    title: objective,
+    objective,
+    schedule,
+  });
+  assert.equal(receipt.status, "completed");
+  const { taskId } = receipt;
+  assert.ok(taskId);
+  const { tasks } = await host.gatewayRead("schedules.list");
+  assert.ok(tasks.some((row) => row.taskId === taskId && row.objective === objective));
+  const { task } = await host.gatewayRead("schedules.read", { taskId });
+  assert.equal(task.taskId, taskId);
+  assert.equal(task.objective, objective);
+  assert.equal(task.scopeKind, "global_internal");
+  assert.deepEqual(task.schedule, schedule);
+  assert.deepEqual(task.runs, []);
+  return task;
+}
+
 export async function submitProjectPath(page, path) {
   const folder = page
     .getByRole("dialog", { name: "打开项目" })

@@ -18,6 +18,7 @@ import {
   sendReady,
   startModel,
   submitProjectPath,
+  verifyDesktopSchedule,
 } from "./support/journey-fixture.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import { readHostSnapshot } from "./support/host-observation.mts";
@@ -125,6 +126,7 @@ function dropOneAcceptedSend(socket) {
     const envelope = JSON.parse(message.toString());
     if (envelope.id != null) inflight.set(envelope.id, { method: envelope.method, stage });
     if (
+      envelope.method?.startsWith("schedules.") ||
       [
         "project.activate",
         "session.create",
@@ -828,31 +830,14 @@ try {
   await shot("settings");
   record(await inspectPage(page, "W4 设置页"));
   await page.getByRole("button", { name: "返回应用", exact: true }).click();
-  await page.getByRole("button", { name: "定时任务", exact: true }).click();
-  await page.getByRole("button", { name: "新建定时任务", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  const objective = "网页定时任务写入验证";
-  await dialog.getByRole("textbox", { name: "指令", exact: true }).fill(objective);
-  await dialog.getByRole("button", { name: "创建", exact: true }).click();
-  await page.getByLabel("定时任务会话").waitFor();
-  const created = (await callHost(page, "tasks", { operation: "list" })).data.find(
-    (task) => task.objectivePreview === objective,
-  );
-  assert.ok(created?.id);
-  const task = await callHost(page, "manage", {
-    operation: "task",
-    projectId: created.executionProjectId ?? created.projectId,
-    taskId: created.id,
-  });
-  assert.equal(task.id, created.id);
-  assert.equal(task.objective, objective);
-  assert.ok(task.scheduleV2);
+  const task = await verifyDesktopSchedule(page, workbenchHost, "桌面定时任务写入验证");
+  assert.ok(!commandTrace.some((entry) => entry.method.startsWith("schedules.")));
   assert.deepEqual(protocolErrors, [], "Host 请求没有非预期参数或命令错误");
   assert.deepEqual(pageErrors, [], "页面没有未捕获异常");
   await passFact("settingsAndTasks", {
     catalogSize: catalog.models.length,
     taskNotifications: false,
-    taskId: task.id,
+    taskId: task.taskId,
     revision: task.revision,
     protocolErrors,
     pageErrors,

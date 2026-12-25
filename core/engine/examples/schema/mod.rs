@@ -194,6 +194,18 @@ pub fn projections() -> (Value, Value) {
     );
     let mut run_now = schema::<areal_protocol::tasks::TaskRunNowAccepted>();
     run_now["properties"]["accepted"] = json!({"const":true});
+    insert(
+        &[
+            "task/dispatch",
+            "task/dispatch/receipt",
+            "task/dispatch/cancel",
+        ],
+        json!({"type":"object","properties":{
+            "state":schema::<areal_engine::dispatch::DispatchState>(),
+            "usage":schema::<areal_protocol::goals::GoalUsage>(),
+            "threadId":nullable(string.clone()),"goalId":string
+        },"required":["state","usage"],"additionalProperties":false}),
+    );
     insert(&["task/runNow"], run_now.clone());
     let mut runs_page = schema::<areal_protocol::tasks::TaskRunsPage>();
     runs_page["required"]

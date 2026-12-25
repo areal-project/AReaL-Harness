@@ -28374,6 +28374,150 @@
       "title": "TaskDirectoryRead",
       "type": "object"
     },
+    "areal/task/dispatch": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cancel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frozen": {
+          "type": "string"
+        },
+        "key": {
+          "additionalProperties": false,
+          "properties": {
+            "digest": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "owner": {
+              "const": "desktop-owner"
+            },
+            "registration": {
+              "type": "string"
+            },
+            "run_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "registration",
+            "run_id",
+            "digest"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "key",
+        "attempt",
+        "frozen"
+      ],
+      "type": "object"
+    },
+    "areal/task/dispatch/cancel": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cancel": {
+          "type": "string"
+        },
+        "frozen": {
+          "type": "string"
+        },
+        "key": {
+          "additionalProperties": false,
+          "properties": {
+            "digest": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "owner": {
+              "const": "desktop-owner"
+            },
+            "registration": {
+              "type": "string"
+            },
+            "run_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "registration",
+            "run_id",
+            "digest"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "key",
+        "cancel"
+      ],
+      "type": "object"
+    },
+    "areal/task/dispatch/receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "cancel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frozen": {
+          "type": "string"
+        },
+        "key": {
+          "additionalProperties": false,
+          "properties": {
+            "digest": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "owner": {
+              "const": "desktop-owner"
+            },
+            "registration": {
+              "type": "string"
+            },
+            "run_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "registration",
+            "run_id",
+            "digest"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "areal/task/draft": {
       "$defs": {
         "ContextPart": {
@@ -99360,6 +99504,294 @@
         "removed"
       ],
       "title": "TaskDirectoryRows",
+      "type": "object"
+    },
+    "areal/task/dispatch": {
+      "additionalProperties": false,
+      "properties": {
+        "goalId": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "not_found",
+            "accepted",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "thread_busy"
+          ],
+          "title": "DispatchState",
+          "type": "string"
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "additionalProperties": false,
+          "properties": {
+            "accountingComplete": {
+              "type": "boolean"
+            },
+            "cachedInputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reservedTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeUsedSeconds": {
+              "format": "double",
+              "type": "number"
+            },
+            "tokensUsed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turnsStarted": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unknownRequests": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inputTokens",
+            "cachedInputTokens",
+            "outputTokens",
+            "tokensUsed",
+            "reservedTokens",
+            "unknownRequests",
+            "timeUsedSeconds",
+            "turnsStarted",
+            "accountingComplete"
+          ],
+          "title": "GoalUsage",
+          "type": "object"
+        }
+      },
+      "required": [
+        "state",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "areal/task/dispatch/cancel": {
+      "additionalProperties": false,
+      "properties": {
+        "goalId": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "not_found",
+            "accepted",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "thread_busy"
+          ],
+          "title": "DispatchState",
+          "type": "string"
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "additionalProperties": false,
+          "properties": {
+            "accountingComplete": {
+              "type": "boolean"
+            },
+            "cachedInputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reservedTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeUsedSeconds": {
+              "format": "double",
+              "type": "number"
+            },
+            "tokensUsed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turnsStarted": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unknownRequests": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inputTokens",
+            "cachedInputTokens",
+            "outputTokens",
+            "tokensUsed",
+            "reservedTokens",
+            "unknownRequests",
+            "timeUsedSeconds",
+            "turnsStarted",
+            "accountingComplete"
+          ],
+          "title": "GoalUsage",
+          "type": "object"
+        }
+      },
+      "required": [
+        "state",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "areal/task/dispatch/receipt": {
+      "additionalProperties": false,
+      "properties": {
+        "goalId": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "not_found",
+            "accepted",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "thread_busy"
+          ],
+          "title": "DispatchState",
+          "type": "string"
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "additionalProperties": false,
+          "properties": {
+            "accountingComplete": {
+              "type": "boolean"
+            },
+            "cachedInputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outputTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reservedTokens": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeUsedSeconds": {
+              "format": "double",
+              "type": "number"
+            },
+            "tokensUsed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "turnsStarted": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unknownRequests": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "inputTokens",
+            "cachedInputTokens",
+            "outputTokens",
+            "tokensUsed",
+            "reservedTokens",
+            "unknownRequests",
+            "timeUsedSeconds",
+            "turnsStarted",
+            "accountingComplete"
+          ],
+          "title": "GoalUsage",
+          "type": "object"
+        }
+      },
+      "required": [
+        "state",
+        "usage"
+      ],
       "type": "object"
     },
     "areal/task/draft": {

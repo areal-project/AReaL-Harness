@@ -513,8 +513,26 @@ mod tests {
             "backgroundConnectionOrService"
         );
         Rc::get_mut(&mut host).unwrap().stop_admission.managed = false;
-        // 项目存在但目录读取程序不可用，不能当作空目录。
-        assert!(try_release(&host).await.is_err());
+        // 调度需求由 Host 库给出。读不到序号时不能把未知需求当作空库。
+        host.schedules
+            .store
+            .borrow()
+            .db
+            .execute_batch("SAVEPOINT unreadable_demand; DELETE FROM meta WHERE key='global_seq';")
+            .unwrap();
+        assert!(host.schedules.store.borrow().demand().is_err());
+        assert_eq!(
+            try_release(&host).await.unwrap(),
+            "backgroundConnectionOrService"
+        );
+        assert!(host.stop.borrow().is_none());
+        host.schedules
+            .store
+            .borrow()
+            .db
+            .execute_batch("ROLLBACK TO unreadable_demand; RELEASE unreadable_demand;")
+            .unwrap();
+        assert!(!host.schedules.store.borrow().demand().unwrap().1);
         host.slots.borrow_mut().clear();
         for withdraw in [true, false] {
             host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();

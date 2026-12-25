@@ -4,6 +4,7 @@ import { MobileDevices } from "./MobileDevices.js";
 import { MobileSettings } from "./MobileSettings.js";
 import { usePluginCatalog } from "./plugin-center/usePluginCatalog.js";
 import { ModelSettings } from "./ModelSettings.js";
+import { ScheduleContext } from "../task-center/scheduleClient.js";
 import { ThreadScheduledTasks, useScheduledTaskControl } from "../ScheduledTasks.js";
 import { setWorkspaceShortcut } from "./workspaceShortcuts.js";
 import { McpConfigEditor } from "./McpConfigEditor.js";
@@ -279,9 +280,11 @@ test("plugin sync surfaces rejection and retries once on reopening the market", 
 });
 
 test("schedule control reports a failed re-read alongside the original rejection", async () => {
-  const action = vi
+  const action = vi.fn();
+  const call = vi
     .fn()
     .mockRejectedValueOnce({ code: "INVALID_PARAMS" })
+    .mockRejectedValueOnce({ code: "NOT_FOUND" })
     .mockRejectedValueOnce({ code: "TIMEOUT" });
   function Control() {
     const { control, error } = useScheduledTaskControl(
@@ -295,13 +298,23 @@ test("schedule control reports a failed re-read alongside the original rejection
       </Button>
     );
   }
-  const { host, dispose } = render(<Control />);
+  const { host, dispose } = render(
+    <ScheduleContext.Provider value={{ call, listen: () => vi.fn() }}>
+      <Control />
+    </ScheduleContext.Provider>,
+  );
   try {
     await vi.waitFor(() => expect(host.querySelector("button")).toBeTruthy());
     host.querySelector("button")!.click();
     await vi.waitFor(() => expect(host.textContent).toMatch(/读取失败|Read failed/));
     expect(host.textContent).toMatch(/刷新后再试|Refresh and try again/);
-    expect(action.mock.calls.map(([, p]) => p.operation)).toEqual(["taskPause", "task"]);
+    expect(call.mock.calls.map(([method]) => method)).toEqual(["pause", "receipt", "read"]);
+    expect(call.mock.calls[1][1]).toEqual({
+      method: "pause",
+      requestId: call.mock.calls[0][1].requestId,
+    });
+    expect(call).toHaveBeenLastCalledWith("read", { taskId: "t" });
+    expect(action).not.toHaveBeenCalled();
   } finally {
     dispose();
   }
@@ -435,18 +448,27 @@ test("a denied reconnect link copy reports the failure without exposing the link
 });
 
 test("a failed schedule refresh exposes a read-only retry even after a successful empty list", async () => {
-  const empty = { data: [], errors: [] };
-  const action = vi
+  const empty = { tasks: [], warnings: [] };
+  const action = vi.fn();
+  const list = vi
     .fn()
     .mockResolvedValueOnce(empty)
     .mockRejectedValueOnce(new Error("read failed"))
     .mockResolvedValueOnce(empty);
+  const call = vi.fn(async (method: string) => {
+    if (method === "subscribe") return { ...empty, subscriptionId: "s" };
+    if (method === "unsubscribe") return { closed: true };
+    if (method === "list") return list();
+    throw new Error(method);
+  });
   const { host, dispose } = render(
-    <ThreadScheduledTasks
-      action={action}
-      project={{ id: "p", state: { connected: true } }}
-      thread={{ id: "t" }}
-    />,
+    <ScheduleContext.Provider value={{ call, listen: () => vi.fn() }}>
+      <ThreadScheduledTasks
+        action={action}
+        project={{ id: "p", state: { connected: false } }}
+        thread={{ id: "t" }}
+      />
+    </ScheduleContext.Provider>,
   );
   try {
     await vi.waitFor(() => expect(host.querySelector(".task-resource-note")).toBeTruthy());
@@ -455,11 +477,16 @@ test("a failed schedule refresh exposes a read-only retry even after a successfu
     host.querySelector("button")!.click();
     await vi.waitFor(() => expect(host.querySelector(".task-resource-note")).toBeTruthy());
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(action.mock.calls.map(([, params]) => params.operation)).toEqual([
-      "observe",
-      "observe",
-      "observe",
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(call.mock.calls.map(([method]) => method)).toEqual([
+      "subscribe",
+      "list",
+      "list",
+      "unsubscribe",
+      "subscribe",
+      "list",
     ]);
+    expect(action).not.toHaveBeenCalled();
   } finally {
     dispose();
   }
