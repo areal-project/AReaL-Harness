@@ -91,7 +91,6 @@
     "test:history-upgrade": "cd ../.. && node clients/gui/scripts/history-upgrade-smoke.mjs",
     "test:upgrade-guide-ui": "cd ../.. && node clients/gui/scripts/upgrade-guide-ui-smoke.mjs",
     "test:upgrade-guide-lifecycle": "cd ../.. && node clients/gui/scripts/upgrade-guide-lifecycle-probe.mjs",
-    "test:web-partial-migration": "cd ../.. && node clients/gui/scripts/web-partial-migration-smoke.mjs",
     "test:architecture": "node scripts/architecture-smoke.mjs",
     "test:conversation-continue": "node scripts/conversation-continue-smoke.mjs",
     "test:conversation-derivation": "node scripts/conversation-derivation-smoke.mjs",

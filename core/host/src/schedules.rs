@@ -161,11 +161,11 @@ impl Schedules {
     }
     pub fn import(
         &self,
-        migration: &crate::migration::Migration,
+        registry: &crate::source_registry::SourceRegistry,
         projects: &[ProjectRegistration],
     ) -> Result<()> {
         let imported = self.state.borrow().imported_sources.clone();
-        for source in migration.scheduling_suppressed(&imported, projects)? {
+        for source in registry.scheduling_suppressed(&imported, projects)? {
             self.update(|state| match source.suppressed {
                 Ok(suppressed) => {
                     for id in source.projects {
@@ -279,11 +279,11 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     if super::schedule_connection::activation_pending(host, id).await? {
         return Ok(());
     }
-    if host.migration.unpublished_reserved(id)? {
+    if host.registry.unpublished_reserved(id)? {
         return Err(error("migrationBlocked", "unpublished schedule owner"));
     }
     let registration = host.slots.borrow()[id].registration.clone();
-    host.migration.assert_scheduling_available(&registration)?;
+    host.registry.assert_scheduling_available(&registration)?;
     let pending = host
         .schedules
         .state
@@ -415,7 +415,9 @@ pub(super) mod tests {
             clients: Default::default(),
             changes,
             exit: Notify::new(),
-            migration: crate::migration::Migration::new(&home).unwrap().into(),
+            registry: crate::source_registry::SourceRegistry::new(&home)
+                .unwrap()
+                .into(),
             gateway: super::gateway_owner::Gateway::default(),
             subscriptions: super::subscriptions::Subscriptions::default(),
             power: super::power::Power::default(),
@@ -588,19 +590,25 @@ pub(super) mod tests {
         let host = fixture(directory.path());
         let core = directory.path().join("legacy-core");
         storage::private_dir(&core).unwrap();
-        let source = crate::migration::Source {
+        let source = crate::source_registry::Source {
             profile: directory.path().join("profile"),
             core_home: core.clone(),
             legacy_service_home: directory.path().join("legacy-services"),
         };
         let ids = ["a".repeat(24), "b".repeat(24)];
         storage::write(&core.join("projects.json"),&json!([{"id":ids[0],"root":directory.path().join("workspace")},{"id":ids[1],"root":directory.path().join("workspace")}])).unwrap();
-        host.migration
-            .attach(source.clone(), "fixture", None)
-            .unwrap();
-        let imported=host.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":source})).unwrap(),"fixture",&[],&host.journal).unwrap();
-        assert_eq!(imported["kind"], "ready");
-        let projects = host.migration.published().unwrap();
+        host.registry.publication_fixture(
+            &source,
+            &ids.each_ref().map(|id| {
+                crate::source_registry::tests::gui_registration(
+                    &source,
+                    id,
+                    &directory.path().join("workspace"),
+                )
+            }),
+            false,
+        );
+        let projects = host.registry.published().unwrap();
         let lifecycle = core.join("lifecycle-operations");
         storage::private_dir(&lifecycle).unwrap();
         let path = lifecycle.join(format!("{}.json", uuid::Uuid::new_v4()));
@@ -611,7 +619,7 @@ pub(super) mod tests {
                 Err(error("scheduleCatalogUnavailable", "before import")),
             )
             .unwrap();
-        host.schedules.import(&host.migration, &projects).unwrap();
+        host.schedules.import(&host.registry, &projects).unwrap();
         assert!(!host.schedules.import_blocked("project"));
         for id in &ids {
             assert!(host.schedules.import_blocked(id));
@@ -622,17 +630,17 @@ pub(super) mod tests {
         }
         assert!(host.schedules.state.borrow().imported_sources.is_empty());
         host.schedules.suppress(&ids[0], false).unwrap();
-        host.schedules.import(&host.migration, &projects).unwrap();
+        host.schedules.import(&host.registry, &projects).unwrap();
         assert!(!host.schedules.import_blocked(&ids[0]));
         storage::write(&path,&json!({"version":1,"targets":[{"projectId":ids[0],"scheduleActivationSuppressed":true},{"projectId":ids[1],"scheduleActivationSuppressed":true}]})).unwrap();
-        host.schedules.import(&host.migration, &projects).unwrap();
+        host.schedules.import(&host.registry, &projects).unwrap();
         assert!(!host.schedules.suppressed(&ids[0]));
         assert!(host.schedules.suppressed(&ids[1]));
         assert!(!host.schedules.import_blocked(&ids[1]));
         assert_eq!(host.schedules.state.borrow().imported_sources.len(), 1);
         host.schedules.suppress(&ids[1], false).unwrap();
         let restarted = Schedules::load(&host.home).unwrap();
-        restarted.import(&host.migration, &projects).unwrap();
+        restarted.import(&host.registry, &projects).unwrap();
         assert!(!restarted.suppressed(&ids[1]));
     }
 

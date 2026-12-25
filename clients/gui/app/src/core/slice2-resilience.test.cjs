@@ -638,7 +638,6 @@ test("quit-coordinator recoverFromInstallFailure clears exitReady and sends idle
         waitForApplicationReady: async () => {},
         checkLifecycle: async () => {},
         prepareQuit: async () => {},
-        completeApplicationQuit: async () => {},
         shutdown: async () => {},
         reportLifecycleError() {},
       }),

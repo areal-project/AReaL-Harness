@@ -36,20 +36,17 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().canonicalize().unwrap();
         let mut base = crate::server::schedules::tests::fixture(&directory);
-        Rc::get_mut(&mut base.migration).unwrap().vault =
+        Rc::get_mut(&mut base.registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&base.home);
-        let source = crate::migration::Source {
+        let source = crate::source_registry::Source {
             profile: directory.join("profile"),
             core_home: directory.join("data"),
             legacy_service_home: directory.join("legacy"),
         };
         storage::private_dir(&source.profile).unwrap();
         storage::private_dir(&source.core_home).unwrap();
-        storage::write(&source.core_home.join("projects.json"), &json!([])).unwrap();
-        base.migration
-            .attach(source.clone(), "fixture", None)
-            .unwrap();
-        base.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":base.identity.generation,"source":source})).unwrap(),"fixture",&[],&base.journal).unwrap();
+
+        base.registry.register_fixture(&source);
         base.slots
             .borrow_mut()
             .get_mut("project")
@@ -418,10 +415,10 @@ async fn stored_credentials_only_enter_private_core_apply_and_never_application_
         let read = f.call("areal/server/modelConfiguration/read").await;
         let source = desired(&f.host,&f.session).unwrap().unwrap().source;
         let reference = "AREAL_CREDENTIAL_fixture";
-        f.host.migration.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
+        f.host.registry.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
             "expectedGeneration":f.host.identity.generation,"expectedRevision":0,
             "slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"value":"synthetic-model-application-key"}),
-            &f.host.identity.generation,&f.host.migration).await.unwrap();
+            &f.host.identity.generation,&f.host.registry).await.unwrap();
         let launch = inputs(&f.host,"project").unwrap();
         let config = crate::launch::config_inputs(&f.host.home,&launch,&BTreeMap::new());
         let mut current = areal_config::models::read(&config,&[reference.into()]).unwrap();
@@ -525,10 +522,10 @@ impl Fixture {
         f
     }
     async fn add_setup(&self, provider: &str, source: Option<String>) {
-        let mut op = crate::migration::setup::tests::commit(&self.host.migration);
+        let mut op = crate::source_registry::setup::tests::commit(&self.host.registry);
         op.provider_id = provider.into();
         op.source_id = source;
-        self.host.migration.commit_setup(op).await.unwrap();
+        self.host.registry.commit_setup(op).await.unwrap();
     }
     async fn check_setup(&mut self, revision: &str) -> Result<()> {
         let host = self.host.clone();
@@ -548,7 +545,7 @@ async fn setup_r1_hot_apply_isolates_foreign_and_disabled_providers() {
         .run_until(async {
             let mut f = Fixture::with_setup().await;
             let b = desired(&f.host, &f.session).unwrap().unwrap().source;
-            let a = crate::migration::setup::tests::source(&f.host.migration);
+            let a = crate::source_registry::setup::tests::source(&f.host.registry);
             f.add_setup("prov_a", Some(a)).await;
             f.add_setup("unused", Some(b.clone())).await;
             f.add_setup("prov_b", Some(b)).await;
@@ -620,7 +617,7 @@ async fn setup_r1_hot_apply_propagates_vault_error() {
                 .unwrap()
                 .document
                 .revision;
-            f.host.migration.vault.locked.set(true);
+            f.host.registry.vault.locked.set(true);
             let err = f.check_setup(&revision).await.unwrap_err();
             assert_eq!(
                 err.downcast_ref::<crate::wire::Error>().unwrap().code,

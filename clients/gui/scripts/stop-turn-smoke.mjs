@@ -301,33 +301,26 @@ const snapshot = () => readHostSnapshot(page);
 const nativeLifecycle = () =>
   page.evaluate(async () => (await window.arealDesktop.nativeState()).lifecycle);
 async function acceptedCompletionReads(projectId, threadId, completionId) {
-  const imports = join(env.AREAL_HARNESS_SERVICE_HOME, "host/imports");
-  const migrations = await readdir(imports).catch((error) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  const sources = (
-    await Promise.all(
-      migrations.map(async (name) => {
-        const record = await readFile(join(imports, name, "record.json"), "utf8")
-          .then(JSON.parse)
-          .catch((error) => {
-            if (error.code === "ENOENT") return null;
-            throw error;
-          });
-        return record?.phase === "committed" && record.source?.profile === env.AREAL_GUI_USER_DATA
-          ? record.sourceId
-          : null;
-      }),
-    )
-  ).filter(Boolean);
-  assert.equal(new Set(sources).size, 1, "Fixture profile has one committed Host source");
+  const { HostClient } = require("@areal/client/node");
+  const client = new HostClient();
+  let source;
+  try {
+    await client.connect(env.AREAL_HARNESS_SERVICE_HOME);
+    source = await client.sourceState({
+      profile: env.AREAL_GUI_USER_DATA,
+      coreHome: env.AREAL_CORE_HOME,
+      legacyServiceHome: env.AREAL_HARNESS_SERVICE_HOME,
+    });
+    assert.ok(source?.sourceId, "Fixture profile has a published Host source");
+  } finally {
+    client.close();
+  }
   const params = {
     completionId,
     operation: "readThread",
     projectId,
     read: true,
-    sourceId: sources[0],
+    sourceId: source.sourceId,
     threadId,
   };
   const digest = createHash("sha256")

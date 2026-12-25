@@ -16,7 +16,7 @@ import {
 } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession } = require("@areal/client/gui-source");
+const { GuiSourceSession } = require("@areal/client/desktop-source");
 const { HostClient } = require("@areal/client/node");
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 const { readOfflineHostReceipt } = require("../scripts/support/host-cleanup.cjs");
@@ -84,13 +84,13 @@ async function until(check, message) {
   }
 }
 try {
-  // 已存在的项目目录必须进入导入流程，即便目录文件内容为空。首次登记只接受全新来源。
+  // 已有项目目录必须原样保留，即便目录文件内容为空。首次登记只接受全新来源。
   const catalog = join(source.coreHome, "projects.json");
   await writeFile(catalog, "[]", { mode: 0o600 });
-  await assert.rejects(owner.init({ deferCredentials: true }), { code: "migrationPending" });
+  await assert.rejects(owner.publish(), { code: "migrationPending" });
   assert.equal(await readFile(catalog, "utf8"), "[]");
   await rename(catalog, join(root, "original-projects.json"));
-  await owner.init({ deferCredentials: true });
+  await owner.publish();
   assert.ok(owner.sourceId);
   hostPid = owner.client.identity.pid;
   assert.deepEqual(await owner.client.activity(), {

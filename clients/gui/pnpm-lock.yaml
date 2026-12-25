@@ -234,9 +234,6 @@ importers:
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
-      electron:
-        specifier: 44.9.3
-        version: 44.9.3
       esbuild:
         specifier: 0.25.12
         version: 0.25.12

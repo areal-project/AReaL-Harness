@@ -368,7 +368,7 @@ impl Connections {
             .context("FORBIDDEN")?
             .source
             .clone();
-        host.migration.source_profile(&source)?;
+        host.registry.source_profile(&source)?;
         let input = &params["params"];
         match call {
             "workspace.resolve" => {
@@ -777,14 +777,12 @@ mod tests {
         tokio::task::LocalSet::new().run_until(async {
             tokio::time::timeout(Duration::from_secs(10),async {
                 let root=tempfile::tempdir().unwrap();let mut host=super::super::super::schedules::tests::fixture(root.path());
-                Rc::get_mut(&mut host.migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
+                Rc::get_mut(&mut host.registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
                 host.bin=root.path().join("resources/core/bin");storage::private_dir(&host.bin).unwrap();
                 std::fs::write(host.bin.join("areal"),b"fixture").unwrap();std::fs::write(root.path().join("resources/app.asar"),b"fixture").unwrap();
-                let source=crate::migration::Source{profile:root.path().join("profile"),core_home:root.path().join("gui-core"),legacy_service_home:root.path().join("gui-services")};
+                let source=crate::source_registry::Source{profile:root.path().join("profile"),core_home:root.path().join("gui-core"),legacy_service_home:root.path().join("gui-services")};
                 for path in [&source.profile,&source.core_home,&source.legacy_service_home]{storage::private_dir(path).unwrap();}
-                storage::write(&source.core_home.join("projects.json"),&json!([])).unwrap();host.migration.attach(source.clone(),"fixture",None).unwrap();
-                let imported=host.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":source})).unwrap(),"fixture",&[],&host.journal).unwrap();assert_eq!(imported["kind"],"ready");
-                let source_id=host.migration.source(source.clone(),&[]).unwrap()["sourceId"].as_str().unwrap().to_owned();
+                let source_id = host.registry.register_fixture(&source);
                 let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let registration=host.slots.borrow()["project"].registration.clone();
                 let service=Service{identity:areal_protocol::service::Identity{protocol_version:1,service_id:"fixture-core".into(),generation:"generation".into(),workspace:registration.workspace,data_dir:registration.data_dir,config_fingerprint:"fixture".into()},owner:Some(host.owner()),endpoint:format!("ws://{}/",listener.local_addr().unwrap()),web_url:String::new(),auth_file:root.path().join("auth.json"),log_file:root.path().join("core.log"),host_pid:1,core_pid:2,state:State::Ready};

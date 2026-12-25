@@ -144,7 +144,7 @@ export async function startWebWorkbenchHost({
   }
   // 用隔离环境变量直接启动真实 Host 并开启本机 loopback Web 入口，不拉起 Electron。
   await execFileAsync(binary, ["web", "--json"], { env, timeout: 30_000 });
-  const { GuiSourceSession } = require("@areal/client/gui-source");
+  const { GuiSourceSession } = require("@areal/client/desktop-source");
   const session = new GuiSourceSession({
     binary,
     home: env.AREAL_HARNESS_SERVICE_HOME,

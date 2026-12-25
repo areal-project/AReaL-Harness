@@ -134,8 +134,6 @@ class SharedCoreBackend {
     this.restarting = false;
     /** @type {{version:string,digest:string,target:import("@areal/client/node").HostTarget}|undefined} */
     this.runtimeUpdate = undefined;
-    /** @type {Set<Promise<void>>} */
-    this.handoffs = new Set();
     this.initializing = false;
     /** @type {Promise<void>|undefined} */
     this.archiving = undefined;
@@ -196,7 +194,7 @@ class SharedCoreBackend {
     original?.close();
   }
   /**
-   * @param {InstanceType<typeof import('@areal/client/gui-source').GuiSourceSession>} source
+   * @param {InstanceType<typeof import('@areal/client/desktop-source').GuiSourceSession>} source
    * @param {Record<string,unknown>} options
    * @param {import('@areal/client/node').HostTarget|undefined} previousTarget
    */
@@ -493,8 +491,7 @@ class SharedCoreBackend {
       this.setStartupStage("prerequisites");
       await this.prerequisiteCheck({ app: { isPackaged: this.app.isPackaged === true } });
     }
-    // 初次旧凭据导入仍由持有原单实例和 safeStorage 的 Main 完成。
-    const { GuiSourceSession } = require("@areal/client/gui-source");
+    const { GuiSourceSession } = require("@areal/client/desktop-source");
     const rawSource = {
       profile: options.guiProfile,
       coreHome: this.home,
@@ -504,7 +501,6 @@ class SharedCoreBackend {
       binary,
       home: options.hostHome,
       source: rawSource,
-      encryption: require("electron").safeStorage,
       singletonHeld: true,
       requireAttached: true,
     });
@@ -521,17 +517,8 @@ class SharedCoreBackend {
       // 在发出任何 workbench 请求前核验暂存和旧版 Host 身份。
       // 无法安全映射到应用包路径时省略 binary，由已附着的 Host 使用自身 Core。
       source.options.binary = await this.desktopOwner.authoritativeExecutable(binary);
-      // 凭据交接等后续步骤也可能报 migrationPending，只有来源登记失败才允许备份。
       try {
-        await source.init({ deferCredentials: true });
-        const handoff = source.migrating;
-        if (handoff) {
-          this.handoffs.add(handoff);
-          void handoff.then(
-            () => this.handoffs.delete(handoff),
-            () => this.handoffs.delete(handoff),
-          );
-        }
+        await source.publish();
       } catch (error) {
         if (desktopError(error).code === "migrationPending") {
           const pending = await lstat(this.home).catch(() => undefined);
@@ -736,7 +723,6 @@ class SharedCoreBackend {
       this.connecting ||
       this.initializing ||
       this.archiving ||
-      this.handoffs.size ||
       this.hostStopInFlight ||
       this.restarting;
     if (changing()) return "blocked";
@@ -1049,9 +1035,6 @@ class SharedCoreBackend {
     );
     if (view === this.latestLifecycle && status.operation) await this.presentLifecycle(status);
     return this.lifecycleProjection();
-  }
-  async completeApplicationQuit() {
-    await Promise.all(this.handoffs);
   }
   async releaseWhenUnused() {
     const target = this.desktopOwner.target;

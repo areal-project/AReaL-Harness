@@ -356,7 +356,7 @@ struct Host {
     stop_admission: StopAdmission,
     changes: watch::Sender<u64>,
     exit: Notify,
-    migration: Rc<crate::migration::Migration>,
+    registry: Rc<crate::source_registry::SourceRegistry>,
     journal: crate::journal::Journal,
     remote: crate::remote_state::RemoteState,
     gateway: gateway_owner::Gateway,
@@ -396,7 +396,6 @@ impl Slot {
 struct ConnectionGuard {
     host: Rc<Host>,
     id: String,
-    socket: std::os::fd::RawFd,
 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
@@ -413,7 +412,6 @@ impl Drop for ConnectionGuard {
             .gateway
             .workbench
             .disconnect_connection(&self.host, &self.id);
-        self.host.migration.disconnect(&self.id);
         let _ = self.host.journal.disconnect(&self.id);
         self.host.remote.disconnect(&self.id);
     }
@@ -756,16 +754,16 @@ async fn run_local_mode_inner(
             Slot::imported(registration),
         );
     }
-    let mut migration = crate::migration::Migration::new(&home)?;
+    let mut registry = crate::source_registry::SourceRegistry::new(&home)?;
     #[cfg(test)]
     if tests::SETUP_VAULT
         .try_with(|root| root == &home)
         .unwrap_or(false)
     {
-        migration.vault = crate::vault::Vault::isolated_files(&home);
+        registry.vault = crate::vault::Vault::isolated_files(&home);
     }
-    migration.vault.hold_owner(lock.clone(), &identity, &token);
-    if migration.recover_setups().is_err() {
+    registry.vault.hold_owner(lock.clone(), &identity, &token);
+    if registry.recover_setups().is_err() {
         crate::fault_events::record_and_log(
             "providerSetupUnknown",
             "host.startup",
@@ -774,7 +772,7 @@ async fn run_local_mode_inner(
             true,
         );
     }
-    for registration in migration.published()? {
+    for registration in registry.published()? {
         if slots
             .get(&registration.project_id)
             .is_some_and(|s| s.registration != registration)
@@ -838,7 +836,7 @@ async fn run_local_mode_inner(
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        migration: migration.into(),
+        registry: registry.into(),
         journal,
         remote,
         gateway: gateway_owner::Gateway::default(),
@@ -1096,7 +1094,7 @@ async fn run_local_mode_inner(
         );
     }
     // 系统凭据调用可能仍在等待用户；不能先释放 Host 锁而允许第二写者启动。
-    host.migration.vault.close().await;
+    host.registry.vault.close().await;
     if orphaned {
         let _ = discovery_guard.cleanup();
         return Ok(HostExit::Stopped);
@@ -1369,7 +1367,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
         credentials.uid() == unsafe { libc::geteuid() },
         "unauthorized peer"
     );
-    let socket = std::os::fd::AsRawFd::as_raw_fd(&stream);
+
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
     let value = tokio::time::timeout(Duration::from_secs(10), wire::read(&mut reader))
@@ -1455,7 +1453,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let connection = ConnectionGuard {
         host: host.clone(),
         id: uuid::Uuid::new_v4().to_string(),
-        socket,
     };
     host.clients.borrow_mut().insert(
         connection.id.clone(),
@@ -1472,9 +1469,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     let mut gateway_subscription: Option<(String, String, u64, Value)> = None;
     let mut frontend_events: Option<tokio::sync::mpsc::Receiver<Value>> = None;
     let mut frame_bytes = Vec::new();
-    let (credential_results, mut credential_responses) =
-        tokio::sync::mpsc::unbounded_channel::<Value>();
-    let mut credential_requests = 0usize;
     let (local_results, mut local_responses) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let mut local_in_flight = 0usize;
     loop {
@@ -1490,10 +1484,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let events=browser.as_ref().unwrap().subscriptions.borrow_mut().poll(&host)?;
                 for event in events{write_local_frame(&mut writer,&json!({"version":1,"method":event["event"],"params":event}),frame_limit).await?;}
             }
-            response=credential_responses.recv(), if credential_requests > 0 => {
-                credential_requests -= 1;
-                write_local_frame(&mut writer,&response.context("credential response task ended")?,frame_limit).await?;
-            },
             response=local_responses.recv(), if local_in_flight > 0 => {
                 local_in_flight -= 1;
                 write_local_frame(&mut writer,&response.context("local response task ended")?,frame_limit).await?;
@@ -1509,13 +1499,13 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                             error("forbidden", "providerSetupV1 negotiation required"));
                         if request.method == "setup.receipt" {
                             let query: areal_protocol::host::LocalSetupReceiptParams = serde_json::from_value(request.params)?;
-                            return host.migration.setup_receipt(&query.request_id);
+                            return host.registry.setup_receipt(&query.request_id);
                         }
                         let input: areal_protocol::host::LocalSetupCommitParams = serde_json::from_value(request.params)
                             .map_err(|_| error("invalidRequest","invalid setup parameters"))?;
                         host.generation(&input.expected_generation)?;
                         host.admission()?;
-                        let result = host.migration.commit_setup(input).await;
+                        let result = host.registry.commit_setup(input).await;
                         host.changed();
                         result
                     }.await;
@@ -1571,37 +1561,6 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                     let mut local=gateway_owner::LocalSession::new(host.clone(),connection.id.clone())?;
                     let reply=Box::pin(local.unix_browser(request)).await;
                     write_local_frame(&mut writer,&reply,frame_limit).await?;
-                    continue;
-                }
-                if request.version == VERSION && !request.id.is_empty() && request.method == "gui.importSecret" {
-                    let admitted = (|| -> Result<crate::migration::ImportSecret> {
-                        host.validate_client_state(&request.method, &request.params)?;
-                        let input: crate::migration::ImportSecret = serde_json::from_value(request.params)?;
-                        host.generation(&input.expected_generation)?;
-                        Ok(input)
-                    })();
-                    match admitted {
-                        Ok(input) => {
-                            let owned = host.clone();
-                            let connection_id = connection.id.clone();
-                            let mut task = Box::pin(async move {
-                                let result = owned.migration.import_secret_async(input, &connection_id).await;
-                                owned.changed();
-                                match result { Ok(value) => json!({"version":VERSION,"id":request.id,"result":value}), Err(error) => json!({"version":VERSION,"id":request.id,"error":local_command_error(&error)}) }
-                            });
-                            // 先完成槽准入再读取下一帧；重复请求直接返回原 pending，不积累等待任务。
-                            match futures_util::poll!(task.as_mut()) {
-                                std::task::Poll::Ready(response) => write_local_frame(&mut writer,&response,frame_limit).await?,
-                                std::task::Poll::Pending => {
-                                    credential_requests += 1;
-                                    let responses = credential_results.clone();
-                                    // 断连不取消已受理的独立槽；Host 持有原回执直到结算。
-                                    tokio::task::spawn_local(async move { let _ = responses.send(task.await); });
-                                }
-                            }
-                        }
-                        Err(error) => write_local_frame(&mut writer,&json!({"version":VERSION,"id":request.id,"error":local_command_error(&error)}),frame_limit).await?,
-                    }
                     continue;
                 }
                 if request.version == VERSION
@@ -1747,7 +1706,7 @@ impl Host {
             .collect())
     }
     fn client_operation(&self, id: &str) -> Result<Option<Value>> {
-        if let Some(receipt) = self.migration.operation(id)? {
+        if let Some(receipt) = self.registry.operation(id)? {
             return Ok(Some(receipt));
         }
         if let Some(receipt) = self.journal.operation(id)? {
@@ -1779,8 +1738,6 @@ impl Host {
             }
             if let Some(receipt) = self.client_operation(id)? {
                 let same = receipt["method"] == method
-                    || (method == "gui.retirementConfirm"
-                        && receipt["method"] == "gui.retirementPrepare")
                     || (method.starts_with("journal.")
                         && receipt["method"]
                             .as_str()
@@ -1804,8 +1761,8 @@ impl Host {
         self.validate_client_state(method, &params)?;
         match method {
             "gui.registerSource" => {
-                let input: crate::migration::Import = serde_json::from_value(params)?;
-                let result = self.migration.register_source(input)?;
+                let input: crate::source_registry::RegisterSource = serde_json::from_value(params)?;
+                let result = self.registry.register_source(input)?;
                 self.changed();
                 Ok(result)
             }
@@ -1813,82 +1770,11 @@ impl Host {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Query {
-                    source: crate::migration::Source,
+                    source: crate::source_registry::Source,
                 }
                 let input: Query = serde_json::from_value(params)?;
                 let registrations = self.registrations();
-                self.migration.source(input.source, &registrations)
-            }
-            "gui.attachSource" => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Attach {
-                    source: crate::migration::Source,
-                }
-                let input: Attach = serde_json::from_value(params)?;
-                self.migration
-                    .attach(input.source, &connection.id, Some(connection.socket))
-            }
-            "gui.import" => {
-                let input: crate::migration::Import = serde_json::from_value(params)?;
-                self.generation(&input.expected_generation)?;
-                let existing = self.registrations();
-                let result =
-                    self.migration
-                        .import(input, &connection.id, &existing, &self.journal)?;
-                for registration in self.migration.published()? {
-                    let mut slots = self.slots.borrow_mut();
-                    if slots
-                        .get(&registration.project_id)
-                        .is_some_and(|s| s.registration != registration)
-                    {
-                        return Err(error(
-                            "migrationConflict",
-                            "committed import conflicts with current registration",
-                        ));
-                    }
-                    slots
-                        .entry(registration.project_id.clone())
-                        .or_insert_with(|| Slot::imported(registration));
-                }
-                self.import_schedules(&self.registrations())?;
-                self.schedules.wake.notify_one();
-                self.changed();
-                Ok(result)
-            }
-            "gui.importStatus" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase", deny_unknown_fields)]
-                struct Query {
-                    migration_id: String,
-                }
-                self.migration
-                    .status(&serde_json::from_value::<Query>(params)?.migration_id)
-            }
-            #[cfg(test)]
-            "gui.importSecret" => {
-                let input: crate::migration::ImportSecret = serde_json::from_value(params)?;
-                self.generation(&input.expected_generation)?;
-                self.migration.import_secret(input, &connection.id)
-            }
-            "gui.retirementPrepare" => {
-                let input: crate::migration::retirement::Prepare = serde_json::from_value(params)?;
-                self.generation(&input.expected_generation)?;
-                self.migration.retirement_prepare(input, &connection.id)
-            }
-            "gui.retirementConfirm" => {
-                let input: crate::migration::retirement::Confirm = serde_json::from_value(params)?;
-                self.generation(&input.expected_generation)?;
-                self.migration.retirement_confirm(input, &connection.id)
-            }
-            "gui.retirementStatus" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase", deny_unknown_fields)]
-                struct Query {
-                    migration_id: String,
-                }
-                self.migration
-                    .retirement_status(&serde_json::from_value::<Query>(params)?.migration_id)
+                self.registry.source(input.source, &registrations)
             }
             "journal.read" | "journal.prepare" | "journal.commit" => {
                 let project = if method == "journal.commit" {
@@ -1910,7 +1796,7 @@ impl Host {
                     if !self.slots.borrow().contains_key(&id) {
                         return Err(error("projectNotFound", "project is not published"));
                     }
-                    if self.migration.unpublished_reserved(&id)? {
+                    if self.registry.unpublished_reserved(&id)? {
                         return Err(error(
                             "migrationPending",
                             "project is reserved by an unpublished GUI import",
@@ -1919,11 +1805,11 @@ impl Host {
                 }
                 self.journal.dispatch(method, params, &connection.id)
             }
-            "vault.read" | "vault.replace" => self.migration.vault.dispatch(
+            "vault.read" | "vault.replace" => self.registry.vault.dispatch(
                 method,
                 params,
                 &self.identity.generation,
-                &self.migration,
+                &self.registry,
             ),
             "remote.gateway.state" => {
                 let source = params["sourceId"]
@@ -1935,9 +1821,7 @@ impl Host {
                 ensure!(params == json!({}), "invalid gateway status parameters");
                 Ok(self.gateway.status())
             }
-            "remote.gateway.handoff" => {
-                self.remote.handoff(params, &self.identity, &self.migration)
-            }
+            "remote.gateway.handoff" => self.remote.handoff(params, &self.identity, &self.registry),
             "remote.read" | "remote.replace" | "remote.gateway.replace" | "remote.acquire" => {
                 let projects = if method == "remote.read" {
                     Vec::new()
@@ -1946,18 +1830,18 @@ impl Host {
                         .as_str()
                         .ok_or_else(|| error("invalidRequest", "sourceId is required"))?;
                     let current = self.registrations();
-                    self.migration.remote_projects(source, &current)?
+                    self.registry.remote_projects(source, &current)?
                 };
                 let result = self.remote.dispatch(
                     method,
                     params,
                     &connection.id,
                     &self.identity.generation,
-                    &self.migration,
+                    &self.registry,
                     &projects,
                 )?;
                 if method == "remote.gateway.replace" {
-                    let snapshot = self.remote.snapshot(&self.migration)?;
+                    let snapshot = self.remote.snapshot(&self.registry)?;
                     self.gateway.refresh_config(&snapshot["config"]);
                 }
                 Ok(result)
@@ -2132,7 +2016,7 @@ impl Host {
             .iter()
             .map(|id| self.project_status_snapshot(id))
             .collect();
-        for (registration, migration_id) in self.migration.pending_projects().unwrap_or_default() {
+        for (registration, migration_id) in self.registry.pending_projects().unwrap_or_default() {
             if projects
                 .iter()
                 .any(|p| p.registration.project_id == registration.project_id)
@@ -2274,7 +2158,7 @@ impl Host {
             inputs.options.config.as_deref(),
         ]
         .into_iter()
-        .all(|path| crate::migration::shared_config(&self.home, &inputs.config_home, path))
+        .all(|path| crate::source_registry::shared_config(&self.home, &inputs.config_home, path))
     }
     fn project_uses_shared_config(&self, registration: &ProjectRegistration) -> bool {
         use std::os::unix::fs::MetadataExt;
@@ -2537,7 +2421,7 @@ impl Host {
                 .profile
                 .as_deref()
                 .map(|profile| {
-                    self.migration
+                    self.registry
                         .navigation_source_id(std::path::Path::new(profile))
                 })
                 .transpose()?
@@ -2587,7 +2471,7 @@ impl Host {
             if method == "remote.gateway.handoff" {
                 return self
                     .remote
-                    .handoff_async(params, &self.identity, &self.migration)
+                    .handoff_async(params, &self.identity, &self.registry)
                     .await;
             }
             let projects = if method == "remote.read" {
@@ -2597,7 +2481,7 @@ impl Host {
                     .as_str()
                     .ok_or_else(|| error("invalidRequest", "sourceId is required"))?;
                 let current = self.registrations();
-                self.migration.remote_projects(source, &current)?
+                self.registry.remote_projects(source, &current)?
             };
             let result = self
                 .remote
@@ -2606,33 +2490,22 @@ impl Host {
                     params,
                     &connection.id,
                     &self.identity.generation,
-                    &self.migration,
+                    &self.registry,
                     &projects,
                 )
                 .await?;
             if method == "remote.gateway.replace" {
-                let snapshot = self.remote.snapshot_async(&self.migration).await?;
+                let snapshot = self.remote.snapshot_async(&self.registry).await?;
                 self.gateway.refresh_config(&snapshot["config"]);
             }
-            return Ok(result);
-        }
-        if method == "gui.importSecret" {
-            self.validate_client_state(method, &params)?;
-            let input: crate::migration::ImportSecret = serde_json::from_value(params)?;
-            self.generation(&input.expected_generation)?;
-            let result = self
-                .migration
-                .import_secret_async(input, &connection.id)
-                .await?;
-            self.changed();
             return Ok(result);
         }
         if method == "vault.read" || method == "vault.replace" {
             self.validate_client_state(method, &params)?;
             return self
-                .migration
+                .registry
                 .vault
-                .dispatch_async(method, params, &self.identity.generation, &self.migration)
+                .dispatch_async(method, params, &self.identity.generation, &self.registry)
                 .await;
         }
         if method.starts_with("gui.")
@@ -2654,7 +2527,7 @@ impl Host {
                 serde_json::from_value(params.clone()).context("INVALID_PARAMS")?;
             let profile = std::fs::canonicalize(&input.profile)?;
             let source = self
-                .migration
+                .registry
                 .navigation_source_id(&profile)?
                 .context("FORBIDDEN")?;
             let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
@@ -2816,13 +2689,13 @@ impl Host {
                         json!({"operation":self.reconcile_update(&query.request_id).await?}),
                     );
                 }
-                if let Some(operation) = self.migration.operation_async(&query.request_id).await? {
+                if let Some(operation) = self.registry.operation(&query.request_id)? {
                     return Ok(json!({"operation":operation}));
                 }
                 Ok(
-                    json!({"operation":match self.migration.vault.operation_async(&query.request_id, &self.migration).await? {
+                    json!({"operation":match self.registry.vault.operation_async(&query.request_id, &self.registry).await? {
                         Some(receipt) => Some(receipt),
-                        None => match self.remote.operation_async(&query.request_id, &self.migration).await? {
+                        None => match self.remote.operation_async(&query.request_id, &self.registry).await? {
                             Some(receipt) => Some(receipt),
                             None => match self.client_operation(&query.request_id)? { Some(receipt) => Some(receipt), None => self.reconcile(&query.request_id).await? }
                         }
@@ -2884,7 +2757,7 @@ impl Host {
             "invalidRequest: state must be outside workspace"
         );
         crate::space::validate_workspace(&self.home, &r.workspace)?;
-        self.migration
+        self.registry
             .validate_registration(r, &self.registrations())?;
         ensure!(
             !input.bind_existing || input.registration.default_binding,
@@ -2920,7 +2793,7 @@ impl Host {
             "reserved schedule workspace"
         );
         let mut slots = self.slots.borrow_mut();
-        self.migration
+        self.registry
             .check_registration_reservations(&r, slots.values().map(|s| &s.registration))?;
         for slot in slots.values() {
             let other = &slot.registration;
@@ -3422,7 +3295,7 @@ impl Host {
             ));
         }
         if scheduled || live.is_some() {
-            self.migration.assert_scheduling_available(
+            self.registry.assert_scheduling_available(
                 &self.slots.borrow()[&input.project_id].registration,
             )?;
         }
@@ -3524,7 +3397,7 @@ impl Host {
         self.changed();
     }
     async fn ensure_inner(&self, input: &Ensure) -> Result<Value> {
-        if self.migration.unpublished_reserved(&input.project_id)? {
+        if self.registry.unpublished_reserved(&input.project_id)? {
             return Err(error(
                 "migrationBlocked",
                 "project is reserved by an unpublished GUI import",
@@ -3656,13 +3529,13 @@ impl Host {
             if external_config && matches!(registration.source, crate::ProjectSource::Cli) {
                 None
             } else {
-                self.migration.credential_source(&registration)?
+                self.registry.credential_source(&registration)?
             };
         let project_bound = bound_source.is_some();
         let credential_source = match bound_source {
             Some(source) => Some(source),
             None => self
-                .migration
+                .registry
                 .fallback_credential_source(&registration, uses_shared_host_config)?,
         };
         if let crate::ProjectSource::Gui { .. } = registration.source
@@ -3677,7 +3550,7 @@ impl Host {
             &mut inputs.credential_names,
         );
         if let Some(source) = &credential_source
-            && self.migration.vault.subscription_owner(source)?.is_some()
+            && self.registry.vault.subscription_owner(source)?.is_some()
             && !inputs
                 .credential_names
                 .iter()
@@ -3699,7 +3572,7 @@ impl Host {
         let provider_inputs = launch::config_inputs(&self.home, &inputs, &BTreeMap::new());
         let bindings = || {
             if uses_shared_host_config {
-                self.migration
+                self.registry
                     .provider_bindings(&provider_inputs, credential_source.as_deref())
             } else {
                 Ok(Default::default())
@@ -3713,7 +3586,7 @@ impl Host {
         for name in &inputs.credential_names {
             if let Some(slot) = providers.slots.get(name) {
                 if !overrides.contains_key(name) {
-                    match slot.read(&self.migration.vault).await {
+                    match slot.read(&self.registry.vault).await {
                         Ok(value) => {
                             imported_credentials
                                 .insert(name.clone(), value.as_str().map(str::to_owned));
@@ -3750,7 +3623,7 @@ impl Host {
                     continue;
                 }
                 let credential_slot = crate::vault::Slot::model(source, name);
-                if self.migration.vault.slot_in_flight(&credential_slot) {
+                if self.registry.vault.slot_in_flight(&credential_slot) {
                     issues.insert(name.clone(), "storageBusy");
                     deferred_credentials.insert(name.clone());
                     continue;
@@ -3763,7 +3636,7 @@ impl Host {
             futures_util::future::join_all(pending_credentials.into_iter().map(
                 |(source, name)| async move {
                     let outcome = self
-                        .migration
+                        .registry
                         .credential_for_source_async(&source, &name)
                         .await;
                     (name, outcome)

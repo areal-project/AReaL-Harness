@@ -1,3 +1,4 @@
+import { seedHostPublication } from "./support/host-publication.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -11,7 +12,7 @@ import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceAdapter, GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+const { GuiSourceSession } = require("@areal/client/desktop-source");
 const { HostClient } = require("@areal/client/node");
 import { nativeRecoverySnapshot } from "./support/native-recovery-observation.mjs";
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -28,8 +29,8 @@ const home = join(root, "host");
 const user = join(root, "user");
 const workspace = join(root, "cli-workspace");
 const guiWorkspace = join(root, "gui-workspace");
-const cliProject = { id: "aaaaaaaaaaaaaaaaaaaaaaaa", root: workspace };
-const cliData = join(source.coreHome, cliProject.id, "state");
+const aliasId = "aaaaaaaaaaaaaaaaaaaaaaaa";
+const cliData = join(source.coreHome, aliasId, "state");
 const cliScratch = join(root, "cli-scratch");
 for (const path of [home, user, workspace, guiWorkspace, cliScratch, ...Object.values(source)])
   await mkdir(path, { mode: 0o700 });
@@ -78,15 +79,21 @@ try {
   );
   const cliConfig = join(user, "cli.toml");
   await writeFile(cliConfig, 'schema_version=1\n[model]\nname="cli-fixture"\n', { mode: 0o600 });
+  await seedHostPublication(home, source, [
+    { projectId: "original-cli-project", workspace, aliasId },
+  ]);
   await cli.connectOrStart(home, binary);
   hostPid = cli.identity.pid;
-  await cli.registerProject(randomUUID(), {
-    projectId: "original-cli-project",
-    workspace,
-    dataDir: cliData,
-    source: { kind: "cli" },
-    defaultBinding: true,
-  });
+  assert.deepEqual(
+    (await cli.listProjects()).projects.find((item) => item.projectId === "original-cli-project"),
+    {
+      projectId: "original-cli-project",
+      workspace,
+      dataDir: cliData,
+      source: { kind: "cli" },
+      defaultBinding: true,
+    },
+  );
   const cliStarted = await cli.ensureProject(randomUUID(), "original-cli-project", {
     workspace,
     cwd: workspace,
@@ -108,19 +115,7 @@ try {
       sandbox_profile: "native",
     },
   });
-  await writeFile(join(source.coreHome, "projects.json"), JSON.stringify([cliProject]), {
-    mode: 0o600,
-  });
-  const imported = await new GuiSourceAdapter({
-    source,
-    hostHome: home,
-    singletonHeld: true,
-  }).import(requestIdFor(JSON.stringify(source)), { publishOnly: true });
-  assert.ok(
-    imported.kind === "ready" || imported.sourcePublished === true,
-    `unexpected import result: ${JSON.stringify(imported)}`,
-  );
-  await owner.init({ deferCredentials: true });
+  await owner.publish();
   const launch = await owner.prepareNative(
     {
       binary,
@@ -155,7 +150,7 @@ try {
   assert.equal(snapshot.generation, cli.generation);
   const foreign = snapshot.projects.find((project) => project.workspace === workspace);
   assert.equal(foreign?.projectId, "original-cli-project");
-  assert.equal(foreign.alias?.projectId, cliProject.id);
+  assert.equal(foreign.alias?.projectId, aliasId);
   assert.equal(foreign.serviceGeneration, cliStarted.service.generation);
   const gui = snapshot.projects.find(
     (project) => project.workspace === guiWorkspace && project.alias?.projectId === alias,

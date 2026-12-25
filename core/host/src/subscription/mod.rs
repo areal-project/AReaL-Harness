@@ -4,7 +4,7 @@ mod login;
 #[cfg(test)]
 mod tests;
 
-use crate::{migration::Migration, vault::Vault};
+use crate::{source_registry::SourceRegistry, vault::Vault};
 use account::AccountDirectory;
 use anyhow::Result;
 use serde_json::Value;
@@ -18,8 +18,8 @@ struct SourceAccounts {
 }
 
 impl SourceAccounts {
-    fn read(vault: &Vault, source: &str, migration: &Migration) -> Result<Self> {
-        let (revision, value) = vault.subscription_account(source, migration)?;
+    fn read(vault: &Vault, source: &str, registry: &SourceRegistry) -> Result<Self> {
+        let (revision, value) = vault.subscription_account(source, registry)?;
         Ok(Self {
             revision: VaultRevision(revision),
             directory: if value.is_null() {
@@ -30,14 +30,14 @@ impl SourceAccounts {
         })
     }
 
-    async fn read_async(vault: &Vault, source: &str, migration: &Migration) -> Result<Self> {
+    async fn read_async(vault: &Vault, source: &str, registry: &SourceRegistry) -> Result<Self> {
         let (revision, value) = vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionAccount {
                     source_id: source.to_owned(),
                     provider_id: "openai".into(),
                 },
-                migration,
+                registry,
             )
             .await?;
         Ok(Self {
@@ -94,7 +94,7 @@ struct Runtime {
     affinity: affinity::Affinity,
 }
 pub(crate) struct SourceSubscription {
-    migration: Rc<Migration>,
+    registry: Rc<SourceRegistry>,
     source: String,
     network: RefCell<Network>,
     oauth: RefCell<Rc<oauth::OAuth>>,
@@ -112,26 +112,26 @@ pub(crate) struct SourceSubscription {
 impl SourceSubscription {
     #[cfg(test)]
     pub(crate) fn load(
-        migration: Rc<Migration>,
+        registry: Rc<SourceRegistry>,
         source: String,
         network: Network,
     ) -> network::Result<Rc<Self>> {
-        SourceAccounts::read(&migration.vault, &source, &migration).map_err(Failure::storage)?;
-        Ok(Self::loaded(migration, source, network))
+        SourceAccounts::read(&registry.vault, &source, &registry).map_err(Failure::storage)?;
+        Ok(Self::loaded(registry, source, network))
     }
     pub(crate) async fn load_async(
-        migration: Rc<Migration>,
+        registry: Rc<SourceRegistry>,
         source: String,
         network: Network,
     ) -> network::Result<Rc<Self>> {
-        SourceAccounts::read_async(&migration.vault, &source, &migration)
+        SourceAccounts::read_async(&registry.vault, &source, &registry)
             .await
             .map_err(Failure::storage)?;
-        Ok(Self::loaded(migration, source, network))
+        Ok(Self::loaded(registry, source, network))
     }
-    fn loaded(migration: Rc<Migration>, source: String, network: Network) -> Rc<Self> {
+    fn loaded(registry: Rc<SourceRegistry>, source: String, network: Network) -> Rc<Self> {
         Rc::new(Self {
-            migration,
+            registry,
             source,
             oauth: RefCell::new(Rc::new(oauth::OAuth::new(network.clone()))),
             network: RefCell::new(network),
@@ -180,7 +180,7 @@ impl SourceSubscription {
         state.affinity.clear();
     }
     fn accounts(&self) -> network::Result<SourceAccounts> {
-        SourceAccounts::read(&self.migration.vault, &self.source, &self.migration)
+        SourceAccounts::read(&self.registry.vault, &self.source, &self.registry)
             .map_err(Failure::storage)
     }
     fn commit_pending(&self) -> network::Result<()> {
@@ -189,9 +189,9 @@ impl SourceSubscription {
         };
         self.check_epoch(pending.epoch)?;
         let receipt = self
-            .migration
+            .registry
             .vault
-            .operation(&pending.request_id, &self.migration)
+            .operation(&pending.request_id, &self.registry)
             .map_err(Failure::storage)?;
         if let Some(receipt) = receipt {
             if receipt["state"] == "completed" {
@@ -230,14 +230,14 @@ impl SourceSubscription {
             return Err(Failure::new("account_changed", "account"));
         }
         let receipt = self
-            .migration
+            .registry
             .vault
             .replace_subscription_account(
                 &self.source,
                 &pending.request_id,
                 pending.expected_revision,
                 pending.directory.encode(),
-                &self.migration,
+                &self.registry,
             )
             .map_err(Failure::storage)?;
         if receipt["state"] != "completed" {
@@ -381,14 +381,14 @@ impl SourceSubscription {
         let record = directory.active().clone();
         if !record.authenticated() {
             directory.replace_active(record.registration(false));
-            self.migration
+            self.registry
                 .vault
                 .replace_subscription_account(
                     &self.source,
                     &uuid::Uuid::new_v4().to_string(),
                     accounts.revision.0,
                     directory.encode(),
-                    &self.migration,
+                    &self.registry,
                 )
                 .map_err(Failure::storage)?;
             self.state.borrow_mut().failure = None;

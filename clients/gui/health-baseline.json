@@ -17,7 +17,7 @@
     "owner": "app/src packages ../../schemas"
   },
   "mainSourceLines": {
-    "value": 9848,
+    "value": 9815,
     "direction": "down",
     "owner": "app/src"
   },
@@ -146,7 +146,7 @@
     "app/src/core/legacy-desktop-recovery.cjs": 0,
     "app/src/core/legacy-service-cancel.cjs": 0,
     "app/src/core/lifecycle.cjs": 0,
-    "app/src/core/main.cjs": 830,
+    "app/src/core/main.cjs": 816,
     "app/src/core/mcp-apps-images.cjs": 0,
     "app/src/core/mcp-form-resources.cjs": 245,
     "app/src/core/menu-bar.cjs": 68,
@@ -191,7 +191,7 @@
     "app/src/core/proxy-relay.cjs": 0,
     "app/src/core/relay-legacy-guard.cjs": 0,
     "app/src/core/service-control.cjs": 0,
-    "app/src/core/service-client.cjs": 1101,
+    "app/src/core/service-client.cjs": 1093,
     "app/src/core/service-command-compatibility.cjs": 47,
     "app/src/core/service-config.cjs": 85,
     "app/src/core/service-connection.cjs": 0,
@@ -869,7 +869,7 @@
     "app/src/update/package-users.cjs": "Electron application update installation, Squirrel readiness and package occupancy"
   },
   "mainBusinessLines": {
-    "value": 5410,
+    "value": 5378,
     "direction": "down",
     "owner": "app/src"
   },

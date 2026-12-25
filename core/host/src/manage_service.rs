@@ -643,7 +643,7 @@ async fn save_plugin_credential(
     let short_ref = op_id.replace('-', "");
     let full_ref = format!("AREAL_CREDENTIAL_{short_ref}");
     let receipt = host
-        .migration
+        .registry
         .vault
         .dispatch_async(
             "vault.replace",
@@ -659,7 +659,7 @@ async fn save_plugin_credential(
                 "value": trimmed,
             }),
             &host.identity.generation,
-            &host.migration,
+            &host.registry,
         )
         .await?;
     ensure!(
@@ -707,7 +707,7 @@ async fn register_plugin_credentials(
                 if source == "host" {
                     return true;
                 }
-                host.migration
+                host.registry
                     .project_uses_source(reg, host.project_uses_shared_config(reg), source)
                     .unwrap_or(false)
             })

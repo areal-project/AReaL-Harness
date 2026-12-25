@@ -414,7 +414,7 @@ async function runInternalGuiSourceServer(metaFile, errorFile, configJson) {
   try {
     const cfg = JSON.parse(configJson);
     const require = createRequire(join(GUI_ROOT, "app/package.json"));
-    const { GuiSourceSession } = require("@areal/client/gui-source");
+    const { GuiSourceSession } = require("@areal/client/desktop-source");
     for (const dir of [
       cfg.hostHome,
       cfg.harnessHome,
@@ -430,7 +430,7 @@ async function runInternalGuiSourceServer(metaFile, errorFile, configJson) {
       source: cfg.source,
       singletonHeld: true,
     });
-    await session.publish({ deferCredentials: true });
+    await session.publish();
     const launch = await session.prepareNative(
       {
         binary: cfg.binary,

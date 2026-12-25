@@ -126,7 +126,7 @@ async function fixture(
                 "activity",
                 "idleReleaseV1",
                 "stopOperations",
-                "guiImport",
+                "guiSourceV1",
                 "projects",
                 "scheduledActivation",
                 "scheduledPreparation",
@@ -1374,7 +1374,7 @@ test("Main startup prepares the source and attaches native Host without Node sta
   const f = await fixture(t);
   const { GuiSourceSession } = require("node:module").createRequire(
     require.resolve("../app/package.json"),
-  )("@areal/client/gui-source");
+  )("@areal/client/desktop-source");
   const patch = (owner, name, value) => {
     const original = owner[name];
     owner[name] = value;
@@ -1396,7 +1396,7 @@ test("Main startup prepares the source and attaches native Host without Node sta
       runtimeMetadata: true,
     };
   });
-  patch(GuiSourceSession.prototype, "init", async function () {
+  patch(GuiSourceSession.prototype, "publish", async function () {
     steps.push("source");
     this.sourceId = "source";
   });
@@ -1858,7 +1858,7 @@ async function archiveFixture(t, scenario = "") {
   });
   const { GuiSourceSession } = require("node:module").createRequire(
     require.resolve("../app/package.json"),
-  )("@areal/client/gui-source");
+  )("@areal/client/desktop-source");
   backend.desktopOwner.connect = async () => {
     backend.desktopOwner.target = {
       home: hostHome,
@@ -1870,10 +1870,11 @@ async function archiveFixture(t, scenario = "") {
       runtimeMetadata: true,
     };
   };
-  if (scenario === "credentials") t.mock.method(GuiSourceSession.prototype, "init", async () => {});
+  if (scenario === "credentials")
+    t.mock.method(GuiSourceSession.prototype, "publish", async () => {});
   t.mock.method(
     GuiSourceSession.prototype,
-    scenario === "credentials" ? "prepareNative" : "init",
+    scenario === "credentials" ? "prepareNative" : "publish",
     async () => {
       if (scenario === "missing") await rename(home, join(guiProfile, "moved"));
       throw Object.assign(new Error("source import required"), { code: "migrationPending" });
@@ -2002,19 +2003,6 @@ test("a ticket before desktop ownership reports service readiness without sugges
     assert.doesNotMatch(error.message, /退出|quit/i);
     return true;
   });
-});
-
-test("quit waits for the deferred credential handoff", async (t) => {
-  const f = await fixture(t);
-  const gate = Promise.withResolvers();
-  f.backend.handoffs.add(gate.promise);
-  let settled = false;
-  const completion = f.backend.completeApplicationQuit().then(() => (settled = true));
-  await new Promise(setImmediate);
-  assert.equal(settled, false);
-  gate.resolve();
-  await completion;
-  assert.equal(settled, true);
 });
 
 test("controlled exec preserves PID and requires the original apply, stop, clean exit and authenticated staged successor", async (t) => {
@@ -2400,20 +2388,13 @@ test("offline shutdown releases local connections without reconnecting to revoke
   assert.equal(backend.desktopOwner.target, undefined);
 });
 
-for (const field of ["connecting", "initializing", "archiving", "handoffs"]) {
+for (const field of ["connecting", "initializing", "archiving"]) {
   test(
     "install blocks " + field + " before and during successful and missing Host probes",
     async (t) => {
       const { backend } = await fixture(t);
       const mark = (active) => {
-        backend[field] =
-          field === "handoffs"
-            ? new Set(active ? [Promise.resolve()] : [])
-            : field === "initializing"
-              ? active
-              : active
-                ? Promise.resolve()
-                : undefined;
+        backend[field] = field === "initializing" ? active : active ? Promise.resolve() : undefined;
       };
       await require("node:fs/promises").unlink(join(backend.options.hostHome, "host/control.sock"));
       mark(true);

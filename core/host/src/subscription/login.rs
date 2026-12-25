@@ -35,14 +35,14 @@ impl SourceSubscription {
                 .record(&id)
                 .ok_or_else(|| Failure::new("account_changed", "account"))?
                 .clone();
-            self.migration
+            self.registry
                 .vault
                 .replace_subscription_account(
                     &self.source,
                     &uuid::Uuid::new_v4().to_string(),
                     accounts.revision.0,
                     directory.encode(),
-                    &self.migration,
+                    &self.registry,
                 )
                 .map_err(Failure::storage)?;
             let cancel = self.lifetime.child_token();
@@ -125,14 +125,14 @@ impl SourceSubscription {
         if active {
             directory.select(&target).map_err(Failure::storage)?;
         }
-        self.migration
+        self.registry
             .vault
             .replace_subscription_account(
                 &self.source,
                 &uuid::Uuid::new_v4().to_string(),
                 accounts.revision.0,
                 directory.encode(),
-                &self.migration,
+                &self.registry,
             )
             .map_err(Failure::storage)?;
         self.login.borrow_mut().take();
@@ -170,9 +170,9 @@ impl SourceSubscription {
             .map(|listener| listener.endpoint.clone())
             .ok_or_else(|| Failure::new("network_error", "transport"))?;
         let (_, transport) = self
-            .migration
+            .registry
             .vault
-            .subscription_transport(&self.source, &self.migration)
+            .subscription_transport(&self.source, &self.registry)
             .map_err(Failure::storage)?;
         let token = transport["token"]
             .as_str()

@@ -131,7 +131,7 @@ async fn check_restart() {
     let workspace = base.join("workspace");
     let child = "c".repeat(24);
     prepare(&base);
-    let source = crate::migration::Migration::new(&home)
+    let source = crate::source_registry::SourceRegistry::new(&home)
         .unwrap()
         .register_source(
             serde_json::from_value(json!({
@@ -380,28 +380,10 @@ async fn check_plugin_routes() {
     prepare(&base);
     // 在空白来源上完成提交，再模拟旧版双登记。不启动 GUI 或工作台。
     let source = json!({"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")});
-    let mut migration = crate::migration::Migration::new(&home).unwrap();
-    migration.vault = crate::vault::Vault::isolated_files(&home);
-    migration
-        .attach(
-            serde_json::from_value(source.clone()).unwrap(),
-            "fixture",
-            None,
-        )
-        .unwrap();
-    let committed = migration
-        .import(
-            serde_json::from_value(json!({
-                "requestId":uuid::Uuid::new_v4(),"expectedGeneration":"old","source":source
-            }))
-            .unwrap(),
-            "fixture",
-            &[],
-            &crate::journal::Journal::new(&home).unwrap(),
-        )
-        .unwrap();
-    assert_eq!(committed["phase"], "committed", "{committed}");
-    drop(migration);
+    let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+    registry.vault = crate::vault::Vault::isolated_files(&home);
+    registry.register_fixture(&serde_json::from_value(source).unwrap());
+    drop(registry);
     let (projects, preserved) = seed_twins(&base, &uuid::Uuid::new_v4().to_string()).await;
     let [gui, cli, healthy, child] = &projects;
     let launch = home.join("workbench/backend-launch.json");
@@ -516,7 +498,7 @@ async fn check_plugin_routes() {
     for dir in ["another-profile", "another-core"] {
         storage::private_dir(&base.join(dir)).unwrap();
     }
-    crate::migration::Migration::new(&home).unwrap().register_source(serde_json::from_value(json!({
+    crate::source_registry::SourceRegistry::new(&home).unwrap().register_source(serde_json::from_value(json!({
         "requestId":uuid::Uuid::new_v4(),"expectedGeneration":"old","source":{
             "profile":base.join("another-profile"),"coreHome":base.join("another-core"),"legacyServiceHome":base.join("another-old")}
     })).unwrap()).unwrap();

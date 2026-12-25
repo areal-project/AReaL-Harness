@@ -129,7 +129,7 @@ impl CloudActivationAuth {
                 transport,
                 kind,
             } => {
-                let config = host.remote.snapshot(&host.migration)?;
+                let config = host.remote.snapshot(&host.registry)?;
                 ensure!(
                     super::gateway_owner::transport_key(&config["config"], *kind) == *transport,
                     "RESYNC_REQUIRED"
@@ -227,7 +227,7 @@ impl CloudSessions {
         let alias = required(&row, "projectId")?;
         let logical = worktree_catalog::project(host, source, alias)?;
         let grant_alias = host
-            .migration
+            .registry
             .remote_bindings(source, std::slice::from_ref(&logical))?
             .into_iter()
             .find(|(id, _)| id == &logical.project_id)

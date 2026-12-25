@@ -520,7 +520,7 @@ impl ConversationReader {
         thread_id: &str,
     ) -> Result<Option<(Self, Value)>> {
         ensure!(
-            !host.migration.unpublished_reserved(project)?,
+            !host.registry.unpublished_reserved(project)?,
             super::error(
                 "PERSISTED_HISTORY_UNAVAILABLE",
                 "project source is not published"
@@ -539,7 +539,7 @@ impl ConversationReader {
         };
         let imported_without_service = !slot_has_service
             && host
-                .migration
+                .registry
                 .published()?
                 .iter()
                 .any(|published| published == &registration);
@@ -621,7 +621,7 @@ impl ConversationReader {
         // 异步读盘返回后重新核验发布权限、项目状态与源新鲜度：
         // 若期间已从 starting/stopping 进入 stopped 等稳态，不得再交付过期基线，回退原事实路径读取最新正文。
         ensure!(
-            !host.migration.unpublished_reserved(project)?,
+            !host.registry.unpublished_reserved(project)?,
             super::error(
                 "PERSISTED_HISTORY_UNAVAILABLE",
                 "project source is not published"
@@ -696,7 +696,7 @@ impl ConversationReader {
         let gate = host.gate(project)?;
         let _guard = gate.read().await;
         ensure!(
-            !host.migration.unpublished_reserved(project)?,
+            !host.registry.unpublished_reserved(project)?,
             super::error(
                 "PERSISTED_HISTORY_UNAVAILABLE",
                 "project source is not published"
@@ -715,7 +715,7 @@ impl ConversationReader {
             .get(project)
             .is_some_and(|slot| slot.service.is_none())
             && host
-                .migration
+                .registry
                 .published()?
                 .iter()
                 .any(|published| published == &registration);
@@ -1701,7 +1701,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let host = super::super::schedules::tests::fixture(&root);
-        let source = crate::migration::Source {
+        let source = crate::source_registry::Source {
             profile: root.join("profile"),
             core_home: root.join("old-core"),
             // 过渡：到 0.2.0 删；旧版服务目录一次性导入测试。
@@ -1763,26 +1763,15 @@ mod tests {
             },
         )
         .unwrap();
-        host.migration
-            .attach(source.clone(), "importer", None)
-            .unwrap();
-        let imported = host
-            .migration
-            .import(
-                serde_json::from_value(json!({
-                    "requestId": uuid::Uuid::new_v4().to_string(),
-                    "expectedGeneration": host.identity.generation,
-                    "source": source,
-                }))
-                .unwrap(),
-                "importer",
-                &[],
-                &host.journal,
-            )
-            .unwrap();
-        assert_eq!(imported["kind"], "ready");
+        host.registry.publication_fixture(
+            &source,
+            &[crate::source_registry::tests::gui_registration(
+                &source, &project, &workspace,
+            )],
+            false,
+        );
         let registration = host
-            .migration
+            .registry
             .published()
             .unwrap()
             .into_iter()

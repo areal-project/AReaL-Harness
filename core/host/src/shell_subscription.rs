@@ -110,7 +110,7 @@ impl ReadModels {
             .iter()
             .map(|p| p.registration.clone())
             .collect();
-        let sources = host.migration.navigation_sources(&registrations)?;
+        let sources = host.registry.navigation_sources(&registrations)?;
         let mut source_stamps = Vec::new();
         let mut provider_revisions = BTreeMap::new();
         for source in &sources {
@@ -294,7 +294,7 @@ impl ReadModels {
             .iter()
             .map(|project| project.registration.clone())
             .collect();
-        let sources = host.migration.navigation_sources(&registrations)?;
+        let sources = host.registry.navigation_sources(&registrations)?;
         let view = shell::snapshot(&status.projects, &sources)?;
         let mut work = FuturesUnordered::new();
         for project in view.projects {

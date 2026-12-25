@@ -386,13 +386,6 @@ impl Journal {
         Ok(journal)
     }
 
-    /// 停机导入：只带入已结算回执。旧版待决行属于在途工作，不迁移。
-    pub(crate) fn import(&self, project_id: &str, outcomes: Value) -> Result<()> {
-        let mut snapshot = Snapshot::parse(json!({"version":1,"pending":[],"outcomes":outcomes}))?;
-        drop_legacy_remote(&mut snapshot);
-        self.initialize(project_id, serde_json::to_value(&snapshot)?)
-    }
-
     fn assert_not_corrupt(&self, path: &Path) -> Result<()> {
         let reason = self.corrupt_paths.borrow().get(path).cloned();
         if let Some(reason) = reason {
@@ -1321,18 +1314,18 @@ mod tests {
         json!({"version":1,"pending":[{"method":"areal/thread/start","params":{"requestId":"original-core-id","input":[{"type":"text","text":text}]},"createdAt":"original-time","remote":{"opaque":"preserved"}}],"outcomes":{"old":{"accepted":true,"threadId":"old-thread"}}})
     }
     #[test]
-    fn import_keeps_settled_receipts_and_drops_legacy_remote_rows() {
+    fn load_keeps_settled_receipts_and_drops_legacy_remote_rows() {
         let root = tempfile::tempdir().unwrap();
         let journal = Journal::new(root.path()).unwrap();
         journal
-            .import(
+            .initialize(
                 "project",
-                json!({
+                json!({"version":1,"pending":[],"outcomes":{
                     "local":{"accepted":true,"threadId":"thread"},
                     "legacy-send":{"accepted":true,"remote":{"method":"session.send"}},
                     "legacy-goal":{"accepted":true,"remote":{"method":"session.control","target":{"operation":"goalCreate"}}},
                     "native-send":{"accepted":true,"nativeDigest":"digest","remote":{"method":"session.send"}},
-                }),
+                }}),
             )
             .unwrap();
         let (_, snapshot) = journal.native_snapshot("project").unwrap();

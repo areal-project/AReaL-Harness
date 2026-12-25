@@ -1001,7 +1001,7 @@ async function main() {
   const appRequire = createRequire(join(GUI_ROOT, "app/package.json"));
   const { _electron: electron, chromium } = appRequire("playwright-core");
   const { HostClient } = appRequire("@areal/client/node");
-  const { GuiSourceSession } = appRequire("@areal/client/gui-source");
+  const { GuiSourceSession } = appRequire("@areal/client/desktop-source");
   const { readOfflineHostReceipt } = appRequire("../scripts/support/host-cleanup.cjs");
 
   const { readCoreThread } = await import(

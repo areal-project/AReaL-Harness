@@ -204,32 +204,32 @@ impl Host {
     async fn subscription_snapshot(&self, id: &str) -> Result<Value> {
         wire::request_id(id)?;
         let (account_revision, _) = self
-            .migration
+            .registry
             .vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionAccount {
                     source_id: id.to_owned(),
                     provider_id: "openai".into(),
                 },
-                &self.migration,
+                &self.registry,
             )
             .await?;
         let (transport_revision, _) = self
-            .migration
+            .registry
             .vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionTransport {
                     source_id: id.to_owned(),
                 },
-                &self.migration,
+                &self.registry,
             )
             .await?;
-        let owner = self.migration.vault.subscription_owner(id)?;
+        let owner = self.registry.vault.subscription_owner(id)?;
         let source = self.subscriptions.sources.borrow().get(id).cloned();
         let mut snapshot = if let Some(source) = source {
             source.snapshot_async().await?
         } else {
-            let mut value = SourceSubscription::stored_accounts_async(&self.migration, id).await?;
+            let mut value = SourceSubscription::stored_accounts_async(&self.registry, id).await?;
             let state = if owner.is_none() && account_revision == 0 && transport_revision == 0 {
                 "signed_out"
             } else {
@@ -294,10 +294,10 @@ impl Host {
                 if let Some(receipt) = self.subscription_original(&input.request_id, &digest)? {
                     return Ok(receipt);
                 }
-                self.migration
+                self.registry
                     .subscription_retired(&input.source_id, &input.migration_id)?;
                 ensure!(
-                    self.migration
+                    self.registry
                         .vault
                         .subscription_owner(&input.source_id)?
                         .is_none(),
@@ -307,24 +307,24 @@ impl Host {
                     )
                 );
                 let (account_revision, _) = self
-                    .migration
+                    .registry
                     .vault
                     .subscription_slot_async(
                         crate::vault::Slot::SubscriptionAccount {
                             source_id: input.source_id.clone(),
                             provider_id: "openai".into(),
                         },
-                        &self.migration,
+                        &self.registry,
                     )
                     .await?;
                 let (transport_revision, mut transport) = self
-                    .migration
+                    .registry
                     .vault
                     .subscription_slot_async(
                         crate::vault::Slot::SubscriptionTransport {
                             source_id: input.source_id.clone(),
                         },
-                        &self.migration,
+                        &self.registry,
                     )
                     .await?;
                 ensure!(
@@ -353,14 +353,14 @@ impl Host {
                     serde_json::to_value(&context)?,
                 )?;
                 let saved = self
-                    .migration
+                    .registry
                     .vault
                     .replace_subscription_transport_async(
                         &input.source_id,
                         &context.transport_request_id,
                         transport_revision,
                         transport,
-                        &self.migration,
+                        &self.registry,
                     )
                     .await?;
                 ensure!(
@@ -368,7 +368,7 @@ impl Host {
                     error("storageLocked", "transport handoff write is not confirmed")
                 );
                 let source = SourceSubscription::load_async(
-                    self.migration.clone(),
+                    self.registry.clone(),
                     input.source_id.clone(),
                     network,
                 )
@@ -586,13 +586,13 @@ impl Host {
                 let input: NetworkInput = serde_json::from_value(action["network"].clone())?;
                 Network::new(input.clone())?;
                 let (revision, mut record) = self
-                    .migration
+                    .registry
                     .vault
                     .subscription_slot_async(
                         crate::vault::Slot::SubscriptionTransport {
                             source_id: id.to_owned(),
                         },
-                        &self.migration,
+                        &self.registry,
                     )
                     .await?;
                 ensure!(
@@ -600,14 +600,14 @@ impl Host {
                     error("revisionConflict", "subscription transport changed")
                 );
                 record["network"] = serde_json::to_value(input.clone())?;
-                self.migration
+                self.registry
                     .vault
                     .replace_subscription_transport_async(
                         id,
                         &uuid::Uuid::new_v4().to_string(),
                         revision,
                         record,
-                        &self.migration,
+                        &self.registry,
                     )
                     .await?;
                 source.network_input(input)?;
@@ -651,7 +651,7 @@ impl Host {
         Ok(true)
     }
     fn subscription_projects(&self, source: &str) -> Result<Vec<String>> {
-        let revision = self.migration.source_revision();
+        let revision = self.registry.source_revision();
         let registrations: Vec<_> = self
             .slots
             .borrow()
@@ -666,7 +666,7 @@ impl Host {
         }
         let mut projects = BTreeMap::<_, Vec<_>>::new();
         for registration in &registrations {
-            if let Some(owner) = self.migration.credential_source(registration)? {
+            if let Some(owner) = self.registry.credential_source(registration)? {
                 projects
                     .entry(owner)
                     .or_default()
@@ -688,9 +688,9 @@ impl Host {
     ) -> Result<TransportProof> {
         let read = async |request: &str, previous: u64| -> Result<TransportProof> {
             let receipt = self
-                .migration
+                .registry
                 .vault
-                .operation_async(request, &self.migration)
+                .operation_async(request, &self.registry)
                 .await?
                 .context("original subscription transport outcome is unknown")?;
             let revision = previous
@@ -710,7 +710,7 @@ impl Host {
                 .as_str()
                 .context("missing transport entry")?;
             let record = self
-                .migration
+                .registry
                 .vault
                 .read_async(entry)
                 .await?
@@ -752,36 +752,36 @@ impl Host {
         context: &HandoffContext,
         proof: &TransportProof,
     ) -> Result<()> {
-        self.migration
+        self.registry
             .subscription_retired(&context.source_id, &context.migration_id)?;
         ensure!(
-            self.migration
+            self.registry
                 .vault
                 .subscription_owner(&context.source_id)?
                 .is_none(),
             "subscription source already has an owner"
         );
         let (account, _) = self
-            .migration
+            .registry
             .vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionAccount {
                     source_id: context.source_id.clone(),
                     provider_id: "openai".into(),
                 },
-                &self.migration,
+                &self.registry,
             )
             .await?;
         ensure!(
             account == context.expected_account_revision
                 && self
-                    .migration
+                    .registry
                     .vault
                     .subscription_transport_is_current_async(
                         &context.source_id,
                         proof.revision,
                         &proof.entry,
-                        &self.migration
+                        &self.registry
                     )
                     .await?,
             "original subscription revisions or immutable entry changed"
@@ -801,7 +801,7 @@ impl Host {
             "bound subscription port differs from the original receipt"
         );
         // 凭据事务在同一个 worker 所有权下重新核验并认领，旧 writer 不能夹入新版本。
-        self.migration
+        self.registry
             .vault
             .claim_subscription_async(
                 &context.source_id,
@@ -809,7 +809,7 @@ impl Host {
                 context.expected_account_revision,
                 proof.revision,
                 &proof.entry,
-                &self.migration,
+                &self.registry,
             )
             .await
     }
@@ -822,7 +822,7 @@ impl Host {
         self.subscription_handoff_current(context, &proof).await?;
         let network = Network::new(serde_json::from_value(proof.record["network"].clone())?)?;
         let source = SourceSubscription::load_async(
-            self.migration.clone(),
+            self.registry.clone(),
             context.source_id.clone(),
             network,
         )
@@ -873,18 +873,18 @@ impl Host {
         }
         let restored = async {
             let (_, record) = self
-                .migration
+                .registry
                 .vault
                 .subscription_slot_async(
                     crate::vault::Slot::SubscriptionTransport {
                         source_id: id.to_owned(),
                     },
-                    &self.migration,
+                    &self.registry,
                 )
                 .await?;
             let network = Network::new(serde_json::from_value(record["network"].clone())?)?;
             let source =
-                SourceSubscription::load_async(self.migration.clone(), id.into(), network).await?;
+                SourceSubscription::load_async(self.registry.clone(), id.into(), network).await?;
             source.start().await?;
             Ok::<_, anyhow::Error>(source)
         }
@@ -1108,7 +1108,7 @@ impl Host {
                     return Ok(());
                 }
                 if let Some(request) = record["context"]["transportRequestId"].as_str() {
-                    let receipt = self.migration.vault.operation(request, &self.migration);
+                    let receipt = self.registry.vault.operation(request, &self.registry);
                     match receipt {
                         Ok(Some(receipt)) if receipt["state"] != "acceptedPending" => {
                             evidence["transportReceipt"] = receipt;
@@ -1186,20 +1186,20 @@ impl Host {
         // 先检查项目连接身份并在无锁状态下异步读取快照，避免每 250ms 在事件循环上同步阻塞钥匙串。
         let initial_identity = self.schedules.connections.shared_identity(self, project)?;
         let epoch = source.account_epoch();
-        let account =
-            self.migration
-                .vault
-                .slot_stamp(&crate::vault::Slot::SubscriptionAccount {
-                    source_id: source.source_id().into(),
-                    provider_id: "openai".into(),
-                })?;
+        let account = self
+            .registry
+            .vault
+            .slot_stamp(&crate::vault::Slot::SubscriptionAccount {
+                source_id: source.source_id().into(),
+                provider_id: "openai".into(),
+            })?;
         let inputs = json!([
             initial_identity,
             self.slots
                 .borrow()
                 .get(project)
                 .map(|slot| &slot.registration),
-            self.migration.source_revision(),
+            self.registry.source_revision(),
             source.provider_inputs(),
             self.schedules
                 .connections
@@ -1500,15 +1500,10 @@ impl Host {
             existing.network_input(net_input)?;
             return Ok(existing);
         }
-        if self
-            .migration
-            .vault
-            .subscription_owner(source_id)?
-            .is_some()
-        {
+        if self.registry.vault.subscription_owner(source_id)?.is_some() {
             let network = Network::new(net_input)?;
             let source =
-                SourceSubscription::load_async(self.migration.clone(), source_id.into(), network)
+                SourceSubscription::load_async(self.registry.clone(), source_id.into(), network)
                     .await?;
             source.start().await?;
             self.subscriptions
@@ -1521,28 +1516,28 @@ impl Host {
             });
             return Ok(source);
         }
-        let migration_id = self.migration.source_migration_id(source_id)?;
-        self.migration
+        let migration_id = self.registry.source_migration_id(source_id)?;
+        self.registry
             .subscription_retired(source_id, &migration_id)?;
         let (account_revision, _) = self
-            .migration
+            .registry
             .vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionAccount {
                     source_id: source_id.to_owned(),
                     provider_id: "openai".into(),
                 },
-                &self.migration,
+                &self.registry,
             )
             .await?;
         let (transport_revision, mut transport) = self
-            .migration
+            .registry
             .vault
             .subscription_slot_async(
                 crate::vault::Slot::SubscriptionTransport {
                     source_id: source_id.to_owned(),
                 },
-                &self.migration,
+                &self.registry,
             )
             .await?;
         let network = Network::new(net_input.clone())?;
@@ -1563,14 +1558,14 @@ impl Host {
             expected_transport_revision: transport_revision,
         };
         let saved = self
-            .migration
+            .registry
             .vault
             .replace_subscription_transport_async(
                 source_id,
                 &context.transport_request_id,
                 transport_revision,
                 transport,
-                &self.migration,
+                &self.registry,
             )
             .await?;
         ensure!(
@@ -1578,7 +1573,7 @@ impl Host {
             error("storageLocked", "transport handoff write is not confirmed")
         );
         let source =
-            SourceSubscription::load_async(self.migration.clone(), source_id.into(), network)
+            SourceSubscription::load_async(self.registry.clone(), source_id.into(), network)
                 .await?;
         if let Err(error) = source
             .start_with_port_request(Some(&context.port_request_id))
@@ -1803,55 +1798,23 @@ mod chatgpt_tests {
     use super::*;
     use std::path::Path;
 
-    fn host_with_imported_source(base: &Path) -> (Rc<Host>, String) {
+    fn host_with_registered_source(base: &Path) -> (Rc<Host>, String) {
         let mut host = crate::server::schedules::tests::fixture(base);
-        let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(&host.home);
+        let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(&host.home);
         let core = base.join("core");
         let profile = base.join("profile");
         storage::private_dir(&core).unwrap();
         storage::private_dir(&profile).unwrap();
-        storage::write(&core.join("projects.json"), &json!([])).unwrap();
-        let source_desc = crate::migration::Source {
+
+        let source_desc = crate::source_registry::Source {
             profile,
             core_home: core,
-            // 过渡：到 0.2.0 删；导入夹具沿用迁移来源字段。
+            // 过渡：到 0.2.0 删；登记夹具保留来源身份字段。
             legacy_service_home: base.join("legacy"),
         };
-        migration
-            .attach(source_desc.clone(), "fixture", None)
-            .unwrap();
-        let imported = migration
-            .import(
-                serde_json::from_value(json!({
-                    "requestId": uuid::Uuid::new_v4().to_string(),
-                    "expectedGeneration": host.identity.generation,
-                    "source": source_desc,
-                }))
-                .unwrap(),
-                "fixture",
-                &[],
-                &host.journal,
-            )
-            .unwrap();
-        let source_id = imported["receipt"]["sourceId"].as_str().unwrap().to_owned();
-        let migration_id = imported["receipt"]["requestId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let retired = migration
-            .retirement_prepare(
-                serde_json::from_value(json!({
-                    "requestId": uuid::Uuid::new_v4().to_string(),
-                    "migrationId": migration_id,
-                    "expectedGeneration": host.identity.generation,
-                }))
-                .unwrap(),
-                "fixture",
-            )
-            .unwrap();
-        assert_eq!(retired["state"], "completed");
-        host.migration = Rc::new(migration);
+        let source_id = registry.register_fixture(&source_desc);
+        host.registry = Rc::new(registry);
         (Rc::new(host), source_id)
     }
 
@@ -1859,7 +1822,7 @@ mod chatgpt_tests {
     fn steady_subscription_projects_skip_import_reads_and_follow_profile_changes() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let (host, source) = host_with_imported_source(&base);
+        let (host, source) = host_with_registered_source(&base);
         let profile = base.join("profile");
         host.slots
             .borrow_mut()
@@ -1872,11 +1835,11 @@ mod chatgpt_tests {
             legacy_project_id: "alias".into(),
         };
         assert_eq!(host.subscription_projects(&source).unwrap(), ["project"]);
-        host.migration.record_scans.set(0);
+        host.registry.record_scans.set(0);
         for _ in 0..4 {
             assert_eq!(host.subscription_projects(&source).unwrap(), ["project"]);
         }
-        assert_eq!(host.migration.record_scans.get(), 0);
+        assert_eq!(host.registry.record_scans.get(), 0);
         host.slots
             .borrow_mut()
             .get_mut("project")
@@ -1901,7 +1864,7 @@ mod chatgpt_tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let base = root.path().canonicalize().unwrap();
-                let (host, source_id) = host_with_imported_source(&base);
+                let (host, source_id) = host_with_registered_source(&base);
                 let status = host
                     .chatgpt_desktop_command(
                         &source_id,
@@ -1914,7 +1877,7 @@ mod chatgpt_tests {
                 assert!(status["activeAccountId"].is_null());
                 assert_eq!(status["accounts"], json!([]));
                 assert!(
-                    host.migration
+                    host.registry
                         .vault
                         .subscription_owner(&source_id)
                         .unwrap()
@@ -1948,7 +1911,7 @@ mod chatgpt_tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let base = root.path().canonicalize().unwrap();
-                let (host, source_id) = host_with_imported_source(&base);
+                let (host, source_id) = host_with_registered_source(&base);
                 let login = host
                     .chatgpt_desktop_command(
                         &source_id,
@@ -1960,7 +1923,7 @@ mod chatgpt_tests {
                 assert!(!login_id.is_empty());
                 assert!(login["authUrl"].as_str().unwrap().starts_with("https://"));
                 assert!(
-                    host.migration
+                    host.registry
                         .vault
                         .subscription_owner(&source_id)
                         .unwrap()
@@ -2023,7 +1986,7 @@ mod chatgpt_tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let base = root.path().canonicalize().unwrap();
-                let (host, source_id) = host_with_imported_source(&base);
+                let (host, source_id) = host_with_registered_source(&base);
                 let _ = host
                     .chatgpt_desktop_command(
                         &source_id,
@@ -2033,19 +1996,19 @@ mod chatgpt_tests {
                     .unwrap();
                 host.close_subscriptions().await;
                 let (current_revision, _) = host
-                    .migration
+                    .registry
                     .vault
-                    .subscription_account(&source_id, &host.migration)
+                    .subscription_account(&source_id, &host.registry)
                     .unwrap();
                 let receipt = host
-                    .migration
+                    .registry
                     .vault
                     .replace_subscription_account(
                         &source_id,
                         &uuid::Uuid::new_v4().to_string(),
                         current_revision,
                         json!({"kind": "registration", "payload": {"hostId": "urn:uuid:fixture"}}),
-                        &host.migration,
+                        &host.registry,
                     )
                     .unwrap();
                 let entry_id = receipt["entryId"].as_str().unwrap().to_owned();
@@ -2072,9 +2035,10 @@ mod chatgpt_tests {
                 assert!(removed, "expected account slot entry to be invalidated");
 
                 let mut restarted = crate::server::schedules::tests::fixture(&base);
-                let mut migration = crate::migration::Migration::new(&restarted.home).unwrap();
-                migration.vault = crate::vault::Vault::isolated_files(&restarted.home);
-                restarted.migration = Rc::new(migration);
+                let mut registry =
+                    crate::source_registry::SourceRegistry::new(&restarted.home).unwrap();
+                registry.vault = crate::vault::Vault::isolated_files(&restarted.home);
+                restarted.registry = Rc::new(registry);
                 let restarted = Rc::new(restarted);
                 restarted.restore_subscriptions().await.unwrap();
                 let catalog = restarted

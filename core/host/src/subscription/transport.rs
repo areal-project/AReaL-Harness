@@ -203,13 +203,13 @@ pub(super) async fn listen(
     port_request: Option<&str>,
 ) -> Result<Listener> {
     let (revision, mut saved) = source
-        .migration
+        .registry
         .vault
         .subscription_slot_async(
             crate::vault::Slot::SubscriptionTransport {
                 source_id: source.source.clone(),
             },
-            &source.migration,
+            &source.registry,
         )
         .await
         .map_err(Failure::storage)?;
@@ -233,14 +233,14 @@ pub(super) async fn listen(
             .map(str::to_owned)
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let receipt = source
-            .migration
+            .registry
             .vault
             .replace_subscription_transport_async(
                 &source.source,
                 &request,
                 revision,
                 saved,
-                &source.migration,
+                &source.registry,
             )
             .await
             .map_err(Failure::storage)?;

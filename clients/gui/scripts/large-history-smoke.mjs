@@ -19,7 +19,7 @@ const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const catalogBackend = process.env.AREAL_CATALOG_TEST_BACKEND ?? "memory";
 assert.ok(["memory", "sqlite", "memory-lazy", "sqlite-lazy"].includes(catalogBackend));
 const require = createRequire(join(gui, "app/package.json"));
-const { GuiSourceSession } = require("@areal/client/gui-source");
+const { GuiSourceSession } = require("@areal/client/desktop-source");
 const {
   createNativeHostTransport,
 } = require("../app/src/core/generated/native-host-transport.cjs");
@@ -172,7 +172,7 @@ const history = async (baseline, cursor) => {
 };
 try {
   console.log("History evidence:", scratch);
-  await source.init({ deferCredentials: true });
+  await source.publish();
   originalHost = await readFixtureHost(env);
   const launch = await source.prepareNative(
     {

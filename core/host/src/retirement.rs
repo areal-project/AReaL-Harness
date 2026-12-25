@@ -200,9 +200,9 @@ impl Host {
     ) -> Result<Retirement> {
         self.check_retirement_owner()?;
         if self
-            .migration
+            .registry
             .unpublished_reserved(&reg.project_id)
-            .map_err(|_| error("readError", "cannot verify migration reservation"))?
+            .map_err(|_| error("readError", "cannot verify registry reservation"))?
         {
             return Ok(Retirement::Blocked);
         }

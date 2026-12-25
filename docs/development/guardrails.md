@@ -46,7 +46,7 @@
 | Host UUID 跨语言解析一致（Rust `uuid` 与 GUI 共享契约向量） | `schemas/host-uuid-contract-vectors.json` + `core/host/tests/uuid_contract_vectors.rs` + `clients/gui/renderer/src/host-uuid.test.ts` |
 | Rust 与 TS 共享会话补丁、壳层增量、订阅新鲜度与命令回执准入语义 | `schemas/client-state-contract-vectors.json` · `cargo test -p areal-client-core --test client_state_contract_vectors` · `pnpm --dir clients/gui run test:unit` |
 | Host↔Desktop 生命周期回执结算与私有文件有界非阻塞读取一致 | `schemas/host-lifecycle-contract-vectors.json` + `core/host/tests/lifecycle_contract_vectors.rs` + `clients/gui/scripts/desktop-owner.test.cjs` |
-| 桌面 Main、client Node 和 workbench Node 不得直接写入 Host 生命周期文件或恢复配置目录的意图账本 | `scripts/check-architecture.py` (`host-lifecycle-writer`) + `scripts/tests/test_check_architecture.py` |
+| 桌面 Main、client Node 和 workbench Node 不得直接写入 Host 生命周期文件、来源交接目录或恢复配置目录的意图账本 | `scripts/check-architecture.py` (`host-lifecycle-writer`) + `scripts/tests/test_check_architecture.py` |
 | Main 仅保留一条系统订阅，禁止反向工具回调与重复工作台投影，校验系统设置完整性及 Host 失联后的退出时限 | `scripts/check-architecture.py` (`desktop-os-events-only`), `check-desktop-ipc-freeze.cjs`, `make host-protocol-fast`, `test:service-connection`, `test:desktop-owner` |
 | 桌面附着、普通退出、原代停止证明和安装包占用分开核查 | `test:desktop-owner`, `test:service-connection`, `test:host-quit`, `clients/gui/scripts/package-users.test.cjs`, `scripts/host-lifetime-smoke.py` |
 | 修复模式启动、离线安装、两次包占用检查与扣除草稿选择时间的四秒自动退出预算 | `test:service-connection`, `test:script-units`, `test:ui-browser` |

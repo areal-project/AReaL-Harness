@@ -32,8 +32,7 @@ async function releasePackageForInstall({ backend, offline = false, ...options }
       backend.archiving ||
       backend.hostStopInFlight ||
       backend.restarting ||
-      backend.lifecyclePending ||
-      backend.handoffs.size)
+      backend.lifecyclePending)
   )
     throw blocked("后台状态已变化，请重新核查安装包占用。");
   if (

@@ -54,8 +54,8 @@ pub(super) fn models_catalog(host: &Host, source: &str, options: &Value) -> Resu
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
     }
-    let providers = host.migration.provider_bindings(&inputs, Some(source))?;
-    let references = providers.references(&host.migration, Some(source))?;
+    let providers = host.registry.provider_bindings(&inputs, Some(source))?;
+    let references = providers.references(&host.registry, Some(source))?;
     for reference in &references {
         inputs.env.remove(OsString::from(reference).as_os_str());
     }
@@ -82,7 +82,7 @@ pub(super) async fn execute_with_options(
     params: Value,
     options: Value,
 ) -> Result<Value> {
-    host.migration.source_profile(source)?;
+    host.registry.source_profile(source)?;
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let fields: &[&str] = match operation {
         "modelsCatalog" | "modelsRead" | "configShow" => &["operation"],
@@ -140,7 +140,7 @@ pub(super) async fn execute_with_options(
             credential_references.push(reference.clone());
             inputs.env.remove(OsString::from(reference).as_os_str());
         }
-        let providers = host.migration.provider_bindings(&inputs, Some(source))?;
+        let providers = host.registry.provider_bindings(&inputs, Some(source))?;
         let imported = references
             .iter()
             .filter(|name| {
@@ -149,23 +149,18 @@ pub(super) async fn execute_with_options(
             .cloned()
             .collect::<Vec<_>>();
         let mut batch = host
-            .migration
+            .registry
             .vault
-            .read_provider_batch(
-                source,
-                &imported,
-                &host.identity.generation,
-                &host.migration,
-            )
+            .read_provider_batch(source, &imported, &host.identity.generation, &host.registry)
             .await?;
         for (name, binding) in &providers.slots {
             batch.insert(
                 name.clone(),
-                binding.read(&host.migration.vault).await.map(Some),
+                binding.read(&host.registry.vault).await.map(Some),
             );
         }
         ensure!(
-            providers == host.migration.provider_bindings(&inputs, Some(source))?,
+            providers == host.registry.provider_bindings(&inputs, Some(source))?,
             "TARGET_CHANGED"
         );
         for reference in references {
@@ -269,7 +264,7 @@ pub(super) async fn execute_with_options(
 }
 
 pub(super) async fn feedback(host: &Host, source: &str, document: Option<Value>) -> Result<Value> {
-    host.migration.source_profile(source)?;
+    host.registry.source_profile(source)?;
     if let Some(document) = &document {
         ensure!(document.is_object(), "INVALID_PARAMS");
         ensure!(
@@ -302,16 +297,16 @@ async fn feedback_inner(
         ensure!(document.is_none(), "feedback_export_disabled");
         return Ok(json!({"enabled":false,"connected":false}));
     }
-    let profile = host.migration.source_profile(source)?;
+    let profile = host.registry.source_profile(source)?;
     if config.headers_file.is_none()
         && let Some(reference) = &config.headers_env
     {
-        let references = host.migration.vault.provider_references(source)?;
+        let references = host.registry.vault.provider_references(source)?;
         if references.contains(reference) {
             inputs.env.remove(OsString::from(reference).as_os_str());
-            let value = host.migration.vault.dispatch_async("vault.read", json!({"slot":{
+            let value = host.registry.vault.dispatch_async("vault.read", json!({"slot":{
                 "kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":false}),
-                &host.identity.generation,&host.migration).await
+                &host.identity.generation,&host.registry).await
                 .map_err(|_| anyhow::anyhow!("feedback_credential_unavailable"))?;
             inputs.env.insert(
                 reference.into(),
@@ -346,7 +341,7 @@ async fn feedback_inner(
         .map_err(|_| anyhow::anyhow!("feedback_network_unavailable"))?;
     host.admission()?;
     ensure!(
-        host.migration.source_profile(source)? == profile
+        host.registry.source_profile(source)? == profile
             && host.gateway.workbench.backend_has_source(source),
         "TARGET_CHANGED"
     );

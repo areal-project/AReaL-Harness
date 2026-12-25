@@ -137,10 +137,10 @@ async fn worker_runtime(
         && let Some(ref_name) = &trajectory.headers_env
         && !worker_env.contains_key(OsStr::new(ref_name))
     {
-        let references = host.migration.vault.provider_references(source)?;
+        let references = host.registry.vault.provider_references(source)?;
         if references.contains(ref_name) {
             let stored = host
-                .migration
+                .registry
                 .vault
                 .dispatch_async(
                     "vault.read",
@@ -153,7 +153,7 @@ async fn worker_runtime(
                         "interactionAllowed": false,
                     }),
                     &host.identity.generation,
-                    &host.migration,
+                    &host.registry,
                 )
                 .await
                 .map_err(|_| rejected("数据飞轮凭据不可用，请先解锁凭据库后重试。"))?;
@@ -204,7 +204,7 @@ fn slot_matches_source(
     let crate::ProjectSource::Gui { profile, .. } = &registration.source else {
         return false;
     };
-    host.migration
+    host.registry
         .navigation_source_id(profile)
         .ok()
         .flatten()
@@ -617,39 +617,23 @@ mod tests {
 
     async fn host_with_source(base: &Path, config_body: &str) -> (Rc<Host>, String, PathBuf) {
         let mut host = crate::server::schedules::tests::fixture(base);
-        let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(&host.home);
+        let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(&host.home);
         let core = base.join("core");
         let profile = base.join("profile");
         storage::private_dir(&core).unwrap();
         storage::private_dir(&profile).unwrap();
-        storage::write(&core.join("projects.json"), &json!([])).unwrap();
-        let source_desc = crate::migration::Source {
+
+        let source_desc = crate::source_registry::Source {
             profile: profile.clone(),
             core_home: core.clone(),
-            // 过渡：到 0.2.0 删；导入夹具沿用迁移来源字段。
+            // 过渡：到 0.2.0 删；登记夹具保留来源身份字段。
             legacy_service_home: base.join("legacy"),
         };
-        migration
-            .attach(source_desc.clone(), "fixture", None)
-            .unwrap();
-        let imported = migration
-            .import(
-                serde_json::from_value(json!({
-                    "requestId": uuid::Uuid::new_v4().to_string(),
-                    "expectedGeneration": host.identity.generation,
-                    "source": source_desc,
-                }))
-                .unwrap(),
-                "fixture",
-                &[],
-                &host.journal,
-            )
-            .unwrap();
-        let source_id = imported["receipt"]["sourceId"].as_str().unwrap().to_owned();
+        let source_id = registry.register_fixture(&source_desc);
         let config_path = core.join("config.toml");
         std::fs::write(&config_path, config_body).unwrap();
-        host.migration = Rc::new(migration);
+        host.registry = Rc::new(registry);
         let host = Rc::new(host);
         host.gateway.workbench.set_test_source_and_options(
             &source_id,
@@ -674,7 +658,7 @@ mod tests {
             spool.display()
         );
         let (host, source, config_path) = host_with_source(&base, &body).await;
-        host.migration
+        host.registry
             .vault
             .dispatch(
                 "vault.replace",
@@ -690,7 +674,7 @@ mod tests {
                     "value": "secret-trajectory-token",
                 }),
                 &host.identity.generation,
-                &host.migration,
+                &host.registry,
             )
             .unwrap();
         let traj = Rc::new(Trajectory::default());

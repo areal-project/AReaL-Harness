@@ -57,7 +57,7 @@ struct Upstream {
     terminal: Cell<bool>,
     missing_type: Cell<bool>,
     invalid_stream: Cell<bool>,
-    fail_commit: RefCell<Option<Rc<Migration>>>,
+    fail_commit: RefCell<Option<Rc<SourceRegistry>>>,
     received: RefCell<Vec<Value>>,
     headers: RefCell<Vec<reqwest::header::HeaderMap>>,
     forms: RefCell<Vec<String>>,
@@ -129,8 +129,8 @@ async fn upstream(
             if state.hold_refresh.get() {
                 state.refresh_gate.acquire().await.unwrap().forget();
             }
-            if let Some(migration) = state.fail_commit.borrow_mut().take() {
-                migration.vault.locked.set(true);
+            if let Some(registry) = state.fail_commit.borrow_mut().take() {
+                registry.vault.locked.set(true);
             }
             if state.terminal.get() {
                 json_response(
@@ -287,7 +287,7 @@ impl Server {
 }
 struct Rig {
     _root: tempfile::TempDir,
-    migration: Rc<Migration>,
+    registry: Rc<SourceRegistry>,
     source: Rc<SourceSubscription>,
     server: Server,
     transport: transport::Listener,
@@ -297,41 +297,41 @@ impl Rig {
         let tests::Fixture {
             root,
             home: _,
-            migration,
+            registry,
             sources,
         } = tests::Fixture::new();
-        let migration = Rc::new(migration);
+        let registry = Rc::new(registry);
         let mut grant = tests::grant();
         grant["payload"]["expires"] = json!(if expired { 1 } else { now_ms() + 3_600_000 });
-        migration
+        registry
             .vault
             .replace_subscription_account(
                 &sources[0],
                 &uuid::Uuid::new_v4().to_string(),
                 0,
                 grant,
-                &migration,
+                &registry,
             )
             .unwrap();
-        migration
+        registry
             .vault
             .replace_subscription_transport(
                 &sources[0],
                 &uuid::Uuid::new_v4().to_string(),
                 0,
                 json!({"token":"fixture-loopback","port":0,"network":{"preserved":true}}),
-                &migration,
+                &registry,
             )
             .unwrap();
         let server = Server::start().await;
         let network =
             network::Network::fixture(NetworkInput::default(), server.route.clone()).unwrap();
         let source =
-            SourceSubscription::load(migration.clone(), sources[0].clone(), network).unwrap();
+            SourceSubscription::load(registry.clone(), sources[0].clone(), network).unwrap();
         let transport = transport::listen(source.clone(), None).await.unwrap();
         Self {
             _root: root,
-            migration,
+            registry,
             source,
             server,
             transport,
@@ -399,7 +399,7 @@ async fn rotated_result_survives_storage_failure_and_never_reexchanges() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let rig = Rig::new(true).await;
-            *rig.server.state.fail_commit.borrow_mut() = Some(rig.migration.clone());
+            *rig.server.state.fail_commit.borrow_mut() = Some(rig.registry.clone());
             let failure = rig
                 .source
                 .access_token(&CancellationToken::new(), false, None)
@@ -408,7 +408,7 @@ async fn rotated_result_survives_storage_failure_and_never_reexchanges() {
                 .unwrap();
             assert_eq!(failure.state(), "storage_locked");
             assert!(rig.source.state.borrow().pending.is_some());
-            rig.migration.vault.locked.set(false);
+            rig.registry.vault.locked.set(false);
             assert_eq!(
                 rig.stored()["payload"]["records"]["primary"]["record"]["payload"]["refresh"],
                 "secret-refresh"
@@ -464,9 +464,9 @@ async fn paused_sse_bytes_continue_with_source_owner_and_refresh_does_not_cancel
             assert_eq!(rig.server.state.posts.get(), 1);
             assert_eq!(rig.server.state.refreshes.get(), 1);
             let saved = rig
-                .migration
+                .registry
                 .vault
-                .subscription_transport(&rig.source.source, &rig.migration)
+                .subscription_transport(&rig.source.source, &rig.registry)
                 .unwrap();
             assert_eq!(saved.1["port"], rig.transport.port);
             assert_eq!(saved.1["network"], json!({"preserved":true}));

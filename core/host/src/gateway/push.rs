@@ -9,7 +9,7 @@ pub(super) fn bindings(host: &Host, source: &str) -> Result<Vec<(String, String)
         .values()
         .map(|slot| slot.registration.clone())
         .collect::<Vec<_>>();
-    host.migration.remote_bindings(source, &current)
+    host.registry.remote_bindings(source, &current)
 }
 fn replace(
     host: &Host,
@@ -28,8 +28,8 @@ fn replace(
         .values()
         .map(|slot| slot.registration.clone())
         .collect::<Vec<_>>();
-    let projects = host.migration.remote_projects(source, &current)?;
-    let receipt = host.remote.dispatch("remote.gateway.replace", json!({"requestId":id,"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config,"controlDigest":digest}), "native-gateway-push", &host.identity.generation, &host.migration, &projects)?;
+    let projects = host.registry.remote_projects(source, &current)?;
+    let receipt = host.remote.dispatch("remote.gateway.replace", json!({"requestId":id,"expectedGeneration":host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":source,"config":config,"controlDigest":digest}), "native-gateway-push", &host.identity.generation, &host.registry, &projects)?;
     ensure!(receipt["state"] == "completed", "CORE_UNAVAILABLE");
     host.changed();
     Ok(())
@@ -120,7 +120,7 @@ pub(super) fn device_command(host: &Host, peer: &str, request: &Value) -> Result
             params: serde_json::Map::<String, Value>::new(),
         })?)
     };
-    let snapshot = host.remote.snapshot(&host.migration)?;
+    let snapshot = host.remote.snapshot(&host.registry)?;
     let mut config = snapshot["config"].clone();
     grant(&config, peer).context("GRANT_CHANGED")?;
     let commands = config["pushCommands"]
@@ -146,7 +146,7 @@ pub(super) fn device_command(host: &Host, peer: &str, request: &Value) -> Result
         .as_str()
         .context("RESOURCE_UNAVAILABLE")?;
     let operation = operation_id(source, peer, &id);
-    if let Some(previous) = host.remote.operation(&operation, &host.migration)? {
+    if let Some(previous) = host.remote.operation(&operation, &host.registry)? {
         ensure!(previous["controlDigest"] == digest, "COMMAND_CONFLICT");
         anyhow::bail!("CORE_UNAVAILABLE");
     }
@@ -174,7 +174,7 @@ pub(super) fn device_command(host: &Host, peer: &str, request: &Value) -> Result
     Ok(json!({"registered":register}))
 }
 pub(super) fn unregister_token(host: &Host, token: &str) -> Result<()> {
-    let snapshot = host.remote.snapshot(&host.migration)?;
+    let snapshot = host.remote.snapshot(&host.registry)?;
     let mut config = snapshot["config"].clone();
     let mut changed = false;
     for grant in config["deviceGrants"]
@@ -248,7 +248,7 @@ impl Attention {
         transport: String,
         generation: String,
     ) -> Result<()> {
-        let snapshot = host.remote.snapshot(&host.migration)?;
+        let snapshot = host.remote.snapshot(&host.registry)?;
         let source = snapshot["sourceId"]
             .as_str()
             .context("missing source")?
@@ -361,7 +361,7 @@ impl Route {
                     == self.epoch,
             "RESYNC_REQUIRED"
         );
-        let snapshot = host.remote.snapshot(&host.migration)?;
+        let snapshot = host.remote.snapshot(&host.registry)?;
         ensure!(
             snapshot["sourceId"] == self.source
                 && transport_key(&snapshot["config"], TransportKind::Relay) == self.transport
@@ -398,7 +398,7 @@ impl Route {
                         == Some(&route.epoch)
                     && host
                         .remote
-                        .snapshot(&host.migration)
+                        .snapshot(&host.registry)
                         .ok()
                         .is_some_and(|snapshot| {
                             snapshot["sourceId"] == route.source
@@ -514,7 +514,7 @@ pub(super) fn track_seed(
     host.gateway.completion_changed.notify_one();
 }
 pub(super) async fn historical(host: &Rc<Host>) {
-    let Ok(snapshot) = host.remote.snapshot(&host.migration) else {
+    let Ok(snapshot) = host.remote.snapshot(&host.registry) else {
         return;
     };
     let Some(source) = snapshot["sourceId"].as_str() else {
@@ -566,7 +566,7 @@ pub(super) fn start_completions(host: &Rc<Host>, running: &mut Running) {
             *host.gateway.push_diagnostic.borrow_mut() = "push-watch-capacity".into();
             continue;
         }
-        let Ok(snapshot) = host.remote.snapshot(&host.migration) else {
+        let Ok(snapshot) = host.remote.snapshot(&host.registry) else {
             continue;
         };
         let Some(peer) = completion.record["remote"]["devicePeerId"].as_str() else {

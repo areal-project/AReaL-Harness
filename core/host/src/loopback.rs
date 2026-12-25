@@ -1047,7 +1047,7 @@ async fn connection(
             "FORBIDDEN"
         );
         let source = host
-            .migration
+            .registry
             .navigation_source_id(Path::new(profile.as_deref().context("FORBIDDEN")?))?
             .context("FORBIDDEN")?;
         host.gateway

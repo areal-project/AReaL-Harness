@@ -10,7 +10,7 @@ pub(super) fn source_home(host: &Host, source: &str) -> Result<PathBuf> {
     if source == "host" {
         return Ok(host.home.join("workbench/native"));
     }
-    host.migration
+    host.registry
         .power_sources()?
         .remove(source)
         .context("RESOURCE_UNAVAILABLE")

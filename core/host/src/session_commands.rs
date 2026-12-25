@@ -1738,32 +1738,15 @@ mod tests {
         areal_local_service::storage::private_dir(&host.bin).unwrap();
         areal_local_service::storage::private_dir(&root.join("profile")).unwrap();
         areal_local_service::storage::private_dir(&root.join("data")).unwrap();
-        let source = crate::migration::Source {
+        let source = crate::source_registry::Source {
             profile: root.join("profile"),
             core_home: root.join("data"),
             // 过渡：到 0.2.0 删；导入夹具沿用迁移来源字段。
             legacy_service_home: root.join("legacy"),
         };
-        host.migration
-            .attach(source.clone(), "fixture", None)
-            .unwrap();
-        let imported = host
-            .migration
-            .import(
-                serde_json::from_value(json!({
-                    "requestId": uuid::Uuid::new_v4().to_string(),
-                    "expectedGeneration": host.identity.generation,
-                    "source": source,
-                }))
-                .unwrap(),
-                "fixture",
-                &[],
-                &host.journal,
-            )
-            .unwrap();
-        assert_eq!(imported["kind"], "ready");
+        host.registry.register_fixture(&source);
         let source_id = host
-            .migration
+            .registry
             .navigation_source_id(&source.profile)
             .unwrap()
             .unwrap();

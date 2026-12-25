@@ -1000,7 +1000,7 @@ impl CoreSession {
             && host.admission().is_ok()
             && self.remote_revision.get().is_none_or(|revision| {
                 self.remote_source.as_deref().is_some_and(|source| {
-                    host.migration.vault.cloud_revision(source).ok() == Some(revision)
+                    host.registry.vault.cloud_revision(source).ok() == Some(revision)
                 })
             })
             && (self.remote_source.is_some()
@@ -1637,7 +1637,7 @@ pub(super) fn inputs(host: &Host, id: &str) -> Result<LaunchInputs> {
 }
 fn admission_project(host: &Host, registration: ProjectRegistration) -> Result<AdmissionProject> {
     let (metadata_home, legacy_project_id) = host
-        .migration
+        .registry
         .scheduling_metadata(&registration)?
         .unwrap_or_else(|| (host.home.clone(), registration.project_id.clone()));
     Ok(AdmissionProject {

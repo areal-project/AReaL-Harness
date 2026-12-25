@@ -1,5 +1,5 @@
 use crate::{
-    migration::Migration,
+    source_registry::SourceRegistry,
     wire::{self, error},
 };
 use anyhow::{Result, ensure};
@@ -347,23 +347,6 @@ impl Vault {
     pub(crate) fn recovery_blocked(&self, slot: &Slot) -> bool {
         !self.worker && self.slot_in_flight(slot)
     }
-    pub(crate) fn import_in_flight(&self, intent: &Value) -> Result<bool> {
-        let flight = self.flight.lock().unwrap();
-        let Some(active) = flight
-            .values()
-            .find(|active| active["entryId"] == intent["entryId"])
-        else {
-            return Ok(false);
-        };
-        ensure!(
-            active == intent,
-            error(
-                "requestConflict",
-                "credential import is already in progress with different parameters"
-            )
-        );
-        Ok(true)
-    }
     pub(crate) fn slot_in_flight(&self, slot: &Slot) -> bool {
         let slot = serde_json::to_value(slot).expect("serializable vault slot");
         self.flight.lock().unwrap().values().any(|active| {
@@ -494,7 +477,7 @@ impl Vault {
         method: &str,
         params: &Value,
         slot: &Slot,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<()> {
         if let Slot::CloudAccount { source_id } = slot
             && method == "vault.replace"
@@ -505,7 +488,7 @@ impl Vault {
                 .ok_or_else(|| error("invalidRequest", "missing request ID"))?;
             wire::request_id(id)?;
             if !self.operation_path(id).try_exists()? && self.cloud_revision(source_id)? == 0 {
-                let home = migration
+                let home = registry
                     .power_sources()?
                     .remove(source_id)
                     .ok_or_else(|| error("sourceNotFound", "Cloud source unavailable"))?;
@@ -519,7 +502,7 @@ impl Vault {
         method: &str,
         params: Value,
         generation: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         if method == "vault.replace" {
             let input: Replace = serde_json::from_value(params.clone())?;
@@ -549,8 +532,8 @@ impl Vault {
             }
         }
         let slot: Slot = serde_json::from_value(params["slot"].clone())?;
-        self.guard_cloud_write(method, &params, &slot, migration)?;
-        let seed = migration.vault_seed(&slot)?;
+        self.guard_cloud_write(method, &params, &slot, registry)?;
+        let seed = registry.vault_seed(&slot)?;
         let method = method.to_owned();
         let generation = generation.to_owned();
         self.run(params.clone(), move |worker| {
@@ -561,10 +544,10 @@ impl Vault {
     pub(crate) async fn subscription_slot_async(
         &self,
         slot: Slot,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<(u64, Value)> {
         let result = self
-            .dispatch_async("vault.read", json!({"slot":slot}), "", migration)
+            .dispatch_async("vault.read", json!({"slot":slot}), "", registry)
             .await?;
         Ok((
             result["revision"].as_u64().unwrap(),
@@ -577,7 +560,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         let input = Replace {
@@ -589,7 +572,7 @@ impl Vault {
             expected_revision,
             value,
         };
-        let seed = migration.vault_seed(&input.slot)?;
+        let seed = registry.vault_seed(&input.slot)?;
         let intent = json!({"requestId":request_id,"slot":input.slot,"expectedRevision":expected_revision,"value":input.value});
         self.run(intent, move |worker| worker.replace_seed(input, seed, true))
             .await
@@ -602,7 +585,7 @@ impl Vault {
     pub(crate) async fn operation_async(
         &self,
         id: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Option<Value>> {
         let Some(receipt) = Self::operation_offline(&self.home, id)? else {
             return Ok(None);
@@ -618,7 +601,7 @@ impl Vault {
             return Ok(Some(receipt));
         }
         let slot: Slot = serde_json::from_value(receipt["slot"].clone())?;
-        let seed = migration.vault_seed(&slot)?;
+        let seed = registry.vault_seed(&slot)?;
         let id = id.to_owned();
         self.run(json!({"slot":slot}), move |worker| {
             let mut state = worker.state_seed(&slot, seed)?;
@@ -632,12 +615,12 @@ impl Vault {
         source: &str,
         revision: u64,
         entry: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<bool> {
         let slot = Slot::SubscriptionTransport {
             source_id: source.to_owned(),
         };
-        let seed = migration.vault_seed(&slot)?;
+        let seed = registry.vault_seed(&slot)?;
         let entry = entry.to_owned();
         self.run(json!({"slot":slot}), move |worker| {
             let mut state = worker.state_seed(&slot, seed)?;
@@ -653,7 +636,7 @@ impl Vault {
         account_revision: u64,
         transport_revision: u64,
         transport_entry: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<()> {
         wire::request_id(source)?;
         wire::request_id(request)?;
@@ -664,8 +647,8 @@ impl Vault {
         let transport = Slot::SubscriptionTransport {
             source_id: source.to_owned(),
         };
-        let account_seed = migration.vault_seed(&account)?;
-        let transport_seed = migration.vault_seed(&transport)?;
+        let account_seed = registry.vault_seed(&account)?;
+        let transport_seed = registry.vault_seed(&transport)?;
         let source = source.to_owned();
         let request = request.to_owned();
         let transport_entry = transport_entry.to_owned();
@@ -688,7 +671,7 @@ impl Vault {
         source: &str,
         references: &[String],
         generation: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<BTreeMap<String, Result<Option<Value>>>> {
         if references.is_empty() {
             return Ok(BTreeMap::new());
@@ -702,7 +685,7 @@ impl Vault {
                 reference: reference.clone(),
             };
             let _ = slot.source_id()?;
-            seeds.push(migration.vault_seed(&slot));
+            seeds.push(registry.vault_seed(&slot));
             slots.push(slot);
         }
         let generation = generation.to_owned();
@@ -806,7 +789,7 @@ impl Vault {
         &self,
         source: &str,
         targets: ProviderStorage,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<()> {
         wire::request_id(source)?;
         let mut slots = Vec::with_capacity(targets.references.len());
@@ -817,7 +800,7 @@ impl Vault {
                 reference,
             };
             let _ = slot.source_id()?;
-            seeds.push(migration.vault_seed(&slot)?);
+            seeds.push(registry.vault_seed(&slot)?);
             slots.push(slot);
         }
         let intent_slots = slots.clone();
@@ -938,9 +921,9 @@ impl Vault {
         }
         Ok(json!(stamps))
     }
-    fn state(&self, slot: &Slot, migration: &Migration) -> Result<SlotState> {
+    fn state(&self, slot: &Slot, registry: &SourceRegistry) -> Result<SlotState> {
         self.idle()?;
-        self.state_seed(slot, migration.vault_seed(slot)?)
+        self.state_seed(slot, registry.vault_seed(slot)?)
     }
     fn stored_state(&self, slot: &Slot) -> Result<Option<SlotState>> {
         if let Some(state) = storage::read_json::<SlotState>(&self.state_path(slot)?)
@@ -1235,7 +1218,7 @@ impl Vault {
         }
         Ok(unreadable_found)
     }
-    pub fn operation(&self, id: &str, migration: &Migration) -> Result<Option<Value>> {
+    pub fn operation(&self, id: &str, registry: &SourceRegistry) -> Result<Option<Value>> {
         wire::request_id(id)?;
         if !self.worker && !self.flight.lock().unwrap().is_empty() {
             return Self::operation_offline(&self.home, id);
@@ -1256,7 +1239,7 @@ impl Vault {
             return Ok(Some(receipt));
         }
         let slot: Slot = serde_json::from_value(receipt["slot"].clone())?;
-        let mut state = self.state(&slot, migration)?;
+        let mut state = self.state(&slot, registry)?;
         self.recover(&mut state)?;
         storage::read_json(&self.operation_path(id))
     }
@@ -1265,12 +1248,12 @@ impl Vault {
         method: &str,
         params: Value,
         generation: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         self.idle()?;
         let slot: Slot = serde_json::from_value(params["slot"].clone())?;
-        self.guard_cloud_write(method, &params, &slot, migration)?;
-        self.dispatch_seed(method, params, generation, migration.vault_seed(&slot)?)
+        self.guard_cloud_write(method, &params, &slot, registry)?;
+        self.dispatch_seed(method, params, generation, registry.vault_seed(&slot)?)
     }
     fn dispatch_seed(
         &self,
@@ -1344,11 +1327,11 @@ impl Vault {
     fn replace(
         &self,
         input: Replace,
-        migration: &Migration,
+        registry: &SourceRegistry,
         native_subscription: bool,
     ) -> Result<Value> {
         self.idle()?;
-        let seed = migration.vault_seed(&input.slot)?;
+        let seed = registry.vault_seed(&input.slot)?;
         self.replace_seed(input, seed, native_subscription)
     }
     fn replace_seed(
@@ -1439,18 +1422,18 @@ impl Vault {
     pub(crate) fn subscription_account(
         &self,
         source: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<(u64, Value)> {
         self.subscription_slot(
             &Slot::SubscriptionAccount {
                 source_id: source.to_owned(),
                 provider_id: "openai".into(),
             },
-            migration,
+            registry,
         )
     }
-    fn subscription_slot(&self, slot: &Slot, migration: &Migration) -> Result<(u64, Value)> {
-        let mut state = self.state(slot, migration)?;
+    fn subscription_slot(&self, slot: &Slot, registry: &SourceRegistry) -> Result<(u64, Value)> {
+        let mut state = self.state(slot, registry)?;
         self.recover(&mut state)?;
         let value = match state.entry_id {
             Some(id) => self
@@ -1463,13 +1446,13 @@ impl Vault {
     pub(crate) fn subscription_transport(
         &self,
         source: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<(u64, Value)> {
         self.subscription_slot(
             &Slot::SubscriptionTransport {
                 source_id: source.to_owned(),
             },
-            migration,
+            registry,
         )
     }
     #[cfg(test)]
@@ -1479,7 +1462,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         self.replace(
@@ -1492,7 +1475,7 @@ impl Vault {
                 expected_revision,
                 value,
             },
-            migration,
+            registry,
             true,
         )
     }
@@ -1502,7 +1485,7 @@ impl Vault {
         request_id: &str,
         expected_revision: u64,
         value: Value,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         wire::request_id(request_id)?;
         self.replace(
@@ -1516,7 +1499,7 @@ impl Vault {
                 expected_revision,
                 value,
             },
-            migration,
+            registry,
             true,
         )
     }
@@ -1816,10 +1799,7 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        journal::Journal,
-        migration::{Import, Source},
-    };
+    use crate::source_registry::Source;
 
     #[test]
     fn upgrade_v17_remote_backup_allows_absent_sealed_directory() {
@@ -1900,7 +1880,7 @@ mod tests {
 
     struct Fixture {
         _root: tempfile::TempDir,
-        migration: Migration,
+        registry: SourceRegistry,
         slot: Slot,
     }
     impl Fixture {
@@ -1912,44 +1892,33 @@ mod tests {
             storage::private_dir(&core).unwrap();
             let profile = root.path().join("profile");
             storage::private_dir(&profile).unwrap();
-            let workspace = root.path().join("workspace");
-            std::fs::create_dir(&workspace).unwrap();
-            storage::write(
-                &core.join("projects.json"),
-                &json!([{"id":"a".repeat(24),"root":workspace}]),
-            )
-            .unwrap();
             let source = Source {
                 profile,
                 core_home: core,
                 legacy_service_home: root.path().join("legacy"),
             };
-            let mut migration = Migration::new(&home).unwrap();
-            migration.vault = Vault::isolated_files(&home);
-            migration
-                .attach(source.clone(), "connection", None)
-                .unwrap();
-            let imported = migration.import(serde_json::from_value::<Import>(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","source":source})).unwrap(),"connection",&[],&Journal::new(&home).unwrap()).unwrap();
-            assert_eq!(imported["kind"], "ready");
+            let mut registry = SourceRegistry::new(&home).unwrap();
+            registry.vault = Vault::isolated_files(&home);
+            let registered = registry.register_fixture(&source);
             let slot = Slot::SubscriptionAccount {
-                source_id: imported["receipt"]["sourceId"].as_str().unwrap().into(),
+                source_id: registered,
                 provider_id: "chatgpt".into(),
             };
             Self {
                 _root: root,
-                migration,
+                registry,
                 slot,
             }
         }
         fn replace(&self, id: &str, revision: u64, value: Value) -> Result<Value> {
-            self.migration.vault.dispatch("vault.replace",json!({"requestId":id,"expectedGeneration":"generation","slot":self.slot,"expectedRevision":revision,"value":value}),"generation",&self.migration)
+            self.registry.vault.dispatch("vault.replace",json!({"requestId":id,"expectedGeneration":"generation","slot":self.slot,"expectedRevision":revision,"value":value}),"generation",&self.registry)
         }
         fn read(&self) -> Result<Value> {
-            self.migration.vault.dispatch(
+            self.registry.vault.dispatch(
                 "vault.read",
                 json!({"slot":self.slot}),
                 "generation",
-                &self.migration,
+                &self.registry,
             )
         }
     }
@@ -1964,7 +1933,7 @@ mod tests {
     #[tokio::test]
     async fn provider_storage_recovery_preserves_other_slots_and_declines_temporary_failures() {
         let fixture = Fixture::new();
-        let vault = &fixture.migration.vault;
+        let vault = &fixture.registry.vault;
         let source = fixture.slot.source_id().unwrap();
         fixture
             .replace(
@@ -1983,7 +1952,7 @@ mod tests {
                     Default::default(),
                     "local",
                     &command,
-                    &fixture.migration
+                    &fixture.registry
                 )
                 .await
                 .unwrap(),
@@ -2019,7 +1988,7 @@ mod tests {
                     provider_targets(std::slice::from_ref(&reference)),
                     "local",
                     &command,
-                    &fixture.migration,
+                    &fixture.registry,
                 )
                 .await
                 .unwrap_err();
@@ -2035,7 +2004,7 @@ mod tests {
                 provider_targets(&[reference]),
                 "local",
                 &command,
-                &fixture.migration,
+                &fixture.registry,
             )
             .await
             .unwrap_err();
@@ -2060,7 +2029,7 @@ mod tests {
     #[tokio::test]
     async fn vault_reset_rejects_competing_commands_and_replays_original_after_first_rename() {
         let f = Fixture::new();
-        let vault = &f.migration.vault;
+        let vault = &f.registry.vault;
         let source = f.slot.source_id().unwrap();
         let mut ids = [
             uuid::Uuid::new_v4().to_string(),
@@ -2098,7 +2067,7 @@ mod tests {
                 provider_targets(&references),
                 "local",
                 &command,
-                &f.migration,
+                &f.registry,
             )
             .await
             .unwrap_err();
@@ -2114,7 +2083,7 @@ mod tests {
                     provider_targets(&references),
                     scope,
                     &competing,
-                    &f.migration,
+                    &f.registry,
                 )
                 .await
                 .unwrap_err();
@@ -2152,7 +2121,7 @@ mod tests {
                         Default::default(),
                         "local",
                         &command,
-                        &f.migration
+                        &f.registry
                     )
                     .await
                     .unwrap(),
@@ -2175,7 +2144,7 @@ mod tests {
                     provider_targets(&references),
                     "local",
                     &competing,
-                    &f.migration
+                    &f.registry
                 )
                 .await
                 .unwrap(),
@@ -2186,18 +2155,18 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn noninteractive_provider_reads_reuse_only_current_generation_and_revision() {
         let f = Fixture::new();
-        let vault = &f.migration.vault;
+        let vault = &f.registry.vault;
         let slot = Slot::ProviderCredential {
             source_id: f.slot.source_id().unwrap().into(),
             reference: "AREAL_CREDENTIAL_cache_fixture".into(),
         };
         let replace = |revision, value| {
-            vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":slot,"expectedRevision":revision,"value":value}), "generation", &f.migration).unwrap();
+            vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":slot,"expectedRevision":revision,"value":value}), "generation", &f.registry).unwrap();
         };
         replace(0, json!("synthetic-first"));
         let params = json!({"slot":slot,"interactionAllowed":false});
         let read = |generation| {
-            vault.dispatch_async("vault.read", params.clone(), generation, &f.migration)
+            vault.dispatch_async("vault.read", params.clone(), generation, &f.registry)
         };
         vault.locked.set(true);
         for _ in 0..2 {
@@ -2219,7 +2188,7 @@ mod tests {
                 "vault.read",
                 json!({"slot":slot}),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .await
             .unwrap();
@@ -2237,7 +2206,7 @@ mod tests {
         assert!(read("generation").await.unwrap()["value"].is_null());
         let restarted = Vault::isolated_files(&vault.home);
         restarted
-            .dispatch_async("vault.read", params, "generation", &f.migration)
+            .dispatch_async("vault.read", params, "generation", &f.registry)
             .await
             .unwrap();
         assert_eq!(restarted.backend_reads.load(Ordering::Relaxed), 1);
@@ -2251,36 +2220,36 @@ mod tests {
             source_id: f.slot.source_id().unwrap().into(),
             reference: "AREAL_CREDENTIAL_synthetic".into(),
         };
-        f.migration.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":provider,"expectedRevision":0,"value":"synthetic"}), "generation", &f.migration).unwrap();
+        f.registry.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":provider,"expectedRevision":0,"value":"synthetic"}), "generation", &f.registry).unwrap();
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let barrier = Mutex::new(Some((entered_tx, release_rx)));
-        f.migration.vault.before_write = Some(Arc::new(move || {
+        f.registry.vault.before_write = Some(Arc::new(move || {
             if let Some((entered, release)) = barrier.lock().unwrap().take() {
                 let _ = entered.send(());
                 let _ = release.recv();
             }
         }));
         let id = uuid::Uuid::new_v4().to_string();
-        let mut writing = Box::pin(f.migration.vault.dispatch_async("vault.replace", json!({"requestId":id,"expectedGeneration":"generation","slot":f.slot,"expectedRevision":0,"value":{"synthetic":true}}), "generation", &f.migration));
+        let mut writing = Box::pin(f.registry.vault.dispatch_async("vault.replace", json!({"requestId":id,"expectedGeneration":"generation","slot":f.slot,"expectedRevision":0,"value":{"synthetic":true}}), "generation", &f.registry));
         tokio::select! {
             result=entered_rx=>result.unwrap(),
             result=&mut writing=>panic!("write ended before barrier: {result:?}"),
         }
         let other = tokio::time::timeout(
             Duration::from_secs(1),
-            f.migration.vault.dispatch_async(
+            f.registry.vault.dispatch_async(
                 "vault.read",
                 json!({"slot":provider,"interactionAllowed":false}),
                 "generation",
-                &f.migration,
+                &f.registry,
             ),
         )
         .await;
         let pending = f
-            .migration
+            .registry
             .vault
-            .operation_async(&id, &f.migration)
+            .operation_async(&id, &f.registry)
             .await
             .unwrap()
             .unwrap();
@@ -2301,7 +2270,7 @@ mod tests {
         let f = Fixture::new();
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let vault = f.migration.vault.clone();
+        let vault = f.registry.vault.clone();
         let source = f.slot.source_id().unwrap().to_owned();
         let mut writing = Box::pin(vault.run(
             json!({"slot":{"kind":"subscriptionTransport","sourceId":source}}),
@@ -2315,7 +2284,7 @@ mod tests {
             result = entered_rx => result.unwrap(),
             result = &mut writing => panic!("subscription ended before barrier: {result:?}"),
         }
-        let remote = crate::remote_state::RemoteState::new(&f.migration.vault.home);
+        let remote = crate::remote_state::RemoteState::new(&f.registry.vault.home);
         let request = uuid::Uuid::new_v4().to_string();
         use base64::Engine;
         let noise = base64::engine::general_purpose::STANDARD.encode(
@@ -2329,16 +2298,16 @@ mod tests {
             host_id: uuid::Uuid::new_v4().to_string(),
             generation: "generation".into(),
             pid: std::process::id(),
-            socket_path: f.migration.vault.home.join("socket"),
-            auth_file: f.migration.vault.home.join("auth"),
+            socket_path: f.registry.vault.home.join("socket"),
+            auth_file: f.registry.vault.home.join("auth"),
             executable_version: "fixture".into(),
             executable_digest: None,
         };
         let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            let receipt = remote.dispatch_async("remote.replace", json!({"requestId":request,"expectedGeneration":"generation","expectedRevision":0,"sourceId":f.slot.source_id().unwrap(),"config":{"identity":noise,"devices":[]}}), "fixture", "generation", &f.migration, &[]).await?;
-            let snapshot = remote.snapshot_async(&f.migration).await?;
+            let receipt = remote.dispatch_async("remote.replace", json!({"requestId":request,"expectedGeneration":"generation","expectedRevision":0,"sourceId":f.slot.source_id().unwrap(),"config":{"identity":noise,"devices":[]}}), "fixture", "generation", &f.registry, &[]).await?;
+            let snapshot = remote.snapshot_async(&f.registry).await?;
             ensure!(snapshot["revision"] == 1 && receipt["state"] == "completed", "Remote write did not settle");
-            remote.handoff_async(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","sourceId":f.slot.source_id().unwrap(),"expectedRevision":1}), &identity, &f.migration).await
+            remote.handoff_async(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","sourceId":f.slot.source_id().unwrap(),"expectedRevision":1}), &identity, &f.registry).await
         }).await;
         release_tx.send(()).unwrap();
         writing.await.unwrap();
@@ -2356,18 +2325,18 @@ mod tests {
             source_id: f.slot.source_id().unwrap().into(),
             reference: "AREAL_CREDENTIAL_synthetic".into(),
         };
-        f.migration.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":provider_slot,"expectedRevision":0,"value":"synthetic-provider"}), "generation", &f.migration).unwrap();
+        f.registry.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":provider_slot,"expectedRevision":0,"value":"synthetic-provider"}), "generation", &f.registry).unwrap();
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let entered_tx = Mutex::new(Some(entered_tx));
         let release_rx = Mutex::new(release_rx);
-        f.migration.vault.before_write = Some(Arc::new(move || {
+        f.registry.vault.before_write = Some(Arc::new(move || {
             if let Some(entered) = entered_tx.lock().unwrap().take() {
                 let _ = entered.send(());
                 release_rx.lock().unwrap().recv().unwrap();
             }
         }));
-        let remote = crate::remote_state::RemoteState::new(&f.migration.vault.home);
+        let remote = crate::remote_state::RemoteState::new(&f.registry.vault.home);
         let request = uuid::Uuid::new_v4().to_string();
         let params = json!({"requestId":request,"expectedGeneration":"generation","expectedRevision":0,"sourceId":f.slot.source_id().unwrap(),"config":{"identity":"synthetic-noise","devices":[]}});
         let mut writing = Box::pin(remote.dispatch_async(
@@ -2375,7 +2344,7 @@ mod tests {
             params.clone(),
             "fixture",
             "generation",
-            &f.migration,
+            &f.registry,
             &[],
         ));
         tokio::select! {
@@ -2383,24 +2352,24 @@ mod tests {
             result = &mut writing => panic!("Remote write ended before barrier: {result:?}"),
         }
         drop(writing);
-        let pending = remote.operation_async(&request, &f.migration).await;
-        let sync_pending = remote.operation(&request, &f.migration);
+        let pending = remote.operation_async(&request, &f.registry).await;
+        let sync_pending = remote.operation(&request, &f.registry);
         let provider = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            f.migration.vault.dispatch_async(
+            f.registry.vault.dispatch_async(
                 "vault.read",
                 json!({"slot":provider_slot}),
                 "generation",
-                &f.migration,
+                &f.registry,
             ),
         )
         .await;
         release_tx.send(()).unwrap();
-        while f.migration.vault.slot_in_flight(&Slot::RemoteIdentity) {
-            f.migration.vault.idle_notice.notified().await;
+        while f.registry.vault.slot_in_flight(&Slot::RemoteIdentity) {
+            f.registry.vault.idle_notice.notified().await;
         }
         let done = remote
-            .operation_async(&request, &f.migration)
+            .operation_async(&request, &f.registry)
             .await
             .unwrap()
             .unwrap();
@@ -2410,7 +2379,7 @@ mod tests {
                 params,
                 "fixture",
                 "generation",
-                &f.migration,
+                &f.registry,
                 &[],
             )
             .await
@@ -2510,7 +2479,7 @@ mod tests {
         let f = Fixture::new();
         let id = uuid::Uuid::new_v4().to_string();
         f.replace(&id, 0, json!({"token":"test"})).unwrap();
-        let path = f.migration.vault.operation_path(&id);
+        let path = f.registry.vault.operation_path(&id);
         let before = std::fs::metadata(&path).unwrap();
         f.read().unwrap();
         let after = std::fs::metadata(&path).unwrap();
@@ -2527,27 +2496,27 @@ mod tests {
         let completed = f
             .replace(&request, 0, json!({"token":"synthetic"}))
             .unwrap();
-        f.migration.vault.locked.set(true);
+        f.registry.vault.locked.set(true);
         let error = f
-            .migration
+            .registry
             .vault
             .dispatch(
                 "vault.read",
                 json!({"slot":f.slot,"interactionAllowed":false}),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .unwrap_err();
         assert!(error.to_string().contains("storageLocked"));
-        f.migration.vault.locked.set(false);
+        f.registry.vault.locked.set(false);
         let current = f
-            .migration
+            .registry
             .vault
             .dispatch(
                 "vault.read",
                 json!({"slot":f.slot,"interactionAllowed":false}),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .unwrap();
         assert_eq!(current["revision"], completed["revision"]);
@@ -2581,26 +2550,26 @@ mod tests {
                 .contains("revisionConflict")
         );
         assert!(
-            f.migration
+            f.registry
                 .vault
-                .operation(&refresh_id, &f.migration)
+                .operation(&refresh_id, &f.registry)
                 .unwrap()
                 .is_none()
         );
-        let restarted = Vault::isolated_files(&f.migration.vault.home);
+        let restarted = Vault::isolated_files(&f.registry.vault.home);
         assert_eq!(
             restarted
                 .dispatch(
                     "vault.read",
                     json!({"slot":f.slot}),
                     "new-generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap(),
             json!({"revision":2,"value":null})
         );
         assert_eq!(
-            restarted.operation(&id, &f.migration).unwrap().unwrap(),
+            restarted.operation(&id, &f.registry).unwrap().unwrap(),
             receipt
         );
         assert_ne!(receipt["entryId"], logout["entryId"]);
@@ -2624,14 +2593,14 @@ mod tests {
     fn interrupted_replacement_queries_original_evidence_without_reexecution() {
         for window in ["beforeVault", "afterVault", "afterState", "afterLogout"] {
             let f = Fixture::new();
-            let mut state = f.migration.vault.state(&f.slot, &f.migration).unwrap();
+            let mut state = f.registry.vault.state(&f.slot, &f.registry).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
             let entry = uuid::Uuid::new_v4().to_string();
             let pending = json!({"requestId":id,"method":"vault.replace","slot":f.slot,"previousRevision":0,"entryId":entry,"state":"acceptedPending"});
-            f.migration.vault.save_operation(&pending).unwrap();
+            f.registry.vault.save_operation(&pending).unwrap();
             let proposed = json!({"refreshToken":"isolated-secret"});
             if window != "beforeVault" {
-                f.migration.vault.write(&entry, &proposed).unwrap();
+                f.registry.vault.write(&entry, &proposed).unwrap();
             }
             if window == "afterState" {
                 state.revision = 1;
@@ -2644,11 +2613,11 @@ mod tests {
             if window == "afterLogout" {
                 state.revision = 2;
                 let revoked = uuid::Uuid::new_v4().to_string();
-                f.migration.vault.write(&revoked, &Value::Null).unwrap();
+                f.registry.vault.write(&revoked, &Value::Null).unwrap();
                 state.entry_id = Some(revoked);
             }
-            f.migration.vault.save_state(&state).unwrap();
-            let offline = crate::operation_offline(&f.migration.vault.home, &id)
+            f.registry.vault.save_state(&state).unwrap();
+            let offline = crate::operation_offline(&f.registry.vault.home, &id)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -2661,11 +2630,11 @@ mod tests {
                 "offline lookup uses metadata only at {window}"
             );
             assert_eq!(
-                storage::read::<Value>(&f.migration.vault.operation_path(&id)).unwrap(),
+                storage::read::<Value>(&f.registry.vault.operation_path(&id)).unwrap(),
                 pending
             );
-            let restarted = Vault::isolated_files(&f.migration.vault.home);
-            let receipt = restarted.operation(&id, &f.migration).unwrap().unwrap();
+            let restarted = Vault::isolated_files(&f.registry.vault.home);
+            let receipt = restarted.operation(&id, &f.registry).unwrap().unwrap();
             let applied = matches!(window, "afterVault" | "afterState");
             assert_eq!(
                 receipt["state"],
@@ -2692,29 +2661,29 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let entry = uuid::Uuid::new_v4().to_string();
         let pending = json!({"requestId":id,"method":"vault.replace","slot":f.slot,"previousRevision":0,"entryId":entry,"state":"acceptedPending"});
-        f.migration.vault.save_operation(&pending).unwrap();
-        f.migration.vault.locked.set(true);
+        f.registry.vault.save_operation(&pending).unwrap();
+        f.registry.vault.locked.set(true);
         assert_eq!(
-            crate::operation_offline(&f.migration.vault.home, &id).unwrap(),
+            crate::operation_offline(&f.registry.vault.home, &id).unwrap(),
             Some(pending.clone())
         );
         assert!(
-            f.migration
+            f.registry
                 .vault
-                .operation(&id, &f.migration)
+                .operation(&id, &f.registry)
                 .unwrap_err()
                 .to_string()
                 .contains("storageLocked")
         );
         assert_eq!(
-            storage::read::<Value>(&f.migration.vault.operation_path(&id)).unwrap(),
+            storage::read::<Value>(&f.registry.vault.operation_path(&id)).unwrap(),
             pending
         );
-        f.migration.vault.locked.set(false);
+        f.registry.vault.locked.set(false);
         let receipt = f
-            .migration
+            .registry
             .vault
-            .operation(&id, &f.migration)
+            .operation(&id, &f.registry)
             .unwrap()
             .unwrap();
         assert_eq!(receipt["error"]["code"], "storageWriteNotApplied");
@@ -2722,13 +2691,13 @@ mod tests {
             f.replace(&id, 0, json!({"new":"payload"})).unwrap(),
             receipt
         );
-        assert!(f.migration.vault.read(&entry).unwrap().is_none());
+        assert!(f.registry.vault.read(&entry).unwrap().is_none());
         let completed_id = uuid::Uuid::new_v4().to_string();
         let completed = f
             .replace(&completed_id, 0, json!({"refreshToken":"other"}))
             .unwrap();
         std::fs::remove_file(
-            f.migration
+            f.registry
                 .vault
                 .path(completed["entryId"].as_str().unwrap()),
         )
@@ -2749,26 +2718,26 @@ mod tests {
             source_id: uuid::Uuid::new_v4().to_string(),
         };
         assert!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot":unknown}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap_err()
                 .to_string()
                 .contains("sourceNotFound")
         );
         assert!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot":Slot::RemoteIdentity}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap_err()
                 .to_string()
@@ -2776,11 +2745,11 @@ mod tests {
         );
         let id = uuid::Uuid::new_v4().to_string();
         let receipt = f.replace(&id, 0, json!({"refreshToken":"dummy"})).unwrap();
-        std::fs::remove_file(f.migration.vault.operation_path(&id)).unwrap();
+        std::fs::remove_file(f.registry.vault.operation_path(&id)).unwrap();
         assert_eq!(
-            f.migration
+            f.registry
                 .vault
-                .operation(&id, &f.migration)
+                .operation(&id, &f.registry)
                 .unwrap()
                 .unwrap(),
             receipt
@@ -2788,7 +2757,7 @@ mod tests {
         let other_slot = Slot::SubscriptionTransport {
             source_id: f.slot.source_id().unwrap().to_owned(),
         };
-        assert!(f.migration.vault.dispatch("vault.replace",json!({"requestId":id,"expectedGeneration":"generation","slot":other_slot,"expectedRevision":0,"value":{}}),"generation",&f.migration).unwrap_err().to_string().contains("requestConflict"));
+        assert!(f.registry.vault.dispatch("vault.replace",json!({"requestId":id,"expectedGeneration":"generation","slot":other_slot,"expectedRevision":0,"value":{}}),"generation",&f.registry).unwrap_err().to_string().contains("requestConflict"));
         assert!(
             f.replace(&id, 1, json!({"refreshToken":"dummy"}))
                 .unwrap_err()
@@ -2805,7 +2774,7 @@ mod tests {
             source_id: source_a.clone(),
             reference: "AREAL_CREDENTIAL_HEALTHY".into(),
         };
-        f.migration
+        f.registry
             .vault
             .dispatch(
                 "vault.replace",
@@ -2817,20 +2786,20 @@ mod tests {
                     "value": "synthetic-secret"
                 }),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .unwrap();
         // 在 vault-slots 目录注入属于另一来源的损坏槽位元数据。
         let corrupt_path = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-slots/corrupt-source-b.json");
         std::fs::write(&corrupt_path, b"{not-valid-slot-json").unwrap();
 
-        let refs = f.migration.vault.provider_references(&source_a).unwrap();
+        let refs = f.registry.vault.provider_references(&source_a).unwrap();
         assert!(refs.contains("AREAL_CREDENTIAL_HEALTHY"));
-        let stamp = f.migration.vault.provider_stamp(&source_a).unwrap();
+        let stamp = f.registry.vault.provider_stamp(&source_a).unwrap();
         assert!(stamp.get("AREAL_CREDENTIAL_HEALTHY").is_some());
         assert_eq!(
             std::fs::read(&corrupt_path).unwrap(),
@@ -2847,7 +2816,7 @@ mod tests {
 
         // 写入一条不可读的 vault-operations 文件（可能是未恢复的 acceptedPending 写入）。
         let bad = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-operations/corrupt-pending.json");
@@ -2855,13 +2824,13 @@ mod tests {
 
         // 安全读取仍可正常工作。
         let read = f
-            .migration
+            .registry
             .vault
             .dispatch(
                 "vault.read",
                 json!({"slot": f.slot}),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .unwrap();
         assert_eq!(read["revision"], 1);
@@ -2881,7 +2850,7 @@ mod tests {
         // 安全读取不得因 save_operation() 报错而失败，同时写入必须继续冻结。
         std::fs::remove_file(&bad).unwrap();
         let typo_state = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-operations/typo-state.json");
@@ -2891,13 +2860,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot": f.slot}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap()["revision"],
             1
@@ -2913,7 +2882,7 @@ mod tests {
         std::fs::remove_file(&typo_state).unwrap();
 
         let missing_id = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-operations/missing-id.json");
@@ -2923,13 +2892,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot": f.slot}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap()["revision"],
             1
@@ -2947,7 +2916,7 @@ mod tests {
         // 场景 3：acceptedPending 回执带有合法 requestId 与 previousRevision，但 slot 损坏为 `{}`；
         // 绝不可被误当成"属于其他 slot"而跳过，必须触发写冻结同时保持安全读取可用。
         let bad_slot = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-operations/bad-slot.json");
@@ -2963,13 +2932,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot": f.slot}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap()["revision"],
             1
@@ -2987,7 +2956,7 @@ mod tests {
         // 场景 3b：能反序列化为 Slot 但身份非法（如 subscriptionAccount 的 providerId 为空字符串）时，
         // 绝不可被当成其他 slot 跳过；已有凭据仍可读，新写入必须返回 operationPending。
         let invalid_slot_identity = f
-            .migration
+            .registry
             .vault
             .home
             .join("host/vault-operations/invalid-slot-identity.json");
@@ -3007,13 +2976,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            f.migration
+            f.registry
                 .vault
                 .dispatch(
                     "vault.read",
                     json!({"slot": f.slot}),
                     "generation",
-                    &f.migration
+                    &f.registry
                 )
                 .unwrap()["revision"],
             1
@@ -3030,17 +2999,17 @@ mod tests {
 
         // 场景 4：slot 已保存上次成功回执时，若 host/vault-operations 变成普通文件，
         // vault.read 仍必须能安全读取已有凭据，而 vault.replace 必须冻结返回 operationPending。
-        let ops_dir = f.migration.vault.home.join("host/vault-operations");
+        let ops_dir = f.registry.vault.home.join("host/vault-operations");
         std::fs::remove_dir_all(&ops_dir).unwrap();
         std::fs::write(&ops_dir, b"not-a-directory").unwrap();
         let read_after_dir_fault = f
-            .migration
+            .registry
             .vault
             .dispatch(
                 "vault.read",
                 json!({"slot": f.slot}),
                 "generation",
-                &f.migration,
+                &f.registry,
             )
             .unwrap();
         assert_eq!(read_after_dir_fault["revision"], 1);

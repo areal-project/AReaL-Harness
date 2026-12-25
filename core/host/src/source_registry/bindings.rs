@@ -42,7 +42,7 @@ impl CredentialBinding {
 }
 
 pub struct OfflineBindings {
-    migration: Migration,
+    registry: SourceRegistry,
     providers: Result<setup::ProviderBindings, CredentialBinding>,
     source: Result<String, CredentialBinding>,
 }
@@ -71,24 +71,24 @@ impl OfflineBindings {
             })
             .unwrap_or(&config.home);
         let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
-        let migration = Migration::reader(&home);
+        let registry = SourceRegistry::reader(&home);
         let source = if !shared_config(&home, &config.home, config.config_file.as_deref())
             || !home.join("host/imports").is_dir()
         {
             Err(CredentialBinding::MissingEnv)
         } else {
-            match migration.ready_sources() {
+            match registry.ready_sources() {
                 Ok(ids) if ids.len() == 1 => Ok(ids.into_iter().next().unwrap()),
                 Ok(ids) if ids.is_empty() => Err(CredentialBinding::MissingEnv),
                 Ok(_) => Err(CredentialBinding::MultiSourceConflict),
                 Err(_) => Err(CredentialBinding::InvalidMetadata),
             }
         };
-        let providers = migration
+        let providers = registry
             .provider_bindings(inputs, source.as_deref().ok())
             .map_err(|_| CredentialBinding::InvalidMetadata);
         Self {
-            migration,
+            registry,
             source,
             providers,
         }
@@ -126,16 +126,16 @@ impl OfflineBindings {
         let check = || -> Result<bool> {
             if matches!(slot, vault::Slot::SubscriptionTransport { .. })
                 && !self
-                    .migration
+                    .registry
                     .vault
                     .subscription_owner(source)?
                     .is_some_and(|o| o.is_object())
             {
                 return Ok(false);
             }
-            self.migration
+            self.registry
                 .vault
-                .bound_offline(&slot, self.migration.vault_seed(&slot)?)
+                .bound_offline(&slot, self.registry.vault_seed(&slot)?)
         };
         match check() {
             Ok(true) => VaultBoundUnverified,

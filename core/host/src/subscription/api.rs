@@ -3,11 +3,11 @@ use serde_json::json;
 
 impl SourceSubscription {
     pub(crate) async fn stored_accounts_async(
-        migration: &Migration,
+        registry: &SourceRegistry,
         source: &str,
     ) -> Result<Value> {
         Ok(
-            SourceAccounts::read_async(&migration.vault, source, migration)
+            SourceAccounts::read_async(&registry.vault, source, registry)
                 .await?
                 .public(),
         )
@@ -40,7 +40,7 @@ impl SourceSubscription {
         self.snapshot_reads.set(self.snapshot_reads.get() + 1);
         let epoch = self.account_epoch();
         let accounts =
-            SourceAccounts::read_async(&self.migration.vault, &self.source, &self.migration)
+            SourceAccounts::read_async(&self.registry.vault, &self.source, &self.registry)
                 .await
                 .map_err(Failure::storage)?;
         self.check_epoch(epoch)?;
@@ -121,14 +121,14 @@ impl SourceSubscription {
             return Ok(());
         };
         directory.replace_active(directory.active().forget().map_err(Failure::storage)?);
-        self.migration
+        self.registry
             .vault
             .replace_subscription_account(
                 &self.source,
                 &uuid::Uuid::new_v4().to_string(),
                 accounts.revision.0,
                 directory.encode(),
-                &self.migration,
+                &self.registry,
             )
             .map_err(Failure::storage)?;
         self.changed();

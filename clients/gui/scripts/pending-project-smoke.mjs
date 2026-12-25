@@ -1,3 +1,4 @@
+import { seedHostPublication } from "./support/host-publication.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { makeTempDir } from "./support/temp.mjs";
@@ -132,6 +133,13 @@ const binding = {
     target: workspace,
   },
 };
+const pendingPath = join(env.AREAL_CORE_HOME, `${executionProjectId}-pending.json`);
+const bindingPath = join(env.AREAL_CORE_HOME, "worktree-requests", `${requestId}.json`);
+const originalPaths = [pendingPath, bindingPath];
+const originalBytes = [pending, binding].map((value) => Buffer.from(JSON.stringify(value)));
+const imports = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "imports");
+
+await mkdir(env.AREAL_GUI_USER_DATA, { recursive: true, mode: 0o700 });
 await json(join(env.AREAL_CORE_HOME, "projects.json"), [
   { id: projectId, root: workspace },
   {
@@ -141,10 +149,36 @@ await json(join(env.AREAL_CORE_HOME, "projects.json"), [
     worktreeRequestId: requestId,
   },
 ]);
-const pendingPath = join(env.AREAL_CORE_HOME, `${executionProjectId}-pending.json`);
-const bindingPath = join(env.AREAL_CORE_HOME, "worktree-requests", `${requestId}.json`);
-await json(pendingPath, pending);
-await json(bindingPath, binding);
+await seedHostPublication(
+  env.AREAL_HARNESS_SERVICE_HOME,
+  {
+    profile: env.AREAL_GUI_USER_DATA,
+    coreHome: env.AREAL_CORE_HOME,
+    legacyServiceHome: env.AREAL_HARNESS_SERVICE_HOME,
+  },
+  [
+    { projectId, workspace },
+    {
+      projectId: executionProjectId,
+      workspace: execution,
+      logicalAlias: { profile: env.AREAL_GUI_USER_DATA, legacyProjectId: projectId },
+      worktreeRequestId: requestId,
+    },
+  ],
+  [
+    {
+      role: "pending",
+      relativeName: `${executionProjectId}-pending.json`,
+      bytes: originalBytes[0],
+    },
+    { role: "outcomes", relativeName: `${executionProjectId}-outcomes.json` },
+    {
+      role: "worktreeRequest",
+      relativeName: `worktree-requests/${requestId}.json`,
+      bytes: originalBytes[1],
+    },
+  ],
+);
 const model = createServer(async (req, res) => {
   let raw = "";
   for await (const bytes of req) raw += bytes;
@@ -162,9 +196,6 @@ await writeFile(
   `schema_version=1\n[model]\ncatalog_version=1\nprovider="fixture"\nname="fixture"\n[model.providers.fixture]\nprotocol="chat-completions"\nendpoint="http://127.0.0.1:${model.address().port}/v1/chat/completions"\nmodels=[{id="fixture",enabled=true},{id="fixture-configured",enabled=true}]\n`,
 );
 const evidence = { requestId, projectId, executionProjectId, binary, checks, errors };
-const originalPaths = [pendingPath, bindingPath];
-const originalBytes = await Promise.all(originalPaths.map((path) => readFile(path)));
-const imports = join(env.AREAL_HARNESS_SERVICE_HOME, "host", "imports");
 const observed = [];
 let configuration;
 let app, page, host, failure;
@@ -185,7 +216,11 @@ async function verifyOriginals() {
       const stored = await readFile(
         join(imports, id, "backups", file.original.backupId + ".bytes"),
       );
-      assert.deepEqual(stored, originalBytes[index], "The stopped import preserves original bytes");
+      assert.deepEqual(
+        stored,
+        originalBytes[index],
+        "The published source preserves original bytes",
+      );
     }
     return id;
   }

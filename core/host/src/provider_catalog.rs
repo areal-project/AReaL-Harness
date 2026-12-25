@@ -54,7 +54,7 @@ fn storage_targets(
     catalog: &Value,
 ) -> Result<crate::vault::ProviderStorage> {
     let inputs = workbench_utility::inputs(options)?;
-    let bindings = host.migration.provider_bindings(&inputs, Some(source))?;
+    let bindings = host.registry.provider_bindings(&inputs, Some(source))?;
     let mut selected = crate::vault::ProviderStorage::default();
     for name in catalog["data"]
         .as_array()
@@ -62,7 +62,7 @@ fn storage_targets(
         .iter()
         .filter_map(|p| p["apiKeyEnv"].as_str())
     {
-        if crate::migration::setup::setup_id(name).is_some() {
+        if crate::source_registry::setup::setup_id(name).is_some() {
             if let Some(entry) = bindings.slots.get(name).and_then(|b| b.entry()) {
                 selected.setup_entries.insert(entry.to_owned());
             }
@@ -105,7 +105,7 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
         if isolation.canonical.contains(&registration.project_id) {
             continue;
         }
-        let owned = host.migration.project_uses_source(
+        let owned = host.registry.project_uses_source(
             &registration,
             host.project_uses_shared_config(&registration),
             source,
@@ -130,7 +130,7 @@ fn targets(host: &Host, source: &str) -> Result<Vec<Target>> {
 }
 fn stamp(host: &Host, source: &str, snapshot: &Value) -> Result<Value> {
     Ok(
-        json!({"source":source,"catalog":snapshot,"credentials":host.migration.vault.provider_stamp(source)?,
+        json!({"source":source,"catalog":snapshot,"credentials":host.registry.vault.provider_stamp(source)?,
         "environment":storage::digest(&serde_json::to_vec(&host.gateway.workbench.environment_credentials(source))?)}),
     )
 }
@@ -399,9 +399,9 @@ impl Providers {
         super::provider_config::import_saved_configuration(host, source, &options)?;
         let catalog = workbench_utility::models_catalog(host, source, &options)?;
         let targets = storage_targets(host, source, &options, &catalog)?;
-        host.migration
+        host.registry
             .vault
-            .authorize_provider_storage(source, targets, &host.migration)
+            .authorize_provider_storage(source, targets, &host.registry)
             .await
             .map_err(super::provider_probe::storage_failure)?;
         *self.checked.borrow_mut() = None;
@@ -417,7 +417,7 @@ impl Providers {
         expected_revision: &str,
     ) -> Result<Value> {
         let _guard = self.writing.lock().await;
-        let vault = &host.migration.vault;
+        let vault = &host.registry.vault;
         let replay = vault
             .reset_plan_path(scope, command)
             .try_exists()
@@ -433,7 +433,7 @@ impl Providers {
             storage_targets(host, source, &options, &catalog)?
         };
         vault
-            .reset_provider_storage(source, targets, scope, command, &host.migration)
+            .reset_provider_storage(source, targets, scope, command, &host.registry)
             .await
             .map_err(|cause| {
                 if replay
@@ -485,7 +485,7 @@ impl Providers {
         let inputs = json!([
             source,
             options,
-            host.migration.source_revision(),
+            host.registry.source_revision(),
             projects,
             storage::digest(&serde_json::to_vec(
                 &host.gateway.workbench.environment_credentials(source)
@@ -533,7 +533,7 @@ impl Providers {
         if self.checking.get() {
             *self.pending_recheck.borrow_mut() = Some(source.to_owned());
         }
-        host.migration.vault.invalidate_provider_reads();
+        host.registry.vault.invalidate_provider_reads();
         self.checked.borrow_mut().take();
         self.read(host, source)
     }
@@ -634,7 +634,7 @@ impl Providers {
                 let pending = this.pending_recheck.borrow_mut().take();
                 if let Some(source) = pending {
                     // 旧批次可能在点击后回填 Vault 缓存，新一轮须重新读取凭据。
-                    host.migration.vault.invalidate_provider_reads();
+                    host.registry.vault.invalidate_provider_reads();
                     let _ = this.read(&host, &source);
                     return;
                 }

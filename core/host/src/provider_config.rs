@@ -23,7 +23,7 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
     );
     let profile = storage::canonical_pending(&input.profile)?;
     let source = host
-        .migration
+        .registry
         .navigation_source_id(&profile)?
         .context("GUI_SOURCE_PENDING")?;
     host.gateway.workbench.restore_source(host)?;
@@ -43,7 +43,7 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
     let key = super::provider_probe::saved_key(host, &source, provider, true).await?;
     ensure!(!key.is_empty(), "RESOURCE_UNAVAILABLE");
     ensure!(
-        host.migration.navigation_source_id(&profile)?.as_deref() == Some(&source),
+        host.registry.navigation_source_id(&profile)?.as_deref() == Some(&source),
         "TARGET_CHANGED"
     );
     let latest_options = host.gateway.workbench.utility_options(&source)?;
@@ -56,7 +56,7 @@ pub(super) async fn reveal_key(host: &Host, input: RevealKey) -> Result<Value> {
 }
 
 pub(super) fn import_saved_configuration(host: &Host, source: &str, options: &Value) -> Result<()> {
-    let metadata = host.migration.source_credential_metadata(source)?;
+    let metadata = host.registry.source_credential_metadata(source)?;
     import_saved_metadata(host, source, options, &metadata)
 }
 
@@ -81,7 +81,7 @@ fn import_saved_metadata(
     }
     let inputs = workbench_utility::inputs(options)?;
     let references: Vec<_> = host
-        .migration
+        .registry
         .vault
         .provider_references(source)?
         .into_iter()
@@ -400,7 +400,7 @@ pub(super) async fn write(
                 && previous.api_key_env == reference
                 && reference
                     .as_deref()
-                    .and_then(crate::migration::setup::setup_id)
+                    .and_then(crate::source_registry::setup::setup_id)
                     .is_some()
             {
                 ensure!(
@@ -449,10 +449,10 @@ pub(super) async fn write(
         _ => anyhow::bail!("INVALID_PARAMS"),
     }
     if let Some((reference, key)) = credential {
-        let receipt = host.migration.vault.dispatch_async("vault.replace", json!({
+        let receipt = host.registry.vault.dispatch_async("vault.replace", json!({
             "requestId":command,"expectedGeneration":host.identity.generation,"expectedRevision":0,
             "slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"value":key,
-        }), &host.identity.generation, &host.migration).await?;
+        }), &host.identity.generation, &host.registry).await?;
         match receipt["state"].as_str() {
             Some("completed") => {}
             Some("blocked") => {
@@ -475,7 +475,7 @@ pub(super) async fn write(
         inputs.env.insert(name.into(), value.into());
     }
     let references = host
-        .migration
+        .registry
         .vault
         .provider_references(source)?
         .into_iter()

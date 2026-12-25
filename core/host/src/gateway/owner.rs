@@ -371,7 +371,7 @@ async fn run_relay(host: Rc<Host>) {
         }
         let native_owned = host.remote.native_owner().ok().flatten().is_some();
         let snapshot = if native_owned {
-            if let Ok(cached) = host.remote.snapshot(&host.migration) {
+            if let Ok(cached) = host.remote.snapshot(&host.registry) {
                 next_snapshot_retry = None;
                 last_snapshot_error = None;
                 Ok(cached)
@@ -380,7 +380,7 @@ async fn run_relay(host: Rc<Host>) {
                     || "Remote configuration is temporarily unavailable".into()
                 )))
             } else {
-                match host.remote.snapshot_async(&host.migration).await {
+                match host.remote.snapshot_async(&host.registry).await {
                     Ok(loaded) => {
                         next_snapshot_retry = None;
                         last_snapshot_error = None;
@@ -609,7 +609,7 @@ async fn run_direct(host: Rc<Host>) {
     let mut changes = host.changes.subscribe();
     loop {
         let snapshot = if host.remote.native_owner().ok().flatten().is_some() {
-            host.remote.snapshot_async(&host.migration).await.ok()
+            host.remote.snapshot_async(&host.registry).await.ok()
         } else {
             None
         };
@@ -972,7 +972,7 @@ async fn commit_migrated_config_async(
         .values()
         .map(|slot| slot.registration.clone())
         .collect::<Vec<_>>();
-    let projects = host.migration.remote_projects(source_id, &current)?;
+    let projects = host.registry.remote_projects(source_id, &current)?;
     let replacement = json!({
         "requestId": uuid::Uuid::new_v4().to_string(),
         "expectedGeneration": host.identity.generation,
@@ -988,7 +988,7 @@ async fn commit_migrated_config_async(
             replacement,
             "native-gateway-migration",
             &host.identity.generation,
-            &host.migration,
+            &host.registry,
             &projects,
             auth_fence,
         )
@@ -1196,7 +1196,7 @@ async fn maybe_migrate_local_relay(
             return MigrationStep::Done;
         }
         if attempt < 2 {
-            match host.remote.snapshot_async(&host.migration).await {
+            match host.remote.snapshot_async(&host.registry).await {
                 Ok(refreshed) => current_snapshot = refreshed,
                 Err(_) => break,
             }
@@ -1218,7 +1218,7 @@ async fn run_local_relay(host: Rc<Host>) {
         let _ = host.gateway.local_relay.poll().await;
         if host.admission().is_ok()
             && host.remote.native_owner().ok().flatten().is_some()
-            && let Ok(snapshot) = host.remote.snapshot_async(&host.migration).await
+            && let Ok(snapshot) = host.remote.snapshot_async(&host.registry).await
         {
             let hosted_relay_base = host
                 .bots
@@ -1303,7 +1303,7 @@ impl Host {
         &self,
         source: &str,
     ) -> Result<Option<crate::local_relay::takeover::Source>> {
-        self.migration.local_relay_home(source)
+        self.registry.local_relay_home(source)
     }
 }
 

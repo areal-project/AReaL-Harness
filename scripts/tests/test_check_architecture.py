@@ -53,8 +53,13 @@ class ArchitectureTests(unittest.TestCase):
         )
         self.write(app + "c.ts", 'await open(`${home}/host/operations/${id}.json`, "w")')
         self.write(
-            node + "gui-source.ts",
+            node + "desktop-source.ts",
             'import { unlink as drop } from "node:fs"; drop(join(home, "host.lock"))',
+        )
+        self.write(
+            node + "gui-source.ts",
+            'const importRoot = join(this.hostHome, "host", "imports", progress.migrationId);\n'
+            'await writeFile(join(importRoot, "backups", filename), bytes)',
         )
         self.write(
             node + "host-client.ts",
@@ -68,7 +73,7 @@ class ArchitectureTests(unittest.TestCase):
         rows = list(architecture.lifecycle_violations(self.root))
         self.assertCountEqual(
             [(r["dependency"], r["line"]) for r in rows],
-            [("writeFileSync", 1), ("rename", 3), ("open", 1), ("unlink", 1)],
+            [("writeFileSync", 1), ("rename", 3), ("open", 1), ("unlink", 1), ("writeFile", 2)],
         )
 
     def test_host_intent_atomic_write_through_profile_getter(self):

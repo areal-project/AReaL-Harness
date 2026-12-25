@@ -223,10 +223,10 @@ fn creation_request(entry: &Value) -> Option<&str> {
 }
 
 pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value> {
-    host.migration.source_profile(source)?;
+    host.registry.source_profile(source)?;
     // 停机导入保留的待决记录只能在诊断读取，不能重新加入运行 journal 或阻塞后台。
     let mut archived = if request["operation"] == "status" {
-        host.migration.archived_pending_creations(source)?
+        host.registry.archived_pending_creations(source)?
     } else {
         Default::default()
     };
@@ -292,7 +292,7 @@ pub(super) async fn read(host: &Rc<Host>, source: &str, request: &Value) -> Resu
                 .is_some_and(|tasks| tasks.iter().any(|task| task["paused"] != true));
         rows.push(row);
     }
-    host.migration.source_profile(source)?;
+    host.registry.source_profile(source)?;
     if request["operation"] == "inspect" {
         return Ok(json!(rows));
     }

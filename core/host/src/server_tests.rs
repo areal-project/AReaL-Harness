@@ -122,7 +122,7 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
         for path in [&profile, &core, &host.home.join("host/projects")] {
             storage::private_dir(path).unwrap();
         }
-        host.migration.register_source(serde_json::from_value(json!({
+        host.registry.register_source(serde_json::from_value(json!({
             "requestId":uuid::Uuid::new_v4(),
             "expectedGeneration":host.identity.generation,
             "source":{"profile":profile,"coreHome":core,"legacyServiceHome":base.join("old")}
@@ -180,7 +180,7 @@ async fn project_registration_rejects_cli_gui_alias_collision_in_either_order() 
         assert!(!host.home.join("workspaces").exists());
         assert_eq!(host.registrations(), vec![first]);
         let navigation = host
-            .migration
+            .registry
             .navigation_sources(&host.registrations())
             .unwrap();
         assert_eq!(navigation[0].bindings.len(), 1);
@@ -539,7 +539,6 @@ async fn authenticated_activity_is_read_only_and_keeps_unknown_projects_incomple
 
 #[tokio::test(flavor = "current_thread")]
 async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
-    use std::os::fd::AsRawFd;
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let home = base.join("home");
@@ -574,16 +573,9 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         .dispatch("journal.prepare", prepare.clone(), "connection")
         .unwrap();
     std::fs::write(slot["writePath"].as_str().unwrap(), bytes).unwrap();
-    storage::write(
-        &core.join("projects.json"),
-        &json!([{"id":project,"root":workspace}]),
-    )
-    .unwrap();
-    let lock = storage::open_private(&data.join("owner.lock"), true).unwrap();
-    lock.try_lock_exclusive().unwrap();
     let (changes, _) = watch::channel(0);
-    let mut migration = crate::migration::Migration::new(&home).unwrap();
-    migration.vault = crate::vault::Vault::isolated_files(&home);
+    let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+    registry.vault = crate::vault::Vault::isolated_files(&home);
     let host = Rc::new(Host {
         home: home.clone(),
         bin: base.clone(),
@@ -609,7 +601,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        migration: migration.into(),
+        registry: registry.into(),
         journal,
         remote: crate::remote_state::RemoteState::new(&home),
         gateway: gateway_owner::Gateway::default(),
@@ -620,11 +612,9 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         schedules: schedules::Schedules::load(&home).unwrap(),
         bots: bots::Bots::load(&home).unwrap(),
     });
-    let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
     let connection = ConnectionGuard {
         host: host.clone(),
         id: "connection".into(),
-        socket: socket.as_raw_fd(),
     };
     let source = json!({"profile":base.join("profile"),"coreHome":core,"legacyServiceHome":base.join("legacy")});
     assert!(
@@ -632,10 +622,16 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
             .unwrap()
             .is_null()
     );
-    host.client_state("gui.attachSource", json!({"source":source}), &connection)
-        .unwrap();
-    let result = host.client_state("gui.import",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","source":source}),&connection).unwrap();
-    assert_eq!(result["kind"], "legacyPending");
+    let original = host.slots.borrow()[&project].registration.clone();
+    let publication = host.registry.publication_fixture(
+        &serde_json::from_value(source.clone()).unwrap(),
+        &[original],
+        true,
+    );
+    assert_eq!(
+        host.client_operation(&publication).unwrap().unwrap()["state"],
+        "acceptedPending"
+    );
     for (method, params) in [
         ("journal.read", json!({"projectId":project})),
         ("journal.prepare", prepare),
@@ -650,9 +646,11 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
             "{method}: {error:#}"
         );
     }
-    drop(lock);
-    let ready = host.client_state("gui.import", json!({"requestId":result["requestId"],"expectedGeneration":"generation","source":source}), &connection).unwrap();
-    assert_eq!(ready["kind"], "ready", "{ready}");
+    host.registry.commit_fixture(&publication);
+    assert_eq!(
+        host.client_operation(&publication).unwrap().unwrap()["state"],
+        "completed"
+    );
     let original_source = host
         .client_state("gui.source", json!({"source":source}), &connection)
         .unwrap();
@@ -762,7 +760,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
     );
     let persisted: ProjectRegistration =
         storage::read(&host.record_path(&gui_registration.project_id)).unwrap();
-    let restarted = crate::migration::Migration::new(&home).unwrap();
+    let restarted = crate::source_registry::SourceRegistry::new(&home).unwrap();
     let restarted_view = restarted
         .source(
             serde_json::from_value(source.clone()).unwrap(),
@@ -774,49 +772,7 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         restarted.credential_source(&gui_registration).unwrap(),
         Some(view["sourceId"].as_str().unwrap().to_owned())
     );
-    let retirement_id = uuid::Uuid::new_v4().to_string();
-    let retirement_params = json!({"requestId":retirement_id,"migrationId":result["requestId"],"expectedGeneration":"generation"});
-    let mut stale = retirement_params.clone();
-    stale["expectedGeneration"] = json!("stale-generation");
-    assert!(
-        host.client_state("gui.retirementPrepare", stale, &connection)
-            .unwrap_err()
-            .to_string()
-            .contains("generationMismatch")
-    );
-    assert!(
-        host.client_state(
-            "gui.retirementStatus",
-            json!({"migrationId":result["requestId"]}),
-            &connection
-        )
-        .unwrap()
-        .is_null()
-    );
-    let retirement = host
-        .client_state("gui.retirementPrepare", retirement_params, &connection)
-        .unwrap();
-    assert_eq!(retirement["state"], "completed");
-    let confirm = json!({"requestId":retirement_id,"migrationId":result["requestId"],"planId":retirement["planId"],"expectedGeneration":"generation"});
-    assert_eq!(
-        host.client_state("gui.retirementConfirm", confirm.clone(), &connection)
-            .unwrap(),
-        retirement
-    );
-    let mut stale = confirm;
-    stale["expectedGeneration"] = json!("stale-generation");
-    assert!(
-        host.client_state("gui.retirementConfirm", stale, &connection)
-            .unwrap_err()
-            .to_string()
-            .contains("generationMismatch")
-    );
-    assert_eq!(
-        host.client_operation(&retirement_id).unwrap().unwrap()["method"],
-        "gui.retirementPrepare"
-    );
-    let vault_slot =
-        json!({"kind":"subscriptionTransport","sourceId":ready["receipt"]["sourceId"]});
+    let vault_slot = json!({"kind":"subscriptionTransport","sourceId":original_source["sourceId"]});
     assert_eq!(
         host.client_state("vault.read", json!({"slot":vault_slot}), &connection)
             .unwrap(),
@@ -836,9 +792,9 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         .to_string()
         .contains("requestConflict")
     );
-    assert!(host.client_state("vault.replace",json!({"requestId":result["requestId"],"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":1,"value":null}),&connection).unwrap_err().to_string().contains("requestConflict"));
+    assert!(host.client_state("vault.replace",json!({"requestId":publication,"expectedGeneration":"generation","slot":vault_slot,"expectedRevision":1,"value":null}),&connection).unwrap_err().to_string().contains("requestConflict"));
     let reference = "AREAL_CREDENTIAL_key";
-    let credential_slot = json!({"kind":"providerCredential","sourceId":ready["receipt"]["sourceId"],"reference":reference});
+    let credential_slot = json!({"kind":"providerCredential","sourceId":original_source["sourceId"],"reference":reference});
     host.client_state("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","slot":credential_slot,"expectedRevision":0,"value":"vault-secret"}),&connection).unwrap();
     let config_home = base.join("config");
     storage::private_dir(&config_home).unwrap();
@@ -939,13 +895,11 @@ async fn unpublished_cli_import_blocks_journal_read_prepare_and_bound_commit() {
         "vault-secret"
     );
     // 绑定槽在途时保留旧缓存，调用方的非空覆盖仍可用于本次启动。
-    host.migration
+    host.registry
         .vault
         .set_flight_for_test("bound-write", Some(json!({"slot":credential_slot})));
     let pending = host.ensure_inner(&input).await.unwrap_err();
-    host.migration
-        .vault
-        .set_flight_for_test("bound-write", None);
+    host.registry.vault.set_flight_for_test("bound-write", None);
     assert!(pending.to_string().contains("missing activation receipt"));
     {
         let slots = host.slots.borrow();
@@ -1468,7 +1422,7 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         for path in [&home,&home.join("host/operations"),&home.join("host/projects")] {storage::private_dir(path).unwrap();}
         let mut slots=BTreeMap::new();
         slots.insert("project".into(),Slot::imported(ProjectRegistration {project_id:"project".into(),workspace:root.path().into(),data_dir:home.join("data"),source:ProjectSource::Cli,default_binding:false}));
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::source_registry::SourceRegistry::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let activation=uuid::Uuid::new_v4().to_string();
         let mut record=Operation {digest:"fixture".into(),receipt:json!({"requestId":activation,"method":"project.ensure","projectId":"project","state":"acceptedPending"}),evidence:Value::Null};
         storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1493,7 +1447,7 @@ async fn stop_barrier_closes_pre_admission_awaits_and_reconciliation_observes_bu
         let workspace=root.path().join("workspace");std::fs::create_dir(&workspace).unwrap();let workspace=workspace.canonicalize().unwrap();
         let mut slots=BTreeMap::new();
         for id in ["a","b","c"] {slots.insert(id.into(),Slot::imported(ProjectRegistration {project_id:id.into(),workspace:workspace.clone(),data_dir:home.join(id),source:ProjectSource::Cli,default_binding:false}));}
-        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),migration:crate::migration::Migration::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
+        let (changes,_)=watch::channel(0);let host=Rc::new(Host {home:home.clone(),bin:root.path().into(),identity:HostIdentity {version:1,host_id:uuid::Uuid::new_v4().to_string(),generation:uuid::Uuid::new_v4().to_string(),socket_path:home.join("control.sock"),auth_file:home.join("auth.json"),pid:std::process::id(),executable_version:"fixture".into(),executable_digest: None},token:"fixture".into(),slots:RefCell::new(slots),stop:RefCell::new(None),recovery:Default::default(),host_stop_gate:Mutex::new(()),stop_admission: Default::default(),clients: Default::default(),changes,exit:Notify::new(),registry:crate::source_registry::SourceRegistry::new(&home).unwrap().into(),gateway:gateway_owner::Gateway::default(),subscriptions:subscriptions::Subscriptions::default(),power:power::Power::default(), read_models: Default::default(),loopback:loopback::Loopback::default(),journal:crate::journal::Journal::new(&home).unwrap(),remote:crate::remote_state::RemoteState::new(&home),schedules:schedules::Schedules::load(&home).unwrap(),bots:bots::Bots::load(&home).unwrap()});
         let registration=host.slots.borrow()["b"].registration.clone();storage::private_dir(&registration.data_dir).unwrap();let instance=Host::service_id(&registration);let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":host.owner(),"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         let activation=uuid::Uuid::new_v4().to_string();let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":activation,"method":"project.ensure","projectId":"b","state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":host.owner(),"registration":registration,"previousService":null})};storage::write(&wire::operation_path(&home,&activation),&record).unwrap();
@@ -1741,7 +1695,9 @@ async fn restored_host_does_not_settle_an_old_relay_without_original_exit_eviden
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        migration: crate::migration::Migration::new(&home).unwrap().into(),
+        registry: crate::source_registry::SourceRegistry::new(&home)
+            .unwrap()
+            .into(),
         journal: crate::journal::Journal::new(&home).unwrap(),
         remote: crate::remote_state::RemoteState::new(&home),
         gateway: gateway_owner::Gateway::default(),
@@ -1793,7 +1749,9 @@ async fn interrupted_host_stop_preparation_recovers_without_replaying_stop() {
         clients: Default::default(),
         changes,
         exit: Notify::new(),
-        migration: crate::migration::Migration::new(&home).unwrap().into(),
+        registry: crate::source_registry::SourceRegistry::new(&home)
+            .unwrap()
+            .into(),
         journal: crate::journal::Journal::new(&home).unwrap(),
         remote: crate::remote_state::RemoteState::new(&home),
         gateway: gateway_owner::Gateway::default(),
@@ -2033,7 +1991,9 @@ async fn reconcile_preserves_settled_blocked_and_closes_not_started_crash_window
                 clients: Default::default(),
                 changes,
                 exit: Notify::new(),
-                migration: crate::migration::Migration::new(&home).unwrap().into(),
+                registry: crate::source_registry::SourceRegistry::new(&home)
+                    .unwrap()
+                    .into(),
                 gateway: gateway_owner::Gateway::default(),
                 subscriptions: subscriptions::Subscriptions::default(),
                 power: power::Power::default(),
@@ -2782,7 +2742,6 @@ async fn malformed_subscription_operation_does_not_wedge_reads_for_healthy_sourc
             let conn = ConnectionGuard {
                 host: host.clone(),
                 id: "test-conn".into(),
-                socket: -1,
             };
             let read_result = host
                 .subscription_dispatch(
@@ -2840,7 +2799,6 @@ async fn malformed_subscription_operation_does_not_wedge_reads_for_healthy_sourc
             let conn2 = ConnectionGuard {
                 host: host2.clone(),
                 id: "test-conn-2".into(),
-                socket: -1,
             };
             let typo_err = host2
                 .subscription_dispatch(
@@ -3209,7 +3167,6 @@ fn concurrent_local_dispatch_covers_desktop_calls_without_stateful_subscriptions
         "desktop.core.terminals.settle",
         "host.stop",
         "gui.attach",
-        "gui.importSecret",
     ] {
         assert!(
             !is_concurrent_local_method(method),
@@ -3264,7 +3221,9 @@ async fn project_status_preserves_ready_on_transient_unavailable_while_core_sess
                 clients: Default::default(),
                 changes,
                 exit: Notify::new(),
-                migration: crate::migration::Migration::new(&home).unwrap().into(),
+                registry: crate::source_registry::SourceRegistry::new(&home)
+                    .unwrap()
+                    .into(),
                 gateway: gateway_owner::Gateway::default(),
                 subscriptions: subscriptions::Subscriptions::default(),
                 power: power::Power::default(),
@@ -4196,7 +4155,7 @@ async fn isolated_provider_setup_host() {
 async fn setup_r1_launch_reports_changed_target() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = schedules::tests::fixture(dir.path());
-    Rc::get_mut(&mut host.migration).unwrap().vault =
+    Rc::get_mut(&mut host.registry).unwrap().vault =
         crate::vault::Vault::isolated_files(&host.home);
     storage::private_dir(&host.bin).unwrap();
     for name in [
@@ -4207,12 +4166,12 @@ async fn setup_r1_launch_reports_changed_target() {
     ] {
         std::fs::write(host.bin.join(name), "fixture").unwrap();
     }
-    let op = crate::migration::setup::tests::commit(&host.migration);
+    let op = crate::source_registry::setup::tests::commit(&host.registry);
     let path = host
         .home
         .join("host/provider-setups")
         .join(format!("{}.json", op.request_id));
-    host.migration.commit_setup(op).await.unwrap();
+    host.registry.commit_setup(op).await.unwrap();
     let record: Value = storage::read(&path).unwrap();
     let name = record["reference"].as_str().unwrap().to_owned();
     let workspace = host.slots.borrow()["project"]
@@ -4251,8 +4210,8 @@ async fn setup_r1_launch_reports_changed_target() {
         let mut data = record.clone();
         match expected {
             "multiSourceConflict" => {
-                crate::migration::setup::tests::source(&host.migration);
-                crate::migration::setup::tests::source(&host.migration);
+                crate::source_registry::setup::tests::source(&host.registry);
+                crate::source_registry::setup::tests::source(&host.registry);
             }
             "migrationPending" => data["state"] = json!("preparing"),
             "invalidMetadata" => data["configId"] = json!("another config"),

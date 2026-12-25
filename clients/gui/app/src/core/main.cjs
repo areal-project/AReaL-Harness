@@ -79,25 +79,6 @@ function startDesktop() {
     app.exit(0);
     return;
   }
-  if (process.argv.some((value) => value.startsWith("--areal-host-import-source="))) {
-    const options = cfg.serviceOptions(app);
-    void require("@areal/client/gui-source")
-      .prepareGuiSource({
-        app,
-        guiUserData: applicationOwner.profile,
-        coreHome: options.home,
-        legacyServiceHome: options.harnessHome,
-        encryption: require("electron").safeStorage,
-      })
-      .then(
-        (result) => app.exit(result?.kind === "ready" ? 0 : 2),
-        (error) => {
-          console.error(error);
-          app.exit(1);
-        },
-      );
-    return;
-  }
   const diagnosticsRoots = {
     mainRoot: join(applicationOwner.profile, "diagnostics", "main"),
     hostRoot: cfg.hostHome(app),

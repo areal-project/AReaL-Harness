@@ -36,7 +36,7 @@ struct Target {
 
 fn directory(host: &Host, source: &str) -> Result<PathBuf> {
     Ok(host
-        .migration
+        .registry
         .power_sources()?
         .remove(source)
         .context("FORBIDDEN")?
@@ -138,10 +138,10 @@ fn bindings(host: &Host, source: &str) -> Result<BTreeMap<String, String>> {
         .map(|slot| slot.registration.clone())
         .collect();
     let mut result = BTreeMap::new();
-    for (canonical, alias) in host.migration.remote_bindings(source, &registrations)? {
+    for (canonical, alias) in host.registry.remote_bindings(source, &registrations)? {
         result.insert(alias, canonical);
     }
-    for (canonical, alias) in host.migration.workbench_bindings(source, &registrations)? {
+    for (canonical, alias) in host.registry.workbench_bindings(source, &registrations)? {
         ensure!(
             result.get(&alias).is_none_or(|id| id == &canonical),
             "RESYNC_REQUIRED"

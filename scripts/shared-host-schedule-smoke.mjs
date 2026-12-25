@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { resolveBrowserWorker } from "../clients/gui/scripts/support/acceptance-binary.mjs";
+import { seedHostPublication } from "../clients/gui/scripts/support/host-publication.mjs";
 import { connect } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
@@ -241,7 +242,7 @@ async function seed(id, at, paused = false, managed = false) {
       ? join(root, "core", "aaaaaaaaaaaaaaaaaaaaaaaa", "state")
       : join(root, `${id}-state`);
   const scratch = join(root, `${id}-scratch`);
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   await mkdir(scratch);
   const registration = {
     projectId: id,
@@ -250,7 +251,12 @@ async function seed(id, at, paused = false, managed = false) {
     source: { kind: "cli" },
     defaultBinding: true,
   };
-  await host.registerProject(randomUUID(), registration);
+  if (id === "candidate" && paused) {
+    const recorded = (await host.listProjects()).projects.find((item) => item.projectId === id);
+    assert.deepEqual(recorded, registration);
+  } else {
+    await host.registerProject(randomUUID(), registration);
+  }
   const launchInputs = {
     workspace,
     cwd: workspace,
@@ -683,6 +689,19 @@ async function browserCandidate({
       JSON.stringify({ generation, projectId, principal }),
       { mode: 0o600 },
     );
+    const paths = {
+      coreHome: join(root, "core"),
+      profile: join(root, "profile"),
+      legacyServiceHome: join(root, "prior"),
+    };
+    if (interactive) {
+      for (const path of Object.values(paths)) await mkdir(path, { recursive: true, mode: 0o700 });
+      const workspace = join(root, projectId);
+      await mkdir(workspace);
+      await seedHostPublication(home, paths, [
+        { projectId, workspace, aliasId: "aaaaaaaaaaaaaaaaaaaaaaaa" },
+      ]);
+    }
     const identity = await startHost();
     const ticket = await host.request("web.ticket", {
       origin: "areal-ui://app",
@@ -804,26 +823,11 @@ async function browserCandidate({
     };
     let threadId;
     if (interactive) {
-      const { GuiSourceSession, GuiSourceAdapter, requestIdFor } = createRequire(
+      const { GuiSourceSession } = createRequire(
         new URL("../clients/gui/app/package.json", import.meta.url),
-      )("@areal/client/gui-source");
-      const paths = {
-        coreHome: join(root, "core"),
-        profile: join(root, "profile"),
-        legacyServiceHome: join(root, "prior"),
-      };
-      for (const path of Object.values(paths)) await mkdir(path, { recursive: true, mode: 0o700 });
-      await writeFile(
-        join(paths.coreHome, "projects.json"),
-        JSON.stringify([{ id: "aaaaaaaaaaaaaaaaaaaaaaaa", root: project.registration.workspace }]),
-        { mode: 0o600 },
-      );
-      await new GuiSourceAdapter({ source: paths, hostHome: home, singletonHeld: true }).import(
-        requestIdFor(JSON.stringify(paths)),
-        { publishOnly: true },
-      );
+      )("@areal/client/desktop-source");
       source = new GuiSourceSession({ binary, home, source: paths, singletonHeld: true });
-      await source.init({ deferCredentials: true });
+      await source.publish();
       const launch = await source.prepareNative(
         {
           binary,

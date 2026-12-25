@@ -483,7 +483,6 @@ export function createQuitCoordinator(options: QuitCoordinatorOptions) {
       recordQuitStage(attempt, "terminal");
       if (!offline) {
         await wait(backend.prepareQuit());
-        await wait(backend.completeApplicationQuit());
       }
       let recheckPackage;
       if (intent === "install") {

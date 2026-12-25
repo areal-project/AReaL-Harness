@@ -218,7 +218,7 @@ const assert = require("node:assert/strict");
 assert.equal(typeof stagedRequire("@areal/workbench/desktop-contract").desktopError, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").HostClient, "function");
 assert.equal(typeof stagedRequire("@areal/client/node").DesktopHostOwner, "function");
-assert.equal(typeof stagedRequire("@areal/client/gui-source").GuiSourceSession, "function");
+assert.equal(typeof stagedRequire("@areal/client/desktop-source").GuiSourceSession, "function");
 const {validToolInput,describeCommands} = stagedRequire("@areal/browser-automation/host-tool");
 const command = method=>({operation:"command",parameters:{pageId:"a".repeat(36),command:{method}}});
 assert.ok(validToolInput(command("list")));

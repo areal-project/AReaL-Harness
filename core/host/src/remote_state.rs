@@ -1,5 +1,5 @@
 use crate::{
-    migration::Migration,
+    source_registry::SourceRegistry,
     wire::{self, error},
 };
 use anyhow::{Context, Result, ensure};
@@ -333,20 +333,20 @@ pub(crate) trait Credentials {
     fn vault(&self) -> &crate::vault::Vault;
     fn remote_seed(&self) -> Result<Seed>;
 }
-impl Credentials for Migration {
+impl Credentials for SourceRegistry {
     fn vault(&self) -> &crate::vault::Vault {
         &self.vault
     }
     fn remote_seed(&self) -> Result<Seed> {
-        Migration::remote_seed(self)
+        SourceRegistry::remote_seed(self)
     }
 }
-impl Credentials for std::rc::Rc<Migration> {
+impl Credentials for std::rc::Rc<SourceRegistry> {
     fn vault(&self) -> &crate::vault::Vault {
         &self.vault
     }
     fn remote_seed(&self) -> Result<Seed> {
-        Migration::remote_seed(self)
+        SourceRegistry::remote_seed(self)
     }
 }
 struct CredentialSnapshot {
@@ -382,14 +382,14 @@ pub(crate) struct RemoteState {
 impl RemoteState {
     async fn run<T: Send + 'static>(
         &self,
-        migration: &Migration,
+        registry: &SourceRegistry,
         request_id: Option<String>,
         work: impl FnOnce(Self, CredentialSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        // 只复制已提交的迁移种子；Migration 的源锁与租约仍由 Host 持有。
-        let seed = migration.remote_seed()?;
+        // 只复制已提交的迁移种子；SourceRegistry 的源锁与租约仍由 Host 持有。
+        let seed = registry.remote_seed()?;
         let remote = self.clone();
-        migration
+        registry
             .vault
             .run(
                 json!({"slot":{"kind":"remoteIdentity"},"requestId":request_id}),
@@ -404,11 +404,11 @@ impl RemoteState {
         params: Value,
         connection: &str,
         generation: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
         projects: &[String],
     ) -> Result<Value> {
         self.dispatch_async_fenced(
-            method, params, connection, generation, migration, projects, None,
+            method, params, connection, generation, registry, projects, None,
         )
         .await
     }
@@ -419,7 +419,7 @@ impl RemoteState {
         params: Value,
         connection: &str,
         generation: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
         projects: &[String],
         auth_fence: Option<crate::server::bots::AuthEpochFence>,
     ) -> Result<Value> {
@@ -428,7 +428,7 @@ impl RemoteState {
         let connection = connection.to_owned();
         let generation = generation.to_owned();
         let projects = projects.to_vec();
-        self.run(migration, request, move |remote, credentials| {
+        self.run(registry, request, move |remote, credentials| {
             remote.dispatch_inner(
                 &method,
                 params,
@@ -441,8 +441,8 @@ impl RemoteState {
         })
         .await
     }
-    pub(crate) async fn snapshot_async(&self, migration: &Migration) -> Result<Value> {
-        if let Ok(snapshot) = self.snapshot(migration) {
+    pub(crate) async fn snapshot_async(&self, registry: &SourceRegistry) -> Result<Value> {
+        if let Ok(snapshot) = self.snapshot(registry) {
             return Ok(snapshot);
         }
         self.dispatch_async(
@@ -450,7 +450,7 @@ impl RemoteState {
             json!({}),
             "native-gateway",
             "",
-            migration,
+            registry,
             &[],
         )
         .await
@@ -459,11 +459,11 @@ impl RemoteState {
         &self,
         params: Value,
         identity: &crate::HostIdentity,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Value> {
         let request = params["requestId"].as_str().map(str::to_owned);
         let identity = identity.clone();
-        self.run(migration, request, move |remote, credentials| {
+        self.run(registry, request, move |remote, credentials| {
             remote.handoff(params, &identity, &credentials)
         })
         .await
@@ -471,21 +471,21 @@ impl RemoteState {
     pub(crate) async fn operation_async(
         &self,
         id: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<Option<Value>> {
         let (Some(receipt), recoverable) = self.operation_snapshot(id)? else {
             return Ok(None);
         };
         if !recoverable
             || receipt["state"] != "acceptedPending"
-            || migration
+            || registry
                 .vault
                 .slot_in_flight(&crate::vault::Slot::RemoteIdentity)
         {
             return Ok(Some(receipt));
         }
         let id = id.to_owned();
-        self.run(migration, None, move |remote, credentials| {
+        self.run(registry, None, move |remote, credentials| {
             remote.operation(&id, &credentials)
         })
         .await
@@ -566,16 +566,16 @@ impl RemoteState {
             let _ = std::fs::remove_file(path);
         }
     }
-    fn state(&self, migration: &impl Credentials) -> Result<Option<State>> {
+    fn state(&self, registry: &impl Credentials) -> Result<Option<State>> {
         match storage::read_json(&self.path()) {
             Ok(Some(state)) => return Ok(Some(state)),
             Ok(None) => {}
             Err(cause) if cause.is::<serde_json::Error>() => {
-                return self.quarantine_state(migration, None);
+                return self.quarantine_state(registry, None);
             }
             Err(cause) => return Err(cause),
         }
-        let Some((source_id, entry_id, allowed_projects)) = migration.remote_seed()? else {
+        let Some((source_id, entry_id, allowed_projects)) = registry.remote_seed()? else {
             return Ok(None);
         };
         let state = State {
@@ -662,7 +662,7 @@ impl RemoteState {
 
     fn quarantine_state(
         &self,
-        migration: &impl Credentials,
+        registry: &impl Credentials,
         state: Option<&State>,
     ) -> Result<Option<State>> {
         // 不把无法核实的未决写解释成首次配置，保留原请求和设置快照。
@@ -674,7 +674,7 @@ impl RemoteState {
                     .secrets_format
                     .is_none_or(|v| v == SECRETS_FORMAT_VERSION)
             {
-                migration.vault().backup_remote_entry(&state.entry_id)?;
+                registry.vault().backup_remote_entry(&state.entry_id)?;
             }
             (
                 "remoteSecretsCorrupt",
@@ -684,7 +684,7 @@ impl RemoteState {
         } else {
             let source = history
                 .source_id
-                .or(migration.remote_seed()?.map(|seed| seed.0));
+                .or(registry.remote_seed()?.map(|seed| seed.0));
             ("remoteStateCorrupt", source, history.revision)
         };
         let mut projection = self.projection.lock().unwrap();
@@ -723,7 +723,7 @@ impl RemoteState {
     fn load_config_and_secrets(
         &self,
         state: &State,
-        migration: &impl Credentials,
+        registry: &impl Credentials,
     ) -> Result<(Value, RemoteSecrets)> {
         if state
             .secrets_format
@@ -738,7 +738,7 @@ impl RemoteState {
             if state.entry_id.is_empty() {
                 return Ok((settings.clone(), RemoteSecrets::default()));
             }
-            let raw = migration
+            let raw = registry
                 .vault()
                 .read(&state.entry_id)?
                 .context("missing Remote vault entry")?;
@@ -746,7 +746,7 @@ impl RemoteState {
                 .map_err(|_| error("invalidRemoteSecrets", "invalid Remote credential format"))?;
             return Ok((merge_config(settings, &secrets), secrets));
         }
-        let raw = migration
+        let raw = registry
             .vault()
             .read(&state.entry_id)?
             .context("missing Remote vault entry")?;
@@ -754,11 +754,7 @@ impl RemoteState {
             .map_err(|_| error("invalidRemoteSecrets", "invalid Remote credential format"))?;
         Ok((raw, secrets))
     }
-    fn current_secrets(
-        &self,
-        state: &State,
-        migration: &impl Credentials,
-    ) -> Result<RemoteSecrets> {
+    fn current_secrets(&self, state: &State, registry: &impl Credentials) -> Result<RemoteSecrets> {
         {
             let projection = self.projection.lock().unwrap();
             if let Some(loaded) = projection.as_ref()
@@ -770,7 +766,7 @@ impl RemoteState {
         if state.entry_id.is_empty() {
             return Ok(RemoteSecrets::default());
         }
-        let raw = migration
+        let raw = registry
             .vault()
             .read(&state.entry_id)?
             .context("missing Remote vault entry")?;
@@ -868,7 +864,7 @@ impl RemoteState {
         &self,
         params: Value,
         identity: &crate::HostIdentity,
-        migration: &impl Credentials,
+        registry: &impl Credentials,
     ) -> Result<Value> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -898,9 +894,9 @@ impl RemoteState {
             );
             return Ok(receipt);
         }
-        self.recover(migration)?;
+        self.recover(registry)?;
         let state = self
-            .state(migration)?
+            .state(registry)?
             .context("Remote configuration is missing")?;
         ensure!(
             state.source_id == input.source_id && state.revision == input.expected_revision,
@@ -910,7 +906,7 @@ impl RemoteState {
             self.lease.lock().unwrap().is_none(),
             error("remoteBusy", "Legacy Gateway has not drained")
         );
-        let (config, secrets) = self.load_config_and_secrets(&state, migration)?;
+        let (config, secrets) = self.load_config_and_secrets(&state, registry)?;
         crate::gateway::wire::Identity::from_base64(
             config["identity"]
                 .as_str()
@@ -928,14 +924,14 @@ impl RemoteState {
         params: Value,
         connection: &str,
         generation: &str,
-        migration: &impl Credentials,
+        registry: &impl Credentials,
         projects: &[String],
     ) -> Result<Value> {
         self.dispatch_inner(
             method,
             params,
             (connection, generation),
-            migration,
+            registry,
             projects,
             false,
             None,
@@ -973,14 +969,14 @@ impl RemoteState {
         &self,
         params: Value,
         generation: &str,
-        migration: &impl Credentials,
+        registry: &impl Credentials,
         projects: &[String],
     ) -> Result<Value> {
         self.dispatch_inner(
             "remote.gateway.replace",
             params,
             ("native-gateway-control", generation),
-            migration,
+            registry,
             projects,
             true,
             None,
@@ -992,7 +988,7 @@ impl RemoteState {
         method: &str,
         params: Value,
         (connection, generation): (&str, &str),
-        migration: &impl Credentials,
+        registry: &impl Credentials,
         projects: &[String],
         enrollment: bool,
         auth_fence: Option<&crate::server::bots::AuthEpochFence>,
@@ -1010,8 +1006,8 @@ impl RemoteState {
                 "Remote Gateway is owned by the Host",
             ));
         }
-        self.recover(migration)?;
-        let state = self.state(migration)?;
+        self.recover(registry)?;
+        let state = self.state(registry)?;
         let method = if method == "remote.gateway.replace" {
             "remote.replace"
         } else {
@@ -1023,7 +1019,7 @@ impl RemoteState {
                 let Some(state) = state else {
                     return Ok(json!({"revision":0,"sourceId":null,"config":null}));
                 };
-                match self.load_config_and_secrets(&state, migration) {
+                match self.load_config_and_secrets(&state, registry) {
                     Ok((current, secrets)) => self.publish_read(&state, current, secrets),
                     Err(cause)
                         if cause.downcast_ref::<wire::Error>().is_some_and(|err| {
@@ -1031,10 +1027,10 @@ impl RemoteState {
                         }) =>
                     {
                         let disabled = self
-                            .quarantine_state(migration, Some(&state))?
+                            .quarantine_state(registry, Some(&state))?
                             .context("missing Remote source")?;
                         let (config, secrets) =
-                            self.load_config_and_secrets(&disabled, migration)?;
+                            self.load_config_and_secrets(&disabled, registry)?;
                         self.publish_read(&disabled, config, secrets)
                     }
                     Err(cause) => Err(cause),
@@ -1076,7 +1072,7 @@ impl RemoteState {
                 if input.expected_generation != generation {
                     return Err(error("generationMismatch", "Host generation changed"));
                 }
-                if let Some(previous) = self.operation(&input.request_id, migration)? {
+                if let Some(previous) = self.operation(&input.request_id, registry)? {
                     if enrollment {
                         ensure!(
                             previous["method"] == "remote.gateway.control"
@@ -1122,7 +1118,7 @@ impl RemoteState {
                         if previous["state"] != "completed" {
                             return Ok(previous);
                         }
-                        if migration
+                        if registry
                             .vault()
                             .read(
                                 previous["entryId"]
@@ -1161,7 +1157,7 @@ impl RemoteState {
                     return Err(error("revisionConflict", "Remote revision changed"));
                 }
                 let current_secrets = if state.revision != 0 {
-                    self.current_secrets(&state, migration)?
+                    self.current_secrets(&state, registry)?
                 } else {
                     RemoteSecrets::default()
                 };
@@ -1210,7 +1206,7 @@ impl RemoteState {
                     pending["controlDigest"] = json!(control_digest);
                 }
                 self.save_receipt(&pending)?;
-                migration
+                registry
                     .vault()
                     .write(&entry_id, &next_secrets.to_vault_value())?;
                 state.revision += 1;
@@ -1244,9 +1240,9 @@ impl RemoteState {
         std::fs::File::open(self.home.join("host"))?.sync_all()?;
         storage::write(&path, receipt)
     }
-    fn recover(&self, migration: &impl Credentials) -> Result<()> {
-        migration.vault().idle()?;
-        let mut state = self.state(migration)?;
+    fn recover(&self, registry: &impl Credentials) -> Result<()> {
+        registry.vault().idle()?;
+        let mut state = self.state(registry)?;
         if let Some(receipt) = state.as_ref().and_then(|state| state.receipt.as_ref()) {
             self.save_receipt(receipt)?;
         }
@@ -1276,7 +1272,7 @@ impl RemoteState {
                 .as_str()
                 .context("missing pending Remote entry")?
                 .to_owned();
-            let value = migration.vault().read(&entry_id)?;
+            let value = registry.vault().read(&entry_id)?;
             let mut next = state
                 .as_ref()
                 .map(|state| State {
@@ -1355,7 +1351,7 @@ impl RemoteState {
             }
             validate(&merged, &next.allowed_projects)?;
             if next.revision != 0 {
-                let current = self.current_secrets(&next, migration)?;
+                let current = self.current_secrets(&next, registry)?;
                 ensure!(
                     current.identity.is_none() || current.identity == next_secrets.identity,
                     "pending Remote identity differs"
@@ -1380,16 +1376,16 @@ impl RemoteState {
         }
         Ok(())
     }
-    pub fn operation(&self, id: &str, migration: &impl Credentials) -> Result<Option<Value>> {
+    pub fn operation(&self, id: &str, registry: &impl Credentials) -> Result<Option<Value>> {
         let (receipt, recoverable) = self.operation_snapshot(id)?;
         if !recoverable
-            || migration
+            || registry
                 .vault()
                 .recovery_blocked(&crate::vault::Slot::RemoteIdentity)
         {
             return Ok(receipt);
         }
-        self.recover(migration)?;
+        self.recover(registry)?;
         Self::operation_offline(&self.home, id)
     }
     pub fn disconnect(&self, connection: &str) {
@@ -1439,14 +1435,14 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_state_invalid_json_disables_grants_across_restart() {
         let root = tempfile::tempdir().unwrap();
-        let mut migration = Migration::new(root.path()).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         storage::write_bytes(&remote.path(), b"{broken").unwrap();
         for _ in 0..2 {
             let restored = RemoteState::new(root.path());
-            assert!(restored.snapshot_async(&migration).await.unwrap()["config"].is_null());
-            assert!(restored.snapshot(&migration).is_err());
+            assert!(restored.snapshot_async(&registry).await.unwrap()["config"].is_null());
+            assert!(restored.snapshot(&registry).is_err());
         }
         assert!(
             std::fs::read_dir(root.path().join("host"))
@@ -1469,15 +1465,15 @@ mod tests {
     async fn upgrade_v17_remote_bad_secrets_preserve_other_slots_and_receipts() {
         for fault in ["stateVersion", "envelopeVersion", "json"] {
             let root = tempfile::tempdir().unwrap();
-            let mut migration = Migration::new(root.path()).unwrap();
-            migration.vault = crate::vault::Vault::isolated_files(root.path());
+            let mut registry = SourceRegistry::new(root.path()).unwrap();
+            registry.vault = crate::vault::Vault::isolated_files(root.path());
             let remote = RemoteState::new(root.path());
             let request = uuid::Uuid::new_v4().to_string();
             let receipt=remote.dispatch_async("remote.replace",json!({"requestId":request,"sourceId":"source",
                 "expectedGeneration":"generation","expectedRevision":0,"config":{"identity":"synthetic","deviceGrants":[{"devicePeerId":"a"}]}}),
-                "fixture","generation",&migration,&[]).await.unwrap();
+                "fixture","generation",&registry,&[]).await.unwrap();
             let sibling = uuid::Uuid::new_v4().to_string();
-            migration.vault.write(&sibling, &json!("healthy")).unwrap();
+            registry.vault.write(&sibling, &json!("healthy")).unwrap();
             let mut state: State = storage::read(&remote.path()).unwrap();
             let path = root
                 .path()
@@ -1491,7 +1487,7 @@ mod tests {
                 _ => storage::write_bytes(&path, b"{broken").unwrap(),
             }
             let cold = RemoteState::new(root.path());
-            let result = cold.snapshot_async(&migration).await.unwrap();
+            let result = cold.snapshot_async(&registry).await.unwrap();
             assert!(
                 result["config"]["identity"].is_null()
                     && result["config"]["deviceGrants"].is_null()
@@ -1501,12 +1497,12 @@ mod tests {
             assert_eq!(result["config"]["enabled"], false);
             assert_eq!(
                 RemoteState::new(root.path())
-                    .snapshot_async(&migration)
+                    .snapshot_async(&registry)
                     .await
                     .unwrap(),
                 result
             );
-            assert!(remote.snapshot(&migration).is_err());
+            assert!(remote.snapshot(&registry).is_err());
             if fault != "stateVersion" {
                 assert!(
                     std::fs::read_dir(path.parent().unwrap())
@@ -1521,7 +1517,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                migration.vault.read(&sibling).unwrap(),
+                registry.vault.read(&sibling).unwrap(),
                 Some(json!("healthy"))
             );
             assert_eq!(
@@ -1548,15 +1544,15 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_unknown_replace_cannot_recover_as_a_fresh_write() {
         let root = tempfile::tempdir().unwrap();
-        let mut migration = Migration::new(root.path()).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let request = uuid::Uuid::new_v4().to_string();
         let entry = uuid::Uuid::new_v4().to_string();
         let pending = json!({"requestId":request,"method":"remote.replace","entryId":entry,"sourceId":"source","previousRevision":0,"state":"acceptedPending"});
         remote.save_receipt(&pending).unwrap();
         storage::write_bytes(&remote.path(), b"{broken").unwrap();
-        let cause = remote.snapshot_async(&migration).await.unwrap_err();
+        let cause = remote.snapshot_async(&registry).await.unwrap_err();
         assert!(cause.to_string().contains("operationPending"));
         assert_eq!(
             RemoteState::operation_offline(root.path(), &request)
@@ -1566,7 +1562,7 @@ mod tests {
         );
         assert_eq!(
             remote
-                .operation_async(&request, &migration)
+                .operation_async(&request, &registry)
                 .await
                 .unwrap()
                 .unwrap(),
@@ -1593,8 +1589,8 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn upgrade_v17_remote_receipts_fence_source_and_revision() {
         let root = tempfile::tempdir().unwrap();
-        let mut migration = Migration::new(root.path()).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let record = |source: &str, revision: u64| json!({"requestId":uuid::Uuid::new_v4().to_string(),"method":"remote.replace","state":"completed","sourceId":source,"revision":revision});
         for rev in [7, 3] {
@@ -1607,14 +1603,14 @@ mod tests {
                 .as_deref(),
             Some("source")
         );
-        let disabled = remote.snapshot_async(&migration).await.unwrap();
+        let disabled = remote.snapshot_async(&registry).await.unwrap();
         assert_eq!(disabled["sourceId"], "source");
         assert_eq!(disabled["revision"], 8);
         assert_eq!(disabled["config"]["enabled"], false);
         remote.save_receipt(&record("other", 12)).unwrap();
         storage::write_bytes(&remote.path(), b"{broken again").unwrap();
         assert!(RemoteState::selected_source(root.path()).is_err());
-        assert!(remote.snapshot_async(&migration).await.is_err());
+        assert!(remote.snapshot_async(&registry).await.is_err());
         assert_eq!(std::fs::read(remote.path()).unwrap(), b"{broken again");
     }
 
@@ -1661,24 +1657,24 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn committed_projection_requires_cold_load_and_rejects_unpublished_state() {
         let root = tempfile::tempdir().unwrap();
-        let mut migration = Migration::new(root.path()).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(root.path());
+        let mut registry = SourceRegistry::new(root.path()).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(root.path());
         let remote = RemoteState::new(root.path());
         let config = json!({"identity":"synthetic","deviceGrants":[{"devicePeerId":"a","status":"active","revision":1}]});
-        remote.dispatch_async("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","sourceId":"source","expectedRevision":0,"config":config}), "fixture", "generation", &migration, &[]).await.unwrap();
+        remote.dispatch_async("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","sourceId":"source","expectedRevision":0,"config":config}), "fixture", "generation", &registry, &[]).await.unwrap();
         let restored = RemoteState::new(root.path());
         assert!(
-            restored.snapshot(&migration).is_err(),
+            restored.snapshot(&registry).is_err(),
             "cold state must not authorize before credential recovery"
         );
-        migration.vault.locked.set(true);
-        assert!(restored.snapshot_async(&migration).await.is_err());
-        assert!(restored.snapshot(&migration).is_err());
+        registry.vault.locked.set(true);
+        assert!(restored.snapshot_async(&registry).await.is_err());
+        assert!(restored.snapshot(&registry).is_err());
         // 已提交且已加载的授权不因另一个凭据调用的锁状态被撤销。
-        assert_eq!(remote.snapshot(&migration).unwrap()["config"], config);
-        migration.vault.locked.set(false);
+        assert_eq!(remote.snapshot(&registry).unwrap()["config"], config);
+        registry.vault.locked.set(false);
         assert_eq!(
-            restored.snapshot_async(&migration).await.unwrap()["config"],
+            restored.snapshot_async(&registry).await.unwrap()["config"],
             config
         );
         let original: State = storage::read(&remote.path()).unwrap();
@@ -1699,17 +1695,17 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(remote.snapshot(&migration).is_err());
+        assert!(remote.snapshot(&registry).is_err());
         std::fs::remove_dir(remote.path()).unwrap();
         std::fs::rename(backup, remote.path()).unwrap();
         assert_eq!(
-            remote.snapshot(&migration).unwrap()["config"],
+            remote.snapshot(&registry).unwrap()["config"],
             config,
             "failed persistence published new grants"
         );
         storage::write(&remote.path(), &changed).unwrap();
         assert!(
-            remote.snapshot(&migration).is_err(),
+            remote.snapshot(&registry).is_err(),
             "mismatched durable revision must fail closed"
         );
     }
@@ -1718,7 +1714,7 @@ mod tests {
     fn fresh_configuration_requires_one_executor_and_preserves_identity() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        let mut migration = Migration::new(home).unwrap();
+        let mut registry = SourceRegistry::new(home).unwrap();
         let remote = RemoteState::new(home);
         let read = remote
             .dispatch(
@@ -1726,13 +1722,13 @@ mod tests {
                 json!({}),
                 "one",
                 "generation",
-                &migration,
+                &registry,
                 &[],
             )
             .unwrap();
         assert_eq!(read, json!({"revision":0,"sourceId":null,"config":null}));
         assert!(!remote.path().exists());
-        migration.vault = crate::vault::Vault::isolated_files(home);
+        registry.vault = crate::vault::Vault::isolated_files(home);
         let params = json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","expectedRevision":0,"sourceId":"source","config":{"identity":"fixture-noise","devices":[]}});
         remote
             .dispatch(
@@ -1740,7 +1736,7 @@ mod tests {
                 json!({"sourceId":"source"}),
                 "one",
                 "generation",
-                &migration,
+                &registry,
                 &[],
             )
             .unwrap();
@@ -1751,7 +1747,7 @@ mod tests {
                     json!({"sourceId":"source"}),
                     "two",
                     "generation",
-                    &migration,
+                    &registry,
                     &[]
                 )
                 .unwrap_err()
@@ -1764,7 +1760,7 @@ mod tests {
                 params,
                 "configuration-client",
                 "generation",
-                &migration,
+                &registry,
                 &[],
             )
             .unwrap();
@@ -1777,7 +1773,7 @@ mod tests {
                     json!({"sourceId":"other-source"}),
                     "two",
                     "generation",
-                    &migration,
+                    &registry,
                     &[]
                 )
                 .unwrap_err()
@@ -1790,7 +1786,7 @@ mod tests {
                 json!({"sourceId":"source"}),
                 "two",
                 "generation",
-                &migration,
+                &registry,
                 &[],
             )
             .unwrap();
@@ -1802,7 +1798,7 @@ mod tests {
                     change,
                     "two",
                     "generation",
-                    &migration,
+                    &registry,
                     &[]
                 )
                 .unwrap_err()
@@ -1816,8 +1812,8 @@ mod tests {
         for after_vault in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
-            let mut migration = Migration::new(home).unwrap();
-            migration.vault = crate::vault::Vault::isolated_files(home);
+            let mut registry = SourceRegistry::new(home).unwrap();
+            registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let request_id = uuid::Uuid::new_v4().to_string();
             let entry_id = uuid::Uuid::new_v4().to_string();
@@ -1828,11 +1824,11 @@ mod tests {
                 Some("source".into())
             );
             if after_vault {
-                migration.vault().write(&entry_id, &config).unwrap();
+                registry.vault().write(&entry_id, &config).unwrap();
             }
             let restarted = RemoteState::new(home);
             let receipt = restarted
-                .operation(&request_id, &migration)
+                .operation(&request_id, &registry)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -1845,7 +1841,7 @@ mod tests {
                     json!({}),
                     "one",
                     "new-generation",
-                    &migration,
+                    &registry,
                     &[],
                 )
                 .unwrap();
@@ -1856,7 +1852,7 @@ mod tests {
             );
             assert_eq!(
                 restarted
-                    .operation(&request_id, &migration)
+                    .operation(&request_id, &registry)
                     .unwrap()
                     .unwrap(),
                 receipt
@@ -1870,11 +1866,11 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
             storage::private_dir(&home.join("host")).unwrap();
-            let mut migration = Migration::new(home).unwrap();
-            migration.vault = crate::vault::Vault::isolated_files(home);
+            let mut registry = SourceRegistry::new(home).unwrap();
+            registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let original_entry = uuid::Uuid::new_v4().to_string();
-            migration
+            registry
                 .vault()
                 .write(
                     &original_entry,
@@ -1896,7 +1892,7 @@ mod tests {
             let pending = json!({"requestId":request,"method":"remote.replace","sourceId":"source","previousRevision":1,"entryId":pending_entry,"state":"acceptedPending"});
             remote.save_receipt(&pending).unwrap();
             if window != "beforeVault" {
-                migration.vault().write(&pending_entry, &proposed).unwrap();
+                registry.vault().write(&pending_entry, &proposed).unwrap();
             }
             if window == "afterState" {
                 let mut completed = pending.clone();
@@ -1909,7 +1905,7 @@ mod tests {
             if window == "afterLogout" {
                 state.revision = 3;
                 state.entry_id = uuid::Uuid::new_v4().to_string();
-                migration
+                registry
                     .vault()
                     .write(
                         &state.entry_id,
@@ -1936,7 +1932,7 @@ mod tests {
             .unwrap();
             assert_eq!(stored, pending);
             let restarted = RemoteState::new(home);
-            let receipt = restarted.operation(&request, &migration).unwrap().unwrap();
+            let receipt = restarted.operation(&request, &registry).unwrap().unwrap();
             let applied = matches!(window, "afterVault" | "afterState");
             assert_eq!(
                 receipt["state"],
@@ -1949,7 +1945,7 @@ mod tests {
                     json!({}),
                     "connection",
                     "generation",
-                    &migration,
+                    &registry,
                     &["project".into()],
                 )
                 .unwrap();
@@ -1959,10 +1955,10 @@ mod tests {
                 usize::from(applied)
             );
             assert_eq!(
-                migration.vault().read(&pending_entry).unwrap().is_some(),
+                registry.vault().read(&pending_entry).unwrap().is_some(),
                 window != "beforeVault"
             );
-            let replay = restarted.dispatch("remote.replace",json!({"requestId":request,"expectedGeneration":"generation","expectedRevision":1,"sourceId":"source","config":proposed}),"connection","generation",&migration, &["project".into()]).unwrap();
+            let replay = restarted.dispatch("remote.replace",json!({"requestId":request,"expectedGeneration":"generation","expectedRevision":1,"sourceId":"source","config":proposed}),"connection","generation",&registry, &["project".into()]).unwrap();
             assert_eq!(replay, receipt);
             restarted
                 .dispatch(
@@ -1970,11 +1966,11 @@ mod tests {
                     json!({"sourceId":"source"}),
                     "connection",
                     "generation",
-                    &migration,
+                    &registry,
                     &["project".into()],
                 )
                 .unwrap();
-            let next = restarted.dispatch("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","expectedRevision":read["revision"],"sourceId":"source","config":{"identity":"dummy-noise","deviceGrants":[]}}),"connection","generation",&migration, &["project".into()]).unwrap();
+            let next = restarted.dispatch("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"generation","expectedRevision":read["revision"],"sourceId":"source","config":{"identity":"dummy-noise","deviceGrants":[]}}),"connection","generation",&registry, &["project".into()]).unwrap();
             assert_eq!(
                 next["state"], "completed",
                 "settled failure must not permanently block new commands"
@@ -2059,11 +2055,11 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
-        let mut migration = Migration::new(home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(home);
+        let mut registry = SourceRegistry::new(home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(home);
         let vault_writes = Arc::new(AtomicUsize::new(0));
         let counter = vault_writes.clone();
-        migration.vault.before_write = Some(Arc::new(move || {
+        registry.vault.before_write = Some(Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         }));
         let remote = RemoteState::new(home);
@@ -2095,7 +2091,7 @@ mod tests {
                 }),
                 "fixture",
                 "gen-1",
-                &migration,
+                &registry,
                 &[],
             )
             .await
@@ -2108,14 +2104,14 @@ mod tests {
         assert!(!state_disk.contains("secret-identity-key"));
         assert!(!state_disk.contains("secret-local-cap"));
         assert!(state_disk.contains("192.168.1.10:47820"));
-        let vault_blob = migration.vault.read(&entry_id).unwrap().unwrap();
+        let vault_blob = registry.vault.read(&entry_id).unwrap().unwrap();
         assert_eq!(vault_blob["formatVersion"], 2);
         assert!(vault_blob.get("enabled").is_none());
         assert!(vault_blob.get("relayLocal").is_none());
         assert_eq!(vault_blob["identity"], "secret-identity-key");
 
         // 即使此时 Keychain/Vault 处于锁定态，纯非敏感变更（关闭开关 + 切换 LAN IP + 重开）也绝不触碰 Vault！
-        migration.vault.locked.set(true);
+        registry.vault.locked.set(true);
         let mut toggled = initial.clone();
         toggled["enabled"] = json!(false);
         toggled["relayLocal"]["enabled"] = json!(false);
@@ -2135,7 +2131,7 @@ mod tests {
                 }),
                 "fixture",
                 "gen-1",
-                &migration,
+                &registry,
                 &[],
             )
             .await
@@ -2165,7 +2161,7 @@ mod tests {
                 }),
                 "fixture",
                 "gen-1",
-                &migration,
+                &registry,
                 &[],
             )
             .await
@@ -2173,9 +2169,9 @@ mod tests {
         assert_eq!(replayed, second);
 
         // 冷重启 Host 后解锁 Vault：必须读回最新 settings + 原加密 secrets 的完整合并结果。
-        migration.vault.locked.set(false);
+        registry.vault.locked.set(false);
         let restarted = RemoteState::new(home);
-        let loaded = restarted.snapshot_async(&migration).await.unwrap();
+        let loaded = restarted.snapshot_async(&registry).await.unwrap();
         assert_eq!(loaded["revision"], 2);
         assert_eq!(loaded["config"], toggled);
     }
@@ -2186,8 +2182,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         storage::private_dir(&home.join("host")).unwrap();
-        let mut migration = Migration::new(home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(home);
+        let mut registry = SourceRegistry::new(home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(home);
         let prior_entry = uuid::Uuid::new_v4().to_string();
         let prior_config = json!({
             "schemaVersion": 2,
@@ -2204,7 +2200,7 @@ mod tests {
             ],
             "deviceGrants": []
         });
-        migration.vault.write(&prior_entry, &prior_config).unwrap();
+        registry.vault.write(&prior_entry, &prior_config).unwrap();
         // 模拟旧版无 settings 字段的 remote-state.json。
         storage::write(
             &home.join("host/remote-state.json"),
@@ -2222,12 +2218,12 @@ mod tests {
 
         let vault_writes = Arc::new(AtomicUsize::new(0));
         let counter = vault_writes.clone();
-        migration.vault.before_write = Some(Arc::new(move || {
+        registry.vault.before_write = Some(Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         }));
 
         let remote = RemoteState::new(home);
-        let loaded = remote.snapshot_async(&migration).await.unwrap();
+        let loaded = remote.snapshot_async(&registry).await.unwrap();
         assert_eq!(loaded["config"], prior_config);
 
         // 升级后首次开启内网连接（仅改非敏感开关与 LAN IP）：零次 vault.write！
@@ -2249,7 +2245,7 @@ mod tests {
                 }),
                 "fixture",
                 "gen-2",
-                &migration,
+                &registry,
                 &[],
             )
             .await
@@ -2260,7 +2256,7 @@ mod tests {
 
         // 重启后再冷读：即使旧 vault 密文里还写着 enabled: false，合并结果必须以新 settings 为准！
         let restarted = RemoteState::new(home);
-        let reloaded = restarted.snapshot_async(&migration).await.unwrap();
+        let reloaded = restarted.snapshot_async(&registry).await.unwrap();
         assert_eq!(reloaded["revision"], 6);
         assert_eq!(reloaded["config"], next);
     }
@@ -2302,8 +2298,8 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let home = root.path();
             storage::private_dir(&home.join("host")).unwrap();
-            let mut migration = Migration::new(home).unwrap();
-            migration.vault = crate::vault::Vault::isolated_files(home);
+            let mut registry = SourceRegistry::new(home).unwrap();
+            registry.vault = crate::vault::Vault::isolated_files(home);
             let remote = RemoteState::new(home);
             let big_commands: Vec<Value> = (0..2200)
                 .map(|i| {
@@ -2348,7 +2344,7 @@ mod tests {
                 }))
                 .unwrap();
             if after_vault {
-                migration
+                registry
                     .vault
                     .write(&entry_id, &secrets.to_vault_value())
                     .unwrap();
@@ -2356,7 +2352,7 @@ mod tests {
 
             let restarted = RemoteState::new(home);
             let settled = restarted
-                .operation_async(&request_id, &migration)
+                .operation_async(&request_id, &registry)
                 .await
                 .unwrap()
                 .unwrap();
@@ -2369,7 +2365,7 @@ mod tests {
                 "pending settings file must be cleaned up after settlement"
             );
             if after_vault {
-                let loaded = restarted.snapshot_async(&migration).await.unwrap();
+                let loaded = restarted.snapshot_async(&registry).await.unwrap();
                 assert_eq!(loaded["revision"], 1);
                 assert_eq!(loaded["config"], config);
             } else {
@@ -2388,7 +2384,7 @@ mod tests {
                         }),
                         "fixture",
                         "gen",
-                        &migration,
+                        &registry,
                         &[],
                     )
                     .await
@@ -2403,8 +2399,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         storage::private_dir(&home.join("host")).unwrap();
-        let mut migration = Migration::new(home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(home);
+        let mut registry = SourceRegistry::new(home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(home);
         let prior_entry = uuid::Uuid::new_v4().to_string();
         let prior_config = json!({
             "formatVersion": 2,
@@ -2417,7 +2413,7 @@ mod tests {
             ],
             "deviceGrants": []
         });
-        migration.vault.write(&prior_entry, &prior_config).unwrap();
+        registry.vault.write(&prior_entry, &prior_config).unwrap();
         storage::write(
             &home.join("host/remote-state.json"),
             &State {
@@ -2433,7 +2429,7 @@ mod tests {
         .unwrap();
 
         let remote = RemoteState::new(home);
-        let loaded = remote.snapshot_async(&migration).await.unwrap();
+        let loaded = remote.snapshot_async(&registry).await.unwrap();
         assert_eq!(loaded["config"], prior_config);
 
         // 首次非敏感写复用旧 entry_id（secrets_format 保持 None），冷重启后仍能无损还原凭据。
@@ -2451,13 +2447,13 @@ mod tests {
                 }),
                 "fixture",
                 "gen",
-                &migration,
+                &registry,
                 &[],
             )
             .await
             .unwrap();
         let restarted = RemoteState::new(home);
-        let reloaded = restarted.snapshot_async(&migration).await.unwrap();
+        let reloaded = restarted.snapshot_async(&registry).await.unwrap();
         assert_eq!(reloaded["revision"], 3);
         assert_eq!(reloaded["config"], toggled);
     }

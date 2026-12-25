@@ -1,16 +1,16 @@
 use super::*;
 use std::fs;
 
-fn fixture() -> (tempfile::TempDir, Migration) {
+fn fixture() -> (tempfile::TempDir, SourceRegistry) {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().canonicalize().unwrap();
     storage::private_dir(&home.join("host")).unwrap();
-    let mut migration = Migration::new(&home).unwrap();
-    migration.vault = vault::Vault::isolated_files(&home);
-    (root, migration)
+    let mut registry = SourceRegistry::new(&home).unwrap();
+    registry.vault = vault::Vault::isolated_files(&home);
+    (root, registry)
 }
 
-pub(crate) fn commit(m: &Migration) -> Commit {
+pub(crate) fn commit(m: &SourceRegistry) -> Commit {
     let doc = models::read(&inputs(&m.home), &[]).unwrap();
     Commit {
         request_id: Uuid::new_v4().to_string(),
@@ -25,12 +25,12 @@ pub(crate) fn commit(m: &Migration) -> Commit {
         api_key_env: None,
     }
 }
-fn entries(m: &Migration) -> usize {
+fn entries(m: &SourceRegistry) -> usize {
     storage::json_records(&m.home.join("host/vault"), false)
         .unwrap()
         .len()
 }
-pub(crate) fn source(m: &Migration) -> String {
+pub(crate) fn source(m: &SourceRegistry) -> String {
     let id = Uuid::new_v4().to_string();
     let root = m.home.join(&id);
     let record = Record::new(
@@ -109,7 +109,7 @@ fn restart_on_both_sides_of_config_rename_never_replays() {
         let expected = if published { "completed" } else { "unknown" };
         assert_eq!(m.setup_receipt(&id).unwrap()["state"], expected);
         assert_eq!(m.home.join("config.toml").exists(), published);
-        let mut restarted = Migration::new(&m.home).unwrap();
+        let mut restarted = SourceRegistry::new(&m.home).unwrap();
         restarted.vault = vault::Vault::isolated_files(&m.home);
         restarted.recover_setups().unwrap();
         let receipt = restarted.setup_receipt(&id).unwrap();
@@ -299,7 +299,7 @@ async fn copied_publication_and_changed_metadata_are_not_authority() {
     storage::private_dir(&directory(&other.home)).unwrap();
     fs::copy(m.home.join("config.toml"), other.home.join("config.toml")).unwrap();
     fs::copy(&record, path(&other.home, &id).unwrap()).unwrap();
-    let binding = |m: &Migration| {
+    let binding = |m: &SourceRegistry| {
         let config = inputs(&m.home);
         let (_, resolved) = models::read_resolved(&config, &[]).unwrap();
         OfflineBindings::new(&config, &resolved, None).resolve(&config, Some(&name))
@@ -354,7 +354,7 @@ async fn setup_r1_recover_after_later_config_edit() {
         revision
     );
     assert_eq!(m.setup_receipt(&id).unwrap()["state"], "completed");
-    let mut restarted = Migration::new(&m.home).unwrap();
+    let mut restarted = SourceRegistry::new(&m.home).unwrap();
     restarted.vault = vault::Vault::isolated_files(&m.home);
     restarted.recover_setups().unwrap();
     let receipt = restarted.setup_receipt(&id).unwrap();
@@ -378,7 +378,7 @@ async fn setup_r1_recover_after_later_config_edit() {
     );
 }
 
-fn install_owner(m: &mut Migration, generation: &str) {
+fn install_owner(m: &mut SourceRegistry, generation: &str) {
     let lock = storage::open_private(&m.home.join("host.lock"), true).unwrap();
     fs2::FileExt::try_lock_exclusive(&lock).unwrap();
     let identity = crate::HostIdentity {
@@ -408,7 +408,7 @@ async fn setup_r1_graceful_drain_cleans_candidate() {
         let (release, resume) = std::sync::mpsc::channel();
         let work = m.vault.run(json!({"requestId":id}), move |vault| {
             let entered = std::cell::RefCell::new(Some(entered));
-            Migration::reader(&home).save_setup(&vault, op, |stage| {
+            SourceRegistry::reader(&home).save_setup(&vault, op, |stage| {
                 if stage == stop_at {
                     entered.borrow_mut().take().unwrap().send(()).unwrap();
                     resume.recv_timeout(std::time::Duration::from_secs(5))?;

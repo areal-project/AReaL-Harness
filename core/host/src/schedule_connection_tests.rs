@@ -258,17 +258,15 @@ async fn lifecycle_completion(snapshot_only: bool, library_failure: bool) {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let mut base = super::super::schedules::tests::fixture(root.path());
-        Rc::get_mut(&mut base.migration).unwrap().vault = crate::vault::Vault::isolated_files(&base.home);
-        let source = crate::migration::Source { profile:root.path().join("profile"),core_home:root.path().join("core"),legacy_service_home:root.path().join("legacy") };
+        Rc::get_mut(&mut base.registry).unwrap().vault = crate::vault::Vault::isolated_files(&base.home);
+        let source = crate::source_registry::Source { profile:root.path().join("profile"),core_home:root.path().join("core"),legacy_service_home:root.path().join("legacy") };
         storage::private_dir(&source.profile).unwrap();
         storage::private_dir(&source.core_home).unwrap();
-        storage::write(&source.core_home.join("projects.json"),&json!([])).unwrap();
-        base.migration.attach(source.clone(),"fixture",None).unwrap();
-        let imported = base.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":base.identity.generation,"source":source})).unwrap(),"fixture",&[],&base.journal).unwrap();
-        assert_eq!(imported["kind"],"ready");
-        let source_id = base.migration.source(source,&[]).unwrap()["sourceId"].as_str().unwrap().to_owned();
+
+        base.registry.register_fixture(&source);
+        let source_id = base.registry.source(source,&[]).unwrap()["sourceId"].as_str().unwrap().to_owned();
         let registration = base.slots.borrow()["project"].registration.clone();
-        let alias = base.migration.workbench_bindings(&source_id,&[registration]).unwrap().remove(0).1;
+        let alias = base.registry.workbench_bindings(&source_id,&[registration]).unwrap().remove(0).1;
         let host = Rc::new(base);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service = service(&host,format!("ws://{}/",listener.local_addr().unwrap()));

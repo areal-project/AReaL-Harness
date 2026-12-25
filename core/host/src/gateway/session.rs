@@ -583,7 +583,7 @@ impl Session {
         if hello["apiVersion"] != "areal.remote.v2" {
             return Self::reject_hello(&mut writer, limits, "PROTOCOL_UNSUPPORTED").await;
         }
-        let mut config = host.remote.snapshot(&host.migration)?;
+        let mut config = host.remote.snapshot(&host.registry)?;
         ensure!(
             gateway_owner::transport_key(&config["config"], admission.kind) == admission.transport
                 && host.gateway.current(&admission.generation),
@@ -612,7 +612,7 @@ impl Session {
                 if let Some(code) = pair.rejected.get() {
                     return Self::reject_hello(&mut writer, limits, code).await;
                 }
-                config = host.remote.snapshot(&host.migration)?;
+                config = host.remote.snapshot(&host.registry)?;
                 if gateway_owner::grant(&config["config"], &peer).is_some_and(|grant| {
                     grant["revision"]
                         .as_u64()
@@ -1304,7 +1304,7 @@ impl Session {
             }
             return Ok(());
         }
-        let snapshot = self.host.remote.snapshot(&self.host.migration)?;
+        let snapshot = self.host.remote.snapshot(&self.host.registry)?;
         ensure!(
             gateway_owner::transport_key(&snapshot["config"], self.kind) == self.transport,
             "RESYNC_REQUIRED"
