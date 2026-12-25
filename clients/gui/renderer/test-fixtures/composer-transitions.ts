@@ -343,6 +343,33 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
       if (!persisted) cache.add(id);
     },
   };
+  const createdSchedules = new Map<string, Data>();
+  const dailySchedule = {
+    taskId: "daily",
+    scopeKind: "project",
+    projectId: "p2",
+    title: "Daily review",
+    objective: "Daily review",
+    revision: 1,
+    paused: true,
+    cancelled: false,
+    deleteRequested: false,
+    importBlocked: false,
+    tokensUsed: 0,
+    tokenBudget: 100000,
+    remainingBudget: 100000,
+    schedule: {
+      version: 1,
+      rule: { kind: "once", at: 4102444800 },
+      misfire: { kind: "coalesce" },
+      overlap: "skip",
+    },
+    runs: [],
+  };
+  const scheduleRows = () => [
+    ...(mode === "offline-catalog" || mode === "imported-catalog" ? [dailySchedule] : []),
+    ...createdSchedules.values(),
+  ];
   return {
     ...base,
     theme:
@@ -350,6 +377,65 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
         ? async () => ({ platform: "darwin", id: "dark", dark: true })
         : base.theme,
     reads,
+    schedules:
+      mode === "web"
+        ? undefined
+        : {
+            async call(method, params) {
+              if (method === "unsubscribe") return { ok: true };
+              if (method === "subscribe" || method === "list") {
+                if (mode === "offline-catalog" && !events.includes("catalog-failed")) {
+                  await hold("catalog-read");
+                  events.push("catalog-failed");
+                  throw Object.assign(new Error("unavailable"), { code: "RESOURCE_UNAVAILABLE" });
+                }
+                if (mode === "offline-catalog" || mode === "imported-catalog")
+                  events.push("published");
+                return {
+                  subscriptionId: "sub-1",
+                  viewEpoch: 1,
+                  streamSeq: 0,
+                  tasks: scheduleRows(),
+                  warnings: [],
+                };
+              }
+              if (method === "create") {
+                const taskId = "created-" + (createdSchedules.size + 1);
+                const scopeKind = String(params.scopeKind ?? "global_internal");
+                const projectId =
+                  scopeKind === "project" && typeof params.projectId === "string"
+                    ? params.projectId
+                    : null;
+                events.push("schedule-create:" + scopeKind + (projectId ? ":" + projectId : ""));
+                createdSchedules.set(taskId, {
+                  taskId,
+                  scopeKind,
+                  projectId,
+                  title: String(params.title ?? params.objective ?? ""),
+                  objective: String(params.objective ?? ""),
+                  revision: 1,
+                  paused: false,
+                  cancelled: false,
+                  deleteRequested: false,
+                  importBlocked: false,
+                  tokensUsed: 0,
+                  tokenBudget: 100000,
+                  remainingBudget: 100000,
+                  schedule: params.schedule,
+                  runs: [],
+                });
+                return { status: "completed", taskId };
+              }
+              if (method === "read") {
+                const id = String(params.taskId ?? "");
+                const task = scheduleRows().find((row) => row.taskId === id);
+                if (!task) throw new Error("not found");
+                return { task };
+              }
+              return { ok: true };
+            },
+            listen: () => () => {},
+          },
     capabilities: {
       native: mode !== "web",
       mutations: true,
@@ -427,62 +513,6 @@ export function composerTransitions(base: PlatformServices): PlatformServices {
           for (const listener of listeners) listener(snapshot);
         }
         return { ok: true, value: snapshot };
-      }
-      if (
-        (mode === "offline-catalog" || mode === "imported-catalog") &&
-        name === "tasks" &&
-        "projectId" in params &&
-        params.projectId === "p2" &&
-        "requestId" in params &&
-        "viewEpoch" in params
-      ) {
-        if (mode === "offline-catalog" && !events.includes("catalog-failed")) {
-          await hold("catalog-read");
-          events.push("catalog-failed");
-          return { ok: false, error: { code: "RESOURCE_UNAVAILABLE", message: "unavailable" } };
-        }
-        const { projectId, requestId, viewEpoch } = params;
-        events.push("published");
-        return {
-          ok: true,
-          value: {
-            projectId,
-            requestId,
-            viewEpoch,
-            errors: [],
-            hasMore: false,
-            owners: [
-              {
-                projectId,
-                status: "unobserved",
-                source: "published",
-                coverage: { kind: "snapshot" },
-                readAt: Date.now(),
-              },
-            ],
-            data: [
-              {
-                projectId,
-                projectName: "p2",
-                scope: "project",
-                mode: "scheduled",
-                id: "daily",
-                objectivePreview: "Daily review",
-                objectiveTruncated: false,
-                revision: 1,
-                paused: true,
-                cancelled: false,
-                enabled: false,
-                channelSequence: 0,
-                hasUnsettledWork: false,
-                runCount: 0,
-                pendingQuestions: 0,
-                skippedRuns: 0,
-                schedule: { at: 4102444800 },
-              },
-            ],
-          },
-        };
       }
       if (
         mode === "skill-error" &&

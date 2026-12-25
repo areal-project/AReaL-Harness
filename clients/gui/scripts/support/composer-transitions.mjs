@@ -593,15 +593,17 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await page.waitForFunction(() => window.composerProbe.waiting("catalog-read"));
         assert.match(await list.innerText(), /正在读取任务/);
         await release("catalog-read");
-        await button("重新加载任务").waitFor();
+        const failure = page.locator(".task-center").getByRole("alert").first();
+        await failure.waitFor();
+        await button("重新读取").waitFor();
         assert.doesNotMatch(await list.innerText(), /整理每日计划/);
         assert.equal(
           await list.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).count(),
           0,
         );
-        await list.locator(".task-catalog-error").first().waitFor();
-        await button("重新加载任务").click();
+        await button("重新读取").click();
         await list.locator('[data-task-id="daily"]').waitFor();
+        await failure.waitFor({ state: "hidden" });
         assert.match(await list.innerText(), /Daily review/);
         assert.equal(await page.evaluate(() => window.composerProbe.waiting("wake")), false);
       } else if (mode === "sidebar-switch") {
@@ -702,7 +704,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await button("使用此模板").click();
         const time = page.locator("#scheduled-edit-time");
         const create = button("创建");
-        await page.waitForFunction(() => window.composerProbe.events.includes("catalog"));
+        await time.waitFor();
         assert.equal(await time.inputValue(), "09:00");
         await time.fill("");
         await time.blur();
@@ -865,25 +867,29 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         assert.equal((await events()).filter((n) => n === "providers.read").length, 2);
         assert.doesNotMatch(await settings.innerText(), /正在读取|部分功能暂不可用/);
       } else if (mode === "schedule-empty" || mode === "schedule-ready") {
-        if (mode === "schedule-ready") assert.equal(await button("连接模型").count(), 0);
+        assert.equal(await button("连接模型").count(), mode === "schedule-empty" ? 1 : 0);
         await button("定时任务").click();
         await button("新建定时任务").click();
         const dialog = page.locator('[data-scheduled-edit="new"]');
-        await dialog.getByRole("textbox", { name: "指令", exact: true }).fill("整理书单");
-        await page.waitForFunction(() => window.composerProbe.events.includes("catalog"));
-        await shot("form");
+        await dialog.waitFor();
         const create = dialog.getByRole("button", { name: "创建", exact: true });
-        assert.equal(await create.isDisabled(), mode === "schedule-empty");
-        assert.match(await dialog.innerText(), /无项目工作区/);
-        if (mode === "schedule-empty") assert.match(await dialog.innerText(), /模型设置/);
-        else {
-          assert.match(await dialog.innerText(), /short-model/);
-          await dialog.getByRole("combobox", { name: "模型", exact: true }).click();
-          await page
-            .getByRole("option", { name: "long-model-with-a-specific-user-selection" })
-            .click();
-          assert.match(await dialog.innerText(), /long-model-with-a-specific-user-selection/);
+        assert.equal(await create.isDisabled(), true);
+        assert.match(await dialog.innerText(), /通用任务（不绑定项目）/);
+        await dialog.getByRole("textbox", { name: "指令", exact: true }).fill("整理书单");
+        if (mode === "schedule-ready") {
+          await dialog.getByRole("combobox", { name: "任务所属项目", exact: true }).click();
+          await page.getByRole("option", { name: "p0", exact: true }).click();
+          assert.match(await dialog.innerText(), /\bp0\b/);
         }
+        await shot("form");
+        assert.equal(await create.isDisabled(), false);
+        await create.click();
+        await dialog.waitFor({ state: "hidden" });
+        const expected =
+          mode === "schedule-ready"
+            ? "schedule-create:project:p0"
+            : "schedule-create:global_internal";
+        assert.ok((await events()).includes(expected));
       } else if (mode === "schedule-chat") {
         await page.getByTestId("task-item-B").first().click();
         await button("任务资源").click();
