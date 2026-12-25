@@ -27,7 +27,7 @@ pub fn raw_home() -> anyhow::Result<std::path::PathBuf> {
 
 pub fn raw_home_with_source() -> anyhow::Result<(std::path::PathBuf, &'static str)> {
     // 服务登记可单独隔离；配置位置继续由 core/config 的 home 规则决定。
-    let service_home = std::env::var_os("AREAL_HARNESS_SERVICE_HOME");
+    let service_home = std::env::var_os("AREAL_HARNESS_SERVICE_HOME").filter(|v| !v.is_empty());
     if let Some(path) = &service_home {
         anyhow::ensure!(
             std::path::Path::new(path).is_absolute(),
@@ -35,7 +35,7 @@ pub fn raw_home_with_source() -> anyhow::Result<(std::path::PathBuf, &'static st
         );
         return Ok((path.into(), "AREAL_HARNESS_SERVICE_HOME"));
     }
-    if let Some(path) = std::env::var_os("AREAL_HARNESS_HOME") {
+    if let Some(path) = std::env::var_os("AREAL_HARNESS_HOME").filter(|v| !v.is_empty()) {
         return Ok((path.into(), "AREAL_HARNESS_HOME"));
     }
     Ok((

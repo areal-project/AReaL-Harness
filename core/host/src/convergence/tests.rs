@@ -81,6 +81,7 @@ fn replacing_named_lock_invalidates_exclusion() -> Result<()> {
     locks.take(path.clone(), true)?;
     fs::rename(&path, home.join("old.lock"))?;
     storage::open_private(&path, true)?;
+    assert!(locks.take(path, true).is_err());
     assert!(locks.check().is_err());
     assert!(roots.pending()?);
     Ok(())
@@ -101,5 +102,63 @@ async fn unsafe_root_or_interrupted_backup_keeps_active_and_original_bytes() -> 
     assert!(roots.retire().await.is_err());
     assert_eq!(fs::read(roots.long.join("active.json"))?, b"damaged");
     assert!(!roots.receipt().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_reuses_project_locks_across_cleanly_stopped_homes() -> Result<()> {
+    let (_temp, roots, old) = fixture()?;
+    let base = roots.default.parent().unwrap();
+    let data = base.join("shared");
+    let workspace = base.join("work");
+    storage::private_dir(&data)?;
+    storage::private_dir(&workspace)?;
+    for name in ["service.lock", "owner.lock"] {
+        storage::open_private(&data.join(name), true)?;
+    }
+    tokio::task::LocalSet::new().run_until(async {
+        for home in [&old, &roots.default] {
+            let task = tokio::task::spawn_local(crate::server::run_local_mode(
+                crate::RunOptions { home: home.clone(), bin_dir: base.to_owned() },
+                false, false,
+            ));
+            let client = loop {
+                if let Ok(client) = Client::connect_at(home.clone()).await {
+                    break client;
+                }
+                ensure!(!task.is_finished(), "fixture Host exited before registration");
+                tokio::task::yield_now().await;
+            };
+            client.register(&Uuid::new_v4().to_string(), ProjectRegistration {
+                project_id: "shared".into(),
+                workspace: workspace.clone(),
+                data_dir: data.clone(),
+                source: crate::ProjectSource::Cli,
+                default_binding: false,
+            }).await?;
+            client.stop(&Uuid::new_v4().to_string(), &client.identity().generation, StopStrategy::IfIdle).await?;
+            assert!(matches!(task.await??, crate::HostExit::Stopped));
+            // 登记本身只创建启动锁，补上已停服务及匹配的清理证明。
+            let id = &storage::digest(data.as_os_str().as_encoded_bytes())[..24];
+            let dir = storage::registry(home, id)?;
+            let service: areal_protocol::service::Service = serde_json::from_value(json!({
+                "protocolVersion":1,"serviceId":id,"generation":Uuid::new_v4(),
+                "workspace":workspace,"dataDir":data,"configFingerprint":"fixture",
+                "owner":{"kind":"host","hostId":client.identity().host_id,"generation":client.identity().generation},
+                "endpoint":"","webUrl":"","authFile":dir.join("auth.json"),
+                "logFile":dir.join("log"),"hostPid":1,"corePid":1,"state":"stopped"
+            }))?;
+            storage::write(&dir.join("service.json"), &service)?;
+            storage::write(&dir.join("cleanup.json"), &storage::CleanupReceipt {
+                version: crate::VERSION, identity: service.identity, owner: service.owner,
+                components: Default::default(), cleanup_confirmed: true,
+            })?;
+        }
+        Ok::<_, anyhow::Error>(())
+    }).await?;
+    let result = roots.retire().await?;
+    assert_eq!(result["status"], "ready");
+    assert!(!roots.pending()?);
+    fs::set_permissions(old.join("host"), Permissions::from_mode(0o700))?;
     Ok(())
 }

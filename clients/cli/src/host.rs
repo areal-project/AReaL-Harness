@@ -297,6 +297,7 @@ pub async fn execute(command: HostCommand) -> Result<()> {
             | HostCommand::EnsureRunning { .. }
             | HostCommand::Install
             | HostCommand::StageRuntime
+            | HostCommand::StageUpdate
             | HostCommand::Ensure { .. }
             | HostCommand::Update { .. }
             | HostCommand::Settle {

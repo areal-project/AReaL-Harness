@@ -48,33 +48,19 @@ fn children(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 impl Roots {
-    fn installed() -> Result<Option<Self>> {
-        if [
-            "AREAL_GUI_USER_DATA",
-            "AREAL_CORE_HOME",
-            "AREAL_CORE_USER_HOME",
-            "AREAL_HARNESS_HOME",
-            "AREAL_HARNESS_SERVICE_HOME",
-        ]
-        .iter()
-        .any(|key| env::var_os(key).is_some())
-        {
-            return Ok(None);
-        }
-        let user = env::home_dir()
-            .context("home unavailable")?
-            .canonicalize()?;
+    fn installed() -> Result<Self> {
+        let user = storage::canonical_pending(&env::home_dir().context("home unavailable")?)?;
         let long = user.join(if cfg!(target_os = "macos") {
             "Library/Application Support/AReaL Harness Spaces"
         } else {
             ".local/share/areal-spaces"
         });
         let default = user.join(".areal");
-        Ok(Some(Self {
+        Ok(Self {
             short: default.join("spaces"),
             default,
             long,
-        }))
+        })
     }
 
     fn receipt(&self) -> PathBuf {
@@ -237,20 +223,44 @@ fn seal_directory(home: &Path) -> Result<PathBuf> {
 }
 
 pub fn check_installed_home() -> Result<()> {
-    if let Some(roots) = Roots::installed()? {
+    check_installed_home_for(&areal_local_service::raw_home()?)
+}
+
+fn overridden(key: &str) -> bool {
+    env::var_os(key).is_some_and(|value| !value.is_empty())
+}
+
+pub(crate) fn check_installed_home_for(target: &Path) -> Result<()> {
+    // 托管启动和换代都会显式传入默认目录，只有实际目标不同才构成隔离。
+    if overridden("AREAL_CORE_USER_HOME") {
+        return Ok(());
+    }
+    let roots = Roots::installed()?;
+    if storage::canonical_pending(target)? == storage::canonical_pending(&roots.default)? {
         ensure!(!roots.pending().context(REPAIR)?, REPAIR);
     }
     Ok(())
 }
 
 pub async fn converge_spaces(confirm: bool) -> Result<Value> {
-    let Some(roots) = Roots::installed()? else {
+    // 显式切换只允许在未指定隔离目录的环境中执行。
+    if [
+        "AREAL_GUI_USER_DATA",
+        "AREAL_CORE_HOME",
+        "AREAL_CORE_USER_HOME",
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+    ]
+    .into_iter()
+    .any(overridden)
+    {
         ensure!(
             !confirm,
             "remove explicit home overrides to repair an installed home"
         );
         return Ok(json!({"status":"isolated"}));
-    };
+    }
+    let roots = Roots::installed()?;
     if !roots.pending()? {
         return Ok(json!({"status":"ready"}));
     }
@@ -342,6 +352,16 @@ struct Locks(Vec<(PathBuf, File)>);
 
 impl Locks {
     fn take(&mut self, path: PathBuf, create: bool) -> Result<usize> {
+        // 不同 Host 可登记同一外置 Store。重复打开会与自身持有的独占锁冲突。
+        if let Some((slot, (_, held))) = self
+            .0
+            .iter()
+            .enumerate()
+            .find(|(_, (name, _))| name == &path)
+        {
+            storage::check_lock_identity(held, &path)?;
+            return Ok(slot);
+        }
         // 中断后可重新独占已封存的只读锁，不恢复写权限。
         let file = if exists(&path)? {
             OpenOptions::new()

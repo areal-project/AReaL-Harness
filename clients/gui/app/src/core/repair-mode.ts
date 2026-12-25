@@ -50,9 +50,7 @@ export async function prepareStartup(input: Startup) {
         ? "BOOTSTRAP_MISSING"
         : code === "EACCES" || code === "EPERM" || code === "ENOEXEC"
           ? "BOOTSTRAP_EXECUTION"
-          : error instanceof SyntaxError
-            ? "BOOTSTRAP_RESPONSE"
-            : "BOOTSTRAP_FAILED";
+          : "BOOTSTRAP_FAILED";
     console.warn("Desktop bootstrap unavailable, entering repair mode", category);
     await repair(input);
     return undefined;
