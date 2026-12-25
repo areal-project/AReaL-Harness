@@ -279,7 +279,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["interaction"],
-    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"]
+    "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "testFiles": ["scripts/resource-smoke.mjs"]
   },
   {
     "script": "test:permission-presets",
@@ -328,6 +329,7 @@
     "platforms": ["darwin", "linux"],
     "areas": ["composer", "design"],
     "requires": ["electron", "core-binary", "git", "gui-build"],
+    "testFiles": ["scripts/composer-files-acceptance.mjs"],
     "ciSmoke": "composer-files",
     "notes": "R-COMPOSERSURFACE-007: real workspace @ file search, query priority, canonical references, hover paths, stale responses, bounded results, retry and Git worktree routing."
   },
@@ -367,7 +369,14 @@
     "platforms": ["darwin", "linux"],
     "areas": ["design"],
     "requires": ["browser", "git", "gui-build"],
-    "testFiles": ["scripts/design-system-accessibility.mjs", "scripts/theme-evidence.mjs"],
+    "testFiles": [
+      "scripts/design-system-accessibility.mjs",
+      "scripts/design-system-library.mjs",
+      "scripts/design-system-popup-anchors.mjs",
+      "scripts/design-system-product-candidate.mjs",
+      "scripts/design-system-shared-workspace.mjs",
+      "scripts/theme-evidence.mjs"
+    ],
     "ciSmoke": "design"
   },
   {
@@ -425,6 +434,11 @@
     "platforms": ["darwin", "linux"],
     "areas": ["migration"],
     "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
+    "testFiles": [
+      "scripts/conversation-host.mjs",
+      "scripts/conversation-journey.mjs",
+      "scripts/settings-stage1.mjs"
+    ],
     "ciSmoke": "migration",
     "qualificationJourney": "send-stream"
   },
@@ -771,7 +785,11 @@
     "platforms": ["darwin", "linux"],
     "areas": ["plugins"],
     "requires": ["electron", "core-binary", "gui-build", "git"],
-    "testFiles": ["scripts/plugin-detail-ui-smoke.mjs", "scripts/plugin-p2-hooks-smoke.mjs"]
+    "testFiles": [
+      "scripts/plugin-detail-ui-smoke.mjs",
+      "scripts/plugin-p2-hooks-smoke.mjs",
+      "scripts/plugin-resource-smoke.mjs"
+    ]
   },
   {
     "script": "test:bug-report",
@@ -792,7 +810,8 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["i18n"],
-    "requires": ["electron", "core-binary", "git", "gui-build"]
+    "requires": ["electron", "core-binary", "git", "gui-build"],
+    "testFiles": ["scripts/settings-i18n.mjs"]
   },
   {
     "script": "test:i18n-native",
