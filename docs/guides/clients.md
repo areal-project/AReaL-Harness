@@ -120,8 +120,6 @@ TUI 顶部和 Web 显示 YOLO/ASK_PERMISSIONS，以 Core 状态为准。TUI 审�
 
 在输入框中输入 `/quit` 并回车退出；在选择器中将完整筛选词输入为 `/quit` 后回车也可退出。在导航或历史区输入 `/` 会聚焦输入框。所有弹窗中均可按 Ctrl-Q 退出。断线、快照尚未恢复或提交尚未确认时，Ctrl-C 提示先核查状态，仍可按 Ctrl-Q 明确退出。共享模式下退出 TUI 保留 Core 和后台任务。
 
-`AREAL_TEST_BIN=/absolute/fixed-slot/areal python3 scripts/tui-recovery-smoke.py` 用隔离 Core/Runtime、真实 PTY 和本地模型验证环境凭据恢复、取消与退出，保留终端画面和报告。测试不调用真实供应商，也不修改用户配置。
-
 子任务列表分页读取；TUI 用 `/more` 加载后续记录。等待或断开客户端不会重放子任务，停止操作由 Core 处理。手工 `/spawn` 默认为只读分析；实际开发任务直接在普通输入区提出，由协调 Agent 声明修改与交付意图。
 
 `--prompt` 只输出本次 Turn 的文本，Thread ID 写 stderr；失败返回非零，不读取 TUI 偏好。外观配置见[配置指南](configuration.md#tui)。
@@ -231,8 +229,6 @@ areal cloud status JOB_ID
 areal cloud result TASK_ID
 areal cloud artifact TASK_ID artifact.json --output ./artifact.json
 ```
-
-本地可运行 `node scripts/cloud-task-smoke.mjs`，使用当前构建的 CLI 和隔离 HTTP 协议夹具验证等待、后台受理、状态与结果、产物下载、失败终态及未知提交不重发。该检查不代表真实 Arena、沙箱或模型验收。
 
 token 文件只包含原始 token；Unix 权限须为 `0600` 或更严格。也可以通过 `AREAL_CLOUD_TOKEN` 注入，不提供会暴露在进程参数中的 token 参数。`--url` 和 `--token-file` 可覆盖环境变量。GUI token 独立使用系统安全存储加密，不将其导出给 CLI。
 

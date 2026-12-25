@@ -31,17 +31,15 @@
 cargo test --locked -p areal-plugins
 cargo test --locked -p areal-mcp
 cargo test --locked -p areal-engine --test codex_plugins --test plugin_hook_output --test plugin_mcp_runtime --test plugin_mcp_subscriptions
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-hooks-smoke.mjs
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-hooks-lifecycle-smoke.mjs
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-readonly-hooks-smoke.mjs
-AREAL_CORE_BIN=/absolute/bin-dir/areal node clients/gui/scripts/plugin-p2-hooks-smoke.mjs
 make desktop-schemas
 pnpm --dir clients/gui typecheck
 pnpm --dir clients/gui run verify
 python3 scripts/check-docs.py
 ```
 
-`plugin-hooks-smoke.mjs` 默认执行完整矩阵；`--defer-concurrency --defer-readonly-child` 是明确的独立子集，manifest 记录 deferred 和 `completeMatrix:false`，`--writable-child` 执行并发与生命周期，子任务明确选择 sharedWrite，也记录 `completeMatrix:false`。子集或选择不同策略后通过均不代表默认矩阵通过。
+> 历史来源说明：本次 P2 验收运行所记录的阶段脚本 `scripts/plugin-hooks-smoke.mjs`、`scripts/plugin-hooks-lifecycle-smoke.mjs` 与 `scripts/plugin-readonly-hooks-smoke.mjs` 对应历史提交 `902bc57c6`，已在脚本清理中退役；当前分支不再提供这些顶层独立冒烟脚本。
+
+历史记录中 `plugin-hooks-smoke.mjs` 默认执行完整矩阵；`--defer-concurrency --defer-readonly-child` 是明确的独立子集，manifest 记录 deferred 和 `completeMatrix:false`，`--writable-child` 执行并发与生命周期，子任务明确选择 sharedWrite，也记录 `completeMatrix:false`。子集或选择不同策略后通过均不代表默认矩阵通过。
 
 - 有界组 Runtime56项：`<tmp>/areal-p2-hook-write-lane/final-green.log`；冻结七文件增量 SHA256 `1ab41b6414b71e3936a51c2cad4946fba08bd134f8e2820c20b07de2bc155f39`。实际 Core21项：`<tmp>/areal-plugin-hooks-3no58f/manifest.json`，Core `0eed11f6…`，运行期间未替换。
 - 独立子集16项：`<tmp>/areal-plugin-hooks-E8XvmY/manifest.json`；包含真实人工等待、压缩与同连接 direct/queue steer 上传及同键去重。

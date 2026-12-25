@@ -1877,7 +1877,7 @@ class CiContracts(unittest.TestCase):
                 "clients/gui/renderer/src/useWorkspacePreview.ts",
                 "clients/gui/renderer/src/App.tsx",
                 "clients/gui/app/main.ts",
-                "clients/gui/scripts/browser-human-smoke.mjs",
+                "clients/gui/scripts/browser-host-loading.mjs",
                 "clients/gui/pnpm-lock.yaml",
                 "Cargo.lock",
                 ".github/workflows/gui.yml",

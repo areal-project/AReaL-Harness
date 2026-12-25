@@ -8,8 +8,6 @@ Host 在当前部署内按规范路径、设备号、inode、字节数、纳秒�
 
 本机交互桌面打开项目会话，或关闭浏览器且确认清理后，Host 可提示已就绪的运行时预建一个空白页。每个 Host 至多保留一个待机实例，不创建控制权、Core 租约或页面订阅。工作区、项目、主体和服务代次匹配的首次打开可接管它。派发前探测失败时走冷启动。待机就绪 240 秒后回收，重复提示不续期。切换项目、项目停止或休眠、清理配置、打开开发者工具或独立窗口、Host 退出都会撤销待机。
 
-构建 Core 和 GUI 后，用 `AREAL_TEST_BIN_DIR="$PWD/target/debug" pnpm --dir clients/gui bench:browser-startup` 在隔离 Electron 中测量 30 组冷启动、同会话新标签和命中待机的新会话。从点击加号起算，记录实际输入、打开回执、首帧绘制和目标网页像素可见的耗时。worker READY 包含通知到达渲染进程的耗时。
-
 交互桌面在同一连接上协商 `browserInteractiveV1` 后，通过 `browser.page.command` 的 `op=input` 发送单个 `mouse`、`wheel`、`key`、`insertText` 或 `resize` 事件。坐标为 CSS 像素，输入法只提交已确认文本。首次人工操作自动请求 `browser.control.take`，等待在途动作排空并以原命令 ID 查询回执，再用新 fence 操作。布局调整不抢占控制权。事件不能携带脚本或任意 CDP 方法。
 
 本机交互桌面的 `hybrid` 帧订阅通过 `browser.updated.navigation` 接收当前文档的 HTTP(S) 地址或 `about:blank`、标题、前后退能力和开发者工具状态。地址为 blob、data 或超过 8192 字节时隐藏地址和标题，保留历史能力。Host 按订阅流和页面代次核对并去重，只在本机发送，普通订阅和命令回执不含此字段。开发者工具打开期间暂停画面，关闭工具后恢复。

@@ -31,17 +31,15 @@ Run from the owned worktree with the fixed Rust toolchain and isolated target. G
 cargo test --locked -p areal-plugins
 cargo test --locked -p areal-mcp
 cargo test --locked -p areal-engine --test codex_plugins --test plugin_hook_output --test plugin_mcp_runtime --test plugin_mcp_subscriptions
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-hooks-smoke.mjs
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-hooks-lifecycle-smoke.mjs
-AREAL_TEST_BIN_DIR=/absolute/bin-dir node scripts/plugin-readonly-hooks-smoke.mjs
-AREAL_CORE_BIN=/absolute/bin-dir/areal node clients/gui/scripts/plugin-p2-hooks-smoke.mjs
 make desktop-schemas
 pnpm --dir clients/gui typecheck
 pnpm --dir clients/gui run verify
 python3 scripts/check-docs.py
 ```
 
-The hooks script defaults to the full matrix. `--defer-concurrency --defer-readonly-child` explicitly selects an independent subset; manifests retain deferred and `completeMatrix:false`. `--writable-child` runs concurrency and lifecycle using an explicitly sharedWrite child. It also records `completeMatrix:false`: a subset or policy-selected pass is not a default-matrix pass.
+> Historical provenance: the phase-specific scripts cited in the evidence below (`scripts/plugin-hooks-smoke.mjs`, `scripts/plugin-hooks-lifecycle-smoke.mjs`, and `scripts/plugin-readonly-hooks-smoke.mjs`) correspond to historical source revision `902bc57c6` and were retired during script cleanup.
+
+In those historical runs, the hooks script defaulted to the full matrix. `--defer-concurrency --defer-readonly-child` explicitly selected an independent subset; manifests retained deferred and `completeMatrix:false`. `--writable-child` ran concurrency and lifecycle using an explicitly sharedWrite child. It also recorded `completeMatrix:false`: a subset or policy-selected pass is not a default-matrix pass.
 
 - Bounded group Runtime56: `<tmp>/areal-p2-hook-write-lane/final-green.log`; frozen seven-file packet SHA256 `1ab41b6414b71e3936a51c2cad4946fba08bd134f8e2820c20b07de2bc155f39`. Actual Core21: `<tmp>/areal-plugin-hooks-3no58f/manifest.json`, Core `0eed11f6…`, unchanged during execution.
 - Independent16: `<tmp>/areal-plugin-hooks-E8XvmY/manifest.json`, including actual human wait, compaction and same-WebSocket direct/queue steer uploads with duplicate keys.

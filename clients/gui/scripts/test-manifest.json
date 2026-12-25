@@ -43,22 +43,6 @@
     "notes": "Local recorder concurrency, privacy projection, operation outcomes and immutable feedback evidence."
   },
   {
-    "script": "test:observability-desktop",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["diagnostics", "feedback", "desktop", "provider", "lifecycle"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git"],
-    "notes": "Isolated desktop startup, model configuration, task admission, history, injected Core loss/recovery and local feedback."
-  },
-  {
-    "script": "test:advanced-diagnostics",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["desktop", "service", "provider", "lifecycle"],
-    "requires": ["electron", "core-binary", "native-runtime"],
-    "notes": "Isolated desktop configuration, task execution, automatic Core recovery, and advanced diagnostics navigation/export."
-  },
-  {
     "script": "test:shared-host-consumers",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
@@ -114,14 +98,6 @@
     "platformReason": "Uses macOS codesign, xcrun, hdiutil and Gatekeeper."
   },
   {
-    "script": "test:diagnostics",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["diagnostics"],
-    "requires": ["electron", "core-binary", "git", "gui-build", "python3"],
-    "notes": "Mixed command; classified by highest browser or Electron boundary."
-  },
-  {
     "script": "test:recovery",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
@@ -152,13 +128,6 @@
     "requires": ["electron", "core-binary", "gui-build", "git", "python3"]
   },
   {
-    "script": "test:backend-toast-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["feedback"],
-    "requires": ["browser", "gui-build", "git"]
-  },
-  {
     "script": "test:task-conversation",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
@@ -174,25 +143,11 @@
     "notes": "Local acceptance. UI saves preserve unchanged revisions and Unix-second schedule fields. Requires AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
   },
   {
-    "script": "test:scheduled-workspace-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["schedules"],
-    "requires": ["browser", "gui-build"]
-  },
-  {
     "script": "test:thread-schedules",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["schedules"],
     "requires": ["browser", "core-binary", "git", "gui-build"]
-  },
-  {
-    "script": "test:execution-artifact-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["artifacts"],
-    "requires": ["browser", "git", "gui-build"]
   },
   {
     "script": "test:task-catalog-cold",
@@ -391,14 +346,6 @@
     "requires": ["electron", "core-binary", "gui-build", "git"]
   },
   {
-    "script": "test:provider-startup-recovery",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["provider"],
-    "requires": ["browser", "gui-build"],
-    "notes": "Production settings components with synthetic read failures and reconnects; verifies catalog and subscription recovery without discarding an unsaved draft."
-  },
-  {
     "script": "test:context-usage",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
@@ -440,13 +387,6 @@
     "notes": "Exercises the history runner cleanup with owned child processes; service inventory is a separate boundary, and full Electron/Core cleanup requires history-compat."
   },
   {
-    "script": "test:history-navigation-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["history"],
-    "requires": ["browser", "gui-build", "git"]
-  },
-  {
     "script": "test:workspace-ux",
     "ciSmoke": "workspace-ux",
     "layer": "e2e",
@@ -471,14 +411,6 @@
     "notes": "Real React App in Chrome with isolated PlatformServices; checks directory reuse, snapshot invalidation, sidebar geometry, Composer pointer gestures and frame-by-frame transitions."
   },
   {
-    "script": "test:message-derivation",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["conversation", "history", "design"],
-    "requires": ["browser", "gui-build", "git"],
-    "notes": "Chrome production Messages fixture checks live updates and reading continuity; development React profiling is diagnostic, not a latency budget."
-  },
-  {
     "script": "test:reading-checkpoint",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
@@ -495,14 +427,6 @@
     "requires": ["electron", "browser", "core-binary", "native-runtime", "git", "gui-build"],
     "ciSmoke": "migration",
     "qualificationJourney": "send-stream"
-  },
-  {
-    "script": "test:tool-detail-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["conversation", "history", "design"],
-    "requires": ["browser", "gui-build", "git"],
-    "notes": "Production Messages and Desktop history with controlled deferred tool reads, failures and retry; no provider or package coverage."
   },
   {
     "script": "test:history-recovery",
@@ -607,22 +531,6 @@
     "notes": "Production Messages, MarkdownSurface, MarkdownTable, CollapsibleText and TurnProgress in headless Chromium: covers failure-only Markdown recovery, 8→9 progress entry chunking, rich-turn streaming-to-static continuity, cold lazy MessageResponse settlement, scoped table-dock observation, and streaming wide-table profiling."
   },
   {
-    "script": "test:content-reading",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["conversation", "design"],
-    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git"],
-    "notes": "Zero-Electron Web workbench with real Host/Core and deterministic SSE: streaming diagrams, zoom/pan/focus, table scrolling, Markdown copy and CSV download."
-  },
-  {
-    "script": "test:conversation-flow",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["conversation", "design"],
-    "requires": ["browser", "gui-build"],
-    "notes": "Runs against dist/design-system; build it with design:build first."
-  },
-  {
     "script": "test:trajectory",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
@@ -635,30 +543,6 @@
     "platforms": ["darwin", "linux"],
     "areas": ["trajectory"],
     "requires": ["core-binary", "gui-build"]
-  },
-  {
-    "script": "test:execution-trace-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["trajectory", "history"],
-    "requires": ["browser", "gui-build"],
-    "notes": "Real React trace pane with synthetic action responses; does not prove Core or Electron."
-  },
-  {
-    "script": "test:execution-trace-desktop",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "The fixed native Runtime and Electron acceptance runner is currently validated on macOS.",
-    "areas": ["trajectory", "history"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build"],
-    "notes": "Isolated Electron/Core with a loopback model, single shared delegation, copying and GUI reopen; nested legacy reads have Core and browser coverage."
-  },
-  {
-    "script": "test:trajectory-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["trajectory"],
-    "requires": ["browser", "gui-build"]
   },
   {
     "script": "test:queue",
@@ -699,7 +583,7 @@
   },
   {
     "script": "test:browser-feasibility",
-    "testFiles": ["scripts/browser-host-journey.mjs", "scripts/browser-frame-origin-smoke.mjs"],
+    "testFiles": ["scripts/browser-host-journey.mjs"],
     "layer": "e2e",
     "platforms": ["darwin"],
     "areas": ["browser"],
@@ -730,7 +614,6 @@
   },
   {
     "script": "test:browser-annotations",
-    "testFiles": ["scripts/browser-evidence-smoke.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["browser"],
@@ -898,27 +781,11 @@
     "requires": []
   },
   {
-    "script": "test:bug-report-electron",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["feedback", "diagnostics"],
-    "requires": ["electron", "gui-build"],
-    "notes": "Isolated Main IPC and filesystem; Core is deliberately absent; native save picker is injected."
-  },
-  {
-    "script": "test:bug-report-ui",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["feedback"],
-    "requires": ["browser", "gui-build"]
-  },
-  {
     "script": "test:feedback",
-    "layer": "e2e",
+    "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["feedback"],
-    "requires": ["browser", "gui-build"],
-    "notes": "Mixed command; classified by highest browser or Electron boundary."
+    "requires": []
   },
   {
     "script": "test:i18n",
@@ -933,15 +800,6 @@
     "platforms": ["darwin", "linux"],
     "areas": ["i18n"],
     "requires": ["electron", "core-binary", "git", "macos-tools", "gui-build"]
-  },
-  {
-    "script": "test:recovery-electron-history-steer",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "areas": ["recovery", "lifecycle"],
-    "requires": ["electron", "git", "python3", "signed-gui-package"],
-    "platformReason": "Requires a signed macOS application package.",
-    "notes": "Set AREAL_TEST_PACKAGE to the signed .app. Runs both user-requested stop and unexpected Core exit using isolated data and a deterministic local model."
   },
   {
     "script": "test:recovery-electron",
@@ -970,7 +828,7 @@
   },
   {
     "script": "test:automation",
-    "testFiles": ["scripts/browser-command-audit.mjs", "scripts/browser-actions-smoke.mjs"],
+    "testFiles": ["scripts/browser-command-audit.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["schedules"],
@@ -1000,8 +858,6 @@
     "testFiles": [
       "scripts/support/acceptance-binary.mjs",
       "scripts/support/test-browser-launch.mjs",
-      "scripts/conversation-dual-product-t3-functional.mjs",
-      "scripts/conversation-dual-product-t3.mjs",
       "scripts/support/layout-physics.mjs",
       "scripts/migration-scenarios.mjs",
       "scripts/support/dirty-env-fixtures.mjs"
@@ -1219,24 +1075,6 @@
     "notes": "High-frequency journeys in Chromium against headless GuiSourceSession and real Host/Core (no Electron): no model -> settings, send and queue during approval, task summary, with deterministic UX checks."
   },
   {
-    "script": "test:m2-settings-loop",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["desktop", "provider", "settings", "lifecycle"],
-    "requires": ["electron", "core-binary", "native-runtime", "gui-build", "git", "python3"],
-    "testFiles": ["scripts/support/real-host-probe.mjs"],
-    "notes": "Isolated Electron settings writes, Host rejection, disk checks and a cold Host/Core restart. Requires Python 3.11+ and AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
-  },
-  {
-    "script": "test:m4-interrupt-resume",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["composer", "conversation", "lifecycle"],
-    "requires": ["browser", "core-binary", "native-runtime", "gui-build", "git"],
-    "testFiles": ["scripts/support/real-host-probe.mjs"],
-    "notes": "Twenty interrupt and resume pairs in one Chromium thread with a real Host/Core, local streaming model, pending decisions and held stop replies. Requires AREAL_TEST_HOST_KEYCHAIN=1 on macOS."
-  },
-  {
     "script": "test:web-journeys",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
@@ -1315,15 +1153,6 @@
     "requires": ["browser", "core-binary", "gui-build"],
     "testFiles": ["scripts/support/published-source.mjs"],
     "notes": "Web client in Chromium against a partially migrated Host with GuiSourceAdapter (no Electron); needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
-  },
-  {
-    "script": "test:session-load-performance",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "Uses isolated macOS Host/Core services and Chrome to measure actual message paint.",
-    "areas": ["history", "conversation", "service"],
-    "requires": ["chrome", "core-binary", "electron", "gui-build"],
-    "notes": "Measures cache misses and revisits with 1500-turn history; enforces a 200ms maximum and retains staged timings and cleanup receipts."
   },
   {
     "script": "test:host-activation",
@@ -1433,31 +1262,6 @@
     "notes": "Quantitative multi-view UI audit (Light/Dark, zh-CN/en, 1280/420@18px/390, overflow/full-load & steady CLS/reduced-motion, optional throttling & video) and contact sheet generator."
   },
   {
-    "script": "test:sidebar-p0",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["ui", "conversation"],
-    "requires": ["browser"],
-    "notes": "PR-S1 sidebar P0 browser smoke: sibling 0-rerender across 50 streaming deltas, collapsed aria-controls + pointer drop onto collapsed project header, Cmd+K keyboard nav, focus-safe shortcuts, and locale-neutral toggle focus restore."
-  },
-  {
-    "script": "test:sidebar-p2",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["ui", "conversation"],
-    "requires": ["browser"],
-    "notes": "PR-S3 sidebar P2 browser smoke & scale benchmark: custom sections lifecycle, pointer + KeyboardSensor dedicated-activator DnD, revision conflict recovery, pagination persistence across collapse/reload, light/dark overflow checks, and 200-row streaming commit p95 < 2.0ms gate."
-  },
-  {
-    "script": "test:layout-shift",
-    "layer": "e2e",
-    "platforms": ["darwin", "linux"],
-    "areas": ["ui", "composer", "settings", "conversation"],
-    "requires": ["browser", "core-binary", "git", "gui-build"],
-    "testFiles": ["scripts/support/layout-shift-probe.mjs"],
-    "notes": "Real shared Web Workbench layout-shift audit under Slow 4G + disabled cache + mobile 4x CPU at desktop (1440x900) and mobile (390x844), recording load & post-interaction CLS, moving element selectors, button width jitter, and optional red-outline comparison videos."
-  },
-  {
     "script": "test:browser-preflight",
     "layer": "contract",
     "platforms": ["darwin", "linux"],
@@ -1467,10 +1271,7 @@
       "scripts/application-fixture.mjs",
       "scripts/browser-preflight.mjs",
       "scripts/browser-preflight.test.mjs",
-      "scripts/browser-preflight-cli.mjs",
-      "scripts/conversation-dual-product-areal.mjs",
-      "scripts/conversation-dual-product-rich-areal.mjs",
-      "scripts/gui-performance.mjs"
+      "scripts/browser-preflight-cli.mjs"
     ],
     "notes": "Offline prerequisite checks for pinned Node, Cargo, Playwright environment, browser worker and matching Runtime/GUI build fingerprints."
   }

@@ -20,10 +20,10 @@
 
 ## 验证本地适配插件
 
-在仓库根目录通过显式部署的 Core 产物运行隔离源码验收：
+在仓库根目录运行隔离的插件验收套件：
 
 ```sh
-AREAL_CORE_BIN=/absolute/path/to/areal node clients/gui/scripts/plugin-ecosystem-smoke.mjs
+pnpm --dir clients/gui run test:plugins
 ```
 
-该流程使用确定性本地模型与受控浏览器页面，记录 GUI 安装、模型请求中的所选 Skill 正文、Core 工具结果、浏览器副作用、以及已有官方 Creator 的 Runtime 路径。它不运行物理原生输入、真实供应商或安装包。manifest 会列出当前组合路径尚未覆盖的过期引用及 UNKNOWN 场景。
+该流程使用确定性夹具与隔离的 Core/Electron 环境，不运行物理原生输入、真实供应商或安装包。

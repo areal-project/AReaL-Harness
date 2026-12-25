@@ -127,8 +127,6 @@ UTF-8 文本卡片可通过“在文本框中显示”追加到正文，展开�
 
 浏览器可读取当前已提交文档，不必等待图片等子资源全部加载完成。批注截图失败会在工具栏附近提示，保留原网页以便继续浏览或重试。`pnpm --dir clients/gui run test:browser-loading` 使用隔离 Electron/Core、本地搜索页和确定性模型，验证单轮打开、搜索、读取仍在加载的结果，以及批注失败后的页面保留；不代表 Google 网络或真实模型验收。
 
-使用 `AREAL_BROWSER_LOCAL_SEARCH=1 node clients/gui/scripts/browser-google-smoke.mjs` 在本地合成站点验证原生 GET 隐私和引用。真实 Google 搜索需人工验收。
-
 ## SnapShots
 
 macOS 在 **设置 > SnapShots** 中启用前台窗口捕获，并将截图附到当前草稿。默认关闭，快捷键默认同时按下左右 Shift。包含应用文本、捕获声音、闪光和动画默认开启。声音菜单提供 **Whoosh（默认）**、**Click** 和 **关闭**。
@@ -159,7 +157,7 @@ Commands 通过当前普通任务的提交入口发送固定组件引用与原�
 
 本地开发来源需要显式链接。后台发布不可变新快照，活动轮次保持原版本，下一轮读取更新后的内容。MCP 与 Hook 信任随新摘要重新审阅。插件诊断读取静态 Store 报告，运行时状态单独观察。
 
-“来源与安装详情”原位展开，完整路径、配置和诊断在技术详情中查看。空 Skills、无定义且无诊断的钩子及无应用入口的区块不展示；读取失败仍显示原因。`node clients/gui/scripts/plugin-detail-ui-smoke.mjs` 从仓库根运行生产 Renderer 的状态与视觉验收（管理接口使用确定性夹具）；`plugin-p0-smoke.mjs` 和 `plugin-p1-auth-smoke.mjs` 分别覆盖隔离 Electron/Core 安装与回执恢复、本地 API 凭据认证，不代表真实 OAuth 或安装包验收。
+“来源与安装详情”原位展开，完整路径、配置和诊断在技术详情中查看。空 Skills、无定义且无诊断的钩子及无应用入口的区块不展示；读取失败仍显示原因。`node clients/gui/scripts/plugin-detail-ui-smoke.mjs` 从仓库根运行生产 Renderer 的状态与视觉验收（管理接口使用确定性夹具）；`plugin-p0-smoke.mjs` 覆盖隔离 Electron/Core 安装与回执恢复，不代表真实 OAuth 或安装包验收。
 
 ## Fork 与侧边聊天
 
@@ -261,13 +259,13 @@ Composer 的圆环打开上下文分类与组成占比，面板在整组输入�
 
 设置中的“数据飞轮”页通过 `areal trajectory status/retry/set-enabled` 读取当前配置、上传进程、积压与最近上传记录，页面可见且连接正常时每 2.5 秒刷新，也可手动刷新和重试。记录分别显示 Turn、模型、Harness 版本、模型调用耗时、Agent 执行耗时与事件/创建/上传时间，汇总范围仅为最近 100 条记录；模型调用耗时包含网络与内部重试。会话可见时另以 15 秒间隔检查，在设置入口标记读取失败或导出异常，恢复后清除。轮询共享一个在途请求，隐藏、离开或断线后停止相应轮询并忽略过期响应，上传信息不进入聊天内容。状态读取不启动 Core 或上传器，也不解密 GUI 凭据；手动重试可能启动上传器，继承 Core 启动的凭据环境。编辑本页显示的配置文件中的 `[trajectory]`，通过 `areal trajectory sync-config` 应用本地上传控制；本页提供启停开关，就绪开启浅绿，关闭或待处理浅橙；只修改 enabled，保留其它配置。已有 Core 的采集参数在空闲后自动安全应用，不取消任务；其它配置变化或失败可在高级诊断中核查并安全应用，本页不编辑地址或凭据。边界与耗时语义见[配置指南](../../docs/guides/configuration.md#持久轨迹导出)。
 
-`pnpm --dir clients/gui run test:trajectory` 验证命令边界、凭据环境、状态投影，以及轮询时序、单一在途请求、可见性和过期结果隔离。`test:trajectory-config` 使用 GUI 构建和 CLI，在隔离目录核对 Rust Host 与 CLI 对配置来源、版本和轨迹队列的解析。该检查启动 Host，验证结束后核对停止回执和进程退出。构建 renderer 后，`test:trajectory-ui` 使用本机 Chrome 和隔离桌面服务 fixture 验证真实设置交互、自动刷新、耗时及异常恢复；`AREAL_GUI_TEST_BROWSER` 可指定浏览器。上述检查不替代 Electron/Core 集成验收。
+`pnpm --dir clients/gui run test:trajectory` 验证命令边界、凭据环境、状态投影，以及轮询时序、单一在途请求、可见性和过期结果隔离。`test:trajectory-config` 使用 GUI 构建和 CLI，在隔离目录核对 Rust Host 与 CLI 对配置来源、版本和轨迹队列的解析。该检查启动 Host，验证结束后核对停止回执和进程退出。上述检查不替代 Electron/Core 集成验收。
 
 macOS 桌面适配器通过系统 `/usr/bin/python3` 保留可信 Core 命令的父进程，与 Runtime 的原生启动方式一致。命令参数、环境和标准输入输出保持原样；超时、取消和强杀作用于真实 Core 子进程，适配器或桥退出时清理其仍运行的直接子进程。该路径不重放写入，也不终止 Core 已建立的持久服务。`pnpm --dir clients/gui run test:core-process` 验证信号退出、超时升级、取消、输出上限及进程清理。
 
 ### 本机问题反馈
 
-客户端运行观测覆盖启动、模型配置、任务发送、历史加载和断线恢复。诊断附带启动环境快照、操作/父操作关联、白名单失败原因与最近故障窗口，故障时补采 Main 内存样本；模型应用沿原请求关联读证明、应用与目录刷新。任务准入成功不表示模型执行完成，重连的异步历史恢复由后续读取结果分别确认。反馈预览进一步将关联身份统一转为报告内别名。`monitoring` 提供有版本的本地接入描述，尚未接入远端监控。字段、结果语义和保留缺口见[桌面观测契约](../../docs/api/desktop.md#客户端运行观测)。`test:observability` 检查并发关联与隐私投影；`test:observability-desktop` 使用隔离 Electron/Core、本地模型和受控故障验证反馈证据。
+客户端运行观测覆盖启动、模型配置、任务发送、历史加载和断线恢复。诊断附带启动环境快照、操作/父操作关联、白名单失败原因与最近故障窗口，故障时补采 Main 内存样本；模型应用沿原请求关联读证明、应用与目录刷新。任务准入成功不表示模型执行完成，重连的异步历史恢复由后续读取结果分别确认。反馈预览进一步将关联身份统一转为报告内别名。`monitoring` 提供有版本的本地接入描述，尚未接入远端监控。字段、结果语义和保留缺口见[桌面观测契约](../../docs/api/desktop.md#客户端运行观测)。`test:observability` 检查并发关联与隐私投影。
 
 右上角“任务操作 → 反馈问题”提供问题描述（必填，最多 4000 字符）、截图和可选诊断上下文，不采集联系方式。截图支持选择、粘贴和拖放 PNG/JPEG/WebP，最多 5 张；每张解码尺寸不超过 4096 × 4096，重编码 PNG 后不超过 2 MiB。保存前后均可查看图片，原图片元数据被移除，但像素内容和手动输入的文字不会自动脱敏，需要自行检查。
 
@@ -281,7 +279,7 @@ macOS 桌面适配器通过系统 `/usr/bin/python3` 保留可信 Core 命令的
 
 问题反馈统一通过 GitHub Issues 提交：点击“前往 GitHub 反馈”将打开仅预填脱敏最小摘要（版本、平台、最近异常枚举与相对产品帧）的新建 Issue 页面，绝不通过 URL 发送完整诊断包或用户描述原文。需要补充完整上下文时，可先“保存到本机”再“导出反馈包”（JSON），经自查后在 GitHub Issue 中作为附件上传。应用不内置也不支持私有远端上报接口。
 
-验证：`pnpm --dir clients/gui test:bug-report` 覆盖真实本地存储、冻结、导出一致性、边界校验与隐私哨兵；构建后 `test:bug-report-ui` 检查生产表单；`test:bug-report-electron` 在 Core 缺席的隔离 Electron 中验证真实 Main IPC、PNG 重编码和文件导出，原生保存框使用注入。源码 Electron、真实 Core/Runtime、原生输入与发行包各自按实际运行结果判断。
+验证：`pnpm --dir clients/gui test:bug-report` 覆盖真实本地存储、冻结、导出一致性、边界校验与隐私哨兵。源码 Electron、真实 Core/Runtime、原生输入与发行包各自按实际运行结果判断。
 
 日常连接、模型配置应用与断线恢复由应用管理。设置导航不提供独立“后台服务”页；“常规 → 高级诊断”集中技术状态、手动维护、待核对操作与诊断导出，并可返回常规设置。只在打开高级诊断后轮询技术状态。短暂连接失败不立即弹出通知；持续不可用超过 8 秒或需要人工处理的操作失败时提供“查看详情”，具体原因保留在诊断页。任务中的审批、配置错误和结果未知仍由原任务入口处理，恢复连接不自动重发未知操作。
 
@@ -291,7 +289,7 @@ macOS 桌面适配器通过系统 `/usr/bin/python3` 保留可信 Core 命令的
 
 同一导出复用 Core 的 `model-requests`，每个项目最多取最近 32 条、合计最多 128 条，并共享 16 MiB 读取上限。记录协议与传输、去敏的 endpoint origin 和已知路由、模型、请求与实际返回的服务等级、HTTP 状态，以及白名单上游错误类别和摘要；未返回的实际等级保持未知。自定义路由、认证信息、查询参数、fragment 和私有 `errors/` 正文均不导出。另记录源码/安装包模式、显式/默认配置选择及所选配置、Core 程序和 Core home 的路径 SHA-256；它们标识启动选择，不证明连接成功或配置版本已应用。上游原始错误保留在本机私有文件中，旧审计缺字段仍可读取。HTTP 200 的 Responses SSE 错误封套缺少顶层 `type` 时保留错误类别，不再误判为流不完整。
 
-Electron Crashpad 在两个主进程中只保存本地转储，禁用上传。默认诊断包仅列转储是否可用和有界计数，不附内存内容；它不捕获 Rust Core 或 Runtime 的原生崩溃。转储目录为各诊断角色目录旁的 `main-crashes` 或 `desktop-crashes`，其磁盘占用不受事件文件上限约束。macOS 源码验收使用仓库 `.local/dev-bin/` 下已部署的固定 Core，运行 `AREAL_CORE_BIN="$PWD/.local/dev-bin/areal" pnpm --dir clients/gui run test:diagnostics` 验证有界存储、隐私筛选、WebSocket 超限以及隔离 Electron 的离线导出与强制退出恢复。
+Electron Crashpad 在两个主进程中只保存本地转储，禁用上传。默认诊断包仅列转储是否可用和有界计数，不附内存内容；它不捕获 Rust Core 或 Runtime 的原生崩溃。转储目录为各诊断角色目录旁的 `main-crashes` 或 `desktop-crashes`，其磁盘占用不受事件文件上限约束。`pnpm --dir clients/gui run test:observability` 验证有界存储、隐私筛选与脱敏契约。
 
 启动日志中的 `[startup]` JSON 记录窗口展示、后台连接、项目 Core 连接耗时。GUI Main 输出到开发控制台，Host 在服务目录的 `host.log` 记录 `core.connect`。按 Host 进程和 Core 代际关联连接记录，使用单调时钟计算耗时，不包含凭据、请求内容或配置正文。阶段开始后没有完成记录表示该阶段尚未结束，不能视为启动成功。并行阶段的耗时不能直接相加。
 
@@ -316,10 +314,6 @@ Composer 保留所选及最后受理模型，目录确认中不显示不可用�
 先执行 `make build` 和 `pnpm --dir clients/gui build`，再运行 `pnpm --dir clients/gui run test:startup` 或 `pnpm --dir clients/gui run test:recovery-electron`（不额外追加 `-- run`）。两者默认使用当前仓库 `target/debug/areal`，保留源码 Host 发现工作台服务所需的目录结构；可用 `AREAL_CORE_BIN` 显式选择同版本构建，旧版本在打开窗口前拒绝。验收运行期间不要重新构建产物。
 
 `AREAL_CORE_BIN=/absolute/path/to/areal pnpm --dir clients/gui run test:startup` 使用隔离的真实 Electron、Core 和 Runtime，默认执行五次保留合成历史的进程冷启动，验证模型可用性、历史恢复、无重复提交和退出清理。设置 `AREAL_STARTUP_BASELINE_BIN` 可交替比较两个独立构建；`AREAL_STARTUP_ROUNDS` 控制轮数。脚本保留逐轮日志、截图和 manifest，不清除系统缓存，不使用真实供应商或用户凭据。
-
-运行测量前，用 `node --test clients/gui/scripts/support/performance-fixture.test.mjs` 核对夹具请求分类。标题和下一条提示预测都属于辅助请求，即使上下文含有流式负载标记，也不得计为另一条主流。此检查通过真实 HTTP SSE 校验主流的 200 段增量和完整正文。
-
-`AREAL_CORE_BIN=/absolute/path/to/areal AREAL_PERFORMANCE_BASELINE_GUI=/absolute/path/to/baseline/clients/gui pnpm --dir clients/gui measure:gui` 为固定基线与当前源码各构建隔离测量产物，交替执行五轮。报告包含真实 React Profiler 的 200 段流式 Turn、浏览器大型 DOM/多 iframe 并发读取、Main 事件循环延迟、Renderer 键盘事件到下一帧、首次重内容和清理证据。正式 `dist` 保持原样。执行前停止其他构建和桌面验证，按 manifest 的通过、清理和源/二进制哈希解释数据；有界本地夹具不能证明真实供应商、物理输入或安装包表现。启动的十轮前后对比另设 `AREAL_STARTUP_BASELINE_GUI` 与 `AREAL_STARTUP_ROUNDS=10`，报告进程冷启动的 p50/p90、Main RSS/heap 和 Renderer heap，不清除系统页缓存。
 
 `AREAL_STARTUP_MODEL_COUNT` 设置合成配置中的可执行模型数，默认为 9；目录另含默认别名和两个缺凭据模型。`AREAL_STARTUP_CATALOG_READS` 可在完整恢复后采样认证的只读模型目录请求，默认为 0。这些请求单独计时，不计入启动耗时，并验证不会调用模型供应商。
 

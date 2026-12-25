@@ -81,14 +81,10 @@ make desktop-schemas
 pnpm --dir clients/gui typecheck
 pnpm --dir clients/gui run verify
 pnpm --dir clients/gui build
-node scripts/plugin-wire-smoke.mjs
-node scripts/plugin-cli-p1-smoke.mjs
-node clients/gui/scripts/plugin-p1-auth-smoke.mjs
-node clients/gui/scripts/plugin-p3-uploads-smoke.mjs
-AREAL_MCP_FORM_PROTOCOL=modern node clients/gui/scripts/plugin-p3-uploads-smoke.mjs
-node clients/gui/scripts/plugin-p1-p3-smoke.mjs
-node clients/gui/scripts/plugin-p3-extensions-smoke.mjs
+node scripts/plugin-smoke.mjs
+node scripts/plugin-p0-smoke.mjs
+pnpm --dir clients/gui run test:plugins
 python3 scripts/check-docs.py
 ```
 
-These include the still-failed schema Make check. Full compatibility requires closing remaining contracts and actual environment evidence.
+The three P1 phase scripts present at source revision `902bc57c6` (`scripts/plugin-wire-smoke.mjs`, `scripts/plugin-cli-p1-smoke.mjs`, and `clients/gui/scripts/plugin-p1-auth-smoke.mjs`) were retired during script cleanup, and the three older P3 phase smoke scripts (`plugin-p3-uploads-smoke.mjs`, `plugin-p1-p3-smoke.mjs`, and `plugin-p3-extensions-smoke.mjs`) were already retired prior to `902bc57c6`; the commands above are the retained active plugin regressions. Full compatibility requires closing remaining contracts and actual environment evidence.

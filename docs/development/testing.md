@@ -65,8 +65,6 @@ Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩�
 
 `tui-upgrade-smoke` 不构建或部署产物；先分别准备完整的不可变旧版与新版目录，并选择旧版不支持新版状态格式的组合。脚本隔离 home、工作区、状态和模型端点，通过真实 TUI 提交旧版与新版消息，显式重启激活新版，然后恢复仍打开的旧 TUI 并触发重连。它跨多个重试周期核对新版 Host/Core PID、generation、状态格式和后续回复。用 `--evidence /absolute/output` 保留终端画面、命令日志、源码与产物身份及清理结果；默认保存于临时目录。该检查不执行安装器，不替代 `upgrade-smoke`、安装包或真实供应商验收。
 
-`scripts/shared-host-update-smoke.mjs` 的 `cancel-confirmed` 模式要求 `<prefix>/lib/areal/0.1.8-macos-arm64` 与 `0.1.9-macos-arm64` 两份实际构建的不可变完整 bundle，并包含发行格式的 manifest 与 inventory；稳定入口为 `<prefix>/bin/areal`。同一 prefix 串行使用，运行前确认没有活跃 owner。运行 `AREAL_UPDATE_PREFIX=/absolute/prefix AREAL_UPDATE_CASE=cancel-confirmed node scripts/shared-host-update-smoke.mjs`，在隔离 home 和 Store 中用真实 Core 与确定性本地模型验证未确认取消被拒绝、显式确认取消原活动 Turn、原升级回执结算，以及新版本 Core 保留原历史。程序输出隔离目录中的 `result.json`，记录真实产物身份、命令回执、模型尝试和清理；该模式不注册系统服务，不代表 GUI、真实供应商或签名包验收。
-
 macOS 原生 smoke 需要 Seatbelt，Linux 原生 smoke 需要 `/usr/bin/bwrap` 和 user namespace；两者都不能在能力缺失时回退到无沙箱执行。`outer-container-perf` 仍在受控容器中验证。默认 `cargo test` 不运行显式忽略的原生 Workgroup 和容量用例。
 
 Linux 宿主常规检查使用 `make verify CARGO_TEST_ARGS='--exclude areal-runtime-exec-native'`。原生后端测试要求 `/usr/bin/bwrap` 和 user namespace；CI 的独立任务构建 Dockerfile 的 `runtime-tests` 目标，在带 Bubblewrap 的受控容器中实际运行包含 `outer-container-perf` 的全部后端测试，并启用 `areal-runtime/native-tests` 运行 daemon 的 `native_transport` 目标。该目标经私有 stdio 启动真实 daemon 和完整 Runtime bundle，使 Linux 在 daemon 旁找到 reaper；原生沙箱用例保留普通命令/Hook 并发进展和外部 writer 排他断言，四个 portable transport 用例仍属于默认测试。`make verify-native` 先构建 bundle，再在 macOS 显式运行同一原生目标。该 feature 仅选择测试目标，不改变生产行为；不能只排除 portable 宿主的原生测试就视为完成验收。
@@ -217,7 +215,6 @@ pnpm --dir clients/gui test:connection-recovery-counterexamples
 
 反证入口冻结 HEAD 与本次试点改动，在隔离 worktree 顺序运行正确实现、恢复旧加载投影、恢复旧休眠 guard。每轮构建 Renderer、核对产物身份并运行同一个真实旅程；错误实现必须在对应业务事实处失败且清理成功，构建/启动失败不计检出。报告保留补丁摘要、原始报告、截图和首个失败。固定三个样本用于衡量两项已知缺陷的检出、正确实现误报和证据完整性；这些指标不等于发现全部未知缺陷或减少人工时间。人工分钟数缺少配对实测时保持未知，先根据报告直接可判定的事实和仍需介入的问题决定是否扩大试点。
 
-
 ### 有界恢复探索与回放
 
 `test:connection-recovery-explore` 复用同一个真实恢复 runner，在隔离空项目上生成 `edit`、`reconnect`、`idle-reconnect`、`submit`、`unknown-submit`、终止 `stop-reconnect` 的有限序列。默认 3 个 seed、每个 6 步；每次最多 6 个案例、每个最多 12 步。UNKNOWN 必须已有 Thread，显式停止只能位于末尾；回放文件只接受固定 schema 和合成文本，不接受代码、工作区或服务路径。
@@ -261,7 +258,7 @@ doctor 也接受安装器版本目录的 `bin/areal`：先复用安装器校验 
 
 ```sh
 python3 scripts/verification.py snapshot-renderer --source-dir "$PWD/clients/gui/renderer/dist" --output-dir "$PWD/.scratch/verification/renderer-1"
-pnpm --dir clients/gui test:history-navigation-ui
+pnpm --dir clients/gui test:navigation-cache
 ```
 
 输出目录必须尚不存在；复制前后核对构建回执、源码摘要和每个输出文件，全部成功后才发布副本回执。后续共享 `renderer/dist` 重建不会改变已复制产物。回执保留源码提交、输入摘要、原构建路径和副本文件哈希，证明的是本轮产物，不代表后来源码通过。工作区选择和终验期间的构建顺序遵循[并行修改与终验](README.md#并行修改与终验)。
@@ -339,8 +336,6 @@ Linux portable job 的 10 分钟 timeout 是上限，不是耗时达标证据。
 先构建完整产物并安装现有 Node 开发依赖，单独执行 `node scripts/git-auth-smoke.mjs`；`AREAL_TEST_BIN_DIR` 可指定 bin 目录，`AREAL_GIT_AUTH_EVIDENCE_DIR` 保存证据。需要 Git SSH 签名、OpenSSH、OpenSSL 和 loopback 监听能力。macOS 的临时根默认 `/tmp`，避免登录会话默认长路径超过 Unix socket 上限；Linux 默认使用系统临时目录。可用 `AREAL_GIT_AUTH_TMPDIR` 显式指定已授权的短目录，需要该目录的写权限；目录不可用或过长直接失败，不自动换路径重试。该检查不读取用户凭据、不操作已有桌面服务，也不代替真实供应商、GUI 点击或模型分支选择行为测试。
 
 验证本机 Keychain 的实存条目认证时，须先明确获得临时测试条目写入许可，再运行 `AREAL_GIT_AUTH_EVIDENCE_DIR=/已授权的证据目录 node scripts/git-auth-smoke.mjs --keychain`。该可选模式使用登录 HOME 和系统 `git-credential-osxkeychain`，但 Git 全局配置显式指向合成文件；只对随机账户、精确 loopback 端口和路径创建、读取、更新及删除合成凭据，不使用已有凭据、不自动解锁、不修改默认钥匙串或搜索列表。它检查成功 HTTPS push、错误及缺失凭据的失败保护，并核对清理及 Keychain 设置不变。`SIGINT`/`SIGTERM` 会进入有界清理；强制终止或清理失败时，证据目录的 `*-keychain-cleanup.json` 保留不含密码的精确 helper/query，须先核对原服务退出并按该条目恢复清理，不能把未确认清理记为成功。该模式不加入默认 CI，且本机通过不等于原反馈用户或真实远端已验证。
-
-macOS 登录会话中的 Keychain 权限边界另用 `python3 scripts/git-keychain-smoke.py --bin-dir target/debug` 检查；可传 `--report` 保存 JSON。它仅查询随机不存在的域名/账户，不枚举、读取或写入用户凭据。完整授权应成功返回未匹配；显式 native、固定只读输入、禁网及写根收窄应保留拒绝。`-50` 只记录为观测，不作为通用的密码错误分类。缺少系统 helper 或可用登录会话会失败，不跳过或记为通过；该检查不进入无登录会话的通用 CI，也不证明真实钥匙串条目已解锁或远端授权有效。
 
 ## GUI 与桌面路由门禁
 
@@ -436,7 +431,6 @@ macOS 的 creation admission 强杀夹具与本机服务采用相同的受信 Py
 cargo test --locked -p areal-engine --test truncated_usage --test tool_call_stream --test http_model --test context --test tools --test async_agents --test recovery
 python3 -m unittest discover -s scripts/tests
 python3 scripts/native-tools-smoke.py --bin-dir target/debug --sandbox-profile outer-container-perf
-python3 scripts/native-agents-smoke.py --bin-dir target/debug --sandbox-profile outer-container-perf
 ```
 
 原生工具/Agent smoke 使用本地固定响应 HTTP 模型、统一 launcher 与临时工作区，无需外部模型。覆盖文件 CAS、搜索、验证 receipt、图像，以及不委派、单 Worker、同步等待、预算失败、父取消和默认异步；异步用例要求三个 Worker 请求结束前父任务继续推进，并检查主/子采样参数。流测试覆盖 length 同帧/尾帧 usage、EOF/取消、不重放 UNKNOWN、压缩后句柄与跨 Turn 边界。
@@ -586,10 +580,6 @@ macOS 可使用同一环境下的 `pnpm --dir clients/gui test:remote-crash-reco
 
 原 `test:remote-command-e2e` 的 Rust worker 支持 `RC05_OUTCOME_WRITE_ONLY=1`，分别配合 `AREAL_REMOTE_TRANSPORT=direct` 或 `relay` 验证真实 outcome 写入失败。worker 使用同一 LLDB 屏障，持有原成功回执后将本案 journal 目录设为只读；收到原 UNKNOWN 后显式恢复权限，再核对原 command/operation/Thread 恢复与重复创建不新增 Thread。证据包括原 pending 字节、Core receipt、Debugger 清理和 Host 原停止回执。该有限选择保持 `acceptance=false`，未接通的其他故障控制及 100 轮原整套验收仍需继续。
 
-`node scripts/shared-host-smoke.mjs` 验证共享 Host 的本机认证、并发启动、登记回执、旧服务受控重启、多项目隔离、活动 Runtime 命令期间的 Host 崩溃清理与停止回执。`--project-crashes` 只需要新产物。它在受管命令运行期间分别强杀 Host、service-host 和 launcher，暂停 Runtime 检查同项目代际和另一项目的可用性，再恢复清理并核对原 Turn 的中断状态与原始提交回执。`AREAL_TEST_BIN_DIR` 指向完整新产物，`AREAL_LEGACY_TEST_BIN_DIR` 指向支持 service-v1 的完整旧产物；缺少旧产物会失败。`node scripts/shared-host-client-smoke.mjs` 使用同一新产物验证 exec、`-p`、headless TUI 和真实 PTY 在客户端强退后继续原 Turn，以及 resume 与 Web 复用。两者使用隔离 home/workspace、确定性模型与真实 Core/Runtime，并通过 `AREAL_TEST_EVIDENCE` 保存 JSON 证据。固定产物串行使用。这些检查不替代 GUI、Remote、真实供应商或安装包验收。
-
-macOS 实际崩溃预算使用 `AREAL_HOST_SERVICE_ROOT=/absolute/authorized/root AREAL_HOST_SERVICE_INSTALLER=/absolute/install-helper AREAL_CORE_BIN=/absolute/stable/bin/areal node scripts/shared-host-crash-budget-smoke.mjs`。服务 root、其 `home`、`agents` 与 label 须事先获准；安装 helper 通过现有 `ServiceInstallation::at/install` 写入该目录，并提供只读 `--describe`。脚本要求空项目、已卸载服务和保留的已完成停止意图，先核对 descriptor 的 label、稳定入口与 home，再注册并显式启动。它只终止认证身份匹配的隔离 Host，观察 launchd 的五次自动恢复和 1、2、4、8、16 秒退避、下一异常退出后的 `crashLoopStopped`，以及显式启动清除预算。最终仅发送一次已持久记录 ID 的停止，确认原回执后执行 `--stopped-only` 卸载。`result.json` 保留产物、管理器、代际、信号、时间与清理记录；失败时保留注册和原请求供核查。该检查不运行 Core 任务，不读取凭据，不替代真实注销登录或 Linux 验收。
-
 `node scripts/shared-host-schedule-smoke.mjs` 使用 `AREAL_TEST_BIN_DIR` 指定的完整固定产物，默认 `.local/shared-host-bin`。它经真实 Core 创建启用、暂停及显式停止的定时任务，重启 Host 后检查仅启用项目自动激活、到期执行一次、停止抑制仍生效及显式恢复。另验证 managed 技能变更触发受控 Core 重启、新 profile 生效且 Run 不重复。独立工具连接发布 Browser/Computer 后，验证模型收到目录，工具连接关闭后原 Run 继续，后续 Run 不声明桌面工具；该检查不执行真实桌面动作。模型为本地确定性 HTTP fixture；原子发布根、不可变 Task body 和 Host 状态共同提供断言。临时目录的 `result.json` 保留源码、产物、请求与清理证据。该场景不启动 Electron，不访问 Keychain，不替代 GUI 退出交互、真机、真实供应商或系统服务登录验收。
 
 `AREAL_TEST_HOST_KEYCHAIN=1 AREAL_CORE_BIN=/absolute/verified/areal AREAL_SCHEDULE_GUI_ROOT=/absolute/source/clients/gui AREAL_SCHEDULE_MODE=accept node clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs` 运行真实源码 Electron/Main/Host 调度生命周期回归。夹具使用独立应用身份和已构建的 Renderer 资源，通过公开 bridge 创建任务；不验证任务创建对话框。原断言覆盖未打开项目到期一次、GUI 退出后触发、显式停止期间不准入及显式重连后的 misfire。生命周期身份取认证 Host 描述及原停止回执，不依赖旧 Desktop 的 core/service.json。停止未确认时保留隔离凭据和现场，清理只核查原请求。结果、trace、截图与清理在 `.scratch/schedule-reliability-lifecycle-*/manifest.json`；该路径不覆盖真实供应商、真机或系统登录。
@@ -617,10 +607,6 @@ macOS 实际崩溃预算使用 `AREAL_HOST_SERVICE_ROOT=/absolute/authorized/roo
 分页的 `partialChecks` 另包含 Core 换代 cursor 边界：先正常拒绝原审批并等待工作结算，保存已回答交互的分页 cursor，再经公开 `project.stop` 原回执和 `project.ensure` 重开同一 dataDir。用例要求原启动参数、serviceId、principal identity、journalEpoch、完整交互内容、Remote journal 和无文件副作用保持一致，Core generation 与 coreInstanceId 变化。重开后先用纯读 `project.models` 核对共享 Host 连接已到达新 serviceGeneration，仅轮询 `CORE_UNAVAILABLE` 暂态并记录次数与错误码；随后只发送一次旧 cursor 读取，要求原手机连接拒绝它而新分页可完整读取。它不增加完整组数；九组加 partial 不等于原 17 组全部经过真实 Core，同 digest 内容突变及其余故障屏障仍单列。新增路径的实际执行结果以本次产物的 `native-interaction-contract.json` 为准。
 
 `pnpm --dir clients/gui run test:shared-host-consumers` 使用隔离真实 Host/Core 验证 GUI 命名环境凭据、等价 CLI 别名及外来项目的原配置和会话创建。Rust Host 的 journal 和 gateway 测试覆盖双客户端 CAS、大记录，以及丢回复后按原请求 ID 恢复，不重发业务命令。`node clients/gui/scripts/gui-host-lifecycle-smoke.mjs` 验证项目登记、客户端断开、显式停止/重开，以及独立客户端活动轮次的全局观察和结算；活动查询不把轮次重复计入任务数。两个脚本使用 `AREAL_TEST_BIN_DIR` 指定的固定完整产物；默认使用本仓 `.local/shared-host-bin`。这些场景不访问真实 Keychain，不启动 Renderer，不替代旧 Desktop writer fence、GUI/TUI 审批交接或安装包验收。
-
-`node clients/gui/scripts/gui-terminal-connection-smoke.mjs` 使用同一固定产物，在独立 Node 客户端中运行 Main 的原生 Host 终端连接。场景覆盖显式 Profile 权限、真实 PTY 输入输出与尺寸调整、附件失联后的定向 Runtime 清理、后继附件通过原请求 ID 恢复回执，以及独立 Core 连接和普通 Thread 资源继续运行。最后分别核对 Host 停止回执与原进程退出。Electron 退出界面由桌面旅程覆盖。
-
-`node clients/gui/scripts/gui-toolhost-connection-smoke.mjs` 使用固定 Core 产物、已构建的 GUI 适配器、生产 Main 附件与认证 Host loopback。验证普通观察者断开保留浏览器租约，Main 断开保留原轮次，继任 Main 只在空闲后显式发送时接管。合成本地模型核对工具不可用结果和回调未重放。此测试不启动 Electron，也不使用真实浏览器或模型供应商。
 
 `pnpm --dir clients/gui run test:host-handoff` 使用隔离 Electron、真实 TUI PTY 和固定 `.local/shared-host-bin` 产物。GUI 提交停在审批后强退 Main，TUI 连接原 Core 完成原 Turn，Runtime 文件副作用恰好一次。GUI 重开后核对原 Turn、同项目 TUI 新会话和独立 CLI 项目的历史。脚本检查源码、构建与产物身份，并将截图、终端输出、注册记录和清理结果保存在 `.scratch/shared-host/h2-gui-tui-handoff/`。模型仅使用本地确定性 fixture，目录选择器由测试注入；该场景不覆盖凭据迁移、真实供应商或安装包。
 
@@ -653,8 +639,6 @@ TUI 与共享服务 PTY 检查共用终端画面解析器，处理增量重绘�
 统一 CLI 的解析与配置进程回归位于 `clients/cli`，覆盖默认 TUI、exec、旧 -p、参数冲突和无副作用诊断。launcher 回归使用一个 areal fixture 分派 Core 与 TUI；桌面 CLI 验收同时运行 exec 和旧参数协议，发行搬迁验收检查 bin 只含 areal 且内部 Runtime 路径可用。
 
 ## 真实上下文连续性验证
-
-构建后执行 `node scripts/context-live-smoke.mjs /absolute/model.toml`，显式选择真实模型配置，会产生模型用量。脚本创建独立工作区和状态目录，追加任务修订、三次压缩、重启 Core，然后以真实读写和命令完成 Goal；独立核验每个输出字段及已验收文件字节不变。JSON 报告记录缓存用量，不把未知用量当零。测试专用字节窗口可设 20,000、近期预算 4,096、`context_target_tokens=16000` 以触发压缩；不要把这些压力配置复制到生产。脚本不重启生产会话。 可追加第二个参数指定新的报告目录。报告分别记录 `functionalVerified`、有效模型摘要数和摘要失败；降级证据回退不能替代三次有效模型摘要，出现摘要失败时脚本非零退出。 可通过 `AREAL_CONTEXT_LIVE_BIN_DIR` 指定已冻结的二进制目录，确保重启使用同一候选版本。
 
 工具慢时在日志过滤器启用 `areal::tool_timing=debug,areal::persistence=debug`。工具阶段区分意图持久化（含锁/clone）、执行、结果投影和最终提交；持久化区分编码、IO 准入、文件写入和 sync/rename。计时事件不增加参数、文件内容或凭据。一次编码仍保持执行前持久化和文件/目录同步顺序。
 
@@ -746,21 +730,3 @@ GUI 的仓库规则位于 `clients/gui/oxlint-plugin-areal`，由 `vite.config.m
 
 无障碍专项只收集四条 JSX-a11y 规则，仓库插件诊断交由常规增量检查；两类检查分别执行，避免存量仓库规则混入无障碍基线。规则正反例和增量检查仍必须通过。
 
-`python3 scripts/runtime-image-smoke.py --bin-dir target/debug --evidence /tmp/runtime-image-evidence.json` 使用真实 Runtime 和文件助手验证大源图在传输前缩小、派生输出计量、只读来源、分页回取与小额度失败，不调用模型。可用 `--image /path/to/existing.png --dimension 1500` 复用既有原图；运行记录必须区分原始文件与 observer 导出的缩略图。
-
-### 有限真实模型场景
-
-`npm run test:model-live -- /absolute/model.toml` 使用配置中的模型和端点，经真实 Core/Runtime 执行对话文件读取、后台 Task 写文件和正常重启后的原 Thread/Task 恢复。对话要求成功的读取工具和回复包含输入；后台要求原 Run 完成且文件字节一致；重启后重新检查原 Turn、Run 和文件。它不覆盖运行中崩溃、UNKNOWN 恢复、GUI 或真机，也不代表模型整体能力。
-
-先在供应商控制台创建独立、限额的测试 Key，配置 TOML 使用 [模型配置](../guides/configuration.md) 中的端点与模型，不将 Key 写入配置。只在本地交互终端输入，不发送到聊天：
-
-```bash
-read -rs 'AREAL_LIVE_API_KEY?Model API key: '; echo
-export AREAL_LIVE_API_KEY
-npm run test:model-live -- /absolute/model.toml
-unset AREAL_LIVE_API_KEY
-```
-
-上述 `read` 语法适用于 zsh。脚本以 `--api-key-env AREAL_LIVE_API_KEY` 指定变量名，真实请求会产生费用。可用 `AREAL_LIVE_BIN_DIR` 指向已构建的固定二进制目录；默认使用 `target/debug`。确保产物与待验源码匹配。
-
-每次输出一个权限为 0700 的临时目录，其中 `<run-dir>/evidence/result.json` 记录源码版本、配置摘要、已完成阶段、身份、用量和清理结果；失败退出非零，不将未到达阶段计为通过。`state/` 含认证令牌与模型历史，整个运行目录均视为私有，不上传；分享摘要前仍需审阅。脚本不保存原始服务日志。验证后可按输出的确切目录手动删除。不要对生产数据运行，也不要把凭据放入 shell 历史、命令参数或证据。

@@ -24,7 +24,7 @@ endif
 	cordis-pin update-cordis sdk-test harness harness-smoke harness-smoke-core harness-smoke-extended macos-native-smoke native-macos-tools-smoke verify-harness \
 	setup setup-node sdk-build script-test launcher-test workgroup-smoke unified-execution-smoke delegation-permissions-smoke capacity-workgroup local-service-smoke upgrade-smoke tui-upgrade-smoke \
 	verify-native release-macos-checks integration-boundaries ci-preflight ci-gui-static ci-gui-health \
-	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates lazy-mcp-compare release-acceptance-summary \
+	ci-gui-portable ci-core-contracts workflow-lint hooks-install check-changed pre-review baseline-diff agent-setup check-refs check-transitional check-rust-size check-public-hygiene check-gate-delta check-fault-isolation-gates release-acceptance-summary \
 	training-export training-check training-smoke verification-evidence compare-journey-triage host-protocol-static core-cache-key
 
 verification-evidence: ## 校验一份 ci-preflight 结构化 evidence 报告；REPORT=<report.json>
@@ -365,9 +365,6 @@ capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收
 
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
-
-lazy-mcp-compare: ## MCP 按需加载关/开真实模型对照（用本机模型凭据，状态全在 --out）；ARGS='--repeats 3 --out <目录>'
-	python3 scripts/lazy-mcp-compare.py $(ARGS)
 
 .PHONY: examples-desktop-api desktop-schemas desktop-schema-check package
 examples-desktop-api: $(CORE_BUILD_DEP) sdk-build ## 真实 Core/Runtime 的桌面 API 与 CLI 确定性验收

@@ -35,11 +35,7 @@ target/debug/areal web --json
 
 `--runtime-max-processes` 设置此服务所有祖先/子 Scope 共享的 Runtime 活跃进程上限，默认 `16`，接受 `1..4294967295` 的整数。该值纳入服务配置身份；修改后 `ensure` 不会静默复用旧容量的服务，应在任务停稳后安全重启。它独立于 Core 的 `max_active_turns`，不增加 Goal 时间或用量预算。
 
-无模型费用的进程容量回归可运行 `python3 scripts/runtime-capacity-smoke.py --bin-dir target/debug`：验证底层 `areal-runtime` 默认容量拒绝第 5 个并发进程，显式容量 32 允许 6 个子 Scope 同时执行并清理。测试默认原生沙箱；`--sandbox-profile` 可显式选择与待验证部署一致的 profile，不自动降级。
-
 `--runtime-output-bytes` 独立设置部署及后代 Scope 的累计输出预算（须覆盖 `--command-output-bytes`，最多 16 GiB）；省略时使用 `max(512 MiB, command_output_bytes)`。如需沿用旧限制，可显式将两项设为相同值。它不扩大单个命令输出上限或保留输出窗口。`--runtime-max-operations` 设置 Runtime 生命周期保留操作数，默认 4096，接受正整数至 4294967295；已完成操作仍保留以支持去重/查询，不因子任务结束而回收。这两个值也纳入服务身份。例如长任务可显式设置 `--command-output-bytes 67108864 --runtime-output-bytes 1073741824 --runtime-max-operations 65536`，并监控累计用量。图片工具在 Runtime 文件助手内生成有界预览，只有助手传回的 JSON/base64 响应计入累计输出。
-
-可用 `python3 scripts/runtime-output-smoke.py --bin-dir target/debug` 验证单进程限额保持、跨命令累计计量和重复读取不收费；沙箱参数与进程容量回归一致。
 
 `status`、`stop` 默认定位当前工作区，可用 `--workspace`、`--data-dir` 或 `--instance` 消歧。`restart` 按当前工作区和与 `ensure` 相同的参数解析目标部署；使用自定义配置/权限时传入对应参数。重启保留历史，有未结算工作时拒绝，只有显式 `--cancel` 才取消任务。
 
@@ -187,7 +183,7 @@ TUI 错误区分对端关闭帧、裸 EOF、读写 I/O、协议或接收大小�
 
 Desktop 还必须在派发前及发布替代结果前检查自身生命周期意图、项目/客户端归属及 closing 状态。恢复读取权威快照与原请求回执，不重放中断的模型、工具或 Turn。现有 Core 启动恢复继续暂停中断 Goal、队列与 worker，并将不确定副作用标为 UNKNOWN；已获授权但尚未启动的 schedule 及未来配置触发保持原有语义。普通 ensure/restart 契约不变。
 
-确定性跨进程回归入口为 `AREAL_TEST_BIN_DIR=/absolute/bin node scripts/local-service-recovery-smoke.mjs`，使用隔离状态与本地模型夹具，不使用用户 profile 或真实供应商。
+确定性跨进程回归入口为 `node scripts/local-service-smoke.mjs`，使用隔离状态与本地模型夹具，不使用用户 profile 或真实供应商。
 
 ## Web 与 Desktop 接入
 

@@ -133,7 +133,7 @@ T2 与 T3 固定基本消息，独立改变内部记录规模。T4 需要真实�
 | J3 提交边界 | 受理前失败、受理后丢回执、双击发送、期间切换目标；核对同一 requestId 与独立受理记录 | D3、D4；Composer、submitMessage、Host 提交回执和 Core 历史；`test:send-admission`。 |
 | J4 执行介入 | 运行中追加/排队、审批、停止，同时保持后续事件到达；核对状态、归属和实际副作用 | D5；Composer、TurnActivity、Core/Runtime；`test:stop-turn`、`test:composer`。 |
 | J5 阅读控制 | 足够溢出的真实回复中上滑、选中旧段落；继续输出并完成；显式返回最新再恢复跟随 | C3、C6、D6；Messages、conversationReading、readingViews；`test:conversation-reading`、`test:reading-checkpoint`。 |
-| J6 结果使用 | 流式闭合图形放大、缩放/平移、完成后关闭；宽表横滚、长表固定表头、复制/下载 | D6、D7；Messages、MessageResponse、DiagramReader、MarkdownTable；`test:content-reading`。 |
+| J6 结果使用 | 流式闭合图形放大、缩放/平移、完成后关闭；宽表横滚、长表固定表头、复制/下载 | D6、D7；Messages、MessageResponse、DiagramReader、MarkdownTable；`test:conversation-reading`、`test:rich-render`。 |
 | J7 性能干扰 | 短稿、约 30k 字符稿分别连续输入；再在长回复流式更新时输入和回看；检查真实字符增长及布局 | 下述 P1/P2 与既有滚动门槛；TextContentPlugin、Composer、Messages；需在真实浏览器/桌面记录，不能由纯函数测试替代。 |
 
 ### Composer 性能口径
@@ -178,21 +178,18 @@ node clients/gui/scripts/support/conversation-baseline.mjs /tmp/conversation-bas
 
 `pnpm --dir clients/gui test:conversation-baseline-provider` 验证同一素材经真实 ACP stdio 与 SSE HTTP 传输后的内容、门控和辅助请求隔离；它只验证测试供应商，不验证产品 UI。自动标题等辅助路径使用本地确定性响应；验收环境不发现 Claude CLI。需要真实 CLI 的专项只使用显式配置的 Codex CLI，另记凭据和供应商边界。
 
-源码桌面构建完成后，从仓库根运行：
+当前保留的常规验收入口为：
 
 ```sh
-AREAL_CORE_BIN=/absolute/path/to/areal \
-AREAL_CONTENT_READING_EVIDENCE=/absolute/path/to/new-evidence-directory \
-node clients/gui/scripts/conversation-dual-product-areal.mjs
-
-AREAL_CORE_BIN=/absolute/path/to/areal \
-AREAL_CONTENT_READING_EVIDENCE=/absolute/path/to/another-new-evidence-directory \
-node clients/gui/scripts/conversation-dual-product-rich-areal.mjs
+pnpm --dir clients/gui run test:composer
+pnpm --dir clients/gui run test:send-admission
+pnpm --dir clients/gui run test:conversation-reading
+pnpm --dir clients/gui run test:rich-render
 ```
 
-第一个入口覆盖三组各 25 次输入、实际流式重叠、阅读锚点及最终供应商正文；第二个覆盖共享 Mermaid/表格素材的流中打开与复制。每轮使用新证据目录，保存 `manifest.json`、原始样本、供应商记录和清理回执。B1–B3 结合 `test:composer`；B4 使用 `test:send-admission` 的受理前拒绝、结果未知及受理后丢回执场景。必须看到故障边界回执和权威历史，不能只看错误提示。
+其中 B1–B3 结合 `test:composer`，B4 使用 `test:send-admission` 的受理前拒绝、结果未知及受理后丢回执场景，B5–B6 结合 `test:conversation-reading` 与 `test:rich-render`。必须看到故障边界回执和权威历史，不能只看错误提示。
 
-T3 的 `clients/gui/scripts/conversation-dual-product-t3.mjs` 与 `clients/gui/scripts/conversation-dual-product-t3-functional.mjs` 为外部隔离产品的手动驱动，不接入常规 CI，也不负责下载或修改 T3。固定参考提交、Replay 适配与服务准备条件见[双产品实测记录](../../design/archive/research/conversation-dual-product-baseline.md)。
+> 历史调研来源：早期双产品实测使用过的四个手动驱动脚本（`conversation-dual-product-areal.mjs`、`conversation-dual-product-rich-areal.mjs`、`conversation-dual-product-t3.mjs`、`conversation-dual-product-t3-functional.mjs`）保留在历史提交 `902bc57c6`，已随归档调研清理退役。固定参考提交、Replay 适配与服务准备条件见[双产品实测记录](../../design/archive/research/conversation-dual-product-baseline.md)。
 
 固定两边提交、dirty 差异摘要、构建类型、OS、运行时、窗口 CSS 像素、缩放、字号、主题、语言和后台负载。冷/热运行分开，交替串行运行。每种性能负载至少 20 个有效原始样本；跨产品排名还需同素材、同边界和重复轮次。单边历史证据标为 reused，不能冒充本轮受控对照。React 耗时、IPC 受理、供应商首段与屏幕呈现分别报告。
 

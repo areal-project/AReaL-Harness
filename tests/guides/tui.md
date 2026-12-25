@@ -8,9 +8,7 @@
 2. 先 `make build`，再用真实终端：
    - `node scripts/smoke.mjs` 内含 `scripts/tui-pty-smoke.py`，经真实 PTY 驱动全屏 TUI，用 `terminal_screen.py` 断言屏幕内容。
    - `python3 scripts/tui-local-smoke.py`：本地 TUI + 真实 Runtime + 确定性模型。
-   - `node scripts/shared-host-client-smoke.mjs` 的 PTY 场景：客户端强退后原 Turn 继续、resume。
 3. 只在 Mac 本机：
-   - `python3 scripts/tui-recovery-smoke.py`：凭据恢复与退出键，需 `AREAL_TEST_BIN` 指向完整构建。
    - `make tui-upgrade-smoke`：两套固定产物验证新旧 TUI 共存。
 
 ## 手动看一眼

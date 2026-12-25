@@ -1,6 +1,6 @@
 # D5 文档入口开发集对照
 
-状态为未执行。计划在任何文档搬迁前固定于 `experiment-plan.json`，当前版本化输入见 [plan.json](../../../clients/gui/scripts/fixtures/design-rules-experiment/plan.json)。本协议、driver 和空结果模板不代表 18 次实验已完成。
+状态为未执行。计划在任何文档搬迁前固定于 `experiment-plan.json`（历史归档夹具 `plan.json` 已随脚本清理移除）。本协议、driver 和空结果模板不代表 18 次实验已完成。
 
 三项固定任务是设置项、审批卡、资源列表空态。每题三次，收敛前后各一组，共 18 次。题目和验收条件保持不变。每次使用全新 `codex exec --ephemeral` 进程和隔离 checkout，串行执行；启动前由协调者确认有空闲 agent slot。模型为 gpt-6.1-sol，推理强度为 high。
 
@@ -12,7 +12,7 @@ D5 同时修正了过时的 wip 入口引用，并指向 D4 当前准入合同�
 
 ## 执行
 
-先运行 `node clients/gui/scripts/design-rules-experiment.mjs --plan` 检查输入。使用 `--snapshot <新目录>` 冻结当前文档及其摘要。配置形状见 [config.example.json](../../../clients/gui/scripts/fixtures/design-rules-experiment/config.example.json)。配置文件包含精确 `sourceRevision`、`before`、`after`、全新 `output` 目录、`tokenizer` 可执行路径、`tokenizerLabel`、共同的 `setup` 与 `checks` 参数数组。`codex`、`model`、`reasoningEffort` 和 `timeoutMs` 可显式固定。根协调者在最终实现冻结后运行 `--run <config.json>`。
+先运行 `node clients/gui/scripts/design-rules-experiment.mjs --plan` 检查输入。使用 `--snapshot <新目录>` 冻结当前文档及其摘要。配置形状原见历史夹具 `config.example.json`（已归档移除）。配置文件包含精确 `sourceRevision`、`before`、`after`、全新 `output` 目录、`tokenizer` 可执行路径、`tokenizerLabel`、共同的 `setup` 与 `checks` 参数数组。`codex`、`model`、`reasoningEffort` 和 `timeoutMs` 可显式固定。根协调者在最终实现冻结后运行 `--run <config.json>`。
 
 `setup` 在各试验的 `clients/gui` 工作目录执行相同的离线安装、UI 构建与 `design:sync`。后者只规范生成区块，人工文档布局保留组间差异。setup 结束后再次移除该组 manifest 未包含的文档，避免新生成 Token 入口泄入旧组。`checks` 同时包含 `pnpm verify:design` 和 `pnpm test:design`。每项任务先跑基线，再交给 agent，最后重跑相同检查。首次设置失败保留完整日志，不进入任务，也不从结果中消失。
 

@@ -9,6 +9,7 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "check-gate-delta.py"
 BUDGET = "clients/gui/bundle-budget.json"
 P0 = "clients/gui/scripts/reading-stream-p0.test.mjs"
+REFERENCES_BASELINE = "scripts/check-references-baseline.json"
 ACTIVE = '#[tokio::test(flavor = "current_thread")]\nasync fn keeps_running() {}\n'
 MANUAL = '#[test]\n#[ignore = "manual fixture"]\nfn external() {}\n'
 
@@ -141,3 +142,65 @@ const EXAMPLE: &str = r#"#[test] #[ignore] fn disabled() {}"#;
             (self.root / path).unlink()
             self.assertIn(path, self.check(1, "--files", path))
         self.check(0, "--files", "src/tests.rs")
+
+    def test_standalone_smoke_allowlist_subset_ratchet(self):
+        # 基线尚无 standaloneSmokeAllowlist 键时允许初始化。
+        self.write(REFERENCES_BASELINE, json.dumps({"orphanScripts": []}))
+        self.git("add", REFERENCES_BASELINE)
+        self.git("commit", "-qm", "baseline without allowlist")
+        base_without = self.git("rev-parse", "HEAD")
+        self.write(
+            REFERENCES_BASELINE,
+            json.dumps(
+                {
+                    "orphanScripts": [],
+                    "standaloneSmokeAllowlist": [
+                        "scripts/a-smoke.py",
+                        "scripts/b-smoke.py",
+                    ],
+                }
+            ),
+        )
+        self.git("add", REFERENCES_BASELINE)
+        self.git("commit", "-qm", "init allowlist")
+        self.check(0, base=base_without)
+
+        # 基线已有 standaloneSmokeAllowlist 后：纯删通过，新增或同数换名必失败。
+        base_with = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "next")
+
+        self.write(
+            REFERENCES_BASELINE,
+            json.dumps(
+                {
+                    "orphanScripts": [],
+                    "standaloneSmokeAllowlist": ["scripts/a-smoke.py"],
+                }
+            ),
+        )
+        self.check(0, base=base_with)
+
+        for bad, expected in (
+            (
+                {
+                    "orphanScripts": [],
+                    "standaloneSmokeAllowlist": ["scripts/a-smoke.py", "scripts/c-smoke.py"],
+                },
+                "scripts/c-smoke.py",
+            ),
+            (
+                {
+                    "orphanScripts": [],
+                    "standaloneSmokeAllowlist": [
+                        "scripts/a-smoke.py",
+                        "scripts/b-smoke.py",
+                        "scripts/c-smoke.py",
+                    ],
+                },
+                "scripts/c-smoke.py",
+            ),
+            ({"orphanScripts": []}, "removed standaloneSmokeAllowlist"),
+        ):
+            with self.subTest(bad=bad):
+                self.write(REFERENCES_BASELINE, json.dumps(bad))
+                self.assertIn(expected, self.check(1, base=base_with))

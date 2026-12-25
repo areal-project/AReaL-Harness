@@ -835,3 +835,15 @@ test("array tasks follow workspace imports through source packages and ignore lo
   );
   checkBuildGraph({ leaf, types: { ...types, dependsOn: ["leaf"] } }, root);
 });
+
+test("test-manifest rejects new standalone smoke scripts under clients/gui/scripts (R-SCRIPT-001)", async (t) => {
+  const run = await fixture(t, [one, two]);
+  await mkdir(join(run.root, "scripts/suites"), { recursive: true });
+  await writeFile(join(run.root, "scripts/suites/chat.suite.mjs"), "export {};\n");
+  assert.equal(run().status, 0);
+
+  await writeFile(join(run.root, "scripts/new-feature-smoke.mjs"), "console.log('smoke');\n");
+  const rejected = run();
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /new-feature-smoke\.mjs.*R-SCRIPT-001/);
+});

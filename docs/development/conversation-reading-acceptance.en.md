@@ -133,7 +133,7 @@ Capture send jitter before the action: first/second × single/multiline × click
 | J3 Submission boundaries | Fail before admission, lose the receipt after admission, double-click send, and change target while pending; reconcile the same requestId with independent admission records | D3, D4; Composer, submitMessage, Host admission receipts, and Core history; `test:send-admission`. |
 | J4 Execution intervention | Append/queue while running, approve, and stop while subsequent events arrive; verify state, ownership, and actual side effects | D5; Composer, TurnActivity, Core/Runtime; `test:stop-turn`, `test:composer`. |
 | J5 Reading control | In a genuinely overflowing response, scroll up and select an old paragraph; continue output through completion; explicitly return to latest and resume following | C3, C6, D6; Messages, conversationReading, readingViews; `test:conversation-reading`, `test:reading-checkpoint`. |
-| J6 Result use | Enlarge a closed diagram block while the response streams, zoom/pan, then close after completion; horizontally scroll wide tables, retain long-table headers, copy/download | D6, D7; Messages, MessageResponse, DiagramReader, MarkdownTable; `test:content-reading`. |
+| J6 Result use | Enlarge a closed diagram block while the response streams, zoom/pan, then close after completion; horizontally scroll wide tables, retain long-table headers, copy/download | D6, D7; Messages, MessageResponse, DiagramReader, MarkdownTable; `test:conversation-reading`, `test:rich-render`. |
 | J7 Performance interference | Type continuously into short and approximately 30k-character drafts; then type and read history during a long streaming response; verify actual character growth and layout | P1/P2 below and existing scrolling gates; TextContentPlugin, Composer, Messages; measure in a real browser/desktop, not only pure-function tests. |
 
 ### Composer performance measurement
@@ -178,21 +178,18 @@ node clients/gui/scripts/support/conversation-baseline.mjs /tmp/conversation-bas
 
 `pnpm --dir clients/gui test:conversation-baseline-provider` checks shared content, gates, and auxiliary-request isolation across real ACP stdio and SSE HTTP transports. It tests the fixture provider, not product UI. Auxiliary paths such as title generation use deterministic local responses; the acceptance environment must not discover Claude CLI. Real-CLI checks use only explicitly configured Codex CLI and report credential/provider boundaries separately.
 
-After building the source desktop, run from the repository root:
+Active retained verification entry points:
 
 ```sh
-AREAL_CORE_BIN=/absolute/path/to/areal \
-AREAL_CONTENT_READING_EVIDENCE=/absolute/path/to/new-evidence-directory \
-node clients/gui/scripts/conversation-dual-product-areal.mjs
-
-AREAL_CORE_BIN=/absolute/path/to/areal \
-AREAL_CONTENT_READING_EVIDENCE=/absolute/path/to/another-new-evidence-directory \
-node clients/gui/scripts/conversation-dual-product-rich-areal.mjs
+pnpm --dir clients/gui run test:composer
+pnpm --dir clients/gui run test:send-admission
+pnpm --dir clients/gui run test:conversation-reading
+pnpm --dir clients/gui run test:rich-render
 ```
 
-The first entry covers three groups of 25 inputs, actual streaming overlap, reading anchors, and final provider text. The second covers opening shared Mermaid/table material during streaming and copying it. Use a new evidence directory per run; retain `manifest.json`, raw samples, provider records, and cleanup receipts. Combine B1–B3 with `test:composer`; use `test:send-admission` for B4 rejection before admission, unknown outcomes, and lost receipts after admission. Require boundary receipts and authoritative history, not just error UI.
+Combine B1–B3 with `test:composer`; use `test:send-admission` for B4 rejection before admission, unknown outcomes, and lost receipts after admission; and cover B5–B6 with `test:conversation-reading` and `test:rich-render`. Require boundary receipts and authoritative history, not just error UI.
 
-`clients/gui/scripts/conversation-dual-product-t3.mjs` and `clients/gui/scripts/conversation-dual-product-t3-functional.mjs` manually drive an externally prepared isolated T3 instance. They are not regular CI gates and do not download or modify T3. The pinned reference, Replay adapter, and service prerequisites are recorded in the [dual-product measurements](../../design/archive/research/conversation-dual-product-baseline.md).
+> Historical research provenance: the four manual dual-product driver scripts (`conversation-dual-product-areal.mjs`, `conversation-dual-product-rich-areal.mjs`, `conversation-dual-product-t3.mjs`, and `conversation-dual-product-t3-functional.mjs`) exist at historical source revision `902bc57c6` and were retired after the research archive closed. The pinned reference, Replay adapter, and service prerequisites are recorded in the [dual-product measurements](../../design/archive/research/conversation-dual-product-baseline.md).
 
 Pin commits, dirty-diff summaries, build type, OS, runtime, CSS viewport, zoom, font size, theme, language, and background load. Separate cold/warm runs and alternate serially. Keep at least 20 valid raw samples per workload; cross-product rankings additionally require matched material/boundaries and repeated runs. Mark historical one-sided evidence reused, not a fresh controlled comparison. Report React duration, IPC admission, provider first output, and presentation separately.
 

@@ -564,16 +564,6 @@ Each exporter has its own persistent queue, acknowledgments, and retries. The ex
 
 Harness `uploaded` means its direct receiver, the Collector, acknowledged the data. It does not prove that every backend stored it. Check Collector queue metrics and downstream records for final delivery; multi-hop OTLP does not provide cross-backend atomic commits or zero-loss guarantees. See [OTLP multi-destination guidance](https://opentelemetry.io/docs/specs/otlp/#multi-destination-exporting) and [Collector persistent queues](https://opentelemetry.io/docs/collector/resiliency/).
 
-The bounded local interoperability check uses the official binary. Download the archive for your platform from the pinned release first; the script neither downloads nor installs it and validates the pinned SHA256 before execution:
-
-```sh
-AREAL_OTELCOL_ARCHIVE=/absolute/otelcol-contrib_0.143.0_darwin_arm64.tar.gz \
-AREAL_COLLECTOR_SMOKE_OUTPUT=/absolute/collector-evidence \
-  node scripts/trajectory-collector-smoke.mjs
-```
-
-The check uses an isolated Core, a real local model endpoint, and the official Collector. One neutral backend accepts while the other returns 503. After the healthy backend receives all events and Agent responses finish, it kills and restarts the Collector and verifies persistent recovery to the failed backend. Ingress remains native Harness protobuf, recorded by a byte-preserving loopback proxy. The Collector exports standard OTLP JSON for independent checks of complete resource attributes, event identities, sequence manifests, and actual model request SHA256 values. Evidence includes original protobuf, actual model requests, and received data without real user credentials. This is a separate check; ordinary builds do not require a Collector installation.
-
 ## OpenTelemetry trajectory reporting
 
 Core uses the open-source OpenTelemetry SDK to export Traces and Events/Logs over standard OTLP HTTP/protobuf. Reporting is disabled without an endpoint, and export failures do not change Turn outcomes. Core reads configuration at startup; restart the service after changes.
