@@ -1,5 +1,5 @@
 import { projectLabels } from "../projectLabels.js";
-import { Button, Disclosure, Input } from "@areal/ui-web";
+import { Button, Input } from "@areal/ui-web";
 import type { Data } from "../services.js";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState, type RefObject } from "react";
@@ -43,9 +43,6 @@ export function TaskList({
   const { t } = useI18n();
   const readOnly = useTaskReadOnly();
   const { listed, catalogSupported, initialLoading, fresh, loading, moreAvailable } = projection;
-  const unavailable = (p: Data) => p.state?.connected === false || !!p.scheduling?.activationError;
-  const disconnected = projects.filter(unavailable);
-  const incomplete = disconnected.length > 0;
   const labels = projectLabels(
     projects.filter((owner) => !owner.projectless),
     t,
@@ -70,20 +67,17 @@ export function TaskList({
     !readOnly &&
     connected &&
     catalogSupported &&
-    (!incomplete ||
-      (!projects.some((p) => unavailable(p) && p.hasTaskHistory) &&
-        projects.some((p) => p.state?.connected && !p.scheduling?.activationError))) &&
     !loading &&
     !moreAvailable &&
     !listed.length &&
     !search;
   const rowDescription = (row: Data) => {
     const owner = projects.find((project) => project.id === row.projectId);
-    const cached =
-      ownerRows(catalog[row.projectId])?.source === "published" ||
-      owner?.state?.connected === false ||
-      !connected ||
-      catalog[row.projectId]?.status === "error";
+    const read = catalog[row.projectId];
+    const published =
+      ownerRows(read)?.source === "published" ||
+      (owner?.state?.connected === false && read?.status !== "error");
+    const cached = published || !connected || read?.status === "error";
     const state = scheduledTaskState(row, owner, t);
     const pausedGroupRow = row.paused && !row.cancelled && !finished(row);
     const text =
@@ -102,8 +96,10 @@ export function TaskList({
     const hasRecord = lastRun?.status || lastRun?.startedAt != null || lastRun?.completedAt != null;
     return [
       owner && !owner.projectless && labels.get(owner.id),
-      text,
-      cached && hasRecord && t("operations.schedules.cached"),
+      (row.executionWorkspaceAvailable ?? owner?.workspaceAvailable) === false
+        ? t("operations.schedules.workspaceMissing")
+        : text,
+      cached && (hasRecord || published) && t("operations.schedules.cached"),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -158,20 +154,16 @@ export function TaskList({
         {connected && !catalogSupported && (
           <p role="status">{t("operations.schedules.backendUpdateRequired")}</p>
         )}
-        {connected && incomplete && (
-          <Disclosure variant="text-action" title={t("operations.schedules.disconnectedProjects")}>
-            <ul>
-              {disconnected.map((owner) => (
-                <li key={owner.id}>
-                  {owner.projectless ? t("common.conversation.projectless") : labels.get(owner.id)}
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        )}
         {!connected && <p role="status">{t("operations.schedules.disconnectedCatalog")}</p>}
         {projects.map((owner) => {
           const read = catalog[owner.id];
+          if (
+            owner.workspaceAvailable === false &&
+            read?.status === "ready" &&
+            ["snapshot", "empty"].includes(read.value.coverage.kind) &&
+            !read.value.data.length
+          )
+            return null;
           return (
             <TaskCatalogNotice
               key={owner.id}
@@ -179,11 +171,14 @@ export function TaskList({
               paused={owner.scheduling?.suppressed === true}
               onResume={readOnly ? undefined : () => resumeScheduling(owner.id)}
               error={
-                catalogSupported &&
-                read?.status === "error" &&
-                (read.explicit || (owner.state?.connected && !owner.scheduling?.activationError))
-                  ? read.message || t("operations.schedules.readFailed")
-                  : undefined
+                !catalogSupported
+                  ? undefined
+                  : read?.status === "error"
+                    ? read.message || t("operations.schedules.unconfirmedStatus")
+                    : read?.status === "ready" &&
+                        ["partial", "requiresCore"].includes(read.value.coverage.kind)
+                      ? t("operations.schedules.unconfirmedStatus")
+                      : undefined
               }
               disabled={!connected || !catalogSupported || read?.status === "pending"}
               onUpdate={() => void refresh(false, owner.id)}
@@ -193,7 +188,7 @@ export function TaskList({
         {!listed.length && initialLoading && (
           <p role="status">{t("operations.schedules.readingCatalog")}</p>
         )}
-        {connected && catalogSupported && (incompleteRead || incomplete) && !initialLoading && (
+        {connected && catalogSupported && incompleteRead && !initialLoading && (
           <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
             {t("operations.schedules.retryCatalog")}
           </Button>

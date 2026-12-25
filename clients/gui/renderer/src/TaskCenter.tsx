@@ -1,7 +1,7 @@
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
-import type { Action, Data, ObservedCatalogOwner } from "./services.js";
+import type { Action, Data } from "./services.js";
 import { formatTaskCatalogErrors } from "./TaskCatalogNotice.js";
 import { type RecoveryFailure } from "./recoveryPresentation.js";
 import { useScheduleCreation } from "./task-center/useScheduleCreation.js";
@@ -240,19 +240,7 @@ export function TaskCenter(props: TaskCenterProps) {
                     projectId: owner.id,
                     limit: Math.min(1024, 30 * pages.current),
                     ...identity,
-                  }).then((result) => ({
-                    ...result,
-                    owners: result.owners.map((observation): ObservedCatalogOwner =>
-                      observation.status === "ready"
-                        ? {
-                            ...observation,
-                            source: "live",
-                            coverage: { kind: "complete" },
-                            readAt: Date.now(),
-                          }
-                        : observation,
-                    ),
-                  }))
+                  })
                 : await action("tasks", {
                     operation: "observe",
                     projectId: owner.id,
@@ -293,7 +281,14 @@ export function TaskCenter(props: TaskCenterProps) {
                 continue;
               }
               const value: OwnerRows = {
-                ...observation,
+                ...(observation.status === "ready"
+                  ? {
+                      ...observation,
+                      source: "live" as const,
+                      coverage: observation.coverage ?? { kind: "complete" },
+                      readAt: observation.readAt ?? Date.now(),
+                    }
+                  : observation),
                 data: result.data,
                 hasMore: result.hasMore,
               };

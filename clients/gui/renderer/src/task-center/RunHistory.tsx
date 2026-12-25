@@ -138,7 +138,7 @@ export function RunHistory({
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!connected || !taskConnected}
+                  disabled={!connected}
                   onClick={() => setTargetRead(null)}
                 >
                   {t("operations.retryNotification")}
@@ -164,7 +164,7 @@ export function RunHistory({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={history.pending || !connected || !taskConnected}
+                disabled={history.pending || !connected}
                 onClick={() => void readRuns.current("refresh")}
               >
                 {t("operations.refreshHistory")}
@@ -308,7 +308,7 @@ export function RunHistory({
             <Button
               size="sm"
               variant="ghost"
-              disabled={history.pending || !connected || !taskConnected}
+              disabled={history.pending || !connected}
               onClick={() => {
                 setAllRunsShown(true);
                 void readRuns.current("more");

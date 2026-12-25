@@ -92,7 +92,7 @@ describe("TaskCenter catalog diagnosis", () => {
   });
 });
 
-it("keeps scheduled rows and summarizes disconnected projects once", async () => {
+it("keeps scheduled rows and scopes catalog errors to their owners", async () => {
   const { projectCatalog } = await import("./task-center/catalogProjection.js");
   const { TaskList } = await import("./task-center/TaskList.js");
   const projects = ["a", "b"].map((id) => ({
@@ -134,10 +134,10 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
       newTaskButton={{ current: null }}
     />,
   );
-  expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
-  expect(html).not.toContain("task-catalog-error");
+  expect(html).not.toContain("Some projects are disconnected");
+  expect(html.match(/task-catalog-error/g)).toHaveLength(2);
   expect(html).toContain("Daily review");
-  expect.soft(html).toMatch(/<details[^>]*>.*<li>a<\/li><li>b<\/li>.*<\/details>/);
+  expect(html.match(/offline/g)).toHaveLength(2);
   expect(html).not.toContain("a · Once · Last saved record");
   expect(html).toContain("b · Finished · Last saved record");
   const renamed = renderToStaticMarkup(
@@ -159,13 +159,15 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
       newTaskButton={{ current: null }}
     />,
   );
-  expect(renamed).toContain("<li>Custom</li>");
+  expect(renamed).toContain("Custom ·");
   expect(renamed).toContain("Custom · Finished · Last saved record");
 });
 
 it.each([
   ["empty", false, true],
-  ["empty", true, false],
+  ["empty", true, true],
+  ["snapshot", true, true],
+  ["requiresCore", false, false],
   ["error", false, false],
   ["pending", false, false],
   ["partial", false, false],
@@ -199,13 +201,13 @@ it.each([
     const identity = { requestId: "offline", viewEpoch: 1 };
     if (state === "error" || state === "pending")
       catalog.offline = { status: state, identity, message: "RESOURCE_UNAVAILABLE" };
-    if (state === "partial")
+    else
       catalog.offline = {
         status: "ready",
         identity,
         value: {
           source: "published",
-          coverage: { kind: "partial" },
+          coverage: { kind: state },
           data: [],
           hasMore: false,
           readAt: 1,
@@ -226,9 +228,11 @@ it.each([
         newTaskButton={{ current: null }}
       />,
     );
-    expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
+    expect(html).not.toContain("Some projects are disconnected");
     expect(html.includes("整理每日计划")).toBe(templates);
     if (state === "pending") expect(html).toContain("Reading tasks");
-    if (state === "error" || state === "partial") expect(html).toContain("Reload tasks");
+    expect(html.includes("Reload tasks")).toBe(
+      ["error", "partial", "requiresCore"].includes(state),
+    );
   },
 );

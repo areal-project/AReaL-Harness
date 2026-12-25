@@ -10,7 +10,7 @@ import {
 } from "./support/journey-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, rmdir } from "node:fs/promises";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -209,6 +209,29 @@ async function close() {
 }
 try {
   await launch();
+  const deleted = join(scratch, "deleted-cli");
+  await mkdir(deleted);
+  const cli = (...args) =>
+    JSON.parse(
+      execFileSync(binary, ["service", ...args, "--json"], {
+        env,
+        encoding: "utf8",
+        timeout: 60000,
+      }),
+    );
+  const temporary = cli("ensure", "--workspace", deleted, "--config", config);
+  assert.equal(
+    cli(
+      "stop",
+      "--instance",
+      temporary.serviceId,
+      "--expected-generation",
+      temporary.generation,
+      "--maintenance",
+    ).state,
+    "stopped",
+  );
+  await rmdir(deleted);
   await openProjectInWeb(page, primary);
   await page.getByTestId("chat-input").waitFor();
   primaryId = await page.getByTestId("areal-workbench").getAttribute("data-project-id");
@@ -274,11 +297,11 @@ try {
   await call("connect", { projectId: primaryId });
   await until(() => ready(primaryId), "primary ready");
   const allColdOwners = [...irrelevantOwners, ...scheduledOwners];
+  const beforeSelection = generations(allColdOwners);
   assert.ok(
-    allColdOwners.every((id) => !ready(id)),
+    beforeSelection.every(({ services }) => services.every((row) => row.state !== "ready")),
     "all unrelated owners are initially cold",
   );
-  const beforeSelection = generations(allColdOwners);
   await page
     .getByRole("button", { name: "定时任务", exact: true })
     .evaluate((button, objective) => {
@@ -339,44 +362,63 @@ try {
   observation.executionReady = ready(taskOwner);
   assert.equal(observation.executionReady, false, "published row appears while owner stays cold");
   assert.equal(observation.disabled, false, "Published task row remains selectable");
-  await row.click();
-  await page.locator(".task-conversation").waitFor();
-  previewDetail = await page.evaluate(() => ({
-    text: document.querySelector(".task-conversation")?.textContent,
-    statuses: [...document.querySelectorAll('.task-conversation [role="status"]')].map(
-      (el) => el.getAttribute("aria-label") ?? el.textContent,
+  await page
+    .getByRole("button", { name: "打开定时任务 " + objective + "_0", exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "打开定时任务 " + objective + "_1", exact: true })
+    .waitFor();
+  assert.equal(await page.getByText(/部分项目未连接|重新加载任务/).count(), 0);
+  await row.evaluate((button) =>
+    button.addEventListener(
+      "click",
+      () => {
+        window.detailStart = performance.now();
+      },
+      { once: true, capture: true },
     ),
-    mutations: [...document.querySelectorAll(".task-conversation button")]
-      .filter((button) =>
-        ["暂停", "开启", "立即运行", "停止本次运行", "删除"].includes(button.textContent?.trim()),
-      )
-      .map((button) => ({ label: button.textContent, disabled: button.disabled })),
+  );
+  await row.click();
+  await page.waitForFunction(() => {
+    const main = document.querySelector("main.task-conversation");
+    if (
+      !main?.querySelector(".scheduled-task-pinned-summary") ||
+      !main.querySelector(".task-resource-history") ||
+      !main.querySelector('button[aria-label="任务资源"]') ||
+      main.querySelector('.task-resource-history [role="status"]')
+    )
+      return false;
+    window.detailMs = performance.now() - window.detailStart;
+    return true;
+  });
+  previewDetail = await page.evaluate(() => ({
+    text: document.querySelector("main.task-conversation").textContent,
+    detailMs: window.detailMs,
   }));
-  assert.equal(ready(taskOwner), false, "opening preview does not start the owner");
-  assert.ok(
-    /连接|更新任务状态|尚未确认/.test([previewDetail.text, ...previewDetail.statuses].join(" ")),
-    "Published task opens a connecting placeholder",
-  );
-  assert.ok(
-    !/尚未运行|等待计划时间|已暂停|运行中/.test(previewDetail.text),
-    "Connecting placeholder must not invent a live run status",
-  );
-  assert.ok(
-    previewDetail.mutations.every((control) => control.disabled),
-    "Unobserved task has no enabled mutation controls",
-  );
-  await page.screenshot({ path: join(evidence, "preview-connecting.png") });
+  assert.ok(previewDetail.detailMs < 500, JSON.stringify(previewDetail));
+  assert.equal(await page.getByText(/打开项目以更新|正在更新任务状态|重新加载任务/).count(), 0);
+  assert.equal(await page.locator("main.task-conversation [role=alert]").count(), 0);
+  assert.equal(ready(taskOwner), false, "opening persisted detail does not start the owner");
+  await page.screenshot({ path: join(evidence, "preview-detail.png") });
   await writeFile(
-    join(evidence, "preview-connecting.aria.txt"),
+    join(evidence, "preview-detail.aria.txt"),
     await page.locator("body").ariaSnapshot(),
   );
   const passive = generations(allColdOwners);
   assert.deepEqual(passive, beforeSelection, "catalog and selection never start any cold owner");
   await writeFile(join(evidence, "passive-generations.json"), JSON.stringify(passive, null, 2));
-  await page
-    .locator(`main[data-task-id="${task.id}"]`)
-    .getByRole("button", { name: "打开项目以更新", exact: true })
-    .click();
+  // 启动场景另行验证外部激活挂起期间的快照；常规场景仅由用户暂停触发唤醒。
+  const activating = startup ? call("connect", { projectId: taskOwner }) : undefined;
+  if (!startup) {
+    await page.getByRole("button", { name: "任务资源", exact: true }).click();
+    await page.locator(`[data-scheduled-task-toggle="${task.id}"]`).click();
+    await until(
+      async () => (await readTasks(taskOwner)).data.find((row) => row.id === task.id)?.paused,
+      "cold pause receipt",
+    );
+    await page.locator(`[data-scheduled-task-toggle="${task.id}"][aria-label="开启"]`).waitFor();
+    await page.keyboard.press("Escape");
+  }
   const backToList = page.getByRole("button", { name: "返回任务列表", exact: true });
   if (startup) {
     const held = await until(() => pendingActivation, "original native activation intercepted");
@@ -420,17 +462,18 @@ try {
       ),
     );
     held.release();
+    await activating;
     await until(() => held.result || held.error, "original activation reply observed");
     assert.equal(held.error, undefined);
     assert.equal(held.result.state, "ready");
   } else {
     await backToList.click();
   }
-  await until(() => ready(taskOwner), "explicitly refreshed owner ready");
+  await until(() => ready(taskOwner), "target owner ready");
   assert.deepEqual(
     generations(allColdOwners.filter((id) => id !== taskOwner)),
     beforeSelection.filter((item) => item.projectId !== taskOwner),
-    "explicit refresh leaves unrelated owners cold",
+    "target wake leaves unrelated owners cold",
   );
   await until(() => row.isEnabled(), "management row enabled");
   if (startup) {

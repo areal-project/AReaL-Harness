@@ -596,8 +596,9 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         assert.doesNotMatch(await list.innerText(), /整理每日计划/);
         assert.equal(
           await list.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).count(),
-          1,
+          0,
         );
+        await list.locator(".task-catalog-error").first().waitFor();
         await button("重新加载任务").click();
         await list.locator('[data-task-id="daily"]').waitFor();
         assert.match(await list.innerText(), /Daily review/);
@@ -691,8 +692,11 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await shot("available");
       } else if (mode === "schedule-time") {
         await button("定时任务").click();
-        // p2 未连接，其他项目仍可用模板创建任务。先明确目录不完整。
-        await page.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).waitFor();
+        await page.getByText("整理每日计划", { exact: true }).waitFor();
+        assert.equal(
+          await page.getByText("部分项目未连接，任务列表可能不完整。", { exact: true }).count(),
+          0,
+        );
         await page.getByText("整理每日计划", { exact: true }).click();
         await button("使用此模板").click();
         const time = page.locator("#scheduled-edit-time");

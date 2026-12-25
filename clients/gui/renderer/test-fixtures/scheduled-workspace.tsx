@@ -15,7 +15,7 @@ const project: ComponentProps<typeof TaskCenter>["projects"][number] = {
   id: "00000000-0000-4000-a000-000000000001",
   name: "Fixture project",
   root: "/fixture",
-  state: { connected: true, threads: {} },
+  state: { connected: !query.has("published"), threads: {} },
   core: { connectionGeneration: 1 },
   pending: [],
   outcomes: {},
@@ -65,7 +65,11 @@ const rows = query.has("empty")
 
 const action = async (name: string, params: Data) => {
   fixture.calls.push({ name, params });
-  if (name === "manage" && params.operation === "taskWatch") {
+  if (name === "manage" && params.operation === "taskHistoryCapabilities")
+    return { enabled: true, runNow: true };
+  if (name === "manage" && params.operation === "taskRuns")
+    return { data: [], runCount: 0, hasMore: false };
+  if (name === "manage" && (params.operation === "taskWatch" || params.operation === "task")) {
     const task = rows.find((row) => row.id === params.taskId);
     if (!task) throw Error("Fixture task unavailable");
     // 与生产观察一致：先发布被观察任务，再确认 watch，不能只返回目录行。
@@ -115,9 +119,11 @@ const action = async (name: string, params: Data) => {
       owners: [
         {
           projectId: project.id,
-          status: "ready",
+          status: query.has("published") ? "unobserved" : "ready",
           source: query.has("published") ? "published" : "live",
-          coverage: { kind: "complete" },
+          coverage: {
+            kind: query.has("published") ? (rows.length ? "snapshot" : "empty") : "complete",
+          },
           readAt: Date.now(),
           connectionGeneration: 1,
         },
@@ -138,6 +144,14 @@ function Fixture() {
   Object.assign(window, {
     openCatalog: workspace.openCatalog,
     openTarget: (taskId: string) => workspace.openTarget({ projectId: project.id, taskId }),
+    wakeOwner: () =>
+      setProjects([
+        {
+          ...project,
+          state: { ...project.state, connected: true },
+          core: { connectionGeneration: 2 },
+        },
+      ]),
     publishContract: (currentCommands: boolean) =>
       setProjects([{ ...project, desktopCapabilities: { currentCommands } }]),
     publishOutcome: () => {

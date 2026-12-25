@@ -734,6 +734,7 @@ export function createHostSnapshotProjector(
                   taskId,
                   Object.assign({}, task, {
                     executionConnected: execution.executionConnected,
+                    executionWorkspaceAvailable: project.workspaceAvailable,
                     executionCore,
                   }),
                 ]),
@@ -772,6 +773,7 @@ export function createHostSnapshotProjector(
         hostProjectId: project.projectId,
         ...(desktop ? { localExecutionReady } : {}),
         scheduling: { suppressed: project.scheduleActivationSuppressed === true },
+        workspaceAvailable: project.workspaceAvailable,
         root: project.workspace,
         projectless: project.projectless,
         logicalProjectId: project.logicalProjectId

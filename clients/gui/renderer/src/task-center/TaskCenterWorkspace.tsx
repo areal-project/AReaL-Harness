@@ -1,4 +1,4 @@
-import { Button, Spinner, TitleTooltip } from "@areal/ui-web";
+import { Button, DelayedVisible, Spinner, TitleTooltip } from "@areal/ui-web";
 import { observeResize } from "@areal/ui-web/observe-resize";
 import { useI18n } from "../i18n/IntlProvider.js";
 import {
@@ -72,8 +72,7 @@ export function TaskCenterWorkspace({
     task,
     project,
     detailsReady,
-    taskConnected,
-    executionProjectId,
+
     ownerFailed,
     disabled,
     control,
@@ -171,28 +170,14 @@ export function TaskCenterWorkspace({
                 <h2>{scheduledTaskName(task)}</h2>
               </TitleTooltip>
             </header>
-            {ownerFailed ? (
+            {ownerFailed || !connected ? (
               <p role="status" className="task-plan-note">
                 {t("operations.schedules.unconfirmedStatus")}
               </p>
-            ) : !error ? (
-              <div className="task-conversation-pending flex items-center justify-center">
+            ) : (
+              <DelayedVisible active={!error}>
                 <Spinner label={t("operations.schedules.updatingStatus")} className="size-5" />
-              </div>
-            ) : null}
-            {!taskConnected && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={!connected || catalog[project.id]?.status === "pending"}
-                onClick={() => {
-                  setError("");
-                  void refresh(false, project.id, executionProjectId);
-                }}
-              >
-                {t("operations.schedules.refreshProject")}
-              </Button>
+              </DelayedVisible>
             )}
           </main>
         )}
@@ -208,7 +193,8 @@ export function TaskCenterWorkspace({
           project &&
           !creating &&
           detailsReady &&
-          (task.sourceThreadId ||
+          (task.openedCold ||
+            task.sourceThreadId ||
             task.delivery === "thread" ||
             project.projectlessRequestId === "00000000-0000-4000-a000-5c4a7c400001") && (
             <ScheduledTaskConversation
@@ -230,6 +216,7 @@ export function TaskCenterWorkspace({
           project &&
           !creating &&
           detailsReady &&
+          !task.openedCold &&
           !task.sourceThreadId &&
           task.delivery !== "thread" &&
           project.projectlessRequestId !== "00000000-0000-4000-a000-5c4a7c400001" && (

@@ -81,7 +81,8 @@ export function useScheduledTaskControl(
   const pending = (project.pending ?? []).some(
     (entry: Data) => entry.params?.taskId === task.id && entry.method?.startsWith("areal/task/"),
   );
-  const blocked = disabled || busy || pending || !project.state?.connected;
+  const blocked =
+    disabled || busy || pending || (!project.state?.connected && !task.publishedDetail);
   const run = task.activeRun ?? (task.runs ?? []).find((run: Data) => !settledRun(run));
   const control = async (operation: ControlOperation, runId?: string) => {
     if (blocked || locked.current) return;
@@ -182,6 +183,8 @@ export function ScheduledTaskMenu({
               size="icon-sm"
               variant="ghost"
               aria-label={t("operations.schedules.more")}
+              aria-busy={busy || undefined}
+              disabled={busy}
               data-scheduled-task-menu={task.id}
             />
           }
