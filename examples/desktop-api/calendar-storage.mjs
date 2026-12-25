@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { isAbsolute, join, resolve } from "node:path";
 import { spawnNative } from "../../scripts/native-child.mjs";
+import { withScheduleHost } from "./schedule-host.mjs";
 import { connect } from "./client.mjs";
 
 const oldBinary = process.env.AREAL_COMPAT_OLD_BIN;
@@ -15,10 +16,13 @@ assert.ok(
   "AREAL_COMPAT_OLD_BIN must select the qualified v4 Core",
 );
 assert.ok(newBinary && isAbsolute(newBinary), "AREAL_CORE_BIN must select the qualified new Core");
-const scratch = await trackedMkdtemp("/private/tmp/areal-calendar-storage-");
+const scratch = await realpath(await trackedMkdtemp("/tmp/areal-calendar-storage-"));
+const workspace = join(scratch, "workspace");
+await mkdir(workspace);
 console.log(`Evidence: ${scratch}`);
 const state = join(scratch, "state");
-await mkdir(state);
+await mkdir(state, { mode: 0o700 });
+await writeFile(join(state, "service-workspace"), JSON.stringify(workspace), { mode: 0o600 });
 await writeFile(join(scratch, "config.toml"), "schema_version=1\n");
 const observerPrincipal = {
   id: "calendar-observer",
@@ -116,7 +120,7 @@ async function start(binary, directory, expectFailure = false) {
       "http://127.0.0.1:9",
     ],
     {
-      cwd: scratch,
+      cwd: workspace,
       env: {
         PATH: process.env.PATH,
         HOME: scratch,
@@ -162,7 +166,7 @@ async function start(binary, directory, expectFailure = false) {
         assert.equal(
           expectFailure,
           false,
-          "Old Core must never become ready against v5 Task state",
+          "Old Core must never become ready against v6 Task state",
         );
         identity.corePid = meta.pid;
         assert.equal(processAlive(meta.pid), true);
@@ -201,7 +205,7 @@ async function stop(instance) {
 try {
   let instance = await start(oldBinary, state);
   const anchor = (
-    await instance.client.call("areal/thread/start", { requestId: "legacy-anchor", cwd: scratch })
+    await instance.client.call("areal/thread/start", { requestId: "legacy-anchor", cwd: workspace })
   ).thread.id;
   const legacyRequest = {
     requestId: "legacy-original-receipt",
@@ -220,19 +224,22 @@ try {
   checks.push("Qualified old binary creates v4 state and a durable legacy receipt");
 
   instance = await start(newBinary, state);
-  const migrated = await instance.client.call("areal/task/read", { taskId: original.id });
-  assert.deepEqual(migrated.schedule, original.schedule);
-  assert.equal(migrated.nextRunAt, original.nextRunAt);
-  assert.equal(migrated.schedule.intervalSeconds, 86400);
-  assert.deepEqual(
-    await instance.client.call("areal/task/create", legacyRequest),
-    original,
-    "Original receipt bytes decode identically after migration",
-  );
-  const v5 = JSON.parse(await readFile(join(state, "desktop/task-mode.json"), "utf8"));
-  assert.equal(v5.version, 5, "New binary must install the v5 fence before new rules");
-  assert.equal(v5.index_version, 3);
-  await writeFile(join(scratch, "v5-root.json"), JSON.stringify(v5, null, 2));
+  // 原请求属于旧 Core；只按原身份查回执，不能向新写入方重放。
+  async function originalReceipt(client) {
+    const { data } = await client.call("areal/request/read", {
+      requestId: legacyRequest.requestId,
+    });
+    const matches = data.filter(
+      (r) => r.method === "areal/task/create" && r.taskId === original.id,
+    );
+    assert.equal(matches.length, 1);
+    assert.deepEqual(matches[0].result, original);
+  }
+  await originalReceipt(instance.client);
+  const v6 = JSON.parse(await readFile(join(state, "desktop/task-mode.json"), "utf8"));
+  assert.equal(v6.version, 6, "New binary must install the v6 fence before new rules");
+  assert.equal(v6.index_version, 3);
+  await writeFile(join(scratch, "v6-root.json"), JSON.stringify(v6, null, 2));
   const legacyDirectory = join(state, "desktop/task-legacy");
   const backups = await readdir(legacyDirectory);
   assert.ok(
@@ -250,14 +257,16 @@ try {
       );
   }
   checks.push(
-    "v4 migrates behind v5 with exact legacy seconds, cursor, receipt, root backup and immutable references",
+    "v4 migrates behind v6 with exact legacy seconds, cursor, receipt, root backup and immutable references",
   );
   const calendarRequest = {
-    requestId: "new-calendar",
-    mode: "scheduled",
+    requestId: randomUUID(),
+    expectedRevision: 0,
+    scopeKind: "project",
+    projectId: "demo",
+    title: "Month end",
     objective: "Month end",
-    threadId: anchor,
-    scheduleV2: {
+    schedule: {
       version: 1,
       rule: {
         kind: "calendar",
@@ -286,7 +295,7 @@ try {
   assert.equal(context.timeZone, "Asia/Shanghai");
   assert.match(context.localDate, /^\d{4}-\d{2}-\d{2}$/);
   const preview = await observer.call("areal/task/schedule/preview", {
-    schedule: calendarRequest.scheduleV2,
+    schedule: calendarRequest.schedule,
     from: 2524608000,
     count: 5,
   });
@@ -301,9 +310,13 @@ try {
     preview.occurrences.map((value) => value.at),
     literalTimes,
   );
-  assert.deepEqual(preview.schedule, calendarRequest.scheduleV2);
+  assert.deepEqual(preview.schedule, calendarRequest.schedule);
   await assert.rejects(
-    observer.call("areal/task/create", { ...legacyRequest, requestId: "observer-denied" }),
+    observer.call("areal/task/create", {
+      mode: "background",
+      objective: "Observer cannot write",
+      requestId: "observer-denied",
+    }),
     (error) => error.code === -32003,
   );
   await observer.close();
@@ -319,15 +332,44 @@ try {
   checks.push(
     "Production registry and schemas expose preview/context to an observe-only principal while rejecting writes",
   );
-  const calendar = await instance.client.call("areal/task/create", calendarRequest);
-  assert.deepEqual(calendar.scheduleV2, calendarRequest.scheduleV2);
   await stop(instance);
-  await writeFile(
-    join(scratch, "receipt-proof.json"),
-    JSON.stringify({ original, migrated, calendar, legacyRequest, calendarRequest }, null, 2),
+  await withScheduleHost(null, async ({ register, read, call, stop, start }) => {
+    await register(workspace, state);
+    const migrated = await read(original.id);
+    assert.deepEqual(migrated.schedule.rule, {
+      kind: "interval",
+      anchorAt: original.schedule.at,
+      intervalSeconds: 86400,
+    });
+    assert.equal(migrated.nextRunAt, original.nextRunAt);
+    const created = await call("create", calendarRequest);
+    assert.equal(created.status, "completed");
+    const calendar = await read(created.taskId);
+    assert.deepEqual(calendar.schedule, calendarRequest.schedule);
+    assert.equal(calendar.nextRunAt, literalTimes[0]);
+    await stop();
+    await start();
+    assert.deepEqual(
+      await call("receipt", { method: "create", requestId: calendarRequest.requestId }),
+      created,
+    );
+    assert.deepEqual(await read(original.id), migrated);
+    assert.deepEqual(await read(created.taskId), calendar);
+    assert.equal((await call("list")).tasks.length, 2);
+    await writeFile(
+      join(scratch, "receipt-proof.json"),
+      JSON.stringify(
+        { original, migrated, created, calendar, legacyRequest, calendarRequest },
+        null,
+        2,
+      ),
+    );
+  });
+  checks.push(
+    "Host imports the fixed interval once and retains the monthly rule and receipt across restart",
   );
   const protectedFiles = await taskFiles(state);
-  await writeFile(join(scratch, "v5-files.json"), JSON.stringify(protectedFiles, null, 2));
+  await writeFile(join(scratch, "v6-files.json"), JSON.stringify(protectedFiles, null, 2));
   const downgradeState = join(scratch, "downgrade-copy");
   await cp(state, downgradeState, { recursive: true });
   const refused = await start(oldBinary, downgradeState, true);
@@ -338,13 +380,12 @@ try {
     "Refused old reader leaves every committed Task file unchanged",
   );
   checks.push(
-    "Qualified v4 binary refuses the v5 state without changing any Task root, leaf or backup",
+    "Qualified v4 binary refuses the v6 state without changing any Task root, leaf or backup",
   );
   instance = await start(newBinary, state);
-  assert.deepEqual(await instance.client.call("areal/task/create", legacyRequest), original);
-  assert.deepEqual(await instance.client.call("areal/task/create", calendarRequest), calendar);
+  await originalReceipt(instance.client);
   await stop(instance);
-  checks.push("Both original request receipts survive a subsequent current-binary restart");
+  checks.push("The original Core receipt survives a subsequent current-binary restart");
   passed = true;
 } catch (error) {
   failure = error;
@@ -392,7 +433,8 @@ try {
     sourceCommit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     scriptSha256: await binaryHash(new URL(import.meta.url)),
     state,
-    boundaries: "Real Core public WS, deterministic storage only, no Host/model execution or GUI",
+    boundaries:
+      "Real Core public WS and local Host control, deterministic storage only, no model execution or GUI",
   };
   await writeFile(join(scratch, "manifest.json"), JSON.stringify(manifest, null, 2));
   await writeFile(

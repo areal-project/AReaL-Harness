@@ -1,3 +1,4 @@
+import { verifyScheduleMatrix } from "./schedule-host.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -109,47 +110,7 @@ export async function taskModeMatrix({
   });
   assert.equal((await complete(c, waiting.id)).runs[0].usage.turnsStarted, 2);
 
-  // 桌面 Host 准入：每次运行使用新会话与普通交互。
-  const scheduleHost = await client(async (params) => {
-    assert.ok(params.intent);
-    return {};
-  });
-  await scheduleHost.call("areal/task/host/ready", {});
-  const scheduledThread = await startThread(c);
-  const scheduled = await c.call("areal/task/create", {
-    requestId: crypto.randomUUID(),
-    mode: "scheduled",
-    threadId: scheduledThread.threadId,
-    objective: "goal-native-fixture",
-    schedule: { at: Math.floor(Date.now() / 1000) + 2 },
-    tokenBudget: 200000,
-  });
-  assert.equal(scheduled.interactionMode, "interactive");
-  assert.equal(scheduled.runs.length, 0);
-  const scheduledDone = await complete(c, scheduled.id);
-  assert.equal(scheduledDone.runs.length, 1);
-  assert.notEqual(scheduledDone.runs[0].threadId, scheduledThread.threadId);
-  assert.equal(scheduledDone.nextRunAt, null);
-  assert.equal(scheduledDone.runs[0].usage.turnsStarted, 2);
-  const periodicThread = await startThread(c);
-  let periodic = await c.call("areal/task/create", {
-    requestId: crypto.randomUUID(),
-    mode: "scheduled",
-    threadId: periodicThread.threadId,
-    objective: "goal-native-fixture",
-    schedule: { at: Math.floor(Date.now() / 1000) + 60, intervalSeconds: 60 },
-  });
-  for (const action of ["pause", "resume", "cancel"]) {
-    periodic = await c.call(`areal/task/${action}`, {
-      requestId: crypto.randomUUID(),
-      taskId: periodic.id,
-      expectedRevision: periodic.revision,
-    });
-    assert.equal(periodic.cancelled, action === "cancel");
-    if (action !== "cancel") assert.equal(periodic.paused, action === "pause");
-  }
-  assert.equal(periodic.nextRunAt, null);
-  assert.equal(periodic.runs.length, 0);
+  await verifyScheduleMatrix(model);
 
   const before = model.requests.length;
   const workers = await c.call("areal/task/create", {

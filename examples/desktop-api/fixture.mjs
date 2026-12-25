@@ -9,7 +9,7 @@ export const png = Buffer.from(
 export async function fixture() {
   const requests = [];
   const failures = [];
-  const controlGoals = new Map();
+  const scheduledTurns = [];
   const server = createServer(async (req, res) => {
     try {
       let text = "";
@@ -36,16 +36,28 @@ export async function fixture() {
         (m) => typeof m.content === "string" && m.content.includes("Current authoritative goal: "),
       )?.content;
       const goalView = goalText && JSON.parse(goalText.split("Current authoritative goal: ")[1]);
-      if (goalView?.goal.objective === "task-controls-fixture" && result.length === 0) {
-        const channelText = request.messages.findLast(
-          (m) => typeof m.content === "string" && m.content.includes("Current task channel: "),
-        )?.content;
-        const key = channelText
-          ? JSON.parse(channelText.split("Current task channel: ")[1]).taskId
-          : goalView.threadId;
-        const firstGoal = controlGoals.get(key) ?? goalView.goal.id;
-        controlGoals.set(key, firstGoal);
-        const complete = firstGoal === goalView.goal.id;
+      if (goalView?.goal.objective === "schedule-two-turns" && result.length === 0) {
+        const turn = goalView.goal.usage.turnsStarted;
+        scheduledTurns.push({ turn, goalId: goalView.goal.id });
+        assert.ok(
+          request.tools.every(({ function: fn }) => ["goal_read", "goal_update"].includes(fn.name)),
+        );
+        tool = [
+          "goal_update",
+          {
+            expectedRevision: goalView.revision,
+            status: turn === 1 ? "continue" : "complete",
+            summary: "Read-only scheduled review",
+            evidence: ["local fixture"],
+            remaining: turn === 1 ? ["verify"] : [],
+          },
+        ];
+      }
+      if (
+        ["task-controls-fixture", "task-controls-blocked"].includes(goalView?.goal.objective) &&
+        result.length === 0
+      ) {
+        const complete = goalView.goal.objective === "task-controls-fixture";
         tool = [
           "goal_update",
           {
@@ -505,7 +517,7 @@ export async function fixture() {
         );
       }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      if (first === "hang") {
+      if (first === "hang" || goalView?.goal.objective === "schedule-hold") {
         res.write(
           `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "waiting" }, finish_reason: null }] })}\n\n`,
         );
@@ -535,6 +547,7 @@ export async function fixture() {
   return {
     server,
     requests,
+    scheduledTurns,
     failures,
     endpoint: `http://127.0.0.1:${server.address().port}/v1/chat/completions`,
     async close() {
