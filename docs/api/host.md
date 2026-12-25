@@ -98,6 +98,8 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 `providers.command` 的 `resetStorage` 操作以归档完成记录确认重置结果。如果重置已完成但供应商列表暂时无法读取，Host 返回 `submissionUnknown: false` 和 `receipt: {"storageReset": true}`。客户端可通过 `providers.read` 刷新列表。命令结算后，使用同一 `commandId` 可取回原回执。
 
+只有确认主密钥丢失并持有全库重置锁时，Host 才会将历史导入中仍未确认的密文纳入归档。原回执保持未决。现役 Remote 身份和在途写入仍受保护。
+
 `providerRevision` 同时覆盖应用证明的有效性：证明失效或重新有效时，即使证明内容相同也推进版本。保存回执是原命令的固定结果；界面按后续版本通知重读当前投影，不能用回执替代实时应用状态。
 
 供应商列表通过 Host 的 `modelsCatalog` 只读取配置及凭据引用，不等待安全存储或项目配置对账。尚未核查的已存储凭据返回 `credentialStates: checking`；同一配置 revision 可复用最近一次凭据诊断。后台继续非交互检查凭据并核对原项目回执，客户端在 checking 或应用未确认时刷新投影。目录可见不代表凭据可用；保存、探测和执行仍走原校验路径。
@@ -307,6 +309,8 @@ Host 监督身份与 Remote Noise 身份相互独立。保留原设备 pin、授
 
 仅允许已认证的本机客户端调用。Host 用规范绝对路径 `profile`、`coreHome` 和 `legacyServiceHome` 共同识别 `GuiSource`。桌面端取得单实例锁后先查询来源，仅在没有现有登记时申请注册。
 
+当前 Host 声明 `guiSourceV1`。仍在运行的旧 Host 若声明 `guiImport`，客户端也可附着并使用相同的查询与登记接口。两项能力均缺失时拒绝附着。
+
 | 方法               | 请求 params                                                                   | result                                                                            |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | 为新 profile 持久登记 `sourceId`。重试使用原请求 ID 和来源。 |
@@ -332,7 +336,7 @@ GUI 初始化或重连 Host 后，为 `ready` 的外来项目建立只观察连�
 
 原来源的退役证明仍用于订阅接管。证明不全时保持阻塞。重连不会重放秘密写入或推进退役计划。
 
-没有已导入或新建 Remote 配置时，`remote.read` 返回 `{revision:0,sourceId:null,config:null}`，不访问密钥库。已发布来源可用 `expectedRevision:0` 首次写入；一旦存在 Noise identity，后续替换不能改变它。待完成的首次写入也保留来源选择，不能由另一来源导入覆盖。授权范围包含该来源的原别名、新 GUI 登记和其他 Host 项目的稳定本地别名。GUI 的 Gateway 使用独立租约连接，连接失效关闭入口，迟到的 Direct listener 也会关闭。
+没有已导入或新建 Remote 配置时，`remote.read` 返回 `{revision:0,sourceId:null,config:null}`，不访问密钥库。已发布来源可用 `expectedRevision:0` 首次写入；一旦存在 Noise identity，后续替换不能改变它。首次写入未决时，原来源仍占用该身份，其他来源不能覆盖。授权范围包含该来源的原别名、新 GUI 登记和其他 Host 项目的稳定本地别名。GUI 的 Gateway 使用独立租约连接，连接失效关闭入口，迟到的 Direct listener 也会关闭。
 
 ### Rust Gateway 交接
 

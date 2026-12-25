@@ -111,6 +111,15 @@ fn detached_ensure_status_install_and_original_exit_proof() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
+    detached_host_handshake("0.1.32", "guiImport").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_host_attaches_with_source_registration_only() {
+    detached_host_handshake("0.1.36", "guiSourceV1").await;
+}
+
+async fn detached_host_handshake(version: &'static str, source_capability: &'static str) {
     let root = tempfile::tempdir().unwrap();
     let home = &root.path().canonicalize().unwrap().join("home");
     let dir = home.join("host");
@@ -123,7 +132,7 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
     let host = Uuid::new_v4();
     let generation = Uuid::new_v4();
     let identity = json!({"hostId":host,"generation":generation,"version":1,"pid":std::process::id(),
-        "executableVersion":"0.1.32","socketPath":socket,"authFile":dir.join("auth.json")});
+        "executableVersion":version,"socketPath":socket,"authFile":dir.join("auth.json")});
     storage::write(&dir.join("host.json"), &identity).unwrap();
     storage::write(&dir.join("identity.json"), &host).unwrap();
     storage::write(&dir.join("auth.json"), &"fixture").unwrap();
@@ -145,9 +154,9 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
                     "hello" => {
                         assert_eq!(params["authToken"], "fixture");
                         json!({"hostId":host,"generation":generation,"version":1,"protocolMajor":1,
-                            "pid":std::process::id(),"executableVersion":"0.1.32",
+                            "pid":std::process::id(),"executableVersion":version,
                             "capabilities":["runtimeMetadataV1","idleReleaseV1","stopOperations","updates","activity","stopStateV1",
-                                "projects","guiSourceV1","submissionJournal","credentialVault","remoteGatewayV1","scheduledActivation","scheduledPreparation"]})
+                                "projects",source_capability,"submissionJournal","credentialVault","remoteGatewayV1","scheduledActivation","scheduledPreparation"]})
                     }
                     "host.stopState" => {
                         json!({"hostId":host,"generation":generation,"state":"attachable"})
@@ -187,7 +196,13 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
         }
     });
     let start = run(home, &["ensure-running"]);
-    assert_eq!(start["target"]["version"], "0.1.32", "{start}");
+    assert_eq!(start["outcome"], "attached", "{start}");
+    assert_eq!(start["target"]["version"], version, "{start}");
+    assert_eq!(start["target"]["generation"], generation.to_string());
+    if source_capability == "guiSourceV1" {
+        server.abort();
+        return;
+    }
     let quit = run(home, &["settle", "--intent", "quit-interface"]);
     assert_eq!(quit["outcome"], "released", "{quit}");
     assert_eq!(quit["stopped"], false);

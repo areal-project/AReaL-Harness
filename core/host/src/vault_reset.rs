@@ -73,7 +73,7 @@ impl Vault {
 
     fn plan_reset(
         &self,
-        owners: Vec<(Slot, Option<Receipt>)>,
+        owners: Vec<(Slot, Result<Option<Receipt>>)>,
         selected: BTreeSet<String>,
         global: bool,
     ) -> Result<ResetPlan> {
@@ -86,7 +86,16 @@ impl Vault {
         };
         let mut slots = BTreeMap::new();
         for (slot, seed) in owners {
-            slots.insert(self.state_path(&slot)?, (slot, seed));
+            // 仅在已证明主密钥缺失时，由下方全库清单接管历史未决槽。
+            if global
+                && seed.as_ref().is_err_and(|e| {
+                    e.downcast_ref::<wire::Error>()
+                        .is_some_and(|error| error.code == "migrationPending")
+                })
+            {
+                continue;
+            }
+            slots.insert(self.state_path(&slot)?, (slot, seed?));
         }
         if global {
             let (dir, ext) = self.reset_files();
@@ -104,8 +113,9 @@ impl Vault {
             let registry = SourceRegistry::new(&self.home)?;
             for seed in registry.reset_seeds()? {
                 if seed.slot == Slot::RemoteIdentity {
+                    // 未发布的导入回执不拥有 Remote 身份。下方仍检查现役状态和在途操作。
                     ensure!(
-                        !plan.entries.contains(&seed.entry_id),
+                        seed.state == "acceptedPending" || !plan.entries.contains(&seed.entry_id),
                         error("storageMissing", "remote credentials require recovery")
                     );
                 } else {
@@ -352,7 +362,7 @@ impl Vault {
                     source_id: source.into(),
                     reference,
                 };
-                let seed = registry.vault_seed(&slot)?;
+                let seed = registry.vault_seed(&slot);
                 owners.push((slot, seed));
             }
         }
@@ -424,6 +434,91 @@ fn durable_directory(host: &Path, directory: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_master_reset_archives_pending_import_without_publishing_it() {
+        let (_root, registry, source) = crate::source_registry::tests::fixture();
+        let vault = &registry.vault;
+        let name = "AREAL_CREDENTIAL_interrupted";
+        let id = registry.pending_credentials_fixture(&source, &[name]);
+        registry.seed_fixture(&id, name, json!("fixture"));
+        let path = vault
+            .home
+            .join("host/imports")
+            .join(&id)
+            .join("record.json");
+        let mut record: Value = storage::read(&path).unwrap();
+        let receipt = &mut record["vaultReceipts"][0];
+        receipt["state"] = json!("acceptedPending");
+        let entry = receipt["entryId"].as_str().unwrap().to_owned();
+        let slot: Slot = serde_json::from_value(receipt["slot"].clone()).unwrap();
+        storage::write(&path, &record).unwrap();
+        let targets = || vec![(slot.clone(), registry.vault_seed(&slot))];
+        let blocked = vault
+            .plan_reset(targets(), Default::default(), false)
+            .err()
+            .unwrap();
+        assert_eq!(
+            blocked.downcast_ref::<wire::Error>().unwrap().code,
+            "migrationPending"
+        );
+        let plan = vault
+            .plan_reset(targets(), Default::default(), true)
+            .unwrap();
+        assert!(plan.entries.contains(&entry));
+        assert!(
+            plan.slots
+                .iter()
+                .any(|s| s.slot == slot && s.entry == entry)
+        );
+        let command = uuid::Uuid::new_v4().to_string();
+        for _ in 0..2 {
+            assert_eq!(vault.finish_reset(&plan, "local", &command).unwrap(), 1);
+        }
+        assert!(
+            vault
+                .stored_state(&slot)
+                .unwrap()
+                .unwrap()
+                .entry_id
+                .is_none()
+        );
+        assert_eq!(storage::read::<Value>(&path).unwrap(), record);
+    }
+
+    #[test]
+    fn missing_master_reset_preserves_remote_owner_even_with_pending_import() {
+        let (_root, registry, source) = crate::source_registry::tests::fixture();
+        let vault = &registry.vault;
+        let id = registry.publication_fixture(&source, &[], true);
+        let entry = uuid::Uuid::new_v4().to_string();
+        vault.write(&entry, &json!("fixture")).unwrap();
+        let host = vault.home.join("host");
+        let path = host.join("imports").join(&id).join("record.json");
+        let mut record: Value = storage::read(&path).unwrap();
+        record["vaultReceipts"] = json!([{
+            "slot":Slot::RemoteIdentity,"requestId":id,"entryId":entry,
+            "revision":1,"state":"completed","sourceDigest":storage::digest(b"remote")
+        }]);
+        let plan = || vault.plan_reset(vec![], Default::default(), true);
+        storage::write(&path, &record).unwrap();
+        assert!(plan().is_err());
+        record["vaultReceipts"][0]["state"] = json!("acceptedPending");
+        storage::write(&path, &record).unwrap();
+        assert!(plan().unwrap().entries.contains(&entry));
+        storage::write(
+            &host.join("remote-state.json"),
+            &json!({
+                "sourceId":record["sourceId"],"revision":1,"entryId":entry,"allowedProjects":[]
+            }),
+        )
+        .unwrap();
+        let blocked = plan().err().unwrap();
+        assert_eq!(
+            blocked.downcast_ref::<wire::Error>().unwrap().code,
+            "storageMissing"
+        );
+    }
 
     #[tokio::test]
     async fn setup_r1_pending_blocks_reset_and_archive_revokes_offline_binding() {

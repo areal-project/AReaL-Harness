@@ -5,6 +5,15 @@ pub(crate) struct SchedulingImport {
     pub suppressed: Result<BTreeSet<String>>,
 }
 
+pub(super) fn check_worktree_directory(directory: &Path, uid: u32) -> Result<()> {
+    let metadata = std::fs::symlink_metadata(directory)?;
+    ensure!(
+        metadata.is_dir() && !metadata.file_type().is_symlink() && metadata.uid() == uid,
+        "invalid worktree metadata directory"
+    );
+    Ok(())
+}
+
 impl SourceRegistry {
     pub fn scheduling_metadata(
         &self,
@@ -41,13 +50,7 @@ impl SourceRegistry {
         if !directory.try_exists()? {
             return Ok(());
         }
-        let metadata = std::fs::symlink_metadata(&directory)?;
-        ensure!(
-            metadata.is_dir()
-                && !metadata.file_type().is_symlink()
-                && metadata.uid() == unsafe { libc::geteuid() },
-            "invalid worktree metadata directory"
-        );
+        check_worktree_directory(&directory, unsafe { libc::geteuid() })?;
         for entry in std::fs::read_dir(directory)? {
             let path = entry?.path();
             if path.extension().is_none_or(|extension| extension != "json") {

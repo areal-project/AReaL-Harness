@@ -90,6 +90,9 @@ export class GuiSourceSession {
       if (!this.options.binary) throw new Error("Desktop Host executable is unavailable");
       await this.client.connectOrStart(this.home, this.options.binary);
     }
+    // 过渡：到 0.2.0 删。旧 Host 已支持来源查询和登记，附着不调用旧导入接口。
+    if (!this.client.capabilities.includes("guiImport"))
+      this.client.requireCapability("guiSourceV1");
     this.client.requireCapability("scheduledActivation");
     this.client.requireCapability("scheduledPreparation");
     let state = await this.client.sourceState(this.source);

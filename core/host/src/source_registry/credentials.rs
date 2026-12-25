@@ -210,9 +210,10 @@ impl SourceRegistry {
         let mut seeds = Vec::new();
         for record in self.records()? {
             for receipt in record.vault_receipts {
+                // 旧导入写者已移除。全库重置只归档未决条目，不把回执提升为已完成。
                 ensure!(
-                    receipt.state == "completed",
-                    error("operationPending", "credential import is pending")
+                    matches!(receipt.state.as_str(), "completed" | "acceptedPending"),
+                    error("operationPending", "unrecognized credential import state")
                 );
                 seeds.push(receipt);
             }

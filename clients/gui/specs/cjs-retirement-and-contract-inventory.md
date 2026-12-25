@@ -12,7 +12,7 @@
 
 ### Step 1 实施结果
 
-新 profile 经 `gui.registerSource` 发布。已迁移来源沿用原回执，待处理的凭据按原 `migrationId` 继续交接。Host 在 `writer.lock` 内冻结旧 Relay 写者，复制原数据库和 WAL，持久记录目标目录。桌面启动忽略旧版控制文件。离线缺少原停止回执时保留 UNKNOWN。Cloud 的零修订槽遇到未确认密文时阻止写入，保留原文件。手写生产 CommonJS 上限收紧为 103。
+新 profile 经 `gui.registerSource` 发布。已发布来源沿用原回执，未确认的凭据保持未决，桌面不再重放交接。Host 在 `writer.lock` 内冻结旧 Relay 写者，复制原数据库和 WAL，持久记录目标目录。桌面启动忽略旧版控制文件。离线缺少原停止回执时保留 UNKNOWN。Cloud 的零修订槽遇到未确认密文时阻止写入，保留原文件。手写生产 CommonJS 上限收紧为 103。
 
 ## Step 2–3 的桌面入口
 
@@ -93,7 +93,7 @@
 
 - `scripts/support/host-cleanup.cjs` 是 CJS 单测和 ESM smoke 共用的测试工具。CLI 拉起的 Host 会脱离进程组。保留按隔离目录的 descriptor 跟踪和退出/信号时同步收尾的能力。
 - `scripts/fixtures/browser-feasibility/main.cjs`、`preload.cjs` 由 `scripts/browser-feasibility.mjs` 直接交给 Electron 运行；同目录 HTML/JS 是实测页面。保留与真实 preload 相同的模块加载条件。
-- `packages/client/node/{host-client,desktop-upgrade,gui-source}.cjs` 是包导出且能被 Electron Main 直接 `require` 的 Node 入口。`packages/browser-automation/src/host-tool.cjs` 也是实际 `./host-tool` 入口。今后可将实现移到 TS 并构建为 `.cjs`，继续交付可直接加载的 CommonJS 产物；纯类型子路径只导出 types。
+- `packages/client/dist/node/host-client.cjs` 和 `desktop-source.cjs` 是 TypeScript 构建的包导出，Electron Main 可直接 `require`。`packages/browser-automation/src/host-tool.cjs` 也是实际 `./host-tool` 入口。今后可将实现移到 TS 并构建为 `.cjs`，继续交付可直接加载的 CommonJS 产物；纯类型子路径只导出 types。
 - 本基点 `app/src` 有 63 个受控手写生产 `.cjs`，其中 1 个是另列的 Relay guard；其余 62 个与 `packages/workbench/node` 的 11 个共 **73 个壳模块**。按触达的领域逐个迁 TS，Main 仍构建为 CommonJS；涉及进程租约、升级交接和窗口退出的模块，用原有失联、重启、退出旅程验收。
 - Step 0 完成后，受跟踪手写生产 `.cjs` 为 **104**：`app/src` 63、`packages/workbench` 37、`packages/client` 3、`packages/browser-automation` 1、`schemas` 0。这里包含仍在使用的旧契约，不包含生成物、测试与 acceptance。`gui-health.mjs` 将总数作为阻断指标；`check-test-module-boundary.mts` 独立检查 GUI 新增或更名的非测试模块。`design-rules.mjs::collectDesignRuleMetrics` 只统计 `design/` 和 `clients/gui/design-system/` 的活跃 Markdown，本规格位于 `clients/gui/specs/`。
 

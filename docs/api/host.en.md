@@ -98,6 +98,8 @@ Host serves the same packaged Renderer as Electron. `areal web` opens the public
 
 For a `providers.command` request with `operation: "resetStorage"`, Host confirms the reset from the completed archive record. If the reset succeeds and the provider list cannot be read, Host returns `submissionUnknown: false` and `receipt: {"storageReset": true}`. Clients can refresh the list with `providers.read`. Once the command settles, the same `commandId` returns its original receipt.
 
+Only after confirming master key loss and acquiring the global reset lock does Host include ciphertext from pending historical imports in the archive. The original receipts remain pending. Active Remote identities and in-flight writes remain protected.
+
 `providerRevision` also covers application-proof validity. Invalidating or restoring a proof advances the revision even when the proof contents are unchanged. A save receipt is the original command’s fixed result; clients reread the current projection on subsequent revision notifications rather than treating the receipt as live application state.
 
 Provider lists use Host `modelsCatalog` to read configuration and credential references without waiting for secure storage or project reconciliation. Unchecked stored credentials report `credentialStates: checking`; the latest credential diagnostics may be reused for the same configuration revision. Background work continues noninteractive credential checks and reconciliation of original project receipts. Clients refresh while credentials are checking or application remains unconfirmed. A visible catalog does not establish credential availability; saving, probing, and execution retain their validation paths.
@@ -307,6 +309,8 @@ Host supervision and Remote Noise identities are independent. Device pins, grant
 
 Only authenticated local clients can use these interfaces. Host identifies a `GuiSource` by the canonical absolute paths `profile`, `coreHome` and `legacyServiceHome`. After acquiring the singleton lock the desktop looks up the source and requests registration only if absent.
 
+Current Hosts advertise `guiSourceV1`. Clients can also attach to a running older Host advertising `guiImport` and use the same source lookup and registration methods. Attachment requires at least one of these capabilities.
+
 | Method             | Request params                                                                | result                                                                                                                                  |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | Returns the persistent `sourceId` for a fresh profile. Retry with the original ID and source. |
@@ -332,7 +336,7 @@ References include revoked slots. Host seeds an unmaterialized slot only from co
 
 Subscription handoff still verifies source retirement and remains blocked when evidence is incomplete. Reconnection never replays secret writes or advances a retirement plan.
 
-Without an imported or newly created Remote configuration, remote.read returns {revision:0,sourceId:null,config:null} without accessing secure storage. A published source can create its first configuration with expectedRevision:0. Once a Noise identity exists, replacements cannot change it. A pending first write also reserves its source against another import. Grant scopes use original source aliases, new GUI registrations, and stable local aliases for other Host projects. GUI Gateway uses a separate lease connection; losing it closes the endpoints, including a late Direct listener.
+Without an imported or newly created Remote configuration, remote.read returns {revision:0,sourceId:null,config:null} without accessing secure storage. A published source can create its first configuration with expectedRevision:0. Once a Noise identity exists, replacements cannot change it. While the first write is pending, another source cannot replace the selected source. Grant scopes use original source aliases, new GUI registrations, and stable local aliases for other Host projects. GUI Gateway uses a separate lease connection; losing it closes the endpoints, including a late Direct listener.
 
 ### Rust Gateway handoff
 

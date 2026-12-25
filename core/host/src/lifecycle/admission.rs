@@ -85,6 +85,10 @@ impl Live {
             "updates",
             "runtimeMetadataV1",
         ] {
+            // 过渡：到 0.2.0 删。旧 Host 已支持 gui.source 和 gui.registerSource。
+            if cap == "guiSourceV1" && self.supports("guiImport") {
+                continue;
+            }
             if !self.supports(cap) {
                 return Ok(
                     json!({"attachable":false,"blocker":{"reason":"missingCapability","capability":cap}}),
