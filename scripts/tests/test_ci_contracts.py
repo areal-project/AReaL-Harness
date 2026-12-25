@@ -847,20 +847,22 @@ class CiContracts(unittest.TestCase):
                 self.assertIn("Cargo.toml", plan["paths"])
                 self.assertTrue(plan["items"])
 
-    def test_mobile_environment_keeps_the_gui_runtime_and_passes_the_relay_runtime(self):
+    def test_mobile_environment_ignores_relay_runtime_override(self):
         with patch.dict(
-            os.environ, {"PATH": "/gui-node/bin", "AREAL_RELAY_NODE_BIN": "/relay-node/bin/node"}
+            os.environ,
+            {"PATH": "/gui-node/bin", "AREAL_RELAY_NODE_BIN": "/wrong/bin/node"},
+            clear=True,
         ):
             env = preflight.environment(
                 {
                     "id": "mobile-browser",
                     "group": "mobile",
-                    "requires": ["node-24.22.1", "relay-node-24.2.0"],
+                    "requires": ["node-24.22.1"],
                 },
                 ROOT,
             )
         self.assertEqual(env["PATH"], "/gui-node/bin")
-        self.assertEqual(env["AREAL_RELAY_NODE"], "/relay-node/bin/node")
+        self.assertNotIn("AREAL_RELAY_NODE", env)
 
     def test_new_feature_acceptance_is_required_by_the_shared_gui_gate(self):
         plan, reports = self.gate_fixture(("clients/gui/renderer/src/Composer.tsx",))
@@ -2915,7 +2917,12 @@ class CiContracts(unittest.TestCase):
                 self.assertTrue(all(set(i["dependsOn"]) <= items.keys() for i in items.values()))
                 if path.startswith("services/remote-relay/"):
                     self.assertEqual(items["relay-contracts"]["command"][-1], "test:remote-relay")
-                    self.assertIn("node-24.2.0", items["relay-contracts"]["requires"])
+                    self.assertIn("node-24.22.1", items["relay-contracts"]["requires"])
+                    self.assertIn("openssl", items["relay-contracts"]["requires"])
+                    self.assertEqual(
+                        set(items["relay-contracts"]["dependsOn"]),
+                        {"relay-install", "portable:renderer", "gui-linux-core-build"},
+                    )
                     self.assertIn("relay-install", items)
                     self.assertEqual(
                         items["linux-core-contracts"]["expectedTests"]["linux"],

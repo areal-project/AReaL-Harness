@@ -854,15 +854,6 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      # 协议一致性用例要启动真实中继，它有独立的依赖清单且只认 Node 24.2.0。
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24.2.0'
-          package-manager-cache: false
-      - name: Retain Relay runtime and install its locked dependencies
-        run: |
-          echo "AREAL_RELAY_NODE=$(command -v node)" >> "$GITHUB_ENV"
-          npm ci --ignore-scripts --prefix services/remote-relay
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: '11.7.0'
@@ -870,6 +861,8 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
+      - name: Install locked Relay dependencies
+        run: npm ci --ignore-scripts --prefix services/remote-relay
       - uses: ./.github/actions/shared-cache
         with:
           path: pnpm-store
@@ -967,11 +960,6 @@ jobs:
         run: |
           python3 scripts/core-cache.py verify-artifact --target-os Linux --target-arch X64 --archive target/ci/gui/linux-gui-core-build.tar.gz --manifest target/ci/gui/linux-core-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-core-build.outputs.linux_core_manifest_sha256 }}" --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --expected-ci-run-id "${{ github.run_id }}"
           python3 scripts/ci-preflight.py --plan-file target/ci/plan.json --expected-plan-hash "${{ needs.scope.outputs.plan_hash }}" --verify-portable-inputs --archive target/ci/gui/gui-browser-inputs.tar.gz --manifest target/ci/gui/portable-inputs-manifest.json --expected-manifest-sha256 "${{ needs.gui-linux-build.outputs.portable_manifest_sha256 }}" --expected-ci-run-id "${{ github.run_id }}"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        if: ${{ !cancelled() }}
-        with:
-          node-version: '24.2.0'
-          package-manager-cache: false
       - uses: ./.github/actions/shared-cache
         with:
           path: ~/.npm/_cacache

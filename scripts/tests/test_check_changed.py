@@ -715,8 +715,19 @@ class ChangedChecks(unittest.TestCase):
         self.assertTrue(checks.ci_scope.applicable("gui", ["services/remote-relay/src/server.mjs"]))
         plan = self.plan(["services/remote-relay/src/server.mjs"])
         relay = next(item for item in plan["items"] if item["id"] == "relay-contracts")
-        self.assertIn("node-24.2.0", relay["requires"])
+        self.assertIn("node-24.22.1", relay["requires"])
         self.assertEqual(relay["command"][-1], "test:remote-relay")
+
+    def test_relay_scripts_stay_out_of_portable_with_shared_node(self):
+        plan = self.plan(["clients/gui/renderer/src/Composer.tsx"])
+        items = {item["id"]: item for item in plan["items"]}
+        for scripts in items["gui-portable"]["expectedTests"].values():
+            self.assertIn("test:ci-budget-counterexample", scripts)
+            self.assertNotIn("test:relay-service", scripts)
+            self.assertNotIn("test:remote-relay", scripts)
+        for name in ("test:relay-service", "test:remote-relay"):
+            entry = next(entry for entry in self.manifest if entry["script"] == name)
+            self.assertEqual(set(entry["requires"]), {"gui-build", "openssl", "node-24.22.1"})
 
     def test_plan_resolves_base_without_executing_and_records_full_pending_scope(self):
         (self.root / "docs").mkdir()

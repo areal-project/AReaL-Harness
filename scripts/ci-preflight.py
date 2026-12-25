@@ -571,11 +571,6 @@ def _preserve_web_core_evidence(root, item_tmp, evidence_dir, before_scratch):
 
 def environment(item, root):
     env = dict(os.environ)
-    relay = env.get("AREAL_RELAY_NODE_BIN") or env.get("AREAL_RELAY_NODE")
-    if relay:
-        env["AREAL_RELAY_NODE"] = str(Path(relay).resolve())
-    if "node-24.2.0" in item["requires"] and relay:
-        env["PATH"] = str(Path(relay).resolve().parent) + os.pathsep + env.get("PATH", "")
     env["AREAL_TEST_BIN_DIR"] = str(root / "target/debug")
     comparison_base = (
         item["comparisonBase"] if "comparisonBase" in item else item.get("baseRevision", "")
@@ -627,11 +622,6 @@ def capabilities(root, env):
 
     if succeeds(["/usr/bin/curl", "-q", "--version"]):
         found.add("curl")
-    relay = env.get("AREAL_RELAY_NODE")
-    if relay and succeeds(
-        [relay, "-e", "process.exit(process.versions.node === '24.2.0' ? 0 : 1)"]
-    ):
-        found.add("relay-node-24.2.0")
     for browser in ("chromium", "webkit"):
         if succeeds(
             [
@@ -1340,7 +1330,7 @@ def main():
 
 
 def bootstrap_local_runtime(root=ROOT):
-    """本地 CLI 入口自动装配仓库 Python .venv、GUI Node 24.22.1 与独立 Relay Node 24.2.0。"""
+    """本地 CLI 入口自动装配仓库 Python .venv 与 Node 24.22.1。"""
     if os.environ.get("GITHUB_ACTIONS"):
         return
     primary = root
@@ -1361,26 +1351,6 @@ def bootstrap_local_runtime(root=ROOT):
         )
         if first:
             primary = Path(first).resolve()
-    if not (os.environ.get("AREAL_RELAY_NODE_BIN") or os.environ.get("AREAL_RELAY_NODE")):
-        candidates = [
-            shutil.which("node"),
-            "/usr/local/bin/node",
-            "/opt/homebrew/bin/node",
-            str(Path.home() / ".nvm/versions/node/v24.2.0/bin/node"),
-            str(root / ".local/tools/relay-node/bin/node"),
-            str(primary / ".local/tools/relay-node/bin/node"),
-        ]
-        for candidate in candidates:
-            if not candidate or not os.access(candidate, os.X_OK):
-                continue
-            probe = subprocess.run(
-                [candidate, "-p", "process.versions.node"],
-                text=True,
-                capture_output=True,
-            )
-            if probe.returncode == 0 and probe.stdout.strip() == "24.2.0":
-                os.environ["AREAL_RELAY_NODE_BIN"] = candidate
-                break
     current_parts = os.environ.get("PATH", "").split(os.pathsep) if os.environ.get("PATH") else []
     prepend = []
     for base in (root, primary):

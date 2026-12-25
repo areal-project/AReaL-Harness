@@ -10,7 +10,7 @@
 
 安装 Xcode 26 或更高版本、iOS Simulator，以及符合 `clients/gui/package.json` 的 Node 和 pnpm。Capacitor 的要求见[官方环境说明](https://capacitorjs.com/docs/getting-started/environment-setup)。本机只有较新运行时不表示最低系统版本已验收。
 
-GUI 构建遵循 GUI 的 Node engines，Relay CLI 固定使用 Node 24.2.0。两者不同时，测试夹具可通过 `AREAL_RELAY_NODE` 指定 Relay 的 Node 可执行文件；主 runner 和 pnpm 仍使用当前支持的 GUI Node。此变量不跳过 Relay 自身的版本检查，证据记录两种版本。
+GUI 构建和 Relay 夹具统一使用 Node 24.22.1。独立 Relay CLI 会检查精确版本。
 
 从仓库根运行依赖安装。移动包属于 GUI workspace，依赖统一写入 `clients/gui/pnpm-lock.yaml`。
 
@@ -26,7 +26,7 @@ pnpm --dir clients/gui --filter @areal/mobile open
 
 ## 日常开发快速循环
 
-先使用符合 GUI engines 的 Node；Relay 夹具仍使用独立的 Node 24.2.0。移动命令会先构建共享 UI 包，适用于新 worktree。
+使用 Node 24.22.1。移动命令会先构建共享 UI 包，适用于新 worktree。
 
 ```sh
 pnpm --dir clients/gui mobile:dev

@@ -19,7 +19,7 @@ Drive the real AReaL-Harness stack (shared Host + Core + Runtime + built React W
 
 ## Prerequisites & Builds
 
-The local `.agents/scripts/with-ci-env.sh` prefix in examples is optional. On a clean checkout, activate GUI Node 24.22.1, Relay Node 24.2.0 when needed, Python `.venv` and a short macOS `TMPDIR`, then omit the prefix. Run `.mjs` scripts with `node`.
+The local `.agents/scripts/with-ci-env.sh` prefix in examples is optional. On a clean checkout, activate Node 24.22.1 for GUI and Relay, Python `.venv` and a short macOS `TMPDIR`, then omit the prefix. Run `.mjs` scripts with `node`.
 
 If Core/Runtime or Renderer sources changed since the last build, rebuild before launching:
 

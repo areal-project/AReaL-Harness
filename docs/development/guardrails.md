@@ -11,6 +11,7 @@
 | 日常工作流不调度 macOS。发版前本机验收要求干净检出、候选 SHA 一致、原生检查证据齐全。 | `make release-macos-checks SHA=…` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | macOS 消费矩阵逐项恰好执行一次，同片报告须来自同次执行。适用容器分支二选一。PR 与合并组分别计时。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/ci-timing.py` · `python3 -m unittest scripts.tests.test_ci_contracts` |
 | 可信 PR 仅改 crate 集成测试时保留 Verify，仅改 Relay 时还须验证传输与真实 Host 协议及其构建依赖。两种路径均须通过 `GUI gate`。 | `python3 -m unittest scripts.tests.test_ci_contracts -k test_non_gui_pr` |
+| GUI 与 Relay 共用 Node 24.22.1。Portable 按名称排除两项需单独安装依赖的 Relay 测试。本地检查 CLI 错版拒绝和暂存升级。 | `python3 -m unittest scripts.tests.test_check_changed -k relay` · `pnpm --dir clients/gui test:relay-service` |
 | 仅改 CLI（可含 `docs/`）时保留 Verify、真实 `areal` 消费者及其构建依赖。混合代码、依赖清单、旅程命中和回退计划保留完整 GUI 检查。 | `scripts/ci-scope.py` + `scripts/ci-gate.py` · `python3 -m unittest scripts.tests.test_ci_contracts -k test_cli_` |
 | 两种 macOS 分层都须验证 PR 比较基线及精确匹配 main 的强制队列，绕过名单须可见且为空，延期 ID 逐项显式记录，合并候选适用检查零延期 | `scripts/ci-scope.py` + `scripts/ci-gate.py` + `scripts/verification-evidence.py` · `python3 -m unittest scripts.tests.test_ci_contracts scripts.tests.test_verification` |
 | 层级依赖边界、纯 Rust `areal-client-core` 零 OS/IO 隔离（含 `std` 别名链与 Clippy 禁用）与 Renderer 禁止直连桌面桥接 | `scripts/check-architecture.py`、`clients/client-core/clippy.toml`、`vp check` `areal/no-renderer-desktop-bridge`（`pre-commit` / `pre-push` / CI） |

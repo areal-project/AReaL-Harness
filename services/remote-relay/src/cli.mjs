@@ -18,7 +18,7 @@ function lock(config, name) {
 }
 function unlock() { for (const path of locks.splice(0).reverse()) unlinkSync(path); }
 try {
-  if (process.versions.node !== '24.2.0') throw new Error('NODE_VERSION_REQUIRED_24_2_0');
+  if (process.versions.node !== '24.22.1') throw new Error('NODE_VERSION_REQUIRED_24_22_1');
   if (index < 0) throw new Error('CONFIG_REQUIRED');
   const configPath = args[index + 1];
   const config = readConfig(configPath); args.splice(index, 2);

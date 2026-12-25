@@ -320,6 +320,8 @@ class GitHooks(unittest.TestCase):
         node.symlink_to(shutil.which("node"))
         for name in ("python3", "node"):
             self.put(f".local/caller-bin/{name}", "#!/bin/sh\nexit 97\n").chmod(0o755)
+        self.env["AREAL_RELAY_NODE_BIN"] = str(self.root / ".local/caller-bin/node")
+        self.env["AREAL_RELAY_NODE"] = self.env["AREAL_RELAY_NODE_BIN"]
         self.env["PATH"] = f"{self.root / '.local/caller-bin'}{os.pathsep}{self.env['PATH']}"
         self.put("format-input.txt", "formatted\n\n")
         self.git("add", "format-input.txt")
