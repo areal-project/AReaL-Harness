@@ -1,3 +1,4 @@
+import { evaluateFrames, waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -191,9 +192,7 @@ try {
       );
       if (fromBottom >= 240) break;
       await page.mouse.wheel(0, -300);
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
+      await waitForPaint(page);
     }
     const cdp = await context.newCDPSession(page);
     await cdp.send("Profiler.enable");
@@ -205,9 +204,7 @@ try {
       });
       await cdp.send("Profiler.start");
       await operation();
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
+      await waitForPaint(page);
       const metrics = await page.evaluate(() => {
         window.readingMetrics.active = false;
         return { ...window.readingMetrics };
@@ -226,7 +223,8 @@ try {
           previous,
         );
       }
-      await messages.evaluate(
+      await evaluateFrames(
+        messages,
         (element) =>
           new Promise((resolve) => {
             let last = element.scrollTop;
@@ -254,7 +252,8 @@ try {
     assert.ok(scroll.jsonCalls > 0 && scroll.scrollEvents >= report.conditions.scrollInputs);
     assert.ok(scroll.storageWrites > 0, "scrolling must synchronously update its checkpoint");
     // 等待最后一次滚轮动画停稳及 scheduleSaveReadingViews() 的 300ms 批量落盘窗口刷出，再采样流式更新前的基线检查点。
-    await page.evaluate(
+    await evaluateFrames(
+      page,
       () =>
         new Promise((done) => {
           const element = document.querySelector(".messages");
@@ -282,9 +281,7 @@ try {
             String(value),
           output,
         );
-        await page.evaluate(
-          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-        );
+        await waitForPaint(page);
       }
     });
     const raw = await page.evaluate(() => sessionStorage.getItem("areal-gui:reading-views:v1"));

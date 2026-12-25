@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { returnToWorkspace } from "./smoke-navigation.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
@@ -493,7 +494,8 @@ async function measureOpen() {
         .then((count) => count === scheduleScale.projects * scheduleScale.scheduled),
     "all schedule rows rendered",
   );
-  const full = await page.evaluate(
+  const full = await evaluateFrames(
+    page,
     () =>
       new Promise((resolve) =>
         requestAnimationFrame(() =>

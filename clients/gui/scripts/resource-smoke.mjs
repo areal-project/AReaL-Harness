@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { callHost } from "./support/host-command-test-helper.mts";
 import { readTurnToolDetails } from "./support/tool-history.mjs";
 import assert from "node:assert/strict";
@@ -175,10 +176,7 @@ export async function verifyResourceSlice({
         threadId: document.querySelector('[data-testid="areal-workbench"]').dataset.threadId,
       };
     });
-  const settle = () =>
-    page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+  const settle = () => waitForPaint(page);
   const assertUnchanged = async () => {
     const snapshot = await state();
     assert.equal(

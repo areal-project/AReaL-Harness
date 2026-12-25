@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -44,7 +45,7 @@ test("stable conversation commits leave scrollTop alone and a shifted reading an
       reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     );
   });
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     await document.fonts.ready;
     for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
   });
@@ -219,7 +220,7 @@ test("slow downward scroll across the 120px bottom threshold does not snap scrol
       reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     );
   });
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     await document.fonts.ready;
     for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
   });
@@ -291,7 +292,7 @@ test("continuous up/down scroll across paginated history and eviction keeps visu
       reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 1
     );
   });
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     await document.fonts.ready;
     for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
   });
@@ -418,7 +419,7 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
     });
     await page.getByText("Completed summary paragraph for split-view geometry check.").waitFor();
 
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       window.readingFixture.setActionHandler(async (name) => {
         if (name === "feedback") return { enabled: true, connected: true, opted_in: true };
         return {};
@@ -432,7 +433,7 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
     // Wait for UserFeedback buttons and lazy Markdown chunks to settle while forkPreview is still undefined.
     await page.locator('[aria-label="点赞"]').first().waitFor();
     await page.waitForFunction(() => !document.querySelector("[data-reading-pending]"));
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
 
@@ -473,12 +474,12 @@ test("delayed forkPreview capability arrival causes 0px footer height delta, 0px
     );
 
     // Asynchronously flip forkPreview: undefined -> true (simulating delayed project.models).
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       window.readingFixture.setForkCapability({ enabled: true, forkPreview: true });
       for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
     });
     await page.locator('[data-fork-trigger="true"]').first().waitFor();
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
 
@@ -650,7 +651,8 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
       .getByText("Descendant turn blocked from forking until source is inspected.")
       .waitFor();
 
-    await page.evaluate(
+    await evaluateFrames(
+      page,
       async ({ locale, dark }) => {
         window.readingFixture.setLocale(locale);
         window.readingFixture.setDark(dark);
@@ -674,7 +676,7 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
       .nth(1)
       .waitFor();
     await page.waitForFunction(() => !document.querySelector("[data-reading-pending]"));
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
 
@@ -749,12 +751,12 @@ test("unresolved-history footer keeps 0 overflow, reachable actions, and 0px anc
     );
 
     // Flip forkPreview: undefined -> true (simulating delayed project.models).
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       window.readingFixture.setForkCapability({ enabled: true, forkPreview: true });
       for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
     });
     await page.locator('[data-fork-trigger="true"]').first().waitFor();
-    await page.evaluate(async () => {
+    await evaluateFrames(page, async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
 

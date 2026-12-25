@@ -370,6 +370,12 @@ def add_downstream_tests(root, plan):
     if affected is not None:
         packages &= affected
     if affected is None or not single_push_path(plan):
+        # push 必选的 make lint 已用 --locked --workspace --all-targets 覆盖这些测试目标。
+        if any(
+            item["id"] == "rust-lint" and item["command"] == ["make", "lint"]
+            for item in plan["items"]
+        ):
+            return
         # 本地混合改动只编译测试目标，不能把检查记成已运行测试。CI 继续执行原有分片。
         plan["items"].append(
             dict(

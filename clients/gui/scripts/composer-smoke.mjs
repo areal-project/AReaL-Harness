@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { packagedJourneyIdentity } from "./verification-build.mjs";
 import { readCoreThread as observeCoreThread } from "./support/core-observation.mjs";
@@ -710,11 +711,7 @@ try {
       };
       const source = () =>
         page.getByRole("option", { name: /Second source/ }).locator(".composer-catalog-source");
-      const settled = () =>
-        page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-        );
+      const settled = () => waitForPaint(page);
       const firstGate = await plan("held", {
         project: [{ id: "fixture-skill", revision: "v1" }],
         user: [{ id: "fixture-two", revision: "v2" }],

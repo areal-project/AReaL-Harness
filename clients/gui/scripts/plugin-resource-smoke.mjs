@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -31,10 +32,7 @@ export async function verifyPluginResourceSlice({
     await writeFile(join(scratch, `${name}.aria.txt`), await page.locator("body").ariaSnapshot());
     events.push({ name, at: new Date().toISOString() });
   };
-  const settle = () =>
-    page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+  const settle = () => waitForPaint(page);
   const personal = async () => {
     await page
       .getByRole("navigation", { name: "应用导航", exact: true })

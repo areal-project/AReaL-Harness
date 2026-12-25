@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -322,9 +323,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
       window.failPhoneStatus = true;
     });
     await page.waitForFunction(() => window.failedPhoneStatus);
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
+    await waitForPaint(page);
     assert.match(await keychainError.textContent({ timeout: 1000 }), /凭据访问需要授权/);
     await page.evaluate(() => {
       window.failPhoneStatus = false;
@@ -339,9 +338,7 @@ test("relay enrollment retains failed input and invitations render QR images in 
       window.relayFailureCode = "COMMAND_FAILED";
     });
     await startLocal.click();
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
+    await waitForPaint(page);
     assert.match(await recovery.textContent({ timeout: 1000 }), /无法解密手机连接凭据/);
     await page.evaluate(() => {
       window.relayFailureCode = "";

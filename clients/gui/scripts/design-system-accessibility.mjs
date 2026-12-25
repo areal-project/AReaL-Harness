@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { runAccessibilityKeyboard } from "./design-system-keyboard.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -265,7 +266,7 @@ export async function runAccessibility(page, scratch, gui, checks, samples) {
         for (const state of states) {
           if (!route) await scenario.getByLabel("状态", { exact: true }).selectOption(state);
           // 主题切换先稳定布局，再等有限过渡结束，避免混合新文字和旧背景取样。
-          await scenario.evaluate(async () => {
+          await evaluateFrames(scenario, async () => {
             await new Promise((resolve) =>
               requestAnimationFrame(() => requestAnimationFrame(resolve)),
             );

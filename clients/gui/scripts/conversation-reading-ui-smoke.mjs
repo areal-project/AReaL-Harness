@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { until } from "./support/desktop-fixture.mjs";
 import assert from "node:assert/strict";
@@ -69,7 +70,7 @@ try {
     }))),
   };
   const frames = () =>
-    page.evaluate(async () => {
+    evaluateFrames(page, async () => {
       await document.fonts.ready;
       for (let n = 0; n < 6; n++) await new Promise(requestAnimationFrame);
     });

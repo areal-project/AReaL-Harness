@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,14 +23,16 @@ export async function runPopupAnchors(page, scratch, checks) {
       await trigger.click();
       await popup.waitFor({ state: "visible" });
       const measure = async (phase) => {
-        // 动画完成后取两个绘制帧，避免把入场缩放算成锚点漂移。
-        await popup.evaluate(async (el) => {
-          await Promise.all(
-            el.getAnimations({ subtree: true }).map((animation) => animation.finished),
-          );
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve)),
-          );
+        // 初次 getAnimations() 可能早于过渡注册。右对齐的 200px 菜单在 0.98 倍时左边缘偏移 4px。
+        await evaluateFrames(popup, async (el) => {
+          do {
+            await Promise.all(
+              el.getAnimations({ subtree: true }).map((animation) => animation.finished),
+            );
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            );
+          } while (!["none", "1"].includes(getComputedStyle(el).scale));
         });
         const sample = {
           phase,

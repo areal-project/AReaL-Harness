@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -482,10 +483,14 @@ after(async () => {
 });
 
 async function waitFrames(page, count = 6) {
-  await page.evaluate(async (n) => {
-    await document.fonts.ready;
-    for (let i = 0; i < n; i += 1) await new Promise(requestAnimationFrame);
-  }, count);
+  await evaluateFrames(
+    page,
+    async (n) => {
+      await document.fonts.ready;
+      for (let i = 0; i < n; i += 1) await new Promise(requestAnimationFrame);
+    },
+    count,
+  );
 }
 
 test("bench-20261209-monkey-moon production-shape replay locks in PR #213, PR #215, and PR #216 invariants in a single run", async (t) => {

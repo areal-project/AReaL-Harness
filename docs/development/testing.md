@@ -143,7 +143,7 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 仅修改可移植 Rust 工作区成员各自的 `tests/` 时，本地推送仍按所属包选检，保留格式、Clippy 和仓库快检。单个现存的顶层集成入口能从 Cargo 清单唯一确定时运行 `--test NAME`。夹具、嵌套文件、删除、合并入口的子模块和多文件改动保留原整包覆盖。
 
-仅改 `scripts/check-changed.py` 中登记的单个生产模块时，Engine、Host、Local Service、CLI 和 TUI 按反向依赖选包，运行改动模块及下游调用方测试。CLI 使用 `--bin areal`，先构建运行时（Linux 含 reaper），其他包用 `--lib`。单个未登记模块、平台或生命周期入口以及单个包清单仍走整包。多路径混合改动或无法确定依赖范围时，本地推送对所选下游包执行一次 `cargo check --locked --tests`，不启动整包测试或其 CLI 运行时构建。没有对应 Rust 源码变更时，修改 `Makefile`、`.node-version`、`scripts/check-changed.py` 或 `scripts/core-cache.py` 会检查五个入口包。该检查只验证测试目标能通过类型检查，完整测试由必需的 Linux CI 按原计划执行。nextest 与 cargo test 共用名称过滤和两线程上限。空命中回退整包，整包仍为空或执行失败则阻止推送。远端 CI 分片和本机专项不变。`check-changed` 的子进程会移除外层继承的 `AREAL_HARNESS_HOME`，保留测试显式分配的隔离目录。
+仅改 `scripts/check-changed.py` 中登记的单个生产模块时，Engine、Host、Local Service、CLI 和 TUI 按反向依赖选包，运行改动模块及下游调用方测试。CLI 使用 `--bin areal`，先构建运行时（Linux 含 reaper），其他包用 `--lib`。单个未登记模块、平台或生命周期入口以及单个包清单仍走整包。多路径混合改动或无法确定依赖范围时，本地推送复用 `make lint` 的 `cargo clippy --locked --workspace --all-targets`，仅在计划缺少该检查时对所选下游包执行 `cargo check --locked --tests`，不启动整包测试或其 CLI 运行时构建。没有对应 Rust 源码变更时，修改 `Makefile`、`.node-version`、`scripts/check-changed.py` 或 `scripts/core-cache.py` 会检查五个入口包。该检查只验证测试目标能通过类型检查，完整测试由必需的 Linux CI 按原计划执行。nextest 与 cargo test 共用名称过滤和两线程上限。空命中回退整包，整包仍为空或执行失败则阻止推送。远端 CI 分片和本机专项不变。`check-changed` 的子进程会移除外层继承的 `AREAL_HARNESS_HOME`，保留测试显式分配的隔离目录。
 
 本地推送按路径追加网页冒烟。输入框发送、队列和 `queue.css` 等改动运行 `test:queue`，`ComposerModelMenu`、草稿模型选择和工作台模型选择等改动运行 `test:model-selection-core`。两者共用的会话输入框和配置逻辑会选中两项。仅修改设置页、技能或侧栏不会追加这两项。冒烟依赖本机 Core、Renderer、Chrome 和本地模型夹具，无需供应商凭据。
 

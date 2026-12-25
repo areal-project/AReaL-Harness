@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { contrastRatio } from "./design-system-accessibility.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
@@ -44,12 +45,16 @@ async function openFixturePage(t, viewport = { width: 1280, height: 860 }, { pag
 }
 
 async function waitFrames(page, count = 6) {
-  await page.evaluate(async (n) => {
-    await document.fonts.ready;
-    for (let i = 0; i < n; i += 1) {
-      await new Promise(requestAnimationFrame);
-    }
-  }, count);
+  await evaluateFrames(
+    page,
+    async (n) => {
+      await document.fonts.ready;
+      for (let i = 0; i < n; i += 1) {
+        await new Promise(requestAnimationFrame);
+      }
+    },
+    count,
+  );
 }
 
 const completedTurn = (id, items) => ({
@@ -1054,7 +1059,7 @@ test("G8: near-bottom shrink-clamp with active 250ms upward-gesture flag absorbs
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -10);
 
-  const holdPhase = await page.evaluate(async () => {
+  const holdPhase = await evaluateFrames(page, async () => {
     const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
     const measureWordY = (el, word) => {
       const cBox = el.getBoundingClientRect();

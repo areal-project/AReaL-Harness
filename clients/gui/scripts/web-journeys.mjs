@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 // 网页业务旅程（W0–W6）：真实 Host 和 Core，外部模型是本地假模型，界面在 Chromium 里打开 Host 的本机网页。
 // 网页与桌面是同一份界面、同一套 Host 协议，所以这里通过的业务旅程不必再在 Mac 上逐项点一遍。
 // 通过无 Electron 的 GuiSourceSession 登记资料库来源并保持原生附件订阅直到旅程结束。
@@ -728,7 +729,7 @@ try {
     await Promise.allSettled(transitions.map((animation) => animation.finished));
   });
   await sideReview.hover();
-  await sideReview.evaluate(async (button) => {
+  await evaluateFrames(sideReview, async (button) => {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     if (!button.matches(":hover")) throw Error("侧边聊天审查入口滚动后丢失指针命中");

@@ -1,3 +1,4 @@
+import { withFrameTimeout } from "../../frame-wait.mjs";
 import assert from "node:assert/strict";
 import type { Page } from "../../../../app/node_modules/playwright-core/index.js";
 import { applyDirtyEnvironment, FONT_SIZES, STRESS_LABELS } from "../../dirty-env-fixtures.mjs";
@@ -40,12 +41,13 @@ async function populate(page: Page) {
   await page
     .locator('.areal-workbench[data-startup-ready="true"][data-thread-id="thread-0"] .messages')
     .waitFor();
-  await page.evaluate(async () => {
+  const sampling = page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
   });
+  await withFrameTimeout(sampling);
   await page.keyboard.press("Control+p");
   await page.getByTestId("workspace-file-tree").waitFor();
   await page.getByRole("button", { name: "打开侧边面板标签页" }).click();
@@ -114,7 +116,7 @@ async function physics(page: Page, count: number, full: boolean) {
   const bar = page.locator(".side-pane-tabbar");
   const browser = await bar.evaluate((el) => el.hasAttribute("data-browser"));
   if (browser) await page.locator(".browser-location input").waitFor();
-  const bounds = await page.evaluate(
+  const sampling = page.evaluate(
     async ({ full, browser }) => {
       await document.fonts.ready;
       await new Promise<void>((resolve) =>
@@ -182,6 +184,7 @@ async function physics(page: Page, count: number, full: boolean) {
     },
     { full, browser },
   );
+  const bounds = await withFrameTimeout(sampling);
   const strip = await bar.evaluate(inspectStripPhysics, {});
   const layout = await bar.evaluate(inspectLayoutPhysics, {
     stripSelectors: [".side-pane-tabbar"],

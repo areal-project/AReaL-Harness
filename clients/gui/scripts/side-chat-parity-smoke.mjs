@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
@@ -619,7 +620,8 @@ async function selectText(body, text, keyboard = false) {
       element.focus({ preventScroll: true });
     });
   }
-  const selected = await body.evaluate(
+  const selected = await evaluateFrames(
+    body,
     async (element, { text, keyboard }) => {
       const buildRange = () => {
         const nodes = [];

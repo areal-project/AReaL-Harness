@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { measureFocusRing, assertFocusRing } from "./support/ui-geometry.mjs";
 import {
   assertApplicationStopped,
@@ -369,7 +370,7 @@ async function pause() {
   const inputs = turn.items.filter((item) => item.type === "userMessage");
   // 先等同轮追问投影落地，再测量始终存活的首条正文，避免把新内容的到达计入暂停。
   await page.locator(section + ' [data-side-item-id="' + inputs.at(-1).id + '"]').waitFor();
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     await document.fonts.ready;
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);

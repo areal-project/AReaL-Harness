@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -46,7 +47,7 @@ try {
   page = await open();
   await page.getByText("Live output.", { exact: true }).waitFor();
   const frames = () =>
-    page.evaluate(async () => {
+    evaluateFrames(page, async () => {
       await document.fonts.ready;
       for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
     });

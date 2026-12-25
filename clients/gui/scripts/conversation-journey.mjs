@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
@@ -234,9 +235,7 @@ export function conversationJourney(
         await page.waitForFunction(
           () => !document.querySelector(".work-surface")?.hasAttribute("data-panel-transition"),
         );
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-      );
+      await waitForPaint(page);
       const metrics = await messages().evaluate((el) => ({
         top: el.scrollTop,
         height: el.clientHeight,
@@ -835,9 +834,7 @@ export function conversationJourney(
         await latest()
           .getByRole("heading", { name: `${section}. 水果记录`, exact: true })
           .waitFor();
-        await page.evaluate(
-          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-        );
+        await waitForPaint(page);
         const observedTop = await tracked.evaluate((el) => el.getBoundingClientRect().top);
         mark("reading-anchor-growth", {
           ordinal: i,

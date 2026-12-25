@@ -1065,10 +1065,19 @@ async fn protocol_error_distinguishes_unobserved_usage_from_observed_zero() {
 
 #[tokio::test]
 async fn unspecified_budgets_allow_long_tool_runs_and_large_durable_history() {
-    let calls = 140;
-    let bodies = (0..calls)
-        .map(|n| {
-            frame(json!({"choices":[{"index":0,"delta":{"reasoning_content":"r".repeat(16 * 1024)}}]}))
+    // 每轮请求会重放此前所有推理，夹具也会保留请求。把大块放在后段，
+    // 保留 140 轮和 2240 KiB 推理，避免前缀反复序列化、持久化和解析。
+    let sizes = [1; 128]
+        .into_iter()
+        .chain([176; 12])
+        .map(|kib| kib * 1024)
+        .collect::<Vec<_>>();
+    let calls = sizes.len();
+    let bodies = sizes
+        .iter()
+        .enumerate()
+        .map(|(n, &size)| {
+            frame(json!({"choices":[{"index":0,"delta":{"reasoning_content":"r".repeat(size)}}]}))
                 + &calls_body(1, 2, false).replace("call0", &format!("call{n}"))
         })
         .chain([finished()])
@@ -1111,14 +1120,14 @@ async fn unspecified_budgets_allow_long_tool_runs_and_large_durable_history() {
     assert!(serde_json::to_vec(&result).unwrap().len() > 2 * 1024 * 1024);
     {
         let requests = fixture.requests.lock().unwrap();
-        let replayed: usize = requests.last().unwrap()["messages"]
+        let replayed: Vec<_> = requests.last().unwrap()["messages"]
             .as_array()
             .unwrap()
             .iter()
             .filter_map(|message| message["reasoning_content"].as_str())
             .map(str::len)
-            .sum();
-        assert_eq!(replayed, calls * 16 * 1024);
+            .collect();
+        assert_eq!(replayed, sizes);
     }
     engine.shutdown().await;
     drop(engine);

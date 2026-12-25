@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { emitLayoutEvidence } from "./support/contact-sheet.mjs";
 import {
   assertLayoutPhysics,
@@ -917,9 +918,7 @@ try {
   assert(await address.evaluate((el) => el === document.activeElement));
   const chat = page.getByTestId("chat-input");
   const chatFocused = async () => {
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+    await waitForPaint(page);
     return chat.evaluate((el) => el === document.activeElement);
   };
   await chat.focus();

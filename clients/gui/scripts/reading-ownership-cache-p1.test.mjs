@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -27,16 +28,20 @@ async function waitReady(page) {
       reader.scrollHeight - reader.clientHeight - reader.scrollTop <= 2
     );
   });
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     await document.fonts.ready;
     for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
   });
 }
 
 async function waitFrames(page, count = 6) {
-  await page.evaluate(async (n) => {
-    for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame);
-  }, count);
+  await evaluateFrames(
+    page,
+    async (n) => {
+      for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame);
+    },
+    count,
+  );
 }
 
 async function postControl(page, payload) {
@@ -542,7 +547,7 @@ test("P1-C: slow 0.5px/1px downward arrival, non-wheel <120px up-scroll, DPR 1.2
       );
 
       // Case A: 在 holding 态下以 1px / 0.5px 慢步下滑到底部，必须恢复 following（latest）。
-      await messages.evaluate(async (reader) => {
+      await evaluateFrames(messages, async (reader) => {
         let guard = 0;
         while (
           reader.scrollHeight - reader.scrollTop - reader.clientHeight > 0.25 &&
@@ -641,7 +646,7 @@ test("P1-C: zero-net prepend+evict without React commit, combined same-frame ges
       JSON.parse(sessionStorage.getItem("areal-gui:reading-views:v1") ?? "null")?.views?.[0]
         ?.position?.kind === "reading",
   );
-  const zeroNet = await messages.evaluate(async (reader) => {
+  const zeroNet = await evaluateFrames(messages, async (reader) => {
     const column = reader.querySelector(".message-column");
     const row = document.createElement("div");
     row.style.height = "48px";
@@ -795,7 +800,7 @@ test("P1-C: zero-net prepend+evict without React commit, combined same-frame ges
   assert.ok(remAfterDelta <= 1, `tail should stay pinned after delta, got ${remAfterDelta}px`);
 
   // 4) 同帧组合：(向上用户手势 + 高度变化 + 挂起程序化标记) 同帧发生时，先捕获锚点再分页，位移不重复且后续收缩不吸底。
-  const combinedResult = await messages.evaluate(async (reader) => {
+  const combinedResult = await evaluateFrames(messages, async (reader) => {
     // 触发一次贴底增量以产生挂起程序化标记，同帧立即派发向上 wheel 手势与高度变化。
     const col = reader.querySelector(".message-column");
     const filler = document.createElement("div");

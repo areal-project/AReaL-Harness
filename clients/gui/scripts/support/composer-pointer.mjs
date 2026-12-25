@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./frame-wait.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -312,7 +313,7 @@ export async function checkComposerPointer(browser, url, evidence) {
       assert.ok(start[1] > start[0]);
       await page.mouse.wheel(0, delta);
       await page.waitForFunction(() => window.composerProbe.wheel);
-      const end = await viewport.evaluate(async (el) => {
+      const end = await evaluateFrames(viewport, async (el) => {
         await new Promise(requestAnimationFrame);
         return [el.scrollTop, document.querySelector(".messages").scrollTop, window.scrollY];
       });

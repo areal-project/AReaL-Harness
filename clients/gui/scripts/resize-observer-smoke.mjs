@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -80,8 +81,8 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${server.resolvedUrls.local[0]}resize-probe`);
   await page.waitForFunction(() => typeof window.runResizeProbe === "function");
-  const raw = await page.evaluate(() => window.runResizeProbe("raw"));
-  const shared = await page.evaluate(() => window.runResizeProbe("shared"));
+  const raw = await evaluateFrames(page, () => window.runResizeProbe("raw"));
+  const shared = await evaluateFrames(page, () => window.runResizeProbe("shared"));
   assert.ok(
     raw.samples.some(
       (sample) => sample.phase === "beforePaint" && sample.actual !== sample.expected,

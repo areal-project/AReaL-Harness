@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { checkColdPanels } from "./support/cold-panels.mjs";
 import { checkColdSwitch } from "./support/reading-frame-probe.mjs";
@@ -217,27 +218,31 @@ async function checkNavigation(url) {
       // 设置打开后侧栏退出无障碍树，六帧始终测量按下的同一个真实节点。
       const pressed = await button.elementHandle();
       const sample = (count) =>
-        pressed.evaluate(async (el, count) => {
-          const frames = [];
-          for (let i = 0; i < count; i++) {
-            await new Promise(requestAnimationFrame);
-            if (!el.isConnected) throw new Error("Pressed sidebar button was replaced");
-            const nodes = [
-              el,
-              el.querySelector("svg"),
-              el.querySelector("span"),
-              el.closest('[data-testid="areal-sidebar"]'),
-            ];
-            frames.push({
-              active: el.matches(":active"),
-              rects: nodes.map((node) => {
-                const { left, width } = node.getBoundingClientRect();
-                return [left, width];
-              }),
-            });
-          }
-          return frames;
-        }, count);
+        evaluateFrames(
+          pressed,
+          async (el, count) => {
+            const frames = [];
+            for (let i = 0; i < count; i++) {
+              await new Promise(requestAnimationFrame);
+              if (!el.isConnected) throw new Error("Pressed sidebar button was replaced");
+              const nodes = [
+                el,
+                el.querySelector("svg"),
+                el.querySelector("span"),
+                el.closest('[data-testid="areal-sidebar"]'),
+              ];
+              frames.push({
+                active: el.matches(":active"),
+                rects: nodes.map((node) => {
+                  const { left, width } = node.getBoundingClientRect();
+                  return [left, width];
+                }),
+              });
+            }
+            return frames;
+          },
+          count,
+        );
       const name = await button.getAttribute("aria-label");
       const frames = await sample(1);
       await page.mouse.down();
@@ -489,7 +494,7 @@ async function checkBlockers(browser, url, evidence) {
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             `${label} no horizontal overflow`,
           );
-          await page.evaluate(() => new Promise(requestAnimationFrame));
+          await evaluateFrames(page, () => new Promise(requestAnimationFrame));
           assert.deepEqual(await toast.boundingBox(), first);
           assert.deepEqual(await banner.boundingBox(), second);
           await page.keyboard.press("Tab");
@@ -629,7 +634,7 @@ async function checkPanelMotion(browser, url, phase) {
       await close.waitFor({ state: id === "B" ? "visible" : "hidden" });
       assert.deepEqual(await page.evaluate(() => window.panelLocks), [], id);
     }
-    const { frames, focused } = await page.evaluate(async () => {
+    const { frames, focused } = await evaluateFrames(page, async () => {
       const surface = document.querySelector(".work-surface");
       const pane = document.querySelector('.workspace-side-panel[data-open="true"]');
       const content = pane.querySelector(".panel-content").firstElementChild;
@@ -729,10 +734,9 @@ async function checkSwitchGeometry(browser, url) {
     await page.evaluate(() => document.fonts.ready);
     const samples = [];
     for (const id of ["cold", "home", "cold", "home"]) {
-      const frames = await page
-        .getByTestId("task-item-" + id)
-        .first()
-        .evaluate(async (row, id) => {
+      const frames = await evaluateFrames(
+        page.getByTestId("task-item-" + id).first(),
+        async (row, id) => {
           row.click();
           const result = [];
           for (let i = 0; i < 30; i++) {
@@ -757,7 +761,9 @@ async function checkSwitchGeometry(browser, url) {
             }
           }
           return result;
-        }, id);
+        },
+        id,
+      );
 
       const visible = frames.filter((f) => f[1] != null);
       assert.ok(visible.length > 2);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { evaluateFrames, waitForPaint } from "./frame-wait.mjs";
 import {
   buildChromiumLaunchOptions,
   resolveTestBrowserExecutable,
@@ -72,4 +73,19 @@ test("boolean ignoreDefaultArgs preserves Playwright semantics and scrollbar def
       preserveScrollbars ? ["--hide-scrollbars"] : false,
     );
   }
+});
+
+test("frame waits preserve real samples and fail when the renderer stops painting", async (t) => {
+  const target = { evaluate: async (read, value) => read(value) };
+  assert.equal(await evaluateFrames(target, (frame) => frame, 42), 42);
+  await assert.rejects(
+    evaluateFrames(target, () => {
+      throw new Error("page error");
+    }),
+    /page error/,
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stalled = waitForPaint({ evaluate: () => new Promise(() => {}) });
+  t.mock.timers.tick(10_000);
+  await assert.rejects(stalled, /Animation frame wait timed out/);
 });

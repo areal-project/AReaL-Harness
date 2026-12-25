@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -857,7 +858,7 @@ test("PR3-5: Scoped table dock handles absent→mounted→replaced, same-size bu
   );
 
   // 4) Unrelated streaming token updates inside .message-column -> ZERO sticky transform writes!
-  const transformWritesDuringStream = await page.evaluate(() => {
+  const transformWritesDuringStream = await evaluateFrames(page, () => {
     const wrappers = [
       ...document.querySelectorAll(
         '[data-markdown-table-virtual-scroll-sticky="true"][data-markdown-table-virtual-scroll-visible="true"]',
@@ -1038,7 +1039,7 @@ test("PR3-7: Profiled streaming with 10 wide tables shows major reduction vs per
   );
   await page.waitForTimeout(100);
 
-  const metrics = await page.evaluate(async () => {
+  const metrics = await evaluateFrames(page, async () => {
     const measureWorkload = async (simulateLegacyGlobalObservers) => {
       const root = document.querySelector('[data-testid="chat-view"]');
       const tables = [...document.querySelectorAll("[data-markdown-table-frame]")];
