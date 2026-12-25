@@ -115,26 +115,27 @@ impl ScheduleStore {
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
         )?;
-        let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        ensure!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))? == "wal");
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if app == 0 && version == 0 {
             ensure!(
-                db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
+                tx.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
                     .get::<_, i64>(0))?
                     == 0,
                 "foreign database"
             );
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schedule_store/schema.sql"))?;
             tx.execute_batch("PRAGMA application_id=0x41524C53; PRAGMA user_version=1;")?;
-            tx.commit()?;
         } else {
             ensure!(
                 (app, version) == (0x41524C53, 1),
                 "unsupported schedule database"
             );
         }
-        ensure!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))? == "wal");
+        tx.commit()?;
         Ok(Self { db, generation })
     }
 
@@ -193,6 +194,14 @@ impl ScheduleStore {
             let mut result = json!({"revision":expected+1});
             match change {
                 Change::Create {
+                    title, objective, ..
+                }
+                | Change::Edit {
+                    title, objective, ..
+                } if title.trim().is_empty() || objective.trim().is_empty() => {
+                    result = json!({"error":"invalidTask"});
+                }
+                Change::Create {
                     title,
                     objective,
                     schedule,
@@ -231,6 +240,12 @@ impl ScheduleStore {
                 Change::RunNow => {
                     result = if runs::active(&tx, task)?.is_some() {
                         json!({"error":"activeRunExists"})
+                    } else if tx.query_row(
+                        "SELECT remaining_budget<=0 FROM task_budgets WHERE task_id=?",
+                        [task],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        json!({"error":"budgetExhausted"})
                     } else if !runs::eligible(&tx, task)? {
                         json!({"error":"blocked"})
                     } else {

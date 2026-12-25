@@ -4,6 +4,8 @@ use areal_protocol::desktop::{EffectiveConfig, PermissionPreset};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+const MAX_DISPATCH_BYTES: usize = 1024 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchKey {
     pub owner: String,
@@ -14,9 +16,11 @@ pub struct DispatchKey {
 
 impl DispatchKey {
     // 用独立的 UUIDv8 命名空间关联 Goal 与原始 Run，普通 UUIDv4 Goal 无需读派发目录。
-    fn goal_id(&self) -> String {
+    pub(super) fn goal_id(&self) -> String {
         let hash = Sha256::digest(self.run_id.as_bytes());
-        uuid::Builder::from_bytes(hash[..16].try_into().unwrap())
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&hash[..16]);
+        uuid::Builder::from_bytes(bytes)
             .with_version(uuid::Version::Custom)
             .with_variant(uuid::Variant::RFC4122)
             .into_uuid()
@@ -64,6 +68,8 @@ struct DispatchRecord {
     policy: Policy,
     cancel: Option<String>,
     busy_attempts: Vec<String>,
+    #[serde(default)]
+    thread_id: Option<String>,
 }
 
 fn storage(e: impl ToString) -> Error {
@@ -81,9 +87,8 @@ impl Engine {
             .root()
             .join("desktop")
             .join(format!("dispatch-{goal}.json"));
-        let bytes = match std::fs::read(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            other => other.map_err(storage)?,
+        let Some(bytes) = catalog::read_bounded_file(&path, MAX_DISPATCH_BYTES)? else {
+            return Ok(None);
         };
         let record: DispatchRecord = serde_json::from_slice(&bytes).map_err(storage)?;
         if record.key.goal_id() != goal {
@@ -101,9 +106,42 @@ impl Engine {
     }
 
     fn save_dispatch(&self, r: &DispatchRecord) -> Result<()> {
-        self.store
-            .save_metadata_sync(&format!("dispatch-{}", r.key.goal_id()), r)
-            .map_err(storage)
+        let bytes = serde_json::to_vec(r).map_err(storage)?;
+        if bytes.len() > MAX_DISPATCH_BYTES {
+            return Err(storage("dispatch record exceeds capacity"));
+        }
+        crate::store::write_metadata(
+            &self.store.root().join("desktop"),
+            &format!("dispatch-{}", r.key.goal_id()),
+            &bytes,
+        )
+        .map_err(storage)
+    }
+
+    async fn dispatch_thread(
+        self: &Arc<Self>,
+        record: &mut DispatchRecord,
+        workspace: &str,
+    ) -> Result<Thread> {
+        // 只复用中断前为本次派发创建、此后无人使用的空线程。
+        if let Some(id) = &record.thread_id {
+            match self.read(id, true).await {
+                Ok(thread)
+                    if thread.cwd == workspace
+                        && thread.turns.is_empty()
+                        && thread.history_archive.is_none()
+                        && thread.goals.is_empty() =>
+                {
+                    return Ok(thread);
+                }
+                Ok(_) | Err(Error::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let thread = self.create(workspace.into()).await?;
+        record.thread_id = Some(thread.id.clone());
+        self.save_dispatch(record)?;
+        Ok(thread)
     }
 
     pub(crate) fn apply_dispatch_policy(
@@ -129,11 +167,25 @@ impl Engine {
     async fn dispatch_status(&self, r: &DispatchRecord) -> Result<DispatchState> {
         use DispatchState::*;
         if !matches!(r.state, Accepted | Running) {
-            return Ok(r.state);
+            return Ok(if r.cancel.is_some() {
+                Cancelled
+            } else {
+                r.state
+            });
         }
         let task = match self.task_read(&r.key.goal_id()).await {
             Ok(t) => t,
-            Err(Error::NotFound) if r.state == Accepted => return Ok(Accepted),
+            // 同门内无在途派发，Task 绑定又严格先于首轮持久化和启动。
+            Err(Error::NotFound) if r.state == Accepted => {
+                if self.task_modes.frozen.load(Ordering::Acquire) {
+                    return Err(storage("dispatch binding requires restart"));
+                }
+                return Ok(if r.cancel.is_some() {
+                    Cancelled
+                } else {
+                    NotFound
+                });
+            }
             Err(e) => return Err(e),
         };
         let run = task.runs.last().ok_or(Error::Conflict)?;
@@ -145,8 +197,10 @@ impl Engine {
         }
         Ok(match run.status {
             RunStatus::Completed => Completed,
-            RunStatus::Failed => Failed,
-            RunStatus::Blocked if run.reason.as_deref() != Some("goalMissingOrReplaced") => Failed,
+            RunStatus::Paused | RunStatus::Blocked if task.cancelled || r.cancel.is_some() => {
+                Cancelled
+            }
+            RunStatus::Paused | RunStatus::Blocked | RunStatus::Failed => Failed,
             RunStatus::Cancelled => Cancelled,
             _ => Running,
         })
@@ -182,11 +236,12 @@ impl Engine {
                 return Err(Error::Conflict);
             }
             let mut record = if let Some(r) = engine.checked_dispatch(&key)? {
-                if r.state != DispatchState::ThreadBusy
-                    || r.busy_attempts.contains(&attempt)
-                    || r.cancel.is_some()
-                {
-                    return engine.dispatch_status(&r).await;
+                let status = engine.dispatch_status(&r).await?;
+                if !matches!(status, DispatchState::NotFound | DispatchState::ThreadBusy) {
+                    return Ok(status);
+                }
+                if r.busy_attempts.contains(&attempt) {
+                    return Ok(DispatchState::ThreadBusy);
                 }
                 r
             } else {
@@ -196,6 +251,7 @@ impl Engine {
                     policy: input.policy,
                     cancel: None,
                     busy_attempts: vec![],
+                    thread_id: None,
                 }
             };
             if input.max_turns == 0
@@ -210,13 +266,16 @@ impl Engine {
             if input.policy == Policy::WorkspaceWrite && !engine.permission_presets_available() {
                 return Err(invalid("runtime cannot enforce workspace policy"));
             }
+            if !engine.accepting_work() {
+                return Err(Error::Closed);
+            }
             record.state = DispatchState::Accepted;
             engine.save_dispatch(&record)?;
             let bound = input.thread.is_some();
             let started = async {
                 let thread = match input.thread {
                     Some(id) => engine.read(&id, false).await?,
-                    None => engine.create(workspace.clone()).await?,
+                    None => engine.dispatch_thread(&mut record, &workspace).await?,
                 };
                 if thread.cwd != workspace {
                     return Err(invalid("dispatch workspace mismatch"));
@@ -242,7 +301,8 @@ impl Engine {
             }
             .await;
             record.state = match started {
-                Ok(result) if bound && result["threadBusy"] == true => {
+                Ok(result) if result["threadBusy"] == true && !bound => DispatchState::Failed,
+                Ok(result) if result["threadBusy"] == true => {
                     record.busy_attempts.push(attempt);
                     DispatchState::ThreadBusy
                 }
@@ -253,7 +313,15 @@ impl Engine {
                 Err(
                     Error::Invalid(_) | Error::Conflict | Error::NotFound | Error::Exhausted(_),
                 ) => DispatchState::Failed,
-                Err(e) => return Err(e),
+                Err(e) => {
+                    if engine.dispatch_status(&record).await? == DispatchState::NotFound {
+                        record.state = DispatchState::NotFound;
+                        engine.save_dispatch(&record)?;
+                    } else {
+                        engine.start_task_scheduler();
+                    }
+                    return Err(e);
+                }
             };
             engine.save_dispatch(&record)?;
             Ok(record.state)
@@ -277,19 +345,23 @@ impl Engine {
                     policy: Policy::ReadOnly,
                     cancel: None,
                     busy_attempts: vec![],
+                    thread_id: None,
                 });
-            if r.state == DispatchState::ThreadBusy {
-                r.state = DispatchState::Cancelled
-            }
             // 持有同一准入门且尚无 Goal 绑定时，首次执行已不可能发生。
-            if r.state == DispatchState::Accepted
-                && matches!(engine.task_read(&key.goal_id()).await, Err(Error::NotFound))
+            if matches!(r.state, DispatchState::NotFound | DispatchState::ThreadBusy)
+                || (r.state == DispatchState::Accepted
+                    && matches!(engine.task_read(&key.goal_id()).await, Err(Error::NotFound)))
             {
                 r.state = DispatchState::Cancelled;
             }
             r.cancel.get_or_insert(request);
             engine.save_dispatch(&r)?;
-            if engine.dispatch_status(&r).await? == DispatchState::Running {
+            if matches!(r.state, DispatchState::Accepted | DispatchState::Running)
+                && matches!(
+                    engine.dispatch_status(&r).await?,
+                    DispatchState::Running | DispatchState::Cancelled
+                )
+            {
                 // 计量和首轮推进可在读回执后改变 revision。按已验权的固定 Goal 在同一把
                 // Task 锁内读取并提交取消，避免对旧版本 CAS 失败后留下无人清退的墓碑。
                 let goal = key.goal_id();

@@ -1665,7 +1665,7 @@ mod dispatch_tests {
         drop(engine);
         let engine = open();
         let receipt = engine.dispatch_receipt(&key).await.unwrap();
-        assert_ne!(receipt, DispatchState::NotFound);
+        assert_eq!(receipt, DispatchState::Failed);
         assert_eq!(
             engine
                 .dispatch_schedule(key, id(), frozen, "/workspace".into())
@@ -1676,5 +1676,338 @@ mod dispatch_tests {
         assert_eq!(engine.task_list().await.len(), 1);
         assert_eq!(engine.read(thread, true).await.unwrap().turns.len(), 1);
         engine.shutdown().await;
+    }
+
+    fn seed_admission(engine: &Engine, key: &DispatchKey, thread: Option<&str>) {
+        engine
+            .store
+            .save_metadata_sync(
+                &format!("dispatch-{}", key.goal_id()),
+                &json!({"key":key,"state":"accepted","policy":"read_only","cancel":null,
+                    "busy_attempts":[],"thread_id":thread}),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn drain_before_binding_is_retryable_after_reopen() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
+        let engine = open()?;
+        let thread = engine.create("/workspace".into()).await?;
+        let (key, frozen) = request(Some(&thread.id), 500);
+        engine.drain("wait".into(), 1000).await?;
+        assert!(!engine.accepting_work());
+        assert!(matches!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen.clone(), thread.cwd.clone())
+                .await,
+            Err(Error::Closed)
+        ));
+        engine.shutdown().await;
+        drop(engine);
+        let engine = open()?;
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::NotFound
+        );
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, thread.cwd)
+                .await?,
+            DispatchState::Running
+        );
+        assert_eq!(engine.read(&thread.id, true).await?.turns.len(), 1);
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unbound_admission_recovers_once_or_is_sealed_by_cancel() -> anyhow::Result<()> {
+        for cancel in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default());
+            let engine = open()?;
+            let thread = engine.create("/workspace".into()).await?;
+            let (key, frozen) = request(None, 500);
+            seed_admission(&engine, &key, Some(&thread.id));
+            engine.shutdown().await;
+            drop(engine);
+            let engine = open()?;
+            assert_eq!(
+                engine.dispatch_receipt(&key).await?,
+                DispatchState::NotFound
+            );
+            if cancel {
+                assert_eq!(
+                    engine.cancel_dispatch(key.clone(), id()).await?,
+                    DispatchState::Cancelled
+                );
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    engine
+                        .dispatch_schedule(key.clone(), id(), frozen.clone(), thread.cwd.clone())
+                        .await?,
+                    if cancel {
+                        DispatchState::Cancelled
+                    } else {
+                        DispatchState::Running
+                    }
+                );
+            }
+            assert_eq!(engine.task_list().await.len(), usize::from(!cancel));
+            assert_eq!(
+                engine.read(&thread.id, true).await?.turns.len(),
+                usize::from(!cancel)
+            );
+            engine.shutdown().await;
+        }
+        Ok(())
+    }
+
+    async fn wait_run(
+        engine: &Engine,
+        key: &DispatchKey,
+        status: RunStatus,
+    ) -> anyhow::Result<TaskRun> {
+        let goal = key.goal_id();
+        let (_, mut events) = engine.task_snapshot_and_subscribe(&goal).await?;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let run = engine.task_read(&goal).await?.runs.remove(0);
+                if run.status == status {
+                    return Ok(run);
+                }
+                anyhow::ensure!(
+                    !run.status.terminal()
+                        && (status == RunStatus::Cancelled || run.status != RunStatus::Blocked),
+                    "unexpected run {:?}: {:?}",
+                    run.status,
+                    run.reason
+                );
+                events.recv().await?;
+            }
+        })
+        .await?
+    }
+
+    #[tokio::test]
+    async fn unreported_progress_is_terminal_for_dispatch() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut limits = Limits::default();
+        limits.goals.max_unreported_turns = 1;
+        struct NoReport;
+        #[async_trait::async_trait]
+        impl Model for NoReport {
+            fn name(&self) -> &str {
+                "no-report"
+            }
+            async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+                Ok(Box::pin(futures_util::stream::iter([
+                    Ok(ModelEvent::text("done")),
+                    Ok(ModelEvent::Usage(areal_protocol::ModelUsage {
+                        input_tokens: 10,
+                        output_tokens: 5,
+                        cached_input_tokens: 0,
+                    })),
+                ])))
+            }
+            async fn chat_limited(
+                &self,
+                m: Vec<Message>,
+                _: Vec<Value>,
+                _: RequestPurpose,
+                _: Option<u64>,
+            ) -> anyhow::Result<ModelStream> {
+                self.stream(m).await
+            }
+        }
+        let engine = Engine::open(dir.path(), Arc::new(NoReport), limits)?;
+        let (key, frozen) = request(None, 200_000);
+        engine
+            .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+            .await?;
+        let run = wait_run(&engine, &key, RunStatus::Paused).await?;
+        assert_eq!(run.reason.as_deref(), Some("progressUnreported"));
+        assert_eq!(engine.dispatch_receipt(&key).await?, DispatchState::Failed);
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cleared_dispatch_can_be_cancelled_and_new_admission_uses_locked_revision()
+    -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let thread = engine.create("/workspace".into()).await?;
+        let (key, frozen) = request(Some(&thread.id), 500);
+        engine
+            .dispatch_schedule(key.clone(), id(), frozen, thread.cwd)
+            .await?;
+        let control = |action: &'static str, expected_revision| {
+            engine.goal_control(
+                key.owner.clone(),
+                action.into(),
+                GoalControl {
+                    request_id: id(),
+                    thread_id: thread.id.clone(),
+                    goal_id: key.goal_id(),
+                    expected_revision,
+                },
+                None,
+            )
+        };
+        control(
+            "pause",
+            engine.read(&thread.id, false).await?.goals.revision,
+        )
+        .await?;
+        wait_run(&engine, &key, RunStatus::Paused).await?;
+        let old = engine.read(&thread.id, false).await?.goals.revision;
+        control("clear", old).await?;
+        engine.advance_task(&key.goal_id()).await?;
+        let missing = engine.task_read(&key.goal_id()).await?.runs.remove(0);
+        assert_eq!(missing.reason.as_deref(), Some("goalMissingOrReplaced"));
+        assert_eq!(engine.dispatch_receipt(&key).await?, DispatchState::Failed);
+        engine.cancel_dispatch(key.clone(), id()).await?;
+        let settled = wait_run(&engine, &key, RunStatus::Cancelled).await?;
+        assert!(settled.completed_at.is_some());
+        assert_eq!(settled.reason.as_deref(), Some("cancelled"));
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::Cancelled
+        );
+
+        // 固定并发顺序：派发已读取旧版本，clear 先提交，随后才取得线程准入门。
+        let (new, _) = request(Some(&thread.id), 500);
+        seed_admission(&engine, &new, None);
+        let create = GoalCreate {
+            request_id: format!("dispatch-{}", new.goal_id()),
+            thread_id: thread.id.clone(),
+            expected_revision: old,
+            objective: "check".into(),
+            model_override: None,
+            interaction_mode: Some(InteractionMode::Headless),
+            infer_limits: false,
+            max_turns: Some(2),
+            max_active_seconds: Some(60),
+            token_budget: Some(500),
+        };
+        assert!(matches!(
+            engine.goal_create(new.owner.clone(), create.clone()).await,
+            Err(Error::Conflict)
+        ));
+        engine
+            .create_goal_inner(new.owner.clone(), create, Some(new.goal_id()))
+            .await?;
+        assert_eq!(engine.dispatch_receipt(&new).await?, DispatchState::Running);
+        assert_eq!(engine.read(&thread.id, true).await?.turns.len(), 2);
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn journal_failure_before_binding_clears_acceptance() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let (key, frozen) = request(None, 500);
+        let journal = dir
+            .path()
+            .join("goals")
+            .join(format!("{}.json", key.goal_id()));
+        std::fs::create_dir_all(&journal)?;
+        assert!(matches!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen.clone(), "/workspace".into())
+                .await,
+            Err(Error::Storage(_))
+        ));
+        assert!(engine.task_list().await.is_empty());
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::NotFound
+        );
+        let receipt = dir
+            .path()
+            .join("desktop")
+            .join(format!("dispatch-{}.json", key.goal_id()));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(receipt)?)?["state"],
+            "not_found"
+        );
+        std::fs::remove_dir(journal)?;
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await?,
+            DispatchState::Running
+        );
+        assert_eq!(engine.threads.read().await.len(), 1);
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bound_task_without_persisted_goal_cannot_start_again() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let thread = engine.create("/workspace".into()).await?;
+        let (key, frozen) = request(Some(&thread.id), 500);
+        seed_admission(&engine, &key, None);
+        let goal: Goal = serde_json::from_value(json!({
+            "id":key.goal_id(),"threadId":thread.id,"status":"active","objective":"check","interactionMode":"headless",
+            "usage":GoalUsage::default(),"settling":false,"waitingForInput":false,"waitingForCapacity":false,"unreportedTurns":0
+        }))?;
+        engine
+            .bind_goal_task(&key.owner, &format!("dispatch-{}", goal.id), &goal)
+            .await?;
+        engine.advance_task(&goal.id).await?;
+        assert_eq!(engine.dispatch_receipt(&key).await?, DispatchState::Failed);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen, thread.cwd)
+                .await?,
+            DispatchState::Failed
+        );
+        engine.cancel_dispatch(key.clone(), id()).await?;
+        wait_run(&engine, &key, RunStatus::Cancelled).await?;
+        assert_eq!(
+            engine.dispatch_receipt(&key).await?,
+            DispatchState::Cancelled
+        );
+        assert!(engine.read(&thread.id, true).await?.turns.is_empty());
+        engine.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dispatch_rejects_symlink_and_oversized_receipt() -> anyhow::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path(), Arc::new(Pending), Limits::default())?;
+        let (key, _) = request(None, 500);
+        seed_admission(&engine, &key, None);
+        let path = dir
+            .path()
+            .join("desktop")
+            .join(format!("dispatch-{}.json", key.goal_id()));
+        let target = dir.path().join("target");
+        fs::rename(&path, &target)?;
+        std::os::unix::fs::symlink(&target, &path)?;
+        assert!(matches!(
+            engine.dispatch_receipt(&key).await,
+            Err(Error::Storage(_))
+        ));
+        fs::remove_file(&path)?;
+        let mut bytes = fs::read(target)?;
+        bytes.resize(1024 * 1024 + 1, b' ');
+        fs::write(path, bytes)?;
+        assert!(matches!(
+            engine.dispatch_receipt(&key).await,
+            Err(Error::Storage(_))
+        ));
+        engine.shutdown().await;
+        Ok(())
     }
 }

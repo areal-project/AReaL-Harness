@@ -219,6 +219,17 @@ impl Snapshot {
     }
 }
 
+fn settle_missing_goal(run: &mut TaskRun, cancelled: bool) {
+    if cancelled && run.workers.iter().all(|w| w.settled) {
+        run.status = RunStatus::Cancelled;
+        run.reason = Some("cancelled".into());
+        run.completed_at = Some(now());
+    } else {
+        run.status = RunStatus::Blocked;
+        run.reason = Some("goalMissingOrReplaced".into());
+    }
+}
+
 fn thread_goal_binding<'a>(
     thread: &'a Thread,
     goal_id: &str,
@@ -891,8 +902,9 @@ impl Engine {
             match action.as_str() {
                 "pause" => task.paused = true,
                 "resume" => {
-                    if task.next_run_at.is_none()
-                        && task.runs.last().is_some_and(|r| r.status.terminal())
+                    if dispatch::is_dispatch_goal(&task.id)
+                        || (task.next_run_at.is_none()
+                            && task.runs.last().is_some_and(|r| r.status.terminal()))
                     {
                         return Err(Error::Conflict);
                     }
@@ -1565,15 +1577,21 @@ impl Engine {
                     .find(|r| r.goal_id.as_deref() == Some(goal_id))
                     .unwrap();
                 if !run.status.terminal() {
-                    run.status = match previous_goal.map(|g| &g.status) {
-                        Some(GoalStatus::Completed) => RunStatus::Completed,
-                        Some(GoalStatus::Failed) => RunStatus::Failed,
-                        _ => RunStatus::Cancelled,
-                    };
                     if let Some(goal) = previous_goal {
                         run.usage = goal.usage.clone();
                     }
-                    run.completed_at = Some(now());
+                    match previous_goal.map(|g| &g.status) {
+                        Some(GoalStatus::Completed) => run.status = RunStatus::Completed,
+                        Some(GoalStatus::Failed) => run.status = RunStatus::Failed,
+                        _ if dispatch::is_dispatch_goal(goal_id) => {
+                            task.paused = true;
+                            settle_missing_goal(run, task.cancelled);
+                        }
+                        _ => run.status = RunStatus::Cancelled,
+                    }
+                    if run.status.terminal() {
+                        run.completed_at = Some(now());
+                    }
                 }
                 for m in &mut task.messages {
                     if m.run_id == run.id && m.status == "pending" {

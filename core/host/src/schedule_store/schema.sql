@@ -222,9 +222,17 @@ CREATE TRIGGER irreversible_cancel BEFORE UPDATE OF cancel_requested ON schedule
 CREATE VIEW active_runs AS SELECT * FROM scheduled_task_runs
   WHERE status IN ('pending','held','dispatching','running','cancelling','unknown_live');
 
-CREATE VIEW eligible_tasks AS SELECT t.* FROM scheduled_tasks t
-  JOIN project_schedule_controls c ON c.project_id=t.logical_project_id
-  WHERE c.suppressed IS NOT 1 AND c.import_blocked=0 AND c.pending_request_id IS NULL
+-- 先比较已用量再扣预留，避免两个大整数相加被 SQLite 提升为浮点数。
+CREATE VIEW task_budgets AS SELECT task_id,
+  CASE WHEN budget_scope='per_run' THEN token_budget
+       WHEN tokens_used>=token_budget THEN 0
+       ELSE max(0,token_budget-tokens_used-reserved_tokens) END AS remaining_budget
+  FROM scheduled_tasks JOIN task_usage_totals USING(task_id);
+
+CREATE VIEW eligible_tasks AS SELECT t.*,b.remaining_budget FROM scheduled_tasks t
+  JOIN task_budgets b ON b.task_id=t.task_id AND b.remaining_budget>0
+  LEFT JOIN project_schedule_controls c ON c.project_id=t.logical_project_id
+  WHERE c.suppressed IS NOT 1 AND coalesce(c.import_blocked,0)=0 AND c.pending_request_id IS NULL
     AND t.delete_requested_at_ms IS NULL AND t.deleted_at_ms IS NULL
     AND t.health_state NOT IN ('orphan','unknown_quarantined');
 

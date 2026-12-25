@@ -27,16 +27,11 @@ pub(super) fn insert(
     status: &str,
 ) -> Result<String> {
     let run = Uuid::new_v4().to_string();
-    // 过渡：到 0.2.0 删，预算枚举迁移后仍保留扣减语义。
-    let cumulative = "cumulative_legacy";
-    let (revision,frozen,budget):(i64,String,i64)=tx.query_row(
+    let (revision,frozen):(i64,String)=tx.query_row(
     "SELECT revision,json_object('owner',owner_principal,'registration',execution_registration_id,
     'objective',objective,'thread',bound_thread_id,'model',json(model_json),'policy',execution_policy,
-    'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'tokenBudget',
-    token_budget-CASE WHEN budget_scope=?2 THEN tokens_used+reserved_tokens ELSE 0 END),
-    token_budget-CASE WHEN budget_scope=?2 THEN tokens_used+reserved_tokens ELSE 0 END
-    FROM scheduled_tasks JOIN task_usage_totals USING(task_id) WHERE task_id=?1",[task,cumulative],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-    ensure!(status != "pending" || budget > 0, "budget exhausted");
+    'maxTurns',max_turns,'maxActiveSeconds',max_active_seconds,'tokenBudget',remaining_budget)
+    FROM eligible_tasks WHERE task_id=?",[task],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let digest = format!("{:x}", Sha256::digest(frozen.as_bytes()));
     tx.execute("INSERT INTO scheduled_task_runs(run_id,task_id,trigger_kind,scheduled_for_s,due_first_s,due_through_s,due_count,status,
     frozen_task_revision,frozen_dispatch_digest,frozen_params_json,host_generation,attempt_token,created_at_ms,completed_at_ms)
@@ -54,7 +49,7 @@ pub(super) fn cancel(
 ) -> Result<bool> {
     // 未写派发意图的 pending 和明确未受理的 held 均没有可能在途的执行。
     let changed=tx.execute("UPDATE scheduled_task_runs SET cancel_requested=1,cancel_request_id=coalesce(cancel_request_id,?),
-      status=CASE WHEN status IN ('pending','held') THEN 'cancelled' ELSE 'cancelling' END,
+      status=CASE WHEN status IN ('pending','held') THEN 'cancelled' WHEN status='unknown_live' THEN 'unknown_live' ELSE 'cancelling' END,
       completed_at_ms=CASE WHEN status IN ('pending','held') THEN ? END
       WHERE task_id=? AND run_id=? AND run_id IN (SELECT run_id FROM active_runs)",params![request,ms,task,run])?;
     prune(tx, task)?;
@@ -68,6 +63,41 @@ pub(super) fn finish_delete(tx: &Transaction<'_>, task: &str, ms: i64) -> Result
 fn prune(tx: &Transaction<'_>, task: &str) -> Result<()> {
     tx.execute("DELETE FROM scheduled_task_runs WHERE run_id IN (SELECT run_id FROM scheduled_task_runs
       WHERE task_id=? AND completed_at_ms IS NOT NULL ORDER BY completed_at_ms DESC,rowid DESC LIMIT -1 OFFSET 200)",[task])?;
+    Ok(())
+}
+
+fn add_usage(tx: &Transaction<'_>, task: &str, usage: &GoalUsage, ms: i64) -> Result<()> {
+    let mut stmt = tx.prepare("SELECT * FROM task_usage_totals WHERE task_id=?")?;
+    let mut rows = stmt.query([task])?;
+    let current = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    // SQLite 的整数加法溢出会静默提升到 REAL，必须在提交用量前逐项检查。
+    let add = |column: &str, delta: u64| -> Result<i64> {
+        let total: i64 = current.get(column)?;
+        total
+            .checked_add(i64::try_from(delta)?)
+            .ok_or_else(|| anyhow::anyhow!("schedule usage overflow: {column}"))
+    };
+    let seconds = current.get::<_, f64>("time_used_seconds")? + usage.time_used_seconds;
+    ensure!(usage.time_used_seconds >= 0.0 && seconds.is_finite());
+    let changed = tx.execute(
+        "UPDATE task_usage_totals SET input_tokens=?,cached_input_tokens=?,output_tokens=?,
+         tokens_used=?,reserved_tokens=?,unknown_requests=?,turns_started=?,time_used_seconds=?,
+         accounting_complete=accounting_complete AND ?,updated_at_ms=? WHERE task_id=?",
+        params![
+            add("input_tokens", usage.input_tokens)?,
+            add("cached_input_tokens", usage.cached_input_tokens)?,
+            add("output_tokens", usage.output_tokens)?,
+            add("tokens_used", usage.tokens_used)?,
+            add("reserved_tokens", usage.reserved_tokens)?,
+            add("unknown_requests", usage.unknown_requests)?,
+            add("turns_started", usage.turns_started)?,
+            seconds,
+            usage.accounting_complete,
+            ms,
+            task,
+        ],
+    )?;
+    ensure!(changed == 1);
     Ok(())
 }
 
@@ -306,33 +336,12 @@ impl ScheduleStore {
             )?;
         }
         if let Some(u) = usage {
-            ensure!(u.time_used_seconds.is_finite() && u.time_used_seconds >= 0.0);
-            let sql="UPDATE task_usage_totals SET input_tokens=input_tokens+?,cached_input_tokens=cached_input_tokens+?,
-             output_tokens=output_tokens+?,tokens_used=tokens_used+?,reserved_tokens=reserved_tokens+?,unknown_requests=unknown_requests+?,
-             time_used_seconds=time_used_seconds+?,turns_started=turns_started+?,accounting_complete=accounting_complete AND ?,updated_at_ms=?
-             WHERE task_id=?";
-            let changed = tx.execute(
-                sql,
-                params![
-                    i64::try_from(u.input_tokens)?,
-                    i64::try_from(u.cached_input_tokens)?,
-                    i64::try_from(u.output_tokens)?,
-                    i64::try_from(u.tokens_used)?,
-                    i64::try_from(u.reserved_tokens)?,
-                    i64::try_from(u.unknown_requests)?,
-                    u.time_used_seconds,
-                    i64::try_from(u.turns_started)?,
-                    u.accounting_complete,
-                    ms,
-                    task
-                ],
-            )?;
-            ensure!(changed == 1);
+            add_usage(&tx, &task, u, ms)?;
         }
         let terminal =
             usage.is_some() || matches!(status, "missed" | "unknown_historical" | "cancelled");
-        tx.execute("UPDATE scheduled_task_runs SET status=?,hold_expires_at_ms=?,completed_at_ms=?,usage_json=? WHERE run_id=?",
-          params![status,hold,terminal.then_some(ms),usage.map(serde_json::to_string).transpose()?,attempt.run])?;
+        tx.execute("UPDATE scheduled_task_runs SET status=?,hold_expires_at_ms=?,started_at_ms=coalesce(started_at_ms,?),completed_at_ms=?,usage_json=? WHERE run_id=?",
+          params![status,hold,(status=="running").then_some(ms),terminal.then_some(ms),usage.map(serde_json::to_string).transpose()?,attempt.run])?;
         if terminal {
             finish_delete(&tx, &task, ms)?;
             prune(&tx, &task)?;

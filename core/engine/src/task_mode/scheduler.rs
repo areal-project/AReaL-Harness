@@ -352,9 +352,16 @@ impl Engine {
                     }
                 } else if !run.status.terminal() {
                     self.edit_task(task_id, |task| {
-                        let run = task.runs.last_mut().unwrap();
-                        run.status = RunStatus::Blocked;
-                        run.reason = Some("goalMissingOrReplaced".into());
+                        let Some(current) = task.runs.last_mut() else {
+                            return;
+                        };
+                        if current.id != run.id
+                            || current.goal_id != run.goal_id
+                            || current.status.terminal()
+                        {
+                            return;
+                        }
+                        settle_missing_goal(current, task.cancelled);
                         task.paused = true;
                     })
                     .await?;

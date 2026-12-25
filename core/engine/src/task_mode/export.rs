@@ -81,19 +81,16 @@ pub fn export_legacy_schedules_readonly(
         "invalid project paths"
     );
     let metadata = fs::symlink_metadata(root)?;
+    // SAFETY: geteuid 无参数，无需访问调用方内存。
+    let owner = unsafe { libc::geteuid() };
     ensure!(
-        metadata.is_dir()
-            && metadata.uid() == unsafe { libc::geteuid() }
-            && root.canonicalize()? == root,
+        metadata.is_dir() && metadata.uid() == owner && root.canonicalize()? == root,
         "untrusted service directory"
     );
     let binding = root.join("service-workspace");
-    let meta = fs::symlink_metadata(&binding)?;
-    ensure!(
-        meta.is_file() && meta.len() <= 65536,
-        "invalid service binding"
-    );
-    let bound: PathBuf = serde_json::from_slice(&fs::read(binding)?)?;
+    let bytes = catalog::read_bounded_file(&binding, 65536)?
+        .ok_or_else(|| invalid("missing service binding"))?;
+    let bound: PathBuf = serde_json::from_slice(&bytes)?;
     ensure!(bound == workspace, "service workspace mismatch");
     let workspace_available = match fs::symlink_metadata(workspace) {
         Ok(meta) => {
@@ -189,6 +186,24 @@ mod tests {
     }
 
     #[test]
+    fn binding_rejects_links_and_oversized_json() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let workspace = root.join("missing");
+        let binding = root.join("service-workspace");
+        let target = root.join("target");
+        let mut bytes = serde_json::to_vec(&workspace)?;
+        fs::write(&target, &bytes)?;
+        std::os::unix::fs::symlink(&target, &binding)?;
+        assert!(export(&root, &workspace).is_err());
+        fs::remove_file(&binding)?;
+        bytes.resize(65537, b' ');
+        fs::write(binding, bytes)?;
+        assert!(export(&root, &workspace).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn full_body_history_receipts_and_exact_usage_without_disk_mutation() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
@@ -207,6 +222,11 @@ mod tests {
           "channelSequence":0,"interactionMode":"interactive","objective":objective,"schedule":{"at":10,"intervalSeconds":10},
           "tokenBudget":500,"model":{"providerId":"p","modelId":"m"},"paused":false,"cancelled":false,"runs":[],"messages":[]}),
         )?;
+        for at in [-1, 253_402_300_800] {
+            let mut invalid = task.clone();
+            invalid.schedule.as_mut().unwrap().at = at;
+            assert!(schedule::Plan::task(&invalid).is_err());
+        }
         let mut hot = new_run(None, 10);
         hot.usage.tokens_used = 400;
         task.runs.push(hot);

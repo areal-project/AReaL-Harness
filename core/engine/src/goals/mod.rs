@@ -268,7 +268,8 @@ impl Engine {
                 || state.compacting
                 || state.thread.parent_thread_id.is_some()
                 || state.thread.goals.goal.is_some()
-                || state.thread.goals.revision != request.expected_revision
+                // 派发在门内检查线程是否空闲，门外读取后旧 Goal 可能已清除。
+                || (!dispatched && state.thread.goals.revision != request.expected_revision)
                 || has_pending(&state.thread)
             {
                 return Err(Error::Conflict);

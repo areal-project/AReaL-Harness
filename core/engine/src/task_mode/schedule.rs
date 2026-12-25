@@ -194,6 +194,7 @@ impl Plan {
     pub(super) fn task(task: &Task) -> Result<Self> {
         match (&task.schedule, &task.schedule_v2) {
             (Some(old), None) => {
+                timestamp(old.at)?;
                 interval(old.interval_seconds.unwrap_or(1))?;
                 Ok(Self {
                     rule: old
