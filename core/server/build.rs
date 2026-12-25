@@ -40,7 +40,8 @@ fn is_source_input_path(path: &str) -> bool {
             || path.ends_with(".js")
             || path.ends_with(".md")
             || path.ends_with(".txt")
-            || path.ends_with(".json"))
+            || path.ends_with(".json")
+            || path.ends_with(".sql"))
 }
 
 fn is_hex64(value: &str) -> bool {

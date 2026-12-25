@@ -37,6 +37,7 @@ pub use task_mode::{
     read_published_task_channel, read_published_task_detail, read_published_task_run,
     read_published_task_runs,
 };
+pub use task_mode::{dispatch, export::*, schedule};
 mod execution_trace;
 pub mod tools;
 mod trajectory;

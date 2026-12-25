@@ -1847,3 +1847,56 @@ impl Snapshot {
         Ok(run)
     }
 }
+
+impl Snapshot {
+    pub(super) fn export_receipts(&self) -> Result<Vec<RequestReceipt>> {
+        let mut receipts = Vec::new();
+        for (&slot, head) in &self.catalog.receipts {
+            self.visit_index::<RequestReceipt>(
+                head,
+                None,
+                |_| Ok(()),
+                |row, k| {
+                    if receipt_key(&row.identity, &row.method, &row.request_id) != k
+                        || bucket(k) != slot
+                    {
+                        return Err(storage("receipt index identity mismatch"));
+                    }
+                    receipts.push(row.clone());
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(receipts)
+    }
+
+    /// 逐项解析目录头，单个坏头不影响同源其他项目任务。
+    pub(super) fn export_body(&mut self, k: &str, value: Value) -> Result<Task> {
+        let head: TaskHead = serde_json::from_value(value).map_err(storage)?;
+        let mut task = self.load_body(k, &head).map_err(storage)?;
+        task.archived_run_count = head.archived_count;
+        task.run_count = head
+            .archived_count
+            .checked_add(task.runs.len() as u64)
+            .ok_or_else(|| storage("run count overflow"))?;
+        task.runs_complete = head.archived_count == 0;
+        self.catalog.tasks.insert(k.to_owned(), head);
+        Ok(task)
+    }
+
+    pub(super) fn export_history(&self, id: &str) -> Result<(Vec<TaskRun>, Vec<ChannelMessage>)> {
+        let mut history = Vec::new();
+        self.visit_history(id, |segment| {
+            history.push((segment.runs.clone(), segment.messages.clone()));
+            Ok(())
+        })?;
+        history.reverse();
+        let mut runs = vec![];
+        let mut messages = vec![];
+        for (segment, channel) in history {
+            runs.extend(segment);
+            messages.extend(channel);
+        }
+        Ok((runs, messages))
+    }
+}

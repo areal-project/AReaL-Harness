@@ -16,7 +16,7 @@ from pathlib import Path
 
 UNKNOWN_NOGIT_HASH = "unknown-nogit"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json")
+_CORE_RUNTIME_EXTENSIONS = (".py", ".js", ".md", ".txt", ".json", ".sql")
 _EXACT_SOURCE_INPUTS = frozenset(
     {
         "rust-toolchain.toml",

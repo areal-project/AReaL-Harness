@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+chrono-tz.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

@@ -2,7 +2,9 @@
 mod catalog;
 mod channel;
 mod create;
+pub mod dispatch;
 mod draft;
+pub mod export;
 pub use catalog::{
     PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
     read_published_task_channel, read_published_task_detail, read_published_task_run,
@@ -20,7 +22,7 @@ pub(crate) use schedule_tools::definitions as schedule_tool_definitions;
 mod desktop_schedules_tests;
 
 mod overview;
-mod schedule;
+pub mod schedule;
 mod scheduler;
 mod workers;
 use super::*;
@@ -92,6 +94,7 @@ struct ScheduleHost {
 }
 
 pub(crate) struct Tasks {
+    dispatch_gate: Mutex<()>,
     state: Mutex<Snapshot>,
     creation: create::TaskCreation,
     pub(crate) directory: directory::OwnerDirectory,
@@ -121,6 +124,7 @@ impl Tasks {
             hosts: Mutex::new(BTreeMap::new()),
             desktop_tools: Mutex::new(BTreeMap::new()),
             dispatching: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            dispatch_gate: Mutex::new(()),
             state: Mutex::new(state),
             events: broadcast::channel(256).0,
             changed: Arc::new(tokio::sync::Notify::new()),
@@ -212,6 +216,17 @@ impl Snapshot {
                 }
             }
         }
+    }
+}
+
+fn settle_missing_goal(run: &mut TaskRun, cancelled: bool) {
+    if cancelled && run.workers.iter().all(|w| w.settled) {
+        run.status = RunStatus::Cancelled;
+        run.reason = Some("cancelled".into());
+        run.completed_at = Some(now());
+    } else {
+        run.status = RunStatus::Blocked;
+        run.reason = Some("goalMissingOrReplaced".into());
     }
 }
 
@@ -887,8 +902,9 @@ impl Engine {
             match action.as_str() {
                 "pause" => task.paused = true,
                 "resume" => {
-                    if task.next_run_at.is_none()
-                        && task.runs.last().is_some_and(|r| r.status.terminal())
+                    if dispatch::is_dispatch_goal(&task.id)
+                        || (task.next_run_at.is_none()
+                            && task.runs.last().is_some_and(|r| r.status.terminal()))
                     {
                         return Err(Error::Conflict);
                     }
@@ -1561,15 +1577,21 @@ impl Engine {
                     .find(|r| r.goal_id.as_deref() == Some(goal_id))
                     .unwrap();
                 if !run.status.terminal() {
-                    run.status = match previous_goal.map(|g| &g.status) {
-                        Some(GoalStatus::Completed) => RunStatus::Completed,
-                        Some(GoalStatus::Failed) => RunStatus::Failed,
-                        _ => RunStatus::Cancelled,
-                    };
                     if let Some(goal) = previous_goal {
                         run.usage = goal.usage.clone();
                     }
-                    run.completed_at = Some(now());
+                    match previous_goal.map(|g| &g.status) {
+                        Some(GoalStatus::Completed) => run.status = RunStatus::Completed,
+                        Some(GoalStatus::Failed) => run.status = RunStatus::Failed,
+                        _ if dispatch::is_dispatch_goal(goal_id) => {
+                            task.paused = true;
+                            settle_missing_goal(run, task.cancelled);
+                        }
+                        _ => run.status = RunStatus::Cancelled,
+                    }
+                    if run.status.terminal() {
+                        run.completed_at = Some(now());
+                    }
                 }
                 for m in &mut task.messages {
                     if m.run_id == run.id && m.status == "pending" {

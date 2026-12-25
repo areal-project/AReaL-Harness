@@ -93,8 +93,7 @@ pub fn read_published_task_catalog(
     })
 }
 
-fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
-    use std::os::unix::fs::OpenOptionsExt;
+pub(super) fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
     let desktop = root.join("desktop");
     match std::fs::symlink_metadata(&desktop) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
@@ -104,10 +103,15 @@ fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
         }
         Err(error) => return Err(Error::Storage(error.to_string())),
     }
+    read_bounded_file(&desktop.join("task-mode.json"), MAX_BYTES)
+}
+
+pub(super) fn read_bounded_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+    use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(desktop.join("task-mode.json"));
+        .open(path);
     let file = match file {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -116,14 +120,14 @@ fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
         Err(error) => return Err(Error::Storage(error.to_string())),
     };
     let metadata = file.metadata().map_err(|e| Error::Storage(e.to_string()))?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
+    if !metadata.is_file() || metadata.len() > limit as u64 {
         return Err(Error::Storage("task store exceeds capacity".into()));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| Error::Storage(e.to_string()))?;
-    if bytes.len() > MAX_BYTES {
+    if bytes.len() > limit {
         return Err(Error::Storage("task store exceeds capacity".into()));
     }
     Ok(Some(bytes))

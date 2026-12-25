@@ -38,9 +38,9 @@ native-tests = ["test-support"]
 
 [dependencies]
 rquickjs = "=0.15.0"
-rusqlite = { version = "=0.41.0", features = ["bundled"] }
+rusqlite.workspace = true
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
-chrono-tz = "=0.10.4"
+chrono-tz.workspace = true
 url.workspace = true
 areal-runtime-fs = { path = "../../runtime/fs-helper" }
 areal-plugins.workspace = true
