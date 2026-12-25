@@ -214,7 +214,7 @@
       "title": "内容阅读验收覆盖流式正文中的未闭合公式和围栏、流结束后的阅读状态，以及查看失败时的反馈和恢复",
       "owner": "clients/gui/design-system/content-system.md#最小落地顺序与验收",
       "strength": "must",
-      "textSha256": "3062adcd83da2d0d73e41149ae237f44c45d1126931b233a1b7acb27ceedf754"
+      "textSha256": "168b84f193ad0bece4eb0f9f19df9776391e186b30cba1e5f88d34cae8949e86"
     },
     {
       "id": "R-CONVERSATION-028",
@@ -1824,7 +1824,7 @@
       "title": "对话时间线以 Core 的 commentary / final_answer 为边界，不按文字内容猜测思考或工具事件",
       "owner": "clients/gui/renderer/src/Messages.md#对话信息流",
       "strength": "default",
-      "textSha256": "8d7f3d59acc899b9cbcb8226511f2b27bd44a041f549210f09b010f1cf3e7cb0"
+      "textSha256": "52817d906a26ac354a5ae39c492a6504054092c4e3b56643aa918c4ed3c90fa8"
     },
     {
       "id": "CONV-STATUS-01",
