@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect } from "../.././core-ws-client.mjs";
+import { connect } from "../../../scripts/core-ws-client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";

@@ -659,7 +659,7 @@ export async function nativeCoreProject(
   } = {},
 ) {
   const { createServer } = await import("node:http");
-  const { connect } = await import("../.././core-ws-client.mjs");
+  const { connect } = await import("../../../scripts/core-ws-client.mjs");
   const { respondToSessionName } = await import("../../../scripts/model-fixture.mjs");
   const root = fixture.evidence.root;
   const workspace = join(root, "Project"),

@@ -228,7 +228,14 @@ LINUX_INTEGRATION_SHARDS = [
     {
         "shard": "extended",
         "id": "linux-integration:extended",
-        "command": ["make", "-k", "-j2", "harness-smoke-extended", "release-soak"],
+        "command": [
+            "make",
+            "-k",
+            "-j2",
+            "harness-smoke-extended",
+            "release-soak",
+            "packaged-workgroup-smoke",
+        ],
         "items": ["linux-integration:extended"],
     },
     {

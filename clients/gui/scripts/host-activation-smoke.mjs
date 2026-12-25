@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { connect } from "../.././core-ws-client.mjs";
+import { connect } from "../../../scripts/core-ws-client.mjs";
 import { HostClient } from "@areal/client/node";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 

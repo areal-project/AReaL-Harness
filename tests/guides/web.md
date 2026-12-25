@@ -11,9 +11,8 @@
 3. 真实 Host 提供的页面：
    - `pnpm --dir clients/gui test:shared-host-consumers`
    - 用 Playwright 打开 Host 提供的 App（本机 WebSocket，gui-read-v1/gui-write-v1）。环境已预装 Chromium，`require('playwright')` 可直接用。
-4. 远程网页：
-   - `test:remote-static`、`test:remote-relay`、`test:remote-pairing-e2e`、`test:remote-session-e2e`、`test:remote-gui-e2e`
-   - 共享界面开关：在 `remote.html` 里设 `localStorage areal.oneProtocol.sharedUi=1` 后重开。连上后旧页面隐藏，断线时旧页面负责重连。
+4. 远程传输：
+   - `test:remote-relay`、`test:relay-service`、`test:remote-gui-quit`（独立静态 `remote.html` PWA 壳已退役，Direct/Relay 均为纯传输端点）。
 
 ## 规则
 

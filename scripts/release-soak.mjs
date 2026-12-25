@@ -27,11 +27,18 @@ async function fixture() {
       const request = JSON.parse(text);
       if (respondToSessionName(request, res)) return;
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      res.end(
+      const bytes = Buffer.from(
         `data: ${JSON.stringify({
           choices: [
-            { index: 0, delta: { content: "完成：" + request.model }, finish_reason: "stop" },
+            { index: 0, delta: { content: "完成：" + request.model }, finish_reason: null },
           ],
+        })}\n\n`,
+      );
+      for (let i = 0; i < bytes.length; i += 7) res.write(bytes.subarray(i, i + 7));
+      res.end(
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 4 },
         })}\n\ndata: [DONE]\n\n`,
       );
     } catch (error) {

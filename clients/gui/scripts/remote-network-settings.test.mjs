@@ -287,8 +287,8 @@ test("relay enrollment retains failed input and invitations render QR images in 
     await page.waitForFunction(
       () => document.querySelector(".remote-invitation img")?.naturalWidth > 0,
     );
-    assert.match(await page.getByRole("dialog").innerText(), /仅供这台电脑的浏览器使用/);
-    assert.match(await page.getByRole("dialog").innerText(), /正在等待本机浏览器/);
+    assert.match(await page.getByRole("dialog").innerText(), /本机直连无法从外部手机打开/);
+    assert.match(await page.getByRole("dialog").innerText(), /正在等待本机客户端/);
     await page.getByRole("button", { name: "关闭弹窗" }).click();
     await page.evaluate(() => {
       window.enrollmentSucceeds = true;

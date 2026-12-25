@@ -663,7 +663,6 @@
     "renderer/src/prompt-editor/useComposerToolbarFit.ts": 113,
     "renderer/src/prompt-editor/usePromptEditorDragState.ts": 115,
     "renderer/src/recoveryPresentation.ts": 81,
-    "renderer/src/remote/RemoteWorkbench.tsx": 591,
     "renderer/src/remote/remote.css": 156,
     "renderer/src/reviewComments.ts": 146,
     "renderer/src/services.ts": 150,

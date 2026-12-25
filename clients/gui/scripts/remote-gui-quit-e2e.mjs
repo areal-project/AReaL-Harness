@@ -1,4 +1,3 @@
-import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { desktopBridge } from "./support/desktop-fixture.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -7,12 +6,10 @@ import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import {
   selectRemoteTransport,
-  requireBrowserTransport,
   startConformanceTransport,
 } from "./remote-conformance-transport.mjs";
 const relayProtocol = process.env.AREAL_RC13_MODE === "relay-protocol";
 const transport = selectRemoteTransport(relayProtocol ? "relay" : undefined);
-if (!relayProtocol) await requireBrowserTransport(transport, "remote-gui-quit-e2e");
 import assert from "node:assert/strict";
 import { selectConversation, captureSmokeFailure } from "./smoke-navigation.mjs";
 import { createRequire } from "node:module";
@@ -111,20 +108,20 @@ async function run() {
     status: "failed",
     scratch,
     checks,
-    clientSurface: relayProtocol ? "production-RemoteConnection-protocol" : "production-PWA",
+    clientSurface: "production-RemoteConnection-protocol",
     transport,
-    excludes: relayProtocol ? ["PWA browser TLS", "physical phone"] : ["Relay", "physical phone"],
+    excludes: relayProtocol ? ["physical phone"] : ["Relay", "physical phone"],
     cleanup: [],
     summaryRequests: 0,
     fixture: {
       nextPromptSuggestions: false,
-      scope: "isolated GUI profile and PWA localStorage",
+      scope: "isolated GUI profile and production RemoteConnection protocol client",
       reason:
         "Only original Solve approval/completion and separate session Summary are model requests in this fixture",
     },
     visualEvidence: [],
     providerStages: stages,
-    coreRpcDispatchCount: "not observable through public GUI/PWA interfaces",
+    coreRpcDispatchCount: "not observable through public GUI/Remote interfaces",
   };
   const server = createServer(async (request, response) => {
     try {
@@ -300,7 +297,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       ? { safeStorageService: keychainService, hostVaultService: hostService }
       : { hostVaultDirectory: join(env.AREAL_HARNESS_SERVICE_HOME, "host/vault") }),
   };
-  let app, page, browser, remote, projectId, threadId, adapter, child, reconnectProtocol;
+  let app, page, projectId, threadId, adapter, child, reconnectProtocol;
   let protocol, protocolSocket, protocolReady, protocolSnapshot;
   const protocolEvents = [];
   report.protocolEvents = protocolEvents;
@@ -399,15 +396,26 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     report.instanceDoctors.push(actual);
     await writeFile(join(scratch, `doctor-${child.pid}.json`), JSON.stringify(actual, null, 2));
   };
-  const quit = async () => {
+  const quit = async (stop = false) => {
     const pid = child.pid;
     const closed = page.waitForEvent("close", { timeout: 60000 });
-    report.cleanup.push({ kind: "application quit requested", pid });
+    report.cleanup.push({
+      kind: stop ? "explicit stop and quit requested" : "application quit requested",
+      pid,
+    });
     await app
-      .evaluate(({ app }) => {
-        globalThis.responses = [1];
+      .evaluate(({ app, Menu }, stopHost) => {
+        globalThis.responses = stopHost ? [1] : [];
+        if (stopHost) {
+          const item = Menu.getApplicationMenu().items[0].submenu.items.find(
+            (entry) => entry.id === "host-stop-and-quit",
+          );
+          if (!item) throw new Error("Missing host-stop-and-quit menu");
+          item.click();
+          return;
+        }
         app.quit();
-      })
+      }, stop)
       .catch((error) => {
         if (!/closed|destroyed|Target/.test(error.message)) throw error;
       });
@@ -577,115 +585,100 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     }
     await button("添加设备").click();
     const invite = await page.getByRole("textbox", { name: "配对链接", exact: true }).inputValue();
-    if (relayProtocol) {
-      const { RemoteConnection } = await import(
-        pathToFileURL(join(gui, "packages/remote-client/src/index.mjs"))
-      );
-      const { createIdentity } = await import(
-        pathToFileURL(join(gui, "packages/remote/src/channel.mjs"))
-      );
-      report.protocolSources = Object.fromEntries(
-        await Promise.all(
-          [
-            "packages/remote-client/src/connection.mjs",
-            "packages/remote/src/channel.mjs",
-            "packages/remote/src/wire.mjs",
-          ].map(async (name) => [name, digest(await readFile(join(gui, name)))]),
-        ),
-      );
-      const WebSocket = require("ws");
-      const locator = new URL(invite);
-      const fragment = new URLSearchParams(locator.hash.slice(1));
-      const identity = await createIdentity();
-      reconnectProtocol = async (pairing) => {
-        protocolSocket = new WebSocket(
-          locator.origin.replace(/^https:/, "wss:") + "/remote/socket",
-          {
-            origin: locator.origin,
-            ca: await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS),
-          },
-        );
-        protocol = new RemoteConnection({
-          socket: protocolSocket,
-          identity,
-          host: fragment.get("host"),
-          room: fragment.get("room"),
-          hello: {
-            displayName: "RC13 Relay protocol phone",
-            clientKind: "ios",
-            ...(pairing ? { inviteSecret: fragment.get("invite") } : {}),
-          },
-          isCurrent: () => true,
-          onClose() {
-            report.protocolDisconnected = true;
-          },
+    const { RemoteConnection } = await import(
+      pathToFileURL(join(gui, "packages/remote-client/src/index.mjs"))
+    );
+    const { createIdentity } = await import(
+      pathToFileURL(join(gui, "packages/remote/src/channel.mjs"))
+    );
+    report.protocolSources = Object.fromEntries(
+      await Promise.all(
+        [
+          "packages/remote-client/src/connection.mjs",
+          "packages/remote/src/channel.mjs",
+          "packages/remote/src/wire.mjs",
+        ].map(async (name) => [name, digest(await readFile(join(gui, name)))]),
+      ),
+    );
+    const WebSocket = require("ws");
+    const locator = new URL(invite);
+    const fragment = new URLSearchParams(locator.hash.slice(1));
+    const identity = await createIdentity();
+    if (!relayProtocol) {
+      assert.equal((await fetch(locator.origin + "/")).status, 404, "Direct root serves no PWA");
+      assert.equal((await fetch(locator.origin + "/health")).status, 200, "Direct health ready");
+      const rejectedOrigin = await new Promise((resolve) => {
+        const bad = new WebSocket(locator.origin.replace(/^http/, "ws") + "/remote/socket", {
+          origin: "https://untrusted.invalid",
         });
-        protocolReady = protocol.connect({
-          onHandshake() {},
-          onReady(ready) {
-            report.protocolReady = ready;
-          },
-          onSession(event) {
-            protocolEvents.push({
-              event: event.event,
-              sequence: event.sequence,
-              subscriptionId: event.subscriptionId,
-            });
-            if (event.snapshot) protocolSnapshot = event.snapshot;
-          },
+        bad.once("unexpected-response", (_req, res) => {
+          res.resume();
+          resolve(res.statusCode);
         });
-        return protocolReady;
-      };
-      protocolReady = reconnectProtocol(true);
-      protocolReady.catch(() => {});
-      await until(
-        async () => (await call("remoteControl", { operation: "status" })).pending.length === 1,
-        "production Relay pairing pending",
-      );
-    } else {
-      browser = await launchTestChromium({
-        executablePath:
-          process.env.AREAL_CHROME_EXECUTABLE ||
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        headless: true,
+        bad.once("open", () => {
+          bad.terminate();
+          resolve(101);
+        });
+        bad.once("error", () => resolve(0));
       });
-      remote = await browser.newPage();
-      await remote.addInitScript(() => {
-        const key = "areal-gui:application-preferences";
-        const prefs = JSON.parse(localStorage.getItem(key) || "{}");
-        localStorage.setItem(key, JSON.stringify({ ...prefs, nextPromptSuggestions: false }));
-      });
-      await remote.goto(invite);
-      await remote.getByLabel("记住此设备", { exact: false }).check();
-      await remote.getByRole("button", { name: "连接电脑", exact: true }).click();
-      await remote
-        .getByRole("status")
-        .getByText(/等待桌面确认/)
-        .waitFor();
+      assert.equal(rejectedOrigin, 404, "Direct socket rejects mismatched Origin");
+      checks.push("Direct listener serves transport-only 404 on / and rejects mismatched Origin");
     }
+    const relayCa = relayProtocol
+      ? await readFile(conformance.childEnv.NODE_EXTRA_CA_CERTS)
+      : undefined;
+    reconnectProtocol = async (pairing) => {
+      protocolSocket = new WebSocket(
+        locator.origin.replace(/^http/, "ws") + "/remote/socket",
+        relayProtocol ? { origin: locator.origin, ca: relayCa } : { origin: locator.origin },
+      );
+      protocol = new RemoteConnection({
+        socket: protocolSocket,
+        identity,
+        host: fragment.get("host"),
+        room: relayProtocol ? fragment.get("room") : null,
+        hello: {
+          displayName: relayProtocol ? "RC13 Relay protocol phone" : "RC13 Direct protocol client",
+          clientKind: "ios",
+          ...(pairing ? { inviteSecret: fragment.get("invite") } : {}),
+        },
+        isCurrent: () => true,
+        onClose() {
+          report.protocolDisconnected = true;
+        },
+      });
+      protocolReady = protocol.connect({
+        onHandshake() {},
+        onReady(ready) {
+          report.protocolReady = ready;
+        },
+        onSession(event) {
+          protocolEvents.push({
+            event: event.event,
+            sequence: event.sequence,
+            subscriptionId: event.subscriptionId,
+          });
+          if (event.snapshot) protocolSnapshot = event.snapshot;
+        },
+      });
+      return protocolReady;
+    };
+    protocolReady = reconnectProtocol(true);
+    protocolReady.catch(() => {});
+    await until(
+      async () => (await call("remoteControl", { operation: "status" })).pending.length === 1,
+      relayProtocol ? "production Relay pairing pending" : "production Direct pairing pending",
+    );
     const pending = (await call("remoteControl", { operation: "status" })).pending;
     assert.equal(pending.length, 1);
     const approval = page.getByRole("group", { name: `确认设备 ${pending[0].id}`, exact: true });
     await approval.getByLabel("workspace", { exact: true }).check();
     await approval.getByRole("radio", { name: "可操作", exact: true }).check();
     await dump(page, "pair-pending-gui", approval);
-    if (!relayProtocol)
-      await dump(
-        remote,
-        "pair-pending-pwa",
-        remote.getByRole("status").filter({ hasText: /等待桌面确认/ }),
-      );
     await approval.getByRole("button", { name: "允许连接", exact: true }).click();
-    if (relayProtocol) await protocolReady;
-    else {
-      await remote
-        .getByRole("status")
-        .getByText(/已连接/)
-        .waitFor();
-    }
+    await protocolReady;
     await page.getByRole("textbox", { name: "配对链接", exact: true }).waitFor({ state: "hidden" });
     await dump(page, "pair-approved-gui");
-    if (!relayProtocol) await dump(remote, "pair-approved-pwa");
     await button("返回应用").click();
     const interaction = await until(
       async () =>
@@ -754,24 +747,16 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       };
       return review;
     };
-    if (relayProtocol) {
-      const opened = await protocol.request({
-        method: "session.open",
-        context: { projectId },
-        params: { threadId },
-      });
-      protocolSnapshot = opened.snapshot;
-      await readProtocolReview();
-    } else {
-      await remote.getByTestId(`task-item-${threadId}`).click();
-      const pendingTurn = remote.locator(`[data-turn-id="${turnId}"]`);
-      await pendingTurn.getByText("approved.txt", { exact: true }).first().waitFor();
-      await remote.getByRole("button", { name: "允许一次", exact: true }).waitFor();
-    }
+    const opened = await protocol.request({
+      method: "session.open",
+      context: { projectId },
+      params: { threadId },
+    });
+    protocolSnapshot = opened.snapshot;
+    await readProtocolReview();
     assert.equal(await exists(join(workspace, "approved.txt")), false);
     assert.deepEqual(stages, ["approval"]);
     await dump(page, "before-window-close-original-pending-gui");
-    if (!relayProtocol) await dump(remote, "before-window-close-reviewed-approval-pwa");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
     await until(
       () =>
@@ -787,79 +772,67 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     checks.push(
       "window close preserves production Host identity and generation and original Core generation with approval pending",
     );
-    if (relayProtocol) {
-      const review = await readProtocolReview();
-      const commandId = randomUUID();
-      report.protocolCommand = {
-        commandId,
+    const review = await readProtocolReview();
+    const commandId = randomUUID();
+    report.protocolCommand = {
+      commandId,
+      method: "interaction.respond",
+      threadId,
+      turnId,
+      interactionId: interaction.requestId,
+      submissions: 0,
+    };
+    await writeFile(
+      join(scratch, "remote-original-command.json"),
+      JSON.stringify(report.protocolCommand, null, 2),
+    );
+    report.protocolCommand.submissions++;
+    try {
+      report.protocolCommand.result = await protocol.request({
         method: "interaction.respond",
-        threadId,
-        turnId,
-        interactionId: interaction.requestId,
-        submissions: 0,
-      };
-      await writeFile(
-        join(scratch, "relay-original-command.json"),
-        JSON.stringify(report.protocolCommand, null, 2),
-      );
-      report.protocolCommand.submissions++;
-      try {
-        report.protocolCommand.result = await protocol.request({
-          method: "interaction.respond",
-          commandId,
-          context: {
-            projectId,
-            gatewayGeneration: report.protocolReady.gatewayGeneration,
-            grantRevision: report.protocolReady.grantRevision,
-            serviceGeneration: report.coreGeneration,
-          },
-          params: {
-            threadId,
-            turnId,
-            interactionId: interaction.requestId,
-            argumentsDigest: review.argumentsDigest,
-            reviewToken: review.reviewToken,
-            decision: "allowOnce",
-          },
-        });
-      } catch (error) {
-        report.protocolCommand.responseError = { code: error.code, message: error.message };
-      }
-      await until(async () => {
-        const original = await protocol.request({
-          method: "command.read",
-          context: { projectId },
-          params: { commandId },
-        });
-        report.protocolCommand.receipt = original;
-        if (original.admissionState === "rejected")
-          throw new Error("Original Relay approval rejected");
-        return original.admissionState === "accepted";
-      }, "original Relay approval receipt without replay");
-      assert.equal(report.protocolCommand.submissions, 1);
-      await until(
-        () => protocolSnapshot?.turns.find((turn) => turn.id === turnId)?.status === "completed",
-        "original Relay Turn completed",
-      );
-      assert.deepEqual(
-        protocolSnapshot.turns.map((turn) => turn.id),
-        [turnId],
-      );
-      const remoteUserMessage = protocolSnapshot.turns[0].items.find(
-        (item) => item.type === "userMessage",
-      );
-      assert.ok(remoteUserMessage.preview.includes(prompt));
-    } else {
-      const pendingTurn = remote.locator(`[data-turn-id="${turnId}"]`);
-      await remote.getByRole("button", { name: "允许一次", exact: true }).click();
-      await until(
-        async () => (await pendingTurn.getAttribute("data-turn-status")) === "completed",
-        "original remote turn completed",
-      );
-      assert.equal(await remote.locator("section[data-turn-id]").count(), 1);
-      await remote.getByRole("button", { name: "已发送的 1 个评论", exact: true }).click();
-      await remote.getByText("Remote structured review comment", { exact: true }).waitFor();
+        commandId,
+        context: {
+          projectId,
+          gatewayGeneration: report.protocolReady.gatewayGeneration,
+          grantRevision: report.protocolReady.grantRevision,
+          serviceGeneration: report.coreGeneration,
+        },
+        params: {
+          threadId,
+          turnId,
+          interactionId: interaction.requestId,
+          argumentsDigest: review.argumentsDigest,
+          reviewToken: review.reviewToken,
+          decision: "allowOnce",
+        },
+      });
+    } catch (error) {
+      report.protocolCommand.responseError = { code: error.code, message: error.message };
     }
+    await until(async () => {
+      const original = await protocol.request({
+        method: "command.read",
+        context: { projectId },
+        params: { commandId },
+      });
+      report.protocolCommand.receipt = original;
+      if (original.admissionState === "rejected")
+        throw new Error("Original remote approval rejected");
+      return original.admissionState === "accepted";
+    }, "original remote approval receipt without replay");
+    assert.equal(report.protocolCommand.submissions, 1);
+    await until(
+      () => protocolSnapshot?.turns.find((turn) => turn.id === turnId)?.status === "completed",
+      "original remote Turn completed",
+    );
+    assert.deepEqual(
+      protocolSnapshot.turns.map((turn) => turn.id),
+      [turnId],
+    );
+    const remoteUserMessage = protocolSnapshot.turns[0].items.find(
+      (item) => item.type === "userMessage",
+    );
+    assert.ok(remoteUserMessage.preview.includes(prompt));
     assert.equal(await readFile(join(workspace, "approved.txt"), "utf8"), effect);
     assert.deepEqual(stages, ["approval", "completion"]);
     assert.deepEqual(modelErrors, []);
@@ -876,9 +849,8 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     checks.push(
       relayProtocol
         ? "Relay protocol allowOnce after window close completes the original turn and filesystem effect"
-        : "PWA allowOnce after window close completes the original turn and filesystem effect",
+        : "Direct protocol allowOnce after window close completes the original turn and filesystem effect",
     );
-    if (!relayProtocol) await dump(remote, "window-closed-original-completed-pwa");
     await app.evaluate(({ app }) => app.emit("activate"));
     await until(async () => project(await state())?.state?.connected, "reopened GUI connected");
     await call("open", { projectId, threadId });
@@ -963,7 +935,7 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       );
       return !status.busy && !status.activeCommands && !status.starting && !status.providerUpdating;
     }, "service settled");
-    await quit();
+    await quit(true);
     const stop = await json(join(env.AREAL_HARNESS_SERVICE_HOME, "host/stop.json"));
     assert.equal(stop.generation, adapter.generation);
     assert.equal(stop.hostId, adapter.hostId);
@@ -988,40 +960,31 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
       async () => !(await exists(descriptorPath)) && !alive(adapter.pid),
       "Host stopped and descriptor removed",
     );
-    if (relayProtocol)
-      await until(() => protocol.closed, "production Relay client disconnected after Host stop");
-    else {
-      await remote.locator('body[data-connection="disconnected"]').waitFor();
-    }
+    await until(() => protocol.closed, "production Remote client disconnected after Host stop");
     await launch();
     const next = await json(descriptorPath);
     assert.notEqual(next.generation, adapter.generation);
     assert.equal(next.hostId, adapter.hostId);
-    if (relayProtocol) {
-      await reconnectProtocol(false);
-      const activation = await protocol.request({
-        method: "project.activate",
-        context: { projectId },
-        params: {},
-      });
-      assert.notEqual(activation.state, "blocked");
-      await until(async () => {
-        const catalog = await protocol.request({ method: "project.list", params: {} });
-        return catalog.projects.some(
-          (project) => project.projectId === projectId && project.connectionState === "online",
-        );
-      }, "original remote project ready on successor Host");
-      const opened = await protocol.request({
-        method: "session.open",
-        context: { projectId },
-        params: { threadId },
-      });
-      assert.equal(opened.snapshot.turns[0].id, turnId);
-    } else {
-      await remote.locator('body[data-connection="connected"]').waitFor({ timeout: 60000 });
-      await remote.getByTestId(`task-item-${threadId}`).click();
-      await remote.locator(`[data-turn-id="${turnId}"][data-turn-status="completed"]`).waitFor();
-    }
+    await reconnectProtocol(false);
+    const activation = await protocol.request({
+      method: "project.activate",
+      context: { projectId },
+      params: {},
+    });
+    assert.notEqual(activation.state, "blocked");
+    await until(async () => {
+      const catalog = await protocol.request({ method: "project.list", params: {} });
+      return catalog.projects.some(
+        (project) => project.projectId === projectId && project.connectionState === "online",
+      );
+    }, "original remote project ready on successor Host");
+    const openedAfterRelaunch = await protocol.request({
+      method: "session.open",
+      context: { projectId },
+      params: { threadId },
+    });
+    assert.equal(openedAfterRelaunch.snapshot.turns[0].id, turnId);
+    assert.equal(openedAfterRelaunch.snapshot.turns[0].status, "completed");
     assert.deepEqual(stages, ["approval", "completion"]);
     assert.deepEqual(modelErrors, []);
     checks.push(
@@ -1032,7 +995,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     report.error = error.message.replace(/#(?:host|invite)=[^\s"']+/g, "#[redacted]");
     report.modelErrors = modelErrors;
     if (page) await captureSmokeFailure(page, scratch, error);
-    if (remote) await dump(remote, "failure-pwa").catch(() => {});
     process.exitCode = report.status === "blocked" ? 2 : 1;
   } finally {
     // 失败时保留独占 scratch 与 PID 供人工恢复，绝不强杀未知或未结算工作。
@@ -1043,11 +1005,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
         process.exitCode = 1;
       });
     protocolSocket?.terminate();
-    await browser?.close().catch((error) => {
-      report.browserCleanupError = error.message;
-      report.status = "failed";
-      process.exitCode = 1;
-    });
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     let hostStopped = false;

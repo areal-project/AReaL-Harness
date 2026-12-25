@@ -106,13 +106,13 @@ A Serve failure never switches to Funnel or Relay automatically. Public transiti
 
 ## G3. Relay build/deployment boundary
 
-The deployment contains TLS reverse proxy, static PWA and a single Relay instance, potentially on one server/domain. SQLite persists only Host enrollment and invitation consumption, not conversations, code or model secrets. No Redis, task queue, cluster scheduler or business database is required.
+The deployment contains a TLS reverse proxy and a single transport-only Relay instance, potentially on one server/domain. SQLite persists only Host enrollment and invitation consumption, not conversations, code or model secrets. No Redis, task queue, cluster scheduler or business database is required.
 
-Public routes are `/` for built assets, `/remote/socket` for WebSocket, `/healthz` for nonsensitive health and rate-limited `/enroll` for one-use Host registration. Administrative operations are server-local CLI actions, not a public admin UI. Apply TLS, body limits and redacted logs throughout.
+Public routes are `/remote/socket` for WebSocket, `/healthz` for nonsensitive health and rate-limited `/enroll` for one-use Host registration; `/` and unknown HTTP paths return 404 (no static PWA is served). Administrative operations are server-local CLI actions, not a public admin UI. Apply TLS, body limits and redacted logs throughout.
 
-See the [Relay service guide](../../services/remote-relay/README.en.md) for actual configuration, ceilings and pinned Node version. Resource ceilings are not capacity certification. Run `pnpm --dir clients/gui build`, then `pnpm --dir clients/gui export:remote /absolute/new/remote-pwa`. Export validates and copies only the Remote manifest asset closure and refuses an existing directory. Set this directory as `assetsDir`; do not deploy the entire Desktop dist.
+See the [Relay service guide](../../services/remote-relay/README.en.md) for actual configuration, ceilings and pinned Node version. Resource ceilings are not capacity certification. Relay no longer configures `assetsDir` or mounts static web assets.
 
-Containers run non-root with a read-only root filesystem and one writable data volume, without mounting user projects. Pin images/dependencies, publish SBOM/notices and reproducible build instructions. All source, static assets, configuration examples and required scripts must be public.
+Containers run non-root with a read-only root filesystem and one writable data volume, without mounting user projects. Pin images/dependencies, publish SBOM/notices and reproducible build instructions. All source, configuration examples and required scripts must be public.
 
 For native App access, add `"allowedAppOrigins": ["capacitor://localhost"]` to the Relay JSON configuration. The empty array in the examples, or omitting this field, denies App origins. List only the exact `scheme://host` used by the App, without ports, credentials, paths, queries, fragments, whitespace or percent encoding, and exclude HTTP(S)/WS(S) schemes. Keep Web origins in `allowedClientOrigins`. Both lists apply at WebSocket upgrade and client registration; Clients without Origin remain rejected. Native Apps can forge Origin; Noise pins and Host DeviceGrant still verify Host identity and device permissions.
 
@@ -122,7 +122,7 @@ The administrator provisions DNS/TLS/storage/proxy once and generates a ten-minu
 
 In Mobile Settings, enter the exact HTTPS Relay origin and one-use administrator code, explicitly confirm trust, then enable. Once connected, choose Relay as the pairing transport. Changing origin requires new enrollment. A separate Host capability authenticates Relay connections; the consumed enrollment code is not reused and the capability never enters the phone QR.
 
-Enrollment shows progress and preserves the address, code, and consent on failure for review and retry. After successful enrollment, the page identifies the enrolled relay and explains that the code has been used; the code is not displayed again. The add-device dialog shows a QR code and a copyable link. Local HTTP invitations are labeled for browsers on this computer only; phones need a relay or a configured HTTPS entry.
+Enrollment shows progress and preserves the address, code, and consent on failure for review and retry. After successful enrollment, the page identifies the enrolled relay and explains that the code has been used; the code is not displayed again. The add-device dialog shows a QR code and a copyable link. Local HTTP invitations explain that they cannot be opened externally on a phone; phones need a relay or a configured HTTPS entry scanned in a supported native client.
 
 Desktop HTTPS enrollment and Relay WSS share the Desktop TLS configuration: Node's default public roots are combined with system-trusted CAs while standard chain, validity, and hostname checks remain enabled. Teams use the same GUI installer and provision their own test or production private CA through device trust settings. Publicly trusted server certificates need no additional CA installation. The installer contains no team CA, certificate private key, or enrollment code, and requires no terminal environment variables. The server must present its leaf and required intermediate certificates; sending a root certificate does not establish device trust.
 
@@ -139,15 +139,13 @@ This uses Node's combined default/system root rules, not every browser certifica
 
 For team delivery, launch the same installer from Finder without CA environment variables and verify trusted team A/B CAs and a public CA: successful enrollment, connected WSS, recovery after restart, and phone pairing with a fresh QR code. Uninstalled CAs, expired certificates, and hostname mismatches must be rejected. Enrollment failures retain the form and display TLS error codes; check system trust, server chain, and validity rather than disabling TLS verification.
 
-The desktop creates a QR invitation containing Host pin and route. The phone generates its device identity; the desktop confirms fingerprint and project scope. Remembered devices reconnect on the same origin. New devices, cleared browser storage and changed origins require pairing again; do not transfer private keys automatically across origins.
-
-Remember this device saves the public room with the verified Host identity, so root-page and installed-PWA launches still select Relay. After same-Host re-enrollment, open the new connection link and complete verification to update the remembered room; unverified or refused links leave it unchanged. Forget removes routing metadata too. If Desktop reports unavailable Relay protocol/budgets, upgrade to a service advertising Host-ready limits, or adjust an unusably low policy and explicitly re-enable. Limits are never automatically relaxed.
+The desktop creates a QR invitation containing Host pin and route. A supported native client scans it and generates its device identity; the desktop confirms fingerprint and project scope. Remembered clients reconnect using the saved Host identity and public room; new devices, cleared client identity, and changed origins require pairing again. After same-Host re-enrollment, scanning the new link and completing verification updates the remembered room; unverified or refused links leave it unchanged. If Desktop reports unavailable Relay protocol/budgets, upgrade to a service advertising Host-ready limits, or adjust an unusably low policy and explicitly re-enable. Limits are never automatically relaxed.
 
 No human Relay account is required. One instance is one administrative domain; different organizations use independent instances/credentials. Relay administrators can revoke Host routing, while the Host owner revokes individual phones. These are distinct actions.
 
 ## G5. Cost and operations
 
-Direct trades AReaL server operations for network-tool setup, mobile VPN usage and provider reachability. Relay trades DNS/TLS, persistent connections, traffic, updates, abuse controls and monitoring for browser-only mobile access. No unverified pricing or capacity estimate is made.
+Direct trades AReaL server operations for network-tool setup, mobile VPN usage and provider reachability. Relay trades DNS/TLS, persistent connections, traffic, updates, abuse controls and monitoring for cross-network native client access. No unverified pricing or capacity estimate is made.
 
 Monitor connected Hosts/channels, failure categories, handshake latency, backlog, bytes and reconnects. Never log frames, tokens or business content. Back up enrollment metadata; there is no Relay conversation history to restore. Database failure must not enable anonymous enrollment. The supported backup-restore procedure disables all restored Host registrations until administrative re-enrollment/review; stale backups must not automatically reauthorize revoked Hosts.
 
@@ -165,4 +163,4 @@ Once networking/organizational deployment exists, pairing should require only de
 
 Distinguish expired invitation, offline Host, phone outside the tailnet, invalid TLS, old client and unavailable secure storage. Give specific local recovery steps; never solve them by ignoring certificates, removing authentication or exposing privileged ports.
 
-Initial physical-device acceptance targets macOS Host, iOS Safari and Android Chrome browser/PWA. These targets are not certification claims; only actually validated platform/route combinations may be advertised as certified support. Hidden pages, sleeping systems and closed browsers imply no push or background-execution promise.
+Initial physical-device acceptance targets macOS Host and supported native mobile clients (such as iOS NSH). These targets are not certification claims; only actually validated platform/route combinations may be advertised as certified support. App suspension and system sleep imply no background-execution promise.

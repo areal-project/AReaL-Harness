@@ -11,7 +11,7 @@ import type {
   BrowserUpdated,
   BrowserInvalidated,
   RemoteAttachmentReadResult,
-} from "../../../gui/packages/remote-client/generated/host-protocol";
+} from "../../../gui/packages/client/generated/host-protocol";
 
 type Fields = Record<string, unknown>;
 export type Request = <T>(method: string, params: Fields, commandId?: string) => Promise<T>;

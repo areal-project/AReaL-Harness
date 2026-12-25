@@ -25,7 +25,6 @@
 ```sh
 export RELAY_IMAGE=areal-remote-relay:YOUR_SOURCE_COMMIT
 export RELAY_CONFIG=/absolute/private/relay.json
-export RELAY_ASSETS=/absolute/releases/remote-YOUR_SOURCE_COMMIT/assets
 export NGINX_CONFIG=/absolute/private/nginx.conf
 export TLS_CERT=/absolute/private/fullchain.pem
 export TLS_KEY=/absolute/private/privkey.pem

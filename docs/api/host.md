@@ -374,7 +374,7 @@ macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要
 
 `remote.gateway.subscribe` 需要 `remoteGatewayV1`。初始快照与订阅在同一连接中建立，后续 `remote.gateway.stateChanged` 通知使用 `{version:1,method,params:{subscriptionId,generation,sequence,state}}`，只发送实际状态变化。客户端核对原订阅 ID、Host generation 和连续递增序号后替换投影；缺口或身份变化关闭原连接并重新读取快照。断连即撤销订阅，旧投影不能接收新连接的事件。配对请求和在线状态通过该通道更新 GUI，秘密不进入通知。
 
-`assetRoot` 由可信本机 producer 提供，指向源码 Renderer 构建目录或安装包的 `areal-gui` 目录，不是手机请求字段或新增用户设置。Direct 只发布 `remote-assets.json` 描述且摘要匹配的 Remote 闭包，保留原 Host、Origin、CSP、worker 与缓存约束。来源的原 GUI 别名由 Migration 映射解析；其他 Host 项目使用稳定 Host 别名，不因另一个 profile 复用旧 ID 而扩大授权。
+Direct 现为纯传输监听器，仅提供 `/remote/socket`（保留原 Host、Origin、准入与 Noise 校验）与 `/health`，`/` 及其他 HTTP 路径返回 404，不再读取 `remote-assets.json` 或提供静态 PWA 资源；可选线字段 `assetRoot` 仍可接受并被忽略。来源的原 GUI 别名由 Migration 映射解析；其他 Host 项目使用稳定 Host 别名，不因另一个 profile 复用旧 ID 而扩大授权。
 
 控制请求复用原 Remote 回执目录，以 `controlDigest` 绑定原设置请求。该值使用当前 Host generation 的既有认证 token 做 HMAC，按方法、来源与 requestId 分域，并绑定规范化请求字节；认证 key 只留在 Host 与已认证本机 Main 客户端，不返回 Renderer 或另建密钥存储。临时配对操作的回执标记 `ephemeral:true` 并绑定原 Host 身份，不保存邀请秘密；重启、消费或取消后的查询不重建邀请。GUI 持久保留未确认请求引用，只核查原 ID。`null` 不允许重放。Remote `interaction.respond` 的原生 `requestId` 是交互领域标识；其日志 UUID 不替换该 ID，也不产生独立的 `areal/request/read` 受理证明。回复不确定时保留 journal UNKNOWN，交互当前状态作为单独观察，不据此推定本命令受理。支持原生请求回执的其他提交方法仍按原 ID 核查。
 

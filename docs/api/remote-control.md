@@ -102,15 +102,11 @@ Host 保留完整原意图的深快照，语义去重包含原 IDs/digest/decisi
 
 Task Inbox 直接打开问题与 Core 选项，不要求选择协调 Session；页面说明 Agent 待答时仍可继续工作，回复已暂停 Task 不恢复运行。记住设备时，原 Host/Project/commandId/Task/Run/question 定位信息在网络发送前完成 IndexedDB 事务，绝不保存答案；恢复只查询原 command.read，不自动重发。详情、连接或身份在落盘期间改变会阻止发送，清理定位信息失败仍保留 UNKNOWN。
 
-### 浏览器生命周期与静态页面
+### 客户端生命周期与纯传输边界
 
-“清除此浏览器设备”先同步停止连接、重试和旧异步写入，再原子清除身份、Host pin 和待核对定位信息；失败明确提示未确认清除。其他标签页通过变更通知与每次连接/提交前的存储校验失效，旧页面不能重新保存已清除身份。此操作不撤销 Host 授权，需在桌面另行撤销。不同 Host 的邀请不能替换已记住的 pin。
+独立静态 PWA/远程网页壳（`remote.html`、`remote-web/`、`remote-sw.js`）已退役。Direct 仅提供 `/remote/socket` 加密 WebSocket 入口与 `/health`，`/` 及其他 HTTP 路径返回 404，不公开桌面入口或静态网页资源。GUI 退出只断开界面，已有后台 Host 与 Core 继续按原生命周期运行；明确停止后台服务后，远端客户端不能远程唤醒或修复 Core。Direct 将独立端口与配置持久保存，重启先绑定原端口并核对已记录映射；稳定 HTTPS 来源的实际网络可达性与原生移动端运行需要分别验证。
 
-草稿默认仅页面内存。“恢复本标签草稿”是记住设备之外的单独选择，将文本存到当前标签的 sessionStorage，刷新可恢复，关闭标签后结束；浏览器自身的会话恢复策略可能保留它。存储错误明确显示，重连从不自动发送。恢复的命令不含原文本，因此恢复查询的 accepted 不会猜测并清除草稿。IndexedDB 与 sessionStorage 都不等同于系统钥匙串；同源恶意脚本可能读取身份与内容。
-
-构建生成 remote-assets.json、manifest、192/512 PNG 图标和独立 Service Worker。Direct 只按清单提供 Remote 入口的完整传递资源闭包，校验摘要并使用对应 MIME，不公开桌面入口或整个 dist。Worker 安装时校验静态资源摘要，按内容版本缓存精确同源 GET 路径；查询参数、API、邀请和业务内容不进入缓存。新 Worker 等待旧页面全部关闭，页面只提示更新，不 skipWaiting、接管或自动刷新提交中的页面。离线壳不代表 Host 在线。GUI 退出只断开界面，已有后台 Host 与 Core 继续按原生命周期运行；明确停止后台服务后，网页不能远程唤醒或修复 Core。Direct 将独立端口与配置持久保存，重启先绑定原端口并核对已记录映射；稳定 HTTPS 来源的实际网络可达性、安装到手机及后台运行需要分别验证。
-
-验证入口：先 `pnpm --dir clients/gui build`，再 `pnpm --dir clients/gui run test:remote-browser` 与 `pnpm --dir clients/gui run test:remote-static`。这些是存储/生产页面合同及实际构建 HTTP 边界检查，不代表手机、系统钥匙串或公开部署验收。
+验证入口：`pnpm --dir clients/gui run test:remote-relay`、`pnpm --dir clients/gui run test:relay-service` 与 `pnpm --dir clients/gui run test:remote-gui-quit`。这些检查覆盖传输/协议合同、Relay 打包与本机 Host 生命周期，不代表真机或公开部署验收。
 
 ## C1. 传输、身份与版本
 
@@ -118,7 +114,7 @@ Task Inbox 直接打开问题与 Core 选项，不要求选择协调 Session；�
 
 Android hello 需要支持 `android` 的桌面版本。旧 Host 拒绝此值，其配置解析器也拒绝已保存的 Android grant，批准后不支持直接降级。Android `https://localhost` 应加入 Relay `allowedClientOrigins`；iOS `capacitor://localhost` 属于 `allowedAppOrigins`。见 [Android 开发指南](../development/android-development.md)。
 
-Direct 使用专用 WebSocket `/remote/socket`；同一低权限监听器只提供 PWA 静态文件、非敏感健康信息和该加密入口。Relay 复用 room/channel 的字节承载语义，外层 `areal.relay.v1` 不解释业务方法。生产只允许 HTTPS/WSS，开发仅允许 loopback HTTP/WS。
+Direct 使用专用 WebSocket `/remote/socket`；同一低权限监听器只提供非敏感健康信息 `/health` 和该加密入口，不再提供 PWA 静态文件。Relay 复用 room/channel 的字节承载语义，外层 `areal.relay.v1` 不解释业务方法。生产只允许 HTTPS/WSS，开发仅允许 loopback HTTP/WS。
 
 Hello 包括 `apiVersion`、客户端版本、显示名称，以及首次配对所需 inviteSecret；恢复设备不再次发送邀请。Host 身份必须与 QR/已保存身份匹配后，Client 才发送秘密。身份来自 Noise 已认证 peer，不能接受请求体提供的 deviceId 作为调用者。
 

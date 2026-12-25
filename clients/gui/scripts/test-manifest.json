@@ -669,7 +669,7 @@
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["remote"],
-    "requires": ["electron", "browser", "core-binary", "gui-build"]
+    "requires": ["electron", "core-binary", "gui-build"]
   },
   {
     "script": "test:remote-review",

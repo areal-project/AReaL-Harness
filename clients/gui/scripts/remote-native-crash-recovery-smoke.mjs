@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { watch } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { connect } from "../.././core-ws-client.mjs";
+import { connect } from "../../../scripts/core-ws-client.mjs";
 import { nativeHostFixture, nativeCoreProject } from "./remote-native-host-fixture.mjs";
 import { pushRelay, phone, until, runWithIsolatedCA } from "./remote-native-push-fixture.mjs";
 import { errorDetails, lldbBarrier } from "./remote-native-lldb-test-helper.mjs";
