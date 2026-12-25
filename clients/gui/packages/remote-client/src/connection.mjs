@@ -60,7 +60,7 @@ export class RemoteConnection {
         maxBufferedBytes: 2 * 1024 * 1024,
       });
       this.check();
-      /** @type {import('../generated/host-protocol').RemoteHello} */
+      /** @type {import('../../client/generated/host-protocol').RemoteHello} */
       const hello = {
         method: "hello",
         apiVersion: "areal.remote.v2",
@@ -89,7 +89,7 @@ export class RemoteConnection {
         throw Object.assign(new Error("Host 身份不匹配"), { code: "HOST_MISMATCH" });
       await onReady(first.value);
       this.check();
-      /** @type {import('../generated/host-protocol').RemoteReady} */
+      /** @type {import('../../client/generated/host-protocol').RemoteReady} */
       this.ready = first.value;
       void this.receive(messages, onSession).catch(() => this.socket.close());
       return this.ready;
@@ -133,7 +133,7 @@ export class RemoteConnection {
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer, onResult, isWrite });
       try {
-        /** @type {import('../generated/host-protocol').RemoteRequest} */
+        /** @type {import('../../client/generated/host-protocol').RemoteRequest} */
         const request = { id, ...envelope };
         this.secure.send(request);
       } catch (error) {

@@ -82,6 +82,5 @@ export function parseConfig(input) {
   return { ...limits, publicOrigin: origin.origin, publicHost: origin.host, development, local, localTls,
     localPeers, localAddress: localPeers && origin.hostname,
     listenHost: match[1].replace(/[\[\]]/g, ''), listenPort: +match[2],
-    allowedClientOrigins: input.allowedClientOrigins, allowedAppOrigins, apns, dataDir: resolve(input.dataDir),
-    assetsDir: input.assetsDir ? resolve(input.assetsDir) : undefined };
+    allowedClientOrigins: input.allowedClientOrigins, allowedAppOrigins, apns, dataDir: resolve(input.dataDir) };
 }

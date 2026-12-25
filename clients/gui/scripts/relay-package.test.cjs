@@ -20,7 +20,6 @@ test("packaged Relay resources retain every manifest file and load their own ws"
   const gui = resolve(__dirname, "..");
   const relayBundle = await buildRelayResources({
     source: resolve(__dirname, "../../../services/remote-relay"),
-    site: join(gui, "renderer/dist"),
     destination: join(home, "bundle"),
   });
   const source = await readFile(join(__dirname, "package.mjs"), "utf8");
@@ -51,8 +50,7 @@ test("packaged Relay resources retain every manifest file and load their own ws"
   assert.equal(manifest.version, relayBundle.version);
   assert.ok(manifest.files.some(({ path }) => path === "node_modules/ws/package.json"));
   assert.ok(manifest.files.some(({ path }) => path === "src/host-runner.mjs"));
-  await access(join(packaged, "assets/remote.html"));
-  await access(join(packaged, "assets/remote-assets.json"));
+  assert.ok(!manifest.files.some(({ path }) => path.startsWith("assets/")));
   for (const file of manifest.files) {
     const bytes = await readFile(join(packaged, file.path));
     assert.equal(createHash("sha256").update(bytes).digest("hex"), file.sha256, file.path);
@@ -94,14 +92,16 @@ test("packaged Relay resources retain every manifest file and load their own ws"
     publicOrigin: origin,
     listen: `127.0.0.1:${port}`,
     allowedClientOrigins: [origin],
-    assetsDir: join(packaged, "assets"),
     dataDir: join(home, "data"),
   });
   const store = openStore(config);
   t.after(() => store.close());
   const service = await serve(config, store);
   t.after(() => service.close());
-  for (const path of ["/healthz", "/"]) {
+  for (const [path, expected] of [
+    ["/healthz", 200],
+    ["/", 404],
+  ]) {
     const status = await new Promise((resolve, reject) => {
       get(
         `http://127.0.0.1:${port}${path}`,
@@ -115,6 +115,6 @@ test("packaged Relay resources retain every manifest file and load their own ws"
         },
       ).on("error", reject);
     });
-    assert.equal(status, 200, path);
+    assert.equal(status, expected, path);
   }
 });

@@ -56,7 +56,7 @@ After model-turn assertions, the model-selection fixture observes public service
 | `make verify-runtime` | Runtime unit tests and real file, process, permission and shutdown smoke |
 | `make verify-harness` | verify followed by Runtime, complete Harness, desktop API and Workgroup smoke |
 | `make verify-native` | macOS native backend tests and Harness integration smoke; common checks are covered by `make verify` |
-| `make examples-desktop-api` | [Direct API, CLI, Skills and relocated packaged binaries](../examples/desktop-api.en.md) |
+| `make release-soak` | Relocated packaged bundle and multi-epoch release soak validation (`scripts/release-soak.mjs`) |
 | `make workgroup-smoke` | Private Runtime writes, combined verification, command deadlines and failure settlement |
 | `make git-auth-smoke` | Public shared-service to real Runtime Git identity, SSH-agent signing, HTTPS push and failed-authentication protection |
 | `make unified-execution-smoke` | Unified model tools, parallel isolated candidates, composed delivery, ownership checks, cancellation and restart recovery |

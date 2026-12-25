@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));

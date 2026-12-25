@@ -5,7 +5,6 @@
   "allowedClientOrigins": ["https://remote.example.org"],
   "allowedAppOrigins": [],
   "dataDir": "/var/lib/areal-remote-relay",
-  "assetsDir": "/opt/areal-remote-pwa",
   "maxHosts": 100,
   "maxConnections": 256,
   "maxPending": 32,

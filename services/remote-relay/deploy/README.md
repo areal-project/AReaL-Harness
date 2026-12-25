@@ -2,7 +2,7 @@
 
 # Relay 部署
 
-此部署使用非 root Relay/TLS 容器和独立导出的 Remote 静态客户端。源码配置不等于公网或真实设备验收；部署者仍须验证自己的 TLS、网络、设备配对与权限边界。禁止把整个桌面 renderer dist 当成公开资产。尚未测量生产容量，配置数值仅为资源上限。
+此部署使用非 root Relay/TLS 容器，提供纯传输中继服务。源码配置不等于公网或真实设备验收；部署者仍须验证自己的 TLS、网络、设备配对与权限边界。尚未测量生产容量，配置数值仅为资源上限。
 
 ## 从桌面管理服务器
 
@@ -11,30 +11,6 @@
 `managed-install.sh` 管理 `/opt/areal-relay`、`/var/lib/areal-relay` 和 `areal-relay.service`，只接管相同 owner 的实例。它从 Node 官方源下载固定版本并核对 SHA-256；公信证书由 ACME HTTP-01 自动签发并续期。自动部署不改现有防火墙或代理。端口已占用或签发失败时需核对原服务状态。升级时在独立版本目录暂存 Node 24.22.1，保留原运行时。HTTPS 健康检查和房间配置成功后才记录新包版本，健康检查失败则恢复原服务单元和配置。
 
 部署只向服务提交公开 room hash。capability 保留在桌面的加密配置中。SSH 中断后先检查再决定是否重试；移除默认保留数据。应用不预设官方地址，也不提供默认公网穿透。详见[Remote 指南](../../../docs/guides/remote-control.md)。
-
-## 从公开源码构建 Remote 产物
-
-在选定版本的干净 checkout 根目录执行，使用 Node.js 24.22.1 和 `clients/gui/package.json` 固定的 pnpm 11.7.0。`--ignore-scripts` 禁止依赖安装脚本；此静态构建不调用 Electron 安装器、Core 或原生打包入口。依赖来自公开 registry，由 `clients/gui/pnpm-lock.yaml` 固定。`REMOTE_RELEASE` 是 checkout 外的新目录，其父目录须已存在：
-
-```sh
-export REMOTE_RELEASE=/absolute/releases/remote-YOUR_SOURCE_COMMIT
-mkdir "$REMOTE_RELEASE"
-git rev-parse HEAD > "$REMOTE_RELEASE/source-commit.txt"
-pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-pnpm --dir clients/gui build
-pnpm --dir clients/gui run export:remote "$REMOTE_RELEASE/assets"
-chmod -R a+rX "$REMOTE_RELEASE/assets"
-cp LICENSE "$REMOTE_RELEASE/LICENSE"
-cp clients/gui/THIRD-PARTY-NOTICES.md "$REMOTE_RELEASE/THIRD-PARTY-NOTICES.md"
-cp clients/gui/renderer/ZCODE-LICENSE "$REMOTE_RELEASE/ZCODE-LICENSE"
-cp -R clients/gui/licenses "$REMOTE_RELEASE/licenses"
-cp clients/gui/pnpm-lock.yaml "$REMOTE_RELEASE/pnpm-lock.yaml"
-export RELAY_ASSETS="$REMOTE_RELEASE/assets"
-```
-
-导出 CLI 读取本次构建的 `remote-assets.json`，逐文件核对 SHA-256，只复制 `remote.html` 的闭包、manifest 与 service worker；输出目录已存在或校验失败时拒绝，不合并旧版本。导出文件须可供容器 UID 1000 读取；上述权限命令只作用于公开资产，不要用于证书或私有数据。仅将 `assets` 挂载到 Relay；源码版本、锁文件和许可证保存在发布包旁，不进入公开路径。不要从运行中的另一个 checkout 复制 dist，不要额外复制 `index.html`、桌面 bundle、配置或凭据。导出后保持目录不可变，更新时生成新目录。
-
-归档导出 CLI 返回的版本、`remote-assets.json`、Node/pnpm 版本、构建日志及所含依赖的完整许可证/归属。上面的仓库声明不替代浏览器 bundle 所含第三方依赖的许可义务；分发前根据锁文件和实际构建清单保留其原始许可文本。静态包和服务镜像必须记录为同一发布的独立制品。
 
 ## 管理员准备
 
@@ -104,10 +80,10 @@ docker compose run --rm --no-deps -T --entrypoint node relay -e 'require("node:f
 
 崩溃可能留下 `server.lock` 或 `admin.lock`。先停止两个服务和所有一次性管理容器，再检查锁。PID 属于容器命名空间且可复用，单独 PID 不能证明进程是否存活。独立确认所有服务/管理进程都未打开该卷后，才使用非 root 一次性 Relay 容器删除残留锁和被中断的 `restore.sqlite`、`restore.sqlite-wal`、`restore.sqlite-shm`。不能删除 `relay.sqlite-wal` 或 `relay.sqlite-shm`。见[服务恢复规则](../README.md)。checkpoint 失败时保留损坏卷，在新的私有卷中恢复可信备份。
 
-## 升级、回滚和静态资产
+## 升级与回滚
 
 记录源码 commit、构建镜像 ID/digest、两个基础镜像 digest、配置 hash 和实测容量（当前未测）。保留上一版本地镜像。先停止 TLS，阻止新登记并断开 socket，通过 Relay 在线备份，再停止 Relay。把 `RELAY_IMAGE` 改为新版本，构建并重建**两个**容器，确保 TLS 加入新的网络命名空间。客户端自行重连，不保留命令队列。分发登记 code 前验证健康检查和真实 TLS/WSS。
 
 仅向协议/数据库 schema 兼容的保留镜像回滚，使用当前数据库，不因代码回滚而倒退数据库。必须恢复数据时，执行上述全部禁用恢复并重新登记，不能降级鉴权或跳过撤销复核。本片段未证明回滚兼容性。
 
-Compose 要求 `RELAY_ASSETS` 指向已导出的 Remote 目录，以只读 bind 挂载到 Relay `/assets`，样例 JSON 设置 `assetsDir: "/assets"`。缺失目录不会自动创建；TLS 容器不接触静态目录或数据库。升级时一并切换与服务兼容的完整静态版本，再重建两个容器；回滚须同时保留对应静态产物。检查 `/`、manifest、service worker 和实际模块的版本/hash、CSP 与 MIME/no-store/no-referrer 头，并确认桌面入口、管理路由、未知文件及路径穿越请求均被拒绝。不要通过放宽 CSP 或绕过证书检查消除错误。
+Relay 不提供静态网页资产；检查 `/healthz` 与安全响应头（CSP、MIME、no-store、no-referrer），并确认 `/`、管理路由、未知文件及路径穿越请求均返回 404。不要通过放宽 CSP 或绕过证书检查消除错误。

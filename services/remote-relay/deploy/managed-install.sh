@@ -118,7 +118,7 @@ cat > "$stage/bundle.tar"
 printf '%s  %s\n' "$version" "$stage/bundle.tar" | sha256sum -c - >/dev/null
 mkdir "$stage/app"
 tar -xf "$stage/bundle.tar" -C "$stage/app" --no-same-owner
-[[ -f "$stage/app/src/cli.mjs" && -d "$stage/app/node_modules/ws" && -f "$stage/app/assets/remote.html" ]] || exit 68
+[[ -f "$stage/app/src/cli.mjs" && -d "$stage/app/node_modules/ws" ]] || exit 68
 prepare_node() {
   node_version=v24.22.1
   runtime=$base/node-$node_version
@@ -145,9 +145,9 @@ if [[ ! -e "$base/versions/$version" ]]; then
   chmod -R a+rX "$stage/app"
   mv "$stage/app" "$base/versions/$version"
 fi
-"$node" --input-type=module - "$address" "$base/versions/$version/assets" > "$stage/config.json" <<'JS'
-const [publicOrigin, assetsDir] = process.argv.slice(2);
-console.log(JSON.stringify({publicOrigin, assetsDir, listen:'127.0.0.1:18443', trustedLocalTlsProxy:true,
+"$node" --input-type=module - "$address" > "$stage/config.json" <<'JS'
+const [publicOrigin] = process.argv.slice(2);
+console.log(JSON.stringify({publicOrigin, listen:'127.0.0.1:18443', trustedLocalTlsProxy:true,
   dataDir:'/var/lib/areal-relay/state',allowedClientOrigins:[publicOrigin],allowedAppOrigins:['capacitor://localhost']}));
 JS
 cat > "$stage/service" <<UNIT

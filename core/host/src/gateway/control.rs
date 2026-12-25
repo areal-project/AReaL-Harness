@@ -278,6 +278,7 @@ impl Host {
             asset_root: Option<PathBuf>,
         }
         let input: Control = serde_json::from_value(params)?;
+        let _ = input.asset_root;
         self.admission()?;
         crate::wire::request_id(&input.request_id)?;
         ensure!(
@@ -664,19 +665,9 @@ impl Host {
             "enableDirect" => {
                 config["directEnabled"] = json!(true);
                 if self.gateway.direct.borrow().is_none() {
-                    let root = input
-                        .asset_root
-                        .map(Ok)
-                        .unwrap_or_else(|| asset_root(self))?;
-                    let mut next =
-                        prepare_direct(self.clone(), &config, &root)
-                            .await
-                            .map_err(|_| {
-                                error(
-                                    "invalidRequest",
-                                    "Direct assets or listener are unavailable",
-                                )
-                            })?;
+                    let mut next = prepare_direct(self.clone(), &config)
+                        .await
+                        .map_err(|_| error("invalidRequest", "Direct listener is unavailable"))?;
                     config["directPort"] = json!(next.handle.port());
                     next.transport = transport_key(&config, TransportKind::Direct);
                     prepared = Some(next);

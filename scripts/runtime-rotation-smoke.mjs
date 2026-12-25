@@ -9,7 +9,7 @@ import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs"
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 import { spawnNative } from "./native-child.mjs";
 

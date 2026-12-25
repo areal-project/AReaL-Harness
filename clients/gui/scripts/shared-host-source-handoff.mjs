@@ -588,7 +588,6 @@ check("after-load");
     processes.push({ name, process });
     return process;
   }
-  const remoteAssets = { sourceRoot: await realpath(join(gui, "renderer/dist")), files: {} };
   const {
     bundle: electronBundle,
     executable: electron,
@@ -613,26 +612,6 @@ check("after-load");
         join(appDirectory, "main.cjs"),
         `try { require(${JSON.stringify(bootstrap)}); } catch (error) { console.error(error.stack); require("electron").app.exit(1); }\n`,
       );
-      const descriptorBytes = await readFile(join(remoteAssets.sourceRoot, "remote-assets.json"));
-      const descriptor = JSON.parse(descriptorBytes);
-      assert.equal(descriptor.schema, 1);
-      assert.equal(descriptor.entry, "remote.html");
-      assert(Array.isArray(descriptor.assets));
-      assert.equal(descriptor.worker.path, "remote-sw.js");
-      const destination = join(electronBundle, "Contents/Resources/areal-gui");
-      await mkdir(destination, { recursive: true });
-      for (const asset of [...descriptor.assets, descriptor.worker]) {
-        assert(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]+$/.test(asset.path));
-        assert(asset.path.split("/").every((part) => ![".", ".."].includes(part)));
-        const bytes = await readFile(join(remoteAssets.sourceRoot, asset.path));
-        assert.equal(sha(bytes), asset.sha256);
-        await mkdir(dirname(join(destination, asset.path)), { recursive: true });
-        await writeFile(join(destination, asset.path), bytes);
-        remoteAssets.files[asset.path] = sha(bytes);
-      }
-      await writeFile(join(destination, "remote-assets.json"), descriptorBytes);
-      remoteAssets.files["remote-assets.json"] = sha(descriptorBytes);
-      await save(join(root, "legacy-direct-assets.json"), remoteAssets);
     },
   });
   identity.electronBundle = electronBundle;
@@ -1774,7 +1753,6 @@ check("after-load");
         legacySendHelper: sha(
           await readFile(join(gui, "scripts/shared-host-legacy-send-fixture.mjs")),
         ),
-        directAssets: join(root, "legacy-direct-assets.json"),
       },
       source,
       hostHome,

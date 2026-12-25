@@ -1,6 +1,7 @@
 pub mod blob;
 pub mod context;
 pub mod delegation;
+pub mod delta;
 pub mod goals;
 #[path = "../generated/host_protocol.rs"]
 pub mod host;

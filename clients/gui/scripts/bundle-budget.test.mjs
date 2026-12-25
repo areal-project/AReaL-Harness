@@ -47,7 +47,7 @@ async function fixture(run) {
     '<script type="module" src="./assets/main-a.js"></script><link rel="modulepreload" href="./assets/preload-d.js">',
   );
   await writeFile(
-    join(root, "remote.html"),
+    join(root, "secondary.html"),
     '<script type="module" src="./assets/shared-b.js"></script>',
   );
   await writeFile(
@@ -89,7 +89,7 @@ test("initial bytes include shared imports and HTML preloads, excluding lazy chu
           chunks["assets/preload-d.js"].code,
       ),
     );
-    assert.deepEqual(report.entries["remote.html"].modules, ["/src/shared.ts"]);
+    assert.deepEqual(report.entries["secondary.html"].modules, ["/src/shared.ts"]);
     assert.deepEqual(report.lazyChunks, {
       editor: Buffer.byteLength(chunks["assets/editor-c.js"].code),
     });

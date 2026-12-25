@@ -134,7 +134,6 @@ export async function waitFor(check, timeout = 5000) {
 export async function relayFixture(
   t,
   {
-    assetsDir,
     certificate = "server.pem",
     relayOptions = {},
     tlsHome = process.env.RC12_TLS_HOME,
@@ -242,7 +241,6 @@ export async function relayFixture(
       trustedLocalTlsProxy: true,
       allowedClientOrigins: [origin],
       dataDir: join(home, "data"),
-      ...(assetsDir ? { assetsDir } : {}),
       ...relayOptions,
     }),
   );

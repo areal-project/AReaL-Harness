@@ -1,5 +1,5 @@
 //! 远程设置复用Host Gateway权威；旧调用者的未决引用只核对原回执，不重放。
-use super::{Host, library_store, loopback};
+use super::{Host, library_store};
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -233,10 +233,7 @@ impl RemoteCommands {
         }
         if !native {
             let current = host.remote.snapshot_async(&host.migration).await?;
-            let mut params = json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":current["revision"]});
-            if let Some(root) = loopback::ui_root(&host.bin) {
-                params["assetRoot"] = json!(root);
-            }
+            let params = json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":current["revision"]});
             host.remote
                 .handoff_async(params, &host.identity, &host.migration)
                 .await?;

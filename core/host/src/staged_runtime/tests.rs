@@ -77,17 +77,6 @@ pub(super) fn fixture(root: &Path) -> PathBuf {
         "areal-relay/bundle.json",
         &serde_json::to_vec(&json!({"version":"1","files":files})).unwrap(),
     );
-    let [html, worker] = ["remote.html", "remote-sw.js"].map(|path| {
-        write(&format!("areal-gui/{path}"), b"asset");
-        json!({"path":path,"mime":"text/plain","sha256":hash})
-    });
-    write(
-        "areal-gui/remote-assets.json",
-        &serde_json::to_vec(
-            &json!({"schema":1,"entry":"remote.html","assets":[html],"worker":worker}),
-        )
-        .unwrap(),
-    );
     resources
 }
 

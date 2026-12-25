@@ -2,7 +2,7 @@
 
 # Relay deployment
 
-This deployment uses nonroot Relay/TLS containers and a separately exported Remote static client. Source configuration does not certify public-network or physical-device acceptance; operators must verify their own TLS, network, device pairing and access boundaries. Never deploy the entire desktop renderer dist as public assets. No production capacity has been measured; configured limits are resource ceilings.
+This deployment uses nonroot Relay/TLS containers for a transport-only relay service. Source configuration does not certify public-network or physical-device acceptance; operators must verify their own TLS, network, device pairing and access boundaries. No production capacity has been measured; configured limits are resource ceilings.
 
 ## Manage a server from Desktop
 
@@ -11,30 +11,6 @@ This deployment uses nonroot Relay/TLS containers and a separately exported Remo
 `managed-install.sh` manages `/opt/areal-relay`, `/var/lib/areal-relay`, and `areal-relay.service`. It only manages an instance with the matching owner. It downloads a fixed Node version from the official source and verifies SHA-256. ACME HTTP-01 obtains and renews trusted certificates. The installer does not edit existing firewalls or reverse proxies. If ports are occupied or issuance fails, inspect the existing service state. Upgrades stage Node 24.22.1 in a versioned directory, retain the old runtime, and record the new bundle version only after HTTPS health and room provisioning succeed. A failed health check restores the previous unit and configuration.
 
 Deployment submits only the public room hash. Capability stays in the encrypted Desktop configuration. Inspect after an SSH interruption before deciding whether to retry. Removal retains data by default. The app includes neither a default official address nor public NAT traversal. See the [Remote guide](../../../docs/guides/remote-control.en.md).
-
-## Build the Remote artifact from public source
-
-Run from the root of a clean checkout at the selected revision, using Node.js 24.22.1 and pnpm 11.7.0 pinned by `clients/gui/package.json`. `--ignore-scripts` disables dependency installation scripts; this static build does not invoke the Electron installer, Core or native packaging. Dependencies come from the public registry and are fixed by `clients/gui/pnpm-lock.yaml`. `REMOTE_RELEASE` must be a new directory outside the checkout with an existing parent:
-
-```sh
-export REMOTE_RELEASE=/absolute/releases/remote-YOUR_SOURCE_COMMIT
-mkdir "$REMOTE_RELEASE"
-git rev-parse HEAD > "$REMOTE_RELEASE/source-commit.txt"
-pnpm --dir clients/gui install --frozen-lockfile --ignore-scripts
-pnpm --dir clients/gui build
-pnpm --dir clients/gui run export:remote "$REMOTE_RELEASE/assets"
-chmod -R a+rX "$REMOTE_RELEASE/assets"
-cp LICENSE "$REMOTE_RELEASE/LICENSE"
-cp clients/gui/THIRD-PARTY-NOTICES.md "$REMOTE_RELEASE/THIRD-PARTY-NOTICES.md"
-cp clients/gui/renderer/ZCODE-LICENSE "$REMOTE_RELEASE/ZCODE-LICENSE"
-cp -R clients/gui/licenses "$REMOTE_RELEASE/licenses"
-cp clients/gui/pnpm-lock.yaml "$REMOTE_RELEASE/pnpm-lock.yaml"
-export RELAY_ASSETS="$REMOTE_RELEASE/assets"
-```
-
-The export CLI reads this build's `remote-assets.json`, verifies each SHA-256 and copies only the `remote.html` closure, manifest and service worker. It refuses an existing output directory or failed verification instead of merging versions. Exported files must be readable by container UID 1000; the permission command above applies only to public assets, never certificates or private data. Mount only `assets` in Relay; keep the source revision, lockfile and licenses beside it in the release package, outside public routes. Do not copy dist from another active checkout or add `index.html`, desktop bundles, configuration or credentials. Keep the exported directory immutable and create a new directory for updates.
-
-Archive the version returned by the export CLI, `remote-assets.json`, Node/pnpm versions, build logs and complete licenses/attribution for included dependencies. The repository notices copied above do not replace license obligations for third-party dependencies included in the browser bundle; retain their original license texts according to the lockfile and actual build inventory before distribution. Record the static package and service image as separate artifacts of the same release.
 
 ## Administrator preparation
 
@@ -104,10 +80,10 @@ Use `/data/import.sqlite` in the restore command. This keeps ownership 1000:1000
 
 A crash can leave `server.lock` or `admin.lock`. Stop both services and every one-off admin container before inspecting locks. PIDs refer to container namespaces and can be reused; a PID alone is not proof of a live or dead process. After independently proving no service/admin process has the volume open, remove only stale locks and interrupted `restore.sqlite`, `restore.sqlite-wal`, `restore.sqlite-shm` using a nonroot one-off Relay container. Never delete `relay.sqlite-wal` or `relay.sqlite-shm`. See the [service restore rules](../README.en.md). Preserve a damaged volume and restore a trusted backup into a new private volume if checkpoint fails.
 
-## Upgrade, rollback and static assets
+## Upgrade and rollback
 
 Record source commit, built image ID/digest, both base digests, configuration hashes and measured capacity (currently unmeasured). Retain the previous local image. Stop TLS first to block new enrollment and disconnect sockets, make an online backup through Relay, then stop Relay. Set `RELAY_IMAGE` to the new revision, build and recreate **both** containers so TLS joins the new network namespace. Clients reconnect; no queued commands survive. Validate health and real TLS/WSS before distributing enrollment codes.
 
 Rollback to a protocol/schema-compatible retained image with the current database; do not roll the database back just to roll code back. If data restore is necessary, use the disabled restore procedure above and fresh enrollments. Do not downgrade authentication or skip revocation review. Rollback compatibility is not established by this fragment.
 
-Compose requires `RELAY_ASSETS` to point to an exported Remote directory, mounted read-only at Relay `/assets`; the example JSON sets `assetsDir: "/assets"`. Missing directories are not created automatically. TLS has no static-assets or database mount. Switch to the complete compatible static revision together with the service image and recreate both containers; retain matching static artifacts for rollback. Check the versions/hashes of `/`, the manifest, service worker and actual modules, CSP and MIME/no-store/no-referrer headers; confirm desktop entrypoints, management routes, unknown files and traversal requests are denied. Do not loosen CSP or bypass certificate verification to suppress errors.
+Relay serves no static web assets; verify `/healthz` and security headers (CSP, MIME, no-store, no-referrer), and confirm `/`, management routes, unknown files and traversal requests return 404. Do not loosen CSP or bypass certificate verification to suppress errors.

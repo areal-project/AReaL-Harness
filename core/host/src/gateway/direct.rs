@@ -10,14 +10,12 @@ use futures_util::{
 use http_body_util::Full;
 use hyper::{Request, Response, body::Incoming, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use serde::Deserialize;
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     convert::Infallible,
     future::Future,
     io,
-    path::Path,
     pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex, Weak},
@@ -49,93 +47,6 @@ type Writer = futures_util::stream::SplitSink<Socket, Message>;
 type Sending = Pin<
     Box<dyn Future<Output = (Writer, std::result::Result<(), tungstenite::Error>, Sent)> + Send>,
 >;
-
-struct Asset {
-    path: String,
-    mime: hyper::header::HeaderValue,
-    bytes: Bytes,
-}
-pub(crate) struct Assets {
-    files: BTreeMap<String, Asset>,
-}
-impl Assets {
-    pub(crate) fn load(root: &Path) -> Result<Self> {
-        #[derive(Deserialize)]
-        struct Entry {
-            path: String,
-            mime: String,
-            sha256: String,
-        }
-        #[derive(Deserialize)]
-        struct Manifest {
-            schema: u32,
-            entry: String,
-            assets: Vec<Entry>,
-            worker: Entry,
-        }
-        let manifest: Manifest =
-            serde_json::from_slice(&std::fs::read(root.join("remote-assets.json"))?)?;
-        ensure!(
-            manifest.schema == 1
-                && manifest.entry == "remote.html"
-                && manifest.worker.path == "remote-sw.js",
-            "Remote 静态清单无效"
-        );
-        let mut files = BTreeMap::new();
-        for entry in manifest
-            .assets
-            .into_iter()
-            .chain(std::iter::once(manifest.worker))
-        {
-            ensure!(
-                valid_path(&entry.path)
-                    && !entry.mime.contains(['\r', '\n'])
-                    && entry.sha256.len() == 64
-                    && entry
-                        .sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "Remote 静态资源无效"
-            );
-            let bytes = std::fs::read(root.join(&entry.path))?;
-            ensure!(
-                areal_local_service::storage::digest(&bytes) == entry.sha256,
-                "Remote 静态资源版本不一致"
-            );
-            let key = format!("/{}", entry.path);
-            ensure!(!files.contains_key(&key), "Remote 静态资源重复");
-            files.insert(
-                key,
-                Asset {
-                    path: entry.path,
-                    mime: hyper::header::HeaderValue::from_str(&entry.mime)?,
-                    bytes: Bytes::from(bytes),
-                },
-            );
-        }
-        ensure!(files.contains_key("/remote.html"), "Remote 静态入口缺失");
-        Ok(Self { files })
-    }
-}
-fn valid_path(path: &str) -> bool {
-    let Some((stem, extension)) = path.rsplit_once('.') else {
-        return false;
-    };
-    if extension.is_empty()
-        || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
-        || path
-            .split('/')
-            .any(|s| s.is_empty() || matches!(s, "." | ".."))
-    {
-        return false;
-    }
-    stem.split('/').enumerate().all(|(index, segment)| {
-        !segment.is_empty()
-            && segment.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || (index > 0 && b == b'.')
-            })
-    })
-}
 
 struct Job {
     id: u64,
@@ -453,7 +364,6 @@ pub(crate) enum DirectEvent {
 }
 pub(crate) struct DirectOwner {
     listener: TcpListener,
-    assets: Rc<Assets>,
     external: Option<(String, String)>,
     counters: Arc<Counters>,
     admit: Rc<dyn Fn() -> bool>,
@@ -468,7 +378,6 @@ impl Drop for DirectOwner {
 impl DirectOwner {
     pub(crate) async fn bind(
         port: u16,
-        assets: Rc<Assets>,
         external_origin: Option<String>,
         counters: Arc<Counters>,
         admit: Rc<dyn Fn() -> bool>,
@@ -503,7 +412,6 @@ impl DirectOwner {
         Ok((
             Self {
                 listener,
-                assets,
                 external,
                 counters,
                 admit,
@@ -529,10 +437,10 @@ impl DirectOwner {
                             drop(socket);
                             continue;
                         }
-                        let assets = self.assets.clone(); let external = self.external.clone(); let handle = self.handle.clone(); let counters = self.counters.clone(); let events = self.events.clone(); let admit = self.admit.clone();
+                        let external = self.external.clone(); let handle = self.handle.clone(); let counters = self.counters.clone(); let events = self.events.clone(); let admit = self.admit.clone();
                         requests.spawn_local(async move {
                             let stop = handle.0.stop.clone();
-                            let service = service_fn(move |request| respond(request, assets.clone(), external.clone(), handle.clone(), counters.clone(), events.clone(), admit.clone()));
+                            let service = service_fn(move |request| respond(request, external.clone(), handle.clone(), counters.clone(), events.clone(), admit.clone()));
                             let connection = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(16384).serve_connection(TokioIo::new(socket), service).with_upgrades();
                             tokio::select! { _ = stop.cancelled() => {}, _ = connection => {} }
                         });
@@ -567,7 +475,6 @@ fn empty(status: u16) -> Response<Body> {
 }
 async fn respond(
     mut request: Request<Incoming>,
-    assets: Rc<Assets>,
     external: Option<(String, String)>,
     handle: DirectHandle,
     counters: Arc<Counters>,
@@ -666,21 +573,6 @@ async fn respond(
         });
         let (parts, _) = response.into_parts();
         return Ok(Response::from_parts(parts, Full::new(Bytes::new())));
-    }
-    if let Some(asset) = assets
-        .files
-        .get(if path == "/" { "/remote.html" } else { &path })
-    {
-        let response = Response::builder().status(200).header("content-type", &asset.mime)
-            .header("content-security-policy", format!("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' blob:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' {}; base-uri 'none'; frame-ancestors 'none'", origin.replacen("http", "ws", 1)))
-            .header("referrer-policy", "no-referrer").header("permissions-policy", "camera=(), microphone=(), geolocation=()")
-            .header("x-content-type-options", "nosniff").header("cache-control", if asset.path.starts_with("assets/") { "public, max-age=31536000, immutable" } else if asset.path == "remote-sw.js" { "no-cache" } else { "no-store" });
-        let response = if asset.path == "remote-sw.js" {
-            response.header("service-worker-allowed", "/")
-        } else {
-            response
-        };
-        return Ok(response.body(Full::new(asset.bytes.clone())).unwrap());
     }
     if path == "/health" {
         return Ok(Response::builder()

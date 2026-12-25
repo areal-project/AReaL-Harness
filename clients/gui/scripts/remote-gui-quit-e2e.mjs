@@ -291,7 +291,6 @@ require("electron").dialog.showMessageBox=async (...args)=>{const options=args.a
     rendererReceiptSha256: digest(
       await readFile(join(gui, "renderer/dist/verification-build.json")),
     ),
-    remoteAssetsSha256: digest(await readFile(join(gui, "renderer/dist/remote-assets.json"))),
     binary: env.AREAL_CORE_BIN,
     binarySha256: digest(await readFile(env.AREAL_CORE_BIN)),
     harnessSha256: digest(await readFile(fileURLToPath(import.meta.url))),

@@ -4,7 +4,7 @@
   "totalJsBytes": 23632832,
   "entries": {
     "index.html": 4614438,
-    "remote.html": 3890506
+    "remote.html": 0
   },
   "lazyChunks": {
     "abap": 16638,

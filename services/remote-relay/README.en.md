@@ -6,7 +6,7 @@ Single-instance opaque WebSocket routing for `areal.relay.v1`. SQLite stores enr
 
 This service's acceptance uses real local HTTP/WebSocket processes and SQLite. It does **not** establish desktop Host/PWA Noise pairing, a real phone, public WSS or cross-network acceptance. Host/PWA source integration and local strict Node TLS cases are covered separately by GUI `test:remote-relay`; browser and phone layers still need independent evidence. See the [API contract](../../docs/api/remote-control.en.md#c12-minimal-relay-service), [guide](../../docs/guides/remote-control.en.md) and [acceptance matrix](../../docs/development/remote-control-testing.en.md).
 
-The [Relay/TLS deployment](deploy/README.en.md) covers nonroot containers, building and mounting Remote-only static artifacts read-only, and operations. Public DNS, trusted certificates, physical devices and capacity still require separate validation in the deployment environment.
+The [Relay/TLS deployment](deploy/README.en.md) covers nonroot containers and operations. Public DNS, trusted certificates, physical devices and capacity still require separate validation in the deployment environment.
 
 ## Run locally
 
@@ -25,15 +25,13 @@ The internal `src/host-runner.mjs` provides a private process interface for a Ho
 
 The local administrator's `enrollment` command prints a random 256-bit, ten-minute, single-use code. Transfer it privately to the Host operator. `POST /enroll` accepts exactly `{"code":"..."}` with `Content-Type: application/json` and **no Origin**; success (201) returns exactly `{"capability":"...","room":"..."}`. The capability is 32 random bytes encoded as unpadded base64url. `room` is lowercase hex SHA-256 of the UTF-8 capability. Store the capability in Host secure storage, never in the browser invitation/QR. Lost responses require a new code; there is no credential recovery API.
 
-`GET /healthz` returns `{"ok":true}`. There is no public administration route. `assetsDir` must explicitly name a built PWA directory containing `remote.html`; `/` serves that file. Omit it for a transport-only service (static requests then return 404). Only files within that directory are served, with CSP, no-referrer, MIME protection and no-store headers. Do not place credentials or private files there.
-
-Build with `pnpm --dir clients/gui build` and export the Remote asset closure using `pnpm --dir clients/gui export:remote /absolute/new/remote-pwa`; use that output as `assetsDir`, never Desktop dist. CSP `style-src` permits inline styles, matching Direct for the same PWA styles; script policy remains same-origin.
+`GET /healthz` returns `{"ok":true}`. There is no public administration route. The service is transport-only and serves no static web assets (`/` and unknown HTTP paths return 404 with CSP, no-referrer, MIME protection, and no-store headers).
 
 Host ready advertises configured frame/byte/max-frame limits, the actual heartbeat interval, and `push:boolean`. An older service without `push` means unsupported. New Hosts require these limits and do not use older services that omit them; Client ready-channel is unchanged. Host reserves heartbeat capacity and paces data/close, refusing unusably low budgets without changing service configuration. The service still enforces its original per-frame limits; the declaration grants no execution authority.
 
 ## Production boundary
 
-Copy `config.example.json` and set the exact HTTPS `publicOrigin`, explicit `allowedClientOrigins`, private `dataDir` and built `assetsDir`. Relative paths resolve from the working directory. The backend only binds `127.0.0.1` or `::1`; `trustedLocalTlsProxy: true` explicitly acknowledges a **trusted TLS proxy on that same machine**. Public TLS/WSS termination and proxy deployment belong to RC-14. This service has no direct TLS listener and must never be forwarded as plaintext from a public listener.
+Copy `config.example.json` and set the exact HTTPS `publicOrigin`, explicit `allowedClientOrigins`, and private `dataDir`. Relative paths resolve from the working directory. The backend only binds `127.0.0.1` or `::1`; `trustedLocalTlsProxy: true` explicitly acknowledges a **trusted TLS proxy on that same machine**. Public TLS/WSS termination and proxy deployment belong to RC-14. This service has no direct TLS listener and must never be forwarded as plaintext from a public listener.
 
 Configure that proxy to accept only the chosen HTTPS hostname, preserve its exact Host header, forward `/remote/socket` as WebSocket, and impose request/connection limits. Plain HTTP may redirect to HTTPS but must not proxy enrollment or WebSocket traffic. Do not log request bodies, WebSocket data, enrollment codes, credentials, invites or sensitive URL fragments. Backend checks do not trust `Forwarded` or `X-Forwarded-*`; other local processes are inside this explicit trust boundary. There is no wildcard Origin or automatic public fallback. HTTP/WS are permitted only with explicit `development: true` and loopback public origin.
 

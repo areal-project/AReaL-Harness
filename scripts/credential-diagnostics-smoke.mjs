@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 
 const exec = promisify(execFile);
 const root = await realpath(await trackedMkdtemp("/tmp/ah-credential-"));

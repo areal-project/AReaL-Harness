@@ -178,7 +178,6 @@ impl Manifest {
             );
         }
         crate::local_relay::verify_runtime(&resources.join("areal-relay"))?;
-        crate::gateway::direct::Assets::load(&resources.join("areal-gui"))?;
         Ok(())
     }
 }

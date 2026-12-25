@@ -9,7 +9,7 @@ import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const root = await trackedMkdtemp(join(tmpdir(), "areal-modes-"));

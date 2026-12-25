@@ -5,6 +5,5 @@
   "allowedClientOrigins": ["https://remote.example.org"],
   "allowedAppOrigins": [],
   "dataDir": "/data",
-  "assetsDir": "/assets",
   "payloadLogging": false
 }

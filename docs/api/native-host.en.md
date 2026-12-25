@@ -4,7 +4,7 @@
 
 An explicitly trusted independent process can connect to Core using UTF-8 JSONL in any language, without DSH/SDK. The Host itself is not OS-sandboxed. Managed files/processes use a broker without access to Runtime pipes.
 
-[Machine schema](../../schemas/native-host-v2.json) · [Runnable Host](../../examples/desktop-api/native-host.mjs)
+[Machine schema](../../schemas/native-host-v2.json)
 
 Configure plugins in tools.extensions_file with trusted=true, argv, readRoots/writeRoots and timeoutMs. Process brokering additionally requires allowProcess=true. The first line is `{protocolVersion:2,tools:[{name,description,inputSchema,outputSchema?}]}` with up to 32 tools and a 10-second handshake; v1 supports files only. Diagnostics go to stderr; each Host is serial.
 

@@ -4,7 +4,7 @@
 
 显式可信的独立进程可用任意语言通过 UTF-8 JSONL 接入 Core，无需 DSH/SDK。Host 自身不在 OS 沙箱内；受管文件/进程通过 broker，不取得 Runtime 管道。
 
-[机器 schema](../../schemas/native-host-v2.json) · [可运行 Host](../../examples/desktop-api/native-host.mjs)
+[机器 schema](../../schemas/native-host-v2.json)
 
 配置位于 tools.extensions_file 的 plugins：trusted=true、argv、readRoots/writeRoots、timeoutMs；进程 broker 另需 allowProcess=true。首行握手 `{protocolVersion:2,tools:[{name,description,inputSchema,outputSchema?}]}`，最多 32 工具、10 秒；v1 仅文件服务。日志写 stderr，同 Host 串行。
 

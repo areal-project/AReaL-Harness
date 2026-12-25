@@ -559,13 +559,8 @@ impl Drop for DirectRunning {
         self.tasks.abort_all();
     }
 }
-async fn prepare_direct(
-    host: Rc<Host>,
-    config: &Value,
-    root: &std::path::Path,
-) -> Result<DirectRunning> {
-    use crate::gateway::direct::{Assets, DirectOwner};
-    let assets = Rc::new(Assets::load(root)?);
+async fn prepare_direct(host: Rc<Host>, config: &Value) -> Result<DirectRunning> {
+    use crate::gateway::direct::DirectOwner;
     let port = config
         .get("directPort")
         .map(|port| {
@@ -596,7 +591,7 @@ async fn prepare_direct(
         })
     });
     let (owner, handle, events) =
-        DirectOwner::bind(port, assets, external, host.gateway.counters.clone(), admit).await?;
+        DirectOwner::bind(port, external, host.gateway.counters.clone(), admit).await?;
     Ok(DirectRunning {
         owner: Some(owner),
         handle,
@@ -605,26 +600,6 @@ async fn prepare_direct(
         transport: transport_key(config, TransportKind::Direct),
         tasks: JoinSet::new(),
     })
-}
-fn asset_root(host: &Host) -> Result<PathBuf> {
-    if let Some(resources) = crate::staged_runtime::resources() {
-        crate::staged_runtime::verify_group("areal-gui")?;
-        return Ok(resources.join("areal-gui"));
-    }
-    if host.stop_admission.app_run_id.is_some()
-        && host.bin.ends_with("Contents/Resources/areal-core/bin")
-    {
-        let resources = host
-            .bin
-            .ancestors()
-            .nth(2)
-            .context("missing packaged resources")?;
-        return Ok(resources.join("areal-gui"));
-    }
-    host.remote
-        .native_owner()?
-        .and_then(|receipt| receipt["assetRoot"].as_str().map(PathBuf::from))
-        .context("Remote assets are missing")
 }
 async fn run_direct(host: Rc<Host>) {
     let mut running: Option<DirectRunning> = None;
@@ -673,10 +648,7 @@ async fn run_direct(host: Rc<Host>) {
             attempted = transport.clone();
             retry_at = None;
             if let Some(snapshot) = desired {
-                let next = match asset_root(&host) {
-                    Ok(root) => prepare_direct(host.clone(), &snapshot["config"], &root).await,
-                    Err(error) => Err(error),
-                };
+                let next = prepare_direct(host.clone(), &snapshot["config"]).await;
                 match next {
                     Ok(next) => {
                         running = Some(next);

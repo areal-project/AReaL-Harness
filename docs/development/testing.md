@@ -54,7 +54,7 @@ Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩�
 | `make verify-runtime` | Runtime 单元测试与真实文件、进程、权限和关闭 smoke |
 | `make verify-harness` | verify 后顺序运行 Runtime、完整 Harness、桌面 API 和 Workgroup smoke |
 | `make verify-native` | macOS 原生后端测试与 Harness 集成 smoke；通用回归由 `make verify` 覆盖 |
-| `make examples-desktop-api` | [直接 API、CLI、Skill 与搬迁打包产物](../examples/desktop-api.md) |
+| `make release-soak` | 搬迁打包产物与多代运行时的真实发版浸泡验收（`scripts/release-soak.mjs`） |
 | `make workgroup-smoke` | 独立 Runtime 写入、组合验收、命令期限与失败后结算 |
 | `make git-auth-smoke` | 公开共享服务到真实 Runtime 的 Git 身份、SSH agent 签名、HTTPS push 与认证失败保护 |
 | `make unified-execution-smoke` | 统一模型工具、并行隔离候选、组合交付、所有权检查、取消与重启恢复 |

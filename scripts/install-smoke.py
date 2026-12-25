@@ -183,7 +183,7 @@ try {
   console.log(JSON.stringify({ status: completed.turn.status }));
 } finally { await client.close(); }
 """,
-                (ROOT / "examples/desktop-api/client.mjs").as_uri(),
+                (ROOT / "scripts/core-ws-client.mjs").as_uri(),
                 json.dumps(service),
                 str(workspace),
             ],

@@ -2,7 +2,7 @@ import { DesktopCast, sendInput } from "./modeBDesktop.js";
 import type {
   BrowserDesktopInput,
   BrowserNavigation,
-} from "../../remote-client/generated/host-protocol.js";
+} from "../../client/generated/host-protocol.js";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { randomUUID, createHash } from "node:crypto";

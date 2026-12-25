@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect } from "../../../examples/desktop-api/client.mjs";
+import { connect } from "../.././core-ws-client.mjs";
 import { respondToSessionName } from "../../../scripts/model-fixture.mjs";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 

@@ -51,7 +51,7 @@
 | 配置模型、凭据与执行权限 | [配置](docs/guides/configuration.md) · [Runtime 部署](docs/guides/runtime.md) |
 | 接入工具与可复用指令 | [工具与 hooks](docs/guides/tools.md) · [MCP](docs/guides/mcp.md) · [Skills](docs/guides/skills.md) |
 | 组织多 Agent 协作 | [Agent 委派](docs/design/multi-agent.md) · [Workgroup 使用](docs/guides/workgroups.md) |
-| 集成到自己的应用 | [Core API](docs/api/core.md) · [Runtime API](docs/api/runtime.md) · [TypeScript SDK](docs/api/typescript-sdk.md) · [示例](docs/examples/desktop-api.md) |
+| 集成到自己的应用 | [Core API](docs/api/core.md) · [Runtime API](docs/api/runtime.md) · [TypeScript SDK](docs/api/typescript-sdk.md) |
 | 理解实现与参与开发 | [架构与目录](docs/design/architecture.md) · [开发指南](docs/development/README.md) |
 | 运行评测与理解结果 | [基准测试](docs/benchmarks/README.md) · [统计方法](docs/benchmarks/methodology.md) |
 

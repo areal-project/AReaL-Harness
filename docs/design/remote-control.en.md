@@ -32,13 +32,9 @@ Direct and Relay share pairing, authorization, commands and observations. Method
 
 All remote access crosses the Gateway. Direct does not proxy the existing privileged desktop socket or make the Core loopback endpoint public. Thin UI does not move security or execution recovery into the browser.
 
-## Shared client implementation
+## Shared transport implementation
 
-PWA and native shells share `@areal/remote-client`. `RemoteConnection` owns the Direct/Relay wire, Noise Host pin, hello/ready, RPC timeouts and cleanup. The page presents handshake events. The `ready` hook persists identity before requests become available. A `session.open` result callback synchronously publishes its baseline before the RPC Promise resolves, with subsequent updates handled on the same message stream.
-
-`CommandState` keeps command and draft maps. `acceptSessionMessage` checks subscription identity and sequence. `SessionBodyReader` holds disposable body-page caches. `ClientState` owns identity epochs, remembered-device revisions and UNKNOWN command locators. Its injected atomic storage transaction compares and commits `{ schema: 1, revision, credential, locators }` without resending unconfirmed commands. The synchronous transaction callback returns the record and result; the adapter resolves the result only after the commit completes.
-
-Web `BrowserState` supplies IndexedDB, BroadcastChannel and sessionStorage adapters. A successful IndexedDB request is not a committed transaction. Cross-tab invalidation and aborts after a put remain protected by that transaction boundary. PWA owns the DOM, page lifecycle and reconnect scheduling. The shared package does not access the DOM, IndexedDB or Capacitor.
+`@areal/remote-client` provides the transport-only `RemoteConnection` reused by `@areal/client` and native mobile clients. It owns the Direct/Relay wire, Noise Host pin, hello/ready, RPC timeouts and cleanup. The standalone static remote web/PWA shell (`remote.html`, `remote-web/`, `RemoteWorkbench.tsx`) has been retired; both Direct and Relay run as transport-only encrypted endpoints and serve no static web assets.
 
 ## Connectivity
 

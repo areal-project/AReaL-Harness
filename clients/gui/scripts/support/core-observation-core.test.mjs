@@ -48,7 +48,7 @@ test("real Core observation reads the created thread", { timeout: 120000 }, asyn
         )
       ).stdout,
     );
-    const { connect } = await import("../../../../examples/desktop-api/client.mjs");
+    const { connect } = await import("../../.././core-ws-client.mjs");
     client = await connect(service.endpoint, service.authFile);
     const { thread } = await client.call("areal/thread/start", {
       requestId: randomUUID(),

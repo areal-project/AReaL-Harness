@@ -10,7 +10,7 @@ import { mkdir, readFile, writeFile, rm, access } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 
 const root = await trackedMkdtemp(join(tmpdir(), "areal-unified-execution-"));
 const evidence = process.env.AREAL_UNIFIED_EVIDENCE_DIR

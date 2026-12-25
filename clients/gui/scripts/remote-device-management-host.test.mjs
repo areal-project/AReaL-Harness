@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { createIdentity, identityId, secureChannel } from "../packages/remote/src/channel.mjs";
 import { createRemoteWire } from "../packages/remote/src/wire.mjs";
-import { browserDeviceName } from "../renderer/remote-web/device-name.mjs";
 import { nativeRelayHostFixture as hostFixture, waitFor } from "./remote-relay-fixture.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -225,37 +224,4 @@ test("renamed and forgotten devices reject malformed requests", async (t) => {
     { operation: "forgetRevoked", id: "peer" },
   ])
     await assert.rejects(async () => f.remote.control(request), /无效手机设置参数/);
-});
-
-test("browser device names name the browser and system", () => {
-  const cases = [
-    [
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
-      0,
-      "Chrome · macOS",
-    ],
-    [
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
-      5,
-      "Safari · iOS",
-    ],
-    [
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-      5,
-      "Safari · iPadOS",
-    ],
-    [
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
-      0,
-      "Edge · Windows",
-    ],
-    [
-      "Mozilla/5.0 (Android 15; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0",
-      5,
-      "Firefox · Android",
-    ],
-    ["", 0, "浏览器"],
-  ];
-  for (const [userAgent, touchPoints, name] of cases)
-    assert.equal(browserDeviceName(userAgent, touchPoints), name);
 });

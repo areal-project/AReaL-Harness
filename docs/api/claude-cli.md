@@ -2,7 +2,7 @@
 
 # Claude Code 非交互 CLI 适配
 
-`areal exec` 与兼容入口 `areal -p/--print` 实现选定 Claude Code 非交互参数和 stdio 消息，模型循环仍在 Core。它不依赖 Claude SDK 运行，不声明完整 Claude 产品/SDK 兼容。固定消费者与输入输出 fixture 见 [examples/desktop-api/fixtures](../../examples/desktop-api/fixtures/)。
+`areal exec` 与兼容入口 `areal -p/--print` 实现选定 Claude Code 非交互参数和 stdio 消息，模型循环仍在 Core。它不依赖 Claude SDK 运行，不声明完整 Claude 产品/SDK 兼容。
 
 ```sh
 target/debug/areal exec 'Describe this workspace' --output-format stream-json --verbose
@@ -48,7 +48,7 @@ target/debug/areal -p 'Continue' --resume SESSION_ID --output-format json
 
 成功退出 0，其余非 0；SIGINT/SIGTERM 等待 Core interrupt 和清理。已受理任务完成后无需等待 stdin EOF。断连不重放，消费者的恢复回退仍需单独测试。areal serve 是附加常驻管理入口。
 
-运行级 MCP 仅支持 stdio 或 HTTP Bearer。任务凭据只可经 `--task-credential-command` 注入工作区外的指定可信 executable；普通 shell/文件助手不继承 MULTICA_* 身份。真实第三方 daemon/GUI 联调仍需外部验收，见[示例](../examples/desktop-api.md)。
+运行级 MCP 仅支持 stdio 或 HTTP Bearer。任务凭据只可经 `--task-credential-command` 注入工作区外的指定可信 executable；普通 shell/文件助手不继承 MULTICA_* 身份。真实第三方 daemon/GUI 联调仍需外部验收。
 
 `areal service ensure/list/status/stop/bind` 与 `areal web` 提供[共享本地服务入口](local-service.md)。非交互 `areal exec` / `areal -p` 保持独占生命周期；`areal serve` 保持现有前台 launcher 行为。
 

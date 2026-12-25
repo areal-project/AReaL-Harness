@@ -1,13 +1,55 @@
 // 实际发行目录、Core HTTP/WS、原生 Runtime；两次换 epoch 后检查历史和旧句柄。
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, writeFile, readFile, rm, rename, readdir } from "node:fs/promises";
-import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
+import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { fixture, png } from "./fixture.mjs";
-import { connect } from "./client.mjs";
+import { respondToSessionName } from "./model-fixture.mjs";
+import { connect } from "./core-ws-client.mjs";
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  "base64",
+);
+
+async function fixture() {
+  const failures = [];
+  const server = createServer(async (req, res) => {
+    try {
+      let text = "";
+      for await (const chunk of req) {
+        text += chunk;
+        if (text.length > 24 * 1024 * 1024) throw Error("fixture request too large");
+      }
+      const request = JSON.parse(text);
+      if (respondToSessionName(request, res)) return;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          choices: [
+            { index: 0, delta: { content: "完成：" + request.model }, finish_reason: "stop" },
+          ],
+        })}\n\ndata: [DONE]\n\n`,
+      );
+    } catch (error) {
+      failures.push(String(error));
+      res.writeHead(500);
+      res.end(String(error));
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  return {
+    endpoint: `http://127.0.0.1:${port}/v1/chat/completions`,
+    failures,
+    close: () => new Promise((done) => server.close(done)),
+  };
+}
+
 // macOS Unix socket 路径有长度上限；共享服务夹具使用较短的临时根目录。
 const root = await trackedMkdtemp("/tmp/ap-");
 const workspace = join(root, "workspace with spaces"),

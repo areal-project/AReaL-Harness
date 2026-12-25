@@ -1,5 +1,5 @@
 import type { CDPSession } from "playwright-core";
-import type { BrowserDesktopInput } from "../../remote-client/generated/host-protocol.js";
+import type { BrowserDesktopInput } from "../../client/generated/host-protocol.js";
 import type { Viewport } from "./modeBPages.js";
 
 // 只映射固定事件，不透传任意 CDP 方法、编辑命令或参数。

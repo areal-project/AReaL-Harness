@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 
 const root = await trackedMkdtemp(join(tmpdir(), "areal-delegation-permissions-"));
 const evidence = resolve(process.env.AREAL_PERMISSION_EVIDENCE_DIR ?? root);

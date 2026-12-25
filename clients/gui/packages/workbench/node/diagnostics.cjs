@@ -118,7 +118,7 @@ const RENDERER_SOURCES = new Set([
   "session-observation",
 ]);
 const BOUNDARY_LEVELS = new Set(["root", "panel", "item", "editor"]);
-const PRODUCT_FRAME_PATH = /^(?:assets|src|remote-web|packages|app)\/[A-Za-z0-9_./-]{1,140}$/;
+const PRODUCT_FRAME_PATH = /^(?:assets|src|packages|app)\/[A-Za-z0-9_./-]{1,140}$/;
 const PRODUCT_FN_NAME = /^[A-Za-z0-9_$.<>-]{1,80}$/;
 const RENDERER_SCOPE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const REASONS = new Set([

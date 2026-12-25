@@ -1,7 +1,7 @@
 import type {
   RemoteProjectModelsPageParams,
   RemoteProjectModelsPageResult,
-} from "../../remote-client/generated/host-protocol.js";
+} from "../generated/host-protocol.js";
 
 const MAX_PAGES = 256;
 

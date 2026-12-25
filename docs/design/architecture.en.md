@@ -225,7 +225,7 @@ core/                       Config, protocol, Engine, server, MCP, plugin SDK
 clients/                    CLI, TUI, local Web, GUI
 runtime/                    Protocol, supervisor, OS backend, file helper, SDK
 schemas/                    Pinned upstream and AReaL machine contracts
-examples/desktop-api/        Direct API, CLI and package validation
+scripts/                     Build, verification and release soak scripts
 scripts/                    Build, checks, launch and smoke tests
 upstream/pins.json          Upstream sources and pinned versions
 tests/fixtures/             Deterministic tools, hooks and MCP

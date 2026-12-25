@@ -30,7 +30,6 @@
   "clients/gui/renderer/src/ProcessesPane.tsx": 6,
   "clients/gui/renderer/src/Queue.tsx": 2,
   "clients/gui/renderer/src/recoveryPresentation.ts": 3,
-  "clients/gui/renderer/src/remote/RemoteWorkbench.tsx": 1,
   "clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx": 2,
   "clients/gui/renderer/src/settings/PluginCenter.tsx": 7,
   "clients/gui/renderer/src/settings/SessionSettings.tsx": 2,

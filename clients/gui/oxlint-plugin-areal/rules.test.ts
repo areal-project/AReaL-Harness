@@ -343,7 +343,6 @@ describe("no-renderer-desktop-bridge", () => {
     expect(result.output).toContain("areal(no-renderer-desktop-bridge)");
   });
   test.each([
-    "clients/gui/renderer/remote-web/feature.mjs",
     "clients/gui/packages/ui-web/src/Feature.tsx",
     "clients/gui/packages/remote/src/feature.mjs",
     "clients/gui/packages/remote-client/src/feature.mjs",

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
-import { connect } from "../../../examples/desktop-api/client.mjs";
+import { connect } from "../.././core-ws-client.mjs";
 import {
   assertApplicationStopped,
   closeSmokeApplication,

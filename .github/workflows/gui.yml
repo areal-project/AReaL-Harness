@@ -1187,7 +1187,7 @@ jobs:
       - name: Prepare locked GUI dependencies
         run: |
           mkdir -p "$TMPDIR"
-          # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
+          # GUI 冒烟引用 scripts/core-ws-client.mjs，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
       # 只有导航分片安装浏览器，避免其他分片先保存空缓存。
@@ -1357,7 +1357,7 @@ jobs:
             fi
             sleep $((attempt * 5))
           done
-          # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
+          # GUI 冒烟引用 scripts/core-ws-client.mjs，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
       - name: Build and freeze qualification inputs
@@ -1408,7 +1408,7 @@ jobs:
           package-manager-cache: false
       - name: Prepare locked GUI dependencies
         run: |
-          # GUI 冒烟引用 examples/desktop-api 的客户端，它的 ws 来自仓库根的锁定依赖。
+          # GUI 冒烟引用 scripts/core-ws-client.mjs，它的 ws 来自仓库根的锁定依赖。
           npm ci --ignore-scripts
           make gui-install
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

@@ -320,9 +320,7 @@ try {
       const { build, Platform, Arch } = require("electron-builder");
       const relayBundle = await buildRelayResources({
         source: join(root, "services/remote-relay"),
-        site: join(gui, "renderer/dist"),
         destination: join(output, "areal-relay"),
-        includeAssets: false,
       });
       await timings.measure("electron-package", () =>
         build({
