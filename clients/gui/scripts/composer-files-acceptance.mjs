@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { hostCommandResult } from "./support/host-command-test-helper.mts";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import assert from "node:assert/strict";
@@ -1273,7 +1274,7 @@ export async function runComposerFilesAcceptance({
       await page.waitForFunction(
         () => !document.querySelector('[data-testid="chat-input"]')?.textContent,
       );
-      await page.evaluate(async () => {
+      await evaluateFrames(page, async () => {
         for (let frame = 0; frame < 4; frame++)
           await new Promise((resolve) => requestAnimationFrame(resolve));
       });

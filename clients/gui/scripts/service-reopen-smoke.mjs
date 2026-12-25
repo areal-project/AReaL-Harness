@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -661,7 +662,7 @@ try {
       stable = 0;
     return until(
       async () => {
-        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+        await evaluateFrames(page, () => new Promise((resolve) => requestAnimationFrame(resolve)));
         const current = await readView();
         stable =
           previous &&

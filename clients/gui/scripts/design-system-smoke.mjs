@@ -1,3 +1,4 @@
+import { evaluateFrames, waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { runAccessibilityKeyboard } from "./design-system-keyboard.mjs";
 import { runAccessibility } from "./design-system-accessibility.mjs";
@@ -138,10 +139,7 @@ async function splitTabChecks() {
 async function settingsChecks() {
   const preview = page.getByRole("region", { name: "设置组合预览", exact: true });
   const host = (name) => page.locator(`[data-settings-host="${name}"]`);
-  const settle = () =>
-    page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+  const settle = () => waitForPaint(page);
   const measure = (locator) =>
     locator.evaluate((el) => {
       const css = getComputedStyle(el),
@@ -684,7 +682,7 @@ try {
       const transcript = reading.locator(".messages");
       const liveTurn = reading.locator('[data-turn-id="reading-turn"]');
       const settleLayout = () =>
-        page.evaluate(async () => {
+        evaluateFrames(page, async () => {
           await new Promise((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );

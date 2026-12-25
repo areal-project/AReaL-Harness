@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ export async function runSharedWorkspace(page, scratch, report, baseline) {
   const side = () => scope.getByTestId("side-chat-input");
   const frames = [];
   const settle = () =>
-    page.evaluate(async () => {
+    evaluateFrames(page, async () => {
       await Promise.all(
         document
           .getAnimations()

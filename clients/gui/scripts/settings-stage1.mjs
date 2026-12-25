@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,9 +14,7 @@ export function settingsStage1(scratch) {
     async run({ app, page: getPage, button, until, received, checks, quit, launch }) {
       let page = getPage();
       const capture = async (id) => {
-        await page.evaluate(
-          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-        );
+        await waitForPaint(page);
         const metrics = await page.evaluate(() => {
           const host = document.querySelector(".settings-workspace");
           return {

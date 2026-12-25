@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
@@ -111,9 +112,7 @@ export function conversationHost(scratch, workspace) {
       if (!condition) failures.push(label);
     };
     const capture = async (id, reason) => {
-      await page.evaluate(
-        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-      );
+      await waitForPaint(page);
       const current = await page.evaluate(() => {
         const el = document.querySelector('[data-testid="chat-view"] .messages');
         const rect = (e) => {

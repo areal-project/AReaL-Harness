@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -35,10 +36,14 @@ async function control(fixture, operation) {
 }
 
 async function waitFrames(page, count = 6) {
-  await page.evaluate(async (n) => {
-    await document.fonts.ready;
-    for (let i = 0; i < n; i += 1) await new Promise(requestAnimationFrame);
-  }, count);
+  await evaluateFrames(
+    page,
+    async (n) => {
+      await document.fonts.ready;
+      for (let i = 0; i < n; i += 1) await new Promise(requestAnimationFrame);
+    },
+    count,
+  );
 }
 
 async function openReadyPage(t, currentFixture, viewport = { width: 1100, height: 800 }) {

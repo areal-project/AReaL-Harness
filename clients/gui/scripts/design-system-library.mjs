@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { globSync, readFileSync } from "node:fs";
 import { parseComponentMetadata } from "./ui-documents.mts";
 import assert from "node:assert/strict";
@@ -544,7 +545,8 @@ async function verifyMigratedExample(id, live) {
 }
 
 async function frameFits(frame) {
-  return frame.locator("html").evaluate(
+  return evaluateFrames(
+    frame.locator("html"),
     () =>
       new Promise((resolve) => {
         const deadline = performance.now() + 1500;

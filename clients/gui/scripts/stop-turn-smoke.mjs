@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
 import { startReadingFrameProbe, checkPauseFrames } from "./support/reading-frame-probe.mjs";
@@ -680,9 +681,7 @@ try {
   assert.equal(await stoppedSection.getByText(/本轮已停止|执行已暂停|工作了/).count(), 0);
   assert.equal(await page.locator(".turn-execution [role='status']").count(), 0);
   assert.equal(await page.getByText(/^命令资源/).count(), 0);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   await until(async () => {
     const value = await snapshot();
     const stopped = current(value);
@@ -775,9 +774,7 @@ try {
   const draftKey = `areal-gui:draft:${projectId}:${stoppedThread.id}`;
   const continueDisabled = await page.getByTestId("chat-continue-button").isDisabled();
   await page.getByTestId("chat-input").fill(followup);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   const beforeFollowup = await snapshot();
   const sendDisabled = await page.getByTestId("chat-send-button").isDisabled();
   await writeFile(
@@ -813,9 +810,7 @@ try {
   await page
     .getByTestId("chat-input")
     .press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   assert.equal(
     (await page.getByTestId("chat-input").textContent()).trim(),
     followup,

@@ -1,3 +1,4 @@
+import { evaluateFrames, waitForPaint } from "./support/frame-wait.mjs";
 import { readDesktopSnapshot } from "./support/desktop-fixture.mjs";
 import { installHostTransportBarrier } from "./support/host-transport-barrier.mjs";
 import { prepareRecording } from "./prepare-recording.mjs";
@@ -247,28 +248,34 @@ async function state() {
 
 const project = (snapshot) => snapshot.projects.find((p) => p.root === workspace && !p.projectless);
 async function selectMessageExcerpt(body, excerpt, keyboard = false) {
-  await body.evaluate(async (element, text) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    let node;
-    while ((node = walker.nextNode())) nodes.push(node);
-    let offset = nodes
-      .map((item) => item.textContent)
-      .join("")
-      .indexOf(text);
-    if (offset < 0 || !text.length) throw Error("source excerpt missing");
-    const start = nodes.find((item) => {
-      if (offset < item.textContent.length) return true;
-      offset -= item.textContent.length;
-      return false;
-    });
-    const target = start?.parentElement;
-    if (!target) throw Error("source excerpt has no selectable element");
-    target.scrollIntoView({ block: "center", behavior: "instant" });
-    // 滚动后让阅读位置所有者确认选区所在位置，避免后续重绘恢复旧锚点。
-    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }, excerpt);
+  await evaluateFrames(
+    body,
+    async (element, text) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      let node;
+      while ((node = walker.nextNode())) nodes.push(node);
+      let offset = nodes
+        .map((item) => item.textContent)
+        .join("")
+        .indexOf(text);
+      if (offset < 0 || !text.length) throw Error("source excerpt missing");
+      const start = nodes.find((item) => {
+        if (offset < item.textContent.length) return true;
+        offset -= item.textContent.length;
+        return false;
+      });
+      const target = start?.parentElement;
+      if (!target) throw Error("source excerpt has no selectable element");
+      target.scrollIntoView({ block: "center", behavior: "instant" });
+      // 滚动后让阅读位置所有者确认选区所在位置，避免后续重绘恢复旧锚点。
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+      );
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    },
+    excerpt,
+  );
   if (keyboard) {
     await page.bringToFront();
     await body.evaluate((element) => {
@@ -351,9 +358,7 @@ async function selectMessageExcerpt(body, excerpt, keyboard = false) {
     await page.keyboard.down("Shift");
     try {
       for (const _character of [...excerpt].slice(1)) await page.keyboard.press("ArrowRight");
-      await body.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-      );
+      await waitForPaint(body);
     } finally {
       await page.keyboard.up("Shift");
     }

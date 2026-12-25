@@ -1,3 +1,4 @@
+import { evaluateFrames, waitForPaint } from "./frame-wait.mjs";
 import assert from "node:assert/strict";
 
 // 共享运行器会偶尔漏帧。只拦截半秒冻结，不把帧率当性能基准。
@@ -148,13 +149,7 @@ export async function checkWorkspaceFrames(page) {
       .first()
       .filter({ hasText: "Session " + id })
       .waitFor();
-  const settle = () =>
-    page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
+  const settle = () => waitForPaint(page);
   const toggle = () => page.keyboard.press("Control+Shift+g");
   const finish = async (kind, baseline) => {
     await settle();
@@ -181,7 +176,7 @@ export async function checkWorkspaceFrames(page) {
             4),
       );
     await settle();
-    const baseline = await page.evaluate(startSampling);
+    const baseline = await evaluateFrames(page, startSampling);
     await page.evaluate(() => window.stopSampling());
     assert.ok(baseline.scroll > 0 && baseline.id === id);
     return baseline;
@@ -191,7 +186,7 @@ export async function checkWorkspaceFrames(page) {
   assert.ok(wide.width > 820 && narrow.width < 820);
   await page.evaluate(observePanelLocks);
   for (const baseline of [wide, narrow]) {
-    await page.evaluate(startSampling);
+    await evaluateFrames(page, startSampling);
     await select(baseline.id);
     await ready(baseline.id);
     await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 350)));
@@ -200,21 +195,21 @@ export async function checkWorkspaceFrames(page) {
   }
 
   for (const open of [false, true, false]) {
-    const before = await page.evaluate(startSampling);
+    const before = await evaluateFrames(page, startSampling);
     if (open) await toggle();
     else await page.getByRole("button", { name: "关闭面板", exact: true }).click();
     await page.locator(`.workspace-side-panel[data-open="${open}"]`).waitFor({ state: "attached" });
     await page.locator(".work-surface:not([data-panel-transition])").waitFor();
     await finish("toggle", before);
   }
-  const before = await page.evaluate(startSampling);
+  const before = await evaluateFrames(page, startSampling);
   for (const width of [1240, 920, 780, 1080, 1320]) {
     await page.setViewportSize({ width, height: 850 });
     await settle();
   }
   const resize = await finish("resize", before);
   assert.ok(resize.some((f) => f.width < 820) && resize.some((f) => f.width > 820));
-  await page.evaluate(startSampling);
+  await evaluateFrames(page, startSampling);
   await select("D");
   await ready("D");
   await settle();

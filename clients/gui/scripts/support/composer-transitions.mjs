@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./frame-wait.mjs";
 import { assertFocusRing, measureFocusRing, measureTaskActions } from "./ui-geometry.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -61,7 +62,7 @@ export async function checkComposerTransitions(browser, url, evidence) {
   });
   const frames = {};
   const settle = () =>
-    page.evaluate(async () => {
+    evaluateFrames(page, async () => {
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     });
   const start = async () => {
@@ -461,7 +462,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         const scroll = page.locator(".sidebar-scroll");
         await scroll.evaluate((el) => (el.scrollTop = 45));
         const sample = async () =>
-          scroll.evaluate(async (el) => {
+          evaluateFrames(scroll, async (el) => {
             const frames = [];
             for (let i = 0; i < 16; i++) {
               await new Promise(requestAnimationFrame);
@@ -495,7 +496,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await row("B").click();
         await page.locator('[data-view="workspace"][data-thread-id="B"]').waitFor();
         await release("late-history");
-        const selections = await page.evaluate(async () => {
+        const selections = await evaluateFrames(page, async () => {
           const seen = new Set();
           let settled = 0;
           const deadline = performance.now() + 5000;
@@ -521,7 +522,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
           .waitFor();
       } else if (mode === "press-only") {
         const row = page.getByTestId("task-item-B").first();
-        await row.evaluate(async (el) => {
+        await evaluateFrames(row, async (el) => {
           const pointer = (type, x) =>
             el.dispatchEvent(
               new PointerEvent(type, {
@@ -569,7 +570,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
             .first()
             .click();
         await page.waitForFunction(() => window.composerProbe.events.includes("C-live"));
-        const selected = await page.evaluate(async () => {
+        const selected = await evaluateFrames(page, async () => {
           const frames = new Set();
           for (let i = 0; i < 30; i++) {
             await new Promise(requestAnimationFrame);
@@ -614,7 +615,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         await selected("B");
         await page.getByTestId("context-meter").waitFor();
         const positions = async () =>
-          page.evaluate(async () => {
+          evaluateFrames(page, async () => {
             const frames = [];
             for (let i = 0; i < 30; i++) {
               await new Promise(requestAnimationFrame);
@@ -790,7 +791,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         assertFocusRing(await trigger.evaluate(measureFocusRing));
         const name = await page.evaluate(() => window.composerProbe.longModel);
         assert.equal(await trigger.getAttribute("aria-label"), "选择模型 · " + name);
-        const frames = await trigger.evaluate(async (el) => {
+        const frames = await evaluateFrames(trigger, async (el) => {
           const frames = [];
           for (let i = 0; i < 5; i++) {
             await new Promise(requestAnimationFrame);
@@ -941,7 +942,7 @@ export async function checkComposerBoundaries(browser, url, evidence) {
         // 浏览器的 inert 会挡住真实按键，程序化提交也必须被编辑器拒绝。
         await input.evaluate((el) => el.closest("form").requestSubmit());
         const inside = () =>
-          dialog.evaluate(async (el) => {
+          evaluateFrames(dialog, async (el) => {
             // Base UI 的循环焦点哨兵在下一帧把焦点移回弹窗。
             if (document.activeElement?.hasAttribute("data-base-ui-focus-guard"))
               await new Promise(requestAnimationFrame);

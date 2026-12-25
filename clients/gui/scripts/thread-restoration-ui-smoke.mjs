@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import { launchTestChromium } from "./support/test-browser-launch.mjs";
 import { makeTempDir } from "./support/temp.mjs";
 import assert from "node:assert/strict";
@@ -520,9 +521,7 @@ try {
   await page.waitForFunction(
     () => window.calls.filter((call) => call.name === "open").length === 3,
   );
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   const beforeAdapterReset = await page.evaluate(
     () => window.calls.filter((call) => call.name === "connect").length,
   );
@@ -585,9 +584,7 @@ try {
     "The unconfirmed submission offers a query of its original operation.",
   );
   await page.evaluate(() => window.setViewRecovery());
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   check(
     (await banner.count()) === 0,
     "A typed transport failure stays quiet while the Main owner is retrying.",
@@ -690,9 +687,7 @@ try {
   );
   await input.fill("UNCLASSIFIED_FAILURE_DRAFT_SENTINEL");
   await page.getByTestId("chat-send-button").click();
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForPaint(page);
   check(
     (await page.getByText("暂时无法完成操作，请检查原操作结果后继续。", { exact: true }).count()) >
       0,
@@ -773,9 +768,7 @@ try {
       ({ method, requestId }) => window.creationOutcome(method, requestId, "wrong-source"),
       { method, requestId },
     );
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+    await waitForPaint(page);
     check(
       (await creationNotice.count()) === 1,
       `${method} cannot settle from an outcome with the wrong source thread.`,

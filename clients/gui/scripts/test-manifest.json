@@ -858,6 +858,7 @@
     "testFiles": [
       "scripts/support/acceptance-binary.mjs",
       "scripts/support/test-browser-launch.mjs",
+      "scripts/support/frame-wait.mjs",
       "scripts/support/layout-physics.mjs",
       "scripts/migration-scenarios.mjs",
       "scripts/support/dirty-env-fixtures.mjs"

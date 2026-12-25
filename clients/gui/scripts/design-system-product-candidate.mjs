@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,10 +13,7 @@ export async function runProductCandidate(page, scratch, report) {
         document.querySelector('[data-testid="product-candidate"]')?.dataset.execution === value,
       state,
     );
-  const settle = () =>
-    page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+  const settle = () => waitForPaint(page);
   const frames = [];
   const tabTo = async (target) => {
     for (let index = 0; index < 35; index++) {

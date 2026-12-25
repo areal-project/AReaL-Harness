@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./support/frame-wait.mjs";
 import { migrationSelection, runMigration } from "./migration-scenarios.mjs";
 import { checkBrowserPreflight, formatBrowserPreflight } from "./browser-preflight.mjs";
 import { testBrowserArgs } from "./support/test-browser-args.mts";
@@ -517,7 +518,7 @@ async function stopFixtureHost(identity, records) {
 async function waitForPopupMotion(selector) {
   // Base UI 先移除起始样式，之后才创建过渡；此前 getAnimations() 可能为空。
   await page.locator(`${selector}:not([data-starting-style]):not([data-ending-style])`).waitFor();
-  await page.locator(selector).evaluate(async (el) => {
+  await evaluateFrames(page.locator(selector), async (el) => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     await Promise.all(el.getAnimations().map((animation) => animation.finished));
   });

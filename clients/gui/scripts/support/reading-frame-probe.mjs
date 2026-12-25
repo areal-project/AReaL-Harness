@@ -1,3 +1,4 @@
+import { evaluateFrames } from "./frame-wait.mjs";
 import assert from "node:assert/strict";
 
 /**
@@ -68,7 +69,7 @@ export async function captureReadingCapability(page, url, { mode, split, turnId 
       timeout: 8000,
     });
   }
-  await time.evaluate(async (node) => {
+  await evaluateFrames(time, async (node) => {
     await document.fonts.ready;
     node.closest("button").focus({ preventScroll: true });
     await new Promise(requestAnimationFrame);
@@ -893,7 +894,7 @@ export function assertHoldingDriftContract(probe, label, options = {}) {
 }
 
 export async function checkPauseFrames(page, name) {
-  await page.evaluate(async () => {
+  await evaluateFrames(page, async () => {
     for (let n = 0; n < 6; n++) await new Promise(requestAnimationFrame);
   });
   const probe = await stopReadingFrameProbe(page);

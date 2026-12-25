@@ -1,3 +1,4 @@
+import { waitForPaint } from "./support/frame-wait.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,10 +12,7 @@ export function settingsI18n(scratch) {
     async run({ app, page: getPage, button, until, received, checks, quit, launch }) {
       let page = getPage();
       const capture = async (name) => {
-        await page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-        );
+        await waitForPaint(page);
         await page.screenshot({
           path: join(scratch, `${name}.png`),
           scale: "css",
