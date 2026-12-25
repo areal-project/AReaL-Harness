@@ -531,10 +531,66 @@ class CiContracts(unittest.TestCase):
                             "-p",
                             "areal-" + name,
                             "--test-threads=2",
+                            "--no-tests=fail",
                         ]
                         for name in expected
                     ],
                 )
+            for directory, module, expected in (
+                ("core/engine", "session_name", ["cli", "engine", "host", "tui"]),
+                ("core/host", "analytics", ["cli", "host", "tui"]),
+                ("core/local-service", "spec", ["cli", "host", "local-service", "tui"]),
+                ("clients/tui", "theme", ["cli", "tui"]),
+                ("clients/cli", "models", ["cli"]),
+            ):
+                path = f"{directory}/src/{module}.rs"
+                for runner in ("cargo-nextest", None):
+                    with self.subTest(path=path, runner=runner):
+                        actual = commands([path], runner)
+                        self.assertEqual(actual[0], runtime)
+                        wanted = []
+                        for name in expected:
+                            package = "areal-" + name
+                            target = ["--bin", "areal"] if name == "cli" else ["--lib"]
+                            if package == checks.PUSH_CRATES[directory]:
+                                pattern = module + "::"
+                            else:
+                                pattern = {
+                                    "cli": "rpc::",
+                                    "host": "server::provider_probe::",
+                                    "tui": "client::",
+                                }[name]
+                            if runner:
+                                wanted.append(
+                                    [
+                                        "cargo",
+                                        "nextest",
+                                        "run",
+                                        "--locked",
+                                        "-p",
+                                        package,
+                                        *target,
+                                        "-E",
+                                        f"test(~{pattern})",
+                                        "--test-threads=2",
+                                        "--no-tests=fail",
+                                    ]
+                                )
+                            else:
+                                wanted.append(
+                                    [
+                                        "cargo",
+                                        "test",
+                                        "--locked",
+                                        "-p",
+                                        package,
+                                        *target,
+                                        "--",
+                                        "--test-threads=2",
+                                        pattern,
+                                    ]
+                                )
+                        self.assertEqual(actual[1:], wanted)
             self.assertEqual(
                 commands(["clients/cli/Cargo.toml"], None),
                 [

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -222,6 +223,109 @@ def add_push_smokes(plan):
         )
 
 
+# 仅登记有同名模块测试的生产入口。生命周期、锁和平台专项等未登记入口保留整包。
+PUSH_MODULES = {
+    "areal-engine": {"catalog", "diagnostics", "session_name", "trajectory"},
+    "areal-host": {"analytics", "provider_config", "provider_probe"},
+    "areal-local-service": {"spec", "storage"},
+    "areal-cli": {"doctor", "models", "rpc"},
+    "areal-tui": {"client", "input_file", "theme"},
+}
+# 反向依赖验证各边界的调用方，直接改动始终优先运行所属模块。
+PUSH_CONSUMERS = {
+    "areal-host": "server::provider_probe::",
+    "areal-cli": "rpc::",
+    "areal-tui": "client::",
+}
+
+
+def push_integration_target(root, path):
+    directory, _, relative = path.partition("/tests/")
+    if not re.fullmatch(r"[\w-]+\.rs", relative) or not (root / path).is_file():
+        return None
+    # Engine 关闭了自动发现，tests/*.rs 也可能只是合并入口加载的模块。
+    manifest = tomllib.loads((root / directory / "Cargo.toml").read_text())
+    name = Path(relative).stem
+    entries = manifest.get("test", [])
+    if entries:
+        targets = [
+            entry
+            for entry in entries
+            if entry.get("name") == name or entry.get("path") == "tests/" + relative
+        ]
+        if len(targets) != 1 or targets[0].get("path") != "tests/" + relative:
+            return None
+        target = targets[0]
+        if target.get("required-features") or not target.get("harness", True):
+            return None
+        return target["name"]
+    if (
+        manifest["package"].get("autotests", True)
+        and not (root / directory / "tests" / name / "main.rs").exists()
+    ):
+        return name
+    return None
+
+
+def push_targets(root, plan, packages, *, integration=False):
+    paths = plan["paths"]
+    if (
+        plan.get("selectionMode", "diff") != "diff"
+        or len(paths) != 1
+        or plan.get("safetyPaths", paths) != paths
+    ):
+        return {}
+    path = paths[0]
+    if integration:
+        name = push_integration_target(root, path)
+        return {next(iter(packages)): (["--test", name], None)} if name else {}
+    directory, _, relative = path.partition("/src/")
+    owner = PUSH_CRATES.get(directory)
+    module = Path(relative).stem
+    if (
+        owner not in packages
+        or relative != module + ".rs"
+        or module not in PUSH_MODULES[owner]
+        or not (root / path).is_file()
+    ):
+        return {}
+    targets = {}
+    for package in packages:
+        pattern = module + "::" if package == owner else PUSH_CONSUMERS.get(package)
+        if pattern:
+            target = ["--bin", "areal"] if package == "areal-cli" else ["--lib"]
+            targets[package] = (target, pattern)
+    return targets
+
+
+def push_test_command(package, nextest, args=(), pattern=None):
+    if nextest:
+        filters = ["-E", f"test(~{pattern})"] if pattern else []
+        return [
+            "cargo",
+            "nextest",
+            "run",
+            "--locked",
+            "-p",
+            package,
+            *args,
+            *filters,
+            "--test-threads=2",
+            "--no-tests=fail",
+        ]
+    return [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        package,
+        *args,
+        "--",
+        "--test-threads=2",
+        *([pattern] if pattern else []),
+    ]
+
+
 def add_push_tests(root, plan):
     local = (
         ci_scope.integration_test_crates(root, plan.get("safetyPaths", plan["paths"]))
@@ -230,7 +334,9 @@ def add_push_tests(root, plan):
     )
     if local:
         plan["pushTestCrates"] = sorted(local)
-        add_rust_tests(plan, local, plan["paths"])
+        add_rust_tests(
+            plan, local, plan["paths"], push_targets(root, plan, local, integration=True)
+        )
     else:
         add_downstream_tests(root, plan)
         add_push_smokes(plan)
@@ -252,10 +358,11 @@ def add_downstream_tests(root, plan):
     packages = set(PUSH_CRATES.values())
     if affected is not None:
         packages &= affected
-    add_rust_tests(plan, packages, paths)
+    targets = push_targets(root, plan, packages) if affected is not None else {}
+    add_rust_tests(plan, packages, paths, targets)
 
 
-def add_rust_tests(plan, packages, paths):
+def add_rust_tests(plan, packages, paths, targets):
     nextest = shutil.which("cargo-nextest")
     # CLI 的 Host 从同一 target 的 areal 旁加载运行时。只有依赖成功才可开始该套件。
     runtime = "push-build:cli-runtime"
@@ -289,11 +396,7 @@ def add_rust_tests(plan, packages, paths):
         )
     # --phase push 固定 --test-threads=2，避免 pre-push 受本机环境变量影响而无界并发。
     for package in sorted(packages):
-        command = (
-            ["cargo", "nextest", "run", "--locked", "-p", package, "--test-threads=2"]
-            if nextest
-            else ["cargo", "test", "--locked", "-p", package, "--", "--test-threads=2"]
-        )
+        command = push_test_command(package, nextest, *targets.get(package, ()))
         plan["items"].append(
             {
                 "id": f"push-test:{package}",
@@ -653,11 +756,39 @@ def notify_report(path):
         print(f"Report hook unavailable: {error}", file=sys.stderr)
 
 
+def run_push_test(command, *, cwd, env):
+    nextest = command[1] == "nextest"
+    package = command[command.index("-p") + 1]
+    full = push_test_command(package, nextest)
+    if nextest:
+        result = subprocess.run(command, cwd=cwd, env=env)
+        # nextest 的 NoTestsRun 专用退出码。编译、发现和测试失败不得重试。
+        if result.returncode != 4:
+            return result
+    else:
+        result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE)
+        print(result.stdout.decode(errors="replace"), end="", flush=True)
+        if result.returncode or re.search(
+            rb"^test result: ok\. [1-9]\d* passed;", result.stdout, re.M
+        ):
+            return result
+    if command == full:
+        print(f"No passing tests in {package}", file=sys.stderr)
+        return subprocess.CompletedProcess(command, result.returncode or 1)
+    print(f"No matching tests, running full crate: {full}", file=sys.stderr)
+    return run_push_test(full, cwd=cwd, env=env)
+
+
 def run_check(command, *, cwd, env):
     # 仅移除从调用者继承的目录，保留 preflight 为单个 Web 用例分配的隔离路径。
     if env.get("AREAL_HARNESS_HOME") == os.environ.get("AREAL_HARNESS_HOME"):
         env = env.copy()
         env.pop("AREAL_HARNESS_HOME", None)
+    if "--test-threads=2" in command and (
+        command[:4] == ["cargo", "test", "--locked", "-p"]
+        or command[:5] == ["cargo", "nextest", "run", "--locked", "-p"]
+    ):
+        return run_push_test(command, cwd=cwd, env=env)
     return subprocess.run(command, cwd=cwd, env=env)
 
 

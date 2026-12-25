@@ -963,6 +963,100 @@ class ChangedChecks(unittest.TestCase):
                 self.assertFalse(any("build:desktop" in i["command"] for i in selected.values()))
                 self.assertEqual("push-build:cli-runtime" in selected, package == "areal-cli")
 
+    def test_push_only_unambiguous_integration_targets(self):
+        for path, package, target in (
+            ("core/engine/tests/capacity.rs", "areal-engine", "capacity"),
+            ("clients/cli/tests/config.rs", "areal-cli", "config"),
+            ("core/engine/tests/http_model.rs", "areal-engine", None),
+            (
+                "core/engine/tests/fixtures/provider-replay/text-before-error.json",
+                "areal-engine",
+                None,
+            ),
+            ("clients/cli/tests/deleted.rs", "areal-cli", None),
+            ("clients/tui/tests/helpers/state.rs", "areal-tui", None),
+        ):
+            for runner in ("cargo-nextest", None):
+                with (
+                    self.subTest(path=path, runner=runner),
+                    patch.object(checks.shutil, "which", return_value=runner),
+                ):
+                    item = self.push([path])[f"push-test:{package}"]
+                    self.assertEqual(item["reasons"], [path])
+                    args = ["--test", target] if target else []
+                    expected = (
+                        [
+                            "cargo",
+                            "nextest",
+                            "run",
+                            "--locked",
+                            "-p",
+                            package,
+                            *args,
+                            "--test-threads=2",
+                            "--no-tests=fail",
+                        ]
+                        if runner
+                        else [
+                            "cargo",
+                            "test",
+                            "--locked",
+                            "-p",
+                            package,
+                            *args,
+                            "--",
+                            "--test-threads=2",
+                        ]
+                    )
+                    self.assertEqual(item["command"], expected)
+
+    def test_push_uncertain_inputs_keep_entire_crates(self):
+        for paths in (
+            ["clients/cli/src/main.rs"],
+            ["clients/cli/src/unknown.rs"],
+            ["core/host/src/service_run.rs"],
+            ["core/engine/src/store/recovery.rs"],
+            ["clients/cli/tests/config.rs", "clients/cli/tests/host_lifecycle.rs"],
+            ["clients/cli/src/models.rs", "clients/cli/tests/config.rs"],
+            ["clients/cli/src/models.rs", "clients/gui/renderer/src/ComposerQueue.tsx"],
+        ):
+            with self.subTest(paths=paths):
+                selected = self.push(paths)
+                self.assertIn("push-test:areal-cli", selected)
+                for name, item in selected.items():
+                    if name.startswith("push-test:"):
+                        self.assertFalse({"--lib", "--bin", "--test", "-E"} & set(item["command"]))
+                if paths[-1].endswith(".tsx"):
+                    self.assertIn("push-smoke:test:queue", selected)
+
+    def test_push_empty_filter_retries_full_and_never_masks_failure(self):
+        for nextest in (True, False):
+            target = checks.push_test_command("areal-cli", nextest, ["--bin", "areal"], "models::")
+            full = checks.push_test_command("areal-cli", nextest)
+            empty = subprocess.CompletedProcess(
+                target, 4 if nextest else 0, b"test result: ok. 0 passed; 1 ignored\n"
+            )
+            passed = subprocess.CompletedProcess(full, 0, b"test result: ok. 1 passed; 0 failed\n")
+            failure = subprocess.CompletedProcess(target, 101, b"")
+            for results, code in (
+                ([empty, passed], 0),
+                ([empty, empty], 4 if nextest else 1),
+                ([failure], 101),
+                ([empty, failure], 101),
+                ([passed], 0),
+            ):
+                with (
+                    self.subTest(nextest=nextest, results=results),
+                    patch.object(checks.subprocess, "run", side_effect=results) as run,
+                ):
+                    self.assertEqual(
+                        checks.run_check(target, cwd=self.root, env={}).returncode, code
+                    )
+                    self.assertEqual(
+                        [call.args[0] for call in run.call_args_list],
+                        [target, full][: len(results)],
+                    )
+
     def test_push_production_or_mixed_changes_keep_downstream_checks(self):
         test = "core/engine/tests/http_model.rs"
         for paths in (
