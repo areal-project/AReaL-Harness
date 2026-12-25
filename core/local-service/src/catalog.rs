@@ -16,12 +16,25 @@ pub struct CatalogTarget {
 
 /// Resolves a trusted local, unrestricted catalog target without starting a service.
 pub fn catalog_target(workspace: &Path, data_dir: &Path) -> Result<(CatalogTarget, bool)> {
+    ensure!(workspace.is_dir(), "workspace must be a directory");
+    published_catalog_target(workspace, data_dir)
+}
+
+/// 工作区已删除时仍须验证原路径绑定，且不得创建目录或启动服务。
+pub fn published_catalog_target(
+    workspace: &Path,
+    data_dir: &Path,
+) -> Result<(CatalogTarget, bool)> {
     ensure!(
         workspace.is_absolute() && data_dir.is_absolute(),
         "catalog paths must be absolute"
     );
-    let workspace = workspace.canonicalize()?;
-    ensure!(workspace.is_dir(), "workspace must be a directory");
+    let workspace = if workspace.try_exists()? {
+        ensure!(workspace.is_dir(), "workspace must be a directory");
+        workspace.canonicalize()?
+    } else {
+        storage::canonical_pending(workspace)?
+    };
     let data_dir = storage::canonical_pending(data_dir)?;
     ensure!(
         !data_dir.starts_with(&workspace),

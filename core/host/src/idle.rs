@@ -124,7 +124,7 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     }
     for registration in host.registrations() {
         if !host.schedules.suppressed(&registration.project_id)
-            && schedules::enabled_catalog(&host.bin, &registration).await?
+            && schedules::enabled_catalog(&registration).await?
         {
             return Ok("enabledSchedule");
         }
@@ -324,10 +324,7 @@ pub(super) async fn run(host: Rc<Host>) {
             }
             // 只为即将到期或尚未结算的任务保活；未来计划由 Host 提前唤醒。
             if !host.schedules.suppressed(&id)
-                && !matches!(
-                    schedules::activation_due(&host.bin, &registration).await,
-                    Ok(false)
-                )
+                && !matches!(schedules::activation_due(&registration).await, Ok(false))
             {
                 if let Some(slot) = host.slots.borrow_mut().get_mut(&id) {
                     slot.idle.reset();

@@ -1182,7 +1182,7 @@ impl Host {
             if project.is_some_and(|p| p != id) || self.schedules.suppressed(id) {
                 continue;
             }
-            if crate::server::schedules::enabled_catalog(&self.bin, &registration)
+            if crate::server::schedules::enabled_catalog(&registration)
                 .await
                 .unwrap_or(false)
             {
