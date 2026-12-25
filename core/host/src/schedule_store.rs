@@ -12,6 +12,7 @@ use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
+    sync::Mutex,
 };
 use uuid::Uuid;
 
@@ -78,6 +79,12 @@ fn commit(tx: Transaction<'_>) -> Result<()> {
 
 impl ScheduleStore {
     pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
+        // 跨进程由 Host 锁互斥。首次切换 WAL 发生在 BEGIN IMMEDIATE 前，
+        // 并发升级读锁时 SQLite 可直接返回 BUSY，因此同一 Host 内串行打开直至建表提交。
+        static INIT: Mutex<()> = Mutex::new(());
+        let _init = INIT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

@@ -628,16 +628,33 @@ fn blank_fields_rejected_before_create_or_edit() -> Result<()> {
 #[test]
 fn simultaneous_initialization_shares_one_schema() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let barrier = std::sync::Barrier::new(2);
-    let open = || {
-        barrier.wait();
-        ScheduleStore::open(dir.path(), "a".into())
-    };
-    let (a, b) = std::thread::scope(|ctx| {
-        let peer = ctx.spawn(open);
-        (open(), peer.join().unwrap())
-    });
-    assert_eq!(a?.demand()?, (0, false));
-    assert_eq!(b?.demand()?, (0, false));
+    const OPENERS: usize = 8;
+    let barrier = std::sync::Barrier::new(OPENERS);
+    let mut stores = std::thread::scope(|ctx| {
+        let peers: Vec<_> = (0..OPENERS)
+            .map(|_| {
+                ctx.spawn(|| {
+                    barrier.wait();
+                    ScheduleStore::open(dir.path(), "a".into())
+                })
+            })
+            .collect();
+        peers
+            .into_iter()
+            .map(|peer| peer.join().unwrap())
+            .collect::<Result<Vec<_>>>()
+    })?;
+    for store in &stores {
+        let mode: String = store
+            .db
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        assert_eq!(mode, "wal");
+        assert_eq!(number(store, "PRAGMA synchronous"), 2);
+        assert_eq!(store.demand()?, (0, false));
+    }
+    stores[0].write(&scope(), "t", "r", 0, create(), 10000)?;
+    for store in &stores {
+        assert_eq!(store.demand()?, (1, true));
+    }
     Ok(())
 }

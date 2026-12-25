@@ -496,6 +496,7 @@ class TestRustEmbeddedAssetAudit(unittest.TestCase):
             "core/engine/src/instructions-compact.md",
             "core/engine/src/agent-instructions.md",
             "core/engine/src/summary-instructions.md",
+            "core/host/src/schedule_store/schema.sql",
         }
         missing_known = sorted(expected_known - set(discovered))
         self.assertEqual(
@@ -631,6 +632,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "core/engine/src/boot.js": "1\n",
                 "core/engine/src/draft.txt": "draft\n",
                 "core/host/src/data.json": "{}\n",
+                "core/host/src/schedule_store/schema.sql": "CREATE TABLE a (id INTEGER);\n",
                 "core/AGENTS.md": "ignored agent doc\n",
                 "core/sub/AGENTS.md": "ignored nested agent doc\n",
                 "runtime/host-tools/bash.lock.json": '{"version":"5.3.20","minimumMacOSVersion":"15.0"}\n',
@@ -681,6 +683,7 @@ class TestBuildRsParityAndGitlessContract(unittest.TestCase):
                 "core/engine/src/boot.js",
                 "core/engine/src/draft.txt",
                 "core/host/src/data.json",
+                "core/host/src/schedule_store/schema.sql",
                 "runtime/host-tools/bash.lock.json",
                 "clients/cli/assets/help.txt",
                 "clients/client-core/clippy.toml",
@@ -770,6 +773,7 @@ class CoreCacheFixtureBase(unittest.TestCase):
             )
             + "\n",
             "clients/gui/packages/workbench/assets/desktop-profile.json": '{"profiles":[]}\n',
+            "core/host/src/schedule_store/schema.sql": "CREATE TABLE a (id INTEGER);\n",
             "scripts/install.py": "# install fixture\n",
             "scripts/prepare-runtime-shell.py": "# shell builder fixture\n",
             "scripts/verification.py": "# verification fixture\n",
@@ -955,6 +959,7 @@ class TestCrossOsDeterminismAndSensitivity(CoreCacheFixtureBase):
             ),
             ("scripts/verification.py", "# changed verification\n"),
             ("scripts/core-cache.py", "# changed core-cache\n"),
+            ("core/host/src/schedule_store/schema.sql", "CREATE TABLE b (id INTEGER);\n"),
         ]
         for rel, new_content in mutations:
             path = repo / rel
