@@ -57,7 +57,7 @@ async fn settled(host: &Host, source: &str) -> Result<()> {
         let id = reference["requestId"].as_str().context("INVALID_PARAMS")?;
         let receipt = host
             .remote
-            .operation_async(id, &host.migration)
+            .operation_async(id, &host.registry)
             .await?
             .context("SUBMISSION_UNKNOWN")?;
         let valid = receipt["requestId"] == id
@@ -136,7 +136,7 @@ impl RemoteCommands {
         source: &str,
         request: &Value,
     ) -> Result<Value> {
-        host.migration.source_profile(source)?;
+        host.registry.source_profile(source)?;
         let mut control = request.clone();
         control
             .as_object_mut()
@@ -147,7 +147,7 @@ impl RemoteCommands {
         if let Some(id) = request.get("requestId") {
             crate::wire::request_id(id.as_str().context("INVALID_PARAMS")?)?;
         }
-        let snapshot = host.remote.snapshot_async(&host.migration).await?;
+        let snapshot = host.remote.snapshot_async(&host.registry).await?;
         ensure!(
             snapshot["sourceId"].is_null() || snapshot["sourceId"] == source,
             "FORBIDDEN"
@@ -173,7 +173,7 @@ impl RemoteCommands {
         }
         let _guard = self.gate.lock().await;
         settled(host, source).await?;
-        let snapshot = host.remote.snapshot_async(&host.migration).await?;
+        let snapshot = host.remote.snapshot_async(&host.registry).await?;
         ensure!(
             snapshot["sourceId"].is_null() || snapshot["sourceId"] == source,
             "FORBIDDEN"
@@ -219,7 +219,7 @@ impl RemoteCommands {
             }
             config["schemaVersion"] = json!(2);
             let projects = host
-                .migration
+                .registry
                 .remote_projects(source, &host.registrations())?;
             if config != snapshot["config"] {
                 let method = if native {
@@ -227,15 +227,15 @@ impl RemoteCommands {
                 } else {
                     "remote.replace"
                 };
-                let receipt = host.remote.dispatch_async(method, json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":snapshot["revision"],"config":config}), "native-gateway", &host.identity.generation, &host.migration, &projects).await?;
+                let receipt = host.remote.dispatch_async(method, json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":snapshot["revision"],"config":config}), "native-gateway", &host.identity.generation, &host.registry, &projects).await?;
                 ensure!(receipt["state"] == "completed", "SUBMISSION_UNKNOWN");
             }
         }
         if !native {
-            let current = host.remote.snapshot_async(&host.migration).await?;
+            let current = host.remote.snapshot_async(&host.registry).await?;
             let params = json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":current["revision"]});
             host.remote
-                .handoff_async(params, &host.identity, &host.migration)
+                .handoff_async(params, &host.identity, &host.registry)
                 .await?;
         }
         let mut request = request.clone();
@@ -248,7 +248,7 @@ impl RemoteCommands {
         crate::wire::request_id(id)?;
         let path = host.home.join("host/remote-command-reference.json");
         let digest = host.intent_digest("remote.gateway.control", source, id, &request)?;
-        let revision = host.remote.snapshot_async(&host.migration).await?["revision"].clone();
+        let revision = host.remote.snapshot_async(&host.registry).await?["revision"].clone();
         let operation_name = request["operation"].as_str().unwrap_or("");
         storage::write(
             &path,
@@ -296,7 +296,7 @@ impl RemoteCommands {
                 )
             });
         let existing_receipt = if result.is_err() && !not_admitted {
-            host.remote.operation_async(id, &host.migration).await?
+            host.remote.operation_async(id, &host.registry).await?
         } else {
             None
         };

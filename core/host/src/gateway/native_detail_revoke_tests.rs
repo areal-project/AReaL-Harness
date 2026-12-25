@@ -166,7 +166,7 @@ async fn pending_approval(native: &NativeCore) -> (Value, Value) {
 }
 
 fn observed_grant(f: &Fixture) -> Value {
-    let snapshot = f.host.remote.snapshot(&f.host.migration).unwrap();
+    let snapshot = f.host.remote.snapshot(&f.host.registry).unwrap();
     let grant = snapshot["config"]["deviceGrants"]
         .as_array()
         .unwrap()

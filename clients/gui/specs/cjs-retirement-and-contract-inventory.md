@@ -6,9 +6,9 @@
 
 | 路径与现有所有者 | 0.2.0 切换条件与验收证据 |
 | --- | --- |
-| **全新安装也走导入**。`app/src/core/service-client.cjs` 创建 `GuiSourceSession`。`packages/client/node/gui-source.cjs` 的 `publish()` 创建并规范化三个目录，查询 `gui.source`。首次查空时，持单实例锁的 adapter 用 `gui.attachSource`、稳定 requestId 和 `gui.import` 发布，再查 sourceId。`core/host/src/server.rs::client_state` 把 attach 绑定到 socket/connection，import 检查 expectedGeneration、登记 published slots、导入 schedules 并唤醒。 | 先给 Host 提供持久、幂等的首次 source 登记及查回路径。`projects.register` 登记项目，现有 `gui.source` 查询记录，单独调用两者都无法完成首次发布。用空 profile 启动、接入工作台、添加项目、重启再查同一 sourceId；第二 profile 独立。另用已发布/仍 pending 的旧 profile 验证原 migrationId、原凭据与退休回执可查。延后凭据导入的 `sourcePublished` 不能当作所有槽均已完成。达到这两个条件再移除 import 依赖。 |
-| **已迁移用户的本地 Relay 仍用原库**。`migration.rs::local_relay_home` 核对 source、规范路径和 `provider-credentials.json` 的 fence；旧身份声明有本地 Relay 而原库缺失会报错。`local_relay.rs::start_runners` 选择 `<coreHome>/relay-service/local` 或 `<hostHome>/host/local-relay/data`，持有 `writer.lock`。前者另起 `relay-legacy-guard.cjs`，用 `.service-user-data` 取得原 Electron singleton，核对 ready 中的 home、PID 及进程存活。 | 先停旧写者，在排他锁内完成已有库接管，持久记录原身份与目标目录。覆盖有历史的库、空安装、缺库、fence 改变、接管中断后再启动。用原设备/房间及已有数据验证接管；失锁停 Relay，清理 runner 完成后才释放 guard。接管完成标志能够跨重启阻止旧写者时，才可移除 guard、启动参数及其测试。 |
-| **项目与 Cloud 迁移尾项**。`migration.rs::Alias::submission_file` 用旧项目别名定位提交文件。`cloud.rs::legacy_pending` 读取 `cloud.json`，旧密文阻止空 Vault 被新配置覆盖，Main 的 `cloud.import` 带原文摘要。 | 逐项迁移旧别名的 pending/outcome、Cloud 凭据到相应所有者；核对原 stop ID、hostId、generation、文件摘要及 Vault revision。覆盖未受理、已完成、未知、锁定 Vault 和导入中断。只在原记录得到权威结算后删除旧格式例外，保留现行离线双锁、明确拒绝的核对和原回执读取。 |
+| **桌面来源登记**。`desktop-source.ts` 通过 `gui.source` 查询，首次查空时由桌面单实例申请 `gui.registerSource`。 | 旧来源导入与秘密退役已移除。已发布来源保留原身份，未发布项目继续阻止写入。 |
+| **已迁移用户的本地 Relay 仍用原库**。`source_registry.rs::local_relay_home` 核对 source、规范路径和 `provider-credentials.json` 的 fence；旧身份声明有本地 Relay 而原库缺失会报错。`local_relay.rs::start_runners` 选择 `<coreHome>/relay-service/local` 或 `<hostHome>/host/local-relay/data`，持有 `writer.lock`。前者另起 `relay-legacy-guard.cjs`，用 `.service-user-data` 取得原 Electron singleton，核对 ready 中的 home、PID 及进程存活。 | 先停旧写者，在排他锁内完成已有库接管，持久记录原身份与目标目录。覆盖有历史的库、空安装、缺库、fence 改变、接管中断后再启动。用原设备/房间及已有数据验证接管；失锁停 Relay，清理 runner 完成后才释放 guard。接管完成标志能够跨重启阻止旧写者时，才可移除 guard、启动参数及其测试。 |
+| **项目与 Cloud 迁移尾项**。`source_registry.rs::Alias::submission_file` 用旧项目别名定位提交文件。`cloud.rs::legacy_pending` 读取 `cloud.json`，旧密文阻止空 Vault 被新配置覆盖，Main 的 `cloud.import` 带原文摘要。 | 逐项迁移旧别名的 pending/outcome、Cloud 凭据到相应所有者；核对原 stop ID、hostId、generation、文件摘要及 Vault revision。覆盖未受理、已完成、未知、锁定 Vault 和导入中断。只在原记录得到权威结算后删除旧格式例外，保留现行离线双锁、明确拒绝的核对和原回执读取。 |
 
 ### Step 1 实施结果
 

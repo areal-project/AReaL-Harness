@@ -91,13 +91,13 @@ Client startup is separate from local capability recovery. Failure of one projec
 
 Once the GUI has established its shared connection and authoritative project selection, failure to restore the initial project shows an unavailable state and retry action in the conversation area while the sidebar and settings remain accessible. This does not mark the conversation as loaded or expose a submittable empty draft. Retrying retains the loading state until project connection and restoration complete, then reveals the draft. An unavailable shared connection, incomplete project discovery, or blocked lifecycle settlement retains the existing startup gate.
 
-GUI import verifies the original source identity and directory mapping while holding startup, service and Store locks. Existing adoption records remain covered by their original commit digest. An uncertain historical request is reconciled by its original receipt.
+Automatic import of pre-Host GUI projects, submission journals, Remote identities and credentials has ended. A populated directory without a Host registration cannot open as a new source. Preserve the directory and backups for separate offline recovery. The desktop does not decrypt, overwrite or delete the originals.
 
 `ProjectRegistration` independently persists `projectId`, `workspace`, `dataDir`, `source`, and `defaultBinding`; it is not the live-service list. CLI lookup returns `projectAmbiguous` for multiple workspace candidates without one default binding. Commit old GUI `(profile,projectId)` mappings with Remote grants, worktree bindings, and receipt locators. Keep different Stores for one workspace as separate projects. See the [Host API](../api/host.en.md) for complete shapes.
 
-The GUI-root `<projectId>-pending.json` and `<projectId>-outcomes.json` are outside Core Store. Preserve old request IDs, semantic digests, UNKNOWN, and admitted outcomes. After the old writer stops admission and flushes, the Host imports under its exclusive lock, persists a migration receipt with source identity and digest, then switches to one new writer. Interrupted recovery reconciles migration phases without resending old requests. H2 acceptance must cover an accepted request whose response was lost before upgrade, with exactly one side effect after upgrade.
+Registrations and historical publication records remain in `host/imports`. Host verifies the original commit digest, including any `priorBootAdoptions`, or individual publication proofs. Unpublished projects retain their project ID and Store reservation and cannot activate, access a journal or run on a schedule. This applies to reused CLI registrations as well. Other published projects remain available.
 
-Host supervision identity and Remote Noise peer identity are independent. Automatically migrate pairings, grants, revocations, and the Noise key only from one legacy GUI profile. Distinct Noise identities from multiple profiles produce an explicit conflict and retain their data; never overwrite or merge them. Host credentials include API keys, OAuth, and provider subscription sessions. H3 must move subscription transport ownership so refresh and streaming survive GUI exit.
+Host supervision and Remote Noise identities are independent. Device pins, grants, revocations and journal associations remain bound to the original identity. Distinct Noise identities cannot be merged.
 
 Stop persists per-project receipts. Aggregate `partial` preserves each completed, blocked, or UNKNOWN result. After Host failure or a lost response, query the original request with `host.operation`; null does not establish non-admission. Stop is not globally atomic across projects. A legacy service-host without an EOF pipe stays `legacyPending`; a fresh Host-owned generation requires drain, cleanup proof, and lock release.
 
@@ -178,7 +178,7 @@ Documentation and schemas only (for example a new Host descriptor under `schemas
 
 ### Goal
 
-The GUI stops starting Desktop Service to manage project lifecycles and connects to the Host instead; ⌘Q gets its new meaning; the old GUI registry and credentials move into the Host.
+GUI connects to Host for project management. Desktop exit and background shutdown are separate operations.
 
 ### Current state
 
@@ -189,15 +189,15 @@ The GUI stops starting Desktop Service to manage project lifecycles and connects
 ### Work
 
 1. GUI Main connects to the Host, starting one if needed. Listing, opening and stopping projects go through the Host. The Renderer's Core connection is unchanged; only the descriptor now comes from the Host.
-2. Registry merge: on first connection the GUI tells the Host its userData path, and the Host imports the GUI registry's projects and worktree mappings, preserving their original `dataDir` without moving Stores. Persist the legacy project-ID, authorization, and receipt mappings before activation. Migrate the Remote identity only under the single-profile conflict rules above; the Host supervision ID is independent. Write a durable migration receipt so interrupted recovery can reconcile each phase. A workspace registered with distinct data directories stays as separate projects; equivalent source imports reuse their saved binding.
-3. Credential migration: the Host provides a secret store (macOS Keychain, `security-framework` is already in `Cargo.lock`; Linux 0600 file). The GUI decrypts old ciphertexts with `safeStorage` and hands them to the Host over the local socket, deleting the old ciphertext only after the Host confirms. On failure keep the old ciphertext and ask the user to sign in again; never start with empty credentials.
+2. Query published sources through `gui.source` and use `gui.registerSource` for new sources. Preserve project aliases and original Store paths.
+3. Host owns first-time shared configuration, credential publication and recovery. Desktop leaves old ciphertext untouched.
 4. ⌘Q: implement the prompt and both choices from the lifecycle contract; quit without a prompt when nothing is running. Show "Background running, N tasks" in the menu bar or settings with a "Stop background" action.
 5. Desktop-only tools: while connected, the GUI publishes browser preview, Computer Use and the GUI terminal to the relevant Core using the existing dynamic ToolHost semantics; on disconnect they are withdrawn and reported unavailable.
 6. Transition: the Remote Gateway, scheduled activation and notifications stay in Desktop Service for now, but Desktop Service becomes a Host client and no longer holds any Core lifetime pipe. Until H3, the phone and scheduled tasks still need the GUI running; state this in the PR.
 
 ### Constraints
 
-- Retain the old GUI data directory. Import registry snapshots read-only; switch journals with an exclusive writer and a durable migration receipt after the old writer stops writing.
+- Preserve originals and published receipts. Never register a pending source again.
 - An older GUI that meets a Host-owned Core must refuse to take it over (`Owner::Gui` mismatch) and must not stop it.
 
 ### Stop and ask
@@ -210,7 +210,7 @@ The GUI stops starting Desktop Service to manage project lifecycles and connects
 - A GUI task waits on approval, the GUI is force-quit, the TUI approves, and the reopened GUI shows the same Turn with side effects applied once.
 - A session started with `areal` in a terminal appears in the GUI project, and vice versa.
 - Both ⌘Q choices verified: after "keep running" `areal host status` still lists the task; after "stop tasks" the task settles and its Core exits.
-- Killing the GUI mid credential migration and reopening leaves credentials usable or clearly asks the user to sign in again.
+- After an interrupted publication and restart, only projects and credential slots with publication evidence are available.
 - A creation accepted before upgrade with a lost response still reconciles its original receipt after upgrade, with one side effect. Interrupted migration never leaves old and new journal writers active together.
 
 ## Work package H3: Gateway, scheduled activation, push, and subscription transports move into the Host

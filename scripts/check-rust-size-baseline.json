@@ -15,7 +15,6 @@
   "core/engine/src/tools/results.rs": 1599,
   "core/engine/src/workgroup/native.rs": 1619,
   "core/host/src/gateway/session.rs": 1957,
-  "core/host/src/migration.rs": 3852,
   "core/host/src/schedule_admission.rs": 2468,
   "core/host/src/schedule_connection.rs": 1517,
   "core/host/src/server.rs": 2812,

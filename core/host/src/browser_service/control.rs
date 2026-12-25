@@ -30,7 +30,7 @@ impl Authority {
             );
         }
         if let Some((generation, revision, kind, transport)) = &self.remote {
-            let config = host.remote.snapshot(&host.migration)?;
+            let config = host.remote.snapshot(&host.registry)?;
             let active = gateway_owner::grant(&config["config"], principal).context("FORBIDDEN")?;
             ensure!(
                 host.gateway.current(generation)

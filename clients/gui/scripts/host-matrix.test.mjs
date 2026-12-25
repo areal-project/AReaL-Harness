@@ -20,7 +20,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { DesktopHostOwner, HostClient } from "@areal/client/node";
-import { GuiSourceSession } from "@areal/client/gui-source";
+import { GuiSourceSession } from "@areal/client/desktop-source";
 import { readOfflineHostReceipt, waitReleased } from "./support/host-cleanup.cjs";
 import { PINNED_NODE_VERSION } from "./browser-preflight.mjs";
 import { resolveAcceptanceBinary } from "./support/acceptance-binary.mjs";

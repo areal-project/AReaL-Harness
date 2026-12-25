@@ -219,7 +219,7 @@ test("Main loses stop response, reopens and proves exit without stopping the suc
 
 test("fresh profiles retain separate sources and project bindings across Host restart", async (t) => {
   const f = await fixture(t);
-  const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+  const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
   const sessions = ["first", "second"].map(
     (name) =>
       new GuiSourceSession({
@@ -235,8 +235,8 @@ test("fresh profiles retain separate sources and project bindings across Host re
   );
   t.after(() => sessions.forEach((session) => session.close()));
   for (const session of sessions) {
-    await session.init();
-    assert.equal(session.migrationId, "");
+    await session.publish();
+    assert.equal(session.state.migrationId, undefined);
     const id = requestIdFor("gui.registerSource:" + JSON.stringify(session.source));
     const registered = await session.client.request("gui.registerSource", {
       requestId: id,
@@ -266,7 +266,7 @@ test("fresh profiles retain separate sources and project bindings across Host re
   sessions.forEach((session) => session.close());
   await waitFor(() => !alive(f.original.pid), "original Host survived stop");
   for (const [index, session] of sessions.entries()) {
-    await session.init();
+    await session.publish();
     assert.equal(session.sourceId, ids[index]);
     assert.deepEqual(
       session.state.bindings.map((binding) => binding.projectId),
@@ -498,7 +498,7 @@ test("loopback serves a complete response after keep-alive idle time", async (t)
 
 test("project Core restart revokes the old lease and admits the successor", async (t) => {
   const { projectCoreRestart } = require("./support/lifecycle-fault-matrix.mts");
-  const { GuiSourceSession } = require("@areal/client/gui-source");
+  const { GuiSourceSession } = require("@areal/client/desktop-source");
   const { home, client } = await fixture(t);
   const source = {
     profile: join(home, "profile"),
@@ -511,7 +511,7 @@ test("project Core restart revokes the old lease and admits the successor", asyn
   await mkdir(workspace);
   await client.connect(home);
   try {
-    await owner.init({ deferCredentials: true });
+    await owner.publish();
     const { options } = await owner.prepareNative(
       {
         binary,

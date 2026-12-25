@@ -199,7 +199,7 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
     if host.remote.native_owner()?.is_some()
         || host.home.join("host/remote-state.json").try_exists()?
     {
-        let remote = host.remote.snapshot(&host.migration)?;
+        let remote = host.remote.snapshot(&host.registry)?;
         if remote_enabled(&remote["config"])? {
             return Ok(Some("remoteEnabled"));
         }
@@ -214,7 +214,7 @@ fn background_demand(host: &Host) -> Result<Option<&'static str>> {
             "unconfirmed project registration"
         );
     }
-    host.migration.vault.idle()?;
+    host.registry.vault.idle()?;
     Ok(None)
 }
 
@@ -565,9 +565,9 @@ mod tests {
         ] {
             let root = tempfile::tempdir().unwrap();
             let (mut h, _lease) = locked_fixture(root.path());
-            Rc::get_mut(&mut h.migration).unwrap().vault =
+            Rc::get_mut(&mut h.registry).unwrap().vault =
                 crate::vault::Vault::isolated_files(&h.home);
-            h.remote.dispatch_async("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":h.identity.generation,"sourceId":"source","expectedRevision":0,"config":config}),"fixture",&h.identity.generation,&h.migration,&[]).await.unwrap();
+            h.remote.dispatch_async("remote.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":h.identity.generation,"sourceId":"source","expectedRevision":0,"config":config}),"fixture",&h.identity.generation,&h.registry,&[]).await.unwrap();
             let host = Rc::new(h);
             host.slots.borrow_mut().clear();
             host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();

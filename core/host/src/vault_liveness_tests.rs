@@ -70,32 +70,30 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut host = schedules::tests::fixture(&base);
-    let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-    migration.vault = crate::vault::Vault::isolated_files(&host.home);
+    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    registry.vault = crate::vault::Vault::isolated_files(&host.home);
     let core = base.join("core");
     let profile = base.join("profile");
     storage::private_dir(&core).unwrap();
     storage::private_dir(&profile).unwrap();
-    storage::write(&core.join("projects.json"), &json!([])).unwrap();
-    let source = crate::migration::Source {
+
+    let source = crate::source_registry::Source {
         profile,
         core_home: core,
         legacy_service_home: base.join("legacy"),
     };
-    migration.attach(source.clone(), "fixture", None).unwrap();
-    let imported = migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":source})).unwrap(), "fixture", &[], &host.journal).unwrap();
-    let source = imported["receipt"]["sourceId"].as_str().unwrap().to_owned();
+    let source = registry.register_fixture(&source);
     let provider = "AREAL_CREDENTIAL_arena";
     let openai = "AREAL_CREDENTIAL_areal_openai";
-    migration.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":{"kind":"providerCredential","sourceId":source,"reference":provider},"expectedRevision":0,"value":"synthetic-arena"}), &host.identity.generation, &migration).unwrap();
-    migration
+    registry.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":{"kind":"providerCredential","sourceId":source,"reference":provider},"expectedRevision":0,"value":"synthetic-arena"}), &host.identity.generation, &registry).unwrap();
+    registry
         .vault
         .replace_subscription_transport(
             &source,
             &uuid::Uuid::new_v4().to_string(),
             0,
             json!({"token":"old-synthetic","port":1234}),
-            &migration,
+            &registry,
         )
         .unwrap();
     storage::private_dir(&host.home.join("host/subscription-owners")).unwrap();
@@ -121,13 +119,13 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
     let release = ReleaseOnDrop(gate.clone());
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let entered = BlockingMutex::new(Some(entered_tx));
-    migration.vault.before_write = Some(Arc::new(move || {
+    registry.vault.before_write = Some(Arc::new(move || {
         if let Some(entered) = entered.lock().unwrap().take() {
             let _ = entered.send(());
         }
         gate.wait();
     }));
-    host.migration = migration.into();
+    host.registry = registry.into();
     {
         let mut slots = host.slots.borrow_mut();
         let slot = slots.get_mut("project").unwrap();
@@ -136,12 +134,12 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
         slot.imported_credentials.insert(openai.into());
     }
     let request = uuid::Uuid::new_v4().to_string();
-    let mut writing = Box::pin(host.migration.vault.replace_subscription_transport_async(
+    let mut writing = Box::pin(host.registry.vault.replace_subscription_transport_async(
         &source,
         &request,
         1,
         json!({"token":"new-synthetic","port":1234}),
-        &host.migration,
+        &host.registry,
     ));
     tokio::select! {
         result=entered_rx=>result.unwrap(),
@@ -181,9 +179,9 @@ async fn history_preparation_defers_inflight_subscription_and_recovers_original_
     let waiting_unknown =
         tokio::time::timeout(Duration::from_millis(50), host.ensure_inner(&unknown)).await;
     let pending = host
-        .migration
+        .registry
         .vault
-        .operation_async(&request, &host.migration)
+        .operation_async(&request, &host.registry)
         .await
         .unwrap()
         .unwrap();
@@ -250,44 +248,26 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut host = schedules::tests::fixture(&base);
-    let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-    migration.vault = crate::vault::Vault::isolated_files(&host.home);
+    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    registry.vault = crate::vault::Vault::isolated_files(&host.home);
     let core = base.join("core");
     let profile = base.join("profile");
     storage::private_dir(&core).unwrap();
     storage::private_dir(&profile).unwrap();
-    storage::write(&core.join("projects.json"), &json!([])).unwrap();
-    storage::write(
-        &core.join("provider-credentials.json"),
-        &json!({"keys":{"AREAL_CREDENTIAL_arena":"cipher-a","AREAL_CREDENTIAL_other":"cipher-b"}}),
-    )
-    .unwrap();
-    storage::write(
-        &core.join("subscription-transport.json"),
-        &json!({"token":"cipher-c","port":1234}),
-    )
-    .unwrap();
-    let source = crate::migration::Source {
+    let source = crate::source_registry::Source {
         profile,
         core_home: core,
         legacy_service_home: base.join("legacy"),
     };
-    migration.attach(source.clone(), "fixture", None).unwrap();
-    let request = uuid::Uuid::new_v4().to_string();
-    let imported = migration.import(serde_json::from_value(json!({"requestId":request,"expectedGeneration":host.identity.generation,"source":source})).unwrap(), "fixture", &[], &host.journal).unwrap();
-    assert_eq!(imported["sourcePublished"], true);
-    let secrets = imported["pendingSecrets"].as_array().unwrap();
-    let import = |secret: &Value, value: Value| {
-        serde_json::from_value(json!({"requestId":secret["requestId"],"expectedGeneration":host.identity.generation,"migrationId":request,"slot":secret["slot"],"sourceDigest":secret["sourceDigest"],"value":value})).unwrap()
-    };
-    let arena_secret = secrets
-        .iter()
-        .find(|v| v["slot"]["reference"] == "AREAL_CREDENTIAL_arena")
-        .unwrap();
-    migration
-        .import_secret_async(import(arena_secret, json!("synthetic-arena")), "fixture")
-        .await
-        .unwrap();
+    let request = registry.pending_credentials_fixture(
+        &source,
+        &[
+            "AREAL_CREDENTIAL_arena",
+            "AREAL_CREDENTIAL_other",
+            "AREAL_CREDENTIAL_areal_openai",
+        ],
+    );
+    registry.seed_fixture(&request, "AREAL_CREDENTIAL_arena", json!("synthetic-arena"));
     let deferred = ["AREAL_CREDENTIAL_other", "AREAL_CREDENTIAL_areal_openai"];
     std::fs::write(host.home.join("config.toml"), "schema_version=2\n[model]\nname='fixture'\n[model.providers.default]\nendpoint='http://127.0.0.1:1/v1/chat/completions'\napi_key_env='AREAL_CREDENTIAL_arena'\n").unwrap();
     storage::private_dir(&host.bin).unwrap();
@@ -299,7 +279,7 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
     ] {
         std::fs::write(host.bin.join(name), "fixture").unwrap();
     }
-    host.migration = migration.into();
+    host.registry = registry.into();
     for name in deferred {
         let mut slots = host.slots.borrow_mut();
         let slot = slots.get_mut("project").unwrap();
@@ -370,23 +350,16 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
         );
     }
     assert_eq!(
-        host.migration.operation(&request).unwrap().unwrap()["state"],
+        host.registry.operation(&request).unwrap().unwrap()["state"],
         "acceptedPending"
     );
-    for secret in secrets
-        .iter()
-        .filter(|v| v["slot"]["reference"] != "AREAL_CREDENTIAL_arena")
-    {
-        let value = if secret["slot"]["kind"] == "subscriptionTransport" {
-            json!({"token":"synthetic-restored","port":1234})
-        } else {
-            json!("synthetic-restored")
-        };
-        host.migration
-            .import_secret_async(import(secret, value), "fixture")
-            .await
-            .unwrap();
-    }
+    host.registry
+        .seed_fixture(&request, deferred[0], json!("synthetic-restored"));
+    host.registry.seed_fixture(
+        &request,
+        deferred[1],
+        json!({"token":"synthetic-restored","port":1234}),
+    );
     // A 的非交互成功读可复用，B 首读逐项注入失败。选择 B 也必须到达历史启动边界。
     let b = deferred[0];
     let a = "AREAL_CREDENTIAL_arena";
@@ -399,20 +372,20 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
         "storageBusy",
         "storageTimeout",
     ] {
-        host.migration.vault.read_failure.set(Some(code));
+        host.registry.vault.read_failure.set(Some(code));
         for selected in [a, b] {
             let mut launch = arena.clone();
             let inputs = launch.launch_inputs.as_mut().unwrap();
             inputs.options.api_key_env = Some(selected.into());
             inputs.credential_names.retain(|n| n != deferred[1]);
             launch.credentials.insert(b.into(), String::new());
-            let before = host.migration.vault.backend_read_count();
+            let before = host.registry.vault.backend_read_count();
             let failure = host.ensure_inner(&launch).await.unwrap_err();
             assert!(
                 failure.to_string().contains("missing activation receipt"),
                 "{failure:#}"
             );
-            assert_eq!(host.migration.vault.backend_read_count(), before + 1);
+            assert_eq!(host.registry.vault.backend_read_count(), before + 1);
             let slots = host.slots.borrow();
             let slot = &slots["project"];
             assert_eq!(slot.credentials[a], "synthetic-arena");
@@ -429,18 +402,18 @@ async fn project_preparation_isolates_pending_migration_credentials_without_losi
         launch
             .credentials
             .insert(b.into(), "synthetic-override".into());
-        let before = host.migration.vault.backend_read_count();
+        let before = host.registry.vault.backend_read_count();
         let failure = host.ensure_inner(&launch).await.unwrap_err();
         assert!(
             failure.to_string().contains("missing activation receipt"),
             "{failure:#}"
         );
-        assert_eq!(host.migration.vault.backend_read_count(), before);
+        assert_eq!(host.registry.vault.backend_read_count(), before);
         let slots = host.slots.borrow();
         assert!(slots["project"].last_credential_issues.is_empty());
         assert!(!slots["project"].credentials.contains_key(b));
     }
-    host.migration.vault.read_failure.set(None);
+    host.registry.vault.read_failure.set(None);
     for selected in deferred {
         let mut explicit = arena.clone();
         explicit.launch_inputs.as_mut().unwrap().options.api_key_env = Some(selected.into());
@@ -480,39 +453,30 @@ async fn blocked_write(handoff: bool) {
             .block_on(tokio::task::LocalSet::new().run_until(async move {
                 let mut host = schedules::tests::fixture(&root_path);
                 host.slots.borrow_mut().clear();
-                let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-                migration.vault = crate::vault::Vault::isolated_files(&host.home);
+                let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+                registry.vault = crate::vault::Vault::isolated_files(&host.home);
                 let core = root_path.join("core");
                 let profile = root_path.join("profile");
                 storage::private_dir(&core).unwrap();
                 storage::private_dir(&profile).unwrap();
-                storage::write(&core.join("projects.json"), &json!([])).unwrap();
-                let source = crate::migration::Source {
+
+                let source = crate::source_registry::Source {
                     profile,
                     core_home: core,
                     legacy_service_home: root_path.join("legacy"),
                 };
-                migration.attach(source.clone(), "fixture", None).unwrap();
-                let migration_id = uuid::Uuid::new_v4().to_string();
-                let imported = migration.import(
-                    serde_json::from_value(json!({"requestId":migration_id,"expectedGeneration":host.identity.generation,"source":source})).unwrap(),
-                    "fixture", &[], &host.journal,
-                ).unwrap();
-                assert_eq!(imported["kind"], "ready");
-                let slot = json!({"kind":"subscriptionTransport","sourceId":imported["receipt"]["sourceId"]});
-                if handoff {
-                    let retired = migration.retirement_prepare(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"migrationId":migration_id,"expectedGeneration":host.identity.generation})).unwrap(), "fixture").unwrap();
-                    assert_eq!(retired["state"], "completed");
-                }
+                let source_id = registry.register_fixture(&source);
+                let migration_id = registry.source_migration_id(&source_id).unwrap();
+                let slot = json!({"kind":"subscriptionTransport","sourceId":source_id});
                 let entered = BlockingMutex::new(Some(entered_tx));
-                migration.vault.before_write = Some(Arc::new(move || {
+                registry.vault.before_write = Some(Arc::new(move || {
                     worker_writes.fetch_add(1, Ordering::SeqCst);
                     if let Some(entered) = entered.lock().unwrap().take() {
                         let _ = entered.send(());
                     }
                     gate.wait();
                 }));
-                host.migration = migration.into();
+                host.registry = registry.into();
                 let generation = host.identity.generation.clone();
                 let host = Rc::new(host);
                 let mut tasks = tokio::task::JoinSet::new();
@@ -522,14 +486,26 @@ async fn blocked_write(handoff: bool) {
                     let host = host.clone();
                     let finished = if index == 0 { finished.take() } else { None };
                     tasks.spawn_local(async move {
-                        let result = connection_loop(host, UnixStream::from_std(stream).unwrap()).await;
+                        let result =
+                            connection_loop(host, UnixStream::from_std(stream).unwrap()).await;
                         if let Some(finished) = finished {
                             let _ = finished.send(());
                             if let Err(error) = result {
-                                assert!(error.downcast_ref::<std::io::Error>().is_some_and(|error| matches!(error.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset)), "{error}");
+                                assert!(
+                                    error.downcast_ref::<std::io::Error>().is_some_and(
+                                        |error| matches!(
+                                            error.kind(),
+                                            std::io::ErrorKind::BrokenPipe
+                                                | std::io::ErrorKind::ConnectionReset
+                                        )
+                                    ),
+                                    "{error}"
+                                );
                             }
                             Ok(())
-                        } else { result }
+                        } else {
+                            result
+                        }
                     });
                 }
                 ready_tx.send((generation, slot, migration_id)).unwrap();
@@ -686,77 +662,4 @@ async fn blocked_write(handoff: bool) {
         status_progress && operation_progress,
         "Keychain 写屏障阻塞了其他已认证连接的状态和原回执读取"
     );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn source_imports_on_one_authenticated_connection_progress_by_slot() {
-    tokio::task::LocalSet::new().run_until(async {
-        let root = tempfile::tempdir().unwrap();
-        let base = root.path().canonicalize().unwrap();
-        let mut host = schedules::tests::fixture(&base);
-        let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(&host.home);
-        let core = base.join("import-core");
-        let profile = base.join("import-profile");
-        storage::private_dir(&core).unwrap();
-        storage::private_dir(&profile).unwrap();
-        storage::write(&core.join("projects.json"), &json!([])).unwrap();
-        let keys: BTreeMap<_,_> = (0..17).map(|index| (format!("AREAL_CREDENTIAL_{index:02}"), "cipher")).collect();
-        storage::write(&core.join("provider-credentials.json"), &json!({"keys":keys})).unwrap();
-        let source = json!({"profile":profile,"coreHome":core,"legacyServiceHome":base.join("legacy")});
-        let gate = Arc::new(WriteGate::default());
-        let release = ReleaseOnDrop(gate.clone());
-        let (entered, mut observed) = tokio::sync::mpsc::unbounded_channel();
-        let writes = Arc::new(AtomicUsize::new(0));
-        let counted = writes.clone();
-        migration.vault.before_write = Some(Arc::new(move || {
-            if counted.fetch_add(1,Ordering::SeqCst) < 16 {
-                entered.send(()).unwrap();
-                gate.wait();
-            }
-        }));
-        host.migration = migration.into();
-        let generation = host.identity.generation.clone();
-        let host = Rc::new(host);
-        let (server, client) = std::os::unix::net::UnixStream::pair().unwrap();
-        server.set_nonblocking(true).unwrap();
-        let owned = host.clone();
-        let server = tokio::task::spawn_local(async move { connection_loop(owned,UnixStream::from_std(server).unwrap()).await });
-        let mut client = authenticate(client).await;
-        send(&mut client,"gui.attachSource",json!({"source":source})).await;
-        assert!(wire::read(&mut client).await.unwrap().unwrap().get("error").is_none());
-        let migration_id = uuid::Uuid::new_v4().to_string();
-        send(&mut client,"gui.import",json!({"requestId":migration_id,"expectedGeneration":generation,"source":source})).await;
-        let imported = wire::read(&mut client).await.unwrap().unwrap();
-        assert_eq!(imported["result"]["sourcePublished"],true);
-        let secrets = imported["result"]["pendingSecrets"].as_array().unwrap();
-        let params = |secret:&Value| json!({"requestId":secret["requestId"],"expectedGeneration":generation,"migrationId":migration_id,"slot":secret["slot"],"sourceDigest":secret["sourceDigest"],"value":"synthetic"});
-        for (index,secret) in secrets.iter().take(16).enumerate() {
-            wire::write(client.get_mut(), &json!({"version":1,"id":format!("slow-{index}"),"method":"gui.importSecret","params":params(secret)})).await.unwrap();
-            tokio::time::timeout(Duration::from_secs(3),observed.recv()).await.unwrap().unwrap();
-        }
-        for _ in 0..32 {
-            send(&mut client,"gui.importSecret",params(&secrets[0])).await;
-            let duplicate=tokio::time::timeout(Duration::from_secs(3),wire::read(&mut client)).await.unwrap().unwrap().unwrap();
-            assert_eq!(duplicate["result"]["state"],"acceptedPending");
-            assert_eq!(duplicate["result"]["requestId"],secrets[0]["requestId"]);
-            assert_eq!(writes.load(Ordering::SeqCst),16);
-        }
-        wire::write(client.get_mut(), &json!({"version":1,"id":"fast","method":"gui.importSecret","params":params(&secrets[16])})).await.unwrap();
-        let fast = tokio::time::timeout(Duration::from_secs(3),wire::read(&mut client)).await.expect("independent slot waited behind slow import").unwrap().unwrap();
-        assert_eq!(fast["id"],"fast");
-        assert_eq!(fast["result"]["state"],"completed");
-        send(&mut client,"host.operation",json!({"requestId":secrets[0]["requestId"]})).await;
-        let pending = wire::read(&mut client).await.unwrap().unwrap();
-        assert_eq!(pending["result"]["operation"]["state"],"acceptedPending");
-        drop(release);
-        for _ in 0..16 {
-            let slow = wire::read(&mut client).await.unwrap().unwrap();
-            assert!(slow["id"].as_str().unwrap().starts_with("slow-"));
-            assert_eq!(slow["result"]["state"],"completed");
-        }
-        assert_eq!(writes.load(Ordering::SeqCst),17);
-        drop(client);
-        server.await.unwrap().unwrap();
-    }).await;
 }

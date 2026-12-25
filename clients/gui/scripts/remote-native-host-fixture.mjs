@@ -21,7 +21,7 @@ import { createIdentity } from "../packages/remote/src/channel.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
 const { HostClient } = require("@areal/client/node");
-const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
 const {
   isRemoteRequest,
   isRemoteStatus,
@@ -213,12 +213,6 @@ export async function nativeHostFixture(
       profile: join(root, "profile"),
       coreHome: join(root, "core"),
       legacyServiceHome: join(root, "legacy"),
-    },
-    encryption: {
-      isEncryptionAvailable: () => true,
-      getSelectedStorageBackend: () => "synthetic-source-fixture",
-      encryptString: (value) => Buffer.from(value),
-      decryptString: (value) => value.toString("utf8"),
     },
   });
   const register = async (requestId, project) => {
@@ -505,7 +499,7 @@ export async function nativeHostFixture(
   evidence.host = identity;
   await source.client.connect(home);
   assert.equal(source.client.generation, identity.generation);
-  await source.init();
+  await source.publish();
   const make = async () => {
     const remote = await connectNativeRemote({
       home,

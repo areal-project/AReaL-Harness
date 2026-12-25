@@ -23,7 +23,7 @@ import { withSmokeDeadline } from "./smoke-deadline.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
 const { _electron: electron } = require("playwright-core");
-const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
 const { values } = parseArgs({
   options: {
     source: { type: "string" },
@@ -136,7 +136,7 @@ async function prepareHistorySource(owner, projects) {
   const staged = coreHome + "-history-staging";
   await rename(coreHome, staged);
   await mkdir(coreHome, { mode: 0o700 });
-  await owner.init();
+  await owner.publish();
   for (const project of projects) {
     const dataDir = join(coreHome, project.id, "state");
     const projectId = requestIdFor(`${owner.sourceId}:${project.id}`);

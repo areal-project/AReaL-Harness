@@ -78,7 +78,7 @@ async fn read(host: &Rc<Host>, endpoint: &LoopbackEndpoint, req: Request<Incomin
     }
     let profile = ticket.profile.ok_or(DENIED)?;
     let source = host
-        .migration
+        .registry
         .navigation_source_id(Path::new(&profile))
         .ok()
         .flatten()

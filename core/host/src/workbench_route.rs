@@ -453,7 +453,7 @@ impl Supervisor {
         }
         match saved_launch(host) {
             Ok(Some(_)) => "ready",
-            Ok(None) => match host.migration.power_sources() {
+            Ok(None) => match host.registry.power_sources() {
                 Ok(sources) if sources.len() > 1 => "ambiguous",
                 Ok(_) => "none",
                 Err(_) => "invalid",
@@ -472,7 +472,7 @@ impl Supervisor {
             .map_err(|_| crate::wire::error("GUI_SOURCE_PENDING", "invalid workbench source"))?
         else {
             ensure!(
-                host.migration.power_sources()?.len() <= 1,
+                host.registry.power_sources()?.len() <= 1,
                 crate::wire::error("GUI_SOURCE_PENDING", "ambiguous workbench source")
             );
             return Ok(());
@@ -667,7 +667,7 @@ pub(super) async fn backend_command_for(
             && params["operation"] == "resetStorage"
             && original["submissionUnknown"] == true
             && host
-                .migration
+                .registry
                 .vault
                 .reset_plan_path(&scope, &command)
                 .try_exists()
@@ -1345,11 +1345,11 @@ struct Launch {
 /// 校验原生 GUI 来源配置，数据目录保持已登记的 GUI home，Core 必须与 Host 同属一套构建。
 fn launch(host: &Host, input: Ensure) -> Result<(String, Launch)> {
     let source = host
-        .migration
+        .registry
         .navigation_source_id(&input.profile)?
         .context("GUI_SOURCE_PENDING")?;
     let home = host
-        .migration
+        .registry
         .power_sources()?
         .remove(&source)
         .context("GUI_SOURCE_PENDING")?;
@@ -1430,7 +1430,7 @@ pub(super) fn frontend_options(
 ) -> Result<Value> {
     host.admission()?;
     let input = Ensure {
-        profile: host.migration.source_profile(source)?,
+        profile: host.registry.source_profile(source)?,
         options,
         environment_credentials,
     };

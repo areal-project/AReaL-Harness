@@ -150,25 +150,18 @@ impl Fixture {
     async fn with_write_hook(hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut host = crate::server::schedules::tests::fixture(root.path());
-        Rc::get_mut(&mut host.migration).unwrap().vault =
+        Rc::get_mut(&mut host.registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
-        let source = crate::migration::Source {
+        let source = crate::source_registry::Source {
             profile: root.path().join("profile"),
             core_home: root.path().join("legacy-core"),
             legacy_service_home: root.path().join("legacy-service"),
         };
         storage::private_dir(&source.profile).unwrap();
         storage::private_dir(&source.core_home).unwrap();
-        storage::write(&source.core_home.join("projects.json"), &json!([])).unwrap();
-        host.migration
-            .attach(source.clone(), "fixture", None)
-            .unwrap();
-        let imported = host.migration.import(
-            serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":source})).unwrap(),
-            "fixture", &[], &host.journal,
-        ).unwrap();
-        assert_eq!(imported["kind"], "ready");
-        let source = host.migration.source(source, &[]).unwrap()["sourceId"]
+
+        host.registry.register_fixture(&source);
+        let source = host.registry.source(source, &[]).unwrap()["sourceId"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -195,7 +188,7 @@ impl Fixture {
         )
         .unwrap();
         let alias = host
-            .migration
+            .registry
             .remote_projects(&source, &[registration])
             .unwrap()
             .remove(0);
@@ -215,13 +208,13 @@ impl Fixture {
                 json!({"sourceId":source}),
                 "fixture",
                 &host.identity.generation,
-                &host.migration,
+                &host.registry,
                 std::slice::from_ref(&alias),
             )
             .unwrap();
-        host.remote.dispatch("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"sourceId":source,"config":config}), "fixture", &host.identity.generation, &host.migration, std::slice::from_ref(&alias)).unwrap();
+        host.remote.dispatch("remote.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"sourceId":source,"config":config}), "fixture", &host.identity.generation, &host.registry, std::slice::from_ref(&alias)).unwrap();
         host.remote.disconnect("fixture");
-        host.remote.handoff(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":1}), &host.identity, &host.migration).unwrap();
+        host.remote.handoff(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"sourceId":source,"expectedRevision":1}), &host.identity, &host.registry).unwrap();
         *host.gateway.generation.borrow_mut() = "gateway".into();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
@@ -262,7 +255,7 @@ impl Fixture {
                 });
             }
         }).abort_handle();
-        Rc::get_mut(&mut host.migration).unwrap().vault.before_write = hook;
+        Rc::get_mut(&mut host.registry).unwrap().vault.before_write = hook;
         let host = Rc::new(host);
         let service = Self::service(&host, endpoint);
         let close = host
@@ -323,7 +316,7 @@ impl Fixture {
             .unwrap();
     }
     fn session(&self, peer: &str) -> Session {
-        let snapshot = self.host.remote.snapshot(&self.host.migration).unwrap();
+        let snapshot = self.host.remote.snapshot(&self.host.registry).unwrap();
         Session {
             host: self.host.clone(),
             peer: peer.into(),
@@ -360,7 +353,7 @@ impl Fixture {
         }
     }
     fn grant(&self, peer: &str, mutate: impl FnOnce(&mut Value)) {
-        let snapshot = self.host.remote.snapshot(&self.host.migration).unwrap();
+        let snapshot = self.host.remote.snapshot(&self.host.registry).unwrap();
         let mut config = snapshot["config"].clone();
         let grant = config["deviceGrants"]
             .as_array_mut()
@@ -369,7 +362,7 @@ impl Fixture {
             .find(|grant| grant["devicePeerId"] == peer)
             .unwrap();
         mutate(grant);
-        self.host.remote.dispatch("remote.gateway.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":self.host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":self.source,"config":config}), "fixture", &self.host.identity.generation, &self.host.migration, std::slice::from_ref(&self.alias)).unwrap();
+        self.host.remote.dispatch("remote.gateway.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":self.host.identity.generation,"expectedRevision":snapshot["revision"],"sourceId":self.source,"config":config}), "fixture", &self.host.identity.generation, &self.host.registry, std::slice::from_ref(&self.alias)).unwrap();
     }
     async fn workspace_admission(&mut self) {
         let root = self.host.slots.borrow()["project"]
@@ -749,12 +742,12 @@ async fn lost_outcome_write_stays_unknown_after_same_home_owner_reconstruction()
             (f.close)();
             let old_host = Rc::downgrade(&f.host);
             let mut restarted = crate::server::schedules::tests::fixture(f.root.path());
-            Rc::get_mut(&mut restarted.migration).unwrap().vault =
+            Rc::get_mut(&mut restarted.registry).unwrap().vault =
                 crate::vault::Vault::isolated_files(&restarted.home);
-            assert!(restarted.remote.snapshot(&restarted.migration).is_err());
+            assert!(restarted.remote.snapshot(&restarted.registry).is_err());
             restarted
                 .remote
-                .snapshot_async(&restarted.migration)
+                .snapshot_async(&restarted.registry)
                 .await
                 .unwrap();
             *restarted.gateway.generation.borrow_mut() = "gateway".into();
@@ -845,9 +838,9 @@ async fn create_lost_outcome_recovers_original_receipt_after_owner_reconstructio
         (f.close)();
         let old_host = Rc::downgrade(&f.host);
         let mut restarted = crate::server::schedules::tests::fixture(f.root.path());
-        Rc::get_mut(&mut restarted.migration).unwrap().vault = crate::vault::Vault::isolated_files(&restarted.home);
-        assert!(restarted.remote.snapshot(&restarted.migration).is_err());
-        restarted.remote.snapshot_async(&restarted.migration).await.unwrap();
+        Rc::get_mut(&mut restarted.registry).unwrap().vault = crate::vault::Vault::isolated_files(&restarted.home);
+        assert!(restarted.remote.snapshot(&restarted.registry).is_err());
+        restarted.remote.snapshot_async(&restarted.registry).await.unwrap();
         *restarted.gateway.generation.borrow_mut() = "gateway".into();
         {
             let mut slots = restarted.slots.borrow_mut();
@@ -1631,7 +1624,7 @@ async fn stopped_project_models_are_native_redacted_and_do_not_activate_executio
         assert_eq!(f.host.slots.borrow()["project"].state, "stopped");
         assert!(serde_json::from_value::<areal_protocol::host::RemoteProjectModelsResult>(result).is_ok());
         storage::write(
-            &f.host.migration.power_sources().unwrap()[&f.source].join("model-selection.json"),
+            &f.host.registry.power_sources().unwrap()[&f.source].join("model-selection.json"),
             &json!({"model":{"providerId":"fixture","modelId":"saved-model"},"modelId":"saved-model","reasoningEffort":null,"acceptedAt":1}),
         )
         .unwrap();
@@ -1642,7 +1635,7 @@ async fn stopped_project_models_are_native_redacted_and_do_not_activate_executio
         assert!(serde_json::from_value::<areal_protocol::host::RemoteProjectModelsResult>(gui_result).is_ok());
 
         // 损坏 model-selection.json 与跨来源损坏 vault-slots 均不能让健康模型目录消失。
-        let selection_path = f.host.migration.power_sources().unwrap()[&f.source].join("model-selection.json");
+        let selection_path = f.host.registry.power_sources().unwrap()[&f.source].join("model-selection.json");
         std::fs::write(&selection_path, b"{bad-selection-json").unwrap();
         let corrupt_slot = f.host.home.join("host/vault-slots/corrupt-foreign.json");
         std::fs::create_dir_all(corrupt_slot.parent().unwrap()).unwrap();
@@ -1805,7 +1798,7 @@ async fn online_model_catalog_preserves_corrupted_model_selection_file() {
         .run_until(async {
             let mut f = Fixture::new().await;
             let selection_path =
-                f.host.migration.power_sources().unwrap()[&f.source].join("model-selection.json");
+                f.host.registry.power_sources().unwrap()[&f.source].join("model-selection.json");
             let corrupt_bytes = b"{corrupt-online-model-selection".to_vec();
             std::fs::write(&selection_path, &corrupt_bytes).unwrap();
 
@@ -1866,18 +1859,18 @@ async fn model_catalog_without_core_metadata_propagates_resync_required_from_fal
             let f = Fixture::new().await;
             let _ = f
                 .host
-                .migration
+                .registry
                 .vault
                 .replace_subscription_account(
                     &f.source,
                     &uuid::Uuid::new_v4().to_string(),
                     0,
                     json!({"kind": "registration", "payload": {"hostId": "urn:uuid:fixture"}}),
-                    &f.host.migration,
+                    &f.host.registry,
                 )
                 .unwrap();
             let source_sub = crate::subscription::SourceSubscription::load_async(
-                f.host.migration.clone(),
+                f.host.registry.clone(),
                 f.source.clone(),
                 crate::subscription::network::Network::new(Default::default()).unwrap(),
             )
@@ -1898,19 +1891,19 @@ async fn model_catalog_without_core_metadata_propagates_resync_required_from_fal
             // 仅让第二次订阅读取（位于无 Core 元数据的 persisted_model_catalog 回退路径内）单次失败：
             // 首次与第三次读取均成功，若回退误吞错误则外层会成功返回，从而精确验证回退透传 RESYNC_REQUIRED。
             for local in [true, false] {
-                let reads_before = f.host.migration.vault.backend_read_count();
+                let reads_before = f.host.registry.vault.backend_read_count();
                 f.host
-                    .migration
+                    .registry
                     .vault
                     .read_failure_after
                     .store(1, std::sync::atomic::Ordering::SeqCst);
                 f.host
-                    .migration
+                    .registry
                     .vault
                     .read_failure_once
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 f.host
-                    .migration
+                    .registry
                     .vault
                     .read_failure
                     .set(Some("revisionConflict"));
@@ -1923,19 +1916,19 @@ async fn model_catalog_without_core_metadata_propagates_resync_required_from_fal
                     .unwrap_err();
                 assert_eq!(err.to_string(), "RESYNC_REQUIRED", "local={local}");
                 assert_eq!(
-                    f.host.migration.vault.backend_read_count() - reads_before,
+                    f.host.registry.vault.backend_read_count() - reads_before,
                     2,
                     "must stop immediately at the 2nd read inside persisted_model_catalog for local={local}"
                 );
             }
-            f.host.migration.vault.read_failure.set(None);
+            f.host.registry.vault.read_failure.set(None);
             f.host
-                .migration
+                .registry
                 .vault
                 .read_failure_after
                 .store(0, std::sync::atomic::Ordering::SeqCst);
             f.host
-                .migration
+                .registry
                 .vault
                 .read_failure_once
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -2018,7 +2011,7 @@ async fn project_models_returns_resync_required_when_catalog_revision_advances_d
             )
             .unwrap();
             let subscription = crate::subscription::SourceSubscription::load_async(
-                f.host.migration.clone(),
+                f.host.registry.clone(),
                 source.clone(),
                 network,
             )
@@ -2069,7 +2062,7 @@ async fn project_models_returns_resync_required_when_catalog_revision_advances_d
                 source_id: source.clone(),
                 provider_id: "openai".into(),
             };
-            let hold = f.host.migration.vault.hold_slot_for_test(&slot).await;
+            let hold = f.host.registry.vault.hold_slot_for_test(&slot).await;
             let mut in_flight = Fixture::dispatch(session, request.clone());
             tokio::task::yield_now().await;
 
@@ -3123,14 +3116,14 @@ async fn remote_authorization_uses_committed_grants_during_credential_io_and_rev
             }
         }))).await;
         let session = f.session("a");
-        let snapshot = f.host.remote.snapshot(&f.host.migration).unwrap();
+        let snapshot = f.host.remote.snapshot(&f.host.registry).unwrap();
         let mut config = snapshot["config"].clone();
         config["deviceGrants"][0]["status"] = json!("revoked");
         config["deviceGrants"][0]["revision"] = json!(2);
         // 附带一条凭据变更（如撤销/轮换 Relay capability），触发真正的加密 vault 写入屏障。
         config["capability"] = json!("rotated-relay-capability-during-revoke");
         let projects = [f.alias.clone()];
-        let mut writing = Box::pin(f.host.remote.dispatch_async("remote.gateway.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":f.host.identity.generation,"sourceId":f.source,"expectedRevision":snapshot["revision"],"config":config}), "fixture", &f.host.identity.generation, &f.host.migration, &projects));
+        let mut writing = Box::pin(f.host.remote.dispatch_async("remote.gateway.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":f.host.identity.generation,"sourceId":f.source,"expectedRevision":snapshot["revision"],"config":config}), "fixture", &f.host.identity.generation, &f.host.registry, &projects));
         tokio::select! {
             result = entered_rx => result.unwrap(),
             result = &mut writing => panic!("replacement ended before barrier: {result:?}"),
@@ -4226,15 +4219,15 @@ async fn interaction_page_validates_target_bounds_single_page_keys_and_remote_at
 async fn stable_account_skips_provider_list_until_reconnect_or_account_write() {
     tokio::task::LocalSet::new().run_until(async {
         let mut f = Fixture::new().await;
-        let source = crate::subscription::SourceSubscription::load_async(f.host.migration.clone(), f.source.clone(), crate::subscription::network::Network::new(Default::default()).unwrap()).await.unwrap();
+        let source = crate::subscription::SourceSubscription::load_async(f.host.registry.clone(), f.source.clone(), crate::subscription::network::Network::new(Default::default()).unwrap()).await.unwrap();
         f.host.subscriptions.sources.borrow_mut().insert(f.source.clone(),source.clone());
         let host = f.host.clone();
         let id = f.source.clone();
         for round in 0..6 {
             if round == 4 { f.reconnect().await; }
             if round == 5 {
-                let (revision, _) = host.migration.vault.subscription_account(&id, &host.migration).unwrap();
-                host.migration.vault.replace_subscription_account(&id, &uuid::Uuid::new_v4().to_string(),revision,Value::Null,&host.migration).unwrap();
+                let (revision, _) = host.registry.vault.subscription_account(&id, &host.registry).unwrap();
+                host.registry.vault.replace_subscription_account(&id, &uuid::Uuid::new_v4().to_string(),revision,Value::Null,&host.registry).unwrap();
             }
             let mut reconcile = Box::pin(host.ensure_subscription_for_project(&id,"project"));
             if matches!(round,0|4|5) {

@@ -126,7 +126,7 @@ impl Host {
         if self.power.closed.get() {
             return Ok(());
         }
-        let sources = self.migration.power_sources()?;
+        let sources = self.registry.power_sources()?;
         {
             let mut views = self.power.views.borrow_mut();
             views.retain(|id, _| sources.contains_key(id));
@@ -178,7 +178,7 @@ impl Host {
         let mut wanted = BTreeMap::<Option<String>, bool>::new();
         let mut unknown = BTreeMap::<Option<String>, bool>::new();
         for (project, known) in projects {
-            let source = self.migration.credential_source(&project)?;
+            let source = self.registry.credential_source(&project)?;
             let enabled = source
                 .as_ref()
                 .is_none_or(|id| self.power.views.borrow().get(id).is_some_and(|v| v.enabled));

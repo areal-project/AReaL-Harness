@@ -37,7 +37,6 @@ function quitFixture(overrides = {}) {
   let quitCalls = 0;
   let shutdownCalls = 0;
   let prepareQuitCalls = 0;
-  let completeQuitCalls = [];
   let settleWindowCalls = 0;
   let customSettleWindow = async () => {
     settleWindowCalls++;
@@ -140,9 +139,6 @@ function quitFixture(overrides = {}) {
             prepareQuit: async () => {
               prepareQuitCalls++;
               if (overrides.prepareQuitError) throw overrides.prepareQuitError;
-            },
-            completeApplicationQuit: async (opts) => {
-              completeQuitCalls.push(opts);
               await overrides.releaseBoundary?.();
             },
             shutdown: async (options) => {
@@ -190,7 +186,6 @@ function quitFixture(overrides = {}) {
       quitCalls,
       shutdownCalls,
       prepareQuitCalls,
-      completeQuitCalls,
       settleWindowCalls,
     }),
   };

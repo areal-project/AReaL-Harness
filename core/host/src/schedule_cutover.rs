@@ -24,7 +24,7 @@ fn verify_source(dir: &std::path::Path, r: &ProjectRegistration) -> Result<()> {
 
 impl Host {
     pub(in crate::server) fn import_schedules(&self, rs: &[ProjectRegistration]) -> Result<()> {
-        self.schedules.import(&self.migration, rs)?;
+        self.schedules.import(&self.registry, rs)?;
         for r in rs {
             let reason = self.cutover(r).err().map(|e| {
                 if e.to_string() == "RequiresCore" {

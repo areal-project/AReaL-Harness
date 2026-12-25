@@ -112,10 +112,10 @@ pub(super) async fn saved_key(
     let Some(reference) = provider["apiKeyEnv"].as_str() else {
         return Ok(String::new());
     };
-    if crate::migration::setup::setup_id(reference).is_some() {
+    if crate::source_registry::setup::setup_id(reference).is_some() {
         let options = host.gateway.workbench.utility_options(source)?;
         let inputs = super::workbench_utility::inputs(&options)?;
-        let view = host.migration.provider_bindings(&inputs, Some(source))?;
+        let view = host.registry.provider_bindings(&inputs, Some(source))?;
         if let Some(slot) = view.slots.get(reference) {
             let current = snapshot(host, source)?;
             ensure!(
@@ -125,18 +125,18 @@ pub(super) async fn saved_key(
                 "TARGET_CHANGED"
             );
             let value = slot
-                .read_with_interaction(&host.migration.vault, interaction_allowed)
+                .read_with_interaction(&host.registry.vault, interaction_allowed)
                 .await
                 .map_err(storage_failure)?;
             ensure!(
-                view == host.migration.provider_bindings(&inputs, Some(source))?,
+                view == host.registry.provider_bindings(&inputs, Some(source))?,
                 "TARGET_CHANGED"
             );
             return credential(value.as_str().context("PROVIDER_CREDENTIAL_UNAVAILABLE")?);
         }
         ensure!(!view.unavailable.contains_key(reference), "TARGET_CHANGED");
     }
-    let references = host.migration.vault.provider_references(source)?;
+    let references = host.registry.vault.provider_references(source)?;
     if reference.starts_with("AREAL_CREDENTIAL_") && !references.contains(reference) {
         return Err(failure(
             "PROVIDER_CREDENTIAL_UNAVAILABLE",
@@ -145,13 +145,13 @@ pub(super) async fn saved_key(
     }
     if references.contains(reference) {
         let value = host
-            .migration
+            .registry
             .vault
             .dispatch_async(
                 "vault.read",
                 json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":reference},"interactionAllowed":interaction_allowed}),
                 &host.identity.generation,
-                &host.migration,
+                &host.registry,
             )
             .await
             .map_err(storage_failure)?;

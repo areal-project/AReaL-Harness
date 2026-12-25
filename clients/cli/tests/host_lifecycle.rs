@@ -147,7 +147,7 @@ async fn previous_host_negotiates_v1_and_timeout_is_never_replayed() {
                         json!({"hostId":host,"generation":generation,"version":1,"protocolMajor":1,
                             "pid":std::process::id(),"executableVersion":"0.1.32",
                             "capabilities":["runtimeMetadataV1","idleReleaseV1","stopOperations","updates","activity","stopStateV1",
-                                "projects","guiImport","submissionJournal","credentialVault","remoteGatewayV1","scheduledActivation","scheduledPreparation"]})
+                                "projects","guiSourceV1","submissionJournal","credentialVault","remoteGatewayV1","scheduledActivation","scheduledPreparation"]})
                     }
                     "host.stopState" => {
                         json!({"hostId":host,"generation":generation,"state":"attachable"})

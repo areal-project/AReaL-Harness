@@ -23,7 +23,7 @@ const { FileList } = jakeRequire("filelist");
 test("desktop resolves client Node entrypoints to built CommonJS", () => {
   for (const [entry, file, symbol] of [
     ["node", "host-client", "HostClient"],
-    ["gui-source", "gui-source", "GuiSourceSession"],
+    ["desktop-source", "desktop-source", "GuiSourceSession"],
   ]) {
     assert.equal(
       appRequire.resolve(`@areal/client/${entry}`),

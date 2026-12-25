@@ -374,7 +374,7 @@ async fn ready_cli_launch_reuses_fingerprint_after_gui_attaches() {
             for name in ["areal","areal-runtime","areal-runtime-fs","areal-runtime-reaper"] {
                 std::fs::write(host.bin.join(name), b"fixture").unwrap();
             }
-            let source = host.migration.register_source(serde_json::from_value(json!({
+            let source = host.registry.register_source(serde_json::from_value(json!({
                 "requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,
                 "source":{"profile":profile,"coreHome":home,"legacyServiceHome":host.home.join("old")}
             })).unwrap()).unwrap();

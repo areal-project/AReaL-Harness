@@ -18,7 +18,7 @@ import test from "node:test";
 import { stopAndAssertFixtureHost } from "./application-cleanup.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
-const { GuiSourceSession, requestIdFor } = require("@areal/client/gui-source");
+const { GuiSourceSession, requestIdFor } = require("@areal/client/desktop-source");
 
 const source = await readFile(new URL("./history-copy-smoke.mjs", import.meta.url), "utf8");
 const prepareHistorySource = new Function(
@@ -84,7 +84,7 @@ test("history copy publishes a fresh Host source before installing idle bytes", 
   await assert.rejects(lstat(join(binding.dataDir, "service.lock")), { code: "ENOENT" });
   const observer = new GuiSourceSession({ ...owner.options, singletonHeld: false });
   try {
-    await observer.init();
+    await observer.publish();
     assert.equal(observer.sourceId, owner.sourceId);
     assert.equal(matchBinding(observer.state).projectId, binding.projectId);
   } finally {

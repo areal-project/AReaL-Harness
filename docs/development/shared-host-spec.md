@@ -91,13 +91,13 @@ areal web ─┘               ▼
 
 GUI 已取得共享连接与权威项目选择后，初始选中项目的恢复失败在会话区域显示不可用状态和重试入口；侧栏及设置继续可用。该状态不视为会话已加载，也不显示可提交的空白草稿。重试期间保留加载状态，项目连接与恢复完成后才显示草稿。全局连接未建立、项目发现未完成或生命周期结算阻塞仍使用原启动门禁。
 
-旧 GUI 导入在启动、服务和 Store 锁下核对原来源身份与目录映射。已写入的接管记录继续参与原提交摘要。历史 UNKNOWN 按原请求回执核验。
+本版本已停止自动迁入 Host 启用前的 GUI 项目、提交日志、Remote 身份和凭据。没有 Host 登记的旧目录不能作为全新来源打开。请保留原目录和备份，另行离线处理。桌面端不会解密、覆盖或删除原文件。
 
 `ProjectRegistration` 独立持久化 `projectId`、`workspace`、`dataDir`、`source` 与 `defaultBinding`，不复用运行中服务列表。CLI 同工作区出现多个候选且无唯一默认绑定时显式返回 `projectAmbiguous`。GUI 旧 `(profile,projectId)` 映射连同 Remote 授权、Worktree 与回执定位一起提交；同工作区不同 Store 保留为独立项目。完整形状见 [Host API](../api/host.md)。
 
-GUI 根目录的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` 不属于 Core Store。迁移必须保留旧请求 ID、语义摘要、UNKNOWN 与已受理结果。旧 writer 停止准入并完成 flush 后，Host 在独占锁下导入，写入包含来源身份和摘要的持久迁移回执，再切换为单一新 writer。中断恢复按迁移阶段核查，不重发旧请求。H2 验收必须覆盖升级前已受理但回复丢失，升级后只发生一次副作用。
+已登记来源和历史发布记录继续存放在 `host/imports`。Host 复核原提交摘要（含已有的 `priorBootAdoptions`）或逐项发布证明。未发布项目仍保留项目 ID 和 Store 占用，禁止激活、访问 journal 和调度，包括复用 CLI 登记的项目。已发布的其他项目仍可使用。
 
-Host 监督身份与 Remote Noise peer 身份独立。仅单旧 GUI profile 自动迁移配对、grants、撤销状态和 Noise 密钥；多个不同 Noise 身份明确冲突，保留各自原数据，不能覆盖或合并。Host 凭据包含 API keys、OAuth 与 provider subscription 会话。H3 必须迁移订阅传输 owner，GUI 退出后仍可刷新和流式传输。
+Host 监督身份与 Remote Noise 身份相互独立。保留原设备 pin、授权、撤销记录和 journal 关联，不能合并不同的 Noise 身份。
 
 停止逐项目保存持久回执，汇总 `partial` 保留每项目的 completed、blocked 与 UNKNOWN。Host 崩溃或响应丢失后用 `host.operation` 查询原请求；null 不证明未受理。跨项目停止没有全局原子性。原 service-host 没有 EOF 管道时只能保持 `legacyPending`，经排空、清理证明和锁释放后，启动新 Host-owned generation。
 
@@ -178,7 +178,7 @@ Host 监督身份与 Remote Noise peer 身份独立。仅单旧 GUI profile 自�
 
 ### 目标
 
-GUI 不再启动 Desktop Service 管项目生命周期，而是连 Host；⌘Q 采用新语义；GUI 旧登记和凭据迁入 Host。
+GUI 连接 Host 进行项目管理。桌面退出与后台停机分开处理。
 
 ### 现状
 
@@ -189,15 +189,15 @@ GUI 不再启动 Desktop Service 管项目生命周期，而是连 Host；⌘Q �
 ### 要做的
 
 1. GUI Main 连 Host（没有就拉起）。项目列表、打开项目、停止项目都改走 Host；Renderer 与 Core 的连接方式不变，只是 Core 描述来自 Host。
-2. 登记合并：首次连接时 GUI 把自己的 userData 路径告诉 Host，Host 导入 GUI registry 中的项目与 Worktree 映射，按原 `dataDir` 登记，不移动 Store。激活前持久化旧项目 ID、授权和回执映射；Remote 身份按上文单 profile 冲突规则迁移，Host 监督 ID 独立。写持久迁移回执，中断恢复逐阶段核查。同一工作区不同 dataDir 保留独立项目，等价同源导入复用已保存绑定。
-3. 凭据迁移：Host 提供密钥库（macOS 用钥匙串，`security-framework` 已在 `Cargo.lock`；Linux 用 0600 文件）。GUI 用 `safeStorage` 解密旧密文，经本机 socket 交给 Host 写入，确认后才删除旧密文。失败保留旧密文，提示重新登录，不用空凭据启动。
+2. 通过 `gui.source` 查询已发布来源，新来源走 `gui.registerSource`。保留项目别名和原 Store 路径。
+3. 共享配置首配、凭据槽发布和恢复由 Host 负责，桌面不读取旧密文。
 4. ⌘Q：按“生命周期契约”实现提示与两个选项；没有任务在跑时直接退出，不提示。GUI 菜单栏或设置里显示“后台运行中，N 个任务”，并提供“停止后台”。
 5. 桌面专属工具：GUI 连接期间按现有动态 ToolHost 语义向对应 Core 发布浏览器预览、Computer Use、GUI 终端；断开即撤销并报告不可用。
 6. 过渡：Remote Gateway、定时激活、通知暂时仍由 Desktop Service 承载，但 Desktop Service 改为 Host 的客户端，不再持有任何 Core 的生命期管道。H3 完成前，手机和定时任务仍需要 GUI 开着，需在 PR 中写明。
 
 ### 约束
 
-- 保留旧 GUI 数据目录。登记快照只读导入；journal 切换通过独占 writer 和持久迁移回执进行，旧 writer 必须先停写。
+- 保留原文件和已发布回执。未决来源不得重新登记。
 - 旧版 GUI 遇到 Host 持有的 Core 时必须拒绝接管（`Owner::Gui` 不匹配），不能停止它。
 
 ### 需要停下来问的情况
@@ -210,7 +210,7 @@ GUI 不再启动 Desktop Service 管项目生命周期，而是连 Host；⌘Q �
 - GUI 发起任务并停在审批，强退 GUI，从 TUI 完成审批，重开 GUI 看到同一 Turn，副作用一次。
 - 终端里用 `areal` 开的会话出现在 GUI 项目里，反之亦然。
 - ⌘Q 两个选项分别验证：保持运行后 `areal host status` 仍显示任务；停止任务后任务结算、Core 退出。
-- 凭据迁移中断（迁移中杀 GUI）后重开，凭据可用或明确提示重新登录。
+- 中断发布后重启时，只有具备发布证明的项目和凭据槽可用。
 - 升级前已受理但回复丢失的创建请求跨升级仍核查原回执，副作用一次；迁移中断后旧、新 journal 不同时写入。
 
 ## 工作包 H3：Gateway、定时激活、推送与订阅传输迁入 Host

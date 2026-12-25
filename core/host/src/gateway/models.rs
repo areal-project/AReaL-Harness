@@ -237,7 +237,7 @@ impl Session {
             });
         let source = self
             .host
-            .migration
+            .registry
             .shared_credential_source(&registration, self.host.uses_shared_host_config(&inputs))?;
         // 目录只用凭据来源元数据；不解锁钥匙串，也不把“保存过”当成当前可用。
         let credentials = self.host.gateway.workbench.project_environment_credentials(
@@ -248,9 +248,9 @@ impl Session {
         let config_inputs = crate::launch::config_inputs(&self.host.home, &inputs, &credentials);
         let providers = self
             .host
-            .migration
+            .registry
             .provider_bindings(&config_inputs, source.as_deref())?;
-        let references = providers.references(&self.host.migration, source.as_deref())?;
+        let references = providers.references(&self.host.registry, source.as_deref())?;
         let config = areal_config::models::read(&config_inputs, &references)?;
         let effective_source = if self.local {
             source.as_deref().unwrap_or("")
@@ -351,7 +351,7 @@ impl Session {
         let source = if self.local {
             let registration = self.host.slots.borrow()[&id].registration.clone();
             self.host
-                .migration
+                .registry
                 .shared_credential_source(
                     &registration,
                     self.host.project_uses_shared_config(&registration),
@@ -529,7 +529,7 @@ impl Session {
 
     fn accepted_model(&self, source: &str, mut accepted: Value) -> Result<Value> {
         if self.gui_read
-            && let Some(home) = self.host.migration.power_sources()?.get(source)
+            && let Some(home) = self.host.registry.power_sources()?.get(source)
         {
             let path = home.join("model-selection.json");
             let saved = match read_saved_accepted_model(&path) {
@@ -577,7 +577,7 @@ impl Session {
         let source = if self.local {
             let registration = self.host.slots.borrow()[&id].registration.clone();
             self.host
-                .migration
+                .registry
                 .shared_credential_source(
                     &registration,
                     self.host.project_uses_shared_config(&registration),
@@ -709,8 +709,8 @@ pub(crate) async fn projectless_models(
     for (name, value) in host.gateway.workbench.environment_credentials(source) {
         inputs.env.insert(name.into(), value.into());
     }
-    let providers = host.migration.provider_bindings(&inputs, Some(source))?;
-    let references = providers.references(&host.migration, Some(source))?;
+    let providers = host.registry.provider_bindings(&inputs, Some(source))?;
+    let references = providers.references(&host.registry, Some(source))?;
     for name in &references {
         inputs.env.remove(std::ffi::OsStr::new(name));
     }

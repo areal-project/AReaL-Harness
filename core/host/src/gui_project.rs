@@ -51,7 +51,7 @@ pub(super) async fn missing_inputs(
         ));
     }
     let source = host
-        .migration
+        .registry
         .credential_source(project)?
         .context("GUI_SOURCE_PENDING")?;
     let original = initial_options(host, &source).await?;
@@ -86,14 +86,14 @@ pub(super) async fn recover_schedule_preparation(
             "GUI schedule preparation source differs",
         )
     };
-    host.migration.assert_scheduling_available(project)?;
+    host.registry.assert_scheduling_available(project)?;
     let source = host
-        .migration
+        .registry
         .credential_source(project)?
         .ok_or_else(conflict)?;
     let alias = workbench_route::backend_project_alias(host, &source, id)?;
     ensure!(
-        host.migration.source_profile(&source)? == *profile
+        host.registry.source_profile(&source)? == *profile
             && super::worktree_catalog::project(host, &source, &alias)? == *project
             && inputs.options.desktop_config == inputs.deployment_path,
         conflict()
@@ -191,10 +191,10 @@ pub(super) async fn recover_schedule_preparation(
         refresh_saved_configuration(host, project, &mut recovered).await?;
     }
     host.admission()?;
-    host.migration.assert_scheduling_available(project)?;
+    host.registry.assert_scheduling_available(project)?;
     ensure!(
-        host.migration.credential_source(project)?.as_deref() == Some(source.as_str())
-            && host.migration.source_profile(&source)? == *profile
+        host.registry.credential_source(project)?.as_deref() == Some(source.as_str())
+            && host.registry.source_profile(&source)? == *profile
             && options(host, &source)? == original
             && workbench_route::backend_project_alias(host, &source, id)? == alias
             && super::worktree_catalog::project(host, &source, &alias)? == *project
@@ -223,7 +223,7 @@ async fn initial_options(host: &Host, source: &str) -> Result<Value> {
     tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
             host.admission()?;
-            host.migration.source_profile(source)?;
+            host.registry.source_profile(source)?;
             if let Ok(options) = options(host, source) {
                 return Ok::<_, anyhow::Error>(options);
             }
@@ -275,7 +275,7 @@ pub(super) async fn refresh_inputs(
         return Ok(None);
     }
     let source = host
-        .migration
+        .registry
         .credential_source(project)?
         .context("GUI_SOURCE_PENDING")?;
     let options = self::options(host, &source)?;
@@ -412,7 +412,7 @@ pub(super) async fn refresh_saved_configuration(
         return Ok(());
     }
     let source = host
-        .migration
+        .registry
         .credential_source(project)?
         .context("GUI_SOURCE_PENDING")?;
     let options = self::options(host, &source)?;

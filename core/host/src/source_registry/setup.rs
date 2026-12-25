@@ -262,7 +262,7 @@ pub fn setup_versions(
     Ok((document.revision, revision))
 }
 
-impl Migration {
+impl SourceRegistry {
     fn setup_scope(&self, chosen: Option<&str>) -> Result<Option<String>> {
         let ids = self.ready_sources()?;
         if let Some(id) = chosen {
@@ -298,8 +298,8 @@ impl Migration {
         let intent = json!({"requestId":input.request_id,"method":"setup.commit"});
         self.vault
             .run(intent, move |vault| {
-                let migration = Self::reader(&home);
-                migration.save_setup(&vault, input, |_| Ok(()))
+                let registry = Self::reader(&home);
+                registry.save_setup(&vault, input, |_| Ok(()))
             })
             .await
     }
@@ -517,11 +517,11 @@ impl ProviderBindings {
     }
     pub(crate) fn references(
         &self,
-        migration: &Migration,
+        registry: &SourceRegistry,
         source: Option<&str>,
     ) -> Result<Vec<String>> {
         let mut refs = source
-            .map(|id| migration.vault.provider_references(id))
+            .map(|id| registry.vault.provider_references(id))
             .transpose()?
             .unwrap_or_default();
         refs.retain(|name| !self.unavailable.contains_key(name));
@@ -530,7 +530,7 @@ impl ProviderBindings {
     }
 }
 
-impl Migration {
+impl SourceRegistry {
     pub(crate) fn provider_bindings(
         &self,
         inputs: &ConfigInputs,

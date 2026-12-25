@@ -1,5 +1,5 @@
 use super::*;
-use crate::migration::setup;
+use crate::source_registry::setup;
 use anyhow::Context;
 use std::fs::File;
 
@@ -101,8 +101,8 @@ impl Vault {
                     plan.entries.insert(id.into());
                 }
             }
-            let migration = Migration::new(&self.home)?;
-            for seed in migration.reset_seeds()? {
+            let registry = SourceRegistry::new(&self.home)?;
+            for seed in registry.reset_seeds()? {
                 if seed.slot == Slot::RemoteIdentity {
                     ensure!(
                         !plan.entries.contains(&seed.entry_id),
@@ -340,7 +340,7 @@ impl Vault {
         targets: ProviderStorage,
         scope: &str,
         command: &str,
-        migration: &Migration,
+        registry: &SourceRegistry,
     ) -> Result<usize> {
         wire::request_id(source)?;
         wire::request_id(command)?;
@@ -352,7 +352,7 @@ impl Vault {
                     source_id: source.into(),
                     reference,
                 };
-                let seed = migration.vault_seed(&slot)?;
+                let seed = registry.vault_seed(&slot)?;
                 owners.push((slot, seed));
             }
         }
@@ -429,9 +429,9 @@ mod tests {
     async fn setup_r1_pending_blocks_reset_and_archive_revokes_offline_binding() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().canonicalize().unwrap();
-        let mut m = Migration::new(&home).unwrap();
+        let mut m = SourceRegistry::new(&home).unwrap();
         m.vault = Vault::isolated_files(&home);
-        let op = crate::migration::setup::tests::commit(&m);
+        let op = crate::source_registry::setup::tests::commit(&m);
         let id = op.request_id.clone();
         let receipt = m.commit_setup(op).await.unwrap();
         let path = home.join("host/provider-setups").join(format!("{id}.json"));
@@ -473,7 +473,7 @@ mod tests {
         );
         assert_eq!(m.setup_receipt(&id).unwrap(), receipt);
         assert_eq!(
-            m.commit_setup(crate::migration::setup::tests::commit(&m))
+            m.commit_setup(crate::source_registry::setup::tests::commit(&m))
                 .await
                 .unwrap()["slotRevision"],
             2
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn provider_storage_recovery_missing_master_plan_accounts_for_all_owned_slots_and_orphans() {
         let dir = tempfile::tempdir().unwrap();
-        let migration = Migration::new(dir.path()).unwrap();
+        let registry = SourceRegistry::new(dir.path()).unwrap();
         let vault = Vault::isolated_files(dir.path());
         let source = uuid::Uuid::new_v4().to_string();
         let slot = Slot::SubscriptionTransport { source_id: source };
@@ -508,7 +508,7 @@ mod tests {
         let plan = vault.plan_reset(vec![], Default::default(), true).unwrap();
         assert_eq!(plan.entries, BTreeSet::from([owned, orphan]));
         assert_eq!(vault.finish_reset(&plan, "local", &command).unwrap(), 2);
-        let saved: SlotState = storage::read(&migration.vault.state_path(&slot).unwrap()).unwrap();
+        let saved: SlotState = storage::read(&registry.vault.state_path(&slot).unwrap()).unwrap();
         assert_eq!((saved.entry_id, saved.revision), (None, 6));
     }
 }

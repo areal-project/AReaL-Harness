@@ -292,7 +292,7 @@ impl BotGatewayService {
         }
     }
 
-    /// Returns `(effective_gateway_url, source, signed_in)` for hosted Relay discovery and migration.
+    /// Returns `(effective_gateway_url, source, signed_in)` for hosted Relay discovery and registry.
     pub(crate) fn relay_gateway_info(&self) -> Result<(Option<String>, &'static str, bool)> {
         let resolved = self.store.resolve()?;
         let signed_in = resolved.gateway_url.is_some() && resolved.session_token.is_some();

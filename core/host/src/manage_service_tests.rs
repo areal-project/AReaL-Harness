@@ -10,9 +10,9 @@ use tokio_tungstenite::tungstenite::Message;
 fn test_host(root: &Path) -> (Rc<Host>, String, String, PathBuf) {
     let mut host = crate::server::schedules::tests::fixture(root);
     host.bin = root.join("target/debug");
-    let mut migration = crate::migration::Migration::new(&host.home).unwrap();
-    migration.vault = crate::vault::Vault::isolated_files(&host.home);
-    host.migration = migration.into();
+    let mut registry = crate::source_registry::SourceRegistry::new(&host.home).unwrap();
+    registry.vault = crate::vault::Vault::isolated_files(&host.home);
+    host.registry = registry.into();
     let config_home = root.join("config-home");
     let user_home = root.join("user-home");
     for dir in [
@@ -25,31 +25,14 @@ fn test_host(root: &Path) -> (Rc<Host>, String, String, PathBuf) {
     ] {
         areal_local_service::storage::private_dir(dir).unwrap();
     }
-    let source = crate::migration::Source {
+    let source = crate::source_registry::Source {
         profile: root.join("profile"),
         core_home: root.join("data"),
         legacy_service_home: root.join("legacy"),
     };
-    host.migration
-        .attach(source.clone(), "fixture", None)
-        .unwrap();
-    let imported = host
-        .migration
-        .import(
-            serde_json::from_value(json!({
-                "requestId": uuid::Uuid::new_v4().to_string(),
-                "expectedGeneration": host.identity.generation,
-                "source": source,
-            }))
-            .unwrap(),
-            "fixture",
-            &[],
-            &host.journal,
-        )
-        .unwrap();
-    assert_eq!(imported["kind"], "ready");
+    host.registry.register_fixture(&source);
     let source_id = host
-        .migration
+        .registry
         .navigation_source_id(&source.profile)
         .unwrap()
         .unwrap();

@@ -129,7 +129,7 @@ pub(super) fn intent(
 
 struct Desired {
     source: String,
-    providers: crate::migration::setup::ProviderBindings,
+    providers: crate::source_registry::setup::ProviderBindings,
     document: areal_config::models::ModelConfiguration,
     stamp: Value,
 }
@@ -145,7 +145,7 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         .clone();
     let mut launch = inputs(host, &session.project_id)?;
     let source = host
-        .migration
+        .registry
         .shared_credential_source(&registration, host.uses_shared_host_config(&launch))?;
     let credentials = host.gateway.workbench.project_environment_credentials(
         &registration,
@@ -154,7 +154,7 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     );
     let mut config = crate::launch::config_inputs(&host.home, &launch, &credentials);
     let providers = host
-        .migration
+        .registry
         .provider_bindings(&config, source.as_deref())?;
     // 其他来源的凭据不可用不影响本项目。已交给本代的引用即使现在已禁用也不能换目标。
     let changed = |name: &str| {
@@ -177,7 +177,7 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
     if source.is_none() && providers.slots.is_empty() && providers.unavailable.is_empty() {
         return Ok(None);
     }
-    let references = providers.references(&host.migration, source.as_deref())?;
+    let references = providers.references(&host.registry, source.as_deref())?;
     let source = source.unwrap_or_default();
     for reference in &references {
         config.env.remove(std::ffi::OsStr::new(reference));
@@ -205,7 +205,7 @@ fn desired(host: &Host, session: &CoreSession) -> Result<Option<Desired>> {
         })
         .max_by_key(|entry| entry["intentRevision"].as_u64().unwrap_or(0))
         .map(|entry| entry["params"]["requestId"].clone());
-    let stamp = json!({"revision":document.revision,"credentials":host.migration.vault.provider_stamp(&source)?,
+    let stamp = json!({"revision":document.revision,"credentials":host.registry.vault.provider_stamp(&source)?,
         "models":session.model_revision.get(),"intent":intent,"providerBindings":providers.stamp()});
     Ok(Some(Desired {
         providers,
@@ -313,14 +313,14 @@ async fn pass(host: &Rc<Host>, session: &Rc<CoreSession>) -> Result<()> {
             continue;
         }
         if let Some(slot) = desired.providers.slots.get(reference) {
-            let value = slot.read(&host.migration.vault).await?;
+            let value = slot.read(&host.registry.vault).await?;
             let key = value.as_str().context("provider credential unavailable")?;
             credentials.insert(reference.clone(), key.to_owned());
             continue;
         }
-        let stored = host.migration.vault.dispatch_async("vault.read", json!({"slot":{
+        let stored = host.registry.vault.dispatch_async("vault.read", json!({"slot":{
             "kind":"providerCredential","sourceId":desired.source,"reference":reference},"interactionAllowed":false}),
-            &host.identity.generation,&host.migration).await?;
+            &host.identity.generation,&host.registry).await?;
         let key = stored["value"]
             .as_str()
             .filter(|key| !key.is_empty())

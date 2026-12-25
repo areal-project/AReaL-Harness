@@ -81,7 +81,7 @@ fn settled(result: &Value) -> Result<()> {
 
 impl Cloud {
     async fn current(&self, host: &Host, source: &str) -> Result<(u64, Value)> {
-        let value=host.migration.vault.dispatch_async("vault.read",json!({"slot":Slot::CloudAccount{source_id:source.into()},"interactionAllowed":false}),&host.identity.generation,&host.migration).await?;
+        let value=host.registry.vault.dispatch_async("vault.read",json!({"slot":Slot::CloudAccount{source_id:source.into()},"interactionAllowed":false}),&host.identity.generation,&host.registry).await?;
         Ok((
             value["revision"]
                 .as_u64()
@@ -244,7 +244,7 @@ impl Cloud {
         );
         let value = json!({"baseURL":base,"token":secret});
         let request_id = uuid::Uuid::new_v4().to_string();
-        let result=host.migration.vault.dispatch_async("vault.replace",json!({"requestId":request_id,"expectedGeneration":host.identity.generation,"slot":Slot::CloudAccount{source_id:source.into()},"expectedRevision":revision,"value":value}),&host.identity.generation,&host.migration).await?;
+        let result=host.registry.vault.dispatch_async("vault.replace",json!({"requestId":request_id,"expectedGeneration":host.identity.generation,"slot":Slot::CloudAccount{source_id:source.into()},"expectedRevision":revision,"value":value}),&host.identity.generation,&host.registry).await?;
         settled(&result)?;
         host.schedules.connections.prune_cloud_revisions(host);
         public(&value)

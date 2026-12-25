@@ -13,7 +13,7 @@ fn twins(root: &Path) -> (Rc<Host>, String) {
     let (mut host, mut input, source) = resumable_host(root);
     input.options["configHome"] = json!(root.join(".areal"));
     let vault = crate::vault::Vault::isolated_files(&host.home);
-    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
         .unwrap()
         .vault = vault;
     host.gateway

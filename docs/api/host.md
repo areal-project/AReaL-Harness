@@ -28,7 +28,7 @@
 
 `desktop.command` 的预测建议请求与取消按只读查询准入，使用有界查询队列，不占普通命令队列。项目连接正在恢复时，依赖 Core 的普通工作区与会话命令返回 `RECONNECTING`；明确连接、核对与中断入口保留。恢复不会重放未决写入。
 
-当前实现提供认证后的项目管理、停止回执、状态订阅、旧服务迁移、来源导入、旧秘密退役、提交 journal 和固定凭据槽。Remote Gateway、定时激活与准备、provider subscription transport 和防休眠由 Host 持有；GUI 通过 Host 使用这些服务。`hello` 声明 `projects`、`stopOperations`、`subscriptions`、`legacyMigration`、`guiImport`、`submissionJournal`、`credentialVault`、`remoteState`、`remoteGatewayV1`、`subscriptionOwnerV1`、`activity`、`scheduledActivation`、`scheduledPreparation`、`powerV1` 和 `updates`。客户端按能力协商，开发布局仍可对受控更新返回 `updateUnavailable`。系统服务安装和受控更新接口已实现，完整 H0–H4 验收仍未完成；协议定义不代表真机、真实登录或签名安装包验收通过。另见[实施规格](../development/shared-host-spec.md)、[所有权决策](../adr/0016-shared-host.md)与[每项目服务契约](local-service.md)。
+当前实现提供认证后的项目管理、停止回执、状态订阅、旧服务迁移、来源登记、提交 journal 和固定凭据槽。Remote Gateway、定时激活与准备、provider subscription transport 和防休眠由 Host 持有；GUI 通过 Host 使用这些服务。`hello` 声明 `projects`、`stopOperations`、`subscriptions`、`legacyMigration`、`guiSourceV1`、`submissionJournal`、`credentialVault`、`remoteState`、`remoteGatewayV1`、`subscriptionOwnerV1`、`activity`、`scheduledActivation`、`scheduledPreparation`、`powerV1` 和 `updates`。客户端按能力协商，开发布局仍可对受控更新返回 `updateUnavailable`。系统服务安装和受控更新接口已实现，完整 H0–H4 验收仍未完成；协议定义不代表真机、真实登录或签名安装包验收通过。另见[实施规格](../development/shared-host-spec.md)、[所有权决策](../adr/0016-shared-host.md)与[每项目服务契约](local-service.md)。
 
 ## 传输与认证
 
@@ -293,31 +293,24 @@ Host 在排空前保存并 fsync 汇总目标集合与各子操作身份。停�
 
 ## 项目登记与迁移
 
-CLI 提供显式 `projectId` 时按该 ID 解析。否则先按规范工作区和显式 `dataDir` 匹配，再选择唯一默认绑定。存在多个候选且没有唯一默认项时返回 `projectAmbiguous` 与候选 ID，不能按显示名、目录顺序或首条登记选择。同一工作区、不同数据目录保留独立项目。同一规范 dataDir 不得产生第二写者。等价重复导入使用已保存的来源映射，不兼容绑定返回 `dataDirConflict`。
+CLI 提供显式 `projectId` 时按该 ID 解析。否则先按规范工作区和显式 `dataDir` 匹配，再选择唯一默认绑定。存在多个候选且没有唯一默认项时返回 `projectAmbiguous` 与候选 ID，不能按显示名、目录顺序或首条登记选择。同一工作区、不同数据目录保留独立项目。同一规范 dataDir 不得产生第二写者。不兼容绑定返回 `dataDirConflict`。
 
-GUI 导入持久化 `(profile,legacyProjectId) -> projectId`，同时保存 Worktree 绑定、授权范围、回执定位、来源与默认绑定。旧 GUI ID 无冲突时原样保留；碰撞时分配新 ID，并在激活前提交完整映射。Remote grants 与旧请求定位沿该映射解析，不能因 ID 复用扩大授权。已删除的工作区保留项目身份与只读历史，不阻断其他项目导入，也不重建目录或改写历史；新执行仍要求有效工作区。
+Host 持久保存已发布的 `(profile,legacyProjectId) -> projectId` 映射、Worktree 关联和默认绑定。Remote 授权与原请求沿同一映射定位。工作区缺失时保留项目身份与只读历史，新执行仍要求有效工作区。
 
-GUI 根目录中的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` 提交 journal 位于 Core Store 外。必须保留原生 Core request ID、语义摘要、已受理结果、UNKNOWN 定位、原服务身份与全部 Remote 命令关联。先关闭旧 writer 准入、flush 并取得 journal 快照，再在 Host 锁下导入，fsync 绑定来源身份与 journal 摘要的迁移回执。回执耐久后才切换 writer，并通过新 owner 重新开放准入。恢复按回执阶段继续，不能产生第二写者。Core Store 和 dataDir 原地保留。升级前已受理但回复丢失的请求，升级后必须用原回执核对，副作用恰好一次。
+本版本已停止自动迁入 Host 启用前的 GUI 项目、提交日志、Remote 身份和凭据。没有 Host 登记的旧目录不能作为全新来源打开。请保留原目录和备份，另行离线处理。桌面端不会解密、覆盖或删除原文件。
 
 旧无 owner 服务有活动任务时保持 `legacyPending`，原连接继续。迁移先空闲排空或显式授权取消，再核查持久停止回执、清理证明和锁，最后启动新的 Host-owned generation。修改登记元数据不能转交管道或进程所有权。旧 GUI-owned 服务同样要求原生命周期 owner 排空并结算后再替换。
 
-只自动迁移一个具有兼容 Remote 身份的旧 GUI profile。稳定 Host 监督 ID 与 Remote Noise 密钥独立。保留 profile 的 Noise 密钥、设备 pin、grants、撤销记录与 journal 关联。第二个具有不同 Noise 身份的 profile 返回 `migrationConflict`，保留原状态，要求显式选择身份或隔离 home；禁止覆盖、合并或静默重新生成 Noise 身份。凭据迁移覆盖 API keys、OAuth refresh/access tokens 与 provider subscription transport 会话。密钥库成功写入回执必须先于旧密文退役。 接管尚未由原生 Host 拥有的旧配置时，缺少 `areal.remote.v2` 协议标记的 Relay 登记与设备迁移合并保存为禁用；保留原身份和登记，须用新的管理员登记码显式启用。
+Host 监督身份与 Remote Noise 身份相互独立。保留原设备 pin、授权、撤销记录和 journal 关联，不能合并不同的 Noise 身份。
 
 ## GUI 来源与提交 journal 接口
 
-这些接口仅供经过认证的本机客户端使用。`GuiSource` 包含规范绝对路径 `profile`、`coreHome` 和 `legacyServiceHome`。Electron adapter 在持有原 Desktop singleton、停止旧 writer 并完成 flush 后绑定来源。连接断开释放来源 guard，不授权另一客户端重放未决请求。
+仅允许已认证的本机客户端调用。Host 用规范绝对路径 `profile`、`coreHome` 和 `legacyServiceHome` 共同识别 `GuiSource`。桌面端取得单实例锁后先查询来源，仅在没有现有登记时申请注册。
 
 | 方法               | 请求 params                                                                   | result                                                                            |
 | ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `gui.attachSource` | `{source:GuiSource}`                                                          | 当前连接的来源 guard。                                                            |
 | `gui.registerSource` | `{requestId,expectedGeneration,source:GuiSource}` | 为新 profile 持久登记 `sourceId`。重试使用原请求 ID 和来源。 |
-| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId?,source,bindings,credentials}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
-| `gui.import`       | `{requestId,expectedGeneration,source:GuiSource}`                             | 来源迁移状态，包括 `migrationId`、待提交秘密与已完成导入回执。                    |
-| `gui.importStatus` | `{migrationId}`                                                               | 原迁移状态，不推进来源写入。                                                      |
-| `gui.importSecret` | `{requestId,expectedGeneration,migrationId,slot,sourceDigest,value}`          | 密钥库写入并读回核验后的回执。`slot` 必须来自原 manifest，秘密不进入操作日志。    |
-| `gui.retirementPrepare` | `{requestId,expectedGeneration,migrationId}` | 建立或恢复原退役计划，校验凭据持久性后返回下一个固定文件目标。 |
-| `gui.retirementConfirm` | `{requestId,expectedGeneration,migrationId,planId}` | 核验文件摘要并保存退役进度。使用原 prepare 的 requestId。 |
-| `gui.retirementStatus` | `{migrationId}` | 只读退役进度，尚无计划时返回 null。 |
+| `gui.source` | `{source:GuiSource}` | `{sourceId,migrationId?,source,bindings,credentials,migration?}` 或 null。只读查询精确来源的原导入别名及当前 GUI 登记。 |
 | `journal.read`     | `{projectId}`                                                                 | `{projectId,revision,sha256,byteLength,snapshotPath}`。固定私有槽位中的完整快照。 |
 | `journal.prepare`  | `{requestId,expectedGeneration,projectId,expectedRevision,sha256,byteLength}` | `{requestId,state:"prepared",slotId,writePath}` 或 blocked 回执。                 |
 | `journal.commit`   | `{requestId,expectedGeneration,slotId}`                                       | 原提交的 completed 或 blocked 回执。必须使用 prepare 的连接与 requestId。         |
@@ -327,29 +320,17 @@ GUI 根目录中的 `<projectId>-pending.json` 与 `<projectId>-outcomes.json` �
 
 每个 journal 范围（项目、工作台命令、任务）的待决与已结算记录合计上限 4096 条，满额拒绝新准入。超过 3072 条时，Host 在读取或写入快照时按结算时间从旧到新回收已结算回执，降到 2048 条；结算不满 24 小时、仍被待决记录引用，或作为 Goal 控制授权依据的 `goalCreate` 回执不回收。回收后的 `commandId` 重新提交会被当作新命令，因此客户端只应在 24 小时内用原 ID 恢复。
 
-导入先保存固定 manifest 和原字节备份，在原来源保护下安装根启动哨兵并发布来源；项目和凭据分别确认。Host 为通过核验的项目安装 journal 哨兵并独立发布；受阻项目不能激活或访问 journal，包括复用的 CLI 登记，其余项目可继续使用。全部项目和凭据完成后才发布整体 committed marker，原导入操作在此之前保持 acceptedPending。已发布来源可使用原 migrationId 继续核对项目，不再要求已退出的来源连接；未完成凭据仍要求原单实例适配器。导入保留原 Store、scratch 路径和 `(profile,legacyProjectId)` 别名。原 registry 与非秘密备份保留。原导入回执中的 `retirement:"pending"` 记录导入提交时的事实，后续退役结果由独立接口查询。 Remote 身份还必须具有绑定不可变凭据条目的授权核验证据；旧未提交迁移中的 completed 写入回执本身不构成该证据。缺证时仅 Remote 保持 migrationPending，后台适配器用原 ID 和来源摘要核验，原写入回执保持不变。旧 committed 沿用原提交证明。
-
-导入在启动、服务和 Store 锁下核对原来源保护、项目映射、规范化 Store 目录和原服务身份。确认旧 GUI 的 owner 后，锁释放即可交接。历史 `priorBootAdoptions` 条目继续参与原提交摘要。停止和提交结果仍按原请求 ID 核对。
+已登记来源和历史发布记录继续存放在 `host/imports`。Host 复核原提交摘要（含已有的 `priorBootAdoptions`）或逐项发布证明。未发布项目仍保留项目 ID 和 Store 占用，禁止激活、访问 journal 和调度，包括复用 CLI 登记的项目。已发布的其他项目仍可使用。
 
 Host 或项目监督进程崩溃后，`project.ensure` 等待该项目的执行租约和 Store 写锁释放。其他项目可同时启动。启动方在 `start.lock` 内复核原服务身份，再启动后继。恢复保留用户显式暂停的调度意图。服务不可用或 owner 已换代时，冷读历史继续避开 SQLite WAL。
 
-`gui.source` 按规范化的完整 `GuiSource` 查询，返回已发布来源。可选 `migration` 包含整体 state 与尚未发布的 pendingProjects，旧 committed 来源等价于全部完成。同一 profile 对应多个已提交来源时返回 `sourceConflict`，不混合新登记的别名。查询不取得来源 guard，不启动导入，不读取凭据，也不创建目录。`bindings` 中保留导入时复用的 CLI 项目别名，并加入该 profile 的新 GUI 登记。新绑定的 scratch 路径为 `<coreHome>/<legacyProjectId>/scratch`。Host 重启后从原导入回执和现有项目登记重建结果。
+`gui.source` 按规范化的完整 `GuiSource` 查询，返回已发布来源。可选 `migration` 包含整体 state 与尚未发布的 pendingProjects，旧 committed 来源等价于全部完成。同一 profile 对应多个已提交来源时返回 `sourceConflict`，不混合新登记的别名。查询不读取凭据值或创建目录。`bindings` 中保留导入时复用的 CLI 项目别名，并加入该 profile 的新 GUI 登记。新绑定的 scratch 路径为 `<coreHome>/<legacyProjectId>/scratch`。Host 重启后从原导入回执和现有项目登记重建结果。
 
 GUI 初始化或重连 Host 后，为 `ready` 的外来项目建立只观察连接并加载会话目录。发现项目不启动已停止的 Core，也不覆盖 CLI 的配置。同代际重发现保留正在建立的观察连接。历史配置解码接受 Core 的 `automaticSessionName` 字段；GUI 创建命令的输入字段限制不因此扩展。
 
-`credentials` 仅含非秘密迁移元数据。manifest 槽的全部原秘密回执未完成时，`vault.read`/写入返回 `migrationPending`，不能把它当作缺失或从环境变量替代；其他已确认槽独立可用。pendingSecrets 中的 requestId 固定原凭据操作身份，重复连接不得换 ID。凭据 I/O 通过按槽 worker 执行，在途查询保持 acceptedPending，断连不取消已受理写入。`references` 合并原 provider 引用与该来源后续创建的 vault 槽，保留已撤销引用；值仍由 `vault.read` 决定。`migratedConfigPaths` 保留原配置迁移标记。`legacyProviders` 去除密文，仅对原 providers manifest 中有秘密的条目附加 `apiKeyEnv`。读取会核对原备份摘要或退役计划的派生摘要，不读取已封存的凭据源文件。
+凭据引用保留已撤销的槽。Host 仅用已确认的历史回执初始化尚未物化的槽，当前 Vault 版本与撤销优先。缺少原槽回执时读写返回 `migrationPending`，不能使用环境变量代替，其他槽仍可独立使用。后台读取不触发系统授权弹窗。
 
-### 旧秘密退役
-
-Host 在 `retirement.json` 保存独立计划与回执，不改原 manifest、凭据导入回执或 committed marker。Electron adapter 持有原 Desktop singleton，按计划替换原文件及对应备份。退役仅移除 manifest 覆盖的 provider 密文、订阅账户密文、Remote 密文及订阅传输明文 token。非秘密配置和未知字段保留。重复 JSON 键或不支持的来源格式会阻止退役，保留未处理文件。provider 启动哨兵、journal 哨兵、原 journal 备份、Store 和 `cloud.json` 不进入替换清单。
-
-进度为 `{requestId,migrationId,planId,state,next}`，`state` 为 `applying` 或 `completed`。只有 prepare 返回下一个目标 `{site,relativeName,backupId,beforeDigest,afterDigest,byteLength}`。`site` 为 `source` 或 `backup`。status、confirm 和操作回执的 `next` 均为 null，不返回文件内容。Host 将派生内容保存在固定私有文件 `host/imports/<migrationId>/retirement/<planId>/<backupId>.bytes`，避免控制帧限制截断大文件。adapter 校验文件所有者、权限、类型、长度和摘要后，使用临时文件、fsync、rename 及目录 fsync 替换目标。备份路径沿用 `host/imports/<migrationId>/backups/<backupId>.bytes`。
-
-prepare 要求来源已发布、来源 guard 有效，且原 manifest 的每项秘密都有 completed 回执和可读的原 vault entry。分批导入按来源发布摘要和全部凭据回执绑定清理计划，后续项目提交不改计划身份；旧 committed 导入保留原 bundle 摘要。缺失或锁定 entry 阻止后续替换。退役不使用当前凭据版本补种旧值，因此后续撤销不会复活旧账户。每个文件替换前重新 prepare，替换后 confirm。Host 独立读取并核验目标，只接受原摘要或计划中的派生摘要。完成前还会核验原启动及 journal 哨兵。
-
-macOS 退役预检读取原 vault entry 时禁止弹出 Keychain 交互；需要交互授权时返回 `storageLocked`，保留原计划与来源文件。普通凭据读取的交互策略不变。GUI 将已提交来源的项目加载与旧秘密退役分别结算：退役未确认时仍可进入客户端，使用可用的普通模型与项目；清理问题保留原请求身份并记录为局部诊断。重连或显式订阅操作可恢复原退役请求，同一 GUI 内的并发恢复共用一个执行。此适配不把退役标成完成，也不重发 UNKNOWN 订阅交接。退役未完成时，GUI 在任何 `subscription.read`、订阅槽读取、网络配置或 handoff 前停止订阅初始化，并显示该订阅不可用；协议或网络错误保留独立诊断，不归为 Keychain 锁定。
-
-中断恢复读取原计划与派生文件，不再解析已退役的密文。rename 完成而 confirm 未完成时，Host 根据派生摘要记录进度。连接断开后重新绑定来源，并使用 status 返回的原 requestId。同一计划不能换 requestId 重建。status 和离线操作查询不访问密钥库，不推进退役。原 manifest 的摘要仍描述历史原字节；已退役的备份是由独立计划记录的派生副本。未被当前 committed manifest 引用的旧备份不在本计划内。
+原来源的退役证明仍用于订阅接管。证明不全时保持阻塞。重连不会重放秘密写入或推进退役计划。
 
 没有已导入或新建 Remote 配置时，`remote.read` 返回 `{revision:0,sourceId:null,config:null}`，不访问密钥库。已发布来源可用 `expectedRevision:0` 首次写入；一旦存在 Noise identity，后续替换不能改变它。待完成的首次写入也保留来源选择，不能由另一来源导入覆盖。授权范围包含该来源的原别名、新 GUI 登记和其他 Host 项目的稳定本地别名。GUI 的 Gateway 使用独立租约连接，连接失效关闭入口，迟到的 Direct listener 也会关闭。
 
@@ -434,7 +415,7 @@ Core 声明 `ordinaryTurnSubmit` 时，`session.send` 省略 `enqueue` 或传 `t
 
 本机客户端查询 `configure` 等 `desktop.command` 提交时，`command.read` 找不到原编号会转入同一 Host 的原请求 `reconcile`。精确核对返回该请求的工作台回执，仅使用原执行工作区的日志与已经就绪的 Core 连接。
 
-原生记录按原 typed 请求摘要和 Core 存储绑定恢复。升级采用停机导入：旧版待决提交属于在途工作，不带入新 journal；旧 JS 远程网关写下的远程记录（`nativeDigest` 与 `coreScope` 两字段都缺席）在导入和加载时丢弃，只保留作为长期授权事实的目标创建回执。Host 不再核查或恢复旧格式记录。
+原生记录按原 typed 请求摘要和 Core 存储绑定恢复。旧 JS 远程网关写下的远程记录（`nativeDigest` 与 `coreScope` 两字段都缺席）在加载时丢弃，只保留作为长期授权事实的目标创建回执。Host 不再核查或恢复旧格式记录。
 
 `enable` 沿用原 Relay origin、一次性 `code` 与 `confirmed` 输入。非法 origin、无效 code 或缺少必要登记信息在受理前返回 `invalid-origin`、`invalid-code` 或 `enrollment-required`。Host 在唯一 HTTPS `/enroll` POST 前持久化原 `remote.gateway.control` 的 `outcomeUnknown` 回执，绑定来源、Host 身份、代际、原 revision 与 HMAC，不保存登记码。禁用客户端重试和重定向。可证明拒绝授权的 403/429 响应，以及发送阶段明确发生在 TLS 连接建立前的未知签发者、过期或域名不匹配证书错误，结算为原 `blocked` 回执。证书分类仅接受 typed TLS 校验原因，并返回不含凭据的 HTTPS 诊断；其他连接错误不据此认定未受理。断流、超时、异常状态或无法解析的成功响应保持 UNKNOWN。确定成功后，只有当前内存延续可以将同一原 ID 转入既有 Remote CAS/Vault 提交链；不从 UNKNOWN 查询触发另一次登记。GUI 仅按原 ID 核查已确认拒绝；未知结果保留原引用。
 
@@ -450,9 +431,9 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 已发布普通项目首次 `journal.read` 或 `journal.prepare` 时，Host 仅在记录缺失时创建 revision 0 的空快照。这也适用于先由 CLI 登记的项目。已有导入数据、revision 与操作回执保留。损坏记录不会被空快照覆盖。未知项目及未提交迁移保留项目在初始化前被拒绝；离线回执查询不初始化 journal。
 
-在线 `host.operation` 与离线 `areal host operation <request-id>` 都查询生命周期、来源导入、秘密写入、秘密退役、journal、vault 与 Remote 替换回执。退役回执的方法为 `gui.retirementPrepare`，未完成时为 `acceptedPending`。离线查询不启动 Host、不访问 Keychain、不写入或修复状态文件。缺失 home 不会创建目录。
+在线 `host.operation` 与离线 `areal host operation <request-id>` 可查原来源登记、历史交接、journal、Vault 与 Remote 回执。历史未决操作保持 `acceptedPending`。离线查询不启动 Host、不访问 Keychain、不创建或修改目录和记录。
 
-`ClientStateReceipt` 是这些 H2 领域回执的并集。每项包含原 `requestId`、`method` 和 `state`，以及对应接口的结果字段；`gui.import` 与 `gui.importSecret` 将领域结果放在 `result` 中。回执不包含秘密值。
+历史 `ClientStateReceipt` 保留原 `requestId`、`method`、`state` 和非秘密结果。历史方法名只标识原回执。
 
 离线查询优先使用已持久化的提交证据，包括原子 journal、vault 槽和 Remote 状态内的最终回执。独立回执文件缺失或仍为 pending 时，已存在的最终证据仍可返回 completed。只写入秘密 entry 而未提交状态的操作保持 acceptedPending，等待在线 owner 核查。未提交 journal slot 保持 prepared，不因离线查询而过期。`null` 始终表示缺少证据，不证明未受理，也不授权重放。Remote 状态在线恢复仍依据原稳定 vault entry 与 revision 核查，不使用新 requestId。
 

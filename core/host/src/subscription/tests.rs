@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    journal::Journal,
-    migration::{Import, Source},
-    vault::Slot,
-};
+use crate::{source_registry::Source, vault::Slot};
 use areal_local_service::storage;
 use serde_json::json;
 
@@ -24,7 +20,7 @@ pub(super) fn grant() -> Value {
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
     pub(super) home: std::path::PathBuf,
-    pub(super) migration: Migration,
+    pub(super) registry: SourceRegistry,
     pub(super) sources: Vec<String>,
 }
 
@@ -33,47 +29,42 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         storage::private_dir(&home.join("host")).unwrap();
-        let mut migration = Migration::new(&home).unwrap();
-        migration.vault = Vault::isolated_files(&home);
-        let sources = (0..2).map(|index| {
-            let core = root.path().join(format!("core-{index}"));
-            let profile = root.path().join(format!("profile-{index}"));
-            let workspace = root.path().join(format!("workspace-{index}"));
-            storage::private_dir(&core).unwrap();
-            storage::private_dir(&profile).unwrap();
-            std::fs::create_dir(&workspace).unwrap();
-            storage::write(&core.join("projects.json"), &json!([{"id":format!("{index:024}"),"root":workspace}])).unwrap();
-            let source = Source { profile, core_home:core, legacy_service_home:root.path().join(format!("legacy-{index}")) };
-            migration.attach(source.clone(), "fixture", None).unwrap();
-            let imported = migration.import(serde_json::from_value::<Import>(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"fixture","source":source})).unwrap(), "fixture", &[], &Journal::new(&home).unwrap()).unwrap();
-            assert_eq!(imported["kind"], "ready");
-            imported["receipt"]["sourceId"].as_str().unwrap().to_owned()
-        }).collect();
+        let mut registry = SourceRegistry::new(&home).unwrap();
+        registry.vault = Vault::isolated_files(&home);
+        let sources = (0..2)
+            .map(|index| {
+                let core = root.path().join(format!("core-{index}"));
+                let profile = root.path().join(format!("profile-{index}"));
+                storage::private_dir(&core).unwrap();
+                storage::private_dir(&profile).unwrap();
+                let source = Source {
+                    profile,
+                    core_home: core,
+                    legacy_service_home: root.path().join(format!("legacy-{index}")),
+                };
+                registry.register_fixture(&source)
+            })
+            .collect();
         Self {
             root,
             home,
-            migration,
+            registry,
             sources,
         }
     }
 
     fn write(&self, source: usize, id: &str, revision: u64, value: Value) -> Result<Value> {
-        self.migration.vault.replace_subscription_account(
+        self.registry.vault.replace_subscription_account(
             &self.sources[source],
             id,
             revision,
             value,
-            &self.migration,
+            &self.registry,
         )
     }
 
     fn read(&self, source: usize) -> SourceAccounts {
-        SourceAccounts::read(
-            &self.migration.vault,
-            &self.sources[source],
-            &self.migration,
-        )
-        .unwrap()
+        SourceAccounts::read(&self.registry.vault, &self.sources[source], &self.registry).unwrap()
     }
 }
 
@@ -244,7 +235,7 @@ fn committed_sources_with_same_email_remain_separate_and_restart_preserves_revoc
     f.write(0, &uuid::Uuid::new_v4().to_string(), 1, Value::Null)
         .unwrap();
     let restarted = Vault::isolated_files(&f.home);
-    let accounts = SourceAccounts::read(&restarted, &f.sources[0], &f.migration).unwrap();
+    let accounts = SourceAccounts::read(&restarted, &f.sources[0], &f.registry).unwrap();
     assert_eq!(accounts.revision, VaultRevision(2));
     assert!(accounts.directory.is_none());
     assert_eq!(
@@ -252,13 +243,13 @@ fn committed_sources_with_same_email_remain_separate_and_restart_preserves_revoc
         Some(grant())
     );
     assert_eq!(
-        SourceAccounts::read(&restarted, &f.sources[1], &f.migration)
+        SourceAccounts::read(&restarted, &f.sources[1], &f.registry)
             .unwrap()
             .revision,
         VaultRevision(1)
     );
     assert!(
-        SourceAccounts::read(&restarted, &uuid::Uuid::new_v4().to_string(), &f.migration)
+        SourceAccounts::read(&restarted, &uuid::Uuid::new_v4().to_string(), &f.registry)
             .err()
             .unwrap()
             .to_string()
@@ -277,9 +268,9 @@ fn unclaimed_sources_keep_generic_writes_and_native_capability_is_explicit() {
     let id = uuid::Uuid::new_v4().to_string();
     let params = json!({"requestId":id,"expectedGeneration":"fixture","slot":slot,"expectedRevision":0,"value":grant()});
     let receipt = f
-        .migration
+        .registry
         .vault
-        .dispatch("vault.replace", params.clone(), "fixture", &f.migration)
+        .dispatch("vault.replace", params.clone(), "fixture", &f.registry)
         .unwrap();
     assert_eq!(receipt["revision"], 1);
     std::fs::remove_file(
@@ -289,16 +280,16 @@ fn unclaimed_sources_keep_generic_writes_and_native_capability_is_explicit() {
     )
     .unwrap();
     assert_eq!(
-        f.migration.vault.operation(&id, &f.migration).unwrap(),
+        f.registry.vault.operation(&id, &f.registry).unwrap(),
         Some(receipt.clone())
     );
     assert_eq!(f.write(0, &id, 0, grant()).unwrap(), receipt);
     let mut bypass = params;
     bypass["nativeOwner"] = json!(true);
     assert!(
-        f.migration
+        f.registry
             .vault
-            .dispatch("vault.replace", bypass, "fixture", &f.migration)
+            .dispatch("vault.replace", bypass, "fixture", &f.registry)
             .is_err()
     );
     for slot in [
@@ -315,7 +306,7 @@ fn unclaimed_sources_keep_generic_writes_and_native_capability_is_explicit() {
         } else {
             json!({"token":"fixture-token","port":12345})
         };
-        assert_eq!(f.migration.vault.dispatch("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"fixture","slot":slot,"expectedRevision":0,"value":value}),"fixture",&f.migration).unwrap()["state"], "completed");
+        assert_eq!(f.registry.vault.dispatch("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":"fixture","slot":slot,"expectedRevision":0,"value":value}),"fixture",&f.registry).unwrap()["state"], "completed");
     }
     assert!(crate::CAPABILITIES.contains(&"subscriptionOwnerV1"));
 }

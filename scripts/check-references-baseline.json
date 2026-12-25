@@ -5,8 +5,6 @@
     "clients/gui/scripts/remote-native-observation-oracle.mjs",
     "clients/gui/scripts/remote-rust-noise.test.mjs",
     "clients/gui/scripts/remote-rust-wire-fixture.mjs",
-    "clients/gui/scripts/shared-host-legacy-send-fixture.mjs",
-    "clients/gui/scripts/shared-host-source-handoff.mjs",
     "scripts/host-lifetime-smoke.py",
     "scripts/offline-upgrade-mac.sh"
   ],
@@ -94,7 +92,6 @@
     "clients/gui/scripts/update-smoke.mjs",
     "clients/gui/scripts/upgrade-guide-lifecycle-probe.mjs",
     "clients/gui/scripts/upgrade-guide-ui-smoke.mjs",
-    "clients/gui/scripts/web-partial-migration-smoke.mjs",
     "clients/gui/scripts/worktree-environment-smoke.mjs",
     "clients/gui/scripts/worktree-ui-smoke.mjs",
     "scripts/credential-diagnostics-smoke.mjs",

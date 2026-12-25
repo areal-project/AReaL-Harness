@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 // 在原生 Host 的来源附件上读取状态，再与同配置的独立 CLI 对照。
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(gui, "app/package.json"));
-const { GuiSourceSession } = require("@areal/client/gui-source");
+const { GuiSourceSession } = require("@areal/client/desktop-source");
 const {
   createNativeHostTransport,
 } = require("../app/src/core/generated/native-host-transport.cjs");
@@ -101,7 +101,7 @@ async function check(options, expectedPath, label, explicitSpool = false) {
     web,
     stage = "source publication";
   try {
-    await source.init();
+    await source.publish();
     stage = "configuration preparation";
     const prepared = await source.prepareNative(launch, environment);
     stage = "desktop attachment";

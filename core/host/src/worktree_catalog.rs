@@ -171,7 +171,7 @@ impl Isolation {
         }
         let registrations = host.registrations();
         let Some(nav) = host
-            .migration
+            .registry
             .navigation_sources(&registrations)?
             .into_iter()
             .find(|nav| nav.source_id == source && !nav.conflicting_aliases.is_empty())
@@ -220,7 +220,7 @@ impl Isolation {
 
     pub(super) fn bindings(&self, host: &Host, source: &str) -> Result<Vec<(String, String)>> {
         let mut bindings = host
-            .migration
+            .registry
             .workbench_bindings(source, &host.registrations())?;
         bindings
             .retain(|(id, alias)| !self.canonical.contains(id) && !self.aliases.contains(alias));
@@ -248,9 +248,9 @@ impl Isolation {
             .iter()
             .any(|r| r.project_id == alias && matches!(r.source, ProjectSource::Cli))
         {
-            host.migration.workbench_bindings(source, &registrations)?
+            host.registry.workbench_bindings(source, &registrations)?
         } else {
-            host.migration.remote_bindings(source, &registrations)?
+            host.registry.remote_bindings(source, &registrations)?
         };
         let mut matches = bindings.iter().filter(|(_, name)| name == alias);
         let (id, _) = matches.next().context("RESOURCE_UNAVAILABLE")?;
@@ -313,7 +313,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
     ensure!(root.is_dir(), "project root is not a directory");
     let alias = storage::digest(root.to_string_lossy().as_bytes())[..24].to_owned();
     let home = super::library_store::source_home(host, source)?;
-    let profile = host.migration.source_profile(source)?;
+    let profile = host.registry.source_profile(source)?;
     let mut row = json!({"id":alias,"root":root});
     for field in ["worktreeResources", "projectlessRequestId"] {
         if let Some(value) = params.get(field) {
@@ -336,7 +336,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
         crate::wire::error("aliasConflict", "project alias is isolated")
     );
     let matching: Vec<_> = host
-        .migration
+        .registry
         .workbench_bindings(source, &registrations)?
         .into_iter()
         .filter(|(_, name)| name == &alias)
@@ -352,7 +352,7 @@ pub(super) async fn add_project(host: &Rc<Host>, source: &str, params: Value) ->
             "project alias cannot be rebound"
         );
         ensure!(
-            host.migration.credential_source(existing)?.as_deref() == Some(source),
+            host.registry.credential_source(existing)?.as_deref() == Some(source),
             crate::wire::error("aliasConflict", "project alias is not owned by this source")
         );
     } else {

@@ -279,7 +279,7 @@ fn execute(store: &areal_plugins::Store, operation: &str, p: &Value) -> Result<V
 ///    `desktop/mcp.json`）转成只含一个服务的本地插件。单条失败只跳过那一条。
 pub(super) fn import(host: &Host, projects: &[crate::ProjectRegistration]) {
     let result = root(host).and_then(|root| {
-        let homes = host.migration.power_sources()?.into_values().collect();
+        let homes = host.registry.power_sources()?.into_values().collect();
         import_from(&root, homes, projects)
     });
     if let Err(error) = result {
@@ -461,7 +461,7 @@ pub(super) fn backend_project_id(host: &Host, project: &str) -> Result<String> {
     let source = match workbench.backend_source() {
         Some(source) => Some(source),
         None => {
-            let sources = host.migration.power_sources()?;
+            let sources = host.registry.power_sources()?;
             ensure!(sources.len() <= 1, "RESYNC_REQUIRED");
             sources.into_keys().next()
         }

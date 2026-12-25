@@ -44,6 +44,7 @@
   },
   {
     "script": "test:shared-host-consumers",
+    "testFiles": ["scripts/support/host-publication.mjs"],
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["service", "provider", "lifecycle"],
@@ -106,6 +107,7 @@
   },
   {
     "script": "test:creation-recovery",
+    "testFiles": ["scripts/support/host-publication.mjs"],
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["recovery", "worktree"],
@@ -1122,16 +1124,6 @@
     "areas": ["lifecycle", "service"],
     "requires": ["core-binary", "native-runtime"],
     "notes": "Uses a fixed Core and an isolated Host-owned service to verify the original UNKNOWN stop receipt after service termination. Set AREAL_UPGRADE_OLD_CORE and AREAL_UPGRADE_OLD_CORE_SHA256."
-  },
-  {
-    "script": "test:web-partial-migration",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp and real legacy data layouts on macOS.",
-    "areas": ["lifecycle", "service"],
-    "requires": ["browser", "core-binary", "gui-build"],
-    "testFiles": ["scripts/support/published-source.mjs"],
-    "notes": "Web client in Chromium against a partially migrated Host with GuiSourceAdapter (no Electron); needs AREAL_PARTIAL_CORE_SHA256 of the old Core."
   },
   {
     "script": "test:host-activation",

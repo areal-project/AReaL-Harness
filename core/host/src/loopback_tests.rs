@@ -116,8 +116,8 @@ impl Fixture {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
         let (changes, _) = watch::channel(0);
-        let mut migration = crate::migration::Migration::new(&home).unwrap();
-        migration.vault = crate::vault::Vault::isolated_files(&home);
+        let mut registry = crate::source_registry::SourceRegistry::new(&home).unwrap();
+        registry.vault = crate::vault::Vault::isolated_files(&home);
         let host = Rc::new(Host {
             identity: HostIdentity {
                 version: VERSION,
@@ -141,7 +141,7 @@ impl Fixture {
             clients: Default::default(),
             changes,
             exit: Notify::new(),
-            migration: migration.into(),
+            registry: registry.into(),
             journal: crate::journal::Journal::new(&home).unwrap(),
             remote: crate::remote_state::RemoteState::new(&home),
             gateway: super::super::gateway_owner::Gateway::default(),
@@ -495,7 +495,7 @@ async fn unauthenticated_business_and_non_negotiated_methods_are_rejected() {
         write(&mut before_hello, json!({"version":1,"id":"watch","method":"session.watch","context":{"projectId":"p"},"params":{"threadId":"child","view":"conversation","mode":"persisted"}})).await;
         closed(&mut before_hello).await;
         let mut socket = authenticate(&ticket).await;
-        for method in ["web.ticket", "host.stop", "projects.list", "gui.attachSource"] {
+        for method in ["web.ticket", "host.stop", "projects.list", "gui.registerSource"] {
             write(&mut socket, json!({"version":1,"id":"forbidden","method":method,"params":{}})).await;
             assert_eq!(read(&mut socket).await["error"]["code"], "methodNotFound");
         }
@@ -721,31 +721,15 @@ async fn pending_workbench_requests_do_not_block_queries() {
                     for dir in [&profile, &core_home, &workspace, &data_dir] {
                         storage::private_dir(dir).unwrap();
                     }
-                    let src = crate::migration::Source {
+                    let src = crate::source_registry::Source {
                         profile: profile.clone(),
                         core_home: core_home.clone(),
                         legacy_service_home: legacy,
                     };
-                    fixture.host.migration.attach(src.clone(), "fixture", None).unwrap();
-                    let imported = fixture
-                        .host
-                        .migration
-                        .import(
-                            serde_json::from_value(json!({
-                                "requestId": uuid::Uuid::new_v4().to_string(),
-                                "expectedGeneration": fixture.host.identity.generation,
-                                "source": src,
-                            }))
-                            .unwrap(),
-                            "fixture",
-                            &[],
-                            &fixture.host.journal,
-                        )
-                        .unwrap();
-                    assert_eq!(imported["kind"], "ready");
+                    fixture.host.registry.register_fixture(&src);
                     let source_id = fixture
                         .host
-                        .migration
+                        .registry
                         .navigation_source_id(&profile)
                         .unwrap()
                         .unwrap();
@@ -2125,36 +2109,16 @@ async fn gui_project(fixture: &Fixture) -> (PathBuf, PathBuf, String, String) {
     ] {
         areal_local_service::storage::private_dir(&path).unwrap();
     }
-    let migration_source = crate::migration::Source {
+    let migration_source = crate::source_registry::Source {
         profile: profile.clone(),
         core_home,
-        // 过渡：到 v0.2.0 删（沿用既有 migration::Source 字段）
+        // 过渡：到 v0.2.0 删（沿用既有 source_registry::Source 字段）
         legacy_service_home: fixture.host.home.join("cloud-barrier-old"),
     };
-    fixture
-        .host
-        .migration
-        .attach(migration_source.clone(), "fixture", None)
-        .unwrap();
-    let imported = fixture
-        .host
-        .migration
-        .import(
-            serde_json::from_value(json!({
-                "requestId": uuid::Uuid::new_v4().to_string(),
-                "expectedGeneration": fixture.host.identity.generation,
-                "source": migration_source,
-            }))
-            .unwrap(),
-            "fixture",
-            &[],
-            &fixture.host.journal,
-        )
-        .unwrap();
-    assert_eq!(imported["kind"], "ready");
+    fixture.host.registry.register_fixture(&migration_source);
     let source = fixture
         .host
-        .migration
+        .registry
         .navigation_source_id(&profile)
         .unwrap()
         .unwrap();

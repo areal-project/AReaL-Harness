@@ -563,10 +563,6 @@ export class HostClient {
       .update(canonicalJson)
       .digest("hex");
   }
-  attachSource(source: unknown) {
-    this.requireCapability("guiImport");
-    return this.request("gui.attachSource", { source });
-  }
   sourceState(source: Source): Promise<LocalGuiSourceResult | null> {
     return this.request("gui.source", { source });
   }
@@ -580,48 +576,6 @@ export class HostClient {
       requestId,
       expectedGeneration: this.generation,
       registration,
-    });
-  }
-  importSource(requestId: string, source: unknown) {
-    return this.request("gui.import", {
-      requestId,
-      expectedGeneration: this.generation,
-      source,
-    });
-  }
-  importStatus(migrationId: string) {
-    return this.request("gui.importStatus", { migrationId });
-  }
-  retirementPrepare(requestId: string, migrationId: string) {
-    return this.request("gui.retirementPrepare", {
-      requestId,
-      migrationId,
-      expectedGeneration: this.generation,
-    });
-  }
-  retirementConfirm(requestId: string, migrationId: string, planId: string) {
-    return this.request("gui.retirementConfirm", {
-      requestId,
-      migrationId,
-      planId,
-      expectedGeneration: this.generation,
-    });
-  }
-  retirementStatus(migrationId: string) {
-    return this.request("gui.retirementStatus", { migrationId });
-  }
-  importSecret(
-    migrationId: string,
-    secret: { slot: unknown; sourceDigest: string; requestId?: string },
-    value: unknown,
-  ) {
-    return this.request("gui.importSecret", {
-      requestId: secret.requestId ?? randomUUID(),
-      expectedGeneration: this.generation,
-      migrationId,
-      slot: secret.slot,
-      sourceDigest: secret.sourceDigest,
-      value,
     });
   }
   operation(requestId: string) {

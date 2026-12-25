@@ -34,11 +34,6 @@ const source = {
 };
 for (const p of [home, user, workspace, ...Object.values(source)]) await mkdir(p, { mode: 0o700 });
 const projectId = createHash("sha256").update(workspace).digest("hex").slice(0, 24);
-await writeFile(
-  join(source.coreHome, "projects.json"),
-  JSON.stringify([{ id: projectId, root: workspace }]),
-  { mode: 0o600 },
-);
 const evidence = {
   root,
   binary,
@@ -257,12 +252,19 @@ try {
   stage = "host startup";
   await host.connectOrStart(home, binary);
   hostPid = JSON.parse(await readFile(join(home, "host/host.json"))).pid;
-  stage = "attach source";
-  await host.attachSource(source);
-  stage = "import source";
-  const imported = await host.importSource(randomUUID(), source);
-  assert.equal(imported.kind, "ready");
-  const sourceId = (await host.sourceState(source)).sourceId;
+  stage = "register source";
+  const { sourceId } = await host.request("gui.registerSource", {
+    requestId: randomUUID(),
+    expectedGeneration: host.generation,
+    source,
+  });
+  await host.registerProject(randomUUID(), {
+    projectId,
+    workspace,
+    dataDir: join(source.coreHome, projectId, "state"),
+    source: { kind: "gui", profile: source.profile, legacyProjectId: projectId },
+    defaultBinding: true,
+  });
   evidence.host = { pid: hostPid, hostId: host.hostId, generation: host.generation, sourceId };
   stage = "desktop subscription";
   transport = await createNativeHostTransport({

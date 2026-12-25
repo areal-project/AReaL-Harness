@@ -14,10 +14,7 @@ fn matching_source(snapshot: Value, source_id: &str) -> Result<Value> {
     Ok(snapshot)
 }
 async fn source_async(host: &Host, source_id: &str) -> Result<Value> {
-    matching_source(
-        host.remote.snapshot_async(&host.migration).await?,
-        source_id,
-    )
+    matching_source(host.remote.snapshot_async(&host.registry).await?, source_id)
 }
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -115,7 +112,7 @@ impl Host {
         self.gateway_state_snapshot(source_id, snapshot)
     }
     pub(in crate::server) fn gateway_state(&self, source_id: &str) -> Result<Value> {
-        let snapshot = self.remote.snapshot(&self.migration)?;
+        let snapshot = self.remote.snapshot(&self.registry)?;
         self.gateway_state_snapshot(source_id, snapshot)
     }
     pub(in crate::server) fn gateway_state_snapshot(
@@ -124,7 +121,7 @@ impl Host {
         snapshot: Value,
     ) -> Result<Value> {
         if snapshot["sourceId"].is_null() {
-            self.migration.source_profile(source_id)?;
+            self.registry.source_profile(source_id)?;
         } else {
             ensure!(snapshot["sourceId"] == source_id, "sourceNotFound");
         }
@@ -299,7 +296,7 @@ impl Host {
         if self.client_operation(&input.request_id)?.is_some()
             && self
                 .remote
-                .operation(&input.request_id, &self.migration)?
+                .operation(&input.request_id, &self.registry)?
                 .is_none()
         {
             return Err(error(
@@ -314,7 +311,7 @@ impl Host {
             &input.request_id,
             &input.request,
         )?;
-        if let Some(receipt) = self.remote.operation(&input.request_id, &self.migration)? {
+        if let Some(receipt) = self.remote.operation(&input.request_id, &self.registry)? {
             ensure!(
                 (receipt["method"] == "remote.replace"
                     || (receipt["method"] == "remote.gateway.control"
@@ -1072,13 +1069,13 @@ impl Host {
             .values()
             .map(|slot| slot.registration.clone())
             .collect::<Vec<_>>();
-        let projects = self.migration.remote_projects(&input.source_id, &current)?;
+        let projects = self.registry.remote_projects(&input.source_id, &current)?;
         let replacement = json!({"requestId":input.request_id,"expectedGeneration":input.expected_generation,"expectedRevision":snapshot["revision"],"sourceId":input.source_id,"config":config,"controlDigest":digest});
         if enrolled {
             self.remote.commit_enrollment(
                 replacement,
                 &self.identity.generation,
-                &self.migration,
+                &self.registry,
                 &projects,
             )?;
         } else {
@@ -1087,7 +1084,7 @@ impl Host {
                 replacement,
                 "native-gateway-control",
                 &self.identity.generation,
-                &self.migration,
+                &self.registry,
                 &projects,
             )?;
         }

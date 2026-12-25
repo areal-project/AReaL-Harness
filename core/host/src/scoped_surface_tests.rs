@@ -881,17 +881,13 @@ fn settings_source(f: &Fixture) -> String {
     for path in [&profile, &core] {
         storage::private_dir(path).unwrap();
     }
-    let desc = crate::migration::Source {
+    let desc = crate::source_registry::Source {
         profile: profile.clone(),
         core_home: core.clone(),
         // 过渡：到 0.2.0 删；沿用迁移夹具的来源字段。
         legacy_service_home: base.join("legacy"),
     };
-    host.migration
-        .attach(desc.clone(), "fixture", None)
-        .unwrap();
-    let result=host.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":desc})).unwrap(),"fixture",&[],&host.journal).unwrap();
-    let source = result["receipt"]["sourceId"].as_str().unwrap().to_owned();
+    let source = host.registry.register_fixture(&desc);
     let config = core.join("config.toml");
     std::fs::write(
         &config,

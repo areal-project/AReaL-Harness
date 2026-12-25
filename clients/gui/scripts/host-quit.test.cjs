@@ -190,7 +190,6 @@ test("quit succeeds when preload reports noSubscriber before React mounts quit g
   assert.equal(f.counts().settleWindowCalls, 0, "noSubscriber skips renderer window-close gate");
   assert.equal(f.counts().prepareQuitCalls, 1);
   assert.equal(f.counts().shutdownCalls, 1);
-  assert.deepEqual(f.counts().completeQuitCalls, [undefined]);
 });
 
 test("quit asks native Wait vs Discard on unresponsive renderer instead of silently discarding drafts", async () => {
@@ -363,7 +362,7 @@ test("bundle replacement relaunch waits for the same local cleanup boundary as q
   );
   await new Promise(setImmediate);
   assert.deepEqual(fixture.relaunched, []);
-  assert.equal(fixture.counts().completeQuitCalls.length, 1);
+  assert.equal(fixture.counts().prepareQuitCalls, 1);
   release.resolve();
   assert.deepEqual(await result, { stopped: false, quitting: true });
   assert.deepEqual(fixture.relaunched, [{ execPath: "/installed/MacOS/App" }]);
@@ -445,7 +444,6 @@ test("committed main frame survives aborted navigation did-fail-load and keeps d
       waitForApplicationReady: async () => {},
       readHostActivity: async () => idle,
       prepareQuit: async () => {},
-      completeApplicationQuit: async () => {},
       shutdown: async () => {},
       reportLifecycleError: () => {},
     }),
@@ -726,7 +724,7 @@ test("desktop startup respects browser preparation opt-out and isolated test pro
     assert.deepEqual(browserPrefetchArguments(env), ["--disable-browser-prefetch"]);
 });
 
-test("quit during startup waits for source handoff before disconnect", async () => {
+test("quit during startup waits for source registration before disconnect", async () => {
   const f = quitFixture({ starting: true, stop: assert.fail });
   const result = f.context.requestQuit();
   await new Promise(setImmediate);

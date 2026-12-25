@@ -51,7 +51,7 @@ Start a fresh isolated instance from an empty data directory (seeds the `demo` G
   --evidence /tmp/areal-verify-evidence-<runId>
 ```
 
-> Note: `--mode web` is the default — it starts real Host + headless `GuiSourceSession` (`@areal/client/gui-source`) without launching Electron, registering the shared model catalog and workbench actions (`打开项目`, `定时任务`, `插件`) over Host's loopback Web UI. Use `--mode desktop` only for Electron native shell verification, and `--mode host` for pure CLI/Host checks.
+> Note: `--mode web` is the default — it starts real Host + headless `GuiSourceSession` (`@areal/client/desktop-source`) without launching Electron, registering the shared model catalog and workbench actions (`打开项目`, `定时任务`, `插件`) over Host's loopback Web UI. Use `--mode desktop` only for Electron native shell verification, and `--mode host` for pure CLI/Host checks.
 
 `launch` prints JSON containing `sessionFile` (`/tmp/areal-v-<runId>/session.json`), `evidenceDir`, `origin` (`http://127.0.0.1:<port>`), `hostId`, `generation`, `hostPid`, `modelPort`, and `projectDir`.
 

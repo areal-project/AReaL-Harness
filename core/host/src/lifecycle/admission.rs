@@ -74,7 +74,7 @@ impl Live {
     pub async fn admission(&self) -> Result<Value> {
         for cap in [
             "projects",
-            "guiImport",
+            "guiSourceV1",
             "credentialVault",
             "submissionJournal",
             "remoteGatewayV1",

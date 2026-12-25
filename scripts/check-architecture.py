@@ -186,7 +186,7 @@ WRITE_CALL = re.compile(
 )
 
 
-def lifecycle_writes(source, retirement=False):
+def lifecycle_writes(source):
     # 只跟踪路径表达式和文件操作的局部别名。读取发现文件和项目 journal 均不授予写权限。
     if "host" not in source and "\\x" not in source and "\\u" not in source:
         return
@@ -305,13 +305,6 @@ def lifecycle_writes(source, retirement=False):
             if not all(re.fullmatch(r"[\w$]+", name) for name in names):
                 continue
             expr, _ = expression(i + 1)
-            # 过渡：到 0.2.0 删。仅保留原凭据清退的备份和衍生文件路径。
-            if (
-                retirement
-                and names == {"importRoot"}
-                and expr.strip() == 'join(this.hostHome, "host", "imports", progress.migrationId)'
-            ):
-                continue
             assigned.append((names, expr))
             alias = re.fullmatch(r"(?:[\w$]+\.)*([\w$]+)", expr.strip())
             if alias and WRITE_CALL.fullmatch(alias[1]):
@@ -399,12 +392,11 @@ def lifecycle_violations(root):
                 or "generated" in path.parts
             ):
                 continue
-            retirement = path == root / "clients/gui/packages/client/src/node/gui-source.ts"
             source = path.read_text(errors="replace")
             native = path == root / "clients/gui/app/src/core/native-host-transport.ts"
             for line, name in desktop_streams(source, native):
                 yield violation(THIN_SHELL_RULE, path.relative_to(root), line=line, dependency=name)
-            for line, call in lifecycle_writes(source, retirement):
+            for line, call in lifecycle_writes(source):
                 yield violation(LIFECYCLE_RULE, path.relative_to(root), line=line, dependency=call)
 
 

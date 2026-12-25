@@ -1,5 +1,5 @@
 use super::*;
-use std::{os::fd::AsRawFd, time::Duration};
+use std::time::Duration;
 
 #[tokio::test(flavor = "current_thread")]
 async fn native_host_rejects_the_retired_backend_start() {
@@ -95,20 +95,18 @@ fn resumable_host(root: &Path) -> (Rc<Host>, Ensure, String) {
         areal_local_service::storage::private_dir(&path).unwrap();
     }
     std::fs::write(host.bin.join("areal"), "").unwrap();
-    let source = crate::migration::Source {
+    let source = crate::source_registry::Source {
         profile: root.join("profile"),
         core_home: root.join("data"),
         legacy_service_home: root.join("legacy"),
     };
-    host.migration
-        .attach(source.clone(), "fixture", None)
-        .unwrap();
-    let imported = host.migration.import(serde_json::from_value(json!({
-        "requestId": uuid::Uuid::new_v4().to_string(), "expectedGeneration":host.identity.generation, "source":source,
-    })).unwrap(), "fixture", &[], &host.journal).unwrap();
-    assert_eq!(imported["kind"], "ready");
+    if source.core_home.join("providers.json").exists() {
+        host.registry.publication_fixture(&source, &[], false);
+    } else {
+        host.registry.register_fixture(&source);
+    }
     let source_id = host
-        .migration
+        .registry
         .navigation_source_id(&source.profile)
         .unwrap()
         .unwrap();
@@ -245,11 +243,9 @@ async fn unused_subscription_reads_do_not_initialize_credentials() {
             let root = tempfile::tempdir().unwrap();
             let root = root.path().canonicalize().unwrap();
             let (host, _, source) = resumable_host(&root);
-            let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
             let connection = crate::server::ConnectionGuard {
                 host: host.clone(),
                 id: "subscription-read".into(),
-                socket: socket.as_raw_fd(),
             };
             for _ in 0..2 {
                 let state = host
@@ -268,7 +264,7 @@ async fn unused_subscription_reads_do_not_initialize_credentials() {
                 assert!(state["endpoint"].is_null());
             }
             assert!(
-                host.migration
+                host.registry
                     .vault
                     .subscription_owner(&source)
                     .unwrap()
@@ -363,7 +359,7 @@ fn native_frontend_publishes_validated_launch_without_node_or_persisting_credent
     assert!(!String::from_utf8_lossy(&persisted).contains("synthetic-native-secret"));
     assert!(!String::from_utf8_lossy(&persisted).contains("environmentCredentials"));
     // 过渡：到 0.2.0 删；次附件仍需核验导入来源的旧目录身份。
-    let secondary = crate::migration::Source {
+    let secondary = crate::source_registry::Source {
         profile: root.join("secondary-profile"),
         core_home: root.join("secondary-core"),
         legacy_service_home: root.join("secondary-services"),
@@ -376,14 +372,10 @@ fn native_frontend_publishes_validated_launch_without_node_or_persisting_credent
     ] {
         storage::private_dir(directory).unwrap();
     }
-    storage::write(&secondary.core_home.join("projects.json"), &json!([])).unwrap();
-    host.migration
-        .attach(secondary.clone(), "secondary", None)
-        .unwrap();
-    let imported = host.migration.import(serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"source":secondary})).unwrap(), "secondary", &[], &host.journal).unwrap();
-    assert_eq!(imported["kind"], "ready");
+
+    host.registry.register_fixture(&secondary);
     let secondary_id = host
-        .migration
+        .registry
         .navigation_source_id(&secondary.profile)
         .unwrap()
         .unwrap();
@@ -728,11 +720,11 @@ async fn provider_catalog_reads_configuration_without_opening_credentials() {
     let root = root.path().canonicalize().unwrap();
     let (mut host, input, source) = resumable_host(&root);
     let vault = crate::vault::Vault::isolated_files(&host.home);
-    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
         .unwrap()
         .vault = vault;
     let reference = "AREAL_CREDENTIAL_catalog_fixture";
-    host.migration
+    host.registry
         .vault
         .dispatch(
             "vault.replace",
@@ -743,14 +735,14 @@ async fn provider_catalog_reads_configuration_without_opening_credentials() {
                 "expectedRevision":0,"value":"synthetic-secret"
             }),
             &host.identity.generation,
-            &host.migration,
+            &host.registry,
         )
         .unwrap();
-    host.migration.vault.dispatch("vault.replace", json!({
+    host.registry.vault.dispatch("vault.replace", json!({
         "requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,
         "slot":{"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_obsolete"},
         "expectedRevision":0,"value":"synthetic-obsolete-secret"
-    }), &host.identity.generation, &host.migration).unwrap();
+    }), &host.identity.generation, &host.registry).unwrap();
     std::fs::create_dir(root.join(".areal")).unwrap();
     std::fs::write(root.join(".areal/config.toml"), format!(
         "schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='http://example.invalid/v1/responses'\nprotocol='responses'\napi_key_env='{reference}'\n"
@@ -800,15 +792,15 @@ async fn provider_catalog_isolates_unreadable_entries_and_corrupt_slot_metadata(
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let (mut host, input, source) = resumable_host(&root);
-    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
         .unwrap()
         .vault = crate::vault::Vault::isolated_files(&host.home);
-    let vault = &host.migration.vault;
+    let vault = &host.registry.vault;
     let mut config = "schema_version=1\n[model]\nprovider='healthy'\nname='m'\n".to_owned();
     for id in ["healthy", "broken"] {
         let reference = format!("AREAL_CREDENTIAL_{id}");
         let slot = json!({"kind":"providerCredential","sourceId":source,"reference":reference});
-        vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":slot,"expectedRevision":0,"value":format!("synthetic-{id}")}), &host.identity.generation, &host.migration).unwrap();
+        vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":slot,"expectedRevision":0,"value":format!("synthetic-{id}")}), &host.identity.generation, &host.registry).unwrap();
         config.push_str(&format!("[model.providers.{id}]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\napi_key_env='{reference}'\n"));
     }
     std::fs::create_dir(root.join(".areal")).unwrap();
@@ -859,11 +851,11 @@ async fn provider_execution_reports_authorization_failure_without_losing_catalog
     let root = root.path().canonicalize().unwrap();
     let (mut host, input, source) = resumable_host(&root);
     let vault = crate::vault::Vault::isolated_files(&host.home);
-    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
         .unwrap()
         .vault = vault;
     let reference = "AREAL_CREDENTIAL_catalog_fixture";
-    host.migration
+    host.registry
         .vault
         .dispatch(
             "vault.replace",
@@ -874,14 +866,14 @@ async fn provider_execution_reports_authorization_failure_without_losing_catalog
                 "expectedRevision":0,"value":"synthetic-secret"
             }),
             &host.identity.generation,
-            &host.migration,
+            &host.registry,
         )
         .unwrap();
-    host.migration.vault.dispatch("vault.replace", json!({
+    host.registry.vault.dispatch("vault.replace", json!({
         "requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,
         "slot":{"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_obsolete"},
         "expectedRevision":0,"value":"synthetic-obsolete-secret"
-    }), &host.identity.generation, &host.migration).unwrap();
+    }), &host.identity.generation, &host.registry).unwrap();
     std::fs::create_dir(root.join(".areal")).unwrap();
     std::fs::write(root.join(".areal/config.toml"), format!(
         "schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='http://example.invalid/v1/responses'\nprotocol='responses'\napi_key_env='{reference}'\n"
@@ -901,7 +893,7 @@ async fn provider_execution_reports_authorization_failure_without_losing_catalog
     assert_eq!(result["credentialSources"]["fixture"], "stored");
     assert!(!result.to_string().contains("synthetic-secret"));
     eprintln!("provider catalog elapsed: {:?}", started.elapsed());
-    host.migration
+    host.registry
         .vault
         .read_failure
         .set(Some("storageAuthorizationRequired"));
@@ -929,7 +921,7 @@ async fn provider_catalog_publishes_credential_checks_and_rechecks_in_flight() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
         storage::write(&launch_record(&host), &input).unwrap();
 
@@ -945,7 +937,7 @@ async fn provider_catalog_publishes_credential_checks_and_rechecks_in_flight() {
         storage::private_dir(launch_path.parent().unwrap()).unwrap();
         storage::write(&launch_path, &launch).unwrap();
         let slot = json!({"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_fixture"});
-        let replace = |revision, value|host.migration.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":slot,"expectedRevision":revision,"value":value}), &host.identity.generation,&host.migration).unwrap();
+        let replace = |revision, value|host.registry.vault.dispatch("vault.replace", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"slot":slot,"expectedRevision":revision,"value":value}), &host.identity.generation,&host.registry).unwrap();
         replace(0, json!("synthetic-provider-secret"));
         let request = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
         let mut changes = host.changes.subscribe();
@@ -963,17 +955,17 @@ async fn provider_catalog_publishes_credential_checks_and_rechecks_in_flight() {
         assert_ne!(host.gateway.workbench.provider_revision(&host, &source).unwrap(), first_revision);
         assert!(!ready.to_string().contains("synthetic-provider-secret"));
         let ready_revision = host.gateway.workbench.provider_revision(&host, &source).unwrap();
-        host.migration.vault.read_failure.set(Some("storageTimeout"));
+        host.registry.vault.read_failure.set(Some("storageTimeout"));
         let mut recheck = request.clone();
         recheck["params"]["recheck"] = json!(true);
         assert_eq!(backend_read(&host,"web:fixture",&recheck).await.unwrap()["refreshing"],true);
         tokio::time::timeout(Duration::from_secs(5),changes.changed()).await.unwrap().unwrap();
         assert_eq!(backend_read(&host,"web:fixture",&request).await.unwrap()["credentialErrors"]["fixture"],"storageTimeout");
-        host.migration.vault.read_failure.set(None);
+        host.registry.vault.read_failure.set(None);
         backend_read(&host,"web:fixture",&recheck).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5),changes.changed()).await.unwrap().unwrap();
         assert_eq!(backend_read(&host,"web:fixture",&request).await.unwrap()["credentialStates"]["fixture"],"available");
-        let vault = &host.migration.vault;
+        let vault = &host.registry.vault;
         let gate = vault.hold_slot_for_test(&serde_json::from_value(slot.clone()).unwrap()).await;
         vault.read_failure.set(Some("storageTimeout"));
         vault.read_failure_once.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1122,7 +1114,7 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
@@ -1169,7 +1161,7 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         missing_key["params"]["provider"].as_object_mut().unwrap().remove("id");
         missing_key["params"]["authentication"] = json!("apiKey");
         assert_eq!(backend_command(&host,"web:fixture",&missing_key).await.unwrap_err().to_string(),"PROVIDER_CREDENTIAL_REQUIRED");
-        assert!(host.migration.vault.provider_references(&source).unwrap().is_empty());
+        assert!(host.registry.vault.provider_references(&source).unwrap().is_empty());
         let mut stale = save.clone();
         stale["commandId"] = json!(uuid::Uuid::new_v4().to_string());
         assert_eq!(backend_command(&host,"web:fixture",&stale).await.unwrap_err().to_string(),"TARGET_CHANGED");
@@ -1188,11 +1180,11 @@ async fn provider_configuration_writes_do_not_start_node_and_preserve_original_r
         assert_eq!(backend_command(&host,"web:fixture",&with_key).await.unwrap(),keyed);
         assert!(!keyed.to_string().contains("synthetic-native-provider-secret"));
         assert!(!std::fs::read_to_string(root.join(".areal/config.toml")).unwrap().contains("synthetic-native-provider-secret"));
-        let references = host.migration.vault.provider_references(&source).unwrap();
+        let references = host.registry.vault.provider_references(&source).unwrap();
         assert_eq!(references.len(),1);
-        let key = host.migration.vault.dispatch_async("vault.read", json!({"slot":{
+        let key = host.registry.vault.dispatch_async("vault.read", json!({"slot":{
             "kind":"providerCredential","sourceId":source,"reference":references.first().unwrap()},"interactionAllowed":false}),
-            &host.identity.generation,&host.migration).await.unwrap();
+            &host.identity.generation,&host.registry).await.unwrap();
         assert_eq!(key["value"],"synthetic-native-provider-secret");
         let reveal = json!({"profile":input.profile,"expectedGeneration":host.identity.generation,
             "id":"fixture","expectedRevision":keyed["receipt"]["revision"]});
@@ -1236,7 +1228,7 @@ async fn provider_write_preserves_desired_configuration_when_core_wakes_during_v
             signal.notify_one();
             let _ = released.lock().unwrap().recv();
         }));
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = vault;
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = vault;
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
@@ -1274,7 +1266,7 @@ async fn online_provider_save_commits_desired_configuration_without_waiting_for_
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         host.slots.borrow_mut().get_mut("project").unwrap().registration.source =
             crate::ProjectSource::Gui { profile: input.profile.clone(), legacy_project_id: "logical".into() };
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
@@ -1439,7 +1431,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host), &input).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
@@ -1452,7 +1444,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
         )
         .unwrap();
         let subscription = crate::subscription::SourceSubscription::load_async(
-            host.migration.clone(),
+            host.registry.clone(),
             source.clone(),
             network,
         )
@@ -1462,7 +1454,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
 
         // 模拟其他槽位的异步 Vault 读写正在进行（vault.flight 非空），此时同步 idle() 会报 storageBusy，
         // 但异步 subscription_model_catalog 与 projectless_models 不应误报系统安全存储不可用。
-        host.migration.vault.set_flight_for_test(
+        host.registry.vault.set_flight_for_test(
             "inflight-provider-read",
             Some(json!({"slot":{"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_other"}})),
         );
@@ -1474,7 +1466,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
             catalog["models"].as_array().unwrap().iter().any(|m| m["modelId"] == "fixture-model"),
             "configured API provider model must remain visible"
         );
-        host.migration.vault.set_flight_for_test("inflight-provider-read", None);
+        host.registry.vault.set_flight_for_test("inflight-provider-read", None);
 
         // 若订阅存储确实已锁定且存在账号条目，应优雅降级为隐藏订阅模型，而非打断其他供应商模型读取。
         let slot_path = host.home.join("host/vault-slots");
@@ -1491,7 +1483,7 @@ async fn subscription_model_catalog_survives_in_flight_vault_work_and_locked_sub
             &slot_file,
             &json!({"slot":account_slot,"revision":1,"entryId":uuid::Uuid::new_v4().to_string(),"receipt":null}),
         ).unwrap();
-        host.migration.vault.locked.set(true);
+        host.registry.vault.locked.set(true);
         let degraded = crate::server::gateway_owner::projectless_models(&host, &source, &options)
             .await
             .expect("locked subscription storage must not break non-subscription models");
@@ -1517,7 +1509,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault =
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
         storage::write(&launch_record(&host), &input).unwrap();
@@ -1533,7 +1525,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
         let transport_slot = crate::vault::Slot::SubscriptionTransport {
             source_id: source.clone(),
         };
-        host.migration
+        host.registry
             .vault
             .dispatch(
                 "vault.replace",
@@ -1545,7 +1537,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
                     "value": {"token":"fixture-token","port":0,"network":{}}
                 }),
                 &host.identity.generation,
-                &host.migration,
+                &host.registry,
             )
             .unwrap();
         let owners = host.home.join("host/subscription-owners");
@@ -1556,7 +1548,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
         )
         .unwrap();
 
-        host.migration.vault.locked.set(true);
+        host.registry.vault.locked.set(true);
         host.restore_subscriptions().await.unwrap();
 
         let options = host.gateway.workbench.utility_options(&source).unwrap();
@@ -1576,7 +1568,7 @@ async fn cold_startup_with_locked_vault_still_exposes_api_key_models_and_keeps_c
         );
 
         // 解锁钥匙串后并发调用 projectless.catalog（对应界面 Retry），应串行恢复且全部成功返回。
-        host.migration.vault.locked.set(false);
+        host.registry.vault.locked.set(false);
         let (first_recovered, second_recovered) = futures_util::future::join(
             crate::server::gateway_owner::projectless_models(&host, &source, &options),
             crate::server::gateway_owner::projectless_models(&host, &source, &options),
@@ -1598,7 +1590,7 @@ async fn provider_save_discovers_models_natively_before_canonical_write() {
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();let root=root.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();storage::write(&launch_record(&host),&input).unwrap();
         std::fs::create_dir(root.join(".areal")).unwrap();
         std::fs::write(root.join(".areal/config.toml"),"schema_version=1\n[model]\nprovider='fixture'\nname='fixture'\n[model.providers.fixture]\nendpoint='https://example.invalid/v1/responses'\nprotocol='responses'\nmodels=[{id='fixture'}]\n").unwrap();
@@ -1631,13 +1623,13 @@ async fn provider_save_discovers_models_natively_before_canonical_write() {
         server.await.unwrap();
         assert_eq!(backend_command(&host,"web:fixture",&discover).await.unwrap(),discovered);
         // 即使配置版本正确，草稿也不能借已保存的凭据切换目标或协议。
-        let reads=host.migration.vault.backend_read_count();
+        let reads=host.registry.vault.backend_read_count();
         for (field,value) in [("baseUrl",format!("{url}/other")),("protocol","chatCompletions".to_owned())] {
             let mut changed=discover.clone();
             changed["commandId"]=json!(uuid::Uuid::new_v4().to_string());
             changed["params"]["connection"][field]=json!(value);
             assert_eq!(backend_command(&host,"web:fixture",&changed).await.unwrap_err().to_string(),"TARGET_CHANGED");
-            assert_eq!(host.migration.vault.backend_read_count(),reads);
+            assert_eq!(host.registry.vault.backend_read_count(),reads);
         }
         let mut stale=discover;stale["commandId"]=json!(uuid::Uuid::new_v4().to_string());stale["params"]["connection"]["credential"]["expectedRevision"]=initial["revision"].clone();
         assert_eq!(backend_command(&host,"web:fixture",&stale).await.unwrap_err().to_string(),"TARGET_CHANGED");
@@ -1693,7 +1685,7 @@ async fn blocked_provider_credential_is_a_definitive_original_rejection() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
         storage::write(&launch_record(&host), &input).unwrap();
         let list = json!({"method":"providers.read","params":{"sourceId":source,"operation":"list"}});
@@ -1737,7 +1729,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault =
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
         storage::write(&launch_record(&host), &input).unwrap();
@@ -1759,7 +1751,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         let revision = saved["receipt"]["revision"].as_str().unwrap().to_owned();
 
         // 锁定安全存储时，probe 与 authorizeStorage 必须精确返回 storageLocked，而不是模糊的 PROVIDER_CREDENTIAL_UNAVAILABLE。
-        host.migration.vault.locked.set(true);
+        host.registry.vault.locked.set(true);
         let probe_err = backend_command(
             &host,
             "web:fixture",
@@ -1786,7 +1778,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         );
 
         // 解锁后，authorizeStorage 成功并刷新状态。
-        host.migration.vault.locked.set(false);
+        host.registry.vault.locked.set(false);
         let authorized = backend_command(
             &host,
             "web:fixture",
@@ -1861,7 +1853,7 @@ async fn provider_storage_recovery_commands_and_probe_preserve_exact_error_codes
         }
         assert_eq!(backend_read(&host,"web:fixture",&list).await.unwrap()["data"][0]["id"], provider_id);
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reset);
-        assert!(host.migration.vault.provider_references(&source).unwrap().is_empty());
+        assert!(host.registry.vault.provider_references(&source).unwrap().is_empty());
     }).await;
 }
 
@@ -1872,7 +1864,7 @@ async fn feedback_receiver_uses_source_credentials_without_cli_node_or_core() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let (mut host, mut input, source) = resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault = crate::vault::Vault::isolated_files(&host.home);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/v1/logs",listener.local_addr().unwrap());
         let config_path = root.join("feedback.toml");
@@ -1888,14 +1880,14 @@ async fn feedback_receiver_uses_source_credentials_without_cli_node_or_core() {
         storage::write(&spool.join("control.json"),&config.trajectory).unwrap();
         let installation = uuid::Uuid::new_v4().to_string();
         storage::write(&spool.join("installation.json"),&installation).unwrap();
-        host.migration.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
+        host.registry.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
             "expectedGeneration":host.identity.generation,"expectedRevision":0,
             "slot":{"kind":"providerCredential","sourceId":source,"reference":reference},
-            "value":"Authorization=Bearer synthetic-feedback-secret"}),&host.identity.generation,&host.migration).await.unwrap();
-        let unused = host.migration.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
+            "value":"Authorization=Bearer synthetic-feedback-secret"}),&host.identity.generation,&host.registry).await.unwrap();
+        let unused = host.registry.vault.dispatch_async("vault.replace",json!({"requestId":uuid::Uuid::new_v4().to_string(),
             "expectedGeneration":host.identity.generation,"expectedRevision":0,
             "slot":{"kind":"providerCredential","sourceId":source,"reference":"AREAL_CREDENTIAL_unrelated"},
-            "value":"unrelated-private-value"}),&host.identity.generation,&host.migration).await.unwrap();
+            "value":"unrelated-private-value"}),&host.identity.generation,&host.registry).await.unwrap();
         std::fs::write(host.home.join("host/vault").join(format!("{}.json",unused["entryId"].as_str().unwrap())),"invalid unrelated vault entry").unwrap();
         let server = tokio::task::spawn_local(async move {
             let mut posts = 0;
@@ -1996,7 +1988,7 @@ async fn feedback_refinement_recovers_the_original_core_receipt_and_closes_witho
         storage::write(&launch_record(&host),&input).unwrap();
         host.gateway.workbench.restore_source(&host).unwrap();
         let registration=host.slots.borrow()["project"].registration.clone();
-        let alias=host.migration.workbench_bindings(&source,std::slice::from_ref(&registration)).unwrap().remove(0).1;
+        let alias=host.registry.workbench_bindings(&source,std::slice::from_ref(&registration)).unwrap().remove(0).1;
         storage::write(&root.join("data/projects.json"),&json!([{"id":alias,"root":registration.workspace}])).unwrap();
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let service=areal_protocol::service::Service {
@@ -2435,7 +2427,7 @@ async fn native_cloud_settings_bind_tokens_to_the_saved_service_without_node() {
     tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
 
         let options=frontend_options(&host,&source,input.options,None).unwrap();
         let _=host.schedules.connections.frontend_subscribe(&host,"cloud-settings",&source,options,None).unwrap();
@@ -2447,8 +2439,8 @@ async fn native_cloud_settings_bind_tokens_to_the_saved_service_without_node() {
         assert!(command(json!({"operation":"status"})).await.is_err());
         assert!(command(json!({"operation":"save","baseURL":"https://cloud.example.invalid","token":"synthetic"})).await.is_err());
         let direct=json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation,"expectedRevision":0,"slot":{"kind":"cloudAccount","sourceId":source},"value":Value::Null});
-        assert!(host.migration.vault.dispatch_async("vault.replace",direct,&host.identity.generation,&host.migration).await.is_err());
-        assert_eq!(host.migration.vault.cloud_revision(&source).unwrap(),0);
+        assert!(host.registry.vault.dispatch_async("vault.replace",direct,&host.identity.generation,&host.registry).await.is_err());
+        assert_eq!(host.registry.vault.cloud_revision(&source).unwrap(),0);
         assert_eq!(std::fs::read(&legacy).unwrap(),raw);
         std::fs::rename(&legacy,legacy.with_extension("archive")).unwrap();
         let expected=json!({"baseURL":"wss://cloud.example.invalid/openapi/v1/app-server","tokenConfigured":true});
@@ -2481,7 +2473,7 @@ async fn configured_cloud_handshake_cannot_publish_after_token_revision_changes(
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             let options = frontend_options(&host, &source, input.options, None).unwrap();
@@ -2594,7 +2586,7 @@ async fn native_cloud_sessions_create_and_submit_without_node_or_local_core() {
     tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
 
         let options=frontend_options(&host,&source,input.options,None).unwrap();
@@ -2735,7 +2727,7 @@ async fn cold_persisted_cloud_session_opens_atomically_and_classifies_remote_htt
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -3240,7 +3232,7 @@ async fn native_remote_status_and_control_do_not_start_node() {
     tokio::task::LocalSet::new().run_until(async {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
         let (mut host,input,source)=resumable_host(&root);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry).unwrap().vault=crate::vault::Vault::isolated_files(&host.home);
         frontend_options(&host,&source,input.options,None).unwrap();
 
         let call=|request:Value| {let host=host.clone();let source=source.clone();async move {desktop_command(&host,"local","remote-fixture",&json!({"params":{"command":"remoteControl","sourceId":source,"request":request}})).await}};
@@ -3251,18 +3243,18 @@ async fn native_remote_status_and_control_do_not_start_node() {
         let result=call(json!({"operation":"disable","requestId":id})).await.unwrap();
         assert_eq!(result["enabled"],false);
         let owned=host.remote.native_owner().unwrap().unwrap();assert_eq!(owned["sourceId"],source);
-        let receipt=host.remote.operation(&id,&host.migration).unwrap().unwrap();
+        let receipt=host.remote.operation(&id,&host.registry).unwrap().unwrap();
         assert_eq!(receipt["state"],"completed");
-        let before=host.remote.snapshot(&host.migration).unwrap();
+        let before=host.remote.snapshot(&host.registry).unwrap();
         assert_eq!(call(json!({"operation":"disable","requestId":id})).await.unwrap()["enabled"],false);
-        assert_eq!(host.remote.snapshot(&host.migration).unwrap()["revision"],before["revision"]);
+        assert_eq!(host.remote.snapshot(&host.registry).unwrap()["revision"],before["revision"]);
         let pending=super::super::library_store::source_home(&host,&source).unwrap().join("host-remote-gateway-operation.json");
         let reference=json!({"version":1,"pending":{"requestId":uuid::Uuid::new_v4().to_string(),"sourceId":source,"hostId":host.identity.host_id,"generation":host.identity.generation,"method":"remote.gateway.control","expectedRevision":before["revision"],"controlDigest":"a".repeat(64)}});
         storage::write(&pending,&reference).unwrap();let original=std::fs::read(&pending).unwrap();
         assert_eq!(call(json!({"operation":"status"})).await.unwrap()["enabled"],false);
         assert!(call(json!({"operation":"disable"})).await.unwrap_err().to_string().contains("SUBMISSION_UNKNOWN"));
         assert_eq!(std::fs::read(&pending).unwrap(),original);
-        assert_eq!(host.remote.snapshot(&host.migration).unwrap()["revision"],before["revision"]);
+        assert_eq!(host.remote.snapshot(&host.registry).unwrap()["revision"],before["revision"]);
     }).await;
 }
 
@@ -3273,7 +3265,7 @@ async fn upgrade_v17_remote_status_keeps_unknown_enrollment() {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             frontend_options(&host, &source, input.options, None).unwrap();
@@ -3297,7 +3289,7 @@ async fn upgrade_v17_remote_status_keeps_unknown_enrollment() {
             assert_eq!(std::fs::read(path).unwrap(), b"{broken");
             let receipt = host
                 .remote
-                .operation_async(&id, &host.migration)
+                .operation_async(&id, &host.registry)
                 .await
                 .unwrap()
                 .unwrap();
@@ -3317,7 +3309,7 @@ async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configu
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             frontend_options(&host, &source, input.options, None).unwrap();
@@ -3333,21 +3325,21 @@ async fn upgrade_v17_native_remote_disables_corrupt_state_until_explicit_configu
                 };
             call("disable").await;
             let owner = host.remote.native_owner().unwrap().unwrap();
-            let current = host.remote.snapshot(&host.migration).unwrap();
+            let current = host.remote.snapshot(&host.registry).unwrap();
             host.remote.dispatch_async("remote.gateway.replace",json!({
                 "requestId":uuid::Uuid::new_v4().to_string(),"sourceId":source,
                 "expectedGeneration":host.identity.generation,"expectedRevision":current["revision"],"config":current["config"]
-            }),"native-gateway",&host.identity.generation,&host.migration,&[]).await.unwrap();
-            let old = host.remote.snapshot(&host.migration).unwrap();
+            }),"native-gateway",&host.identity.generation,&host.registry,&[]).await.unwrap();
+            let old = host.remote.snapshot(&host.registry).unwrap();
             assert!(old["revision"].as_u64().unwrap()>owner["revision"].as_u64().unwrap());
             storage::write_bytes(&host.home.join("host/remote-state.json"), b"{broken").unwrap();
             assert_eq!(call("status").await["enabled"], false);
-            let disabled = host.remote.snapshot(&host.migration).unwrap();
+            let disabled = host.remote.snapshot(&host.registry).unwrap();
             assert_eq!(disabled["revision"],old["revision"].as_u64().unwrap()+1);
             assert!(disabled["config"]["identity"].is_null());
             assert_eq!(disabled["sourceId"], source);
             call("disable").await;
-            let repaired = host.remote.snapshot(&host.migration).unwrap();
+            let repaired = host.remote.snapshot(&host.registry).unwrap();
             assert!(repaired["config"]["identity"].is_string());
             assert!(repaired["config"]["identity"] != old["config"]["identity"]);
             assert_eq!(host.remote.native_owner().unwrap().unwrap(), owner);
@@ -3362,7 +3354,7 @@ async fn bot_relay_workbench_commands_pass_schema_and_do_not_wedge_pending() {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             frontend_options(&host, &source, input.options, None).unwrap();
@@ -3471,7 +3463,7 @@ async fn check_cli_ensure(root: &Path, case: CliLaunch) {
         let data = root.join("second-core");
         storage::private_dir(&profile).unwrap();
         storage::private_dir(&data).unwrap();
-        let result = host.migration.register_source(serde_json::from_value(json!({
+        let result = host.registry.register_source(serde_json::from_value(json!({
             "requestId":uuid::Uuid::new_v4(),"expectedGeneration":host.identity.generation,
             "source":{"profile":profile,"coreHome":data,"legacyServiceHome":root.join("second-legacy")}
         })).unwrap()).unwrap();
@@ -4068,7 +4060,7 @@ async fn native_attachment_reads_original_lifecycle_without_replaying_legacy_unk
         let path=directory.join(format!("{original}.json"));
         storage::write(&path,&receipt).unwrap();
         let bytes=std::fs::read(&path).unwrap();
-        let connection = crate::server::ConnectionGuard { host:host.clone(), id:"cold-recovery".into(), socket:-1 };
+        let connection = crate::server::ConnectionGuard { host:host.clone(), id:"cold-recovery".into() };
         let mut cold = json!({"profile":input.profile,"operation":"reconcile","requestId":original,"desktopGeneration":receipt["desktopGeneration"]});
         assert_eq!(host.dispatch_connection("lifecycle.read", cold.clone(), &connection).await.unwrap(), receipt);
         assert!(host.gateway.workbench.active_source().is_none());
@@ -4100,7 +4092,7 @@ async fn task_catalog_ignores_cloud_session_virtual_projects() {
         let root = temp.path().canonicalize().unwrap();
         let (mut host, input, source) = resumable_host(&root);
         bind_cli_fixture_store(&host);
-        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+        Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
             .unwrap()
             .vault = crate::vault::Vault::isolated_files(&host.home);
         storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -5033,7 +5025,7 @@ async fn cloud_session_attention_read_and_respond_use_interaction_read_through_w
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (mut host, input, source) = resumable_host(&root);
-            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+            Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
                 .unwrap()
                 .vault = crate::vault::Vault::isolated_files(&host.home);
             storage::private_dir(&host.home.join("host/projects")).unwrap();
@@ -5311,12 +5303,12 @@ async fn steady_shell_ticks_skip_catalog_reads_and_notice_config_edits() {
     storage::write(&path_slot, &slot_state).unwrap();
     let before = host.read_models.shell(&host).await.unwrap();
     assert!(before.navigation[0].provider_revision.is_some());
-    host.migration.record_scans.set(0);
+    host.registry.record_scans.set(0);
     super::super::workbench_utility::CATALOG_READS.set(0);
     for _ in 0..4 {
         host.read_models.shell(&host).await.unwrap();
     }
-    assert_eq!(host.migration.record_scans.get(), 0);
+    assert_eq!(host.registry.record_scans.get(), 0);
     assert_eq!(super::super::workbench_utility::CATALOG_READS.get(), 0);
     slot_state["revision"] = json!(2);
     storage::write(&path_slot, &slot_state).unwrap();
@@ -5775,19 +5767,19 @@ fn saved_source_recovers_electron_profiles_and_preserves_external_config() {
 
 async fn setup_storage_host(root: &Path) -> (Rc<Host>, String, String) {
     let (mut host, mut input, source) = resumable_host(root);
-    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().migration)
+    Rc::get_mut(&mut Rc::get_mut(&mut host).unwrap().registry)
         .unwrap()
         .vault = crate::vault::Vault::isolated_files(&host.home);
     input.options["configHome"] = json!(host.home);
     storage::private_dir(launch_record(&host).parent().unwrap()).unwrap();
     storage::write(&launch_record(&host), &input).unwrap();
     host.gateway.workbench.restore_source(&host).unwrap();
-    let op = crate::migration::setup::tests::commit(&host.migration);
+    let op = crate::source_registry::setup::tests::commit(&host.registry);
     let path = host
         .home
         .join("host/provider-setups")
         .join(format!("{}.json", op.request_id));
-    host.migration.commit_setup(op).await.unwrap();
+    host.registry.commit_setup(op).await.unwrap();
     let record: Value = storage::read(&path).unwrap();
     (host, source, record["entryId"].as_str().unwrap().into())
 }
@@ -5833,7 +5825,7 @@ async fn setup_r1_interactive_read_only_when_requested() {
             )
             .unwrap();
             let reads = || {
-                host.migration
+                host.registry
                     .vault
                     .interactive_reads
                     .load(std::sync::atomic::Ordering::Relaxed)
@@ -5875,10 +5867,7 @@ async fn setup_r1_authorize_entry_without_creating_provider_slots() {
                     .unwrap()
                     .is_empty()
             );
-            assert_eq!(
-                *host.migration.vault.authorized.lock().unwrap(),
-                vec![entry]
-            );
+            assert_eq!(*host.registry.vault.authorized.lock().unwrap(), vec![entry]);
         })
         .await;
 }
@@ -5888,10 +5877,10 @@ async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
     tokio::task::LocalSet::new().run_until(async {
         let dir=tempfile::tempdir().unwrap();
         let (host,source,entry)=setup_storage_host(&dir.path().canonicalize().unwrap()).await;
-        let mut op=crate::migration::setup::tests::commit(&host.migration);
+        let mut op=crate::source_registry::setup::tests::commit(&host.registry);
         op.provider_id="healthy".into();
         op.expected_slot_revision=0;
-        host.migration.commit_setup(op).await.unwrap();
+        host.registry.commit_setup(op).await.unwrap();
         let options=host.gateway.workbench.utility_options(&source).unwrap();
         let catalog=crate::server::workbench_utility::models_catalog(&host,&source,&options).unwrap();
         let path=host.home.join("host/vault").join(format!("{entry}.json"));
@@ -5903,7 +5892,7 @@ async fn setup_r1_targeted_reset_clears_only_damaged_setup() {
         assert!(!path.exists());
         assert!(storage::json_records(&host.home.join("host/vault-slots"),false).unwrap().is_empty());
         let inputs=crate::server::workbench_utility::inputs(&options).unwrap();
-        let view=host.migration.provider_bindings(&inputs,Some(&source)).unwrap();
+        let view=host.registry.provider_bindings(&inputs,Some(&source)).unwrap();
         assert_eq!(view.slots.len(),1);
         assert_eq!(view.unavailable.len(),1);
         assert_eq!(backend_command(&host,"web:fixture",&request).await.unwrap(),reply);

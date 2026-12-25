@@ -904,7 +904,7 @@ impl Connections {
         params: &Value,
         owner: Option<&str>,
     ) -> Result<Value> {
-        host.migration.source_profile(source)?;
+        host.registry.source_profile(source)?;
         let url = params["baseURL"].as_str().context("INVALID_PARAMS")?;
         let url = url::Url::parse(url)?;
         ensure!(
