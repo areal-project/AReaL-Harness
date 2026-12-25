@@ -16,7 +16,8 @@ export async function runPopupAnchors(page, scratch, checks) {
       assert.equal(new URL(page.url()).searchParams.has(entry.page), true, entry.id);
       const row = page.locator(entry.row);
       const trigger = row.locator(entry.trigger);
-      const popup = page.locator('[data-slot="dropdown-menu-content"]');
+      // 起始缩放已可见，但移除起始样式后才会创建入场过渡，届时才能等待动画结束。
+      const popup = page.locator('[data-slot="dropdown-menu-content"]:not([data-starting-style])');
       await row.hover();
       await trigger.click();
       await popup.waitFor({ state: "visible" });
