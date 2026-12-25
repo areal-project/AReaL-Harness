@@ -19,6 +19,8 @@ await_holding_refcell_ref = "warn"
 large_futures = "warn"
 
 [workspace.dependencies]
+chrono-tz = "=0.10.4"
+rusqlite = { version = "=0.41.0", features = ["bundled"] }
 anyhow = "1.0.103"
 async-trait = "0.1.89"
 base64 = "0.22.1"

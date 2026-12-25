@@ -20,7 +20,7 @@ pub(crate) use schedule_tools::definitions as schedule_tool_definitions;
 mod desktop_schedules_tests;
 
 mod overview;
-mod schedule;
+pub mod schedule;
 mod scheduler;
 mod workers;
 use super::*;

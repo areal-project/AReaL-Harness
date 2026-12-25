@@ -32,6 +32,7 @@ pub use areal_plugins::PluginComponentId;
 #[cfg(feature = "test-support")]
 pub use task_mode::TaskCommitFault;
 pub use task_mode::TaskRunNowAdmission;
+pub use task_mode::schedule;
 pub use task_mode::{
     CorruptedTask, PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
     read_published_task_channel, read_published_task_detail, read_published_task_run,

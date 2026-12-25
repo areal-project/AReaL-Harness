@@ -180,7 +180,7 @@ struct Calendar {
     weekdays: Vec<u8>,
     month_days: Vec<MonthDay>,
 }
-pub(super) struct Plan {
+pub struct Plan {
     rule: Rule,
     misfire: Misfire,
     max_at: i64,
@@ -207,7 +207,7 @@ impl Plan {
             _ => Err(invalid("scheduled task requires exactly one schedule")),
         }
     }
-    pub(super) fn versioned(schedule: &ScheduleV2) -> Result<Self> {
+    pub fn versioned(schedule: &ScheduleV2) -> Result<Self> {
         if schedule.version != 1 {
             return Err(invalid("unsupported schedule version"));
         }
@@ -292,7 +292,7 @@ impl Plan {
         }
         Ok(plan)
     }
-    pub(super) fn next(&self, from: i64, warnings: &mut Vec<String>) -> Result<Option<i64>> {
+    pub fn next(&self, from: i64, warnings: &mut Vec<String>) -> Result<Option<i64>> {
         match &self.rule {
             Rule::Once(at) => Ok((*at >= from).then_some(*at)),
             Rule::Interval(anchor, seconds) => {
@@ -436,11 +436,50 @@ impl Plan {
         }
     }
 }
-struct DueRange {
-    first: i64,
-    last: i64,
-    count: u64,
-    next: Option<i64>,
+pub enum Recovery {
+    OfflineSkip { recovered_at: i64 },
+    GraceWindow { seconds: u32 },
+}
+
+impl Plan {
+    pub fn reschedule(&self, now: i64, watermark: Option<i64>) -> Result<Option<i64>> {
+        match now.max(watermark.unwrap_or(now)).checked_add(1) {
+            Some(from) => self.next(from, &mut Vec::new()),
+            None => Ok(None),
+        }
+    }
+
+    /// 返回本次应结算的区间及是否错过。离线区间单独提交后再算在线槽。
+    pub fn decision(&self, first: i64, now: i64, recovery: Recovery) -> Result<(DueRange, bool)> {
+        if first > now {
+            return Err(invalid("schedule is not due"));
+        }
+        if let Recovery::OfflineSkip { recovered_at } = recovery
+            && first < recovered_at
+        {
+            return Ok((self.due(first, now.min(recovered_at - 1))?, true));
+        }
+        let limit = match (&self.misfire, recovery) {
+            (
+                Misfire::Skip {
+                    max_lateness_seconds,
+                },
+                _,
+            ) => Some(i64::from(*max_lateness_seconds)),
+            (_, Recovery::GraceWindow { seconds }) => Some(i64::from(seconds)),
+            _ => None,
+        };
+        Ok((
+            self.due(first, now)?,
+            limit.is_some_and(|s| now.saturating_sub(first) > s),
+        ))
+    }
+}
+pub struct DueRange {
+    pub first: i64,
+    pub last: i64,
+    pub count: u64,
+    pub next: Option<i64>,
 }
 fn warn(warnings: &mut Vec<String>, value: &str) {
     if !warnings.iter().any(|w| w == value) {
@@ -560,9 +599,13 @@ impl Engine {
         let plan = Plan::task(current)?;
         // 离线窗口单独持久化。若同一次唤醒也有在线窗口，下一轮从已提交的游标继续。
         let offline = recovered_at.filter(|cutoff| at < *cutoff);
-        let through = offline.map_or(captured_now, |cutoff| captured_now.min(cutoff - 1));
-        let range = plan.due(at, through)?;
-        let missed = matches!(plan.misfire,Misfire::Skip{max_lateness_seconds} if captured_now-at>i64::from(max_lateness_seconds));
+        let (range, missed) = plan.decision(
+            at,
+            captured_now,
+            Recovery::OfflineSkip {
+                recovered_at: recovered_at.unwrap_or(at),
+            },
+        )?;
         let mut candidate = state.clone();
         let task = candidate.tasks.get_mut(id).unwrap();
         if !busy && offline.is_none() {
@@ -652,4 +695,91 @@ mod preview_zone_tests {
         let once: SchedulePreview = serde_json::from_value(json!({"schedule":{"version":1,"rule":{"kind":"once","at":4070912400_i64},"misfire":{"kind":"coalesce"},"overlap":"skip"},"count":1})).unwrap();
         assert_eq!(preview(once, 0).unwrap().time_zone, "UTC");
     }
+}
+
+#[test]
+fn recovery_splits_offline_and_obeys_misfire_priority() -> Result<()> {
+    let mut schedule = ScheduleV2 {
+        version: 1,
+        rule: ScheduleRule::Interval {
+            anchor_at: 10,
+            interval_seconds: 10,
+        },
+        misfire: Misfire::Coalesce,
+        overlap: Overlap::Skip,
+    };
+    let plan = Plan::versioned(&schedule)?;
+    let (range, missed) = plan.decision(10, 35, Recovery::OfflineSkip { recovered_at: 30 })?;
+    assert!(missed);
+    assert_eq!((range.last, range.count, range.next), (20, 2, Some(30)));
+    assert!(
+        !plan
+            .decision(30, 35, Recovery::OfflineSkip { recovered_at: 30 })?
+            .1
+    );
+    assert!(
+        plan.decision(10, 35, Recovery::GraceWindow { seconds: 24 })?
+            .1
+    );
+    assert!(
+        !plan
+            .decision(10, 35, Recovery::GraceWindow { seconds: 25 })?
+            .1
+    );
+    schedule.misfire = Misfire::Skip {
+        max_lateness_seconds: 1,
+    };
+    assert!(
+        Plan::versioned(&schedule)?
+            .decision(10, 12, Recovery::GraceWindow { seconds: 300 })?
+            .1
+    );
+    schedule.rule = ScheduleRule::Once { at: 10 };
+    assert_eq!(Plan::versioned(&schedule)?.reschedule(1, Some(10))?, None);
+    Ok(())
+}
+
+#[test]
+fn shared_calendar_includes_start_skips_gap_and_short_month_and_uses_first_fold() -> Result<()> {
+    let daily = |date: &str, time: &str, monthly: bool| {
+        Plan::versioned(&ScheduleV2 {
+            version: 1,
+            misfire: Misfire::Coalesce,
+            overlap: Overlap::Skip,
+            rule: ScheduleRule::Calendar {
+                time_zone: "America/New_York".into(),
+                frequency: if monthly {
+                    Frequency::Monthly
+                } else {
+                    Frequency::Daily
+                },
+                anchor_date: date.into(),
+                local_time: time.into(),
+                interval: 1,
+                weekdays: None,
+                month_days: monthly.then(|| vec![MonthDay::Day(31)]),
+            },
+        })
+    };
+    let mut warnings = vec![];
+    let spring = daily("2025-03-09", "02:30", false)?;
+    assert_eq!(
+        spring.next(0, &mut warnings)?,
+        Some(iso("2025-03-10T06:30:00Z")?)
+    );
+    assert!(warnings.iter().any(|w| w == "dstGapSkipped"));
+    let fall = daily("2025-11-02", "01:30", false)?;
+    let first = iso("2025-11-02T05:30:00Z")?;
+    assert_eq!(fall.next(first, &mut warnings)?, Some(first));
+    assert_eq!(
+        fall.next(first + 1, &mut warnings)?,
+        Some(iso("2025-11-03T06:30:00Z")?)
+    );
+    assert!(warnings.iter().any(|w| w == "dstFoldEarlier"));
+    let monthly = daily("2025-02-01", "09:00", true)?;
+    assert_eq!(
+        monthly.next(0, &mut warnings)?,
+        Some(iso("2025-03-31T13:00:00Z")?)
+    );
+    Ok(())
 }
