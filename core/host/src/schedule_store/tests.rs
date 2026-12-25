@@ -329,3 +329,114 @@ fn retry_after_exit_rechecks_project_controls_and_original_attempt() -> Result<(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run() -> Result<()> {
+    use areal_engine::{
+        Engine, Limits,
+        dispatch::{DispatchKey, DispatchState},
+        model,
+    };
+    use std::sync::Arc;
+    struct Pending;
+    #[async_trait::async_trait]
+    impl model::Model for Pending {
+        fn name(&self) -> &str {
+            "schedule-test"
+        }
+        async fn stream(&self, _: Vec<model::Message>) -> Result<model::ModelStream> {
+            Ok(Box::pin(futures_util::stream::pending()))
+        }
+        async fn chat_limited(
+            &self,
+            m: Vec<model::Message>,
+            _: Vec<Value>,
+            _: model::RequestPurpose,
+            _: Option<u64>,
+        ) -> Result<model::ModelStream> {
+            self.stream(m).await
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let project = tempfile::tempdir()?;
+    let engine = Engine::open(project.path(), Arc::new(Pending), Limits::default())?;
+    let mut store = ScheduleStore::open(dir.path(), "a".into())?;
+    store.write(
+        &scope(),
+        "t",
+        "new",
+        0,
+        Change::Create {
+            title: "inspect",
+            objective: "inspect",
+            schedule: &PLAN,
+            thread: None,
+        },
+        10000,
+    )?;
+    let run = store.claim("t", 10000, 10)?.unwrap();
+    drop(store);
+    let mut store = ScheduleStore::open(dir.path(), "b".into())?;
+    let attempt = store.dispatch(&run, 10001)?.unwrap();
+    let key = DispatchKey {
+        owner: "alice".into(),
+        registration: "reg".into(),
+        run_id: run.clone(),
+        digest: attempt.digest.clone(),
+    };
+    engine
+        .dispatch_schedule(
+            key.clone(),
+            attempt.token,
+            attempt.frozen,
+            "/workspace".into(),
+        )
+        .await?;
+    drop(store);
+    let mut store = ScheduleStore::open(dir.path(), "c".into())?;
+    let (attempt, stop) = store.reconcile(&run)?;
+    assert!(stop.is_none());
+    assert_eq!(engine.dispatch_receipt(&key).await?, DispatchState::Running);
+    store.observe(&attempt, Observation::Running, 10002)?;
+    store.write(
+        &scope(),
+        "t",
+        "stop",
+        1,
+        Change::Stop { expected_run: &run },
+        10003,
+    )?;
+    let tasks = engine.task_list().await;
+    assert_eq!(tasks.len(), 1);
+    let (_, mut events) = engine.task_snapshot_and_subscribe(&tasks[0].id).await?;
+    engine.cancel_dispatch(key.clone(), "stop".into()).await?;
+    drop(store);
+    let mut store = ScheduleStore::open(dir.path(), "d".into())?;
+    let (attempt, stop) = store.reconcile(&run)?;
+    assert_eq!(stop.as_deref(), Some("stop"));
+    assert!(store.dispatch(&run, 10004)?.is_none());
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while engine.dispatch_receipt(&key).await? != DispatchState::Cancelled {
+            events.recv().await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    let task = engine.task_read(&tasks[0].id).await?;
+    assert_eq!(
+        engine
+            .read(task.thread_id.as_deref().unwrap(), true)
+            .await?
+            .turns
+            .len(),
+        1
+    );
+    store.observe(
+        &attempt,
+        Observation::CancelledAfterDrain(&task.runs[0].usage),
+        10005,
+    )?;
+    assert_eq!(number(&store, "SELECT count(*) FROM active_runs"), 0);
+    engine.shutdown().await;
+    Ok(())
+}

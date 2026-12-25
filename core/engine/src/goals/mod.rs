@@ -217,9 +217,19 @@ impl Engine {
         identity: String,
         request: GoalCreate,
     ) -> Result<Value> {
+        self.create_goal_inner(identity, request, None).await
+    }
+
+    pub(crate) async fn create_goal_inner(
+        self: &Arc<Self>,
+        identity: String,
+        request: GoalCreate,
+        dispatch_id: Option<String>,
+    ) -> Result<Value> {
         self.mutate(move |engine| async move {
             let cell = engine.raw_cell(&request.thread_id).await?;
-            let goal_id = id();
+            let dispatched = dispatch_id.is_some();
+            let goal_id = dispatch_id.unwrap_or_else(id);
             // 先在门外读取原索引；真正受理前仍优先返回可能已经提交的原回执。
             let checked = engine
                 .pin_unarchived_bindings(&goal_id, request.request_id.strip_prefix("task-run-"))
@@ -244,6 +254,15 @@ impl Engine {
             let _bindings = checked?;
             if !engine.accepting_work() {
                 return Err(Error::Closed);
+            }
+            // 仅在原线程准入门内、确认尚未产生任何变更时返回可重试的忙碌回执。
+            if dispatched
+                && (state.active.is_some()
+                    || state.compacting
+                    || has_pending(&state.thread)
+                    || state.thread.goals.goal.is_some())
+            {
+                return Ok(json!({"threadBusy":true}));
             }
             if state.active.is_some()
                 || state.compacting
@@ -504,6 +523,11 @@ impl Engine {
                 .as_mut()
                 .filter(|g| g.id == request.goal_id)
                 .ok_or(Error::Conflict)?;
+            if crate::dispatch::is_dispatch_goal(&goal.id)
+                && !matches!(action.as_str(), "pause" | "clear")
+            {
+                return Err(Error::Conflict);
+            }
             if goal.status == GoalStatus::Completed && action != "clear" {
                 return Err(Error::Conflict);
             }
@@ -754,6 +778,7 @@ impl Engine {
             *config = self.goal_model_configuration(config, choice)?;
         }
         config.options.interaction_mode = goal.interaction_mode;
+        self.apply_dispatch_policy(goal, config)?;
         self.validate_goal_config(config)?;
         if goal.limits_pending
             && (config.options.max_model_rounds.is_some_and(|n| n < 3)

@@ -2,6 +2,7 @@
 mod catalog;
 mod channel;
 mod create;
+pub mod dispatch;
 mod draft;
 pub use catalog::{
     PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
@@ -92,6 +93,7 @@ struct ScheduleHost {
 }
 
 pub(crate) struct Tasks {
+    dispatch_gate: Mutex<()>,
     state: Mutex<Snapshot>,
     creation: create::TaskCreation,
     pub(crate) directory: directory::OwnerDirectory,
@@ -121,6 +123,7 @@ impl Tasks {
             hosts: Mutex::new(BTreeMap::new()),
             desktop_tools: Mutex::new(BTreeMap::new()),
             dispatching: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            dispatch_gate: Mutex::new(()),
             state: Mutex::new(state),
             events: broadcast::channel(256).0,
             changed: Arc::new(tokio::sync::Notify::new()),

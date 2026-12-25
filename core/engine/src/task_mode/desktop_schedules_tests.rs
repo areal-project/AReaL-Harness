@@ -1552,3 +1552,129 @@ async fn elapsed_time_updates_publish_without_invalidating_current_run_control()
 
 mod preparation;
 mod resume_admission;
+
+mod dispatch_tests {
+    use super::*;
+    use crate::dispatch::*;
+    use sha2::{Digest, Sha256};
+
+    fn request(thread: Option<&str>, budget: u64) -> (DispatchKey, String) {
+        let frozen =
+            json!({"owner":"fixture","registration":"reg","thread":thread,"objective":"check",
+            "policy":"read_only","maxTurns":2,"maxActiveSeconds":60,"tokenBudget":budget})
+            .to_string();
+        (
+            DispatchKey {
+                owner: "fixture".into(),
+                registration: "reg".into(),
+                run_id: id(),
+                digest: format!("{:x}", Sha256::digest(frozen.as_bytes())),
+            },
+            frozen,
+        )
+    }
+
+    #[tokio::test]
+    async fn online_tombstone_precedes_queued_dispatch_even_if_cancel_reply_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+        let engine = open();
+        let (key, frozen) = request(None, 500);
+        assert_eq!(
+            engine.dispatch_receipt(&key).await.unwrap(),
+            DispatchState::NotFound
+        );
+        assert_eq!(
+            engine
+                .cancel_dispatch(key.clone(), "cancel".into())
+                .await
+                .unwrap(),
+            DispatchState::Cancelled
+        );
+        engine.shutdown().await;
+        drop(engine);
+        let engine = open();
+        assert_eq!(
+            engine.dispatch_receipt(&key).await.unwrap(),
+            DispatchState::Cancelled
+        );
+        assert_eq!(
+            engine
+                .dispatch_schedule(key.clone(), id(), frozen, "/workspace".into())
+                .await
+                .unwrap(),
+            DispatchState::Cancelled
+        );
+        assert!(engine.task_list().await.is_empty());
+        assert!(engine.threads.read().await.is_empty());
+        assert!(
+            engine
+                .dispatch_receipt(&DispatchKey {
+                    owner: "other".into(),
+                    ..key
+                })
+                .await
+                .is_err()
+        );
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn acceptance_survives_lost_reply_and_reopen_without_a_second_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Engine::open(dir.path(), Arc::new(Pending), Limits::default()).unwrap();
+        let engine = open();
+        let (invalid_key, zero) = request(None, 0);
+        assert!(
+            engine
+                .dispatch_schedule(invalid_key, id(), zero, "/workspace".into())
+                .await
+                .is_err()
+        );
+        let (key, frozen) = request(None, 500);
+        let start =
+            || engine.dispatch_schedule(key.clone(), id(), frozen.clone(), "/workspace".into());
+        let (a, b) = tokio::join!(start(), start());
+        assert_eq!(a.unwrap(), DispatchState::Running);
+        assert_eq!(b.unwrap(), DispatchState::Running);
+        let tasks = engine.task_list().await;
+        assert_eq!(tasks.len(), 1);
+        let thread = tasks[0].thread_id.as_deref().unwrap();
+        let snapshot = engine.read(thread, true).await.unwrap();
+        let goal = snapshot.goals.goal.unwrap();
+        assert_eq!(goal.interaction_mode, InteractionMode::Headless);
+        assert_eq!(
+            (goal.token_budget, goal.max_turns, goal.max_active_seconds),
+            (Some(500), Some(2), Some(60))
+        );
+        assert_eq!(snapshot.turns.len(), 1);
+        assert!(snapshot.turns[0].configuration.as_ref().unwrap().read_only);
+        let (busy, data) = request(Some(thread), 500);
+        assert_eq!(
+            engine
+                .dispatch_schedule(busy.clone(), id(), data, "/workspace".into())
+                .await
+                .unwrap(),
+            DispatchState::ThreadBusy
+        );
+        assert_eq!(
+            engine.dispatch_receipt(&busy).await.unwrap(),
+            DispatchState::ThreadBusy
+        );
+        engine.shutdown().await;
+        drop(engine);
+        let engine = open();
+        let receipt = engine.dispatch_receipt(&key).await.unwrap();
+        assert_ne!(receipt, DispatchState::NotFound);
+        assert_eq!(
+            engine
+                .dispatch_schedule(key, id(), frozen, "/workspace".into())
+                .await
+                .unwrap(),
+            receipt
+        );
+        assert_eq!(engine.task_list().await.len(), 1);
+        assert_eq!(engine.read(thread, true).await.unwrap().turns.len(), 1);
+        engine.shutdown().await;
+    }
+}
