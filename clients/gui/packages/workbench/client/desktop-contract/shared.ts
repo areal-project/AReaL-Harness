@@ -6,6 +6,7 @@ import type {
   RemoteAssociation,
   ReceiptError,
   Receipt,
+  CreationAdmission,
   CreationAdmissionResult,
   LifecycleKind,
   LifecycleReceipt,
@@ -32,7 +33,6 @@ import {
   isCoreInteractions,
 } from "@areal/workbench/core-model-contract";
 import * as provider from "@areal/workbench/desktop-contract/provider";
-import * as capabilities from "../../../runtime-client/capabilities.js";
 import * as libraryMedia from "@areal/workbench/desktop-contract/library-media";
 function isConfiguration(value: unknown): value is Configuration {
   return (
@@ -226,13 +226,26 @@ function readReceipts(value: unknown): {
   };
 }
 
+const CREATION_ADMISSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isCreationAdmission(value: unknown): value is CreationAdmission {
+  return (
+    modelRecord(value) &&
+    typeof value.identity === "string" &&
+    typeof value.journalEpoch === "string" &&
+    CREATION_ADMISSION_UUID.test(value.journalEpoch) &&
+    typeof value.coreInstanceId === "string" &&
+    CREATION_ADMISSION_UUID.test(value.coreInstanceId)
+  );
+}
+
 function isCreationAdmissionResult(value: unknown): value is CreationAdmissionResult {
   return (
     modelRecord(value) &&
     ["admitted", "unconfirmed", "notAdmitted"].includes(String(value.status)) &&
     value.method === "areal/thread/start" &&
     typeof value.requestId === "string" &&
-    capabilities.isCreationAdmission(value)
+    isCreationAdmission(value)
   );
 }
 
@@ -643,8 +656,7 @@ function isPendingSubmission(value: unknown): value is PendingSubmission {
 function isSubmissionParams(value: unknown): value is SubmissionParams {
   return (
     modelRecord(value) &&
-    (value.creationAdmission === undefined ||
-      capabilities.isCreationAdmission(value.creationAdmission)) &&
+    (value.creationAdmission === undefined || isCreationAdmission(value.creationAdmission)) &&
     [
       "requestId",
       "threadId",

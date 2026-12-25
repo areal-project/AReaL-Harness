@@ -77,12 +77,12 @@ export type Receipt = Record<string, unknown> & {
   error?: ReceiptError | null;
 };
 
-export type CreationAdmissionResult =
-  import("../../../../runtime-client/capabilities.js").CreationAdmission & {
-    status: "admitted" | "unconfirmed" | "notAdmitted";
-    requestId: string;
-    method: "areal/thread/start";
-  };
+export type CreationAdmission = { identity: string; journalEpoch: string; coreInstanceId: string };
+export type CreationAdmissionResult = CreationAdmission & {
+  status: "admitted" | "unconfirmed" | "notAdmitted";
+  requestId: string;
+  method: "areal/thread/start";
+};
 
 export type LifecycleKind = "stopProject" | "updateProject" | "interruptTurn";
 
@@ -310,7 +310,7 @@ export type Queue = Omit<import("../../core-model-contract.js").CoreQueue, "item
 };
 
 export type SubmissionParams = Record<string, unknown> & {
-  creationAdmission?: import("../../../../runtime-client/capabilities.js").CreationAdmission;
+  creationAdmission?: CreationAdmission;
   requestId?: string;
   threadId?: string;
   taskId?: string;
