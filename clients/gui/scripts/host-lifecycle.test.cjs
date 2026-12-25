@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { createServer } = require("node:net");
 const { once } = require("node:events");
-const { mkdir, realpath, writeFile, readFile, chmod } = require("node:fs/promises");
+const { mkdir, realpath, writeFile, readFile, chmod, stat } = require("node:fs/promises");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
 const { SharedCoreBackend } = require("../app/src/core/service-client.cjs");
@@ -2056,6 +2056,8 @@ test("controlled exec preserves PID and requires the original apply, stop, clean
   f.operations.set(requestId, apply);
   f.operations.set(stopRequestId, stop);
   await f.importIntent(requestId, original);
+  const intents = join(f.profile, "host-intents.json");
+  const before = await readFile(intents);
   const reopened = f.backend;
   const check = async () => {
     await reopened.checkLifecycle();
@@ -2067,7 +2069,12 @@ test("controlled exec preserves PID and requires the original apply, stop, clean
     false,
     "completed stop needs clean exit even on apply refusal",
   );
-  await assert.rejects(readFile(join(f.profile, "host-intents.json")), { code: "ENOENT" });
+  assert.equal(reopened.latestLifecycle.requestId, requestId);
+  assert.deepEqual(await readFile(intents), before);
+  await assert.rejects(f.active(), { code: "ENOENT" });
+  // 首次普通查询只读。桌面随后按原请求编号核对，才会持久化并移除旧引用。
+  assert.equal((await check()).settled, false);
+  await assert.rejects(readFile(intents), { code: "ENOENT" });
   assert.equal((await f.active())[0].requestId, requestId);
   f.operations.delete(stopRequestId);
   assert.equal((await check()).operation.phase, "blocked");
@@ -2177,16 +2184,22 @@ async function expectReopen(f) {
 
 test("empty pending file does not require an existing Host directory", async (t) => {
   const f = await fixture(t);
-  await save(join(f.profile, "host-intents.json"), { version: 1, pending: [] });
-  const result = await require("@areal/client/node").hostLifecycle(
-    binary,
-    join(f.root, "new-home"),
-    "status",
-    [],
-    f.profile,
-  );
+  const home = join(f.root, "new-home");
+  const intents = join(f.profile, "host-intents.json");
+  const empty = { version: 1, pending: [] };
+  await save(intents, empty);
+  const { hostLifecycle } = require("@areal/client/node");
+  const result = await hostLifecycle(binary, home, "status", [], f.profile);
   assert.equal(result.state, "absent");
-  await assert.rejects(readFile(join(f.profile, "host-intents.json")), { code: "ENOENT" });
+  assert.deepEqual(await read(intents), empty);
+  await assert.rejects(stat(home), { code: "ENOENT" });
+  const id = randomUUID();
+  const lookup = await hostLifecycle(binary, home, "status", ["--request-id", id], f.profile);
+  assert.equal(lookup.requestId, id);
+  assert.equal(lookup.outcome, "UNKNOWN");
+  assert.equal(lookup.settled, false);
+  await assert.rejects(readFile(intents), { code: "ENOENT" });
+  await assert.rejects(stat(home), { code: "ENOENT" });
 });
 
 for (const reason of ["ownership", "persistence", "process instance"]) {

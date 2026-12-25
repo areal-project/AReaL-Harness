@@ -14,7 +14,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-fn host_command(home: &Path) -> Command {
+fn cli_command(home: &Path) -> Command {
     // 与配置、ACP 测试共用 macOS 启动方式，避免 Rust 直接拉起的新构建在进入 main 前被终止。
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -36,8 +36,13 @@ fn host_command(home: &Path) -> Command {
         .env("AREAL_HARNESS_HOME", home)
         .env("AREAL_HARNESS_SERVICE_HOME", home)
         .env("AREAL_GUI_USER_DATA", home.join("profile"))
-        .env("AREAL_CORE_HOME", home.join("core"))
-        .arg("host");
+        .env("AREAL_CORE_HOME", home.join("core"));
+    command
+}
+
+fn host_command(home: &Path) -> Command {
+    let mut command = cli_command(home);
+    command.arg("host");
     command
 }
 
@@ -254,4 +259,172 @@ fn runtime_verification_requires_an_install_probe_before_discovery() {
         assert!(String::from_utf8_lossy(&output.stderr).contains(message));
         assert!(!home.exists());
     }
+}
+
+fn default_paths(home: &Path) -> Command {
+    let mut command = host_command(home);
+    for key in [
+        "AREAL_GUI_USER_DATA",
+        "AREAL_CORE_HOME",
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+    ] {
+        command.env_remove(key);
+    }
+    command.arg("paths");
+    command
+}
+
+fn read_paths(cmd: &mut Command) -> Value {
+    let out = cmd.arg("--json").output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn host_paths_default_split_and_isolated_homes_are_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let original = read_paths(&mut default_paths(&root));
+    for key in ["serviceHome", "configHome"] {
+        assert_eq!(
+            original[key],
+            json!({"path":root.join(".areal"),"source":"default"})
+        );
+    }
+    assert!(original.get("profile").is_none());
+    assert_eq!(
+        original["core"]["path"],
+        json!(
+            Path::new(env!("CARGO_BIN_EXE_areal"))
+                .canonicalize()
+                .unwrap()
+        )
+    );
+    let a = root.join("config");
+    let b = root.join("b".repeat(108));
+    let split = read_paths(
+        default_paths(&root)
+            .env("AREAL_HARNESS_HOME", &a)
+            .env("AREAL_HARNESS_SERVICE_HOME", &b),
+    );
+    assert_eq!(
+        split["configHome"],
+        json!({"path":a,"source":"AREAL_HARNESS_HOME"})
+    );
+    assert_eq!(
+        split["serviceHome"],
+        json!({"path":b,"source":"AREAL_HARNESS_SERVICE_HOME"})
+    );
+    assert_eq!(
+        split["socket"]["path"],
+        json!(storage::control_socket(&b.join("host")).unwrap())
+    );
+    let service_only = read_paths(default_paths(&root).env("AREAL_HARNESS_SERVICE_HOME", &b));
+    assert_eq!(service_only["configHome"], original["configHome"]);
+    let isolated = read_paths(
+        host_command(&root)
+            .arg("paths")
+            .env("AREAL_CORE_BIN", root.join("bin/areal")),
+    );
+    for (key, name, suffix) in [
+        ("profile", "AREAL_GUI_USER_DATA", "profile"),
+        ("coreHome", "AREAL_CORE_HOME", "core"),
+        ("core", "AREAL_CORE_BIN", "bin/areal"),
+        ("runtime", "core", "bin/areal-runtime"),
+    ] {
+        assert_eq!(
+            isolated[key],
+            json!({"path":root.join(suffix),"source":name})
+        );
+    }
+    let human = default_paths(&root).output().unwrap();
+    assert!(human.status.success());
+    assert!(
+        String::from_utf8(human.stdout)
+            .unwrap()
+            .contains("serviceHome\t")
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let canonical =
+        read_paths(default_paths(&root).env("AREAL_HARNESS_HOME", alias.join("config")));
+    assert_eq!(canonical["serviceHome"]["path"], json!(a));
+    assert_eq!(canonical["serviceHome"]["source"], "AREAL_HARNESS_HOME");
+    std::os::unix::fs::symlink(&a, root.join("dangling")).unwrap();
+    assert!(
+        !default_paths(&root)
+            .env("AREAL_HARNESS_SERVICE_HOME", root.join("dangling"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!a.exists());
+}
+
+#[test]
+fn host_paths_validates_active_space_without_redirecting_the_cli() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    storage::write(
+        &root.join(".areal-test-space-root.json"),
+        &json!({"version":1,"testOnly":true}),
+    )
+    .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let source = root.join("original");
+    storage::private_dir(&source).unwrap();
+    let space = |args: &[&str]| {
+        let output = cli_command(&root)
+            .env("AREAL_SPACES_TEST_ROOT", &root)
+            .arg("space")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let path = source.to_str().unwrap();
+    space(&[
+        "prepare",
+        "--request-id",
+        &id,
+        "--source-profile",
+        path,
+        "--source-core-home",
+        path,
+        "--source-host-home",
+        path,
+    ]);
+    space(&["activate", "--space-id", &id]);
+    let active = read_paths(default_paths(&root).env("AREAL_SPACES_TEST_ROOT", &root));
+    assert_eq!(active["activeSpace"]["spaceId"], id);
+    assert_eq!(
+        active["activeSpace"]["paths"]["profile"]["source"],
+        "activeSpace"
+    );
+    assert_eq!(active["serviceHome"]["source"], "default");
+    assert!(!root.join(".areal").exists());
+    let marker = root.join("spaces/active.json");
+    storage::write(&marker, &json!({"spaceId":id,"manifestDigest":"stale"})).unwrap();
+    assert!(
+        !default_paths(&root)
+            .env("AREAL_SPACES_TEST_ROOT", &root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let isolated = read_paths(
+        host_command(&root)
+            .arg("paths")
+            .env("AREAL_SPACES_TEST_ROOT", &root),
+    );
+    assert!(isolated.get("activeSpace").is_none());
+    assert!(!root.join("host").exists());
 }

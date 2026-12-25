@@ -100,7 +100,7 @@ async fn controlled_target_survives_crash_after_service_prepare() {
         .unwrap()
         .unwrap();
     let publication = crate::publication::Publication::new(home, &lock).unwrap();
-    ServiceRun::prepare(home, false, &publication, false).unwrap();
+    ServiceRun::prepare(home, false, &publication, false, None).unwrap();
     let stop = json!({"version":VERSION,"requestId":"stop","hostId":host.identity.host_id,"generation":host.identity.generation,"state":"completed","strategy":"cancel","projects":[]});
     storage::write(&home.join("host/identity.json"), &host.identity.host_id).unwrap();
     storage::write(&home.join("host/stop.json"), &stop).unwrap();
@@ -126,7 +126,7 @@ async fn controlled_target_survives_crash_after_service_prepare() {
     assert!(candidate.clone().activate(home).is_err());
     assert!(unsettled_update(home).unwrap());
     assert_eq!(candidate.executable(), exe);
-    ServiceRun::prepare(home, false, &publication, true).unwrap();
+    ServiceRun::prepare(home, false, &publication, true, None).unwrap();
     drop(publication);
     drop(lock);
     crate::staged_runtime::exercise_reentry(home, &exe).await;
@@ -142,7 +142,7 @@ async fn controlled_target_survives_crash_after_service_prepare() {
             .verify(&std::env::current_exe().unwrap(), "1.2.3")
             .is_err()
     );
-    ServiceRun::prepare(home, false, &publication, true).unwrap();
+    ServiceRun::prepare(home, false, &publication, true, None).unwrap();
     ServiceRun::verify_controlled_exit(home, &stop).unwrap();
     host.identity.generation = uuid::Uuid::new_v4().to_string();
     host.identity.executable_version = "1.2.3".into();
@@ -201,4 +201,159 @@ async fn pointer_recovery_refuses_spoofed_terminal_operations() {
                 .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn damaged_matching_identities_do_not_bind_an_update_to_a_stop() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let target = json!({"version":"99.0.0"});
+    record(
+        &host,
+        "prepare",
+        "prepare",
+        "prepared",
+        "notStarted",
+        &target,
+    );
+    record(
+        &host,
+        "apply",
+        "apply",
+        "acceptedPending",
+        "started",
+        &target,
+    );
+    pointer(&host, true);
+    let mut apply = host.receipt("apply")?.unwrap();
+    let mut stop = Operation {
+        digest: "fixture".into(),
+        receipt: json!({"version":VERSION,"requestId":"stop","method":"host.stop",
+            "state":"acceptedPending","hostId":host.identity.host_id,
+            "generation":host.identity.generation}),
+        evidence: Value::Null,
+    };
+    for key in ["hostId", "generation"] {
+        let original = apply.receipt[key].clone();
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(json!("")),
+            Some(json!(" ")),
+            Some(json!(42)),
+        ] {
+            for receipt in [&mut apply.receipt, &mut stop.receipt] {
+                if let Some(value) = &value {
+                    receipt[key] = value.clone();
+                } else {
+                    receipt.as_object_mut().unwrap().remove(key);
+                }
+            }
+            host.write_operation("apply", &apply)?;
+            host.write_operation("stop", &stop)?;
+            assert!(!protected_update_operation_ids(&host.home).complete);
+            assert_eq!(
+                host.reserved_update_stop()?,
+                UpdateStopReservation::BlockedUnknown
+            );
+            assert_eq!(
+                host.update_status()?["operation"]["state"],
+                "admissionUnknown"
+            );
+            assert!(host.reconcile_update("apply").await.is_err());
+        }
+        apply.receipt[key] = original.clone();
+        stop.receipt[key] = original;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unverified_stop_cannot_replay_apply_stop_or_switch_generations() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let target = json!({"version":"99.0.0"});
+    record(
+        &host,
+        "prepare",
+        "prepare",
+        "prepared",
+        "notStarted",
+        &target,
+    );
+    record(
+        &host,
+        "apply",
+        "apply",
+        "acceptedPending",
+        "started",
+        &target,
+    );
+    pointer(&host, true);
+    let home = &host.home;
+    let path = home.join("host/update.json");
+    let index = std::fs::read(&path)?;
+    let apply = wire::operation_path(home, "apply");
+    let original = std::fs::read(&apply)?;
+    let stop = wire::operation_path(home, "stop");
+    for stale in [false, true] {
+        if stale {
+            host.write_operation("stop",&Operation {
+                digest:"other".into(),
+                receipt:json!({"version":VERSION,"requestId":"stop","hostId":host.identity.host_id,
+                    "generation":"other","state":"completed","strategy":"ifIdle","projects":[]}),
+                evidence:Value::Null,
+            })?;
+        }
+        let saved = std::fs::read(&stop).ok();
+        assert_eq!(
+            host.reserved_update_stop()?,
+            UpdateStopReservation::BlockedUnknown
+        );
+        assert!(!protected_update_operation_ids(home).complete);
+        let status = host.update_status()?;
+        assert_eq!(status["operation"]["state"], "admissionUnknown");
+        assert_eq!(status["operation"]["stopRequestId"], "stop");
+        assert!(host.reconcile_update("apply").await.is_err());
+        for request_id in ["stop", "new-stop"] {
+            assert!(
+                host.stop_host(Stop {
+                    request_id: request_id.into(),
+                    expected_generation: host.identity.generation.clone(),
+                    strategy: StopStrategy::Cancel,
+                    suppress_scheduling: true,
+                    project_id: None,
+                    service_generation: None,
+                })
+                .await
+                .is_err()
+            );
+        }
+        let fresh = uuid::Uuid::new_v4().to_string();
+        assert!(
+            host.update(Request {
+                request_id: fresh.clone(),
+                expected_generation: host.identity.generation.clone(),
+                action: Action::Apply,
+                target_version: "99.0.0".into(),
+                strategy: Some(StopStrategy::Cancel)
+            })
+            .await
+            .is_err()
+        );
+        assert!(host.receipt(&fresh)?.is_none());
+        assert!(host.receipt("new-stop")?.is_none());
+        assert!(
+            recover_pointer(home, "update", Some(&storage::digest(&index)))
+                .await
+                .is_err()
+        );
+        host.exec_update(false)?;
+        assert!(controlled_start(home)?.is_none());
+        assert!(!home.join("host/stop.json").exists());
+        assert_eq!(std::fs::read(&apply)?, original);
+        assert_eq!(std::fs::read(&path)?, index);
+        assert_eq!(std::fs::read(&stop).ok(), saved);
+    }
+    Ok(())
 }

@@ -1,3 +1,4 @@
+mod paths;
 use anyhow::Result;
 use areal_host::lifecycle::{self, Command, Intent};
 use areal_host::{Client, ResolveProject, StopStrategy};
@@ -104,6 +105,11 @@ pub enum WebCommand {
 }
 #[derive(Subcommand)]
 pub enum HostCommand {
+    /// 只读显示本地路径和来源，不启动 Host 或创建目录。
+    Paths {
+        #[arg(long)]
+        json: bool,
+    },
     /// 冻结原项目的只读历史并导出离线 HTML；不启动 Host、Core 或 Runtime。
     HistorySnapshot {
         #[arg(long)]
@@ -281,6 +287,7 @@ fn process_path_is_kernel_executable_and_unknown_for_invalid_pid() {
 
 pub async fn execute(command: HostCommand) -> Result<()> {
     let value = match command {
+        HostCommand::Paths { json } => return paths::print(json),
         #[cfg(target_os = "macos")]
         HostCommand::ExecutablePaths { pids } => serde_json::to_value(
             pids.into_iter()

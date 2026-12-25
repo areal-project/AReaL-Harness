@@ -123,24 +123,77 @@ pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> 
     (&file).take(262145).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 262144, "pointer too large");
     let digest = storage::digest(&bytes);
+    let parsed = (kind == "update")
+        .then(|| serde_json::from_slice::<Pending>(&bytes).ok())
+        .flatten();
     let corrupt = if kind == "update" {
-        serde_json::from_slice::<Pending>(&bytes).is_err()
+        parsed.is_none()
     } else {
         !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| super::valid_stop_pointer(&v))
     };
     let Some(expected) = confirm else {
-        return Ok(json!({"kind":kind,"sha256":digest,"corrupt":corrupt}));
+        let mut view = json!({"kind":kind,"sha256":digest,"corrupt":corrupt});
+        if let Some(pointer) = parsed {
+            view["prepareRequestId"] = json!(pointer.prepare_request_id);
+            view["applyRequestId"] = json!(pointer.apply_request_id);
+            view["recovery"] = json!(if pointer.apply_request_id.is_some() {
+                "Inspect the original apply and stop with host operation. Never resubmit an unverified update."
+            } else {
+                "Only a missing prepare receipt with no apply or stop evidence can be archived offline."
+            });
+        }
+        return Ok(view);
     };
     ensure!(
-        corrupt && digest == expected,
+        (corrupt || parsed.is_some()) && digest == expected,
         "pointer changed or structurally valid"
     );
     let lock = crate::service_run::acquire_host_lock(home, false)
         .await?
         .context("Host is running")?;
+    if let Some(pointer) = &parsed {
+        wire::request_id(&pointer.prepare_request_id)?;
+        ensure!(
+            pointer.apply_request_id.is_none()
+                && matches!(std::fs::symlink_metadata(wire::operation_path(home,&pointer.prepare_request_id)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                && storage::read_optional::<Value>(&dir.join("stop.json"))?.is_none(),
+            "only an orphan prepare pointer without apply or stop can be archived; inspect the original request with host operation"
+        );
+    }
+    verify_lifecycle_ledger(home, parsed.is_some())?;
+    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
+    storage::check_lock_identity(&file, &path)?;
+    ensure!(std::fs::read(&path)? == bytes, "pointer changed");
+    let suffix = if corrupt { "corrupt" } else { "orphan" };
+    let archive = format!("{kind}.{digest}.{}.{suffix}", uuid::Uuid::new_v4());
+    std::fs::rename(&path, dir.join(&archive))?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(json!({"kind":kind,"sha256":digest,"archived":archive}))
+}
+
+fn verify_lifecycle_ledger(home: &Path, prepare_only: bool) -> Result<()> {
     // 即使用户确认也不能掩盖已派发的未结算操作。
-    for entry in storage::json_records(&dir.join("operations"), false)? {
+    let operations = home.join("host/operations");
+    storage::check_private_dir(&operations)?;
+    for entry in storage::json_records(&operations, false)? {
         let op: Operation = storage::read(&entry)?;
+        if prepare_only {
+            ensure!(
+                op.receipt.is_object()
+                    && op.receipt["requestId"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && wire::operation_path(home, id) == entry)
+                    && op.receipt["method"]
+                        .as_str()
+                        .is_some_and(|method| !method.is_empty())
+                    && op.receipt["action"] != "apply"
+                    && op.receipt["method"] != "host.stop"
+                    && !op.receipt["projects"].is_array()
+                    && op.evidence["stopDispatch"] != "started",
+                "operation ledger cannot exclude apply or stop dispatch"
+            );
+        }
         if op.receipt["method"] != "host.update"
             && op.receipt["method"] != "host.stop"
             && !op.receipt["projects"].is_array()
@@ -177,13 +230,32 @@ pub async fn recover_pointer(home: &Path, kind: &str, confirm: Option<&str>) -> 
             );
         }
     }
-    storage::check_lock_identity(&lock, &home.join("host.lock"))?;
-    storage::check_lock_identity(&file, &path)?;
-    ensure!(std::fs::read(&path)? == bytes, "pointer changed");
-    let archive = format!("{kind}.{digest}.{}.corrupt", uuid::Uuid::new_v4());
-    std::fs::rename(&path, dir.join(&archive))?;
-    std::fs::File::open(dir)?.sync_all()?;
-    Ok(json!({"kind":kind,"sha256":digest,"archived":archive}))
+    Ok(())
+}
+
+pub(crate) fn verify_ordinary_start(home: &Path) -> Result<()> {
+    ensure!(
+        crate::ServiceInstallation::status(home)?["installed"] == false,
+        "installed service owns Host"
+    );
+    ensure!(
+        !unsettled_update(home)?,
+        "cannot exclude a controlled update"
+    );
+    if let Some(stop) = storage::read_optional::<Value>(&home.join("host/stop.json"))? {
+        ensure!(
+            super::valid_stop_pointer(&stop)
+                && (super::completed_stop(&stop) || super::settled_refusal(&stop))
+                && storage::read::<Operation>(&wire::operation_path(
+                    home,
+                    stop["requestId"].as_str().unwrap()
+                ))?
+                .receipt
+                    == stop,
+            "unverified stop intent"
+        );
+    }
+    verify_lifecycle_ledger(home, false)
 }
 
 fn pending(home: &Path) -> Result<Option<Pending>> {
@@ -382,13 +454,20 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
         }
     };
     ids.insert(pending.prepare_request_id.clone());
-    let mut complete = true;
+    let mut complete =
+        storage::read::<Operation>(&wire::operation_path(home, &pending.prepare_request_id))
+            .is_ok_and(|op| is_valid_update_receipt(&op, &pending.prepare_request_id, "prepare"));
     if let Some(apply_id) = &pending.apply_request_id {
         ids.insert(apply_id.clone());
         match storage::read::<Operation>(&wire::operation_path(home, apply_id)) {
             Ok(record) if is_valid_update_receipt(&record, apply_id, "apply") => {
                 if let Some(stop_id) = record.receipt["stopRequestId"].as_str() {
                     ids.insert(stop_id.to_owned());
+                    if record.evidence["stopDispatch"] == "started" {
+                        complete &=
+                            storage::read::<Operation>(&wire::operation_path(home, stop_id))
+                                .is_ok_and(|stop| matching_stop(&record, &stop, stop_id));
+                    }
                 } else if record.evidence["stopDispatch"] == "started" {
                     // stop 已派发但 apply 回执缺少 stopRequestId，无法穷举受保护的停止回执。
                     complete = false;
@@ -401,6 +480,16 @@ pub(super) fn protected_update_operation_ids(home: &Path) -> ProtectedUpdateRefs
         }
     }
     ProtectedUpdateRefs { ids, complete }
+}
+
+fn matching_stop(apply: &Operation, stop: &Operation, id: &str) -> bool {
+    is_valid_stop_receipt(stop, id)
+        && ["hostId", "generation"].iter().all(|&key| {
+            apply.receipt[key]
+                .as_str()
+                .is_some_and(|value| !value.trim().is_empty())
+                && apply.receipt[key] == stop.receipt[key]
+        })
 }
 
 fn reservation(
@@ -433,10 +522,9 @@ fn reservation(
             return Ok(UpdateStopReservation::BlockedUnknown);
         }
     };
-    if matches!(
-        record.receipt["state"].as_str(),
-        Some("completed" | "blocked")
-    ) {
+    if record.receipt["state"] == "completed"
+        || (record.receipt["state"] == "blocked" && record.evidence["stopDispatch"] == "notStarted")
+    {
         return Ok(UpdateStopReservation::None);
     }
     let Some(stop_id) = record.receipt["stopRequestId"].as_str() else {
@@ -444,7 +532,14 @@ fn reservation(
     };
     // 仅当关联 stop 回执本身存在且结构合法时，才允许以该 stop ID 进入原回执核对路径。
     match receipt(stop_id) {
-        Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id) => {
+        Ok(Some(stop_rec)) if matching_stop(&record, &stop_rec, stop_id) => {
+            if record.receipt["state"] == "blocked"
+                && super::valid_stop_pointer(&stop_rec.receipt)
+                && (super::completed_stop(&stop_rec.receipt)
+                    || super::settled_refusal(&stop_rec.receipt))
+            {
+                return Ok(UpdateStopReservation::None);
+            }
             Ok(UpdateStopReservation::ExistingStop(stop_id.to_owned()))
         }
         Ok(_) | Err(_) => Ok(UpdateStopReservation::BlockedUnknown),
@@ -826,20 +921,20 @@ impl Host {
                         "generation": self.identity.generation,
                         "action": expected_action,
                         "state": "admissionUnknown",
-                        "message": "Original update receipt is missing or unreadable; reconcile before starting a new update.",
+                        "message": "Inspect this requestId with host operation. If only prepare is missing, diagnose offline with host recover-pointer update. Do not resubmit apply or stop.",
                     }
                 }));
             }
         };
-        let mut operation = record.receipt;
+        let mut operation = record.receipt.clone();
         if pending.apply_request_id.is_some()
-            && !matches!(operation["state"].as_str(), Some("completed" | "blocked"))
+            && operation["state"] != "completed"
             && record.evidence["stopDispatch"] == "started"
         {
             let stop_evidence_missing = match operation["stopRequestId"].as_str() {
                 Some(stop_id) => !matches!(
                     self.receipt(stop_id),
-                    Ok(Some(stop_rec)) if is_valid_stop_receipt(&stop_rec, stop_id)
+                    Ok(Some(stop_rec)) if matching_stop(&record, &stop_rec, stop_id)
                 ),
                 None => true,
             };
@@ -847,7 +942,7 @@ impl Host {
                 // apply 已派发停止但关联 stop 回执缺失或损坏：对外明确投影 admissionUnknown。
                 operation["state"] = json!("admissionUnknown");
                 operation["message"] = json!(
-                    "Associated stop receipt for controlled update is missing or unreadable; reconcile before starting a new update or stop."
+                    "Cannot verify the original stop. Inspect stopRequestId with host operation and restore the matching receipt before retrying recovery. Do not resubmit apply or stop."
                 );
                 return Ok(json!({
                     "restartPending": true,
@@ -926,7 +1021,7 @@ impl Host {
             matches!(self.reserved_update_stop()?, UpdateStopReservation::None),
             wire::error(
                 "stopInProgress",
-                "reconcile original update before new intent"
+                "inspect host update-status and the original request with host operation before any new intent"
             )
         );
         let _active = matches!(input.action, Action::Apply).then(|| self.stop_admission.begin());
@@ -1197,6 +1292,13 @@ impl Host {
                 .as_str()
                 .context("missing original stop identity")?
                 .to_owned();
+            ensure!(
+                is_valid_update_receipt(&record, id, "apply")
+                    && self
+                        .receipt(&stop_id)?
+                        .is_some_and(|stop| matching_stop(&record, &stop, &stop_id)),
+                "unverified original update stop; inspect stopRequestId with host operation"
+            );
             let stop = self.reconcile(&stop_id).await?;
             if let Some(stop) = stop {
                 record.receipt["state"] = json!(if stop["state"] == "completed" {
@@ -1309,12 +1411,14 @@ impl Host {
                 return Ok(());
             }
         };
-        if stop.is_some_and(|s| {
-            is_valid_stop_receipt(&s, stop_id)
-                && super::completed_stop(&s.receipt)
-                && s.receipt["hostId"] == record.receipt["hostId"]
-                && s.receipt["generation"] == record.receipt["generation"]
-        }) && record.receipt["hostId"] == self.identity.host_id
+        if protected_update_operation_ids(&self.home).complete
+            && stop.is_some_and(|s| {
+                is_valid_stop_receipt(&s, stop_id)
+                    && super::completed_stop(&s.receipt)
+                    && s.receipt["hostId"] == record.receipt["hostId"]
+                    && s.receipt["generation"] == record.receipt["generation"]
+            })
+            && record.receipt["hostId"] == self.identity.host_id
             && record.receipt["generation"] != self.identity.generation
             && self.identity.executable_version == target.version
             && executable == target.executable()
@@ -1366,6 +1470,10 @@ impl Host {
         {
             return Ok(());
         }
+        // 退出可能由正常停机以外的路径触发。断链时不得借退出执行换代。
+        if !protected_update_operation_ids(&self.home).complete {
+            return Ok(());
+        }
         let stop_id = record.receipt["stopRequestId"]
             .as_str()
             .context("missing original stop identity")?
@@ -1379,6 +1487,7 @@ impl Host {
                     && s["hostId"] == record.receipt["hostId"]
                     && s["generation"] == record.receipt["generation"]
                     && s["generation"] == self.identity.generation
+                    && s["hostId"] == self.identity.host_id
                     && self.receipt(&stop_id).is_ok_and(|op| {
                         op.is_some_and(|op| is_valid_stop_receipt(&op, &stop_id) && op.receipt == s)
                     })
@@ -1457,6 +1566,52 @@ mod tests {
                 b"{"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn orphan_prepare_pointer_requires_offline_proof_and_no_dispatch() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = &root.path().join("home");
+        storage::private_dir(&home.join("host/operations"))?;
+        let pointer = home.join("host/update.json");
+        let prepare = uuid::Uuid::new_v4().to_string();
+        storage::write(&pointer, &json!({"prepareRequestId":prepare}))?;
+        let original = std::fs::read(&pointer)?;
+        let digest = storage::digest(&original);
+        let confirm = || recover_pointer(home, "update", Some(&digest));
+        let lock = crate::service_run::acquire_host_lock(home, false)
+            .await?
+            .unwrap();
+        assert!(confirm().await.is_err());
+        drop(lock);
+        assert!(
+            recover_pointer(home, "update", Some("stale"))
+                .await
+                .is_err()
+        );
+        let apply = uuid::Uuid::new_v4().to_string();
+        let op = wire::operation_path(home, &apply);
+        storage::write(
+            &op,
+            &Operation {
+                digest: "test".into(),
+                receipt: json!({
+            "requestId":apply,"method":"host.update","action":"apply","state":"acceptedPending",
+            "hostId":"fixture","generation":"old"}),
+                evidence: json!({"stopDispatch":"started"}),
+            },
+        )?;
+        assert!(confirm().await.is_err());
+        assert_eq!(std::fs::read(&pointer)?, original);
+        std::fs::remove_file(op)?;
+        let result = confirm().await?;
+        assert_eq!(
+            std::fs::read(home.join("host").join(result["archived"].as_str().unwrap()))?,
+            original
+        );
+        assert!(!pointer.exists());
+        assert!(storage::json_records(&home.join("host/operations"), false)?.is_empty());
+        Ok(())
     }
 
     #[test]

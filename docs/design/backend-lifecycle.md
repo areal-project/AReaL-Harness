@@ -25,7 +25,7 @@ Host 是客户端唯一入口，持有项目登记、唤醒与跨项目配置。
 | --- | --- | --- |
 | `host/lifecycle.json`、`host/lifecycle/<requestId>.json` | Rust `core/host/src/lifecycle` | 独立的 `lifecycle.lock` 串行保护待办和已核查的请求引用，回执、SQLite 与 Vault 仍归 Host 所有。 |
 | `host/stop.json` | Host `server.rs` | Host 级停止回执指针。恢复按原请求 ID 查询持久回执并核对 Host 与代际。 |
-| `host/service-run.json` | Host `service_run.rs` | 运行态与干净退出证明；`lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，不能用更早一代的 `clean` 证明当前代退出。 |
+| `host/service-run.json` | Host `service_run.rs` | `lastCleanExitHostId` 与 `lastCleanExitGeneration` 必须绑定到同一代际，更早一代的 `clean` 无法证明当前代退出。仅显式非托管启动可恢复损坏记录。Host 持有 `host.lock`，确认未安装系统服务且无未决停机或换代后，备份原始字节并记录 `exitProof:"unknown"`。 |
 
 - **跨语言对齐锚点**：
   - 私有文件读取：`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`、普通文件 + 属主 + `0600` 权限、256 KiB 上限（Rust [storage.rs](../../core/local-service/src/storage.rs) ↔ JS `privateJson`）。
@@ -44,7 +44,7 @@ Main 只在启动、连接断开和明确的生命周期操作时异步调用以
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 
-`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。只读命令在完成一次性导入后、联系 Host 前释放 `lifecycle.lock`。
+`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。无请求编号的 `host status` 先认证在线 Host，再在内存中读取旧意图，不取生命周期写锁。历史证据无法核实时，`warnings[].source` 标明异常来源。已认证的 `live:true` 可以与 `outcome:"UNKNOWN"`、`settled:false` 同时出现。指定请求编号或检查安装时仍须核对原意图，导入后在联系 Host 前释放 `lifecycle.lock`。
 
 用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。派发前先持久化 `apply` 阶段。若仍处于 `prepare` 且无应用回执，匹配的准备回执为已准备或已阻止时，按拒绝结算。缺少准备回执时，须确认原代可附着、已认证后继代或已取得离线独占锁，才可按拒绝结算。变更意图或策略须使用新的请求编号。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
 

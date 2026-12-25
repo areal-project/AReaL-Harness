@@ -2520,6 +2520,8 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
                     "version": VERSION,
                     "requestId": partial_stop_id,
                     "method": "host.stop",
+                    "hostId": host.identity.host_id,
+                    "generation": host.identity.generation,
                     "state": partial_state
                 }),
                 evidence: json!({}),
@@ -2534,6 +2536,8 @@ async fn update_startup_settles_expired_completed_pointer_and_preserves_unknown_
                     "version": VERSION,
                     "requestId": partial_apply_id,
                     "method": "host.update",
+                    "hostId": host.identity.host_id,
+                    "generation": host.identity.generation,
                     "action": "apply",
                     "targetVersion": "9.9.9",
                     "stopRequestId": partial_stop_id,
