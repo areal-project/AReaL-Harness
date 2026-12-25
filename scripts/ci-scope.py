@@ -482,13 +482,14 @@ def is_fast_renderer_path(path):
 
 BUNDLE_BUDGET = "clients/gui/bundle-budget.json"
 READING_P0 = "clients/gui/scripts/reading-stream-p0.test.mjs"
+REFERENCES_BASELINE = "scripts/check-references-baseline.json"
 
 
 def gate_delta_paths(paths):
     return [
         path
         for path in map(_normalize_posix_path, paths)
-        if path.endswith(".rs") or path in (BUNDLE_BUDGET, READING_P0)
+        if path.endswith(".rs") or path in (BUNDLE_BUDGET, READING_P0, REFERENCES_BASELINE)
     ]
 
 

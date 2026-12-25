@@ -1,12 +1,53 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const gui = fileURLToPath(new URL("../", import.meta.url));
 const layers = ["unit", "contract", "e2e"];
 const platforms = ["darwin", "linux", "win32"];
+// R-SCRIPT-001：clients/gui/scripts/ 顶层禁止新增独立 smoke/probe/e2e/acceptance 脚本。
+const standaloneSmokePattern = /^[^/]+-(?:smoke|probe|e2e|acceptance)\.(?:mjs|cjs|js|mts|ts|py)$/;
+
+export async function auditStandaloneSmokeScripts(root = gui) {
+  const scriptsDir = resolve(root, "scripts");
+  const entries = await readdir(scriptsDir, { withFileTypes: true });
+  const standalone = entries
+    .filter((entry) => entry.isFile() && standaloneSmokePattern.test(entry.name))
+    .map((entry) => `clients/gui/scripts/${entry.name}`)
+    .sort();
+  const baselinePath = resolve(root, "../../scripts/check-references-baseline.json");
+  const isRepoRoot = resolve(root) === resolve(gui);
+  if (!existsSync(baselinePath)) {
+    if (isRepoRoot) {
+      return [`Missing ${baselinePath} required for R-SCRIPT-001 standalone smoke check`];
+    }
+    return standalone.map(
+      (path) =>
+        `${path}: new standalone smoke/probe/e2e/acceptance script is forbidden (R-SCRIPT-001); add a case under suites/`,
+    );
+  }
+  const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
+  const allowed = new Set(
+    (baseline.standaloneSmokeAllowlist ?? []).filter((item) =>
+      item.startsWith("clients/gui/scripts/"),
+    ),
+  );
+  const violations = standalone
+    .filter((path) => !allowed.has(path))
+    .map(
+      (path) =>
+        `${path}: new standalone smoke/probe/e2e/acceptance script is forbidden (R-SCRIPT-001); add a case under suites/`,
+    );
+  const currentSet = new Set(standalone);
+  for (const stale of [...allowed].filter((path) => !currentSet.has(path)).sort()) {
+    violations.push(
+      `${stale}: stale clients/gui/scripts entry in standaloneSmokeAllowlist; run python3 scripts/check-references.py --write`,
+    );
+  }
+  return violations;
+}
 
 export async function readTestManifest(root = gui) {
   const manifest = JSON.parse(await readFile(resolve(root, "scripts/test-manifest.json"), "utf8"));
@@ -184,6 +225,8 @@ async function main() {
           )
           .join("\n"),
       );
+    const standaloneViolations = await auditStandaloneSmokeScripts(root);
+    if (standaloneViolations.length) throw new Error(standaloneViolations.join("\n"));
     console.log(
       JSON.stringify({
         passed: true,

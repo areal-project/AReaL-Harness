@@ -15,6 +15,7 @@ scope = runpy.run_path(str(SCRIPTS / "ci-scope.py"))
 advance = runpy.run_path(str(SCRIPTS / "check-fault-isolation-gates.py"))["_advance_rust_non_code"]
 BUDGET = scope["BUNDLE_BUDGET"]
 P0 = scope["READING_P0"]
+REFERENCES_BASELINE = scope["REFERENCES_BASELINE"]
 
 
 def rust_tests(source):
@@ -95,6 +96,17 @@ def budget_errors(before, after):
         yield f"removed forbiddenInitialModules member {module}"
 
 
+def validate_references_baseline(data):
+    if not isinstance(data, dict):
+        raise ValueError("invalid references baseline object")
+    allowlist = data.get("standaloneSmokeAllowlist")
+    if allowlist is not None and (
+        not isinstance(allowlist, list) or not all(isinstance(s, str) and s for s in allowlist)
+    ):
+        raise ValueError("invalid standaloneSmokeAllowlist")
+    return allowlist
+
+
 def check(root, base, paths):
     git = scope["git"]
     # 固定文件按原路径保护，Rust 重命名则沿 Git 识别的原路径找原测试。
@@ -111,15 +123,15 @@ def check(root, base, paths):
             yield f"{path}: expected a repository file"
             continue
         if not file.is_file():
-            if path in (P0, BUDGET):
+            if path in (P0, BUDGET, REFERENCES_BASELINE):
                 yield f"{path}: protected file removed"
             continue
         if path == P0:
             continue
         source = file.read_text()
-        if path != BUDGET and "ignore" not in source:
+        if path not in (BUDGET, REFERENCES_BASELINE) and "ignore" not in source:
             continue
-        old = originals.get(path, path) if path != BUDGET else path
+        old = originals.get(path, path) if path not in (BUDGET, REFERENCES_BASELINE) else path
         previous = (
             git(root, "show", f"{base}:{old}").decode() if os.fsencode(old) in tracked else ""
         )
@@ -130,6 +142,26 @@ def check(root, base, paths):
                     yield f"{path}: {reason}"
             except ValueError as exc:
                 yield f"{path}: {exc}"
+            continue
+        if path == REFERENCES_BASELINE:
+            try:
+                after_allowlist = validate_references_baseline(json.loads(source))
+                before_allowlist = (
+                    validate_references_baseline(json.loads(previous)) if previous else None
+                )
+            except ValueError as exc:
+                yield f"{path}: {exc}"
+                continue
+            if before_allowlist is not None:
+                if after_allowlist is None:
+                    yield f"{path}: removed standaloneSmokeAllowlist"
+                else:
+                    added = sorted(set(after_allowlist) - set(before_allowlist))
+                    if added:
+                        yield (
+                            f"{path}: standaloneSmokeAllowlist cannot add entries: "
+                            + ", ".join(added)
+                        )
             continue
         original = dict(rust_tests(previous))
         for name, status in rust_tests(source):

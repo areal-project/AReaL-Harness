@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -104,6 +105,8 @@ class DocPathChecks(unittest.TestCase):
         )
 
     def test_python_test_fixture_strings_do_not_mask_real_orphan_scripts(self):
+        # 即使外层 Python 测试源码自身在写临时夹具的字符串里出现 Path(__file__) / "real-cli.py"
+        # 或 load("tool-cli")，ast 解析也绝不能把仓库里真实存在的同名孤儿脚本标为可达。
         files = {
             self._write(
                 "scripts/tests/test_fixture_example.py",
@@ -111,20 +114,29 @@ class DocPathChecks(unittest.TestCase):
                     "from pathlib import Path\n"
                     "def make_tmp(root):\n"
                     '    (root / "scripts/docs-only-smoke.mjs").write_text("ok")\n'
+                    '    (root / "t.py").write_text(\n'
+                    "        'p = Path(__file__).resolve().parents[1] / \"real-cli.py\"\\n'\n"
+                    "        'm = load(\"tool-cli\")\\n'\n"
+                    "    )\n"
                     '    other = "clients/gui/scripts/mock-orphan.mjs"\n'
-                    '    real = Path(__file__).resolve().parents[1] / "real-cli.py"\n'
+                    "    return other\n"
+                    'ACTUAL_TARGET = Path(__file__).resolve().parents[1] / "actual-cli.py"\n'
                 ),
             ),
             self._write("docs/guides/manual.md", "Run `node scripts/docs-only-smoke.mjs`.\n"),
             self._write("scripts/docs-only-smoke.mjs", "console.log('orphan');\n"),
             self._write("clients/gui/scripts/mock-orphan.mjs", "console.log('orphan');\n"),
-            self._write("scripts/real-cli.py", "print('reachable')\n"),
+            self._write("scripts/real-cli.py", "print('orphan despite fixture string')\n"),
+            self._write("scripts/tool-cli.py", "print('orphan despite load string')\n"),
+            self._write("scripts/actual-cli.py", "print('reachable via real AST expr')\n"),
         }
         self.assertEqual(
             checks.orphan_scripts(files),
             [
                 "clients/gui/scripts/mock-orphan.mjs",
                 "scripts/docs-only-smoke.mjs",
+                "scripts/real-cli.py",
+                "scripts/tool-cli.py",
             ],
         )
 
@@ -194,6 +206,53 @@ class DocPathChecks(unittest.TestCase):
         self.assertEqual(len(stale_problems), 1)
         self.assertIn("clients/gui/scripts/grandfathered-probe.mjs", stale_problems[0])
         self.assertIn("--write", stale_problems[0])
+
+    def test_write_only_prunes_standalone_allowlist_and_rejects_same_count_rename(self):
+        baseline_path = self.root / "scripts/check-references-baseline.json"
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        initial = {
+            "orphanScripts": [],
+            "standaloneSmokeAllowlist": [
+                "scripts/keep-smoke.py",
+                "scripts/old-smoke.py",
+            ],
+        }
+        baseline_path.write_text(json.dumps(initial, indent=2) + "\n")
+
+        # 同数换名（old-smoke.py -> new-smoke.py）：--write 必须拒绝且不得写入 new-smoke.py。
+        renamed_files = {
+            self._write(
+                "Makefile",
+                "smoke:\n\tpython3 scripts/keep-smoke.py\n\tpython3 scripts/new-smoke.py\n",
+            ),
+            self._write("scripts/keep-smoke.py", "print('keep')\n"),
+            self._write("scripts/new-smoke.py", "print('new')\n"),
+            "scripts/check-references-baseline.json",
+        }
+        with (
+            patch.object(checks, "BASELINE", baseline_path),
+            patch.object(checks, "tracked", return_value=sorted(renamed_files)),
+            patch.object(sys, "argv", ["check-references.py", "--write"]),
+        ):
+            self.assertEqual(checks.main(), 1)
+        self.assertEqual(json.loads(baseline_path.read_text()), initial)
+
+        # 纯删除（删除 old-smoke.py 且无新增）：--write 必须成功收紧为交集。
+        pruned_files = {
+            self._write("Makefile", "smoke:\n\tpython3 scripts/keep-smoke.py\n"),
+            self._write("scripts/keep-smoke.py", "print('keep')\n"),
+            "scripts/check-references-baseline.json",
+        }
+        with (
+            patch.object(checks, "BASELINE", baseline_path),
+            patch.object(checks, "tracked", return_value=sorted(pruned_files)),
+            patch.object(sys, "argv", ["check-references.py", "--write"]),
+        ):
+            self.assertEqual(checks.main(), 0)
+        self.assertEqual(
+            json.loads(baseline_path.read_text()),
+            {"orphanScripts": [], "standaloneSmokeAllowlist": ["scripts/keep-smoke.py"]},
+        )
 
 
 if __name__ == "__main__":

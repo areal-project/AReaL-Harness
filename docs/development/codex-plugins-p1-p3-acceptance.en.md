@@ -87,4 +87,4 @@ pnpm --dir clients/gui run test:plugins
 python3 scripts/check-docs.py
 ```
 
-The phase-specific scripts (`scripts/plugin-wire-smoke.mjs`, `scripts/plugin-cli-p1-smoke.mjs`, `clients/gui/scripts/plugin-p1-auth-smoke.mjs`, and earlier P3 phase scripts) are historical records from source revision `902bc57c6` and were retired during script cleanup; the commands above are the retained active plugin regressions. Full compatibility requires closing remaining contracts and actual environment evidence.
+The three P1 phase scripts present at source revision `902bc57c6` (`scripts/plugin-wire-smoke.mjs`, `scripts/plugin-cli-p1-smoke.mjs`, and `clients/gui/scripts/plugin-p1-auth-smoke.mjs`) were retired during script cleanup, and the three older P3 phase smoke scripts (`plugin-p3-uploads-smoke.mjs`, `plugin-p1-p3-smoke.mjs`, and `plugin-p3-extensions-smoke.mjs`) were already retired prior to `902bc57c6`; the commands above are the retained active plugin regressions. Full compatibility requires closing remaining contracts and actual environment evidence.

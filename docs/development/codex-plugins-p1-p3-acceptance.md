@@ -87,4 +87,4 @@ pnpm --dir clients/gui run test:plugins
 python3 scripts/check-docs.py
 ```
 
-历史阶段专项脚本（`scripts/plugin-wire-smoke.mjs`、`scripts/plugin-cli-p1-smoke.mjs`、`clients/gui/scripts/plugin-p1-auth-smoke.mjs` 以及已归档的 P3 阶段脚本）保留于历史基线提交 `902bc57c6` 之前，已在后续脚本清理中退役，上述当前入口对应保留的插件回归覆盖。这些命令不承诺当前环境全绿；所有剩余契约与真实环境证据完成后，才能关闭完整兼容声明。
+历史基线提交 `902bc57c6` 中曾包含的 P1 阶段专项脚本（`scripts/plugin-wire-smoke.mjs`、`scripts/plugin-cli-p1-smoke.mjs`、`clients/gui/scripts/plugin-p1-auth-smoke.mjs`）已在后续脚本清理中退役，原命令块中更早的 P3 阶段脚本（`plugin-p3-uploads-smoke.mjs`、`plugin-p1-p3-smoke.mjs`、`plugin-p3-extensions-smoke.mjs`）则在 `902bc57c6` 之前已退役；上述当前入口对应保留的插件回归覆盖。这些命令不承诺当前环境全绿；所有剩余契约与真实环境证据完成后，才能关闭完整兼容声明。

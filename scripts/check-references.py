@@ -16,6 +16,7 @@
     python3 scripts/check-references.py --write  # 删完孤儿或存量独立脚本后收紧基线
 """
 
+import ast
 import fnmatch
 import json
 from pathlib import Path
@@ -64,13 +65,6 @@ FILE_TOKEN = re.compile(
     r"(?<![\w/.-])((?:\.{0,2}/)?(?:[\w@.-]+/)*[\w@.*-]+\.(?:mjs|cjs|js|py|sh|ts|mts|json|toml|yml))\b"
 )
 PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import|import\s+([A-Za-z_][\w.]*))")
-PY_LOAD_CALL = re.compile(
-    r'\bload\(\s*(?:["\'][\w-]+["\']\s*,\s*)?["\']([\w-]+(?:\.py)?)["\']\s*\)'
-)
-# 仅提取 Python 测试中锚定仓库根 / scripts 目录的可执行加载路径，避免 TemporaryDirectory 夹具字面量掩盖孤儿脚本。
-PY_TEST_ANCHORED_SCRIPT = re.compile(
-    r'(?:ROOT|SCRIPTS|Path\(__file__\)\.resolve\(\)\.parents\[\d+\]|Path\(__file__\)\.parent)\s*/\s*["\']((?:scripts/|clients/gui/scripts/)?[\w@./-]+\.(?:py|mjs|cjs|js|sh|ts|mts))["\']'
-)
 
 
 def tracked():
@@ -113,22 +107,82 @@ def _python_imports(text, base, files):
     return result
 
 
+def _is_repo_anchor(node):
+    """识别锚定仓库根或 __file__ 所在脚本目录的 AST 路径表达式（排除临时目录夹具变量）。"""
+    if isinstance(node, ast.Name) and node.id in {"ROOT", "SCRIPTS"}:
+        return True
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        return _is_repo_anchor(node.value)
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "parents"
+    ):
+        return _is_repo_anchor(node.value.value)
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "Path"
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "__file__"
+        ):
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "resolve":
+            return _is_repo_anchor(node.func.value)
+    return False
+
+
 def python_test_references(path, files):
-    """Python 单元测试只追踪显式导入、load() 与锚定仓库路径的脚本执行，不扫描临时夹具字面量。"""
+    """通过 ast.parse 提取 Python 测试中的真实导入、load() 与仓库锚定脚本路径，忽略临时夹具字符串。"""
     text = (ROOT / path).read_text(errors="replace")
     base = str(Path(path).parent)
-    result = _python_imports(text, base, files)
-    for match in PY_LOAD_CALL.finditer(text):
-        name = match.group(1)
-        candidate = f"scripts/{name}" if name.endswith(".py") else f"scripts/{name}.py"
-        if candidate in files:
-            result.add(candidate)
-    for match in PY_TEST_ANCHORED_SCRIPT.finditer(text):
-        token = match.group(1).lstrip("./")
+    try:
+        tree = ast.parse(text, filename=path)
+    except SyntaxError:
+        return set()
+    result = set()
+
+    def add_script(token):
+        token = token.lstrip("./")
         for candidate in (token, f"{base}/{token}", f"scripts/{token}"):
             normalized = str(Path(candidate)).replace("\\", "/")
-            if normalized in files:
+            if normalized in files and normalized.endswith(SCRIPT_SUFFIXES):
                 result.add(normalized)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add_script(alias.name.replace(".", "/") + ".py")
+        elif isinstance(node, ast.ImportFrom):
+            rel = node.module.replace(".", "/") if node.module else ""
+            if rel:
+                add_script(f"{rel}.py")
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                target = f"{rel}/{alias.name}.py" if rel else f"{alias.name}.py"
+                add_script(target)
+        elif isinstance(node, ast.Call):
+            func_name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else None
+            )
+            if func_name == "load":
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        val = arg.value
+                        add_script(val if val.endswith(".py") else f"{val}.py")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            if (
+                _is_repo_anchor(node.left)
+                and isinstance(node.right, ast.Constant)
+                and isinstance(node.right.value, str)
+            ):
+                add_script(node.right.value)
     return result
 
 
@@ -267,15 +321,29 @@ def main():
     orphans = orphan_scripts(files)
     standalone = standalone_smoke_scripts(files)
     if "--write" in sys.argv:
+        existing_baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
+        if "standaloneSmokeAllowlist" in existing_baseline:
+            existing_standalone = set(existing_baseline["standaloneSmokeAllowlist"])
+            added_standalone = sorted(set(standalone) - existing_standalone)
+            if added_standalone:
+                for path in added_standalone:
+                    print(
+                        f"{path}: 禁止通过 --write 将新增独立 smoke/probe/e2e/acceptance 脚本加入 "
+                        "standaloneSmokeAllowlist（R-SCRIPT-001）；请作为用例并入 suites/<domain>.suite.*"
+                    )
+                return 1
+            next_standalone = sorted(existing_standalone & set(standalone))
+        else:
+            next_standalone = standalone
         BASELINE.write_text(
             json.dumps(
-                {"orphanScripts": orphans, "standaloneSmokeAllowlist": standalone},
+                {"orphanScripts": orphans, "standaloneSmokeAllowlist": next_standalone},
                 ensure_ascii=False,
                 indent=2,
             )
             + "\n"
         )
-        print(f"已记录 {len(orphans)} 个无入口脚本、{len(standalone)} 个存量独立冒烟/探针脚本")
+        print(f"已记录 {len(orphans)} 个无入口脚本、{len(next_standalone)} 个存量独立冒烟/探针脚本")
         return 0
     baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
     allowed = set(baseline.get("orphanScripts", []))
