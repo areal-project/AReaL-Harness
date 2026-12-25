@@ -654,7 +654,6 @@ test("broken startup uses the disk proxy and CA before checking, downloading and
       serviceOptions() {
         throw new Error("deadbeef at bootstrap.cjs");
       },
-      prepareUpgrade: assert.fail,
       serviceHome: () => home,
     },
     retryNetworkPolicy: () => network.apply(readLibraryStartupSettings(home)),

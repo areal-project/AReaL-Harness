@@ -57,7 +57,9 @@ TUI 的 `--input-file /absolute/input.json` 与 `--prompt` 互斥，接受最多
 
 使用 `areal host list --json` 查询持久项目 ID，包括已停止项目。`status` 观察运行中的 Host；`ensure` 显式启动或打开项目。`stop` 默认只在空闲时结算，`--cancel` 显式取消工作。响应丢失后使用原 request ID 查询。
 
-`areal host paths [--json]` 显示各规范路径及来源，不创建目录、不加锁、不启动 Host。CLI 的 `configHome` 取自 `AREAL_HARNESS_HOME` 或用户默认目录。`AREAL_HARNESS_SERVICE_HOME` 只覆盖 `serviceHome` 及其 socket。输出包含 Core 和 Runtime 二进制路径，以及显式指定的 GUI 配置目录和 Core 目录。无隔离覆盖时，经核验的桌面活动空间单列在 `activeSpace.paths`，空间选择损坏时命令报错。
+`areal host paths [--json]` 显示各规范路径及来源，不创建目录、不加锁、不启动 Host。CLI 的 `configHome` 取自 `AREAL_HARNESS_HOME` 或用户默认目录。`AREAL_HARNESS_SERVICE_HOME` 只覆盖 `serviceHome` 及其 socket。输出包含 Core 和 Runtime 二进制路径，以及显式指定的 GUI 配置目录和 Core 目录。
+
+安装版使用 `~/.areal` 和标准 GUI 配置目录。启动提示旧空间时，先退出旧版应用，再运行 `areal host converge-spaces` 只读检查。只有 `areal host converge-spaces --confirm` 才请求空闲停机、冷备两处空间目录并封存旧 Host。请保留私有备份及其 SHA-256 清单，看到 `ready` 后再启动。受阻时先检查原停机回执和占用者，禁止把归档当成 Host 启动。
 
 ```sh
 areal host paths --json

@@ -66,7 +66,7 @@ bash clients/nsh/scripts/smoke.sh --require-nsh
 node clients/nsh/scripts/dev-with-isolated-host.mjs --smoke-seconds=30
 ```
 
-第三项为 Host 设置独立 `AREAL_SPACES_TEST_ROOT`，通过 `0600` 的 `AREAL_NSH_TICKET_FILE` 传递票据。确认真实连接和业务结果，单看存活时间不能判通过。
+第三项为 Host 设置独立 `AREAL_HARNESS_HOME` 和 `AREAL_HARNESS_SERVICE_HOME`，通过 `0600` 的 `AREAL_NSH_TICKET_FILE` 传递票据。确认真实连接和业务结果，单看存活时间不能判通过。
 仅 `surfaceV2` 变化时追加[模式 A](../../../docs/api/host.md#模式-a-独立管理页)，验证父连接断开后旧页面失效、重连绑定新文档，失败不能自动降级。
 
 ## CLI 和 TUI

@@ -17,7 +17,7 @@
     "owner": "app/src packages ../../schemas"
   },
   "mainSourceLines": {
-    "value": 9815,
+    "value": 9656,
     "direction": "down",
     "owner": "app/src"
   },
@@ -207,7 +207,7 @@
     "app/src/core/snapshots/SnapShotTransition.ts": 448,
     "app/src/core/snapshots/host.cjs": 117,
     "app/src/core/snapshots/snapShot.ts": 602,
-    "app/src/core/space-bootstrap.cjs": 218,
+    "app/src/core/space-bootstrap.cjs": 53,
     "app/src/core/startup-recovery.cjs": 0,
     "app/src/ipc/host-ticket.ts": 89,
     "app/src/ipc/window-close.ts": 81,
@@ -869,7 +869,7 @@
     "app/src/update/package-users.cjs": "Electron application update installation, Squirrel readiness and package occupancy"
   },
   "mainBusinessLines": {
-    "value": 5378,
+    "value": 5219,
     "direction": "down",
     "owner": "app/src"
   },

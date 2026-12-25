@@ -277,15 +277,7 @@ fn runtime_verification_requires_an_install_probe_before_discovery() {
 }
 
 fn default_paths(home: &Path) -> Command {
-    let mut command = host_command(home);
-    for key in [
-        "AREAL_GUI_USER_DATA",
-        "AREAL_CORE_HOME",
-        "AREAL_HARNESS_HOME",
-        "AREAL_HARNESS_SERVICE_HOME",
-    ] {
-        command.env_remove(key);
-    }
+    let mut command = installed(home);
     command.arg("paths");
     command
 }
@@ -383,63 +375,273 @@ fn host_paths_default_split_and_isolated_homes_are_read_only() {
     assert!(!a.exists());
 }
 
+fn installed(root: &Path) -> Command {
+    let mut command = host_command(root);
+    for key in [
+        "AREAL_GUI_USER_DATA",
+        "AREAL_CORE_HOME",
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+    ] {
+        command.env_remove(key);
+    }
+    command
+}
+
+fn old_catalog(root: &Path) -> std::path::PathBuf {
+    root.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/AReaL Harness Spaces"
+    } else {
+        ".local/share/areal-spaces"
+    })
+}
+
+fn convergence(root: &Path, confirm: bool) -> Value {
+    let mut cmd = installed(root);
+    cmd.arg("converge-spaces");
+    if confirm {
+        cmd.arg("--confirm");
+    }
+    let result = cmd.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
 #[test]
-fn host_paths_validates_active_space_without_redirecting_the_cli() {
+fn default_startup_is_read_only_until_confirmed_and_isolation_bypasses_damaged_pointer() {
     let tmp = tempfile::tempdir_in("/tmp").unwrap();
     let root = tmp.path().canonicalize().unwrap();
-    storage::write(
-        &root.join(".areal-test-space-root.json"),
-        &json!({"version":1,"testOnly":true}),
-    )
-    .unwrap();
-    let id = Uuid::new_v4().to_string();
-    let source = root.join("original");
-    storage::private_dir(&source).unwrap();
-    let space = |args: &[&str]| {
-        let output = cli_command(&root)
-            .env("AREAL_SPACES_TEST_ROOT", &root)
-            .arg("space")
-            .args(args)
+    assert_eq!(convergence(&root, false)["status"], "ready");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    let catalog = old_catalog(&root);
+    storage::private_dir(&catalog).unwrap();
+    let active = catalog.join("active.json");
+    for bytes in [
+        b"{broken".as_slice(),
+        br#"{"spaceId":"old","manifestDigest":"wrong"}"#,
+    ] {
+        storage::write_bytes(&active, bytes).unwrap();
+        assert_eq!(convergence(&root, false)["status"], "repairRequired");
+        for args in [
+            &["ensure-running", "--json"][..],
+            &[
+                "settle",
+                "--intent",
+                "stop-host",
+                "--target-version",
+                "1.2.3",
+                "--target-digest",
+                &"a".repeat(64),
+            ],
+        ] {
+            let refused = installed(&root).args(args).output().unwrap();
+            assert!(!refused.status.success());
+            assert!(String::from_utf8_lossy(&refused.stderr).contains("converge-spaces"));
+        }
+        assert_eq!(fs::read(&active).unwrap(), bytes);
+        assert!(!root.join(".areal").exists());
+    }
+    for key in [
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+        "AREAL_GUI_USER_DATA",
+        "AREAL_CORE_HOME",
+    ] {
+        let out = installed(&root)
+            .env(key, root.join("isolated"))
+            .arg("converge-spaces")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    };
-    let path = source.to_str().unwrap();
-    space(&[
-        "prepare",
-        "--request-id",
-        &id,
-        "--source-profile",
-        path,
-        "--source-core-home",
-        path,
-        "--source-host-home",
-        path,
-    ]);
-    space(&["activate", "--space-id", &id]);
-    let active = read_paths(default_paths(&root).env("AREAL_SPACES_TEST_ROOT", &root));
-    assert_eq!(active["activeSpace"]["spaceId"], id);
-    assert_eq!(
-        active["activeSpace"]["paths"]["profile"]["source"],
-        "activeSpace"
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["status"],
+            "isolated"
+        );
+    }
+    let split = read_paths(
+        default_paths(&root)
+            .env("AREAL_HARNESS_HOME", root.join("a"))
+            .env("AREAL_HARNESS_SERVICE_HOME", root.join("b")),
     );
-    assert_eq!(active["serviceHome"]["source"], "default");
+    assert_eq!(split["configHome"]["path"], json!(root.join("a")));
+    assert_eq!(split["serviceHome"]["path"], json!(root.join("b")));
+    assert!(split.get("activeSpace").is_none());
     assert!(!root.join(".areal").exists());
-    let marker = root.join("spaces/active.json");
-    storage::write(&marker, &json!({"spaceId":id,"manifestDigest":"stale"})).unwrap();
+}
+
+#[test]
+fn convergence_stops_original_generation_seals_all_homes_and_verifies_both_roots() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let default = root.join(".areal");
+    let old = default.join("spaces/0123456789abcdef");
+    let other = default.join("spaces/0123456789abcdee");
+    let catalog = old_catalog(&root);
+    for dir in [
+        &old,
+        &other,
+        &catalog.join("previous/profile"),
+        &catalog.join("previous/workspace"),
+    ] {
+        storage::private_dir(dir).unwrap();
+    }
+    let active = catalog.join("active.json");
+    storage::write_bytes(&active, b"{corrupt").unwrap();
+    storage::write_bytes(
+        &catalog.join("previous/profile/settings"),
+        b"fixture-sensitive-setting",
+    )
+    .unwrap();
+    storage::write_bytes(&catalog.join("previous/workspace/work"), b"history").unwrap();
+    storage::write_bytes(&other.join("tasks"), b"paused UNKNOWN").unwrap();
+    storage::write_bytes(&default.join("project"), b"unchanged").unwrap();
+    let first = run(&old, &["ensure-running"]);
+    assert_eq!(first["outcome"], "attached");
+    assert_eq!(convergence(&root, false)["status"], "repairRequired");
+    let report = convergence(&root, true);
+    assert_eq!(report["status"], "ready");
+    assert!(!report.to_string().contains("fixture-sensitive-setting"));
+    assert!(!active.exists());
+    assert!(!old.join("host/host.json").exists());
+    let stop: Value = storage::read(&old.join("host/stop.json")).unwrap();
+    assert_eq!(stop["generation"], first["generation"]);
+    assert_eq!(stop["hostId"], first["hostId"]);
+    assert!(areal_host::completed_stop(&stop));
+    let backup = Path::new(report["backup"].as_str().unwrap());
+    storage::check_private_dir(backup).unwrap();
+    let bytes = fs::read(backup.join("manifest.json")).unwrap();
+    assert_eq!(report["sha256"], storage::digest(&bytes));
+    let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut found = Vec::new();
+    for entry in manifest["entries"].as_array().unwrap() {
+        if let Some(blob) = entry["blob"].as_str() {
+            let file = backup.join(blob);
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let bytes = fs::read(file).unwrap();
+            assert_eq!(entry["sha256"], storage::digest(&bytes));
+            if [
+                b"{corrupt".as_slice(),
+                b"fixture-sensitive-setting",
+                b"history",
+                b"paused UNKNOWN",
+            ]
+            .contains(&bytes.as_slice())
+            {
+                found.push(bytes);
+            }
+        }
+    }
+    assert_eq!(found.len(), 4);
+    assert_eq!(convergence(&root, true), json!({"status":"ready"}));
+    assert_eq!(fs::read(default.join("project")).unwrap(), b"unchanged");
+    assert!(!default.join("tasks").exists());
+    for home in [&old, &other] {
+        assert!(storage::open_private(&home.join("host.lock"), false).is_err());
+    }
+    let started = installed(&root)
+        .args(["ensure-running", "--json"])
+        .output()
+        .unwrap();
+    let next: Value = serde_json::from_slice(&started.stdout).unwrap();
+    let stopped = run(&default, &["settle", "--intent", "stop-host"]);
+    assert_eq!(stopped["stopped"], true);
+    assert_eq!(next["outcome"], "attached");
+    assert_ne!(next["hostId"], first["hostId"]);
+    assert!(!old.join("host/host.json").exists());
+    let denied = host_command(&old)
+        .args(["ensure-running", "--json", "--timeout-ms", "1000"])
+        .output()
+        .unwrap();
     assert!(
-        !default_paths(&root)
-            .env("AREAL_SPACES_TEST_ROOT", &root)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        !denied.status.success()
+            || serde_json::from_slice::<Value>(&denied.stdout).unwrap()["outcome"] != "attached"
     );
-    let isolated = read_paths(
-        host_command(&root)
-            .arg("paths")
-            .env("AREAL_SPACES_TEST_ROOT", &root),
+    assert!(!old.join("host/host.json").exists());
+    storage::private_dir(&default.join("spaces/new")).unwrap();
+    assert_eq!(convergence(&root, false)["status"], "repairRequired");
+    // 只为回收本次临时夹具恢复写权限。
+    for path in [old.join("host"), other] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[test]
+fn managed_default_and_aliases_cannot_bypass_pending_cutover() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let default = root.join(".areal");
+    let alias = root.join("alias");
+    let catalog = old_catalog(&root);
+    storage::private_dir(&catalog).unwrap();
+    storage::private_dir(&default).unwrap();
+    std::os::unix::fs::symlink(&default, &alias).unwrap();
+    // 回归时也不能让托管 Host 常驻。拒绝必须来自切换检查，不能把锁忙当成通过。
+    let lock = storage::open_private(&default.join("host.lock"), true).unwrap();
+    fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+    let active = catalog.join("active.json");
+    for bytes in [b"{broken".as_slice(), br#"{"spaceId":"old"}"#] {
+        storage::write_bytes(&active, bytes).unwrap();
+        for target in [&default, &alias] {
+            let output = installed(&root)
+                .env("AREAL_HARNESS_HOME", &default)
+                .env("AREAL_HARNESS_SERVICE_HOME", target)
+                .args(["run", "--managed"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("converge-spaces"));
+        }
+        assert_eq!(fs::read(&active).unwrap(), bytes);
+        assert_eq!(fs::read_dir(&default).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn stage_update_and_empty_overrides_cannot_bypass_pending_cutover() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let default = root.join(".areal");
+    let catalog = old_catalog(&root);
+    storage::private_dir(&catalog).unwrap();
+    storage::private_dir(&default).unwrap();
+    storage::write_bytes(&catalog.join("active.json"), b"{broken").unwrap();
+    let mut gui = installed(&root);
+    gui.env("AREAL_GUI_USER_DATA", root.join("profile"))
+        .env("AREAL_CORE_HOME", root.join("core"));
+    let mut empty = installed(&root);
+    for key in [
+        "AREAL_HARNESS_HOME",
+        "AREAL_HARNESS_SERVICE_HOME",
+        "AREAL_CORE_USER_HOME",
+        "AREAL_CORE_HOME",
+        "AREAL_GUI_USER_DATA",
+    ] {
+        empty.env(key, "");
+    }
+    for mut command in [installed(&root), gui, empty] {
+        let output = command.arg("stage-update").output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("converge-spaces"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(&default).unwrap().count(), 0);
+    let isolated = root.join("isolated");
+    let started = installed(&root)
+        .env("AREAL_HARNESS_HOME", root.join("config"))
+        .env("AREAL_HARNESS_SERVICE_HOME", &isolated)
+        .args(["ensure-running", "--json"])
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let stopped = run(&isolated, &["settle", "--intent", "stop-host"]);
+    assert_eq!(stopped["stopped"], true);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&started.stdout).unwrap()["outcome"],
+        "attached"
     );
-    assert!(isolated.get("activeSpace").is_none());
-    assert!(!root.join("host").exists());
+    assert_eq!(fs::read_dir(&default).unwrap().count(), 0);
 }

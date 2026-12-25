@@ -57,6 +57,17 @@ startDesktop();
 function startDesktop() {
   startupTraceMain.advance("app_ready");
   app.setName("AReaL Harness GUI");
+  if (cfg.needsRepair(app)) {
+    startupTraceMain.finish("skipped");
+    const { repairSpaces } = /** @type {typeof import("./repair-mode.js")} */ (
+      require("./generated/repair-mode.cjs")
+    );
+    void app
+      .whenReady()
+      .then(() => repairSpaces(app, dialog))
+      .catch(() => app.exit(1));
+    return;
+  }
   cfg.configureUserData(app);
   const applicationOwner = createOwner(app.getPath("userData"));
   app.setPath("userData", applicationOwner.profile);

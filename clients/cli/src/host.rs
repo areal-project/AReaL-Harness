@@ -105,6 +105,11 @@ pub enum WebCommand {
 }
 #[derive(Subcommand)]
 pub enum HostCommand {
+    /// 只读检查旧空间。确认后停止空闲后台、冷备双根并封存原目录，不导入任务或凭据。
+    ConvergeSpaces {
+        #[arg(long)]
+        confirm: bool,
+    },
     /// 只读显示本地路径和来源，不启动 Host 或创建目录。
     Paths {
         #[arg(long)]
@@ -286,7 +291,24 @@ fn process_path_is_kernel_executable_and_unknown_for_invalid_pid() {
 }
 
 pub async fn execute(command: HostCommand) -> Result<()> {
+    if matches!(
+        command,
+        HostCommand::Run { .. }
+            | HostCommand::EnsureRunning { .. }
+            | HostCommand::Install
+            | HostCommand::StageRuntime
+            | HostCommand::StageUpdate
+            | HostCommand::Ensure { .. }
+            | HostCommand::Update { .. }
+            | HostCommand::Settle {
+                target_version: Some(_),
+                ..
+            }
+    ) {
+        areal_host::check_installed_home()?;
+    }
     let value = match command {
+        HostCommand::ConvergeSpaces { confirm } => areal_host::converge_spaces(confirm).await?,
         HostCommand::Paths { json } => return paths::print(json),
         #[cfg(target_os = "macos")]
         HostCommand::ExecutablePaths { pids } => serde_json::to_value(

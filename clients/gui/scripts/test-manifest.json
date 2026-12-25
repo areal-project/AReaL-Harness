@@ -1128,19 +1128,10 @@
     "notes": "Isolated legacy GUI data restored progressively through Host; real-data upgrade still needs Mac acceptance."
   },
   {
-    "script": "test:upgrade-guide-ui",
-    "layer": "e2e",
-    "platforms": ["darwin"],
-    "platformReason": "Upgrade acceptance from 0.1.18 to 0.1.19 uses /private/tmp, packaged Electron and real legacy data layouts on macOS.",
-    "areas": ["lifecycle", "settings"],
-    "requires": ["electron", "core-binary", "gui-build"],
-    "notes": "Upgrade guide UI against an isolated old Core and a relaunched GUI profile."
-  },
-  {
     "script": "test:upgrade-guide-lifecycle",
     "layer": "e2e",
     "platforms": ["darwin"],
-    "platformReason": "Native lifecycle probe for the macOS upgrade guide.",
+    "platformReason": "Native service termination and Host receipt verification on macOS.",
     "areas": ["lifecycle", "service"],
     "requires": ["core-binary", "native-runtime"],
     "notes": "Uses a fixed Core and an isolated Host-owned service to verify the original UNKNOWN stop receipt after service termination. Set AREAL_UPGRADE_OLD_CORE and AREAL_UPGRADE_OLD_CORE_SHA256."

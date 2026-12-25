@@ -133,7 +133,6 @@ export const ConversationNavigation = memo(function ConversationNavigation(
               organize={model.organize}
               restoreHiddenProject={model.restoreHiddenProject}
               toggleArchive={model.toggleArchive}
-              onUpgradeHistory={props.onUpgradeHistory}
               getVisibleOrder={getVisibleOrder}
             />
           }

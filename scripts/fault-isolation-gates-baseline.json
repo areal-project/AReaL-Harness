@@ -24,7 +24,6 @@
     "clients/gui/renderer/src/settings/preferences.ts": 2,
     "clients/gui/renderer/src/settings/workspaceShortcuts.ts": 1,
     "clients/gui/renderer/src/state/resourceDraft.ts": 2,
-    "clients/gui/renderer/src/terminal/terminalWorkspace.ts": 4,
-    "clients/gui/renderer/src/views/UpgradeGuide.tsx": 3
+    "clients/gui/renderer/src/terminal/terminalWorkspace.ts": 4
   }
 }

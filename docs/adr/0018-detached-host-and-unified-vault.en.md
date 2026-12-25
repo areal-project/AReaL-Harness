@@ -24,6 +24,8 @@ Clients authenticate an existing Host first. When absent they use the service ma
 
 Explicit shutdown and updates bind to the original request, Host identity and generation. Verify the stop receipt, clean exit and lock release before checking the successor and its runtime. Installation also checks for processes using the old package. Incomplete evidence stays unknown. Pending operations are never replayed automatically. See the [local service contract](../api/local-service.en.md).
 
+Installed clients share one default home. Previous spaces require [explicit offline retirement](../api/host.en.md) before startup. The archive preserves paused schedules and unknown receipts. No runs are replayed. Keychain secrets, subscriptions, Cloud and Remote authorizations remain in their original domains. Explicit development, test and ACP paths remain independent.
+
 ### S3a Publishing provider configuration and credentials together
 
 The default domain applies only to the selected service home's shared `config.toml`. Existing project bindings take priority, followed by verified GUI sources. Saving works without a GUI. A single ready source can be mapped explicitly. Multiple ready sources require `--source-id`. A home binding created without a GUI can serve a later single ready source. Ambiguity stops automatic selection. Existing sources and slots stay separate. Subscription, Cloud, Remote and plugin permissions retain their owners.

@@ -12,7 +12,6 @@ mod rpc;
 mod run;
 mod schedules;
 mod service;
-mod space;
 mod tasks;
 mod trajectory;
 mod upgrade;
@@ -48,8 +47,6 @@ enum Command {
     Models(models::Options),
     /// 按需安装或检查本机浏览器。
     Browser(browser::Options),
-    /// 创建或选择隔离空间，不导入旧任务或凭据。
-    Space(space::Options),
     /// 管理当前 Host 的定时任务。
     Schedule(schedules::Options),
     /// 经 Host 读取任务和收件箱。
@@ -255,7 +252,6 @@ async fn main() {
         Some(Command::Setup(options)) => acp::setup::run(options, None).await,
         Some(Command::Acp(options)) => acp::run(options).await,
         Some(Command::Models(options)) => models::run(options),
-        Some(Command::Space(options)) => space::run(options).await,
         Some(Command::Cloud(options)) => cloud::run(options).await,
         Some(Command::Upgrade { check }) => upgrade::run(check).await,
         Some(Command::Plugin(options)) => plugins::run(options).await,

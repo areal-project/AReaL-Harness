@@ -115,6 +115,7 @@ impl Client {
         Self::connect_or_start_at(areal_local_service::raw_home()?).await
     }
     pub async fn connect_or_start_at(home: PathBuf) -> Result<Self> {
+        crate::convergence::check_installed_home_for(&home)?;
         if let Ok(client) = Self::connect_at(home.clone()).await {
             if let Some(notice) = client.version_notice() {
                 eprintln!("{notice}");
@@ -707,7 +708,6 @@ fn host_spawn_environment(
         "AREAL_STAGED_RUNTIME_CACHE",
         "AREAL_STAGED_RUNTIME_CHANNEL",
         "AREAL_STAGED_RUNTIME_SHA256",
-        "AREAL_SPACES_TEST_ROOT",
     ];
     let mut env = BTreeMap::new();
     for (name, value) in vars {

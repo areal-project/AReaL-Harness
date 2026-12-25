@@ -35,7 +35,6 @@ export const SidebarOrganizeMenu = memo(function SidebarOrganizeMenu({
   organize,
   restoreHiddenProject,
   toggleArchive,
-  onUpgradeHistory,
   getVisibleOrder,
 }: {
   libraryReadOnly: boolean;
@@ -52,7 +51,6 @@ export const SidebarOrganizeMenu = memo(function SidebarOrganizeMenu({
   organize: ReturnType<typeof useSidebarNavigation>["organize"];
   restoreHiddenProject: ReturnType<typeof useSidebarNavigation>["restoreHiddenProject"];
   toggleArchive: () => void;
-  onUpgradeHistory?: () => void;
   getVisibleOrder: () => string[];
 }) {
   const { t } = useI18n();
@@ -158,12 +156,6 @@ export const SidebarOrganizeMenu = memo(function SidebarOrganizeMenu({
         <DropdownMenuItem data-testid="sidebar-toggle-archive-item" onClick={toggleArchive}>
           {archived ? t("common.navigation.backToActive") : t("common.navigation.viewArchive")}
         </DropdownMenuItem>
-        {onUpgradeHistory && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onUpgradeHistory}>{t("upgrade.history")}</DropdownMenuItem>
-          </>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

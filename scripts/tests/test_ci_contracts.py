@@ -3510,6 +3510,8 @@ class CiContracts(unittest.TestCase):
             "clients/gui/packages/browser-automation/src/index.ts",
             "clients/gui/packages/browser-data/src/index.ts",
             "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
+            "clients/gui/scripts/space-bootstrap.test.cjs",
+            "clients/cli/src/host.rs",
             "core/host/src/lib.rs",
             "services/workbench/src/index.ts",
             "clients/gui/app/src/main.ts",

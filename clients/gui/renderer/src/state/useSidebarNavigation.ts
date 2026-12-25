@@ -68,7 +68,6 @@ export type SidebarNavigationProps = {
   open: (projectId: string, threadId: string) => Promise<void>;
   onOpenProjectTasks: (projectId: string) => void;
   closePanels: () => void;
-  onUpgradeHistory?: () => void;
   /** 仅用于测试按项目显式覆盖展开行数，不影响生产默认 5 行分页。 */
   initialProjectVisibleCounts?: Record<string, number>;
 };

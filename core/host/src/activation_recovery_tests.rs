@@ -75,7 +75,7 @@ async fn earlier_null_evidence_needs_exact_cleanup_and_does_not_poison_quit() {
 }
 
 #[test]
-fn deleted_space_project_does_not_poison_another_project_or_quit() {
+fn deleted_project_does_not_poison_another_project_or_quit() {
     std::thread::spawn(run_deleted_workspace_case)
         .join()
         .unwrap();
@@ -88,23 +88,11 @@ fn run_deleted_workspace_case() {
         .enable_all()
         .build()
         .unwrap();
-    crate::space::TEST_ROOT.with(|r| r.set(root.clone()).unwrap());
-    tokio::task::LocalSet::new().block_on(&runtime, space_case(root));
+    tokio::task::LocalSet::new().block_on(&runtime, project_case(root));
 }
 
-async fn space_case(root: PathBuf) {
-    let source = crate::space::SpaceSource {
-        profile: root.join("profile"),
-        core_home: root.join("core"),
-        host_home: root.join("old"),
-    };
-    for path in [&source.profile, &source.core_home, &source.host_home] {
-        storage::private_dir(path).unwrap();
-    }
-    let space = id();
-    crate::space::prepare_space(&space, source).unwrap();
-    let manifest = crate::space::resolve_space(&space).unwrap();
-    let home = PathBuf::from(manifest["hostHome"].as_str().unwrap());
+async fn project_case(root: PathBuf) {
+    let home = root.join("host-home");
     let task = tokio::task::spawn_local(run_local(RunOptions {
         home: home.clone(),
         bin_dir: root.clone(),

@@ -120,7 +120,6 @@ export const DESKTOP_COMMANDS = new Set([
   "projectless",
   "queue",
   "queueEdit",
-  "recovery",
   "reconcile",
   "remoteControl",
   "resources",

@@ -15,6 +15,8 @@ mod activity;
 mod browser_auth;
 mod builtin_skills;
 mod client;
+mod convergence;
+pub use convergence::{check_installed_home, converge_spaces};
 #[cfg(target_os = "macos")]
 mod credential_io;
 #[cfg(target_os = "macos")]
@@ -44,11 +46,6 @@ mod server;
 mod service;
 mod service_run;
 mod shell;
-mod space;
-pub use space::{
-    SpaceSource, activate_space, active_space, inspect_space, preflight_space, prepare_space,
-    resolve_space,
-};
 mod staged_runtime;
 pub use staged_runtime::{
     StageLaunch, prepare_staged_runtime, runtime_gc_preview, stage_host_launch, stage_update,

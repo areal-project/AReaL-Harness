@@ -70,10 +70,7 @@ fn resources(op: &Operation) -> BTreeSet<Resource> {
     target(&mut keys, &op.evidence);
     target(&mut keys, &op.evidence["registration"]);
     if !keys.iter().any(|k| matches!(k, Resource::Project(_)))
-        && !matches!(
-            r["method"].as_str(),
-            Some("host.update" | "recovery.importProvider")
-        )
+        && !matches!(r["method"].as_str(), Some("host.update"))
     {
         keys.insert(Resource::Global);
     }
@@ -552,7 +549,7 @@ mod tests {
                         digest: "fixture".into(),
                         evidence: Value::Null,
                         receipt: json!({
-                            "method":"recovery.importProvider","requestId":id,"state":"admissionUnknown"
+                            "method":"host.update","requestId":id,"state":"admissionUnknown"
                         }),
                     };
                     host.write_operation(&id, &record).unwrap();
@@ -574,7 +571,7 @@ mod tests {
         for receipt in [
             json!({"method":"host.stop","requestId":"lost","state":"settlementIncomplete","projects":[],"localRelay":{"state":"settlementIncomplete"}}),
             json!({"method":"host.update","requestId":"lost","state":"acceptedPending"}),
-            json!({"method":"recovery.importProvider","requestId":"lost","state":"admissionUnknown"}),
+            json!({"method":"host.update","requestId":"lost","state":"admissionUnknown"}),
         ] {
             let root = tempfile::tempdir().unwrap();
             let host = schedules::tests::fixture(root.path());

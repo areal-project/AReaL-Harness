@@ -176,15 +176,6 @@ export type ActionName = keyof Requests;
 export type CommandName = keyof typeof commandDefinitions;
 export type Requests = import("./desktop-contract/conversation.js").Requests &
   import("./desktop-contract/desktop-control.js").Requests & {
-    recovery:
-      | ({
-          operation: "importProvider";
-        } & import("../../client/generated/host-protocol.js").RecoveryProviderImportParams)
-      | { operation: "inspect"; spaceId?: string }
-      | { operation: "openWorkspace"; spaceId?: string }
-      | ({
-          operation: "history";
-        } & import("../../client/generated/host-protocol.js").RecoveryHistoryParams);
     providers: import("@areal/workbench/desktop-contract/provider").Request<"providers">;
     chatgpt: import("@areal/workbench/desktop-contract/provider").Request<"chatgpt">;
     resources: import("@areal/workbench/desktop-contract/resource").Request<"resources">;
@@ -235,43 +226,35 @@ export type CommandResponse<
     ? import("./desktop-contract/desktop-control.js").Response<N, P>
     : N extends "providers" | "chatgpt"
       ? import("@areal/workbench/desktop-contract/provider").Response<N, P>
-      : N extends "recovery"
-        ? P extends { operation: "importProvider" }
-          ? import("../../client/generated/host-protocol.js").RecoveryProviderImportResult
-          : P extends { operation: "openWorkspace" }
-            ? { projectId: string }
-            : P extends { operation: "history" }
-              ? import("../../client/generated/host-protocol.js").RecoveryHistoryResult
-              : import("../../client/generated/host-protocol.js").RecoveryInspectResult
-        : N extends "resources"
-          ? import("@areal/workbench/desktop-contract/resource").Response<N, P>
-          : N extends "analytics" | "projectless" | "tasks"
-            ? import("@areal/workbench/desktop-contract/catalog").Response<N, P>
-            : N extends "trajectory"
-              ? import("@areal/workbench/desktop-contract/trajectory").Response<N, P>
-              : N extends "feedback"
-                ? import("@areal/workbench/desktop-contract/feedback").Response<N, P>
-                : N extends "manage"
-                  ? import("./desktop-contract/management.js").ManagementResponse<
-                      Extract<P, Requests["manage"]>
+      : N extends "resources"
+        ? import("@areal/workbench/desktop-contract/resource").Response<N, P>
+        : N extends "analytics" | "projectless" | "tasks"
+          ? import("@areal/workbench/desktop-contract/catalog").Response<N, P>
+          : N extends "trajectory"
+            ? import("@areal/workbench/desktop-contract/trajectory").Response<N, P>
+            : N extends "feedback"
+              ? import("@areal/workbench/desktop-contract/feedback").Response<N, P>
+              : N extends "manage"
+                ? import("./desktop-contract/management.js").ManagementResponse<
+                    Extract<P, Requests["manage"]>
+                  >
+                : N extends "workspace"
+                  ? import("@areal/workbench/desktop-contract/workspace").WorkspaceResponse<
+                      Extract<P, Requests["workspace"]>
                     >
-                  : N extends "workspace"
-                    ? import("@areal/workbench/desktop-contract/workspace").WorkspaceResponse<
-                        Extract<P, Requests["workspace"]>
-                      >
-                    : N extends "library"
-                      ? import("@areal/workbench/desktop-contract/library-media").LibraryState
-                      : N extends "cloud"
-                        ? import("@areal/workbench/desktop-contract/cloud").SettingsResponse
-                        : N extends "cloudSession"
-                          ? import("@areal/workbench/desktop-contract/cloud").SessionResponse<
-                              Extract<P, Requests["cloudSession"]>
+                  : N extends "library"
+                    ? import("@areal/workbench/desktop-contract/library-media").LibraryState
+                    : N extends "cloud"
+                      ? import("@areal/workbench/desktop-contract/cloud").SettingsResponse
+                      : N extends "cloudSession"
+                        ? import("@areal/workbench/desktop-contract/cloud").SessionResponse<
+                            Extract<P, Requests["cloudSession"]>
+                          >
+                        : N extends "media"
+                          ? import("@areal/workbench/desktop-contract/library-media").MediaResponse<
+                              Extract<P, Requests["media"]>
                             >
-                          : N extends "media"
-                            ? import("@areal/workbench/desktop-contract/library-media").MediaResponse<
-                                Extract<P, Requests["media"]>
-                              >
-                            : never;
+                          : never;
 function validateCommand<N extends string>(
   name: N,
   params: unknown,
@@ -304,44 +287,6 @@ function validateCommand(
     invalid();
   if (scope === "thread" && !identifier(params.threadId)) invalid();
   switch (name) {
-    case "recovery":
-      if (params.operation === "importProvider") {
-        if (
-          ![params.requestId, params.providerId, params.templateDigest].every(identifier) ||
-          (params.spaceId !== undefined && !identifier(params.spaceId)) ||
-          Object.keys(params).some(
-            (key) =>
-              !["operation", "requestId", "providerId", "templateDigest", "spaceId"].includes(key),
-          )
-        )
-          invalid();
-        return;
-      }
-      if (params.operation === "history") {
-        if (
-          !identifier(params.projectId) ||
-          !identifier(params.threadId) ||
-          ["spaceId", "snapshotId", "cursor"].some(
-            (key) => params[key] !== undefined && !identifier(params[key]),
-          ) ||
-          (params.cursor !== undefined && params.snapshotId === undefined) ||
-          Object.keys(params).some(
-            (key) =>
-              !["operation", "spaceId", "projectId", "threadId", "snapshotId", "cursor"].includes(
-                key,
-              ),
-          )
-        )
-          invalid();
-        return;
-      }
-      if (
-        !["inspect", "openWorkspace"].includes(String(params.operation)) ||
-        (params.spaceId !== undefined && !identifier(params.spaceId)) ||
-        Object.keys(params).some((key) => !["operation", "spaceId"].includes(key))
-      )
-        invalid();
-      return;
     case "cloud":
     case "cloudSession":
       cloud.validateRequest(name, params);
@@ -419,94 +364,6 @@ function validateCommandResponse<N extends ActionName, P extends CommandParams<N
 function validateCommandResponse(name: string, params: unknown, value: unknown) {
   const invocation = readCommandInvocation(name, params, { serviceOnly: false });
   switch (invocation.name) {
-    case "recovery": {
-      if (invocation.request.operation === "importProvider") {
-        if (
-          !record(value) ||
-          ![value.requestId, value.providerId, value.templateDigest].every(identifier) ||
-          !["completed", "admissionUnknown"].includes(String(value.state))
-        )
-          invalid();
-        return;
-      }
-      if (invocation.request.operation === "history") {
-        if (
-          !record(value) ||
-          ![value.projectId, value.threadId, value.snapshotId, value.serviceGeneration].every(
-            identifier,
-            invalid,
-          ) ||
-          typeof value.capturedAt !== "number" ||
-          value.readOnly !== true ||
-          value.attachments !== "unavailable" ||
-          !record(value.page)
-        )
-          invalid();
-        return;
-      }
-      if (invocation.request.operation === "openWorkspace") {
-        if (!record(value) || !identifier(value.projectId)) invalid();
-        return;
-      }
-      if (record(value) && value.kind === "none" && Object.keys(value).length === 1) return;
-      if (!record(value) || value.kind !== "space") invalid();
-      const nullable = (item: unknown) => item === null || typeof item === "string";
-      if (
-        !record(value) ||
-        !identifier(value.spaceId) ||
-        !identifier(value.manifestDigest) ||
-        typeof value.workspace !== "string" ||
-        typeof value.hasExistingData !== "boolean" ||
-        !["available", "partial", "unavailable"].includes(String(value.providerCatalogState)) ||
-        !Array.isArray(value.scheduledTasks) ||
-        !value.scheduledTasks.every(
-          (row) =>
-            record(row) &&
-            [row.projectId, row.taskId, row.title].every((item) => typeof item === "string") &&
-            row.imported === false &&
-            (row.schedule === null || record(row.schedule)) &&
-            (row.scheduleV2 === null || record(row.scheduleV2)),
-        ) ||
-        !Array.isArray(value.taskCatalogUnavailable) ||
-        !value.taskCatalogUnavailable.every((item) => typeof item === "string") ||
-        typeof value.tasksTruncated !== "boolean" ||
-        typeof value.historyTruncated !== "boolean" ||
-        !Array.isArray(value.history) ||
-        !value.history.every(
-          (row) =>
-            record(row) &&
-            [row.projectId, row.threadId, row.title].every((item) => typeof item === "string"),
-        ) ||
-        value.tasks !== "notImported" ||
-        !record(value.previousHost) ||
-        ![
-          value.previousHost.hostId,
-          value.previousHost.generation,
-          value.previousHost.stopState,
-        ].every(nullable) ||
-        !Array.isArray(value.projects) ||
-        !value.projects.every(
-          (item) =>
-            record(item) &&
-            nullable(item.id) &&
-            typeof item.name === "string" &&
-            typeof item.root === "string" &&
-            item.execution === "unverified",
-        ) ||
-        !Array.isArray(value.providers) ||
-        !value.providers.every(
-          (item) =>
-            record(item) &&
-            nullable(item.id) &&
-            nullable(item.name) &&
-            item.credentials === "notImported" &&
-            Array.isArray(item.models) &&
-            item.models.every((model) => typeof model === "string"),
-        )
-      )
-        invalid();
-      return;
-    }
     case "connect":
     case "list":
     case "open":

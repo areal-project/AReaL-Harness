@@ -402,8 +402,6 @@ function makeShellServices(dark: boolean): PlatformServices {
       };
     },
     async command(name, input) {
-      if (name === "recovery")
-        return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
       if (name === "manage" && "operation" in input && input.operation === "context")
         return {
           ok: true,

@@ -312,19 +312,12 @@ class LifetimeFixture:
                 require(self.evidence["cleanupComplete"], "owned generation cleanup is incomplete")
 
 
-def space_quit(binary, root):
-    # 独立的真实 Space 让工作区保护逻辑与安装版走同一条路径。
-    space = root / "s"
-    space.mkdir(mode=0o700)
-    marker = space / ".areal-test-space-root.json"
-    marker.write_text(json.dumps({"version": 1, "testOnly": True}))
-    marker.chmod(0o600)
+def deleted_project_quit(binary, root):
     for name in ["profile", "core", "old", "healthy", "deleted"]:
         (root / name).mkdir(mode=0o700)
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root),
-        "AREAL_SPACES_TEST_ROOT": str(space),
         "AREAL_HARNESS_HOME": str(root / "old"),
         "OTEL_SDK_DISABLED": "true",
     }
@@ -341,28 +334,14 @@ def space_quit(binary, root):
         require(run.returncode == 0, f"{args[:2]} failed: {run.stderr}")
         return json.loads(run.stdout)
 
-    space_id = str(uuid.uuid4())
-    cli(
-        "space",
-        "prepare",
-        "--request-id",
-        space_id,
-        "--source-profile",
-        root / "profile",
-        "--source-core-home",
-        root / "core",
-        "--source-host-home",
-        root / "old",
-    )
-    manifest = cli("space", "resolve", "--space-id", space_id)
-    home = Path(manifest["hostHome"])
+    home = root / "old"
     env.update(AREAL_HARNESS_HOME=str(home), AREAL_HARNESS_SERVICE_HOME=str(home))
     config = root / "healthy.toml"
     config.write_text(
         'schema_version = 1\n[model]\nname = "fixture"\n'
         '[model.providers.default]\nprotocol = "chat-completions"\nendpoint = "http://127.0.0.1:9"\n'
     )
-    log = root / "space-host.log"
+    log = root / "deleted-project-host.log"
     with log.open("wb") as output:
         host = subprocess.Popen(
             [str(binary), "host", "run"],
@@ -556,7 +535,7 @@ def main():
             timeout=10,
         ).stdout
         processes()
-        evidence["spaceQuit"] = space_quit(binary, root)
+        evidence["deletedProjectQuit"] = deleted_project_quit(binary, root)
         for kind in ["host", "gui"]:
             fixture = {}
             evidence["fixtures"].append(fixture)

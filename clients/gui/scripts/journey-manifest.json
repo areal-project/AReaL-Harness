@@ -394,6 +394,10 @@
         "clients/gui/app/src/core/main.cjs",
         "clients/gui/scripts/support/host-cleanup.cjs",
         "core/host/src/lifecycle/*.rs",
+        "core/host/src/convergence.rs",
+        "core/host/src/convergence/*.rs",
+        "clients/cli/src/host.rs",
+        "clients/gui/app/src/core/repair-mode.ts",
         "core/host/src/resource_inspections.rs"
       ]
     },

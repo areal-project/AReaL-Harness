@@ -91,7 +91,6 @@
     "clients/gui/scripts/ui-audit-probe.mjs",
     "clients/gui/scripts/update-smoke.mjs",
     "clients/gui/scripts/upgrade-guide-lifecycle-probe.mjs",
-    "clients/gui/scripts/upgrade-guide-ui-smoke.mjs",
     "clients/gui/scripts/worktree-environment-smoke.mjs",
     "clients/gui/scripts/worktree-ui-smoke.mjs",
     "scripts/credential-diagnostics-smoke.mjs",

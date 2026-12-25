@@ -25,7 +25,6 @@ const env = {
   AREAL_CORE_HOME: join(root, "core"),
   AREAL_CORE_USER_HOME: root,
   AREAL_GUI_USER_DATA: join(root, "gui"),
-  AREAL_SPACES_TEST_ROOT: join(root, "spaces"),
   XDG_CONFIG_HOME: join(root, "config"),
   XDG_CACHE_HOME: join(root, "cache"),
   AREAL_NSH_TICKET_FILE: join(root, "ticket"),
