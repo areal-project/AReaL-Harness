@@ -4,6 +4,7 @@ mod channel;
 mod create;
 pub mod dispatch;
 mod draft;
+pub mod export;
 pub use catalog::{
     PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
     read_published_task_channel, read_published_task_detail, read_published_task_run,

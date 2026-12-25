@@ -93,7 +93,7 @@ pub fn read_published_task_catalog(
     })
 }
 
-fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
     use std::os::unix::fs::OpenOptionsExt;
     let desktop = root.join("desktop");
     match std::fs::symlink_metadata(&desktop) {
