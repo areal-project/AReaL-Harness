@@ -66,8 +66,6 @@ mod session_commands;
 mod shell_subscription;
 #[path = "side_owners.rs"]
 mod side_owners;
-#[path = "space/import.rs"]
-mod space_import;
 #[path = "subscription/host.rs"]
 mod subscriptions;
 #[path = "task_catalog.rs"]
@@ -2628,19 +2626,6 @@ impl Host {
             "providers.revealKey" => {
                 provider_config::reveal_key(self, serde_json::from_value(params)?).await
             }
-            "recovery.importProvider" => self.import_provider(serde_json::from_value(params)?),
-            "recovery.history" => {
-                crate::space::history::for_host(&self.home, serde_json::from_value(params)?).await
-            }
-            "recovery.inspect" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase", deny_unknown_fields)]
-                struct Inspect {
-                    space_id: Option<String>,
-                }
-                let input: Inspect = serde_json::from_value(params)?;
-                crate::space::inspect_for_host(&self.home, input.space_id.as_deref())
-            }
             "host.status" => {
                 serde_json::from_value::<Empty>(params)?;
                 Ok(serde_json::to_value(self.status().await)?)
@@ -2756,7 +2741,6 @@ impl Host {
                 && !self.home.starts_with(&r.workspace),
             "invalidRequest: state must be outside workspace"
         );
-        crate::space::validate_workspace(&self.home, &r.workspace)?;
         self.registry
             .validate_registration(r, &self.registrations())?;
         ensure!(
@@ -3404,7 +3388,11 @@ impl Host {
             ));
         }
         let registration = self.slots.borrow()[&input.project_id].registration.clone();
-        crate::space::validate_workspace(&self.home, &registration.workspace)?;
+        // 缺失工作区必须在派发前留下明确拒绝，不能让启动输入读取失败掩盖原原因。
+        ensure!(
+            registration.workspace.try_exists()?,
+            error("workspaceMissing", "registered workspace is missing")
+        );
         // 在读取任何槽或更新项目缓存前拒绝冲突，保留运行实例的完整凭据视图。
         let overrides: BTreeMap<_, _> = input
             .credentials
@@ -4912,12 +4900,6 @@ impl Host {
         Ok(())
     }
     async fn reconcile(&self, id: &str) -> Result<Option<Value>> {
-        if self
-            .receipt(id)?
-            .is_some_and(|r| r.receipt["method"] == "recovery.importProvider")
-        {
-            return self.reconcile_provider_import(id);
-        }
         let Some(mut record) = self.receipt(id)? else {
             return Ok(None);
         };

@@ -57,7 +57,9 @@ TUI `--input-file /absolute/input.json` is mutually exclusive with `--prompt` an
 
 Use `areal host list --json` to find durable project IDs, including stopped projects. `status` observes a running Host; `ensure` explicitly starts or opens a project. `stop` defaults to idle-only settlement; `--cancel` explicitly cancels work. Query a lost response with its original request ID.
 
-`areal host paths [--json]` shows each canonical path and its source without creating directories, taking locks or starting Host. The CLI resolves `configHome` from `AREAL_HARNESS_HOME` or the default user directory. `AREAL_HARNESS_SERVICE_HOME` overrides only `serviceHome` and its socket. The report includes the Core and Runtime binary paths and any explicit GUI profile and Core home. Without isolation overrides, a verified desktop space appears separately under `activeSpace.paths`. An invalid space selection fails the command.
+`areal host paths [--json]` shows each canonical path and its source without creating directories, taking locks or starting Host. The CLI resolves `configHome` from `AREAL_HARNESS_HOME` or the default user directory. `AREAL_HARNESS_SERVICE_HOME` overrides only `serviceHome` and its socket. The report includes the Core and Runtime binary paths and any explicit GUI profile and Core home.
+
+Installed clients use `~/.areal` and the standard GUI profile. If startup reports previous spaces, quit older apps and run `areal host converge-spaces` for a read-only check. Only `areal host converge-spaces --confirm` requests idle shutdown, archives both space roots and retires their Hosts. Keep the private backup and its SHA-256 manifest. Retry startup only after `ready`. If blocked, inspect the original stop receipt and resolve active writers. Never start the archive as a Host.
 
 ```sh
 areal host paths --json

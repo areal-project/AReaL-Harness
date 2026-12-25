@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import timers from "node:timers/promises";
 import type { App, Dialog, Event as ElectronEvent } from "electron";
 
@@ -11,21 +13,35 @@ type Startup = {
   releasePackage: typeof import("../update/package-users.cjs").releasePackageForInstall;
 };
 
-// 只在创建后台和注册工作台入口前分流。重试从新进程重新解析空间，不就地启动第二个写入者。
+// 此分支没有 owner、设置或更新器。唯一的写入入口是用户另外确认的 CLI 命令。
+export async function repairSpaces(app: App, dialog: Dialog) {
+  const zh = app.getLocale().toLowerCase().startsWith("zh");
+  const command = "areal host converge-spaces --confirm";
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    message: zh ? "修复模式 · 需要核对旧空间" : "Repair Mode · Check previous spaces",
+    detail: zh
+      ? `未启动后台。请退出旧版应用，运行 areal host converge-spaces 检查。确认要停止空闲后台、备份旧空间并使用默认目录后，运行 ${command}，然后重试。旧任务和凭据不会导入。`
+      : `No backend was started. Quit older apps and run areal host converge-spaces to check. To stop idle hosts, back up previous spaces and use the default home, run ${command}, then retry. Tasks and credentials stay separate.`,
+    buttons: zh ? ["退出", "重试启动"] : ["Quit", "Retry Startup"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (response === 1) app.relaunch();
+  app.exit(0);
+}
+
 export async function prepareStartup(input: Startup) {
-  const { app, dialog, cfg, settingsError } = input;
+  const { app, cfg } = input;
   try {
     const options = cfg.serviceOptions(app);
-    const handled = await cfg.prepareUpgrade({
-      app,
-      dialog,
-      binary: options.binary,
-      profile: options.guiProfile,
-      coreHome: options.home,
-      hostHome: options.hostHome,
-      startupError: settingsError,
-    });
-    return handled ? undefined : options;
+    if (app.isPackaged)
+      await promisify(execFile)(options.binary, ["--version"], {
+        timeout: 10000,
+        killSignal: "SIGKILL",
+        maxBuffer: 4096,
+      });
+    return options;
   } catch (error) {
     // 子进程错误可能带有完整参数、私有路径及环境信息，仅记录固定类别。
     const code = error instanceof Error && "code" in error ? error.code : undefined;
@@ -38,7 +54,6 @@ export async function prepareStartup(input: Startup) {
             ? "BOOTSTRAP_RESPONSE"
             : "BOOTSTRAP_FAILED";
     console.warn("Desktop bootstrap unavailable, entering repair mode", category);
-    delete process.env.AREAL_SPACE_BOOTSTRAP_ERROR;
     await repair(input);
     return undefined;
   }

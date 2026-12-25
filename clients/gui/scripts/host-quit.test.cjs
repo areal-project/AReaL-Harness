@@ -712,13 +712,10 @@ test("an incomplete explicit stop never forces quit or consumes a later ordinary
 
 test("desktop startup respects browser preparation opt-out and isolated test profiles", () => {
   const { browserPrefetchArguments } = require("../app/src/core/generated/window-controller.cjs");
-  const space = { AREAL_SPACE_ID: "default", AREAL_GUI_USER_DATA: "profile" };
-  assert.deepEqual(browserPrefetchArguments(space), []);
   assert.deepEqual(browserPrefetchArguments({}), []);
   for (const env of [
-    { ...space, AREAL_DISABLE_BROWSER_PREFETCH: "1" },
-    { ...space, AREAL_GUI_SMOKE: "1" },
-    { ...space, AREAL_SPACES_TEST_ROOT: "test" },
+    { AREAL_DISABLE_BROWSER_PREFETCH: "1" },
+    { AREAL_GUI_SMOKE: "1" },
     { AREAL_GUI_USER_DATA: "fixture" },
   ])
     assert.deepEqual(browserPrefetchArguments(env), ["--disable-browser-prefetch"]);

@@ -68,7 +68,6 @@
   "core/host/src/server.rs": 10,
   "core/host/src/service.rs": 1,
   "core/host/src/shell.rs": 18,
-  "core/host/src/space/catalog.rs": 2,
   "core/host/src/subscription/host.rs": 1,
   "core/host/src/subscription/tests.rs": 4,
   "core/host/src/task_catalog.rs": 2,

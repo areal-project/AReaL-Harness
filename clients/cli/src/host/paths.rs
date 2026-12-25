@@ -1,12 +1,7 @@
-//! 诊断当前 CLI 的解析结果。安装版桌面可能另选活动空间，不能据此改写 CLI 的双 home。
 use anyhow::{Context, Result, ensure};
 use areal_local_service::storage::{canonical_pending, control_socket};
 use serde::Serialize;
-use std::{
-    collections::BTreeMap,
-    env,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, env, path::PathBuf};
 
 #[derive(Serialize)]
 struct Location {
@@ -85,62 +80,13 @@ fn cli_paths() -> Result<Paths> {
     Ok(paths)
 }
 
-fn desktop_space() -> Result<Option<(String, Paths)>> {
-    if [
-        "AREAL_GUI_USER_DATA",
-        "AREAL_CORE_HOME",
-        "AREAL_CORE_USER_HOME",
-        "AREAL_HARNESS_HOME",
-        "AREAL_HARNESS_SERVICE_HOME",
-    ]
-    .iter()
-    .any(|key| env::var_os(key).is_some())
-    {
-        return Ok(None);
-    }
-    let active = areal_host::active_space()?;
-    let Some(id) = active["spaceId"].as_str() else {
-        return Ok(None);
-    };
-    let space = areal_host::resolve_space(id)?;
-    ensure!(
-        space["spaceId"] == id && space["manifestDigest"] == active["manifestDigest"],
-        "active space changed"
-    );
-    let mut paths = Paths::new();
-    for (name, key) in [
-        ("serviceHome", "hostHome"),
-        ("configHome", "configHome"),
-        ("coreHome", "coreHome"),
-        ("profile", "profile"),
-    ] {
-        let path = Path::new(space[key].as_str().context("missing active space path")?);
-        paths.insert(name, Location::new(canonical_pending(path)?, "activeSpace"));
-    }
-    let socket = control_socket(&paths["serviceHome"].path.join("host"))?;
-    paths.insert("socket", Location::new(socket, "serviceHome"));
-    Ok(Some((id.to_owned(), paths)))
-}
-
 pub(super) fn print(json: bool) -> Result<()> {
     let paths = cli_paths()?;
-    let desktop = desktop_space()?;
     if json {
-        let mut result = serde_json::to_value(paths)?;
-        if let Some((id, paths)) = desktop {
-            result["activeSpace"] = serde_json::json!({"spaceId":id,"paths":paths});
-        }
-        println!("{}", serde_json::to_string_pretty(&result)?);
+        println!("{}", serde_json::to_string_pretty(&paths)?);
     } else {
-        let show = |paths: Paths| {
-            for (name, entry) in paths {
-                println!("{name}\t{}\t({})", entry.path.display(), entry.source);
-            }
-        };
-        show(paths);
-        if let Some((id, paths)) = desktop {
-            println!("Desktop space {id}");
-            show(paths);
+        for (name, entry) in paths {
+            println!("{name}\t{}\t({})", entry.path.display(), entry.source);
         }
     }
     Ok(())

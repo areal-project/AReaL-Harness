@@ -91,8 +91,6 @@ const services: PlatformServices = {
           ],
         },
       };
-    if (name === "recovery")
-      return { ok: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "No upgrade" } };
     if (
       name === "tasks" &&
       "projectId" in params &&

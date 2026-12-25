@@ -14,11 +14,6 @@ const operations = (semantics: CommandEffect, names: string) =>
   Object.fromEntries(names.split(" ").map((name) => [name, semantics]));
 
 const commandDefinitions = Object.freeze({
-  recovery: [
-    "service",
-    "app",
-    { inspect: read, history: read, openWorkspace: mutation, importProvider: recoverable },
-  ],
   cloud: ["service", "app", { status: read, save: mutation }],
   cloudSession: [
     "service",

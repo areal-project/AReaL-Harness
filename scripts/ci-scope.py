@@ -361,6 +361,8 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
         "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
         "clients/gui/scripts/desktop-ipc-freeze.test.cjs",
         "clients/gui/scripts/desktop-contract-types.test.cjs",
+        "clients/gui/scripts/space-bootstrap.test.cjs",
+        "clients/cli/src/host.rs",
         "clients/gui/scripts/host-protocol-schema-registry.cjs",
         "clients/gui/scripts/gui-health.mjs",
         "clients/gui/health-baseline.json",

@@ -1,211 +1,118 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { symlinkSync } = require("node:fs");
-const { mkdir, writeFile, chmod, readFile, realpath, rm } = require("node:fs/promises");
+const { mkdir, writeFile, readFile, realpath, rm, readdir } = require("node:fs/promises");
 const { trackedMkdtemp } = require("./support/host-cleanup.cjs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { prepareUpgrade, selectActiveSpace } = require("../app/src/core/space-bootstrap.cjs");
+const { needsRepair } = require("../app/src/core/space-bootstrap.cjs");
 
-test("upgrade choice reuses the same space request and never starts the old Host", async (t) => {
-  const root = await trackedMkdtemp(join(tmpdir(), "areal-bootstrap-"));
+test("fresh installed profile uses default paths without invoking the CLI or creating spaces", async (t) => {
+  const root = await realpath(await trackedMkdtemp(join(tmpdir(), "fresh-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "areal");
-  const log = join(root, "calls");
-  await writeFile(
-    binary,
-    `#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.AREAL_TEST_CALLS, JSON.stringify(args) + '\\n');
-console.log(JSON.stringify(args[1] === 'preflight' ? {kind:'upgradeRequired'} : {state:'prepared'}));
-`,
+  const app = { isPackaged: true, getPath: () => root };
+  assert.equal(needsRepair(app, {}, assert.fail), false);
+  const { configureUserData } = require("../app/src/core/service-config.cjs");
+  let profile;
+  configureUserData(
+    {
+      ...app,
+      setPath: (_, value) => {
+        profile = value;
+      },
+    },
+    {},
   );
-  await chmod(binary, 0o700);
-  const previous = process.env.AREAL_TEST_CALLS;
-  process.env.AREAL_TEST_CALLS = log;
-  t.after(() => {
-    if (previous === undefined) delete process.env.AREAL_TEST_CALLS;
-    else process.env.AREAL_TEST_CALLS = previous;
-  });
-  const app = { isPackaged: true, getLocale: () => "zh-CN", relaunch() {}, exit() {} };
-  const dialog = { showMessageBox: async () => ({ response: 0 }) };
-  const input = {
-    app,
-    dialog,
-    binary,
-    profile: join(root, "old"),
-    coreHome: join(root, "core"),
-    hostHome: join(root, "host"),
-    startupError: undefined,
-  };
-  assert.equal(await prepareUpgrade(input), true);
-  assert.equal(await prepareUpgrade(input), true);
-  const calls = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
-  assert.deepEqual(
-    calls.map((args) => args[1]),
-    ["preflight", "prepare", "activate", "preflight", "prepare", "activate"],
-  );
-  assert.equal(calls[1][3], calls[4][3]);
-  assert.equal(calls[2][3], calls[1][3]);
+  assert.equal(profile, join(root, "AReaL Harness GUI"));
+  assert.deepEqual(await readdir(root), []);
 });
 
-test("preflight directory conflicts stop startup, but blocked Hosts still offer upgrade", async (t) => {
-  const root = await trackedMkdtemp(join(tmpdir(), "areal-preflight-"));
+test("damaged pointer or orphan short home blocks before owner, settings and single-instance lock", async (t) => {
+  const root = await realpath(await trackedMkdtemp(join(tmpdir(), "repair-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "areal");
+  const app = { isPackaged: true, getPath: () => root };
+  const long = join(
+    root,
+    process.platform === "darwin"
+      ? "Library/Application Support/AReaL Harness Spaces"
+      : ".local/share/areal-spaces",
+  );
+  await mkdir(long, { recursive: true });
+  await writeFile(join(long, "active.json"), "{broken");
+  const binary = join(root, "check");
   await writeFile(
     binary,
-    `#!/usr/bin/env node
-if (process.argv.includes(process.argv[1] + "-conflict")) {
-  console.log(JSON.stringify({error:{code:"SPACE_IDENTITY_CONFLICT"}}));
-  process.exitCode = 1;
-} else console.log(JSON.stringify({kind:"blocked", reason:"identityChanged"}));
+    `#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = host ] && [ "$2" = converge-spaces ] || exit 1
+echo '{"status":"repairRequired"}'
 `,
     { mode: 0o700 },
   );
-  const prompts = [];
-  const input = {
-    app: { isPackaged: true, getLocale: () => "en" },
-    dialog: {
-      showMessageBox: async ({ buttons }) => {
-        prompts.push(buttons);
-        return { response: 1 };
+  assert.equal(
+    needsRepair(app, {}, () => binary),
+    true,
+  );
+  assert.equal(
+    needsRepair(app, {}, () => {
+      throw new Error("missing CLI");
+    }),
+    true,
+  );
+  assert.equal(await readFile(join(long, "active.json"), "utf8"), "{broken");
+  await rm(long, { recursive: true });
+  await mkdir(join(root, ".areal/spaces/old"), { recursive: true });
+  assert.equal(
+    needsRepair(app, {}, () => binary),
+    true,
+  );
+  await writeFile(
+    binary,
+    `#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = host ] && [ "$2" = converge-spaces ] || exit 1
+echo '{"status":"ready"}'
+`,
+  );
+  assert.equal(
+    needsRepair(app, {}, () => binary),
+    false,
+  );
+  const main = await readFile(join(__dirname, "../app/src/core/main.cjs"), "utf8");
+  const check = main.indexOf("if (cfg.needsRepair(app))");
+  assert.ok(check > 0);
+  for (const call of [
+    "cfg.configureUserData(app)",
+    "createOwner(app.",
+    "readLibraryStartupSettings(cfg.",
+    "app.requestSingleInstanceLock()",
+  ])
+    assert.ok(main.indexOf(call) > check);
+  const { repairSpaces } = require("../app/src/core/generated/repair-mode.cjs");
+  const events = [];
+  await repairSpaces(
+    { getLocale: () => "en", exit: () => events.push("exit"), relaunch: assert.fail },
+    {
+      showMessageBox: async (dialog) => {
+        assert.match(dialog.detail, /host converge-spaces --confirm/);
+        return { response: 0 };
       },
     },
-    binary,
-    profile: join(root, "profile"),
-    coreHome: join(root, "core"),
-    hostHome: join(root, "host"),
-  };
-  await assert.rejects(
-    prepareUpgrade({ ...input, hostHome: binary + "-conflict" }),
-    /data director/,
   );
-  assert.deepEqual(prompts, []);
-  assert.equal(await prepareUpgrade(input), false);
-  assert.deepEqual(prompts, [["Create separate space", "Not now"]]);
+  assert.deepEqual(events, ["exit"]);
 });
 
-test("explicit isolated profile bypasses active-space selection", () => {
-  const env = { AREAL_GUI_USER_DATA: "/tmp/explicit" };
-  assert.equal(
-    selectActiveSpace({ isPackaged: true }, env, () => {
-      throw Error("unexpected CLI");
-    }),
-    undefined,
-  );
-  assert.deepEqual(env, { AREAL_GUI_USER_DATA: "/tmp/explicit" });
-});
-
-test("unconfirmed activation never continues into the old backend", async (t) => {
-  const root = await trackedMkdtemp(join(tmpdir(), "areal-bootstrap-failed-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "areal");
-  await writeFile(
-    binary,
-    `#!/usr/bin/env node
-if (process.argv[3] === 'activate') process.exit(1);
-console.log(JSON.stringify(process.argv[3] === 'preflight' ? {kind:'upgradeRequired'} : {state:'prepared'}));
-`,
-  );
-  await chmod(binary, 0o700);
-  let exited = false;
-  let count = 0;
-  const app = {
-    isPackaged: true,
-    getLocale: () => "en",
-    relaunch() {
-      throw Error("unexpected relaunch");
-    },
-    exit() {
-      exited = true;
-    },
-  };
-  const dialog = { showMessageBox: async () => ({ response: count++ === 0 ? 0 : 1 }) };
-  const handled = await prepareUpgrade({
-    app,
-    dialog,
-    binary,
-    profile: join(root, "old"),
-    coreHome: join(root, "core"),
-    hostHome: join(root, "host"),
-    startupError: undefined,
-  });
-  assert.equal(handled, true);
-  assert.equal(exited, true);
-});
-
-test("unreadable active space prevents fallback to the old backend", () => {
-  const env = {};
-  assert.equal(
-    selectActiveSpace({ isPackaged: true }, env, () => "/missing-binary"),
-    undefined,
-  );
-  assert.equal(env.AREAL_SPACE_BOOTSTRAP_ERROR, "1");
-});
-
-test("selected space clears inherited old configuration and workspace", async (t) => {
-  const root = await trackedMkdtemp(join(tmpdir(), "areal-bootstrap-active-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "areal");
-  await writeFile(
-    binary,
-    `#!/usr/bin/env node
-const path = require('node:path');
-const root = process.env.AREAL_TEST_ROOT;
-const active = {spaceId:'11111111-1111-4111-8111-111111111111',manifestDigest:'digest'};
-console.log(JSON.stringify(process.argv[3] === 'active' ? active : {...active, profile:path.join(root,'profile'),coreHome:path.join(root,'core'),hostHome:path.join(root,'host'),configHome:path.join(root,'host')}));
-`,
-  );
-  await chmod(binary, 0o700);
-  const env = {
-    PATH: process.env.PATH,
-    AREAL_TEST_ROOT: root,
-    AREAL_CORE_CONFIG: "/old/config",
-    AREAL_HARNESS_CONFIG: "/old/other",
-    AREAL_CORE_WORKSPACE: "/old/project",
-  };
-  assert.equal(
-    selectActiveSpace({ isPackaged: true }, env, () => binary),
-    join(root, "profile"),
-  );
-  assert.equal(env.AREAL_HARNESS_HOME, join(root, "host"));
-  assert.equal(env.AREAL_CORE_CONFIG, undefined);
-  assert.equal(env.AREAL_HARNESS_CONFIG, undefined);
-  assert.equal(env.AREAL_CORE_WORKSPACE, undefined);
-});
-
-test("marked test roots cannot redirect preflight to a real user profile", async (t) => {
-  const root = await realpath(await trackedMkdtemp(join(tmpdir(), "areal-bootstrap-isolated-")));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, "profile"));
-  await mkdir(join(root, "core"));
-  await mkdir(join(root, "host"));
-  await writeFile(
-    join(root, ".areal-test-space-root.json"),
-    JSON.stringify({ version: 1, testOnly: true }),
-    { mode: 0o600 },
-  );
-  const prior = process.env.AREAL_SPACES_TEST_ROOT;
-  process.env.AREAL_SPACES_TEST_ROOT = root;
-  t.after(() => {
-    if (prior === undefined) delete process.env.AREAL_SPACES_TEST_ROOT;
-    else process.env.AREAL_SPACES_TEST_ROOT = prior;
-  });
-  const app = { isPackaged: true, getLocale: () => "en", relaunch() {}, exit() {} };
-  await assert.rejects(
-    prepareUpgrade({
-      app,
-      dialog: {},
-      binary: "/not-used",
-      profile: "/",
-      coreHome: join(root, "core"),
-      hostHome: join(root, "host"),
-      startupError: undefined,
-    }),
-    /Invalid isolated upgrade test root/,
-  );
+test("development and explicit homes never inspect the installed home", () => {
+  for (const key of [
+    "AREAL_HARNESS_HOME",
+    "AREAL_HARNESS_SERVICE_HOME",
+    "AREAL_CORE_HOME",
+    "AREAL_CORE_USER_HOME",
+    "AREAL_GUI_USER_DATA",
+  ]) {
+    const env = { [key]: "/isolated" };
+    assert.equal(needsRepair({ isPackaged: true, getPath: assert.fail }, env, assert.fail), false);
+    assert.deepEqual(env, { [key]: "/isolated" });
+  }
+  assert.equal(needsRepair({ isPackaged: false, getPath: assert.fail }, {}, assert.fail), false);
 });
 
 function useDefaultHomes(t) {
@@ -226,6 +133,7 @@ function useDefaultHomes(t) {
       else process.env[key] = previous[key];
     }
   });
+  process.env.HOME = "/tmp/areal-fixture-user";
   process.env.AREAL_CORE_BIN = "/tmp/areal-fixture";
 }
 
@@ -268,19 +176,8 @@ test("development defaults never share installed Host or configuration homes", (
   );
 });
 
-test("bundle resolution failure is caught before Electron readiness", () => {
-  const env = {};
-  assert.equal(
-    selectActiveSpace({ isPackaged: true }, env, () => {
-      throw new Error("bundle corrupt");
-    }),
-    undefined,
-  );
-  assert.equal(env.AREAL_SPACE_BOOTSTRAP_ERROR, "1");
-});
-
-for (const scenario of ["missing", "crash", "normal", "blocked", "upgradeRequired"]) {
-  test("startup gate handles preflight " + scenario, async (t) => {
+for (const scenario of ["missing", "crash", "normal"]) {
+  test("startup gate handles CLI " + scenario, async (t) => {
     const { prepareStartup } = require("../app/src/core/generated/repair-mode.cjs");
     const root = await realpath(await trackedMkdtemp(join(tmpdir(), "areal-startup-")));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -290,7 +187,7 @@ for (const scenario of ["missing", "crash", "normal", "blocked", "upgradeRequire
         binary,
         scenario === "crash"
           ? "#!/bin/sh\nexit 1\n"
-          : `#!/bin/sh\n[ "$2" = preflight ] || exit 1\necho '{"kind":"${scenario}"}'\n`,
+          : `#!/bin/sh\n[ "$1" = --version ] || exit 1\n`,
         { mode: 0o700 },
       );
     const options = { binary, home: root, guiProfile: root, hostHome: root };
@@ -304,7 +201,7 @@ for (const scenario of ["missing", "crash", "normal", "blocked", "upgradeRequire
         exit: (code) => events.push(code),
         quit: () => events.push("quit"),
       },
-      cfg: { serviceOptions: () => options, prepareUpgrade },
+      cfg: { serviceOptions: () => options },
       dialog: {
         showMessageBox: async ({ message }) => {
           events.push(message);
@@ -330,9 +227,7 @@ for (const scenario of ["missing", "crash", "normal", "blocked", "upgradeRequire
             "Repair Mode",
             ...(scenario === "missing" ? ["quit"] : ["retry", 0]),
           ]
-        : scenario === "normal"
-          ? []
-          : ["Start using the new version"],
+        : [],
     );
   });
 }

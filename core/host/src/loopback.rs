@@ -713,7 +713,8 @@ impl Drop for Attempt {
 #[cfg(debug_assertions)]
 fn surface_probe(event: &'static str) {
     if std::env::var_os("AREAL_NSH_SURFACE_PROBE").as_deref() == Some(std::ffi::OsStr::new("1"))
-        && std::env::var_os("AREAL_SPACES_TEST_ROOT").is_some()
+        && std::env::var_os("AREAL_HARNESS_SERVICE_HOME").is_some()
+        && std::env::var_os("AREAL_HARNESS_HOME").is_some()
     {
         eprintln!("nsh-stage {event}");
     }

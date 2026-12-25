@@ -48,7 +48,6 @@
   "clients/gui/renderer/src/UserPromptEdit.tsx": 2,
   "clients/gui/renderer/src/useSideChatTabs.ts": 4,
   "clients/gui/renderer/src/views/RecoveryNotices.tsx": 3,
-  "clients/gui/renderer/src/views/UpgradeGuide.tsx": 3,
   "clients/gui/renderer/src/WorkgroupsPane.tsx": 2,
   "core/host/src/bots.rs": 3,
   "core/host/src/bots/tests.rs": 4,

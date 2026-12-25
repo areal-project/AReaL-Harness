@@ -84,7 +84,9 @@ Remote 的新读方法和原生会话格式只在 hello 协商 `gui-read-v1` 后
 
 Host 无法交接时，`areal host history-snapshot --service <service.json> --thread <id> --output <private-dir>/history.html` 可在取得同样的项目锁并验证服务身份后导出离线只读页面。输出目录须为当前用户拥有的私有目录；命令不连接或启动 Host、Core、Runtime，不改变原回执。页面不加载附件或引用会话，也不能发送或执行操作。
 
-旧后台状态未确认时，用户可显式创建独立空间。`areal space` 以稳定请求身份准备和选择私有 profile、Host、Core 与空工作区；不复制旧 Store、任务或凭据。新 Host 的 `recovery.inspect` 返回经过滤的旧目录和停用配置模板，`recovery.history` 持原锁读取绑定快照，`recovery.importProvider` 只按原请求导入停用模板并核查未决结果。新 Host 拒绝把旧项目或旧数据根及其祖先、后代作为工作区；原任务需手动在新空间重建。`kind:none` 表示当前 Host 不属于独立空间，不能据此推断旧后台状态。
+安装版使用 `~/.areal` 和标准 GUI 配置目录。启动提示旧空间时，先退出旧版应用，再运行 `areal host converge-spaces` 只读检查。只有 `areal host converge-spaces --confirm` 才请求空闲停机、冷备两处空间目录并封存旧 Host。请保留私有备份及其 SHA-256 清单，看到 `ready` 后再启动。受阻时先检查原停机回执和占用者，禁止把归档当成 Host 启动。
+
+检查早于桌面所有者、设置与启动锁。活动指针损坏或短根未封存时进入修复模式。显式指定 GUI、Core、配置或服务目录时跳过安装版空间发现，也不能确认安装版切换。冷备包含原指针、配置、工作区和 Host 目录。外置项目保留原处，默认目录沿用自己的项目、凭据和调度状态。
 
 协商 `gui-write-v1` 的 Remote 连接可在模型目录、提交与回执查询等项目请求中使用共享清单的 Host projectId，也可沿用来源别名。Host 从当前配对来源解析为同一个别名后检查原设备项目授权，并使用同一回执范围；知道 Host ID 不授予项目权限。未协商的旧调用仍只接受来源别名。
 
@@ -522,7 +524,7 @@ Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、
 
 仅显式执行非托管的 `areal host run` 可恢复无法解析的私有 `host/service-run.json`。Host 持有命名锁并核对停机和更新证据后，在原目录备份原始字节，记录 `exitProof:"unknown"`。损坏记录中的崩溃计数和退避历史会丢失。自动拉起、托管重启和受控交接仍要求原证据完整。
 
-`areal host paths [--json]` 显示各规范路径及来源，不创建目录、不加锁、不启动 Host。CLI 的 `configHome` 取自 `AREAL_HARNESS_HOME` 或用户默认目录。`AREAL_HARNESS_SERVICE_HOME` 只覆盖 `serviceHome` 及其 socket。输出包含 Core 和 Runtime 二进制路径，以及显式指定的 GUI 配置目录和 Core 目录。无隔离覆盖时，经核验的桌面活动空间单列在 `activeSpace.paths`，空间选择损坏时命令报错。
+`areal host paths [--json]` 显示各规范路径及来源，不创建目录、不加锁、不启动 Host。CLI 的 `configHome` 取自 `AREAL_HARNESS_HOME` 或用户默认目录。`AREAL_HARNESS_SERVICE_HOME` 只覆盖 `serviceHome` 及其 socket。输出包含 Core 和 Runtime 二进制路径，以及显式指定的 GUI 配置目录和 Core 目录。
 
 ## 桌面附着与显式停机
 

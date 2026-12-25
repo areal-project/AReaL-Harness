@@ -47,7 +47,6 @@ import { useWorkspacePreview } from "./state/useWorkspacePreview.js";
 import { terminalOwner, useTerminalWorkspace } from "./terminal/terminalWorkspace.js";
 import { ToastHost } from "./ToastHost.js";
 import { UpdateIndicator } from "./UpdateIndicator.js";
-import { UpgradeGuide } from "./views/UpgradeGuide.js";
 import { useConversationEscape } from "./useConversationEscape.js";
 import { ConversationNavigation } from "./views/ConversationNavigation.js";
 import { ConversationWorkspace } from "./views/ConversationWorkspace.js";
@@ -75,8 +74,6 @@ export function App({ services }: { services: PlatformServices }) {
 }
 function AppContent({ services }: { services: PlatformServices }) {
   const { t } = useI18n();
-  const [upgradeAvailable, setUpgradeAvailable] = React.useState(false);
-  const [upgradeOpenRequest, setUpgradeOpenRequest] = React.useState(0);
   const requestNavigation = useGuardedQuit(services);
   const navigationBusy = useNavigationBusy();
   const { terminalLocation, nextPromptSuggestions } = useApplicationPreferences();
@@ -480,10 +477,6 @@ function AppContent({ services }: { services: PlatformServices }) {
     },
     [surfaces, tasks, requestNavigation, setSidebar],
   );
-  const onUpgradeHistory = useMemo(
-    () => (upgradeAvailable ? () => setUpgradeOpenRequest((value) => value + 1) : undefined),
-    [upgradeAvailable],
-  );
   const conversationReferences = summaries
     .filter((row) => row.owner.id === project?.id && row.summary.id !== thread?.id && !row.archived)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.summary.id.localeCompare(b.summary.id))
@@ -582,10 +575,6 @@ function AppContent({ services }: { services: PlatformServices }) {
       traverseWorkspaceHistory={traverseWorkspaceHistory}
     />
   );
-  const openModelSettings = () => {
-    setSettingsTab("providers");
-    setSettingsOpen(true);
-  };
   const settingsPage = (
     <WorkbenchSettings
       session={session}
@@ -635,13 +624,6 @@ function AppContent({ services }: { services: PlatformServices }) {
             onClose={() => setRecallBugReportOpen(false)}
             services={services}
             runtime={feedbackRuntime}
-          />
-          <UpgradeGuide
-            services={services}
-            ready={snapshot.connection?.state === "ready"}
-            onAvailable={setUpgradeAvailable}
-            openRequest={upgradeOpenRequest}
-            onModels={openModelSettings}
           />
           <ToastHost />
           <DiagnosticsRecallNotice
@@ -734,7 +716,6 @@ function AppContent({ services }: { services: PlatformServices }) {
                   requestNavigation={requestNavigation}
                   choose={chooseWorkspace}
                   newTask={newTask}
-                  onUpgradeHistory={onUpgradeHistory}
                   open={open}
                   closePanels={closeSidebarPanels}
                   onOpenProjectTasks={onOpenProjectTasks}

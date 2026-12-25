@@ -1279,10 +1279,6 @@ describe("local web desktop commands", () => {
       ok: true,
       value: { done: true },
     });
-    expect(await command("recovery", { operation: "inspect" })).toEqual({
-      ok: true,
-      value: { done: true },
-    });
     expect(await command("connect", { fail: true } as never)).toEqual({
       ok: false,
       error: { code: "x", message: "Core refused" },
@@ -1294,10 +1290,6 @@ describe("local web desktop commands", () => {
     expect(calls[0]).toEqual([
       "desktop.command",
       { command: "connect", request: { projectId: "p" } },
-    ]);
-    expect(calls[1]).toEqual([
-      "desktop.command",
-      { command: "recovery", request: { operation: "inspect" } },
     ]);
     const capabilities = hostPlatformCapabilities(client, undefined, "source");
     expect(capabilities?.mutations).toBe(true);
@@ -1487,7 +1479,6 @@ describe("library Host-only routing", () => {
     "queue",
     "queueEdit",
     "reconcile",
-    "recovery",
     "remoteControl",
     "side",
     "workspace",

@@ -8,7 +8,7 @@ const bootstrap = require("./space-bootstrap.cjs");
 // 独立应用身份避免接管旧安装；开发版按工作树隔离。
 /** @param {import('electron').App} app @param {NodeJS.ProcessEnv} [env] */
 function configureUserData(app, env = process.env) {
-  const explicit = bootstrap.selectActiveSpace(app, env) || env.AREAL_GUI_USER_DATA;
+  const explicit = env.AREAL_GUI_USER_DATA;
   if (explicit) app.setPath("userData", explicit);
   else if (!app.isPackaged) {
     const checkout = createHash("sha256")
