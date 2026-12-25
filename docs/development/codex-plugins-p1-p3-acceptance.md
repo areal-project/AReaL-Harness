@@ -81,14 +81,10 @@ make desktop-schemas
 pnpm --dir clients/gui typecheck
 pnpm --dir clients/gui run verify
 pnpm --dir clients/gui build
-node scripts/plugin-wire-smoke.mjs
-node scripts/plugin-cli-p1-smoke.mjs
-node clients/gui/scripts/plugin-p1-auth-smoke.mjs
-node clients/gui/scripts/plugin-p3-uploads-smoke.mjs
-AREAL_MCP_FORM_PROTOCOL=modern node clients/gui/scripts/plugin-p3-uploads-smoke.mjs
-node clients/gui/scripts/plugin-p1-p3-smoke.mjs
-node clients/gui/scripts/plugin-p3-extensions-smoke.mjs
+node scripts/plugin-smoke.mjs
+node scripts/plugin-p0-smoke.mjs
+pnpm --dir clients/gui run test:plugins
 python3 scripts/check-docs.py
 ```
 
-这些命令包含仍未通过的 schema Make 检查；不承诺当前环境全绿。所有剩余契约与真实环境证据完成后，才能关闭完整兼容声明。
+历史阶段专项脚本（`scripts/plugin-wire-smoke.mjs`、`scripts/plugin-cli-p1-smoke.mjs`、`clients/gui/scripts/plugin-p1-auth-smoke.mjs` 以及已归档的 P3 阶段脚本）保留于历史基线提交 `902bc57c6` 之前，已在后续脚本清理中退役，上述当前入口对应保留的插件回归覆盖。这些命令不承诺当前环境全绿；所有剩余契约与真实环境证据完成后，才能关闭完整兼容声明。

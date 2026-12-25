@@ -4,13 +4,16 @@
 1. package.json 脚本、Makefile、工作流与测试清单里写到的仓库文件必须存在。
 2. 开发与测试文档里用反引号写的仓库路径必须存在。
 3. clients/gui/scripts 与 scripts 下的脚本必须有可执行入口：被 package.json、Makefile、工作流、
-   vite.config.mts、.githooks、unittest discover 的测试或另一个有入口的脚本引用。
-   仅在 Markdown 文档或 test-manifest.json 中提及不构成有效入口。
+   vite.config.mts、.githooks、unittest discover 的测试（仅限显式导入/加载，不含临时夹具字面量）
+   或另一个有入口的脚本引用。仅在 Markdown 文档或 test-manifest.json 中提及不构成有效入口。
    没有入口的脚本不会被任何人运行，要么登记要么删除。
-   存量登记在 scripts/check-references-baseline.json，只减不增。
+   存量登记在 scripts/check-references-baseline.json 的 orphanScripts，只减不增。
+4. R-SCRIPT-001：scripts/ 与 clients/gui/scripts/ 顶层禁止新增独立 *-smoke.* / *-probe.* /
+   *-e2e.* / *-acceptance.* 脚本（即使已登记到 Makefile / package.json / test-manifest.json）。
+   存量登记在 scripts/check-references-baseline.json 的 standaloneSmokeAllowlist，只减不增。
 
     python3 scripts/check-references.py          # 检查
-    python3 scripts/check-references.py --write  # 删完孤儿脚本后收紧存量
+    python3 scripts/check-references.py --write  # 删完孤儿或存量独立脚本后收紧基线
 """
 
 import fnmatch
@@ -24,6 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "scripts/check-references-baseline.json"
 SCRIPT_DIRS = ("clients/gui/scripts/", "scripts/")
 SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".py", ".sh", ".ts", ".mts")
+DISCOVERED_PY_TEST_RE = re.compile(r"scripts/(?:tests|launcher-tests)/test_\w+\.py$")
+# R-SCRIPT-001：顶层独立 smoke/probe/e2e/acceptance 脚本禁止新增，统一收敛到 suites/。
+STANDALONE_SMOKE_RE = re.compile(
+    r"^(?:scripts|clients/gui/scripts)/[^/]+-(?:smoke|probe|e2e|acceptance)\.(?:mjs|cjs|js|mts|ts|py)$"
+)
 # 入口：仅包含真正会执行脚本的入口文件；文档与 test-manifest.json 不构成可执行入口。
 ENTRY_GLOBS = (
     "package.json",
@@ -55,8 +63,14 @@ PATH_TOKEN = re.compile(
 FILE_TOKEN = re.compile(
     r"(?<![\w/.-])((?:\.{0,2}/)?(?:[\w@.-]+/)*[\w@.*-]+\.(?:mjs|cjs|js|py|sh|ts|mts|json|toml|yml))\b"
 )
-PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+([A-Za-z_]\w*)\s+import|import\s+([A-Za-z_]\w*))")
-PY_LOAD_CALL = re.compile(r'\bload\(\s*["\']([\w-]+)["\']\s*\)')
+PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import|import\s+([A-Za-z_][\w.]*))")
+PY_LOAD_CALL = re.compile(
+    r'\bload\(\s*(?:["\'][\w-]+["\']\s*,\s*)?["\']([\w-]+(?:\.py)?)["\']\s*\)'
+)
+# 仅提取 Python 测试中锚定仓库根 / scripts 目录的可执行加载路径，避免 TemporaryDirectory 夹具字面量掩盖孤儿脚本。
+PY_TEST_ANCHORED_SCRIPT = re.compile(
+    r'(?:ROOT|SCRIPTS|Path\(__file__\)\.resolve\(\)\.parents\[\d+\]|Path\(__file__\)\.parent)\s*/\s*["\']((?:scripts/|clients/gui/scripts/)?[\w@./-]+\.(?:py|mjs|cjs|js|sh|ts|mts))["\']'
+)
 
 
 def tracked():
@@ -88,7 +102,39 @@ def matches(pattern, files, base):
     return found
 
 
+def _python_imports(text, base, files):
+    result = set()
+    for match in PY_IMPORT.finditer(text):
+        module = match.group(1) or match.group(2)
+        rel = module.replace(".", "/")
+        for candidate in (f"{base}/{rel}.py", f"scripts/{rel}.py", f"{rel}.py"):
+            if candidate in files:
+                result.add(candidate)
+    return result
+
+
+def python_test_references(path, files):
+    """Python 单元测试只追踪显式导入、load() 与锚定仓库路径的脚本执行，不扫描临时夹具字面量。"""
+    text = (ROOT / path).read_text(errors="replace")
+    base = str(Path(path).parent)
+    result = _python_imports(text, base, files)
+    for match in PY_LOAD_CALL.finditer(text):
+        name = match.group(1)
+        candidate = f"scripts/{name}" if name.endswith(".py") else f"scripts/{name}.py"
+        if candidate in files:
+            result.add(candidate)
+    for match in PY_TEST_ANCHORED_SCRIPT.finditer(text):
+        token = match.group(1).lstrip("./")
+        for candidate in (token, f"{base}/{token}", f"scripts/{token}"):
+            normalized = str(Path(candidate)).replace("\\", "/")
+            if normalized in files:
+                result.add(normalized)
+    return result
+
+
 def references(path, files):
+    if DISCOVERED_PY_TEST_RE.match(path):
+        return python_test_references(path, files)
     text = (ROOT / path).read_text(errors="replace")
     base = str(Path(path).parent)
     result = set()
@@ -99,25 +145,13 @@ def references(path, files):
             if any(ch in token for ch in "*?[") and "--test" not in line:
                 continue
             tokens.add(token)
-    prefixes = ("clients/gui/", "clients/gui/app/")
-    if path.startswith("scripts/tests/"):
-        prefixes = prefixes + ("scripts/",)
     for token in tokens:
         result |= matches(token, files, base)
         # package.json 的命令在包目录下运行；工作流和 Makefile 也常写 --dir 后的相对路径。
-        for prefix in prefixes:
+        for prefix in ("clients/gui/", "clients/gui/app/"):
             result |= matches(prefix + token.lstrip("./"), files, None)
     if path.endswith(".py"):
-        for match in PY_IMPORT.finditer(text):
-            module = match.group(1) or match.group(2)
-            for candidate in (f"{base}/{module}.py", f"scripts/{module}.py"):
-                if candidate in files:
-                    result.add(candidate)
-        if path.startswith(("scripts/tests/", "scripts/launcher-tests/")):
-            for match in PY_LOAD_CALL.finditer(text):
-                candidate = f"scripts/{match.group(1)}.py"
-                if candidate in files:
-                    result.add(candidate)
+        result |= _python_imports(text, base, files)
     return result
 
 
@@ -187,10 +221,8 @@ def orphan_scripts(files):
         and path.endswith(SCRIPT_SUFFIXES)
         and "/fixtures/" not in path  # 夹具是数据，由测试按目录读取
     ]
-    # Python 测试按目录发现：unittest discover 的目录下 test_*.py 本身即入口，其导入的脚本同样可达。
-    discovered = {
-        path for path in scripts if re.match(r"scripts/(tests|launcher-tests)/test_\w+\.py$", path)
-    }
+    # Python 测试按目录发现：unittest discover 的目录下 test_*.py 本身即入口，其显式导入/加载的脚本同样可达。
+    discovered = {path for path in scripts if DISCOVERED_PY_TEST_RE.match(path)}
     reachable, frontier = set(), set(discovered)
     for glob in ENTRY_GLOBS:
         for path in [p for p in files if fnmatch.fnmatch(p, glob)]:
@@ -205,17 +237,49 @@ def orphan_scripts(files):
     return sorted(set(scripts) - reachable)
 
 
+def standalone_smoke_scripts(files):
+    """列出 scripts/ 与 clients/gui/scripts/ 顶层所有独立 smoke/probe/e2e/acceptance 脚本。"""
+    return sorted(path for path in files if STANDALONE_SMOKE_RE.match(path))
+
+
+def check_standalone_smoke_scripts(files, allowed):
+    """R-SCRIPT-001：禁止新增顶层独立 smoke/probe/e2e/acceptance 脚本，存量白名单只减不增。"""
+    current = standalone_smoke_scripts(files)
+    allowed_set = set(allowed)
+    problems = [
+        f"{path}: 禁止新增独立 smoke/probe/e2e/acceptance 脚本（R-SCRIPT-001）；"
+        "请作为用例并入 suites/<domain>.suite.*"
+        for path in current
+        if path not in allowed_set
+    ]
+    stale = sorted(allowed_set - set(current))
+    if stale:
+        problems.append(
+            "存量 standaloneSmokeAllowlist 里的这些脚本已删除，请运行 --write 收紧："
+            + "、".join(stale)
+        )
+    return problems
+
+
 def main():
     files = set(tracked())
     problems = missing_entry_references(files) + missing_doc_paths(files)
     orphans = orphan_scripts(files)
+    standalone = standalone_smoke_scripts(files)
     if "--write" in sys.argv:
         BASELINE.write_text(
-            json.dumps({"orphanScripts": orphans}, ensure_ascii=False, indent=2) + "\n"
+            json.dumps(
+                {"orphanScripts": orphans, "standaloneSmokeAllowlist": standalone},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
         )
-        print(f"已记录 {len(orphans)} 个无入口脚本")
+        print(f"已记录 {len(orphans)} 个无入口脚本、{len(standalone)} 个存量独立冒烟/探针脚本")
         return 0
-    allowed = set(json.loads(BASELINE.read_text())["orphanScripts"]) if BASELINE.exists() else set()
+    baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
+    allowed = set(baseline.get("orphanScripts", []))
+    allowed_standalone = set(baseline.get("standaloneSmokeAllowlist", []))
     for path in orphans:
         if path not in allowed:
             problems.append(
@@ -226,9 +290,13 @@ def main():
         problems.append(
             "存量里的这些脚本已删除或已有入口，请运行 --write 收紧：" + "、".join(stale)
         )
+    problems.extend(check_standalone_smoke_scripts(files, allowed_standalone))
     for problem in problems:
         print(problem)
-    print(f"一致性检查：{len(problems)} 个问题；存量无入口脚本 {len(allowed & set(orphans))} 个")
+    print(
+        f"一致性检查：{len(problems)} 个问题；存量无入口脚本 {len(allowed & set(orphans))} 个；"
+        f"存量独立冒烟/探针脚本 {len(allowed_standalone & set(standalone))} 个"
+    )
     return 1 if problems else 0
 
 

@@ -35,8 +35,8 @@ cargo test -p areal-server trajectory::feedback --lib
 cargo build -p areal-cli
 cd clients/gui
 pnpm typecheck
-pnpm build
 pnpm test:feedback
+pnpm exec vp test run renderer/src/UserFeedback.test.tsx
 ```
 
-Interaction tests use the real Renderer build with an isolated desktop fixture and cover the UI boundary. Platform SQL, API and Web must be deployed together before installed clients can show the feature. Local acceptance does not establish production deployment, classification accuracy, or overall Harness improvement.
+`pnpm test:feedback` validates the `feedback` desktop command contract, while `renderer/src/UserFeedback.test.tsx` covers the interactive UI boundary: zero submissions while opening a downvote and editing the reason/analysis, and a single submission with the edited payload after explicit confirmation. Platform SQL, API and Web must be deployed together before installed clients can show the feature. Local acceptance does not establish production deployment, classification accuracy, or overall Harness improvement.

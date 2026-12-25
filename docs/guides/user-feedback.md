@@ -35,8 +35,8 @@ cargo test -p areal-server trajectory::feedback --lib
 cargo build -p areal-cli
 cd clients/gui
 pnpm typecheck
-pnpm build
 pnpm test:feedback
+pnpm exec vp test run renderer/src/UserFeedback.test.tsx
 ```
 
-交互测试使用真实 Renderer 构建和隔离桌面契约，验证 UI 边界。平台的 SQL、API 与 Web 必须同步部署后，已安装客户端才会显示入口。这些本地验收不证明生产部署完成，也不证明分类准确率或 Harness 整体能力提高。
+`pnpm test:feedback` 验证 `feedback` 桌面命令契约与参数校验；`renderer/src/UserFeedback.test.tsx` 覆盖点踩展开、编辑理由与分析期间零提交，以及显式点击“提交评价”后仅提交一次编辑载荷的组件交互。平台的 SQL、API 与 Web 必须同步部署后，已安装客户端才会显示入口。这些本地验收不证明生产部署完成，也不证明分类准确率或 Harness 整体能力提高。

@@ -103,6 +103,98 @@ class DocPathChecks(unittest.TestCase):
             ["clients/gui/scripts/test-manifest.json: 引用的文件不存在：scripts/missing-smoke.mjs"],
         )
 
+    def test_python_test_fixture_strings_do_not_mask_real_orphan_scripts(self):
+        files = {
+            self._write(
+                "scripts/tests/test_fixture_example.py",
+                (
+                    "from pathlib import Path\n"
+                    "def make_tmp(root):\n"
+                    '    (root / "scripts/docs-only-smoke.mjs").write_text("ok")\n'
+                    '    other = "clients/gui/scripts/mock-orphan.mjs"\n'
+                    '    real = Path(__file__).resolve().parents[1] / "real-cli.py"\n'
+                ),
+            ),
+            self._write("docs/guides/manual.md", "Run `node scripts/docs-only-smoke.mjs`.\n"),
+            self._write("scripts/docs-only-smoke.mjs", "console.log('orphan');\n"),
+            self._write("clients/gui/scripts/mock-orphan.mjs", "console.log('orphan');\n"),
+            self._write("scripts/real-cli.py", "print('reachable')\n"),
+        }
+        self.assertEqual(
+            checks.orphan_scripts(files),
+            [
+                "clients/gui/scripts/mock-orphan.mjs",
+                "scripts/docs-only-smoke.mjs",
+            ],
+        )
+
+    def test_r_script_001_blocks_new_registered_standalone_smoke_and_enforces_ratchet(self):
+        baseline_path = self.root / "scripts/check-references-baseline.json"
+        baseline_path.parent.mkdir(parents=True, exist_ok=True)
+        baseline_path.write_text(
+            json.dumps(
+                {
+                    "orphanScripts": [],
+                    "standaloneSmokeAllowlist": [
+                        "scripts/grandfathered-smoke.py",
+                        "clients/gui/scripts/grandfathered-probe.mjs",
+                    ],
+                }
+            )
+            + "\n"
+        )
+        # 1. 新增已登记的顶层独立 smoke 即使在 Makefile 有入口也必须失败。
+        files_with_new = {
+            self._write(
+                "Makefile",
+                (
+                    "smoke:\n"
+                    "\tpython3 scripts/grandfathered-smoke.py\n"
+                    "\tpython3 scripts/foo-smoke.py\n"
+                    "\tnode clients/gui/scripts/grandfathered-probe.mjs\n"
+                    "\tnode clients/gui/scripts/suites/chat.suite.mjs\n"
+                ),
+            ),
+            self._write("scripts/grandfathered-smoke.py", "print('legacy')\n"),
+            self._write("scripts/foo-smoke.py", "print('new standalone')\n"),
+            self._write("clients/gui/scripts/grandfathered-probe.mjs", "console.log('legacy')\n"),
+            self._write("clients/gui/scripts/suites/chat.suite.mjs", "console.log('suite')\n"),
+            "scripts/check-references-baseline.json",
+        }
+        self.assertEqual(checks.orphan_scripts(files_with_new), [])
+        with (
+            patch.object(checks, "BASELINE", baseline_path),
+            patch.object(checks, "tracked", return_value=sorted(files_with_new)),
+        ):
+            self.assertEqual(checks.main(), 1)
+        problems = checks.check_standalone_smoke_scripts(
+            files_with_new,
+            ["scripts/grandfathered-smoke.py", "clients/gui/scripts/grandfathered-probe.mjs"],
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("scripts/foo-smoke.py", problems[0])
+        self.assertIn("R-SCRIPT-001", problems[0])
+
+        # 2. 仅保留白名单存量 + suites/ 领域套件通过。
+        files_allowed = files_with_new - {"scripts/foo-smoke.py"}
+        self.assertEqual(
+            checks.check_standalone_smoke_scripts(
+                files_allowed,
+                ["scripts/grandfathered-smoke.py", "clients/gui/scripts/grandfathered-probe.mjs"],
+            ),
+            [],
+        )
+
+        # 3. 删除存量白名单文件但未收紧 standaloneSmokeAllowlist 必须报错。
+        files_removed = files_allowed - {"clients/gui/scripts/grandfathered-probe.mjs"}
+        stale_problems = checks.check_standalone_smoke_scripts(
+            files_removed,
+            ["scripts/grandfathered-smoke.py", "clients/gui/scripts/grandfathered-probe.mjs"],
+        )
+        self.assertEqual(len(stale_problems), 1)
+        self.assertIn("clients/gui/scripts/grandfathered-probe.mjs", stale_problems[0])
+        self.assertIn("--write", stale_problems[0])
+
 
 if __name__ == "__main__":
     unittest.main()
