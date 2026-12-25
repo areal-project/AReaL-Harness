@@ -37,6 +37,7 @@ mod read_errors;
 mod remote_state;
 mod schedule_admission;
 mod schedule_resources;
+pub mod schedule_store;
 mod server;
 mod service;
 mod service_run;

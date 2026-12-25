@@ -1,0 +1,331 @@
+use super::*;
+use areal_protocol::tasks::{Misfire, Overlap, ScheduleRule};
+
+fn scope() -> Scope<'static> {
+    Scope {
+        principal: "alice",
+        project: "project",
+        source: "local",
+        registration: "reg",
+        source_thread: None,
+    }
+}
+fn plan() -> ScheduleV2 {
+    ScheduleV2 {
+        version: 1,
+        rule: ScheduleRule::Interval {
+            anchor_at: 10,
+            interval_seconds: 10,
+        },
+        misfire: Misfire::Coalesce,
+        overlap: Overlap::Skip,
+    }
+}
+fn create() -> Change<'static> {
+    Change::Create {
+        title: "title",
+        objective: "objective",
+        schedule: &PLAN,
+        thread: Some("thread"),
+    }
+}
+static PLAN: std::sync::LazyLock<ScheduleV2> = std::sync::LazyLock::new(plan);
+fn setup() -> Result<(tempfile::TempDir, ScheduleStore)> {
+    let dir = tempfile::tempdir()?;
+    let mut s = ScheduleStore::open(dir.path(), "a".into())?;
+    s.write(&scope(), "t", "r", 0, create(), 10000)?;
+    Ok((dir, s))
+}
+fn number(s: &ScheduleStore, sql: &str) -> i64 {
+    s.db.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn hardened_receipt_before_cas_and_access_before_replay() -> Result<()> {
+    let (dir, mut s) = setup()?;
+    assert_eq!(dir.path().metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(
+        dir.path().join("schedules.db").metadata()?.mode() & 0o777,
+        0o600
+    );
+    for (name, value) in [
+        ("synchronous", 2),
+        ("trusted_schema", 0),
+        ("foreign_keys", 1),
+        ("application_id", 0x41524c53),
+        ("user_version", 1),
+    ] {
+        assert_eq!(number(&s, &format!("PRAGMA {name}")), value);
+    }
+    assert_eq!(
+        s.write(&scope(), "t", "r", 0, create(), 11000)?["revision"],
+        1
+    );
+    assert!(s.write(&scope(), "t", "r", 1, create(), 11000).is_err());
+    let bob = Scope {
+        principal: "bob",
+        ..scope()
+    };
+    assert!(s.write(&bob, "t", "r", 0, create(), 10000).is_err());
+    assert_eq!(s.demand()?, (1, true));
+    s.write(&bob, "other", "r", 0, create(), 10000)?;
+    assert_eq!(s.demand()?, (2, true));
+    assert!(
+        s.db.execute("UPDATE scheduled_tasks SET owner_principal='other'", [])
+            .is_err()
+    );
+    assert_eq!(
+        s.write(&scope(), "t", "stale", 0, Change::Pause(true), 10000)?["error"],
+        "revisionConflict"
+    );
+    assert_eq!(
+        number(&s, "SELECT paused FROM scheduled_tasks WHERE task_id='t'"),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn concurrent_claim_and_crash_before_first_dispatch() -> Result<()> {
+    let (dir, mut s) = setup()?;
+    let mut other = ScheduleStore::open(dir.path(), "a".into())?;
+    let barrier = std::sync::Barrier::new(2);
+    let ids = std::thread::scope(|ctx| {
+        let claim = |s: &mut ScheduleStore| {
+            barrier.wait();
+            s.claim("t", 10000, 10).unwrap()
+        };
+        let peer = &mut other;
+        let handle = ctx.spawn(move || claim(peer));
+        [claim(&mut s), handle.join().unwrap()]
+    });
+    let mut ids = ids.into_iter().flatten();
+    let run = ids.next().unwrap();
+    assert!(ids.next().is_none());
+    drop(s);
+    drop(other);
+    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    assert!(s.dispatch(&run, 10001)?.is_some());
+    assert!(s.dispatch(&run, 10002)?.is_none());
+    assert_eq!(
+        number(&s, "SELECT last_decision_seq FROM schedule_watermarks"),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn manual_stop_then_restart_never_dispatches_or_consumes_slot() -> Result<()> {
+    let (dir, mut s) = setup()?;
+    let manual = s.write(&scope(), "t", "manual", 1, Change::RunNow, 10000)?;
+    assert_eq!(number(&s, "SELECT count(*) FROM schedule_watermarks"), 0);
+    assert_eq!(number(&s, "SELECT next_run_at_s FROM scheduled_tasks"), 10);
+    assert_eq!(
+        s.write(&scope(), "t", "busy", 2, Change::RunNow, 10000)?["error"],
+        "activeRunExists"
+    );
+    let run = manual["runId"].as_str().unwrap();
+    s.write(
+        &scope(),
+        "t",
+        "stop",
+        2,
+        Change::Stop { expected_run: run },
+        10001,
+    )?;
+    drop(s);
+    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    assert!(s.dispatch(run, 10002)?.is_none());
+    let scheduled = s.claim("t", 10002, 10)?.unwrap();
+    assert_ne!(scheduled, run);
+    assert!(s.dispatch(&scheduled, 10003)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn busy_coalesces_and_keeps_first_deadline_across_restart() -> Result<()> {
+    let (dir, mut s) = setup()?;
+    let run = s.claim("t", 10000, 10)?.unwrap();
+    let a = s.dispatch(&run, 10000)?.unwrap();
+    s.observe(&a, Observation::ThreadBusy, 10000)?;
+    assert_eq!(s.claim("t", 30000, 10)?, Some(run.clone()));
+    assert_eq!(number(&s, "SELECT due_count FROM scheduled_task_runs"), 3);
+    drop(s);
+    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let b = s.dispatch(&run, 31000)?.unwrap();
+    assert!(s.observe(&a, Observation::ThreadBusy, 31000).is_err());
+    s.observe(&b, Observation::ThreadBusy, 31001)?;
+    assert_eq!(
+        number(&s, "SELECT hold_expires_at_ms FROM scheduled_task_runs"),
+        910000
+    );
+    assert!(s.dispatch(&run, 910000)?.is_none());
+    assert!(s.dispatch(&run, 32000)?.is_none());
+    assert_eq!(number(&s, "SELECT count(*) FROM active_runs"), 0);
+    Ok(())
+}
+
+#[test]
+fn deletion_waits_for_exited_leases_and_suppression_fails_closed() -> Result<()> {
+    let (_dir, mut s) = setup()?;
+    for change in [
+        "suppressed=1",
+        "suppressed=NULL,import_blocked=1",
+        "import_blocked=0,pending_request_id='pending'",
+    ] {
+        s.db.execute(
+            &format!("UPDATE project_schedule_controls SET {change}"),
+            [],
+        )?;
+        assert!(s.claim("t", 10000, 10)?.is_none());
+    }
+    assert!(s.demand()?.1);
+    s.db.execute(
+        "UPDATE project_schedule_controls SET pending_request_id=NULL",
+        [],
+    )?;
+    s.db.execute("UPDATE scheduled_tasks SET health_state='orphan'", [])?;
+    assert!(!s.demand()?.1);
+    s.db.execute("UPDATE scheduled_tasks SET health_state='healthy'", [])?;
+    let id = s.claim("t", 10000, 10)?.unwrap();
+    let a = s.dispatch(&id, 10000)?.unwrap();
+    s.write(&scope(), "t", "del", 1, Change::Delete, 10001)?;
+    assert!(s.observe(&a, Observation::ThreadBusy, 10002).is_err());
+    s.observe(&a, Observation::UnknownLive, 10002)?;
+    assert!(s.observe(&a, Observation::Running, 10003).is_err());
+    assert!(s.demand()?.1);
+    assert_eq!(
+        number(&s, "SELECT deleted_at_ms IS NULL FROM scheduled_tasks"),
+        1
+    );
+    s.observe(&a, Observation::LeasesExitedWithoutResult, 10004)?;
+    assert!(!s.demand()?.1);
+    assert_eq!(
+        number(&s, "SELECT deleted_at_ms FROM scheduled_tasks"),
+        10004
+    );
+    assert_eq!(
+        number(&s, "SELECT cancel_requested FROM scheduled_task_runs"),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn pruning_never_refunds_budget_or_rewinds_schedule() -> Result<()> {
+    let (_dir, mut s) = setup()?;
+    // 过渡：到 0.2.0 删，届时用已切换的累计预算夹具替代。
+    s.db.execute(
+        "UPDATE scheduled_tasks SET budget_scope='cumulative_legacy',token_budget=500",
+        [],
+    )?;
+    let id = s.claim("t", 10000, 10)?.unwrap();
+    let a = s.dispatch(&id, 10000)?.unwrap();
+    s.db.execute("INSERT INTO cleanup_refs(ref_id,task_id,run_id,registration_id,thread_id,eligible_after_ms,status) VALUES('ref','t',?,'reg','thread',0,'pending')",[id])?;
+    for i in 2..205 {
+        s.claim("t", 10000 * i, 10)?;
+    }
+    assert_eq!(
+        number(
+            &s,
+            "SELECT count(*) FROM scheduled_task_runs WHERE status='skipped_overlap'"
+        ),
+        200
+    );
+    s.observe(
+        &a,
+        Observation::Completed(&GoalUsage {
+            tokens_used: 390,
+            reserved_tokens: 10,
+            ..Default::default()
+        }),
+        11000,
+    )?;
+    assert_eq!(number(&s, "SELECT count(*) FROM scheduled_task_runs"), 200);
+    for table in [
+        "cleanup_refs",
+        "schedule_write_receipts",
+        "schedule_watermarks",
+        "task_usage_totals",
+    ] {
+        assert_eq!(number(&s, &format!("SELECT count(*) FROM {table}")), 1);
+    }
+    for (i, schedule) in [None, Some(&*PLAN)].into_iter().enumerate() {
+        s.write(
+            &scope(),
+            "t",
+            &i.to_string(),
+            i as i64 + 1,
+            Change::Edit {
+                title: "edit",
+                objective: "new",
+                model: None,
+                schedule,
+            },
+            1000,
+        )?;
+        assert_eq!(
+            number(&s, "SELECT next_run_at_s FROM scheduled_tasks"),
+            2050
+        );
+    }
+    assert!(s.claim("t", 2040000, 10)?.is_none());
+    let run = s.claim("t", 2050000, 10)?.unwrap();
+    let b = s.dispatch(&run, 2050000)?.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&b.frozen)?["tokenBudget"],
+        100
+    );
+    Ok(())
+}
+
+#[test]
+fn lost_cancel_reply_requires_authoritative_settlement() -> Result<()> {
+    let (dir, mut s) = setup()?;
+    let id = s.claim("t", 10000, 10)?.unwrap();
+    let a = s.dispatch(&id, 10000)?.unwrap();
+    s.write(
+        &scope(),
+        "t",
+        "stop",
+        1,
+        Change::Stop { expected_run: &id },
+        10001,
+    )?;
+    drop(s);
+    let mut s = ScheduleStore::open(dir.path(), "b".into())?;
+    let (new, request) = s.reconcile(&id)?;
+    assert_eq!(request.as_deref(), Some("stop"));
+    assert!(s.dispatch(&id, 10002)?.is_none());
+    assert!(s.observe(&a, Observation::Running, 10003).is_err());
+    s.observe(&new, Observation::UnknownLive, 10003)?;
+    assert_eq!(number(&s, "SELECT cancel_requested FROM active_runs"), 1);
+    s.observe(
+        &new,
+        Observation::CancelledAfterDrain(&GoalUsage::default()),
+        10004,
+    )?;
+    assert_eq!(number(&s, "SELECT count(*) FROM active_runs"), 0);
+    Ok(())
+}
+
+#[test]
+fn retry_after_exit_rechecks_project_controls_and_original_attempt() -> Result<()> {
+    let (_dir, mut s) = setup()?;
+    let run = s.claim("t", 10000, 10)?.unwrap();
+    let original = s.dispatch(&run, 10001)?.unwrap();
+    s.observe(&original, Observation::UnknownLive, 10002)?;
+    assert!(s.dispatch(&run, 10003)?.is_none());
+    s.db.execute("UPDATE project_schedule_controls SET suppressed=1", [])?;
+    s.observe(&original, Observation::NotAcceptedAfterExit, 10004)?;
+    assert!(s.dispatch(&run, 10005)?.is_none());
+    s.db.execute("UPDATE project_schedule_controls SET suppressed=0", [])?;
+    let next = s.dispatch(&run, 10006)?.unwrap();
+    assert_ne!(original.token, next.token);
+    assert_eq!(original.digest, next.digest);
+    assert!(
+        s.observe(&original, Observation::ThreadBusy, 10007)
+            .is_err()
+    );
+    Ok(())
+}

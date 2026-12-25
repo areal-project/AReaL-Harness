@@ -1,0 +1,281 @@
+//! 离线控制面底座。仅由持有 Host 锁的写者显式打开，不注册时钟。
+use anyhow::{Result, ensure};
+use areal_engine::schedule::{Plan, Recovery};
+use areal_protocol::{goals::GoalUsage, tasks::ScheduleV2};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
+};
+use uuid::Uuid;
+
+mod runs;
+pub use runs::{Attempt, Observation};
+#[cfg(test)]
+mod tests;
+
+pub struct ScheduleStore {
+    db: Connection,
+    generation: String,
+}
+
+/// 由 Host 验权后提供，不允许从请求正文反序列化。
+#[derive(Serialize)]
+pub struct Scope<'a> {
+    pub principal: &'a str,
+    pub project: &'a str,
+    pub source: &'a str,
+    pub registration: &'a str,
+    pub source_thread: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub enum Change<'a> {
+    Create {
+        title: &'a str,
+        objective: &'a str,
+        schedule: &'a ScheduleV2,
+        thread: Option<&'a str>,
+    },
+    Edit {
+        title: &'a str,
+        objective: &'a str,
+        model: Option<&'a Value>,
+        schedule: Option<&'a ScheduleV2>,
+    },
+    Pause(bool),
+    RunNow,
+    Stop {
+        expected_run: &'a str,
+    },
+    Delete,
+}
+
+impl Change<'_> {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "create",
+            Self::Edit { .. } => "update",
+            Self::Pause(_) => "toggle",
+            Self::RunNow => "runNow",
+            Self::Stop { .. } => "stopRun",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+fn commit(tx: Transaction<'_>) -> Result<()> {
+    ensure!(tx.execute("UPDATE meta SET value=value+1 WHERE key='global_seq'", [])? == 1);
+    tx.commit()?;
+    Ok(())
+}
+
+impl ScheduleStore {
+    pub fn open(host_dir: &Path, generation: String) -> Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(host_dir)?;
+        ensure!(host_dir.symlink_metadata()?.is_dir());
+        fs::set_permissions(host_dir, fs::Permissions::from_mode(0o700))?;
+        let path = host_dir.canonicalize()?.join("schedules.db");
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            match host_dir
+                .join(format!("schedules.db{suffix}"))
+                .symlink_metadata()
+            {
+                Ok(meta) => ensure!(
+                    meta.is_file() && meta.nlink() == 1,
+                    "unsafe schedule database"
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
+            .open(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        drop(file);
+        let mut db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )?;
+        let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if app == 0 && version == 0 {
+            ensure!(
+                db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r
+                    .get::<_, i64>(0))?
+                    == 0,
+                "foreign database"
+            );
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schedule_store/schema.sql"))?;
+            tx.execute_batch("PRAGMA application_id=0x41524C53; PRAGMA user_version=1;")?;
+            tx.commit()?;
+        } else {
+            ensure!(
+                (app, version) == (0x41524C53, 1),
+                "unsupported schedule database"
+            );
+        }
+        ensure!(db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))? == "wal");
+        Ok(Self { db, generation })
+    }
+
+    pub fn demand(&self) -> Result<(i64, bool)> {
+        Ok(self.db.query_row(
+            "SELECT CAST(value AS INTEGER),
+        EXISTS(SELECT 1 FROM eligible_tasks WHERE paused=0 AND next_run_at_s IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM active_runs)
+        OR EXISTS(SELECT 1 FROM project_schedule_controls WHERE pending_request_id IS NOT NULL)
+        FROM meta WHERE key='global_seq'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    pub fn write(
+        &mut self,
+        scope: &Scope<'_>,
+        task: &str,
+        request: &str,
+        expected: i64,
+        change: Change<'_>,
+        now_ms: i64,
+    ) -> Result<Value> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision=tx.query_row("SELECT revision,owner_principal=?2 AND logical_project_id=?3 AND source_id=?4
+          AND execution_registration_id=?5 AND source_thread_id IS ?6,delete_requested_at_ms IS NOT NULL
+          FROM scheduled_tasks WHERE task_id=?1",params![task,scope.principal,scope.project,scope.source,scope.registration,scope.source_thread],
+          |r|Ok((r.get::<_,i64>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?;
+        ensure!(
+            revision.map_or(
+                matches!(change, Change::Create { .. }),
+                |(_, allowed, _)| allowed
+            ),
+            "unauthorized"
+        );
+        let method = change.method();
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(scope, task, expected, &change))?)
+        );
+        if let Some((old,result))=tx.query_row("SELECT params_digest,result_json FROM schedule_write_receipts WHERE principal=? AND method=? AND request_id=?",
+            [scope.principal,method,request],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
+            ensure!(old==digest,"COMMAND_CONFLICT");
+            return Ok(serde_json::from_str(&result)?)
+        }
+        let now = now_ms.div_euclid(1000);
+        let result = if revision.map_or(0, |r| r.0) != expected
+            || revision.is_some_and(|r| r.2)
+            || (revision.is_some() && matches!(change, Change::Create { .. }))
+        {
+            json!({"error":"revisionConflict"})
+        } else {
+            let mut result = json!({"revision":expected+1});
+            match change {
+                Change::Create {
+                    title,
+                    objective,
+                    schedule,
+                    thread,
+                } => {
+                    let next = Plan::versioned(schedule)?.next(now, &mut vec![])?;
+                    tx.execute("INSERT INTO project_schedule_controls(project_id,updated_at_ms) VALUES(?,?) ON CONFLICT(project_id) DO NOTHING",params![scope.project,now_ms])?;
+                    tx.execute("INSERT INTO scheduled_tasks(task_id,owner_principal,source_id,scope_kind,logical_project_id,execution_registration_id,source_thread_id,
+                    title,objective,schedule_json,next_run_at_s,created_at_ms,updated_at_ms,delivery_mode,bound_thread_id)
+                    VALUES(?,?,?,'project',?,?,?,?,?,?,?,?,?,?,?)",params![task,scope.principal,scope.source,scope.project,scope.registration,scope.source_thread,
+                    title,objective,serde_json::to_string(schedule)?,next,now_ms,now_ms,if thread.is_some(){"thread"}else{"new_thread"},thread])?;
+                    tx.execute(
+                        "INSERT INTO task_usage_totals(task_id,updated_at_ms) VALUES(?,?)",
+                        params![task, now_ms],
+                    )?;
+                }
+                Change::Edit {
+                    title,
+                    objective,
+                    model,
+                    schedule,
+                } => {
+                    if let Some(schedule) = schedule {
+                        let watermark=tx.query_row("SELECT last_decided_through_s FROM schedule_watermarks WHERE task_id=?",[task],|r|r.get(0)).optional()?.flatten();
+                        let next = Plan::versioned(schedule)?.reschedule(now, watermark)?;
+                        tx.execute("UPDATE scheduled_tasks SET schedule_json=?,next_run_at_s=? WHERE task_id=?",params![serde_json::to_string(schedule)?,next,task])?;
+                    }
+                    tx.execute("UPDATE scheduled_tasks SET title=?,objective=?,model_json=? WHERE task_id=?",params![title,objective,model.map(Value::to_string),task])?;
+                }
+                Change::Pause(paused) => {
+                    tx.execute(
+                        "UPDATE scheduled_tasks SET paused=? WHERE task_id=?",
+                        params![paused, task],
+                    )?;
+                }
+                Change::RunNow => {
+                    result = if runs::active(&tx, task)?.is_some() {
+                        json!({"error":"activeRunExists"})
+                    } else if !runs::eligible(&tx, task)? {
+                        json!({"error":"blocked"})
+                    } else {
+                        json!({"revision":expected+1,"runId":runs::insert(&tx,task,&self.generation,now_ms,None,"pending")?})
+                    };
+                }
+                Change::Stop { expected_run } => {
+                    if !runs::cancel(&tx, task, expected_run, request, now_ms)? {
+                        result = json!({"error":"runConflict"});
+                    }
+                }
+                Change::Delete => {
+                    if let Some((id, _)) = runs::active(&tx, task)? {
+                        runs::cancel(&tx, task, &id, request, now_ms)?;
+                    }
+                    tx.execute(
+                        "UPDATE scheduled_tasks SET delete_requested_at_ms=? WHERE task_id=?",
+                        params![now_ms, task],
+                    )?;
+                    runs::finish_delete(&tx, task, now_ms)?;
+                }
+            }
+            if revision.is_some() && result.get("error").is_none() {
+                tx.execute("UPDATE scheduled_tasks SET revision=revision+1,updated_at_ms=? WHERE task_id=?",params![now_ms,task])?;
+            }
+            result
+        };
+        tx.execute(
+            "INSERT INTO schedule_write_receipts VALUES(?,?,?,?,?,?,?,?)",
+            params![
+                scope.principal,
+                method,
+                request,
+                digest,
+                task,
+                if result.get("error").is_some() {
+                    "rejected"
+                } else {
+                    "completed"
+                },
+                result.to_string(),
+                now_ms
+            ],
+        )?;
+        commit(tx)?;
+        Ok(result)
+    }
+}
