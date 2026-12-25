@@ -366,9 +366,6 @@ capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
 
-lazy-mcp-compare: ## MCP 按需加载关/开真实模型对照（用本机模型凭据，状态全在 --out）；ARGS='--repeats 3 --out <目录>'
-	python3 scripts/lazy-mcp-compare.py $(ARGS)
-
 .PHONY: examples-desktop-api desktop-schemas desktop-schema-check package
 examples-desktop-api: $(CORE_BUILD_DEP) sdk-build ## 真实 Core/Runtime 的桌面 API 与 CLI 确定性验收
 	node examples/desktop-api/run.mjs --all

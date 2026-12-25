@@ -20,10 +20,10 @@ You can also add `https://github.com/heptameta/heptabase-agent-plugins.git` as a
 
 ## Verify the local adapters
 
-From the repository root, run the isolated source acceptance suite with an explicitly deployed Core binary:
+From the repository root, run the isolated plugin acceptance suite:
 
 ```sh
-AREAL_CORE_BIN=/absolute/path/to/areal node clients/gui/scripts/plugin-ecosystem-smoke.mjs
+pnpm --dir clients/gui run test:plugins
 ```
 
-The suite uses a deterministic loopback model and a controlled local browser page. It records GUI installation, selected Skill content at the model boundary, Core tool results, browser effects, and the existing official Creator Runtime flow. It does not run physical native input, real providers, or installed packages. The manifest lists stale reference and UNKNOWN scenarios that this combined path does not cover.
+The suite uses deterministic fixtures and an isolated Core/Electron environment. It does not run physical native input, real providers, or installed packages.

@@ -513,7 +513,7 @@ GUI 服务的窄命令 `trajectory` 支持 `{operation:"status"}`、`{operation:
 
 错误级事件拥有 `incidentId`，并触发即时资源样本。每次导出为每个保留运行提取最近错误及其前 24、后 7 条已记录事件，保存到 `incident`。`windowTruncated` 表示窗口外仍有事件，`rotationGap` 表示发生过日志轮转；现场由仍保留的日志派生，无法保证轮转后仍保留全部故障历史。缺失、非法记录与读取预算限制仍由报告的 `incomplete/omissions` 表达。
 
-本机反馈沿用 `bugReport.prepare` 冻结这份上下文，并将 operation、parent、incident、run 和 request 身份一致替换成报告内别名。预览、保存和导出引用同一份冻结数据；诊断默认不附带，联系方式不采集。接口没有增加 Renderer 任意写日志或读取文件的能力。测试入口为 `test:observability` 与 `test:observability-desktop`。
+本机反馈沿用 `bugReport.prepare` 冻结这份上下文，并将 operation、parent、incident、run 和 request 身份一致替换成报告内别名。预览、保存和导出引用同一份冻结数据；诊断默认不附带，联系方式不采集。接口没有增加 Renderer 任意写日志或读取文件的能力。测试入口为 `test:observability`。
 
 本机诊断包的 `schemaVersion: 1` 事件新增 `type/component: model-configuration`，不改变供应商命令契约。`phase` 为 `read-proof/apply/refresh-catalog`，`outcome` 为 `started/ok/failed`，附 `durationMs`、项目/代际别名与可选 `requestId`；失败附白名单 `code/reason`，未知值归为 `OTHER`，不附异常正文、配置或凭据。反馈附件再次将请求身份转为报告内别名。旧事件继续可读；读取器应忽略未知事件类型和新增字段。RPC 阶段成功不等同于完整应用成功。
 

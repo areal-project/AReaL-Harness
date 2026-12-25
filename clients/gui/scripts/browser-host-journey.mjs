@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { withBrowserCandidate } from "../../../scripts/shared-host-schedule-smoke.mjs";
 
 export async function browserHostJourney() {
@@ -179,4 +181,8 @@ export async function browserHostJourney() {
       );
     },
   });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await browserHostJourney();
 }

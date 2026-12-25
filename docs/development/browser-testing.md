@@ -12,9 +12,9 @@ B-21–B-23 须通过公开 Core/GUI 路径，使用两个 Workspace 和合成�
 
 B-04 同页读取在 `make build`、`make gui-install`、`make gui-build` 后运行 `pnpm --dir clients/gui test:browser-attach`。隔离 Electron 夹具使用合成网页和本地确定性模型，记录真实 Core 工具 callId、原生 WebContents 身份、JS/Form/scroll 状态、网页请求计数以及截图。B-05 跨会话与人工控制拒绝由 `test:browser-contracts` 覆盖。Core 对其他 socket 的伪造回执和 B-06 宿主连接退出后的拒绝使用 `cargo test -p areal-app-server --test browser_attach`。这些入口使用源码产物。
 
-同一验收层使用 `node clients/gui/scripts/browser-evidence-smoke.mjs` 检查 B-07/B-08/B-09：部分观察后仍有效的 Ref、重复同名元素替换与 Frame 导航后的旧 Ref、iframe/Shadow 覆盖、语义状态和父节点关联、预算截断。脚本单独验证根页面/Frame/Shadow/明文敏感信息/跨源 Frame 的截图拒绝，检查截图期间视口变化与超大原生 PNG，并记录实际请求了哪种原生观察表面；随后验证模型图像输入、GUI 中的 Core 媒体回取及跨 Thread Blob 拒绝。仅脚本实际通过且保存运行清单时才能认定对应场景通过。
+同一验收层使用 `node clients/gui/scripts/browser-annotation-smoke.mjs` 检查 B-07/B-08/B-09：部分观察后仍有效的 Ref、重复同名元素替换与 Frame 导航后的旧 Ref、iframe/Shadow 覆盖、语义状态和父节点关联、预算截断。脚本单独验证根页面/Frame/Shadow/明文敏感信息/跨源 Frame 的截图拒绝，检查截图期间视口变化与超大原生 PNG，并记录实际请求了哪种原生观察表面；随后验证模型图像输入、GUI 中的 Core 媒体回取及跨 Thread Blob 拒绝。仅脚本实际通过且保存运行清单时才能认定对应场景通过。
 
-B1 原生控件验收入口为 `node clients/gui/scripts/browser-actions-smoke.mjs b1`。它通过公开 Core 工具调用、真实审批 UI、原生页面和独立站点事件计数验证滚动加载 sentinel 与新观察、hover、有序不透明选项身份、同值替换、重排/类型/视口失效、disabled/重复值/多选控件、checkbox true/no-op/false、disabled 状态等待、已确认批量前缀和去重，以及接管期间 select ACK 丢失。选定成功场景保留审批面板 PNG 与独立原生 WebContents PNG，并绑定原 Core call、Page、Ref 和准备计划。Main 未捕获错误从 bootstrap 记录到自然退出。runner 保留私有服务身份，核对自有 Electron、adapter 和 Core 清理。相同命令加 `AREAL_BROWSER_B1_PUBLIC=1` 使用合成公网主机名，证明未声明的 scroll、hover、select 和 checkbox 仍要求人工接管。fixture 对话框响应和解析映射是明确替代边界。源码测试不证明真实供应商、物理输入、签名安装包或其他 OS。运行前通过 `AREAL_CORE_BIN` 指定已核对且不可变的候选产物。
+B1 原生控件验收入口为 `node clients/gui/scripts/browser-command-audit.mjs`。它通过公开 Core 工具调用、真实审批 UI、原生页面和独立站点事件计数验证滚动加载 sentinel 与新观察、hover、有序不透明选项身份、同值替换、重排/类型/视口失效、disabled/重复值/多选控件、checkbox true/no-op/false、disabled 状态等待、已确认批量前缀和去重，以及接管期间 select ACK 丢失。选定成功场景保留审批面板 PNG 与独立原生 WebContents PNG，并绑定原 Core call、Page、Ref 和准备计划。Main 未捕获错误从 bootstrap 记录到自然退出。runner 保留私有服务身份，核对自有 Electron、adapter 和 Core 清理。相同命令加 `AREAL_BROWSER_B1_PUBLIC=1` 使用合成公网主机名，证明未声明的 scroll、hover、select 和 checkbox 仍要求人工接管。fixture 对话框响应和解析映射是明确替代边界。源码测试不证明真实供应商、物理输入、签名安装包或其他 OS。运行前通过 `AREAL_CORE_BIN` 指定已核对且不可变的候选产物。
 
 相同 B1 命令加 `AREAL_BROWSER_B1_PRIVACY=1` 聚焦验证动作回执隐私。页面 change handler 将合成私密字段值写入选中 OPTION 的 value/label。直接选择和批量选择必须保留 confirmed 输入与 `stateMatched:false`，而动作回执、Core 历史、模型收到结果和保留的批量回执不能包含该值。独立原生读数和站点计数确认一次选择、一组 input/change；普通 Notes 字段回显还经公开 observe 验证既有选项隐私过滤。
 
@@ -146,7 +146,7 @@ node clients/gui/scripts/browser-evidence.mjs B-04.same-page,B-05.forged-receipt
 
 现有可用入口包括 `make gui-smoke`、`pnpm --dir clients/gui run test:architecture`、`pnpm --dir clients/gui run test:composer`、GUI typecheck与verify；详见GUI指南。Browser 专用脚本见本页所列入口；不得假设存在未公布的 `test:browser` 命令。
 
-`pnpm --dir clients/gui run test:browser-annotations` 验证可信 GUI 人工批注：冻结同一原生页面，点选两个元素，确认后以独立 Composer 附件保留正文，跨聊天隔离与恢复，空白说明阻止发送，上传拒绝保留后显式重试，以及重载 Renderer 后从 Core 历史重建消息。比较 Composer 裁图与模型收到的 PNG 字节哈希，证明图片与说明均经过既有 Core 通道。合成输入法 Enter 事件仅覆盖组合态保护，不替代真人中文输入；本地模型与可信 GUI 的站点导航不构成真实供应商或物理焦点验收；可设置 `AREAL_GUI_EXECUTABLE` 使用隔离安装包。跨源截图隐私边界另运行 `node clients/gui/scripts/browser-frame-origin-smoke.mjs oopif`。
+`pnpm --dir clients/gui run test:browser-annotations` 验证可信 GUI 人工批注：冻结同一原生页面，点选两个元素，确认后以独立 Composer 附件保留正文，跨聊天隔离与恢复，空白说明阻止发送，上传拒绝保留后显式重试，以及重载 Renderer 后从 Core 历史重建消息。比较 Composer 裁图与模型收到的 PNG 字节哈希，证明图片与说明均经过既有 Core 通道。合成输入法 Enter 事件仅覆盖组合态保护，不替代真人中文输入；本地模型与可信 GUI 的站点导航不构成真实供应商或物理焦点验收；可设置 `AREAL_GUI_EXECUTABLE` 使用隔离安装包。跨源截图隐私边界另运行 `node clients/gui/scripts/browser-host-journey.mjs`。
 
 文档与类型变更同时运行当前仓库要求的检查。原始设计交付仅做产物结构校验，没有运行仓库测试、真实 Electron 或安装版，不能作为发布证据；实际 R0 运行按下面的独立入口留证。
 
@@ -167,7 +167,7 @@ pnpm --dir clients/gui run test:browser-feasibility
 
 ## 人工跨源 Frame 切片
 
-`node clients/gui/scripts/browser-frame-origin-smoke.mjs oopif boundaries` 使用真实 Core、独立 adapter、同一 Native 页面、确定性模型和两个本地 Origin。`same-process` 参数覆盖同进程跨源；实际进程身份与 FrameTree 区分 OOPIF，不能只看端口。覆盖显式重载、Main 确认取消与迟到失效、父页面借权拒绝、站点严格策略、全图敏感/瞬时变化/隔离上下文失败拒绝、Agent 截图拒绝、原 Thread 裁图 Blob 与模型 SHA、撤销销毁、标注隐藏保留同一 Native、普通关闭预览及随后切 Thread（不打开新预览）销毁旧授权、无效截图凭据拒绝保留，以及跨 Thread 隔离。Main 对话框由夹具对精确 Origin 回答，不算真人确认。以 `AREAL_CORE_BIN` 指定已冻结 Core；保存 fixture/源码散列、调用身份、图片与停止回执。
+`node clients/gui/scripts/browser-host-journey.mjs` 使用真实 Core、独立 adapter、同一 Native 页面、确定性模型和两个本地 Origin。`same-process` 参数覆盖同进程跨源；实际进程身份与 FrameTree 区分 OOPIF，不能只看端口。覆盖显式重载、Main 确认取消与迟到失效、父页面借权拒绝、站点严格策略、全图敏感/瞬时变化/隔离上下文失败拒绝、Agent 截图拒绝、原 Thread 裁图 Blob 与模型 SHA、撤销销毁、标注隐藏保留同一 Native、普通关闭预览及随后切 Thread（不打开新预览）销毁旧授权、无效截图凭据拒绝保留，以及跨 Thread 隔离。Main 对话框由夹具对精确 Origin 回答，不算真人确认。以 `AREAL_CORE_BIN` 指定已冻结 Core；保存 fixture/源码散列、调用身份、图片与停止回执。
 
 共享 Profile 和 Chrome 导入包另外使用合成数据的真实 Electron 验收。记录两个独立进程、相同隔离 userData、不同项目/聊天以及 defaultSession/另一分区的隔离事实。导入验收不得读取个人 Chrome 或真实钥匙串；用受控源资料、数据库和密钥注入验证字节、计数、取消及临时窗口释放。
 

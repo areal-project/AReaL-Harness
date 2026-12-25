@@ -564,16 +564,6 @@ export OTEL_BACKEND_B_LOGS_ENDPOINT=https://backend-b.example/custom/logs
 
 Harness 的 `uploaded` 只证明直接接收端 Collector 已 ACK，不证明所有最终后端已存储。末端状态由 Collector 队列指标和各接收端确认；不要把多跳 OTLP 宣称为跨后端原子提交或零丢失。上述行为遵循 [OTLP 多目的地建议](https://opentelemetry.io/docs/specs/otlp/#multi-destination-exporting)与 [Collector 持久队列](https://opentelemetry.io/docs/collector/resiliency/)。
 
-可用仓库的有界本地互通检查验证官方实现。先从固定 release 下载当前平台归档；脚本不自动下载或安装，启动前验证 pins 中的 SHA256：
-
-```sh
-AREAL_OTELCOL_ARCHIVE=/absolute/otelcol-contrib_0.143.0_darwin_arm64.tar.gz \
-AREAL_COLLECTOR_SMOKE_OUTPUT=/absolute/collector-evidence \
-  node scripts/trajectory-collector-smoke.mjs
-```
-
-该检查使用隔离 Core、真实本地模型与官方 Collector；两个中立 HTTP 接收端分别正常接收和返回 503，正常后端先收齐、Agent 返回后再强杀/重启 Collector，验证故障后端从持久队列补传。入站保持 Harness 原生 protobuf，经只保存字节的回环代理取证；Collector 用标准 OTLP JSON 编码输出，以核对两端完整资源、事件身份、序号清单和实际模型请求 SHA256。输出目录可保存原始 protobuf、实际模型请求和回读内容，不包含真实用户凭据。此检查独立运行，不要求普通构建安装 Collector。
-
 ## OpenTelemetry 轨迹上报
 
 Core 使用开源 OpenTelemetry SDK，通过标准 OTLP HTTP/protobuf 导出 Traces 和 Events/Logs。未配置 endpoint 时不启用，上报失败不改变 Turn 结果。配置在 Core 启动时读取，修改后需重启服务。

@@ -120,8 +120,6 @@ TUI headers and Web show YOLO/ASK_PERMISSIONS and Core remains authoritative. TU
 
 `/quit` followed by Enter exits from the input or when entered as the complete filter in a picker. A `/` typed from navigation or history focuses the input. Ctrl-Q remains available in all dialogs. When disconnected, awaiting a restored snapshot, or awaiting submission confirmation, Ctrl-C asks you to inspect the status; Ctrl-Q still explicitly exits. Exiting a shared TUI leaves Core and its background tasks running.
 
-`AREAL_TEST_BIN=/absolute/fixed-slot/areal python3 scripts/tui-recovery-smoke.py` uses isolated Core/Runtime, a real PTY, and a local model to verify environment credential recovery, cancellation, and exit. It retains terminal screens and a report. It makes no real provider calls and does not modify user configuration.
-
 Subtask lists are paginated; TUI `/more` loads later records. Waiting or disconnecting does not replay child execution, and Core owns cancellation. Manual `/spawn` defaults to read-only analysis. Submit development requests through the ordinary prompt so the coordinator can declare modification and delivery intent.
 
 `--prompt` emits only the current Turn's text, writes Thread ID to stderr and exits nonzero on failure. It skips TUI preferences. See [appearance configuration](configuration.en.md#tui).
@@ -231,8 +229,6 @@ areal cloud status JOB_ID
 areal cloud result TASK_ID
 areal cloud artifact TASK_ID artifact.json --output ./artifact.json
 ```
-
-Run `node scripts/cloud-task-smoke.mjs` locally to exercise the current CLI build against an isolated HTTP protocol fixture. It checks waiting, background acceptance, status/results, artifact downloads, failed outcomes, and no replay after an unknown submission. It does not validate a real Arena deployment, sandbox, or model.
 
 The token file contains only the raw token and must have Unix permissions `0600` or stricter. `AREAL_CLOUD_TOKEN` is also supported; there is no token argument that would expose it in process arguments. `--url` and `--token-file` override environment variables. GUI credentials use separate system-encrypted storage and are not exported to the CLI.
 

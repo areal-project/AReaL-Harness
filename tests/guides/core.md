@@ -18,7 +18,7 @@
 2. 协议生成物：`make host-protocol-fast`（或 `python3 scripts/generate-host-protocol.py --check`）。仅在改动 `schemas/areal-host-protocol-v1.json`、`desktop-contract` 或 Host wire 方法时必跑，无需在无关轮次重复执行。
 3. 契约：`pnpm --dir clients/gui test:host-protocol-conformance`、`test:host-client`。
 4. 真实进程冒烟（隔离 home，确定性模型）：
-   - `node scripts/shared-host-smoke.mjs`、`shared-host-schedule-smoke.mjs`
+   - `node scripts/local-service-smoke.mjs`、`node scripts/shared-host-schedule-smoke.mjs`
    - `pnpm --dir clients/gui test:web-journeys`：隔离 Host/Core、网页配对、发送、原请求查询和 Host 停止。
    - `pnpm --dir clients/gui test:host-seed-copy`；需要真实数据形状时用 `seed-host-copy.mjs` 从 `~/.areal` 只读复制到临时目录。
 5. 收尾：`cargo fmt -p <crate> -- --check`、`make check-changed`（显式 `CI_BASE`）。

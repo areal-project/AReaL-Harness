@@ -823,7 +823,7 @@ describe("no-raw-chromium-launch", () => {
       ).status,
     ).toBe(0);
   });
-  test.each(["ux-journeys.mjs", "layout-shift-audit.mjs"])(
+  test.each(["ux-journeys.mjs", "ui-audit-probe.mjs"])(
     "rejects even the first raw launch in %s",
     (file) => {
       const check = (src: string) => lint("no-raw-chromium-launch", src, "scripts/" + file).status;

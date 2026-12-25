@@ -35,11 +35,7 @@ Explicitly select `AREAL_CORE_SANDBOX_PROFILE=native` before starting the GUI, o
 
 `--runtime-max-processes` sets the Runtime active-process limit shared by ancestor and child Scopes in this service. It defaults to `16` and accepts integers in `1..4294967295`. The value is part of service configuration identity: `ensure` does not silently reuse a service with a different capacity; restart safely after work settles. It is independent of Core `max_active_turns` and does not increase Goal time or usage budgets.
 
-The model-free capacity regression is `python3 scripts/runtime-capacity-smoke.py --bin-dir target/debug`: the underlying `areal-runtime` default capacity rejects a fifth concurrent process, while an explicit capacity of 32 allows six child Scopes to run concurrently and clean up. The test defaults to the native sandbox; `--sandbox-profile` explicitly selects the deployment profile under test, with no automatic fallback.
-
 `--runtime-output-bytes` independently sets cumulative output for the deployment and descendant Scopes (at least `--command-output-bytes`, at most 16 GiB). The default is `max(512 MiB, command_output_bytes)`. To retain the previous limit, explicitly set both options to the same value. It does not increase the per-command output cap or retained-output window. `--runtime-max-operations` controls retained operations for the Runtime lifetime, defaulting to 4096 and accepting positive integers up to 4294967295. Completed operations remain for deduplication/query and are not reclaimed when children finish. Both settings enter service identity. A long task may explicitly use `--command-output-bytes 67108864 --runtime-output-bytes 1073741824 --runtime-max-operations 65536` while monitoring cumulative usage. The Runtime file helper produces bounded image previews. Only its JSON/base64 response counts toward cumulative output.
-
-Use `python3 scripts/runtime-output-smoke.py --bin-dir target/debug` to verify preserved per-process caps, cumulative charging across commands, and uncharged retained-output replay; sandbox options match the process-capacity regression.
 
 `status` and `stop` select the current workspace by default; use `--workspace`, `--data-dir`, or `--instance` to disambiguate. `restart` resolves the desired deployment from the current workspace and the same local options as `ensure`; pass the original custom configuration/permission options when needed. It preserves history and refuses outstanding work unless `--cancel` is explicit.
 
@@ -206,7 +202,7 @@ A private single-attempt replacement receipt is persisted before spawn, and Host
 
 Desktop must also check its lifecycle intent, project/client ownership and closing state before dispatch and before publishing the replacement. Restore uses authoritative snapshots and original request receipts without replaying interrupted model/tool/turn work. Existing Core startup pauses interrupted Goals, queues and workers and marks uncertain effects UNKNOWN; already-authorized unstarted schedules and future configured triggers keep their existing semantics. Ordinary ensure/restart contracts are unchanged.
 
-The deterministic cross-process regression is `AREAL_TEST_BIN_DIR=/absolute/bin node scripts/local-service-recovery-smoke.mjs`; it uses isolated state and a local model fixture, never a user profile or real provider.
+The deterministic cross-process regression is `node scripts/local-service-smoke.mjs`; it uses isolated state and a local model fixture, never a user profile or real provider.
 
 ## Web and Desktop integration
 

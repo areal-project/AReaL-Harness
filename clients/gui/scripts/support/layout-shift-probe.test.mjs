@@ -184,7 +184,7 @@ test("recording manifest keeps layout and both motion modes for audit:video", (t
   );
 });
 
-test("both compare CLIs preserve stdout and pair inputs with offline QA output", (t) => {
+test("compare CLI preserves stdout and pairs inputs with offline QA output", (t) => {
   if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("requires ffmpeg");
   const dir = mkdtempSync(join(tmpdir(), "compare-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -199,7 +199,7 @@ test("both compare CLIs preserve stdout and pair inputs with offline QA output",
     "color=size=32x32:duration=0.2",
     input,
   ]);
-  for (const script of ["layout-shift-audit", "ui-audit-probe"]) {
+  for (const script of ["ui-audit-probe"]) {
     const outDir = join(dir, script);
     const qa = join(outDir, "qa");
     const stdout = execFileSync(

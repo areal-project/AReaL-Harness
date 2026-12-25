@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """脚本、清单、CI、文档之间的名字一致性检查。
 
-1. package.json 脚本、Makefile、工作流里写到的仓库文件必须存在。
+1. package.json 脚本、Makefile、工作流与测试清单里写到的仓库文件必须存在。
 2. 开发与测试文档里用反引号写的仓库路径必须存在。
-3. clients/gui/scripts 与 scripts 下的脚本必须有入口：被 package.json、Makefile、工作流、
-   测试清单引用，或被另一个有入口的脚本引用。没有入口的脚本不会被任何人运行，要么登记要么删除。
+3. clients/gui/scripts 与 scripts 下的脚本必须有可执行入口：被 package.json、Makefile、工作流、
+   vite.config.mts、.githooks、unittest discover 的测试或另一个有入口的脚本引用。
+   仅在 Markdown 文档或 test-manifest.json 中提及不构成有效入口。
+   没有入口的脚本不会被任何人运行，要么登记要么删除。
    存量登记在 scripts/check-references-baseline.json，只减不增。
 
     python3 scripts/check-references.py          # 检查
@@ -21,8 +23,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "scripts/check-references-baseline.json"
 SCRIPT_DIRS = ("clients/gui/scripts/", "scripts/")
-SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".py", ".sh", ".ts")
-# 入口：这些文件本身就是“有人会运行”的地方。
+SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".py", ".sh", ".ts", ".mts")
+# 入口：仅包含真正会执行脚本的入口文件；文档与 test-manifest.json 不构成可执行入口。
 ENTRY_GLOBS = (
     "package.json",
     "clients/gui/package.json",
@@ -30,17 +32,13 @@ ENTRY_GLOBS = (
     "services/*/package.json",
     "Makefile",
     ".github/workflows/*.yml",
-    "clients/gui/scripts/test-manifest.json",
     "clients/gui/vite.config.mts",
     ".githooks/*",
-    # 使用指南与开发文档里写明手动运行的工具也算有入口。
-    "docs/guides/*.md",
-    "docs/api/*.md",
-    "examples/*/README*.md",
-    "docs/development/*.md",
-    "tests/guides/*.md",
-    "clients/gui/README*.md",
-    "docs/benchmarks/reports/*.md",
+)
+# 仍校验文件存在性的额外清单文件（不赋予可执行入口资格）。
+MANIFEST_REF_GLOBS = (
+    "clients/gui/packages/*/package.json",
+    "clients/gui/scripts/test-manifest.json",
 )
 # 只检查这些文档里的反引号路径：Agent 按它们找文件，断了就会走错。
 DOC_GLOBS = (
@@ -52,11 +50,13 @@ DOC_GLOBS = (
     ".agents/skills/*/SKILL.md",
 )
 PATH_TOKEN = re.compile(
-    r"`((?:\.?[\w@.-]+/)+[\w@.*-]+\.(?:mjs|cjs|js|ts|tsx|py|sh|rs|md|json|toml|yml|css))`"
+    r"`((?:\.?[\w@.-]+/)+[\w@.*-]+\.(?:mjs|cjs|js|ts|mts|tsx|py|sh|rs|md|json|toml|yml|css))`"
 )
 FILE_TOKEN = re.compile(
-    r"(?<![\w/.-])((?:\.{0,2}/)?(?:[\w@.-]+/)*[\w@.*-]+\.(?:mjs|cjs|js|py|sh|ts|json|toml|yml))\b"
+    r"(?<![\w/.-])((?:\.{0,2}/)?(?:[\w@.-]+/)*[\w@.*-]+\.(?:mjs|cjs|js|py|sh|ts|mts|json|toml|yml))\b"
 )
+PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+([A-Za-z_]\w*)\s+import|import\s+([A-Za-z_]\w*))")
+PY_LOAD_CALL = re.compile(r'\bload\(\s*["\']([\w-]+)["\']\s*\)')
 
 
 def tracked():
@@ -71,9 +71,11 @@ def matches(pattern, files, base):
     candidates = [pattern.lstrip("./")]
     if base:
         candidates.append(str(Path(base, pattern)).replace("\\", "/"))
+        resolved = (ROOT / base / pattern).resolve()
+        root_resolved = ROOT.resolve()
         candidates.append(
-            str((Path(base) / pattern).resolve().relative_to(ROOT.resolve()))
-            if (ROOT / base / pattern).resolve().is_relative_to(ROOT.resolve())
+            str(resolved.relative_to(root_resolved))
+            if resolved.is_relative_to(root_resolved)
             else pattern
         )
     found = set()
@@ -97,11 +99,25 @@ def references(path, files):
             if any(ch in token for ch in "*?[") and "--test" not in line:
                 continue
             tokens.add(token)
+    prefixes = ("clients/gui/", "clients/gui/app/")
+    if path.startswith("scripts/tests/"):
+        prefixes = prefixes + ("scripts/",)
     for token in tokens:
         result |= matches(token, files, base)
         # package.json 的命令在包目录下运行；工作流和 Makefile 也常写 --dir 后的相对路径。
-        for prefix in ("clients/gui/", "clients/gui/app/"):
+        for prefix in prefixes:
             result |= matches(prefix + token.lstrip("./"), files, None)
+    if path.endswith(".py"):
+        for match in PY_IMPORT.finditer(text):
+            module = match.group(1) or match.group(2)
+            for candidate in (f"{base}/{module}.py", f"scripts/{module}.py"):
+                if candidate in files:
+                    result.add(candidate)
+        if path.startswith(("scripts/tests/", "scripts/launcher-tests/")):
+            for match in PY_LOAD_CALL.finditer(text):
+                candidate = f"scripts/{match.group(1)}.py"
+                if candidate in files:
+                    result.add(candidate)
     return result
 
 
@@ -113,11 +129,9 @@ def missing_entry_references(files):
     problems = []
     suffixes = {"/" + path for path in files} | set(files)
     pattern = re.compile(
-        r"(?<![\w$/.{-])((?:scripts|clients|core|services|tests|runtime)/[\w@./-]+\.(?:mjs|cjs|js|py|sh|json))\b"
+        r"(?<![\w$/.{-])((?:scripts|clients|core|services|tests|runtime)/[\w@./-]+\.(?:mjs|cjs|js|py|sh|mts|json))\b"
     )
-    for glob in [g for g in ENTRY_GLOBS if not g.endswith(".md")] + [
-        "clients/gui/packages/*/package.json"
-    ]:
+    for glob in list(ENTRY_GLOBS) + list(MANIFEST_REF_GLOBS):
         for path in sorted(p for p in files if fnmatch.fnmatch(p, glob)):
             text = (ROOT / path).read_text(errors="replace")
             for token in sorted(set(pattern.findall(text))):
@@ -173,7 +187,11 @@ def orphan_scripts(files):
         and path.endswith(SCRIPT_SUFFIXES)
         and "/fixtures/" not in path  # 夹具是数据，由测试按目录读取
     ]
-    reachable, frontier = set(), set()
+    # Python 测试按目录发现：unittest discover 的目录下 test_*.py 本身即入口，其导入的脚本同样可达。
+    discovered = {
+        path for path in scripts if re.match(r"scripts/(tests|launcher-tests)/test_\w+\.py$", path)
+    }
+    reachable, frontier = set(), set(discovered)
     for glob in ENTRY_GLOBS:
         for path in [p for p in files if fnmatch.fnmatch(p, glob)]:
             frontier |= references(path, files)
@@ -184,11 +202,7 @@ def orphan_scripts(files):
         reachable.add(path)
         if path.endswith(SCRIPT_SUFFIXES):
             frontier |= references(path, files) - reachable
-    # Python 测试按目录发现：unittest discover 的目录下 test_*.py 都算有入口。
-    discovered = {
-        path for path in scripts if re.match(r"scripts/(tests|launcher-tests)/test_\w+\.py$", path)
-    }
-    return sorted(set(scripts) - reachable - discovered)
+    return sorted(set(scripts) - reachable)
 
 
 def main():

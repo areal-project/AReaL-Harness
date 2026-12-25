@@ -7,8 +7,7 @@
 1. 单元与集成测试：`cargo test -p areal-cli`。改参数解析看 `src/run_tests.rs`，配置看 `tests/config.rs`，模型共享看 `tests/shared_models.rs`。
 2. 先 `make build`，再用真实二进制冒烟：
    - `node scripts/smoke.mjs`（`make smoke` 的一部分）：HTTP 模型流、持久化、强杀恢复。
-   - `node scripts/shared-host-client-smoke.mjs`：`exec`、`-p`、headless 与 PTY 客户端强退后原 Turn 继续，resume 与 Web 复用。用 `AREAL_TEST_BIN_DIR=target/debug` 指向本次构建。
-   - 插件命令：`node scripts/plugin-cli-p1-smoke.mjs`。
+   - 插件命令：`node scripts/plugin-p0-smoke.mjs`、`node scripts/plugin-smoke.mjs`。
    - 权限：`permission-modes-smoke.mjs`、`permission-presets-smoke.mjs`（Linux Core 不支持权限模式，留给 Mac）。
 3. 升级与安装：`make upgrade-smoke`、`python3 scripts/install-smoke.py`。Homebrew 和签名包只在 Mac 跑。
 

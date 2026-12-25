@@ -10,7 +10,6 @@
 2. 类型与格式：`pnpm --dir clients/gui typecheck`（或改动包的 typecheck）、lint、fmt。
 3. 真实 Host 提供的页面：
    - `pnpm --dir clients/gui test:shared-host-consumers`
-   - 涉及会话打开延迟或首屏闪屏改动时，运行 `pnpm --dir clients/gui test:session-load-performance` 采集真实基准数据。
    - 用 Playwright 打开 Host 提供的 App（本机 WebSocket，gui-read-v1/gui-write-v1）。环境已预装 Chromium，`require('playwright')` 可直接用。
 4. 远程网页：
    - `test:remote-static`、`test:remote-relay`、`test:remote-pairing-e2e`、`test:remote-session-e2e`、`test:remote-gui-e2e`

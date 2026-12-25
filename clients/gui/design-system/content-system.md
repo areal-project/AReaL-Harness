@@ -43,7 +43,7 @@
 
 ## 最小落地顺序与验收
 
-`R-CONTENT-028` 内容阅读验收覆盖流式正文中的未闭合公式和围栏、流结束后的阅读状态，以及查看失败时的反馈和恢复。图形通过缩放、拖动与返回验证，表格通过原始 Markdown 复制、键盘横滚与 CSV 下载验证。图表场景见[内容阅读验收](../scripts/conversation-content-reading-smoke.mjs)。
+`R-CONTENT-028` 内容阅读验收覆盖流式正文中的未闭合公式和围栏、流结束后的阅读状态，以及查看失败时的反馈和恢复。图形通过缩放、拖动与返回验证，表格通过原始 Markdown 复制、键盘横滚与 CSV 下载验证。图表场景见[内容阅读验收](../scripts/conversation-reading-ui-smoke.mjs)。
 
 ## 首轮实现合同
 
