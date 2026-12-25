@@ -1017,8 +1017,6 @@ class ChangedChecks(unittest.TestCase):
             ["core/host/src/service_run.rs"],
             ["core/engine/src/store/recovery.rs"],
             ["clients/cli/tests/config.rs", "clients/cli/tests/host_lifecycle.rs"],
-            ["clients/cli/src/models.rs", "clients/cli/tests/config.rs"],
-            ["clients/cli/src/models.rs", "clients/gui/renderer/src/ComposerQueue.tsx"],
         ):
             with self.subTest(paths=paths):
                 selected = self.push(paths)
@@ -1026,8 +1024,7 @@ class ChangedChecks(unittest.TestCase):
                 for name, item in selected.items():
                     if name.startswith("push-test:"):
                         self.assertFalse({"--lib", "--bin", "--test", "-E"} & set(item["command"]))
-                if paths[-1].endswith(".tsx"):
-                    self.assertIn("push-smoke:test:queue", selected)
+                        self.assertIn(item["command"][1], {"test", "nextest"})
 
     def test_push_empty_filter_retries_full_and_never_masks_failure(self):
         for nextest in (True, False):
@@ -1057,6 +1054,85 @@ class ChangedChecks(unittest.TestCase):
                         [target, full][: len(results)],
                     )
 
+    def test_push_mixed_module_compiles_without_running_full_crate(self):
+        for other in ("clients/cli/tests/config.rs", "clients/gui/renderer/src/ComposerQueue.tsx"):
+            selected = self.push(["clients/cli/src/models.rs", other])
+            self.assertEqual(
+                selected["push-check:rust-tests"]["command"],
+                ["cargo", "check", "--locked", "--tests", "-p", "areal-cli"],
+            )
+            self.assertNotIn("push-test:areal-cli", selected)
+            if other.endswith(".tsx"):
+                self.assertIn("push-smoke:test:queue", selected)
+
+    def test_push_shared_build_inputs_check_all_entry_crates(self):
+        for path in (
+            "Makefile",
+            ".node-version",
+            "scripts/check-changed.py",
+            "scripts/core-cache.py",
+        ):
+            with self.subTest(path=path):
+                selected = self.push([path])
+                command = selected["push-check:rust-tests"]["command"]
+                self.assertEqual(command[:4], ["cargo", "check", "--locked", "--tests"])
+                self.assertEqual(command[5::2], sorted(checks.PUSH_CRATES.values()))
+
+    def test_push_mixed_infra_checks_test_targets_and_preserves_ci(self):
+        paths = [
+            "core/host/src/local_relay.rs",
+            "scripts/check-changed.py",
+            "scripts/core-cache.py",
+            "Makefile",
+            ".node-version",
+            "clients/gui/renderer/src/ComposerQueue.tsx",
+        ]
+        plan = self.plan(paths)
+        full = json.loads(json.dumps(checks.select_checks(plan, "full", {})))
+        shards = {item["id"]: item["command"] for item in full if item["group"] == "verify-tests"}
+        self.assertEqual(set(shards), {item["id"] for item in checks.ci_scope.RUST_TEST_SHARDS})
+        self.assertTrue(
+            all(
+                cmd[:5] == ["cargo", "nextest", "run", "--profile", "ci"] for cmd in shards.values()
+            )
+        )
+        with patch.object(checks, "rust_input_changed", return_value=True):
+            checks.add_push_tests(ROOT, plan)
+        self.assertEqual(plan["items"][: len(full)], full)
+        self.assertEqual(plan["planHash"], checks.ci_scope.canonical_plan_hash(plan))
+        push = {i["id"]: i for i in checks.select_checks(plan, "push", {})}
+        self.assertTrue(
+            {
+                "rust-lint",
+                "gate-delta",
+                "schema",
+                "gui-types",
+                "gui-design-contracts",
+                "push-smoke:test:queue",
+            }
+            <= push.keys()
+        )
+        self.assertFalse(set(shards) & push.keys())
+        self.assertFalse(any(name.startswith("push-test:") for name in push))
+        self.assertNotIn("push-build:cli-runtime", push)
+        self.assertEqual(
+            push["push-check:rust-tests"]["command"],
+            [
+                "cargo",
+                "check",
+                "--locked",
+                "--tests",
+                "-p",
+                "areal-cli",
+                "-p",
+                "areal-host",
+                "-p",
+                "areal-tui",
+            ],
+        )
+        self.assertEqual(push["push-check:rust-tests"]["reasons"], [paths[0]])
+        self.assertNotIn("push-check:rust-tests", self.push(["core/host/src/analytics.rs"]))
+
     def test_push_production_or_mixed_changes_keep_downstream_checks(self):
         test = "core/engine/tests/http_model.rs"
         for paths in (
@@ -1073,10 +1149,17 @@ class ChangedChecks(unittest.TestCase):
                     {"schema", "portable:desktop", "gui-check", "gui-design-contracts", "rust-lint"}
                     <= selected.keys()
                 )
-                self.assertEqual(
-                    {n for n in selected if n.startswith("push-test:")},
-                    {f"push-test:areal-{name}" for name in ("engine", "cli", "host", "tui")},
-                )
+                packages = {"areal-" + name for name in ("engine", "cli", "host", "tui")}
+                if len(paths) == 1:
+                    self.assertEqual(
+                        {n for n in selected if n.startswith("push-test:")},
+                        {f"push-test:{name}" for name in packages},
+                    )
+                else:
+                    command = selected["push-check:rust-tests"]["command"]
+                    self.assertEqual(command[:4], ["cargo", "check", "--locked", "--tests"])
+                    self.assertEqual(set(command[5::2]), packages)
+                    self.assertFalse(any(n.startswith("push-test:") for n in selected))
 
     def test_push_focused_web_smokes_use_local_dependencies(self):
         for path, script in (

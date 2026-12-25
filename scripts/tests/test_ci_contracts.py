@@ -519,23 +519,19 @@ class CiContracts(unittest.TestCase):
                 ("clients/cli", ["cli"]),
             ):
                 paths = ["docs/features.md", f"{directory}/src/lib.rs"]
-                self.assertEqual(
-                    commands(paths),
-                    [runtime]
-                    + [
+                for runner in ("cargo-nextest", None):
+                    self.assertEqual(
+                        commands(paths, runner),
                         [
-                            "cargo",
-                            "nextest",
-                            "run",
-                            "--locked",
-                            "-p",
-                            "areal-" + name,
-                            "--test-threads=2",
-                            "--no-tests=fail",
-                        ]
-                        for name in expected
-                    ],
-                )
+                            [
+                                "cargo",
+                                "check",
+                                "--locked",
+                                "--tests",
+                                *[arg for name in expected for arg in ("-p", "areal-" + name)],
+                            ]
+                        ],
+                    )
             for directory, module, expected in (
                 ("core/engine", "session_name", ["cli", "engine", "host", "tui"]),
                 ("core/host", "analytics", ["cli", "host", "tui"]),

@@ -267,15 +267,19 @@ def push_integration_target(root, path):
     return None
 
 
-def push_targets(root, plan, packages, *, integration=False):
+def single_push_path(plan):
     paths = plan["paths"]
-    if (
-        plan.get("selectionMode", "diff") != "diff"
-        or len(paths) != 1
-        or plan.get("safetyPaths", paths) != paths
-    ):
+    return (
+        plan.get("selectionMode", "diff") == "diff"
+        and len(paths) == 1
+        and plan.get("safetyPaths", paths) == paths
+    )
+
+
+def push_targets(root, plan, packages, *, integration=False):
+    if not single_push_path(plan):
         return {}
-    path = paths[0]
+    path = plan["paths"][0]
     if integration:
         name = push_integration_target(root, path)
         return {next(iter(packages)): (["--test", name], None)} if name else {}
@@ -351,15 +355,42 @@ def add_downstream_tests(root, plan):
         and (path.endswith(".rs") or path.endswith("/Cargo.toml"))
         and rust_input_changed(root, plan["source"]["baseRevision"], path)
     ]
+    # 共享构建入口没有唯一所属包。若已有 Rust 路径，仍按其反向依赖确定检查范围。
+    if not paths:
+        paths = [
+            path
+            for path in plan["paths"]
+            if path
+            in {"Makefile", ".node-version", "scripts/check-changed.py", "scripts/core-cache.py"}
+        ]
     if not paths:
         return
-    # 仅本地 push 追加独立检查，保持 CI 分片及其执行证据不变。
     affected = ci_scope.rust_reverse_dependencies(root, paths)
     packages = set(PUSH_CRATES.values())
     if affected is not None:
         packages &= affected
-    targets = push_targets(root, plan, packages) if affected is not None else {}
-    add_rust_tests(plan, packages, paths, targets)
+    if affected is None or not single_push_path(plan):
+        # 本地混合改动只编译测试目标，不能把检查记成已运行测试。CI 继续执行原有分片。
+        plan["items"].append(
+            dict(
+                id="push-check:rust-tests",
+                command=[
+                    "cargo",
+                    "check",
+                    "--locked",
+                    "--tests",
+                    *[arg for package in sorted(packages) for arg in ("-p", package)],
+                ],
+                phase="push",
+                group="local",
+                dependsOn=[],
+                requires=[],
+                platforms=["darwin", "linux"],
+                reasons=paths,
+            )
+        )
+        return
+    add_rust_tests(plan, packages, paths, push_targets(root, plan, packages))
 
 
 def add_rust_tests(plan, packages, paths, targets):
@@ -413,6 +444,7 @@ def add_rust_tests(plan, packages, paths, targets):
 
 def select_checks(plan, phase, failures):
     push_checks = {
+        "push-check:rust-tests",
         "desktop-ipc-freeze",
         "host-protocol",
         "format",
