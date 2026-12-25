@@ -4,11 +4,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, writeFile, readFile, rename, cp, rm } from "node:fs/promises";
-import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
+import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
-import { spawnNative } from "./native-child.mjs";
-import { respondToSessionName } from "./model-fixture.mjs";
-import { connect } from "./core-ws-client.mjs";
+import { spawnNative } from "../native-child.mjs";
+import { respondToSessionName } from "../model-fixture.mjs";
+import { connect } from "../core-ws-client.mjs";
 
 async function fixture() {
   const failures = [];

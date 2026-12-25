@@ -55,7 +55,7 @@ Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩�
 | `make verify-harness` | verify 后顺序运行 Runtime、完整 Harness、桌面 API 和 Workgroup smoke |
 | `make verify-native` | macOS 原生后端测试与 Harness 集成 smoke；通用回归由 `make verify` 覆盖 |
 | `make release-soak` | 搬迁打包产物与多代运行时的真实发版浸泡验收（`scripts/release-soak.mjs`） |
-| `make packaged-workgroup-smoke` | 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收（`scripts/packaged-workgroup-smoke.mjs`） |
+| `make packaged-workgroup-smoke` | 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收（`scripts/suites/packaged-workgroup.suite.mjs`） |
 | `make workgroup-smoke` | 独立 Runtime 写入、组合验收、命令期限与失败后结算 |
 | `make git-auth-smoke` | 公开共享服务到真实 Runtime 的 Git 身份、SSH agent 签名、HTTPS push 与认证失败保护 |
 | `make unified-execution-smoke` | 统一模型工具、并行隔离候选、组合交付、所有权检查、取消与重启恢复 |
@@ -523,7 +523,7 @@ cargo test --locked -p areal-engine --lib plugin_host_inherits_proxies_without_o
 
 `cargo test --locked -p areal-engine --test goals` 验证普通 Turn 不续轮、两轮完成、CAS/幂等、预算耗尽与编辑、未知用量预留、暂停恢复、用户队列优先、子任务归因、容量等待、活动期限以及重启不重放。`cargo test --locked -p areal-engine goals::budget` 验证并发预留、嵌套 Workgroup 模型池、模型替换和 Summary 的单次计量。配置回归覆盖默认执行限制、TOML 覆盖与策略范围；Goal 行为测试使用默认 Limits。
 
-`make release-soak`（`scripts/release-soak.mjs`）与 `make packaged-workgroup-smoke`（`scripts/packaged-workgroup-smoke.mjs`）使用真实搬迁打包产物与 Core/Runtime 核对 manifest 校验、多代 epoch 切换、Workgroup 制品及退出清理；它们不替代真实模型的任务成功率评估。
+`make release-soak`（`scripts/release-soak.mjs`）与 `make packaged-workgroup-smoke`（`scripts/suites/packaged-workgroup.suite.mjs`）使用真实搬迁打包产物与 Core/Runtime 核对 manifest 校验、多代 epoch 切换、Workgroup 制品及退出清理；它们不替代真实模型的任务成功率评估。
 
 ## 共享本地服务
 

@@ -371,7 +371,7 @@ release-soak: $(CORE_BUILD_DEP) ## 搬迁打包产物与多代运行时的真实
 	node scripts/release-soak.mjs
 
 packaged-workgroup-smoke: $(CORE_BUILD_DEP) ## 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收
-	node scripts/packaged-workgroup-smoke.mjs
+	node scripts/suites/packaged-workgroup.suite.mjs
 
 desktop-schemas: ## 从 Rust 类型导出 AReaL 桌面契约
 	python3 scripts/generate-desktop-schemas.py

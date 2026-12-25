@@ -57,7 +57,7 @@ After model-turn assertions, the model-selection fixture observes public service
 | `make verify-harness` | verify followed by Runtime, complete Harness, desktop API and Workgroup smoke |
 | `make verify-native` | macOS native backend tests and Harness integration smoke; common checks are covered by `make verify` |
 | `make release-soak` | Relocated packaged bundle and multi-epoch release soak validation (`scripts/release-soak.mjs`) |
-| `make packaged-workgroup-smoke` | Source, relocated packaged bundle, and explicit helper override Workgroup check (`scripts/packaged-workgroup-smoke.mjs`) |
+| `make packaged-workgroup-smoke` | Source, relocated packaged bundle, and explicit helper override Workgroup check (`scripts/suites/packaged-workgroup.suite.mjs`) |
 | `make workgroup-smoke` | Private Runtime writes, combined verification, command deadlines and failure settlement |
 | `make git-auth-smoke` | Public shared-service to real Runtime Git identity, SSH-agent signing, HTTPS push and failed-authentication protection |
 | `make unified-execution-smoke` | Unified model tools, parallel isolated candidates, composed delivery, ownership checks, cancellation and restart recovery |
@@ -506,7 +506,7 @@ Proxy fixtures use dynamic loopback ports and isolated subprocess environments. 
 
 `cargo test --locked -p areal-engine --test goals` covers ordinary Turns without continuation, completion across two Turns, CAS/idempotency, budget exhaustion/editing, unknown reservations, pause/resume, queue priority, child attribution, capacity waiting, active deadlines and restart without replay. `cargo test --locked -p areal-engine goals::budget` covers concurrent reservations, nested Workgroup pools, model replacement and single-charge summary accounting. Configuration tests cover default execution limits, TOML overrides and policy ranges; Goal behavior tests use default Limits.
 
-`make release-soak` (`scripts/release-soak.mjs`) and `make packaged-workgroup-smoke` (`scripts/packaged-workgroup-smoke.mjs`) use real relocated packages and Core/Runtime to check manifest digests, multi-epoch rotations, Workgroup artifacts, and clean exit; fixtures do not measure real-model task success.
+`make release-soak` (`scripts/release-soak.mjs`) and `make packaged-workgroup-smoke` (`scripts/suites/packaged-workgroup.suite.mjs`) use real relocated packages and Core/Runtime to check manifest digests, multi-epoch rotations, Workgroup artifacts, and clean exit; fixtures do not measure real-model task success.
 
 ## Shared local services
 

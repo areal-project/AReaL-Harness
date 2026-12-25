@@ -5470,7 +5470,7 @@ class CiContracts(unittest.TestCase):
         # CI Verify 在 core-prebuilt-v2 命中 main 缓存时（inputHash 相同、sourceRevision 为 main 提交），
         # 必须仅在 AREAL_PREBUILT_CORE=1 的 debug 打包路径显式传 --reuse-core，保持 release 严格同提交校验。
         soak = (ROOT / "scripts/release-soak.mjs").read_text()
-        packaged = (ROOT / "scripts/packaged-workgroup-smoke.mjs").read_text()
+        packaged = (ROOT / "scripts/suites/packaged-workgroup.suite.mjs").read_text()
         self.assertIn('profile === "debug" && process.env.AREAL_PREBUILT_CORE === "1"', soak)
         self.assertIn('packageArgs.push("--reuse-core")', soak)
         self.assertIn('process.env.AREAL_PREBUILT_CORE === "1"', packaged)
