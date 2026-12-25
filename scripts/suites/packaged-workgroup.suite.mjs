@@ -1,13 +1,104 @@
 // 真实发行布局和原生 Runtime：源码定位、搬迁后默认定位、显式覆盖均需产出可读取的制品。
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, writeFile, readFile, rename, cp, rm } from "node:fs/promises";
 import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
-import { spawnNative } from "../../scripts/native-child.mjs";
-import { connect } from "./client.mjs";
-import { fixture } from "./fixture.mjs";
+import { spawnNative } from "../native-child.mjs";
+import { respondToSessionName } from "../model-fixture.mjs";
+import { connect } from "../core-ws-client.mjs";
+
+async function fixture() {
+  const failures = [];
+  const server = createServer(async (req, res) => {
+    try {
+      let text = "";
+      for await (const chunk of req) {
+        text += chunk;
+        if (text.length > 24 * 1024 * 1024) throw Error("fixture request too large");
+      }
+      const request = JSON.parse(text);
+      if (respondToSessionName(request, res)) return;
+      const lastUser = request.messages.findLastIndex(
+        (m) =>
+          m.role === "user" &&
+          !(
+            typeof m.content === "string" &&
+            m.content.startsWith("AReaL runtime context (not a user request):")
+          ),
+      );
+      const first = request.messages[lastUser]?.content ?? "";
+      const result = request.messages.slice(lastUser + 1).filter((m) => m.role === "tool");
+      const stage = typeof first === "string" ? first.match(/PGC_STAGE:(design)/)?.[1] : null;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (stage === "design" && result.length === 0) {
+        const tool = [
+          "run_command",
+          {
+            argv: [
+              "/bin/sh",
+              "-c",
+              "mkdir -p game; printf 'Click counter specification' > game/PRD.md",
+            ],
+            cwd: ".",
+            timeoutMs: 3000,
+          },
+        ];
+        res.end(
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call-${result.length}`,
+                      type: "function",
+                      function: { name: tool[0], arguments: JSON.stringify(tool[1]) },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          })}\n\ndata: ${JSON.stringify({
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+          })}\n\ndata: [DONE]\n\n`,
+        );
+        return;
+      }
+      const bytes = Buffer.from(
+        `data: ${JSON.stringify({
+          choices: [
+            { index: 0, delta: { content: "完成：" + request.model }, finish_reason: null },
+          ],
+        })}\n\n`,
+      );
+      for (let i = 0; i < bytes.length; i += 7) res.write(bytes.subarray(i, i + 7));
+      res.end(
+        `data: ${JSON.stringify({
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 4 },
+        })}\n\ndata: [DONE]\n\n`,
+      );
+    } catch (error) {
+      failures.push(String(error));
+      res.writeHead(500);
+      res.end(String(error));
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  return {
+    endpoint: `http://127.0.0.1:${port}/v1/chat/completions`,
+    failures,
+    close: () => new Promise((done) => server.close(done)),
+  };
+}
 
 const root = await trackedMkdtemp("/tmp/areal-package-workgroup-");
 const bundle = join(root, "relocated bundle"),

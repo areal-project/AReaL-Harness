@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { connect } from "../../../../../examples/desktop-api/client.mjs";
+import { connect } from "../../../../../scripts/core-ws-client.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as pause } from "node:timers/promises";
 import {

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 
 const schema = JSON.parse(
-  await readFile(new URL("../../schemas/areal-core-v1.json", import.meta.url), "utf8"),
+  await readFile(new URL("../schemas/areal-core-v1.json", import.meta.url), "utf8"),
 );
 const ajv = new Ajv({ strict: false, validateFormats: false });
 const validators = new Map(
@@ -113,7 +113,7 @@ export async function connect(endpoint, authFile, onTool) {
       socket.send(JSON.stringify({ id, method, params }));
     });
   const init = await call("initialize", {
-    clientInfo: { name: "desktop-api-example", version: "1" },
+    clientInfo: { name: "core-ws-client", version: "1" },
   });
   const ready = onTool && init.toolCallbackItemId === true ? { toolCallbackItemId: true } : {};
   socket.send(JSON.stringify({ method: "initialized", params: ready }));

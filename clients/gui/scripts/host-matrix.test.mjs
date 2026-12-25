@@ -124,17 +124,6 @@ require("node:readline").createInterface({input: process.stdin})
   for (const path of ["src/host-runner.mjs", "node_modules/ws/package.json"])
     files.push({ path, sha256: await asset("areal-relay/" + path) });
   await asset("areal-relay/bundle.json", { version: "1", files });
-  const web = async (path) => ({
-    path,
-    mime: "text/plain",
-    sha256: await asset("areal-gui/" + path),
-  });
-  await asset("areal-gui/remote-assets.json", {
-    schema: 1,
-    entry: "remote.html",
-    assets: [await web("remote.html")],
-    worker: await web("remote-sw.js"),
-  });
   const manifest = {
     protocol: 1,
     platform: process.arch === "arm64" ? "macos-aarch64" : "macos-x86_64",

@@ -83,8 +83,6 @@ fn tls_material(directory: &Path) -> Result<TlsMaterial> {
 pub(crate) struct Bundle {
     pub(crate) runtime: PathBuf,
     pub(crate) runner: PathBuf,
-    root: PathBuf,
-    assets: Option<PathBuf>,
     version: String,
 }
 #[derive(Deserialize)]
@@ -121,12 +119,9 @@ fn source_bundle(bin: &Path) -> Option<Bundle> {
     let runtime = std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|path| path.join("node"))
         .find_map(|path| path.is_file().then(|| path.canonicalize().ok()).flatten())?;
-    let assets = root.join("assets");
     Some(Bundle {
         runtime,
         runner,
-        assets: assets.is_dir().then_some(assets),
-        root,
         version: "source".into(),
     })
 }
@@ -143,20 +138,7 @@ impl Bundle {
             "localRelayUnavailable",
         )
         .await
-        .map(|mut bundle| {
-            bundle.assets = resolve_packaged_assets(&bundle.root);
-            bundle
-        })
     }
-}
-
-fn resolve_packaged_assets(root: &Path) -> Option<PathBuf> {
-    let bundled_assets = root.join("assets");
-    if bundled_assets.is_dir() {
-        return Some(bundled_assets);
-    }
-    let gui_assets = root.parent().map(|dir| dir.join("areal-gui"));
-    gui_assets.filter(|dir| dir.join("remote-assets.json").is_file())
 }
 /// 已签名 macOS 应用内的 Node 资源目录：校验签名与 bundle.json 清单后，用应用自带的 Electron 运行。
 pub(crate) async fn discover_bundle(
@@ -176,8 +158,6 @@ pub(crate) async fn discover_bundle(
         return Ok(Bundle {
             runtime: resources.join("areal-browser/node"),
             runner: root.join(runner),
-            root,
-            assets: None,
             version: manifest.version,
         });
     }
@@ -217,8 +197,6 @@ pub(crate) async fn discover_bundle(
     Ok(Bundle {
         runtime: contents.join("MacOS/AReaL Harness GUI"),
         runner: root.join(runner),
-        root,
-        assets: None,
         version: manifest.version,
     })
 }
@@ -734,10 +712,7 @@ async fn start_runners(
         .map(|profile| &profile["room"])
         .or_else(|| (config["relay"] == address).then_some(&config["room"]))
         .context("local Relay profile missing")?;
-    let mut runner_config = json!({"local":true,"publicOrigin":address,"listen":format!("{listen}:{}",origin.port().unwrap()),"allowedClientOrigins":[address],"allowedAppOrigins":["capacitor://localhost"],"dataDir":data});
-    if let Some(assets) = &bundle.assets {
-        runner_config["assetsDir"] = json!(assets);
-    }
+    let runner_config = json!({"local":true,"publicOrigin":address,"listen":format!("{listen}:{}",origin.port().unwrap()),"allowedClientOrigins":[address],"allowedAppOrigins":["capacitor://localhost"],"dataDir":data});
     let mut frame = json!({"version":1,"config":runner_config,"room":room});
     if let Some(material) = &tls {
         frame["tls"] = json!(material);
@@ -1163,23 +1138,5 @@ mod tests {
             candidates(&[("utun4", "10.0.0.3")]),
             Some("10.0.0.3".parse().unwrap())
         );
-    }
-
-    #[test]
-    fn packaged_assets_fallback_to_sibling_areal_gui_directory() {
-        let root = tempfile::tempdir().unwrap();
-        let resources = root.path().join("Contents/Resources");
-        let relay = resources.join("areal-relay");
-        let gui = resources.join("areal-gui");
-        std::fs::create_dir_all(&relay).unwrap();
-        std::fs::create_dir_all(&gui).unwrap();
-        assert_eq!(resolve_packaged_assets(&relay), None);
-
-        std::fs::write(gui.join("remote-assets.json"), "{}").unwrap();
-        assert_eq!(resolve_packaged_assets(&relay), Some(gui));
-
-        let local_assets = relay.join("assets");
-        std::fs::create_dir_all(&local_assets).unwrap();
-        assert_eq!(resolve_packaged_assets(&relay), Some(local_assets));
     }
 }

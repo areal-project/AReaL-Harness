@@ -13,13 +13,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const require = createRequire(new URL("../renderer/package.json", import.meta.url));
 const ts = require("typescript");
-const cssRoots = [
-  "renderer/src",
-  "renderer/remote-web",
-  "packages/ui-web/src",
-  "packages/harness-ui/src",
-  "app/src",
-];
+const cssRoots = ["renderer/src", "packages/ui-web/src", "packages/harness-ui/src", "app/src"];
 const sourcePattern = /\.(?:[cm]?js|tsx?|html)$/;
 const layoutProperties = new Set([
   "width",

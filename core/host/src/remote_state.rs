@@ -916,20 +916,8 @@ impl RemoteState {
                 .as_str()
                 .context("Remote identity is missing")?,
         )?;
-        let asset_root = input
-            .asset_root
-            .map(|root| root.canonicalize())
-            .transpose()?;
-        if let Some(root) = &asset_root {
-            ensure!(
-                root.is_dir() && root.join("remote-assets.json").is_file(),
-                error("invalidRequest", "Remote assets are missing")
-            );
-        }
-        let mut receipt = json!({"requestId":input.request_id,"method":"remote.gateway.handoff","sourceId":input.source_id,"revision":state.revision,"state":"completed","owner":"native","hostId":identity.host_id,"generation":identity.generation});
-        if let Some(root) = asset_root {
-            receipt["assetRoot"] = json!(root);
-        }
+        let receipt = json!({"requestId":input.request_id,"method":"remote.gateway.handoff","sourceId":input.source_id,"revision":state.revision,"state":"completed","owner":"native","hostId":identity.host_id,"generation":identity.generation});
+        let _ = input.asset_root;
         storage::write(&self.home.join("host/remote-gateway.json"), &receipt)?;
         self.publish_read(&state, config, secrets)?;
         Ok(receipt)

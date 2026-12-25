@@ -290,7 +290,7 @@ endpoint = "http://127.0.0.1:{model.server_port}"
 
     def rpc(self, service, method, params):
         program = f"""
-import {{connect}} from {json.dumps((ROOT / "examples/desktop-api/client.mjs").as_uri())};
+import {{connect}} from {json.dumps((ROOT / "scripts/core-ws-client.mjs").as_uri())};
 const [service, method, params] = JSON.parse(process.argv[1]);
 const client = await connect(service.endpoint, service.authFile);
 try {{ console.log(JSON.stringify(await client.call(method, params))); }}

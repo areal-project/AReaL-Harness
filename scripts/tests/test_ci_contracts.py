@@ -1110,7 +1110,7 @@ class CiContracts(unittest.TestCase):
             "rust-toolchain.toml",
             "scripts/release-smoke.py",
             "scripts/native-tools-smoke.py",
-            "examples/desktop-api/soak.mjs",
+            "scripts/release-soak.mjs",
             "package-lock.json",
         ]
         for path in paths:
@@ -3506,7 +3506,7 @@ class CiContracts(unittest.TestCase):
             str(gen.SCHEMA),
             "schemas/areal-core-v1.json",
             *(str(output) for output in gen.OUTPUTS),
-            "clients/gui/packages/remote-client/generated/host-protocol.d.ts",
+            "clients/gui/packages/client/generated/host-protocol.d.ts",
             "clients/gui/packages/browser-automation/src/index.ts",
             "clients/gui/packages/browser-data/src/index.ts",
             "clients/gui/scripts/check-desktop-ipc-freeze.cjs",
@@ -5466,11 +5466,11 @@ class CiContracts(unittest.TestCase):
             ):
                 scope.repository_plan(repo)
 
-    def test_prebuilt_core_desktop_api_packaging_scripts_pass_reuse_core_only_for_debug(self):
+    def test_prebuilt_core_packaging_scripts_pass_reuse_core_only_for_debug(self):
         # CI Verify 在 core-prebuilt-v2 命中 main 缓存时（inputHash 相同、sourceRevision 为 main 提交），
         # 必须仅在 AREAL_PREBUILT_CORE=1 的 debug 打包路径显式传 --reuse-core，保持 release 严格同提交校验。
-        soak = (ROOT / "examples/desktop-api/soak.mjs").read_text()
-        packaged = (ROOT / "examples/desktop-api/packaged-workgroup.mjs").read_text()
+        soak = (ROOT / "scripts/release-soak.mjs").read_text()
+        packaged = (ROOT / "scripts/suites/packaged-workgroup.suite.mjs").read_text()
         self.assertIn('profile === "debug" && process.env.AREAL_PREBUILT_CORE === "1"', soak)
         self.assertIn('packageArgs.push("--reuse-core")', soak)
         self.assertIn('process.env.AREAL_PREBUILT_CORE === "1"', packaged)

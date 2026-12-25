@@ -200,7 +200,7 @@ jobs:
           "$prefix/bin/areal-harness" --version
           python3 scripts/release-smoke.py --bundle "$prefix/lib/areal/${RELEASE_VERSION}-macos-arm64" --executable "$prefix/bin/areal-harness"
           rm ${{ runner.temp }}/areal-release-assets/SHA256SUMS
-          AREAL_PACKAGE_PROFILE=release node examples/desktop-api/soak.mjs
+          AREAL_PACKAGE_PROFILE=release node scripts/release-soak.mjs
       - name: Verify isolated Homebrew stable and beta channels
         if: runner.os == 'macOS'
         run: |

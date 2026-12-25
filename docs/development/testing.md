@@ -54,7 +54,8 @@ Side Chat parity 的 P4 使用真实 Shift/方向键与 Enter，读取选区矩�
 | `make verify-runtime` | Runtime 单元测试与真实文件、进程、权限和关闭 smoke |
 | `make verify-harness` | verify 后顺序运行 Runtime、完整 Harness、桌面 API 和 Workgroup smoke |
 | `make verify-native` | macOS 原生后端测试与 Harness 集成 smoke；通用回归由 `make verify` 覆盖 |
-| `make examples-desktop-api` | [直接 API、CLI、Skill 与搬迁打包产物](../examples/desktop-api.md) |
+| `make release-soak` | 搬迁打包产物与多代运行时的真实发版浸泡验收（`scripts/release-soak.mjs`） |
+| `make packaged-workgroup-smoke` | 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收（`scripts/suites/packaged-workgroup.suite.mjs`） |
 | `make workgroup-smoke` | 独立 Runtime 写入、组合验收、命令期限与失败后结算 |
 | `make git-auth-smoke` | 公开共享服务到真实 Runtime 的 Git 身份、SSH agent 签名、HTTPS push 与认证失败保护 |
 | `make unified-execution-smoke` | 统一模型工具、并行隔离候选、组合交付、所有权检查、取消与重启恢复 |
@@ -522,7 +523,7 @@ cargo test --locked -p areal-engine --lib plugin_host_inherits_proxies_without_o
 
 `cargo test --locked -p areal-engine --test goals` 验证普通 Turn 不续轮、两轮完成、CAS/幂等、预算耗尽与编辑、未知用量预留、暂停恢复、用户队列优先、子任务归因、容量等待、活动期限以及重启不重放。`cargo test --locked -p areal-engine goals::budget` 验证并发预留、嵌套 Workgroup 模型池、模型替换和 Summary 的单次计量。配置回归覆盖默认执行限制、TOML 覆盖与策略范围；Goal 行为测试使用默认 Limits。
 
-`node examples/desktop-api/run.mjs goal-mode` 使用真实 Core/Runtime 与 HTTP/SSE fixture，通过生成 schema 验证 Goal API、两次 Turn 的文件创建/验证、隔离 Workgroup 共享计量、观察权限、重复请求、多客户端恢复和 headless 跨 Turn 等待；已纳入 `make examples-desktop-api`。它不替代真实模型的任务成功率评估。
+`make release-soak`（`scripts/release-soak.mjs`）与 `make packaged-workgroup-smoke`（`scripts/suites/packaged-workgroup.suite.mjs`）使用真实搬迁打包产物与 Core/Runtime 核对 manifest 校验、多代 epoch 切换、Workgroup 制品及退出清理；它们不替代真实模型的任务成功率评估。
 
 ## 共享本地服务
 
@@ -628,13 +629,9 @@ TUI 与共享服务 PTY 检查共用终端画面解析器，处理增量重绘�
 
 `cargo test --locked -p areal-app-server --lib calendar_` 通过公开 Task dispatcher、Core 测试时钟和真实调度器核对 UTC 字面值、前五次持久 Run、Host 准备与模型观察、重启、夏令时、迟到边界和已受理计划。测试时钟只在 test-support 中可用，不是生产 RPC。GUI 日历路径使用 `AREAL_TASK_CALENDAR_REGRESSION=1 pnpm --dir clients/gui run test:task-conversation`，验证配置会话、Core 预览、错过窗口和保存后重开；本地确定性模型不代表真实供应商效果。
 
-`AREAL_COMPAT_OLD_BIN=/absolute/v4/areal AREAL_CORE_BIN=/absolute/current/areal node examples/desktop-api/calendar-storage.mjs` 要求两个已确认身份的固定产物。它用旧二进制创建真实 v4 状态，通过当前 Core 的生产 WebSocket 路由验证迁移、只读 preview/context 权限、原收据和不可变引用，再确认旧二进制拒绝 v5 且不修改 Task 文件。脚本打印独立 Evidence 目录，保留根、收据、哈希、日志和进程停止结果；它不执行模型或 GUI，也不覆盖安装包升级。
-
 `cargo test --locked -p areal-engine --test task_modes` 覆盖异步提问期间继续工作、独立回复与同 Run 恢复、单个问题过期时仍有其他待答问题的唤醒、headless 提问和审批、定时持久恢复、前台 Goal 异步提问、跨协调 Turn 的 worker 与共享预算、取消清理及重启回复去重。app-server 单元回归校验 Task 请求/响应/通知符合生成 schema，并验证 Thread 授权过滤与独立订阅/退订。
 
-`node examples/desktop-api/schedule-host.mjs` 使用真实 Core/WS 与持久重启验证 Host 离线补执行、每轮新 Thread、受限身份与订阅的授权、准备失败后同 Run 继续、准备期间停止及旧 Host 迟到回复。`node clients/gui/scripts/schedule-desktop-smoke.mjs` 使用隔离 Electron/Core 和确定性本地模型验证对话创建、时区、新会话无历史、忙碌跳过、暂停和停止分离及普通审批 UI，保留截图与 JSON。设置 `AREAL_SCHEDULE_APPROVAL_EXPIRY=1` 会等待默认 300 秒期限，并验证 Turn 结算及同 Run 明确恢复后的新审批；未设置时不声称超时恢复通过。这些证据不替代真实供应商或安装包验收。
-
-`node examples/desktop-api/run.mjs task-matrix` 使用真实二进制与 Runtime 检查 headless 普通对话/Goal 的提问与审批拒绝、允许的命令继续执行、无隐式定时调度、前台异步 Goal 断连后回复、定时触发与控制、独立 worker 文件产物及共享计量。
+`node scripts/shared-host-schedule-smoke.mjs` 使用真实 Core/Host 与持久重启验证调度离线补执行与受限身份；`node clients/gui/scripts/schedule-desktop-smoke.mjs` 使用隔离 Electron/Core 和确定性本地模型验证对话创建、时区、新会话无历史、忙碌跳过、暂停和停止分离及普通审批 UI，保留截图与 JSON。设置 `AREAL_SCHEDULE_APPROVAL_EXPIRY=1` 会等待默认 300 秒期限，并验证 Turn 结算及同 Run 明确恢复后的新审批；未设置时不声称超时恢复通过。这些证据不替代真实供应商或安装包验收。
 
 统一 CLI 的解析与配置进程回归位于 `clients/cli`，覆盖默认 TUI、exec、旧 -p、参数冲突和无副作用诊断。launcher 回归使用一个 areal fixture 分派 Core 与 TUI；桌面 CLI 验收同时运行 exec 和旧参数协议，发行搬迁验收检查 bin 只含 areal 且内部 Runtime 路径可用。
 
@@ -652,11 +649,11 @@ TUI 与共享服务 PTY 检查共用终端画面解析器，处理增量重绘�
 
 ## Remote GUI 退出连续性
 
-构建 Core 与 GUI 后，运行 `pnpm -C clients/gui test:remote-gui-quit`。可通过 `AREAL_CORE_BIN` 指定已构建的 Core；`AREAL_GUI_EXECUTABLE` 选择包内 Electron/Core，`AREAL_CHROME_EXECUTABLE` 选择本机 Chrome。此独立原生用例创建隔离目录和本地确定性模型，启动生产 GUI 和共享 Rust Host，经桌面界面配对 PWA Operator，在原始文件审批待处理时正常退出 GUI，再由 PWA 允许一次。它核对同一 Host PID/身份、独占服务注册记录的 Core generation、原 Thread/Turn/交互、一次文件工具结果、持久 Remote 受理记录以及两个正常模型阶段；重新打开 GUI 不得增加模型请求。随后通过公开 `stopService` 和正常确认对话框验证停止意图、描述文件删除、PID 退出、Remote 断连及再次打开 GUI 不自动启动。
+构建 Core 与 GUI 后，运行 `pnpm -C clients/gui test:remote-gui-quit`（macOS 需显式授权 `AREAL_TEST_HOST_KEYCHAIN=1`）。可通过 `AREAL_CORE_BIN` 指定已构建的 Core，默认运行隔离源码 Electron（不接受 `AREAL_GUI_EXECUTABLE`）。此独立原生用例创建隔离目录和本地确定性模型，启动生产 GUI 和共享 Rust Host，验证 Direct 监听器对 `/` 返回 404 且拒绝错误 `Origin`，经桌面界面配对生产 `RemoteConnection` Operator；在原始文件审批待处理时关闭 GUI 窗口（保持 Host/Core 代际存活），由 `RemoteConnection` 分页审阅并执行一次 `allowOnce`。它核对同一 Host PID/身份、独占服务注册记录的 Core generation、原 Thread/Turn/交互、一次文件工具结果、持久 Remote 受理记录以及两个正常模型阶段；重开 GUI 窗口不得增加模型请求。随后通过应用菜单显式「停止后台并退出」（`host-stop-and-quit`）及确认对话框验证 Host 停止回执（`stop.json`）离线核验、描述文件删除、PID 退出、Remote 断连，并在重启 GUI 后以新 Host 代际重连已授权设备。
 
-以 `AREAL_RC13_MODE=relay-protocol AREAL_CORE_BIN=/absolute/verified/areal AREAL_TEST_HOST_KEYCHAIN=1 node clients/gui/scripts/remote-gui-quit-e2e.mjs` 运行独立的 Relay 协议客户端模式。该模式先由公开 CLI 在同一隔离 registry 预启动带测试 CA 的 Host，再让真实源码 Electron 附着，完成项目、配对确认、退出和重开。远端使用生产 `RemoteConnection`，经本地生产 Relay 和严格 TLS 完成原交互的分页审阅与一次 `allowOnce`。同一原命令失去回复后只读取原 `commandId`；不再次响应审批。原 Relay 登记未结算时，保留本案合成凭据和 Relay store 供原 ID 核查。结果继续核对原 Host/Core 代际、原 Turn、一次文件副作用、持久受理记录及显式停止意图。协议客户端的原会话快照与 JSON 证据替代此模式的 PWA 画面；默认 Direct 模式的全部浏览器断言仍独立执行。该模式不代表浏览器 TLS 或手机真机验收，不改系统 CA 信任。运行须独占已验证产物和隔离 profile，由 GUI 验收驱动执行；报告和精确进程、测试凭据清理保存在同一 `report.json`。
+以 `AREAL_REMOTE_TRANSPORT=relay`（或 `AREAL_RC13_MODE=relay-protocol`）配合 `AREAL_CORE_BIN=/absolute/verified/areal AREAL_TEST_HOST_KEYCHAIN=1 node clients/gui/scripts/remote-gui-quit-e2e.mjs` 运行独立的 Relay 传输模式。该模式启动本地严格 TLS Relay 夹具并让生产 GUI 登记并连接 Relay，使用同一生产 `RemoteConnection` 完成原交互的分页审阅与一次 `allowOnce`；同一原命令失去回复后只读取原 `commandId`，不再次响应审批。原 Relay 登记未结算时，保留本案合成凭据和 Relay store 供原 ID 核查。结果继续核对原 Host/Core 代际、原 Turn、一次文件副作用、持久受理记录、显式停止回执及新代际重连，并断言实际执行传输与报告传输一致。该模式不代表手机真机验收，不改系统 CA 信任；报告和精确进程、测试凭据清理保存在同一 `report.json`。
 
-`node clients/gui/scripts/remote-gui-quit-e2e.mjs --self-test` 只检查确定性模型的两个阶段和拒绝条件，不加载 Electron、不启动网络，也不构成原生验收。原生运行需要操作系统安全存储可用；生产后台 `enableDirect` 失败返回退出码 2 和 `blocked`，不得替换 safeStorage。报告保存在独占 scratch 的 `report.json`；失败现场保留，若适配器仍存活，先核查并结算该隔离服务后显式停止。报告不包含服务凭据，不宣称精确 Core RPC 派发次数；默认 Direct 模式不覆盖睡眠、手机真机、Relay、公网或发行安装验收。
+`node clients/gui/scripts/remote-gui-quit-e2e.mjs --self-test` 只检查确定性模型的两个阶段、传输选择与冲突拒绝条件，不加载 Electron、不启动网络，也不构成原生验收。原生运行需要操作系统安全存储可用；生产后台 `enableDirect` 或 Relay `enable` 失败返回退出码 2 和 `blocked`，不得替换 safeStorage。报告保存在独占 scratch 的 `report.json`；失败现场保留，若适配器仍存活，先核查并结算该隔离服务后显式停止。报告不包含服务凭据，不宣称精确 Core RPC 派发次数；默认 Direct 模式不覆盖睡眠、手机真机、Relay、公网或发行安装验收。
 
 ## CI 门禁与冷启动
 

@@ -179,12 +179,12 @@ export type Requests = import("./desktop-contract/conversation.js").Requests &
     recovery:
       | ({
           operation: "importProvider";
-        } & import("../../remote-client/generated/host-protocol.js").RecoveryProviderImportParams)
+        } & import("../../client/generated/host-protocol.js").RecoveryProviderImportParams)
       | { operation: "inspect"; spaceId?: string }
       | { operation: "openWorkspace"; spaceId?: string }
       | ({
           operation: "history";
-        } & import("../../remote-client/generated/host-protocol.js").RecoveryHistoryParams);
+        } & import("../../client/generated/host-protocol.js").RecoveryHistoryParams);
     providers: import("@areal/workbench/desktop-contract/provider").Request<"providers">;
     chatgpt: import("@areal/workbench/desktop-contract/provider").Request<"chatgpt">;
     resources: import("@areal/workbench/desktop-contract/resource").Request<"resources">;
@@ -237,12 +237,12 @@ export type CommandResponse<
       ? import("@areal/workbench/desktop-contract/provider").Response<N, P>
       : N extends "recovery"
         ? P extends { operation: "importProvider" }
-          ? import("../../remote-client/generated/host-protocol.js").RecoveryProviderImportResult
+          ? import("../../client/generated/host-protocol.js").RecoveryProviderImportResult
           : P extends { operation: "openWorkspace" }
             ? { projectId: string }
             : P extends { operation: "history" }
-              ? import("../../remote-client/generated/host-protocol.js").RecoveryHistoryResult
-              : import("../../remote-client/generated/host-protocol.js").RecoveryInspectResult
+              ? import("../../client/generated/host-protocol.js").RecoveryHistoryResult
+              : import("../../client/generated/host-protocol.js").RecoveryInspectResult
         : N extends "resources"
           ? import("@areal/workbench/desktop-contract/resource").Response<N, P>
           : N extends "analytics" | "projectless" | "tasks"

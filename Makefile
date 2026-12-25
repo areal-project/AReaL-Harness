@@ -316,14 +316,14 @@ workgroup-smoke: $(CORE_BUILD_DEP) ## 真实 Runtime 的 Workgroup 写入、组�
 
 verify-harness: ## 全部常规与原生集成验收（容量测试单独运行）
 	$(MAKE) verify
-	$(MAKE) runtime-smoke harness-smoke examples-desktop-api workgroup-smoke
+	$(MAKE) runtime-smoke harness-smoke release-soak packaged-workgroup-smoke workgroup-smoke
 
 verify-native: build ## macOS 原生后端与 Harness 集成验收（通用回归由 Linux CI 执行）
 	AREAL_TEST_BIN_DIR="$(CURDIR)/target/debug" cargo test --locked -p areal-engine --features native-tests --test provider_replay $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-app-server --test side_workspace_read $(call test_args,--ignored)
 	cargo test --locked -p areal-runtime-exec-native $(CARGO_TEST_ARGS)
 	cargo test --locked -p areal-runtime --features native-tests --test native_transport $(CARGO_TEST_ARGS)
-	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke examples-desktop-api workgroup-smoke
+	$(MAKE) -j4 launcher-test runtime-smoke harness-smoke release-soak packaged-workgroup-smoke workgroup-smoke
 
 smoke: $(CORE_BUILD_DEP) ## 构建后验证 TUI、HTTP/SSE、持久化、强杀恢复和异步轨迹补传
 	node scripts/smoke.mjs
@@ -366,14 +366,12 @@ capacity-workgroup: build ## 32 个真实 Runtime 的隔离写入与资源回收
 perf: ## 交互式运行 Docker E2E/perf 工作流
 	./scripts/perf interactive
 
-.PHONY: examples-desktop-api desktop-schemas desktop-schema-check package
-examples-desktop-api: $(CORE_BUILD_DEP) sdk-build ## 真实 Core/Runtime 的桌面 API 与 CLI 确定性验收
-	node examples/desktop-api/run.mjs --all
-	node examples/desktop-api/task-controls.mjs
-	node examples/desktop-api/cli.mjs
-	node examples/desktop-api/skills.mjs
-	node examples/desktop-api/soak.mjs
-	node examples/desktop-api/packaged-workgroup.mjs
+.PHONY: release-soak packaged-workgroup-smoke desktop-schemas desktop-schema-check package
+release-soak: $(CORE_BUILD_DEP) ## 搬迁打包产物与多代运行时的真实发版浸泡验收
+	node scripts/release-soak.mjs
+
+packaged-workgroup-smoke: $(CORE_BUILD_DEP) ## 源码、搬迁发行包与显式辅助程序覆盖的 Workgroup 验收
+	node scripts/suites/packaged-workgroup.suite.mjs
 
 desktop-schemas: ## 从 Rust 类型导出 AReaL 桌面契约
 	python3 scripts/generate-desktop-schemas.py

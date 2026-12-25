@@ -17,7 +17,6 @@ import { cleanupSyntheticHostKeychain } from "./application-cleanup.mjs";
 import { trackedMkdtemp } from "./support/host-cleanup.cjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createIdentity } from "../packages/remote/src/channel.mjs";
 
 const require = createRequire(new URL("../app/package.json", import.meta.url));
@@ -148,7 +147,6 @@ export async function connectNativeRemote({ home, sourceId, owner, config }) {
         expectedGeneration: client.generation,
         sourceId,
         expectedRevision: saved.revision,
-        assetRoot: await realpath(fileURLToPath(new URL("../renderer/dist", import.meta.url))),
       });
       assert.equal(receipt.requestId, requestId);
       assert.equal(receipt.hostId, client.hostId);
@@ -661,7 +659,7 @@ export async function nativeCoreProject(
   } = {},
 ) {
   const { createServer } = await import("node:http");
-  const { connect } = await import("../../../examples/desktop-api/client.mjs");
+  const { connect } = await import("../../../scripts/core-ws-client.mjs");
   const { respondToSessionName } = await import("../../../scripts/model-fixture.mjs");
   const root = fixture.evidence.root;
   const workspace = join(root, "Project"),

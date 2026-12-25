@@ -175,7 +175,7 @@ def precommit():
             or path.startswith(
                 (
                     "core/protocol/generated/",
-                    "clients/gui/packages/remote-client/generated/",
+                    "clients/gui/packages/client/generated/",
                     "clients/gui/packages/workbench/client/desktop-contract/",
                 )
             )

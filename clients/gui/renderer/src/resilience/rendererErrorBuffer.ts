@@ -99,8 +99,7 @@ function sanitizeFunctionName(raw: string | undefined): string | undefined {
 
 const TRUSTED_ORIGIN =
   "(?:areal-ui:\\/\\/app|https?:\\/\\/(?:127\\.0\\.0\\.1|localhost)(?::\\d+)?)";
-const PRODUCT_PATH =
-  "((?:assets\\/|src\\/|remote-web\\/|packages\\/|app\\/)[^:?\\s)#]+):(\\d+)(?::(\\d+))?";
+const PRODUCT_PATH = "((?:assets\\/|src\\/|packages\\/|app\\/)[^:?\\s)#]+):(\\d+)(?::(\\d+))?";
 const V8_FRAME_RE = new RegExp(
   `^at\\s+(?:([^\\s(]+)\\s+\\()?${TRUSTED_ORIGIN}\\/${PRODUCT_PATH}\\)?$`,
 );

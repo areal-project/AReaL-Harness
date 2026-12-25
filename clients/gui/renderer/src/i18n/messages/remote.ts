@@ -251,8 +251,8 @@ export const remoteMessages = {
     en: "Phone connection settings",
   },
   "settings.mobileSettings.continueYourWorkFromAPhoneOr": {
-    "zh-CN": "在手机或浏览器中，继续电脑上的工作。",
-    en: "Continue your work from a phone or browser.",
+    "zh-CN": "在手机或受支持的原生客户端中，继续电脑上的工作。",
+    en: "Continue your work from a phone or supported native client.",
   },
   "settings.mobileSettings.connectionSteps": {
     "zh-CN": "连接步骤",
@@ -287,8 +287,8 @@ export const remoteMessages = {
     en: "HTTPS connection entry configured",
   },
   "settings.mobileSettings.onlyABrowserOnThisComputerCan": {
-    "zh-CN": "仅这台电脑的浏览器可连接",
-    en: "Only a browser on this computer can connect",
+    "zh-CN": "仅本机客户端可连接",
+    en: "Only a client on this computer can connect",
   },
   "settings.mobileSettings.phoneAccessStillDependsOnTheNetwork": {
     "zh-CN": "手机能否访问仍取决于网络与证书配置。",
@@ -319,12 +319,12 @@ export const remoteMessages = {
     en: "Connect a new device",
   },
   "settings.mobileSettings.scanTheQRCodeWithYourPhone": {
-    "zh-CN": "用手机扫描二维码，或在浏览器打开链接。",
-    en: "Scan the QR code with your phone or open the link in a browser.",
+    "zh-CN": "在受支持的原生客户端中扫描二维码或粘贴连接链接。",
+    en: "Scan the QR code or paste the link in a supported native client.",
   },
   "settings.mobileSettings.copyTheLinkIntoABrowserOn": {
-    "zh-CN": "将链接复制到这台电脑的浏览器。",
-    en: "Copy the link into a browser on this computer.",
+    "zh-CN": "将链接复制到这台电脑上受支持的客户端。",
+    en: "Copy the link into a supported client on this computer.",
   },
   "settings.mobileSettings.accessIsAllowedOnlyAfterYouConfirm": {
     "zh-CN": "只有你在电脑上确认设备、项目和权限后，对方才能访问。",
@@ -387,8 +387,8 @@ export const remoteMessages = {
     en: "How do existing devices reconnect?",
   },
   "settings.mobileSettings.openThisLinkInAnAuthorizedBrowser": {
-    "zh-CN": "在已授权的浏览器中打开此链接；清除浏览器身份后需要重新配对。",
-    en: "Open this link in an authorized browser. Clearing the browser identity requires pairing again.",
+    "zh-CN": "在已授权的原生客户端中使用此链接；清除身份后需重新配对。",
+    en: "Use this link in an authorized native client. Clearing the device identity requires pairing again.",
   },
   "settings.mobileSettings.currentConnectionLink": {
     "zh-CN": "当前连接链接",
@@ -1932,8 +1932,8 @@ export const remoteMessages = {
     en: "Tokens",
   },
   "settings.mobileConnect.intro": {
-    "zh-CN": "用 iPhone 或其他浏览器继续电脑上的工作。",
-    en: "Continue your work from an iPhone or another browser.",
+    "zh-CN": "用 iPhone 或其他受支持的原生客户端继续电脑上的工作。",
+    en: "Continue your work from an iPhone or another supported native client.",
   },
   "settings.mobileConnect.notSetUp": {
     "zh-CN": "还没有开启手机连接",
@@ -2060,12 +2060,12 @@ export const remoteMessages = {
     en: "Enrolled with {host}. Your enrollment code has been used; you do not need to enter it again.",
   },
   "settings.mobileConnect.localInvitationDescription": {
-    "zh-CN": "此二维码仅供这台电脑的浏览器使用。连接手机需先登记中继或配置 HTTPS。",
-    en: "This code works only in a browser on this computer. To connect a phone, enroll a relay or configure HTTPS first.",
+    "zh-CN": "本机直连无法从外部手机打开，请改用中继或HTTPS扫码。",
+    en: "This local direct link cannot be opened externally on a phone. Enable a relay or configure HTTPS first, then scan it in a supported native client.",
   },
   "settings.mobileConnect.waitingLocal": {
-    "zh-CN": "正在等待本机浏览器 · {time} 后失效",
-    en: "Waiting for a local browser · Expires in {time}",
+    "zh-CN": "正在等待本机客户端 · {time} 后失效",
+    en: "Waiting for a local client · Expires in {time}",
   },
   "settings.mobileConnect.turnOn": {
     "zh-CN": "开启手机连接",
@@ -2200,8 +2200,8 @@ export const remoteMessages = {
     en: "Scan the code with your phone",
   },
   "settings.mobileConnect.scanDescription": {
-    "zh-CN": "用 AReaL App 或手机相机扫码，也可以复制下方链接。",
-    en: "Scan with the AReaL app or your phone camera, or copy the link below.",
+    "zh-CN": "在受支持的原生 App 中扫码，或复制下方链接。",
+    en: "Scan in a supported native app, or copy the link below.",
   },
   "settings.mobileConnect.waiting": {
     "zh-CN": "正在等待手机 · {time} 后失效",

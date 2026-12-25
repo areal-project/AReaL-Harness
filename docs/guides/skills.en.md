@@ -61,4 +61,4 @@ Default root sessions use the `areal-discovered-skills` Profile; CLI uses `claud
 
 Web and TUI provide a Skill picker through `/skills`, with `/skill NAME` for direct selection. A selection is persisted as `selectedSkills` in the thread configuration and applies to later Turns; when no override is set, the Profile's complete Skill set remains active.
 
-Legacy persisted skillHashes are ignored and are omitted on subsequent saves. Existing `{id,revision,root}` manifests remain valid without a loading-mode setting. See [desktop examples](../examples/desktop-api.en.md) for configuration and end-to-end checks.
+Legacy persisted skillHashes are ignored and are omitted on subsequent saves. Existing `{id,revision,root}` manifests remain valid without a loading-mode setting.

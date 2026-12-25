@@ -228,7 +228,7 @@ core/                       配置、协议、Engine、server、MCP、插件 SDK
 clients/                    CLI、TUI、本地 Web、GUI
 runtime/                    协议、监督器、OS 后端、文件助手、SDK
 schemas/                    固定上游与 AReaL 机器契约
-examples/desktop-api/        直接 API、CLI 与发行验收
+scripts/                     构建、验收与发版浸泡脚本
 scripts/                    构建、检查、启动与 smoke
 upstream/pins.json          上游来源与固定版本
 tests/fixtures/             确定性工具、hooks、MCP

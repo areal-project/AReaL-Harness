@@ -24,7 +24,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
-import { connect as connectCore } from "../../../examples/desktop-api/client.mjs";
+import { connect as connectCore } from "../../../scripts/core-ws-client.mjs";
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(gui, "../..");
 const selection = migrationSelection(

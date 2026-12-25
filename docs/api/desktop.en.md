@@ -313,7 +313,7 @@ With an explicitly longer `--desktop-process-timeout-ms`, Profile-authorized roo
 
 Old-epoch handles return STALE_HANDLE without process restoration. Unconfirmed Thread process cleanup, active groups, and compaction prevent restartSafe. Historical tool or hook UNKNOWN alone does not prevent stopping the service; it still requires inspection before continuing its Thread. Archiving requires idle, settled queues/resources and releases hot history while retaining disk snapshots and deduplication keys. GC after drain scans hot/cold references and cannot collect referenced Blobs.
 
-Events use areal/ prefixes, including thread/configured/archived, plan/updated, queue/updated, goal/updated/cleared, interaction/requested/resolved, process/updated and server/draining. Their revisions are not output cursors. Unknown model windows/usage remain null or absent rather than guessed. See [direct protocol examples](../examples/desktop-api.en.md).
+Events use areal/ prefixes, including thread/configured/archived, plan/updated, queue/updated, goal/updated/cleared, interaction/requested/resolved, process/updated and server/draining. Their revisions are not output cursors. Unknown model windows/usage remain null or absent rather than guessed.
 
 features.goals=true advertises Goal support without a separate configuration toggle. Goal events follow the same authorization and atomic subscription boundaries. drain closes automatic continuation admission and pauses Goals; archiving and explicit compaction require stopping the Goal and awaiting resource settlement.
 

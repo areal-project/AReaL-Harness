@@ -239,17 +239,13 @@ test('a socket that stops reading is disconnected without blocking a healthy cha
   host.send({ type: 'data', channel: hr.channel, data: 'c3RpbGwtb25saW5l' }); assert.equal((await healthy.next()).data, 'c3RpbGwtb25saW5l');
 });
 
-test('static files stay within explicit assets and carry restrictive web headers', async t => {
-  const assets = await mkdtemp(join(tmpdir(), 'relay-assets-')); t.after(() => rm(assets, { recursive: true, force: true }));
-  await writeFile(join(assets, 'remote.html'), '<!doctype html><title>Relay shell fixture</title>');
-  await writeFile(join(assets, '.private.json'), '{"secret":true}'); await symlink('/etc/hosts', join(assets, 'escape.js'));
-  const f = await fixture(t, { assetsDir: assets }); await f.start();
-  const res = await fetch(f.origin); assert.equal(res.status, 200); assert.match(await res.text(), /shell fixture/);
+test('relay is transport-only, rejects static/traversal paths with 404, and keeps restrictive security headers', async t => {
+  const f = await fixture(t); await f.start();
+  const res = await fetch(f.origin); assert.equal(res.status, 404);
   assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/); assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
-  assert.match(res.headers.get('content-security-policy'), /style-src 'self' 'unsafe-inline'/);
-  assert.match(res.headers.get('content-security-policy'), /script-src 'self';/);
-  assert.match(res.headers.get('content-security-policy'), /connect-src 'self';/);
-  for (const path of ['/escape.js', '/.private.json', '/%2e%2e/etc/hosts', '/remote.html?invite=secret']) assert.equal((await fetch(f.origin + path)).status, 404);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  for (const path of ['/remote.html', '/escape.js', '/.private.json', '/%2e%2e/etc/hosts', '/remote.html?invite=secret']) assert.equal((await fetch(f.origin + path)).status, 404);
 });
 
 test('production requires an explicit trusted local TLS proxy and rejects unsafe listeners', async t => {

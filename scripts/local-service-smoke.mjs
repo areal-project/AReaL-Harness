@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, realpath, rm, symlink } from "node:fs/promises";
 import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs";
 import { basename, join, resolve } from "node:path";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 import { waitForFaultStatus } from "./local-service-wait.mjs";
 const exec = promisify(execFile);
 const root = await realpath(await trackedMkdtemp("/tmp/as-"));

@@ -250,7 +250,7 @@ export type LibrarySettingValues = {
 };
 // v1 允许旧资料库缺省偏好，Main 收到的一律是完整的系统设置。
 type WireSettings =
-  import("../../../remote-client/generated/host-protocol.js").LocalDesktopNetworkSettings;
+  import("../../../client/generated/host-protocol.js").LocalDesktopNetworkSettings;
 export interface MainOsSettings extends Pick<LibrarySettingValues, keyof WireSettings> {}
 export const defaultMainOsSettings: MainOsSettings = {
   httpProxy: "",

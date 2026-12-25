@@ -665,32 +665,11 @@
     "requires": ["core-binary", "native-runtime", "node-24.22.1", "openssl", "lldb"]
   },
   {
-    "script": "test:remote-session-body",
-    "layer": "contract",
-    "platforms": ["darwin", "linux"],
-    "areas": ["remote"],
-    "requires": []
-  },
-  {
-    "script": "test:remote-browser",
-    "layer": "contract",
-    "platforms": ["darwin", "linux"],
-    "areas": ["remote"],
-    "requires": []
-  },
-  {
-    "script": "test:remote-static",
-    "layer": "contract",
-    "platforms": ["darwin", "linux"],
-    "areas": ["remote"],
-    "requires": ["gui-build"]
-  },
-  {
     "script": "test:remote-gui-quit",
     "layer": "e2e",
     "platforms": ["darwin", "linux"],
     "areas": ["remote"],
-    "requires": ["electron", "browser", "core-binary", "gui-build"]
+    "requires": ["electron", "core-binary", "gui-build"]
   },
   {
     "script": "test:remote-review",

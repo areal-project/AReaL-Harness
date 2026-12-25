@@ -18,11 +18,6 @@ services:
         target: /config/relay.json
         read_only: true
         bind: {create_host_path: false}
-      - type: bind
-        source: ${RELAY_ASSETS:?Set absolute path to the exported Remote-only assets directory}
-        target: /assets
-        read_only: true
-        bind: {create_host_path: false}
     ports: ["443:8443"]
     healthcheck:
       test: [CMD, node, deploy/healthcheck.mjs]

@@ -574,7 +574,6 @@ export const baseCandidate = {
       consumers: [
         "renderer/src/app-shell/WorkbenchShell.tsx",
         "renderer/src/views/StartupScreen.tsx",
-        "renderer/src/remote/RemoteWorkbench.tsx",
         "renderer/src/ComposerQueue.tsx",
         "renderer/src/Messages.tsx",
       ],

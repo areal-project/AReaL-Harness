@@ -8,7 +8,7 @@ import { trackedMkdtemp } from "../clients/gui/scripts/support/host-cleanup.cjs"
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 
 const binDir = resolve(process.env.AREAL_TEST_BIN_DIR ?? "target/debug");
 const catalogBackend = process.env.AREAL_CATALOG_TEST_BACKEND ?? "memory";

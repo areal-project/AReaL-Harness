@@ -2,7 +2,7 @@
 
 # Remote Control configuration and deployment
 
-This guide covers implemented local Direct configuration and Relay Host/PWA integration; optional Funnel has a local configuration implementation, with public capability uncertified. Real-phone, Tailscale-network and organization-proxy acceptance is separate from local source and protocol fixtures.
+This guide covers implemented local Direct configuration and Relay Host/native client integration; optional Funnel has a local configuration implementation, with public capability uncertified. Real-phone, Tailscale-network and organization-proxy acceptance is separate from local source and protocol fixtures.
 
 ## Local network pairing and Relay Service
 
@@ -18,21 +18,17 @@ An interrupted SSH operation can have an unknown result. Inspect the server befo
 
 ## Currently available scope
 
-Direct provides a default-disabled dedicated loopback entry with local pairing confirmation. Install and build with the [GUI guide](../../clients/gui/README.en.md). In desktop Settings → Mobile connection, enable the local entry, then follow Choose connection method → Open pairing link → Confirm device. Select Generate pairing link. Copy the link into a browser on this computer, or paste it on the Remote page. The invitation lasts two minutes. The page verifies the Host before requesting pairing. Return to the desktop, compare the full device fingerprint, explicitly select existing projects and View only (Observer) or Can operate (Operator), and confirm. The browser can read Host/project lists and work/attention summaries only after the grant is saved. The selected online project refreshes every five seconds while the page is visible; incomplete loaded counts are labelled. Open a session for live detail and use Earlier history to read bounded pages, one window at a time. Large bodies show a preview and a desktop-viewing notice; unavailable upstream history is explicit. Closing detail does not stop work. Refresh session reads current state and ownership again. Disconnect clears old content; reconnecting with Connect computer reads the selected session again. After a Core restart, Refresh session gets a new baseline. Available actions depend on device grants and the implemented API scope linked below.
+Direct provides a default-disabled dedicated loopback transport entry with local pairing confirmation (serving `/remote/socket` and `/health` only; static web/PWA assets are retired). Install and build with the [GUI guide](../../clients/gui/README.en.md). In desktop Settings → Mobile connection, enable the local entry, then follow Choose connection method → Generate pairing link → Confirm device. Select Add device to generate a one-use pairing link and hand it to a supported native client or production `RemoteConnection` protocol client. The invitation lasts two minutes. The client verifies the Host pin and completes the Noise handshake before requesting pairing. Return to the desktop, compare the full device fingerprint, explicitly select existing projects and View only (Observer) or Can operate (Operator), and confirm. The client can read Host/project lists and work/attention summaries only after the grant is saved. Available actions depend on device grants and the implemented API scope linked below.
 
-Authorized devices → Manage permissions changes projects/presets or revokes access. Successful saves close old connections immediately; reconnecting uses the new scope. See the [implemented API scope](../api/remote-control.en.md) for capabilities and submission limits. Browser identity defaults to session-only use. Select Remember this device before pairing to restore identity and Host pin on same-origin reload after a successful save. Browser storage is not a system keychain; shared devices should not opt in. Legacy devices retain project selections but require review, without restoring the old write protocol. Unavailable secure storage rejects enable. Loopback links cannot be opened from another phone. Expand Phone access and network settings to configure persistent Serve HTTPS forwarding; organization HTTPS mode only saves the application origin. Real-device and actual network deployment still require separate validation.
+Authorized devices → Manage permissions changes projects/presets or revokes access. Successful saves close old connections immediately; reconnecting uses the new scope. See the [implemented API scope](../api/remote-control.en.md) for capabilities and submission limits. Legacy devices retain project selections but require review, without restoring the old write protocol. Unavailable secure storage rejects enable. Loopback links cannot be opened from another phone. Expand Phone access and network settings to configure persistent Serve HTTPS forwarding; organization HTTPS mode only saves the application origin. Real-device and actual network deployment still require separate validation.
 
 See the [test plan](../development/remote-control-testing.en.md) for commands and evidence boundaries. Local Serve/organization-origin configuration does not prove phone reachability; local Relay strict-TLS tests do not establish public deployment acceptance; public Funnel capability remains uncertified. Never substitute Core or privileged desktop management ports.
 
-Before connection, the web page explains how to open the desktop pairing link; after requesting access it shows Return to your computer to confirm and the complete device fingerprint. Once connected, it shows projects, work and conversations with connection settings collapsed. Conversation and operation details remain available for inspecting original identities and receipts; Connected and Accepted do not mean execution is complete.
+### Connection lifecycle and reconnection
 
-### Remembered devices, drafts and offline pages
+After transient failures, clients reconnect with backoff and establish a fresh session baseline rather than restoring old subscription cursors. Unresolved write commands may only query their original `commandId` read-only without resubmission. Unknown, pending and notFound do not prove non-execution; Desktop remains available for checking.
 
-Restore drafts in this tab is a separate, default-off choice. It restores text after a reload in the current tab; reconnecting never sends it. Remembered devices save original command locators before dispatch. Reload shows unresolved operations and only queries their original results, without resubmission. Unknown, pending and notFound do not prove non-execution; Desktop remains available for checking.
-
-Forget this browser device stops connections and deletes this origin’s identity, Host pin, unresolved locators and this tab’s drafts. If clearing fails, use the browser’s site-data controls. Other open pages stop using the old identity. Revoke Host access separately on Desktop. Changing Host or origin requires new pairing without automatic private-key migration.
-
-Transient failures reconnect with backoff, paused while hidden/offline. Foreground recovery establishes a fresh baseline rather than restoring old subscription cursors. The static shell can open offline but does not claim a Host connection. When an update is ready, finish your operation and close all pages on this site before reopening; updates never refresh a submission midway. GUI quit leaves the existing background Host/Core running. Explicit background-service stop makes entry unavailable, and the page cannot start or repair Core. Direct saves its dedicated loopback port, binds the same port after restart and reconciles mappings before advertising HTTPS. A collision does not select another port to take over the mapping. A stable port does not establish mobile installation or background-running acceptance.
+Revoke Host access separately on Desktop. Changing Host or origin requires new pairing without automatic private-key migration. Ordinary GUI quit leaves the existing background Host/Core running. Explicit background-service stop makes entry unavailable, and remote clients cannot start or repair Core. Direct saves its dedicated loopback port, binds the same port after restart and reconciles mappings before advertising HTTPS. A collision does not select another port to take over the mapping. A stable port does not establish mobile installation or background-running acceptance.
 
 ### Review the original Turn
 
@@ -44,12 +40,12 @@ Supported original Turn/Item images load only after an explicit click. Each imag
 
 | Concern | Direct: no self-built AReaL backend | Relay: self-hosted/organization backend |
 |---|---|---|
-| Build scope | Dedicated Host ingress, PWA, wizard, pairing/protocol | The same components plus Relay enrollment/routing/operations |
+| Build scope | Dedicated Host transport ingress, wizard, pairing/protocol | The same components plus Relay enrollment/routing/operations |
 | Infrastructure | Existing HTTPS/VPN; Serve preferred, Funnel optional | HTTPS domain and WSS-capable server |
 | Host inbound | Loopback only, reached through existing infrastructure | No Host inbound port; outbound 443 |
-| Phone prerequisite | Serve requires tailnet access; Funnel supports public browser access | Ordinary browser/PWA without VPN |
-| Cloud operations | No AReaL backend; provider/organization network remains | Operator manages Relay, TLS and static client |
-| Pairing | Configure network once, then QR and desktop approval | Admin deploys once, import profile, QR and approval |
+| Phone prerequisite | Serve requires tailnet access; Funnel supports a native client over public HTTPS | Supported native client over WSS without VPN |
+| Cloud operations | No AReaL backend; provider/organization network remains | Operator manages Relay and TLS |
+| Pairing | Configure network once, then scan in the native app and approve on Desktop | Admin deploys once, import profile, scan in the native app and approve |
 | Vendor account | None | None; no human account platform in P0 |
 | Offline Host | No new state or execution | Same; Relay does not execute |
 
@@ -61,16 +57,16 @@ This matrix distinguishes source capabilities, their local validation layers and
 
 | Route | Implemented capability and local validation layer | Separate deployment gates |
 |---|---|---|
-| Direct loopback | Dedicated listener, encrypted pairing and production PWA; Native/Core and browser behavior are validated separately | Local access only; does not prove phone reachability or installed-package operation |
+| Direct loopback | Dedicated transport listener, encrypted pairing and production `RemoteConnection`; Native/Core business and transport behavior are validated separately | Local access only; does not prove phone reachability or installed-package operation |
 | Direct Serve / organization HTTPS | Same Direct protocol; CLI fixtures cover Serve configuration lifecycle, while organization mode validates the application origin | Actual tailnet/organization policy, trusted TLS, phone pairing and reachability after revocation |
-| Relay | Shared Host acceptor, grants and PWA; local Node strict-TLS/container checks and dual-transport Native business validation are recorded separately | Production-browser strict TLS, public 443, phones, operational capacity and organization deployment |
+| Relay | Shared Host acceptor, grants and forwarding protocol; local Node strict-TLS/container checks and dual-transport Native business validation are recorded separately | Production strict TLS, public 443, native mobile clients, operational capacity and organization deployment |
 | Optional Funnel | Public-scope transition with two explicit confirmations; local CLI/configuration fixtures | Public capability is uncertified; actual policy, TLS, phone and revocation checks are required without blocking separate acceptance of other routes |
 
-Local Native, real Electron, system secure storage, signed installed packages and physical-device evidence do not substitute for one another. Without an isolated Relay browser TLS fixture, affected browser cases remain UNRUN. Passing Native subchecks cannot establish a whole-entry or release-matrix pass. See [testing and release gates](../development/remote-control-testing.en.md) for commands, repetition counts and verdict rules.
+Local Native, real Electron, system secure storage, signed installed packages and physical-device evidence do not substitute for one another. Passing Native subchecks cannot establish a whole-entry or release-matrix pass. See [testing and release gates](../development/remote-control-testing.en.md) for commands, repetition counts and verdict rules.
 
 ## G2. Direct implementation and user flow
 
-The Host serves the same-origin PWA and `/remote/socket` from a dedicated `127.0.0.1` listener. The trusted background owner derives the forwarding target from its live server. The UI cannot supply a target port, Core address, desktop management address or executable. The owner keeps using the same system-secure-storage-encrypted `remote.json`, without changing Core configuration.
+The Host serves `/remote/socket` and `/health` from a dedicated `127.0.0.1` transport listener (returning `404` for `/` with no static web/PWA shell). The trusted background owner derives the forwarding target from its live server. The UI cannot supply a target port, Core address, desktop management address or executable. The owner keeps using the same system-secure-storage-encrypted `remote.json`, without changing Core configuration.
 
 ### Serve: private tailnet ingress
 
@@ -106,13 +102,13 @@ A Serve failure never switches to Funnel or Relay automatically. Public transiti
 
 ## G3. Relay build/deployment boundary
 
-The deployment contains TLS reverse proxy, static PWA and a single Relay instance, potentially on one server/domain. SQLite persists only Host enrollment and invitation consumption, not conversations, code or model secrets. No Redis, task queue, cluster scheduler or business database is required.
+The deployment contains a TLS reverse proxy and a single transport-only Relay instance, potentially on one server/domain. SQLite persists only Host enrollment and invitation consumption, not conversations, code or model secrets. No Redis, task queue, cluster scheduler or business database is required.
 
-Public routes are `/` for built assets, `/remote/socket` for WebSocket, `/healthz` for nonsensitive health and rate-limited `/enroll` for one-use Host registration. Administrative operations are server-local CLI actions, not a public admin UI. Apply TLS, body limits and redacted logs throughout.
+Public routes are `/remote/socket` for WebSocket, `/healthz` for nonsensitive health and rate-limited `/enroll` for one-use Host registration; `/` and unknown HTTP paths return 404 (no static PWA is served). Administrative operations are server-local CLI actions, not a public admin UI. Apply TLS, body limits and redacted logs throughout.
 
-See the [Relay service guide](../../services/remote-relay/README.en.md) for actual configuration, ceilings and pinned Node version. Resource ceilings are not capacity certification. Run `pnpm --dir clients/gui build`, then `pnpm --dir clients/gui export:remote /absolute/new/remote-pwa`. Export validates and copies only the Remote manifest asset closure and refuses an existing directory. Set this directory as `assetsDir`; do not deploy the entire Desktop dist.
+See the [Relay service guide](../../services/remote-relay/README.en.md) for actual configuration, ceilings and pinned Node version. Resource ceilings are not capacity certification. Relay no longer configures `assetsDir` or mounts static web assets.
 
-Containers run non-root with a read-only root filesystem and one writable data volume, without mounting user projects. Pin images/dependencies, publish SBOM/notices and reproducible build instructions. All source, static assets, configuration examples and required scripts must be public.
+Containers run non-root with a read-only root filesystem and one writable data volume, without mounting user projects. Pin images/dependencies, publish SBOM/notices and reproducible build instructions. All source, configuration examples and required scripts must be public.
 
 For native App access, add `"allowedAppOrigins": ["capacitor://localhost"]` to the Relay JSON configuration. The empty array in the examples, or omitting this field, denies App origins. List only the exact `scheme://host` used by the App, without ports, credentials, paths, queries, fragments, whitespace or percent encoding, and exclude HTTP(S)/WS(S) schemes. Keep Web origins in `allowedClientOrigins`. Both lists apply at WebSocket upgrade and client registration; Clients without Origin remain rejected. Native Apps can forge Origin; Noise pins and Host DeviceGrant still verify Host identity and device permissions.
 
@@ -122,7 +118,7 @@ The administrator provisions DNS/TLS/storage/proxy once and generates a ten-minu
 
 In Mobile Settings, enter the exact HTTPS Relay origin and one-use administrator code, explicitly confirm trust, then enable. Once connected, choose Relay as the pairing transport. Changing origin requires new enrollment. A separate Host capability authenticates Relay connections; the consumed enrollment code is not reused and the capability never enters the phone QR.
 
-Enrollment shows progress and preserves the address, code, and consent on failure for review and retry. After successful enrollment, the page identifies the enrolled relay and explains that the code has been used; the code is not displayed again. The add-device dialog shows a QR code and a copyable link. Local HTTP invitations are labeled for browsers on this computer only; phones need a relay or a configured HTTPS entry.
+Enrollment shows progress and preserves the address, code, and consent on failure for review and retry. After successful enrollment, the page identifies the enrolled relay and explains that the code has been used; the code is not displayed again. The add-device dialog shows a QR code and a copyable link. Local HTTP invitations explain that they cannot be opened externally on a phone; phones need a relay or a configured HTTPS entry scanned in a supported native client.
 
 Desktop HTTPS enrollment and Relay WSS share the Desktop TLS configuration: Node's default public roots are combined with system-trusted CAs while standard chain, validity, and hostname checks remain enabled. Teams use the same GUI installer and provision their own test or production private CA through device trust settings. Publicly trusted server certificates need no additional CA installation. The installer contains no team CA, certificate private key, or enrollment code, and requires no terminal environment variables. The server must present its leaf and required intermediate certificates; sending a root certificate does not establish device trust.
 
@@ -139,15 +135,13 @@ This uses Node's combined default/system root rules, not every browser certifica
 
 For team delivery, launch the same installer from Finder without CA environment variables and verify trusted team A/B CAs and a public CA: successful enrollment, connected WSS, recovery after restart, and phone pairing with a fresh QR code. Uninstalled CAs, expired certificates, and hostname mismatches must be rejected. Enrollment failures retain the form and display TLS error codes; check system trust, server chain, and validity rather than disabling TLS verification.
 
-The desktop creates a QR invitation containing Host pin and route. The phone generates its device identity; the desktop confirms fingerprint and project scope. Remembered devices reconnect on the same origin. New devices, cleared browser storage and changed origins require pairing again; do not transfer private keys automatically across origins.
-
-Remember this device saves the public room with the verified Host identity, so root-page and installed-PWA launches still select Relay. After same-Host re-enrollment, open the new connection link and complete verification to update the remembered room; unverified or refused links leave it unchanged. Forget removes routing metadata too. If Desktop reports unavailable Relay protocol/budgets, upgrade to a service advertising Host-ready limits, or adjust an unusably low policy and explicitly re-enable. Limits are never automatically relaxed.
+The desktop creates a QR invitation containing Host pin and route. A supported native client scans it and generates its device identity; the desktop confirms fingerprint and project scope. Remembered clients reconnect using the saved Host identity and public room; new devices, cleared client identity, and changed origins require pairing again. After same-Host re-enrollment, scanning the new link and completing verification updates the remembered room; unverified or refused links leave it unchanged. If Desktop reports unavailable Relay protocol/budgets, upgrade to a service advertising Host-ready limits, or adjust an unusably low policy and explicitly re-enable. Limits are never automatically relaxed.
 
 No human Relay account is required. One instance is one administrative domain; different organizations use independent instances/credentials. Relay administrators can revoke Host routing, while the Host owner revokes individual phones. These are distinct actions.
 
 ## G5. Cost and operations
 
-Direct trades AReaL server operations for network-tool setup, mobile VPN usage and provider reachability. Relay trades DNS/TLS, persistent connections, traffic, updates, abuse controls and monitoring for browser-only mobile access. No unverified pricing or capacity estimate is made.
+Direct trades AReaL server operations for network-tool setup, mobile VPN usage and provider reachability. Relay trades DNS/TLS, persistent connections, traffic, updates, abuse controls and monitoring for cross-network native client access. No unverified pricing or capacity estimate is made.
 
 Monitor connected Hosts/channels, failure categories, handshake latency, backlog, bytes and reconnects. Never log frames, tokens or business content. Back up enrollment metadata; there is no Relay conversation history to restore. Database failure must not enable anonymous enrollment. The supported backup-restore procedure disables all restored Host registrations until administrative re-enrollment/review; stale backups must not automatically reauthorize revoked Hosts.
 
@@ -165,4 +159,4 @@ Once networking/organizational deployment exists, pairing should require only de
 
 Distinguish expired invitation, offline Host, phone outside the tailnet, invalid TLS, old client and unavailable secure storage. Give specific local recovery steps; never solve them by ignoring certificates, removing authentication or exposing privileged ports.
 
-Initial physical-device acceptance targets macOS Host, iOS Safari and Android Chrome browser/PWA. These targets are not certification claims; only actually validated platform/route combinations may be advertised as certified support. Hidden pages, sleeping systems and closed browsers imply no push or background-execution promise.
+Initial physical-device acceptance targets macOS Host and supported native mobile clients (such as iOS NSH). These targets are not certification claims; only actually validated platform/route combinations may be advertised as certified support. App suspension and system sleep imply no background-execution promise.

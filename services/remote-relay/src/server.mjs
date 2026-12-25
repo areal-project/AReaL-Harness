@@ -1,18 +1,13 @@
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
-import { resolve, sep, extname } from 'node:path';
 import { attachRelay, bucket } from './relay.mjs';
 import { createPush } from './push.mjs';
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 export async function serve(config, store, pushOptions, logger, tls) {
   if (Boolean(config.localTls) !== Boolean(tls)) throw new Error('CONFIG_LOCAL_TLS');
   const push = config.apns ? createPush(config.apns, pushOptions) : undefined;
   const enrollBudget = bucket(config.enrollPerSecond); const requestBudget = bucket(200);
   const log = entry => { const record = { time: new Date().toISOString(), ...entry }; if (logger) logger(record); else console.log(JSON.stringify(record)); };
-  const assets = config.assetsDir && !tls ? await realpath(config.assetsDir) : undefined;
   const headerTimers = new Map();
   const options = { maxHeaderSize: 8192, requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 5000 };
   const handleRequest = async (req, res) => {
@@ -40,17 +35,6 @@ export async function serve(config, store, pushOptions, logger, tls) {
         const registration = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 ? store.enroll(body.code) : null;
         return reply(registration ? 201 : 403, registration ?? { error: 'UNAVAILABLE' });
       } catch { return reply(400, { error: 'INVALID_REQUEST' }); }
-    }
-    if (req.method === 'GET' && assets) {
-      try {
-        const path = decodeURIComponent(req.url);
-        if (path.includes('?') || path.includes('#') || path.includes('\\') || path.split('/').some(p => p.startsWith('.'))) throw new Error();
-        const file = await realpath(resolve(assets, path === '/' ? 'remote.html' : `.${path}`));
-        const info = await stat(file);
-        if (!file.startsWith(assets + sep) || !info.isFile() || !types[extname(file)] || info.size > 16 * 1024 * 1024) throw new Error();
-        res.writeHead(200, { 'content-type': types[extname(file)], 'content-length': info.size });
-        const stream = createReadStream(file); stream.on('error', () => res.destroy()); res.once('close', () => stream.destroy()); stream.pipe(res); return;
-      } catch {}
     }
     reply(404, { error: 'UNAVAILABLE' });
   };

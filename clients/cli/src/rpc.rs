@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use areal_protocol::delta::try_coalesce_delta_event;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -19,81 +20,6 @@ use tokio_tungstenite::{
 };
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-const MAX_COALESCED_DELTA_BYTES: usize = 256 * 1024;
-
-fn non_empty_str<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
-    value
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
-fn try_coalesce_delta_event(tail: &mut Value, incoming: &Value) -> bool {
-    let Some(method) = tail.get("method").and_then(Value::as_str) else {
-        return false;
-    };
-    if incoming.get("method").and_then(Value::as_str) != Some(method) {
-        return false;
-    }
-    let (Some(tail_params), Some(in_params)) = (tail.get("params"), incoming.get("params")) else {
-        return false;
-    };
-    let same_item = match (
-        non_empty_str(tail_params, "threadId"),
-        non_empty_str(tail_params, "turnId"),
-        non_empty_str(tail_params, "itemId"),
-    ) {
-        (Some(t1), Some(u1), Some(i1)) => {
-            non_empty_str(in_params, "threadId") == Some(t1)
-                && non_empty_str(in_params, "turnId") == Some(u1)
-                && non_empty_str(in_params, "itemId") == Some(i1)
-        }
-        _ => false,
-    };
-    if !same_item {
-        return false;
-    }
-    let index_matches = match method {
-        "item/agentMessage/delta" => true,
-        "item/reasoning/textDelta" => match tail_params.get("contentIndex").and_then(Value::as_u64)
-        {
-            Some(idx) => in_params.get("contentIndex").and_then(Value::as_u64) == Some(idx),
-            None => false,
-        },
-        "item/reasoning/summaryTextDelta" => {
-            match tail_params.get("summaryIndex").and_then(Value::as_u64) {
-                Some(idx) => in_params.get("summaryIndex").and_then(Value::as_u64) == Some(idx),
-                None => false,
-            }
-        }
-        _ => return false,
-    };
-    if !index_matches {
-        return false;
-    }
-    let Some(incoming_delta) = in_params.get("delta").and_then(Value::as_str) else {
-        return false;
-    };
-    let Some(tail_len) = tail_params
-        .get("delta")
-        .and_then(Value::as_str)
-        .map(str::len)
-    else {
-        return false;
-    };
-    if tail_len.saturating_add(incoming_delta.len()) > MAX_COALESCED_DELTA_BYTES {
-        return false;
-    }
-    if let Some(Value::String(existing)) = tail
-        .get_mut("params")
-        .and_then(Value::as_object_mut)
-        .and_then(|map| map.get_mut("delta"))
-    {
-        existing.push_str(incoming_delta);
-        return true;
-    }
-    false
-}
 
 struct EventInner {
     capacity: usize,

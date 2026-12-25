@@ -8,13 +8,12 @@ const { pathToFileURL } = require("node:url");
 const { createServer } = require("node:net");
 const { buildRelayResources } = require("./relay-resources.mts");
 
-test("portable Relay bundle runs with its own dependency and only exports Remote assets", async (t) => {
+test("portable Relay bundle runs with its own dependency as transport-only service", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "areal-relay-bundle-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const bundleDir = join(home, "bundle");
   const result = await buildRelayResources({
     source: resolve(__dirname, "../../../services/remote-relay"),
-    site: resolve(__dirname, "../renderer/dist"),
     destination: bundleDir,
   });
   const manifest = JSON.parse(await readFile(join(bundleDir, "bundle.json"), "utf8"));
@@ -24,7 +23,7 @@ test("portable Relay bundle runs with its own dependency and only exports Remote
   assert.ok(manifest.files.some((f) => f.path === "deploy/managed-install.sh"));
   execFileSync("bash", ["-n", join(bundleDir, "deploy/managed-install.sh")]);
   assert.ok(manifest.files.some((f) => f.path === "deploy/licenses/CINDY-LICENSE"));
-  assert.ok(!manifest.files.some((f) => f.path === "assets/index.html"));
+  assert.ok(!manifest.files.some((f) => f.path.startsWith("assets/")));
   const [{ serve }, { openStore }, { readConfig }] = await Promise.all(
     ["server", "store", "config"].map(
       (name) => import(pathToFileURL(join(bundleDir, "src", `${name}.mjs`)).href),
@@ -43,7 +42,6 @@ test("portable Relay bundle runs with its own dependency and only exports Remote
       listen: `127.0.0.1:${port}`,
       development: true,
       allowedClientOrigins: [publicOrigin],
-      assetsDir: join(bundleDir, "assets"),
       dataDir: join(home, "data"),
     }),
   );
@@ -54,7 +52,7 @@ test("portable Relay bundle runs with its own dependency and only exports Remote
   t.after(() => service.close());
   const health = await fetch(`${publicOrigin}/healthz`);
   assert.deepEqual(await health.json(), { ok: true });
-  assert.equal((await fetch(`${publicOrigin}/`)).status, 200);
+  assert.equal((await fetch(`${publicOrigin}/`)).status, 404);
   assert.equal((await fetch(`${publicOrigin}/index.html`)).status, 404);
   assert.equal((await fetch(`${publicOrigin}/../package.json`)).status, 404);
   const code = store.enrollment().code;

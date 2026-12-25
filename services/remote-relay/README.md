@@ -6,7 +6,7 @@
 
 本服务验收使用真实本机 HTTP/WebSocket 进程和 SQLite，**不代表**桌面 Host/PWA Noise 配对、真实手机、公网 WSS 或跨网验收。Host/PWA 源码接入与本机 Node 严格 TLS 用例由 GUI 的 `test:remote-relay` 单独覆盖；浏览器与真机层仍需独立证据。参见 [API 契约](../../docs/api/remote-control.md#c12-relay-的最低服务契约)、[使用指南](../../docs/guides/remote-control.md)和[验收矩阵](../../docs/development/remote-control-testing.md)。
 
-[Relay/TLS 部署说明](deploy/README.md)提供非 root 容器、Remote 专用静态产物构建/只读挂载与运维命令。公开域名、可信证书、真实设备和容量仍须在部署环境分别验收。
+[Relay/TLS 部署说明](deploy/README.md)提供非 root 容器与运维命令。公开域名、可信证书、真实设备和容量仍须在部署环境分别验收。
 
 ## 本机运行
 
@@ -25,15 +25,13 @@ node src/cli.mjs serve --config config.development.json
 
 管理员本地 `enrollment` 命令输出 256 位随机、十分钟、一次性 code，经私密渠道交给 Host 操作者。`POST /enroll` 只接收 `{"code":"..."}`，要求 `Content-Type: application/json` 且**无 Origin**；成功（201）仅返回 `{"capability":"...","room":"..."}`。capability 为 32 字节随机数的无 padding base64url；room 为 capability UTF-8 的小写十六进制 SHA-256。capability 保存到 Host 安全存储，绝不进入浏览器邀请/二维码。响应丢失须生成新 code，没有凭据找回 API。
 
-`GET /healthz` 返回 `{"ok":true}`，没有公开管理路由。`assetsDir` 必须显式指向包含 `remote.html` 的已构建 PWA 目录；`/` 提供该文件。纯传输服务可省略该目录（静态请求返回 404）。只提供目录内文件，设置 CSP、no-referrer、MIME 防护和 no-store；不要将凭据或私有文件放在该目录。
-
-使用 `pnpm --dir clients/gui build` 与 `pnpm --dir clients/gui export:remote /absolute/new/remote-pwa` 构建并导出 Remote 资源闭包，将输出目录用作 `assetsDir`。不要指向 Desktop dist。CSP 的 `style-src` 与 Direct 一致允许内联样式，以支持同一 PWA 的现有样式；脚本策略仍为同源。
+`GET /healthz` 返回 `{"ok":true}`，没有公开管理路由。本服务为纯传输中继，不提供静态网页资源（`/` 及未知 HTTP 路由返回 404，并保留 CSP、no-referrer、MIME 防护和 no-store 头）。
 
 Host ready 返回当前配置的帧/字节/最大帧限额、实际 heartbeat 间隔和 `push:boolean`。缺少 `push` 的旧服务按不支持推送处理。新 Host 要求该限额声明，不兼容缺少限额声明的旧服务；Client 的 ready-channel 不变。Host 保留心跳额度并对 data/close 平滑限速，拒绝无法安全承载数据的低额度而不更改服务配置。服务仍逐帧执行其原有资源限制；该声明不是执行授权。
 
 ## 生产边界
 
-复制 `config.example.json`，填写精确 HTTPS `publicOrigin`、明确的 `allowedClientOrigins`、私有 `dataDir` 和已构建 `assetsDir`。相对路径按工作目录解析。后端只绑定 `127.0.0.1` 或 `::1`；`trustedLocalTlsProxy: true` 明确确认**同一台机器上的可信 TLS 代理**。公网 TLS/WSS 与代理部署归 RC-14。本服务没有直接 TLS 监听器，不能将公网明文监听器转发到此后端。
+复制 `config.example.json`，填写精确 HTTPS `publicOrigin`、明确的 `allowedClientOrigins` 和私有 `dataDir`。相对路径按工作目录解析。后端只绑定 `127.0.0.1` 或 `::1`；`trustedLocalTlsProxy: true` 明确确认**同一台机器上的可信 TLS 代理**。公网 TLS/WSS 与代理部署归 RC-14。本服务没有直接 TLS 监听器，不能将公网明文监听器转发到此后端。
 
 代理只接收选定的 HTTPS 主机名，保留精确 Host 头，将 `/remote/socket` 按 WebSocket 转发，并设置请求/连接限制。明文 HTTP 可重定向 HTTPS，但不能代理 enrollment 或 WebSocket 流量。禁止记录请求体、WebSocket 内容、登记 code、凭据、邀请或敏感 URL fragment。后端不信任 `Forwarded` 或 `X-Forwarded-*`；其他本地进程处于这一明确的信任边界内。没有通配 Origin 或自动公网回退。只有显式 `development: true` 且公开 origin 为 loopback 时才允许 HTTP/WS。
 

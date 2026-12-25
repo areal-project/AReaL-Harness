@@ -57,7 +57,6 @@ SCOPES = {
         "rust-toolchain.toml",
         "Makefile",
         "scripts/**",
-        "examples/desktop-api/**",
         "tests/fixtures/**",
         "package*.json",
         "upstream/**",
@@ -229,7 +228,14 @@ LINUX_INTEGRATION_SHARDS = [
     {
         "shard": "extended",
         "id": "linux-integration:extended",
-        "command": ["make", "-k", "-j2", "harness-smoke-extended", "examples-desktop-api"],
+        "command": [
+            "make",
+            "-k",
+            "-j2",
+            "harness-smoke-extended",
+            "release-soak",
+            "packaged-workgroup-smoke",
+        ],
         "items": ["linux-integration:extended"],
     },
     {
@@ -348,7 +354,7 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
         "schemas/areal-host-protocol-v1.json",
         "schemas/areal-core-v1.json",
         "core/protocol/generated/host_protocol.rs",
-        "clients/gui/packages/remote-client/generated/host-protocol.d.ts",
+        "clients/gui/packages/client/generated/host-protocol.d.ts",
         "scripts/generate-host-protocol.py",
         "scripts/tests/test_host_protocol_schema.py",
         "scripts/tests/host_protocol_typescript.py",

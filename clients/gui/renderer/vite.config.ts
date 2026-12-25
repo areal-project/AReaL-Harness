@@ -1,5 +1,4 @@
 import { defineConfig, type Plugin, type UserConfig } from "vite-plus";
-import { remoteStaticAssets } from "../scripts/remote-static-assets.mjs";
 import { bundleAnalysis } from "../scripts/bundle-analysis.mjs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -92,23 +91,6 @@ const designLibraryAssets: Plugin = {
   },
 };
 
-const remoteShell: Plugin = {
-  name: "remote-static-shell",
-  apply: "build",
-  enforce: "post",
-  generateBundle: {
-    order: "post",
-    handler(_options, bundle) {
-      const { files } = remoteStaticAssets(bundle);
-      for (const [fileName, source] of files) {
-        if (fileName === "remote.html" && bundle[fileName].type === "asset")
-          bundle[fileName].source = source;
-        else if (!bundle[fileName]) this.emitFile({ type: "asset", fileName, source });
-      }
-    },
-  },
-};
-
 const packages = ["ui-web", "ui-tokens", "ui-contracts", "harness-ui"];
 const packageRoot = new URL("../packages/", import.meta.url);
 // 开发态只把 JS 导出指向源文件。样式和生产构建一样消费编译结果，避免宿主扫描组件源码。
@@ -166,7 +148,7 @@ export default defineConfig(({ mode, command }): UserConfig => ({
     tailwindcss(),
     bundleAnalysis(),
     pdfDocumentAssets,
-    ...(mode === "design-system" ? [designLibraryAssets] : [remoteShell]),
+    ...(mode === "design-system" ? [designLibraryAssets] : []),
   ],
   resolve: {
     dedupe: ["react", "react-dom"],
@@ -197,6 +179,16 @@ export default defineConfig(({ mode, command }): UserConfig => ({
                 id.includes("/@streamdown/mermaid/") || id.endsWith("/mermaid.core.mjs"),
               includeDependenciesRecursively: false,
             },
+            {
+              name: "react",
+              test: (id) =>
+                id.includes("/node_modules/react/") &&
+                (id.endsWith("/index.js") ||
+                  id.endsWith("/jsx-runtime.js") ||
+                  id.includes("/cjs/react.") ||
+                  id.includes("/cjs/react-jsx-runtime.")),
+              includeDependenciesRecursively: false,
+            },
           ],
         },
       },
@@ -208,7 +200,6 @@ export default defineConfig(({ mode, command }): UserConfig => ({
             }
           : {
               main: fileURLToPath(new URL("./index.html", import.meta.url)),
-              remote: fileURLToPath(new URL("./remote.html", import.meta.url)),
             },
     },
   },

@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { resolveBrowserWorker } from "../clients/gui/scripts/support/acceptance-binary.mjs";
-import { connect } from "../examples/desktop-api/client.mjs";
+import { connect } from "./core-ws-client.mjs";
 import { respondToSessionName } from "./model-fixture.mjs";
 
 const require = createRequire(import.meta.url);
