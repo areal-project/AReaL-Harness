@@ -59,9 +59,10 @@ fn unknown(item: Option<&Anchor>) -> Value {
 pub async fn execute(home: &Path, request: Request) -> Value {
     let mut active = None;
     let mut probing = false;
+    let mut online = None;
     let result = tokio::time::timeout(
         request.timeout,
-        run(home, &request, &mut active, &mut probing),
+        run(home, &request, &mut active, &mut probing, &mut online),
     )
     .await;
     let mut value = match result {
@@ -82,6 +83,13 @@ pub async fn execute(home: &Path, request: Request) -> Value {
                 _ => unreachable!(),
             };
             value["code"] = json!(code);
+            if let Some(mut authenticated) = online {
+                authenticated
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(value.as_object().unwrap().clone());
+                value = authenticated;
+            }
             // 只读探测失联允许进入独立的包占用检查，绝不把提交后超时解释为离线。
             if probing && (code == "TIMEOUT" || matches!(&error, Ok(Err(e)) if unreachable(e))) {
                 value["readiness"] = json!("offline");
@@ -89,6 +97,14 @@ pub async fn execute(home: &Path, request: Request) -> Value {
             value
         }
     };
+    if matches!(request.command, Command::Status)
+        && request.request_id.is_none()
+        && value["outcome"] == "UNKNOWN"
+        && value["warnings"].is_null()
+        && active.is_some()
+    {
+        value["warnings"] = json!([{"source":"receipt","requestId":value["requestId"]}]);
+    }
     if let Some(id) = request.request_id
         && value["requestId"].is_null()
     {
@@ -117,11 +133,39 @@ fn unreachable(e: &anyhow::Error) -> bool {
         || e.is::<tokio::time::error::Elapsed>()
 }
 
+async fn connect(home: &Path) -> Result<Option<Live>> {
+    match Live::connect(home).await {
+        Ok(live) => Ok(Some(live)),
+        Err(e) if admission::absent(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+// 普通查询只在内存中合并旧意图，不能等待写锁、删除原件或把异常当作离线。
+fn status_history(home: &Path, profile: Option<&Path>) -> Result<Vec<Anchor>, &'static str> {
+    let mut items = anchor::pending(home).map_err(|_| "pending")?;
+    for item in &items {
+        if let Some(saved) = anchor::previous(home, item.request_id).map_err(|_| "previous")?
+            && saved != *item
+        {
+            return Err("previous");
+        }
+    }
+    if let Some(profile) = profile
+        && let Some(mut old) =
+            anchor::DesktopIntents::open(profile).map_err(|_| "desktopIntents")?
+    {
+        old.merge(home, &mut items).map_err(|_| "desktopIntents")?;
+    }
+    Ok(items)
+}
+
 async fn run(
     raw: &Path,
     request: &Request,
     active: &mut Option<Anchor>,
     probing: &mut bool,
+    online: &mut Option<Value>,
 ) -> Result<Value> {
     if let Command::Settle {
         intent,
@@ -151,10 +195,18 @@ async fn run(
     if host.try_exists()? {
         storage::check_private_dir(&host)?;
     }
+    let plain = matches!(request.command, Command::Status) && request.request_id.is_none();
+    let mut live = None;
+    if plain {
+        live = connect(&home).await?;
+        if live.is_some() {
+            *online = Some(status(&home, live.as_ref()).await?);
+        }
+    }
     let import = request.profile.as_ref().filter(|p| {
         !matches!(p.join("host-intents.json").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     });
-    if !host.try_exists()? && !ensure {
+    if !plain && !host.try_exists()? && !ensure {
         let old = import
             .map(|p| anchor::DesktopIntents::open(p))
             .transpose()?
@@ -163,10 +215,7 @@ async fn run(
             if let Some(old) = old {
                 old.remove()?;
             }
-            return offline_probe(
-                &home,
-                request.request_id.is_some() || !matches!(request.command, Command::Status),
-            );
+            return offline_probe(&home, true);
         }
     }
     let read_only = matches!(
@@ -178,7 +227,7 @@ async fn run(
             }
     );
     let mut writer = None;
-    if import.is_some() || !read_only {
+    if (!plain && import.is_some()) || !read_only {
         let lock = Writer::acquire(&home).await?;
         if let Some(profile) = import {
             lock.import(profile)?;
@@ -187,7 +236,19 @@ async fn run(
             writer = Some(lock);
         }
     }
-    let pending = anchor::pending(&home)?;
+    let pending = if plain {
+        match status_history(&home, import.map(PathBuf::as_path)) {
+            Ok(items) => items,
+            Err(source) => {
+                let mut view = online.take().unwrap_or_default();
+                view["outcome"] = json!("UNKNOWN");
+                view["warnings"] = json!([{"source":source,"code":"LIFECYCLE_INCOMPLETE"}]);
+                return Ok(view);
+            }
+        }
+    } else {
+        anchor::pending(&home)?
+    };
     let requested = if let Some(id) = request.request_id {
         pending
             .iter()
@@ -233,11 +294,9 @@ async fn run(
                 ..
             }
         );
-    let mut live = match Live::connect(&home).await {
-        Ok(live) => Some(live),
-        Err(e) if admission::absent(&e) => None,
-        Err(e) => return Err(e),
-    };
+    if !plain {
+        live = connect(&home).await?;
+    }
     // Main 丢失 CLI 最后一次响应时，原停止指针仍能定位已经归档的请求。
     let mut items = items;
     if items.is_empty()
@@ -344,7 +403,10 @@ async fn run(
         }
     }
     if matches!(request.command, Command::Status) {
-        let mut status = status(&home, live.as_ref()).await?;
+        let mut status = match online.take() {
+            Some(snapshot) => snapshot,
+            None => status(&home, live.as_ref()).await?,
+        };
         if let Some(view) = last {
             if live.is_none() {
                 status["generation"] = view["targetGeneration"].clone();
@@ -646,6 +708,7 @@ async fn status(home: &Path, live: Option<&Live>) -> Result<Value> {
             "status target changed"
         );
         status["live"] = json!(true);
+        status["settled"] = json!(false);
         status["executableVersion"] = json!(id.executable_version);
         status["target"] = live.target();
         let admission = live.admission().await?;

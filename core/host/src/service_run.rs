@@ -90,6 +90,7 @@ pub async fn wait_released_for_stop(
     }
 }
 
+pub(crate) const AUTOMATIC_START: &str = "AREAL_HOST_AUTOMATIC_START";
 pub(crate) const CONTROLLED_UPDATE: &str = "AREAL_STAGED_UPDATE_REQUEST_ID";
 
 pub(crate) fn exec_host(
@@ -102,6 +103,7 @@ pub(crate) fn exec_host(
     let mut command = std::process::Command::new(exe);
     command
         .args(["host", "run"])
+        .env(AUTOMATIC_START, "1")
         .env_remove("AREAL_STAGED_RUNTIME_CACHE")
         .env("AREAL_HARNESS_HOME", home)
         .env("AREAL_HARNESS_SERVICE_HOME", home);
@@ -152,6 +154,12 @@ impl LastExitKind {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ExitProof {
+    Unknown,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ServiceRun {
@@ -165,6 +173,8 @@ pub(crate) struct ServiceRun {
     crash_loop_stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_exit_kind: Option<LastExitKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_proof: Option<ExitProof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_exit_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,9 +198,31 @@ impl ServiceRun {
         managed: bool,
         publication: &crate::publication::Publication,
         controlled: bool,
+        ordinary_lock: Option<&File>,
     ) -> Result<Option<Duration>> {
         let path = home.join("host/service-run.json");
-        let mut state = storage::read_optional::<Self>(&path)?.unwrap_or_default();
+        let mut state = match storage::read_optional::<Self>(&path) {
+            Ok(state) => state.unwrap_or_default(),
+            Err(error)
+                if error.is::<serde_json::Error>()
+                    && !managed
+                    && !controlled
+                    && std::env::var_os(AUTOMATIC_START).is_none()
+                    && std::env::var_os(CONTROLLED_UPDATE).is_none() =>
+            {
+                let Some(lock) = ordinary_lock else {
+                    return Err(error);
+                };
+                publication.check()?;
+                Self::archive_damaged(home, lock)?;
+                Self {
+                    exit_proof: Some(ExitProof::Unknown),
+                    ..Self::default()
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        crate::server::prepare_stop_pointer(home, managed, controlled)?;
         let stop: Option<Value> = storage::read_optional(&home.join("host/stop.json"))?;
         let completed_stop = stop
             .as_ref()
@@ -220,6 +252,39 @@ impl ServiceRun {
         publication.write("service-run.json", &state)?;
         Ok(delay)
     }
+    fn archive_damaged(home: &Path, lock: &File) -> Result<()> {
+        use std::io::Read;
+        let named = home.join("host.lock");
+        storage::check_lock_identity(lock, &named)?;
+        let probe = storage::open_private(&named, false)?;
+        ensure!(
+            probe
+                .try_lock_exclusive()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "Host lock not held"
+        );
+        lock.try_lock_exclusive()?;
+        crate::server::updates::verify_ordinary_start(home)?;
+        let path = home.join("host/service-run.json");
+        let file = storage::open_private(&path, false)?;
+        let mut bytes = Vec::new();
+        (&file).take(256 * 1024 + 1).read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() <= 256 * 1024 && serde_json::from_slice::<Self>(&bytes).is_err(),
+            "service run changed"
+        );
+        storage::check_lock_identity(lock, &named)?;
+        storage::check_lock_identity(&file, &path)?;
+        // 先同步备份，再由既有发布路径原子替换。中断不能留下可被托管启动当作首启的空档。
+        storage::write_bytes(
+            &path.with_file_name(format!(
+                "service-run.json.corrupt.{}.bak",
+                uuid::Uuid::new_v4()
+            )),
+            &bytes,
+        )
+    }
+
     fn begin(
         &mut self,
         managed: bool,
@@ -305,6 +370,7 @@ impl ServiceRun {
             "Host run changed"
         );
         state.active = false;
+        state.exit_proof = None;
         state.last_exit_kind = Some(LastExitKind::Clean);
         state.last_clean_exit_host_id = Some(host_id.to_owned());
         state.last_clean_exit_generation = Some(generation.to_owned());
@@ -410,6 +476,65 @@ pub(crate) fn remove_own_socket(path: &Path, bound: (u64, u64)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn damaged_run_requires_explicit_locked_start_without_handoff() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = storage::prepare_host_home(&root.path().join("home"))?;
+        let dir = home.join("host");
+        storage::private_dir(&dir.join("operations"))?;
+        let lease = acquire_host_lock(&home, false).await?.unwrap();
+        let publication = crate::publication::Publication::new(&home, &lease)?;
+        let path = dir.join("service-run.json");
+        let bytes = b"{\"crashes\":[12,34,56],\"active\":true,\xff";
+        storage::write_bytes(&path, bytes)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let stop = serde_json::json!({"requestId":id,"hostId":"host","generation":"old",
+            "state":"completed","version":1,"projects":[],"strategy":"ifIdle"});
+        storage::write(&dir.join("stop.json"), &stop)?;
+        let op = crate::wire::operation_path(&home, &id);
+        storage::write(&op, &serde_json::json!({"digest":"test","receipt":stop}))?;
+        let before = std::fs::read(&op)?;
+        assert!(ServiceRun::prepare(&home, true, &publication, false, Some(&lease)).is_err());
+        assert!(ServiceRun::prepare(&home, false, &publication, true, Some(&lease)).is_err());
+        assert!(ServiceRun::acknowledge_start(&home).is_err());
+        assert!(ServiceRun::prepare(&home, false, &publication, false, None).is_err());
+        FileExt::unlock(&lease)?;
+        assert!(ServiceRun::prepare(&home, false, &publication, false, Some(&lease)).is_err());
+        lease.try_lock_exclusive()?;
+        let update = dir.join("update.json");
+        storage::write(
+            &update,
+            &serde_json::json!({"prepareRequestId":id,"applyRequestId":id}),
+        )?;
+        assert!(ServiceRun::prepare(&home, false, &publication, false, Some(&lease)).is_err());
+        assert_eq!(std::fs::read(&path)?, bytes);
+        std::fs::remove_file(update)?;
+        assert_eq!(
+            ServiceRun::prepare(&home, false, &publication, false, Some(&lease))?,
+            Some(Duration::ZERO)
+        );
+        let state: ServiceRun = storage::read(&path)?;
+        assert!(state.active);
+        assert!(matches!(state.exit_proof, Some(ExitProof::Unknown)));
+        assert!(
+            state.last_clean_exit_generation.is_none() && state.last_clean_exit_host_id.is_none()
+        );
+        assert!(ServiceRun::verify_controlled_exit(&home, &stop).is_err());
+        assert_eq!(storage::read::<Value>(&dir.join("stop.json"))?, stop);
+        assert_eq!(std::fs::read(&op)?, before);
+        let backups: Vec<_> = std::fs::read_dir(&dir)?
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("service-run.json.corrupt.")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path())?, bytes);
+        Ok(())
+    }
+
     #[test]
     fn orphan_exit_leaves_a_successor_socket_at_the_same_path() {
         let root = tempfile::tempdir().unwrap();

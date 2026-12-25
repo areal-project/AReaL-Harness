@@ -535,6 +535,10 @@ Host 离线时，`areal host status` 读取持久服务状态，标记 `live:fal
 
 Host 崩溃关闭它持有的生命期管道，既有 service-host、launcher、Core、Runtime 清理链仍是权威。后继等待清理证明与旧锁。上述保证仅适用于 Host-owned generation，不适用于 `legacyPending`。注销、关机与休眠不保证可达。安装包、launchd、systemd、真机验收均需独立证据。
 
+仅显式执行非托管的 `areal host run` 可恢复无法解析的私有 `host/service-run.json`。Host 持有命名锁并核对停机和更新证据后，在原目录备份原始字节，记录 `exitProof:"unknown"`。损坏记录中的崩溃计数和退避历史会丢失。自动拉起、托管重启和受控交接仍要求原证据完整。
+
+`areal host paths [--json]` 显示各规范路径及来源，不创建目录、不加锁、不启动 Host。CLI 的 `configHome` 取自 `AREAL_HARNESS_HOME` 或用户默认目录。`AREAL_HARNESS_SERVICE_HOME` 只覆盖 `serviceHome` 及其 socket。输出包含 Core 和 Runtime 二进制路径，以及显式指定的 GUI 配置目录和 Core 目录。无隔离覆盖时，经核验的桌面活动空间单列在 `activeSpace.paths`，空间选择损坏时命令报错。
+
 ## 桌面附着与显式停机
 
 Main 不继承或夺取现有 Host 的生命周期。旧版通过 fd 3 和 `appRunId` 持有的 Host 仍随原 Main 退出，菜单标明这一限制。旧客户端仍可能请求停机接管。当前客户端不会以锁忙、认证失败、父进程变化或未知状态推断缺席。
@@ -547,13 +551,13 @@ Main 只在启动、连接断开和明确的生命周期操作时异步调用以
 - `areal host status --json [--request-id UUID]` 返回身份、活动、准入状态以及可核实的原操作或阻塞项。
 - `areal host settle --json --intent quit-interface|stop-host|prepare-install [--strategy if-idle|cancel] [--request-id UUID] [--timeout-ms N]` 默认按空闲准入。退出只解绑本端，可登记空闲回收。安装在停止包内运行体前核查活动工作。经验证的外部运行包在两次包占用核查通过后可以继续工作。仅用户明确确认的停机或重启可请求取消。
 
-`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。只读命令在完成一次性导入后、联系 Host 前释放 `lifecycle.lock`。
+`prepare-install` 的 `--check-only` 在桌面四秒探测时限内核对认证代际、可用的活动和停止状态及暂存元数据。没有 socket 但 `host.lock` 忙时阻止安装。旧 Host 缺少 `activity` 时，状态返回 `null`，停止包内 Host 仍须通过服务端 `ifIdle` 准入。安装交接时另加 `--verify-runtime`，在两次包占用检查前核验暂存文件、签名和可执行文件。两种探测均不归档待办。无请求编号的 `host status` 先认证在线 Host，再在内存中读取旧意图，不取生命周期写锁。历史证据无法核实时，`warnings[].source` 标明异常来源。已认证的 `live:true` 可以与 `outcome:"UNKNOWN"`、`settled:false` 同时出现。指定请求编号或检查安装时仍须核对原意图，导入后在联系 Host 前释放 `lifecycle.lock`。
 
 用户确认后，Rust 复核规范 home、`hostId` 和 `generation`。派发停机或重启前，先把原请求编号、目标、意图、策略和进程实例持久化到 `host/lifecycle.json`。重启还会把准备与应用编号绑定到目标版本和摘要。派发前先持久化 `apply` 阶段。若仍处于 `prepare` 且无应用回执，匹配的准备回执为已准备或已阻止时，按拒绝结算。缺少准备回执时，须确认原代可附着、已认证后继代或已取得离线独占锁，才可按拒绝结算。变更意图或策略须使用新的请求编号。CLI 一次性导入旧配置目录的 `host-intents.json`，仅在引用持久化后删除旧文件。桌面不再写入该文件。
 
 恢复只查询原请求回执。在线时由 Host 通过认证控制连接提供。离线读取须独占命名锁 `host.lock`，且只访问 Host 操作文件。缺少证据、断连或超时保持 `UNKNOWN`，不重放写入。项目和 Relay 均结算后，仍须核实原代干净退出及锁释放。受控 `exec` 可保留 PID，此时还须认证新代并核对版本与摘要。Host 在放锁前将干净退出证明写入原停止操作，后继换代不会覆盖这份证据。
 
-离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。有效的指针仍须走原回执恢复。
+离线运行 `areal host recover-pointer stop` 或 `areal host recover-pointer update` 诊断损坏的指针。核对文件摘要和原操作后，用同一命令加 `--confirm-sha256 <摘要>` 确认。仅独占 `host.lock`、未决生命周期操作为空且原文件不变时，才把原件带摘要和唯一编号归档为 `.corrupt`。若更新指针仅引用已缺失的准备回执，不存在停止指针，且完整账本扫描能排除应用和停止派发，同一流程也可将可读的孤立指针归档为 `.orphan`。其余情况用 `areal host update-status --json` 和 `areal host operation <requestId> --json` 核对原编号。派发证据断链时仍阻止冲突操作、回执裁剪和换代，不重发 apply 或 stop。
 
 ## 浏览器操作验收
 

@@ -134,6 +134,7 @@ impl Client {
         }
         command
             .args(["host", "run"])
+            .env(crate::service_run::AUTOMATIC_START, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(storage::open_rotating_log(

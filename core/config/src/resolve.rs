@@ -1545,6 +1545,12 @@ pub(crate) fn load_mode(
     Ok(result)
 }
 
+/// 仅解析目录来源，不加载配置文件、模型或凭据。
+pub fn config_home(inputs: &ConfigInputs) -> Result<(PathBuf, ConfigSource)> {
+    let location = location(inputs)?;
+    Ok((location.home, location.home_source))
+}
+
 pub(crate) struct Location {
     pub home: PathBuf,
     pub home_source: ConfigSource,

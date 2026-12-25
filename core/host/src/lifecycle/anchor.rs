@@ -207,7 +207,16 @@ impl<'a> Writer<'a> {
             return Ok(());
         };
         let mut items = pending(self.home)?;
-        for value in &mut old.pending {
+        old.merge(self.home, &mut items)?;
+        self.save(&items)?;
+        self.check()?;
+        old.remove()
+    }
+}
+
+impl DesktopIntents {
+    pub fn merge(&mut self, home: &Path, items: &mut Vec<Anchor>) -> Result<()> {
+        for value in &mut self.pending {
             let object = value.as_object_mut().context("invalid Desktop intent")?;
             ensure!(
                 object.remove("kind") == Some(json!("stopHost")) && !object.contains_key("intent"),
@@ -215,12 +224,12 @@ impl<'a> Writer<'a> {
             );
             object.insert("intent".into(), json!(Intent::StopHost));
             let item: Anchor = serde_json::from_value(value.take())?;
-            item.validate(self.home)?;
+            item.validate(home)?;
             if let Some(saved) = items
                 .iter()
                 .find(|a| a.request_id == item.request_id)
                 .cloned()
-                .or(previous(self.home, item.request_id)?)
+                .or(previous(home, item.request_id)?)
             {
                 ensure!(
                     saved == item,
@@ -230,9 +239,7 @@ impl<'a> Writer<'a> {
                 items.push(item);
             }
         }
-        self.save(&items)?;
-        self.check()?;
-        old.remove()
+        Ok(())
     }
 }
 

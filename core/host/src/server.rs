@@ -648,6 +648,26 @@ pub async fn run_desktop(
         }
     }).await
 }
+pub(crate) fn prepare_stop_pointer(
+    home: &std::path::Path,
+    managed: bool,
+    controlled: bool,
+) -> Result<()> {
+    if !controlled && let Err(cause) = recovery_index::stop_pointer(home, !managed) {
+        crate::fault_events::record_and_log(
+            "stopPointerUnresolved",
+            "host.startup",
+            "stop",
+            "stop.json",
+            false,
+        );
+        if managed {
+            return Err(cause);
+        }
+    }
+    Ok(())
+}
+
 async fn run_local_mode_inner(
     options: RunOptions,
     managed: bool,
@@ -674,20 +694,13 @@ async fn run_local_mode_inner(
     let mut discovery_guard = crate::publication::Publication::new(&home, &lock)?;
     // 托管重启不能代替用户确认停机。损坏的指针可能仍对应未确认的已完成操作。
     storage::private_dir(&directory.join("operations"))?;
-    if !controlled && let Err(cause) = recovery_index::stop_pointer(&home, !managed) {
-        crate::fault_events::record_and_log(
-            "stopPointerUnresolved",
-            "host.startup",
-            "stop",
-            "stop.json",
-            false,
-        );
-        if managed {
-            return Err(cause);
-        }
-    }
-    let Some(delay) =
-        crate::service_run::ServiceRun::prepare(&home, managed, &discovery_guard, controlled)?
+    let Some(delay) = crate::service_run::ServiceRun::prepare(
+        &home,
+        managed,
+        &discovery_guard,
+        controlled,
+        (!wait_for_lock && desktop.is_none()).then_some(lock.as_ref()),
+    )?
     else {
         return Ok(HostExit::Stopped);
     };
@@ -4722,7 +4735,7 @@ impl Host {
             updates::UpdateStopReservation::BlockedUnknown => {
                 return Err(error(
                     "stopInProgress",
-                    "reconcile the original controlled update before a new stop",
+                    "inspect host update-status and the original request with host operation; do not resubmit apply or stop",
                 ));
             }
             updates::UpdateStopReservation::ExistingStop(stop_id) => {

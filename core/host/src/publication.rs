@@ -284,7 +284,7 @@ mod tests {
         storage::private_dir(&home.join("host")).unwrap();
         let lock = acquire_host_lock(home, false).await.unwrap().unwrap();
         let p = Publication::new(home, &lock).unwrap();
-        ServiceRun::prepare(home, false, &p, false).unwrap();
+        ServiceRun::prepare(home, false, &p, false, None).unwrap();
         p
     }
     fn publish(p: &mut Publication, generation: &str) {

@@ -84,8 +84,19 @@ async fn interrupted_restart_import_preserves_original_ids_and_never_applies() -
     storage::private_dir(&home.join("host/operations"))?;
     storage::open_private(&home.join("host.lock"), true)?;
     storage::write(&home.join("host/identity.json"), &item.target_host_id)?;
+    let preview = execute(&home, status(Some(profile.clone()))).await;
+    assert_eq!(preview["requestId"], json!(item.request_id));
+    assert_eq!(storage::read::<Value>(&path)?, old);
+    assert!(anchor::pending(&home)?.is_empty());
     for _ in 0..2 {
-        let result = execute(&home, status(Some(profile.clone()))).await;
+        let result = execute(
+            &home,
+            Request {
+                request_id: Some(item.request_id),
+                ..status(Some(profile.clone()))
+            },
+        )
+        .await;
         assert_eq!(result["outcome"], "blocked");
         assert_eq!(result["settled"], true);
         assert_eq!(result["requestId"], json!(item.request_id));
@@ -163,8 +174,9 @@ async fn probes_never_create_a_home_or_mistake_a_starting_owner_for_absence() ->
         let path = root.path().join("host-intents.json");
         storage::write(&path, &json!({"version":1,"pending":[]}))?;
         request.profile = Some(root.path().to_owned());
+        let plain = matches!(request.command, Command::Status);
         assert_eq!(execute(&home, request).await["readiness"], "offline");
-        assert!(!path.exists());
+        assert_eq!(path.exists(), plain);
         assert!(!home.exists());
     }
     let home = storage::prepare_host_home(&home)?;
@@ -251,11 +263,15 @@ async fn read_only_import_unlocks_before_the_first_rpc_and_preserves_refusals() 
             "strategy":"ifIdle","pid":item.pid,"processInstance":item.process_instance}]});
         storage::write(&path, &old)?;
         request.profile = Some(root.path().to_owned());
+        if matches!(request.command, Command::Status) {
+            request.request_id = Some(item.request_id);
+        }
         {
             let probe = execute(
                 &home,
                 Request {
                     command: request.command,
+                    request_id: request.request_id,
                     ..status(request.profile.clone())
                 },
             );
@@ -322,4 +338,120 @@ async fn writer_rejects_oversize_records_replaced_locks_and_untrusted_profiles()
     std::fs::hard_link(home.join("host/lifecycle.lock"), root.path().join("alias"))?;
     assert!(Writer::acquire(&home).await.is_err());
     Ok(())
+}
+
+#[tokio::test]
+async fn plain_status_authenticates_before_history_and_never_admits_on_damage() -> Result<()> {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let home = storage::prepare_host_home(&root.path().join("home"))?;
+            let task = tokio::task::spawn_local(crate::server::run_local_mode(
+                crate::RunOptions {
+                    home: home.clone(),
+                    bin_dir: root.path().into(),
+                },
+                false,
+                false,
+            ));
+            let client = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Ok(client) = Client::connect_at(home.clone()).await {
+                        break client;
+                    }
+                    assert!(!task.is_finished());
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await?;
+            let healthy = execute(&home, status(None)).await;
+            assert_eq!(healthy["live"], true);
+            assert_eq!(healthy["settled"], false);
+            let profile = root.path().to_owned();
+            let id = Uuid::new_v4();
+            let probe = || status(Some(profile.clone()));
+            for (path, source) in [
+                (profile.join("host-intents.json"), "desktopIntents"),
+                (home.join("host/lifecycle.json"), "pending"),
+            ] {
+                storage::write_bytes(&path, b"{")?;
+                let view = execute(&home, probe()).await;
+                ensure!(
+                    view["live"] == true,
+                    "authenticated Host missing from {view}"
+                );
+                assert_eq!(view["generation"], client.identity().generation);
+                assert_eq!(view["hostId"], client.identity().host_id);
+                assert_eq!(view["warnings"][0]["source"], source);
+                assert_eq!(view["settled"], false);
+                assert_eq!(view["outcome"], "UNKNOWN");
+                assert!(!home.join("host/lifecycle.lock").exists());
+                for request in [
+                    Request {
+                        request_id: Some(id),
+                        ..probe()
+                    },
+                    Request {
+                        command: Command::Ensure {
+                            attach_only: false,
+                            automatic: false,
+                        },
+                        ..probe()
+                    },
+                    Request {
+                        command: Command::Settle {
+                            intent: Intent::StopHost,
+                            strategy: StopStrategy::IfIdle,
+                            check_only: false,
+                            verify_runtime: false,
+                        },
+                        ..probe()
+                    },
+                    Request {
+                        command: install_probe().command,
+                        ..probe()
+                    },
+                ] {
+                    let result = execute(&home, request).await;
+                    assert_eq!(result["outcome"], "UNKNOWN", "{result}");
+                    assert_ne!(result["readiness"], "offline");
+                    assert_ne!(result["live"], true);
+                }
+                assert_eq!(std::fs::read(&path)?, b"{");
+                std::fs::remove_file(path)?;
+                if home.join("host/lifecycle.lock").exists() {
+                    std::fs::remove_file(home.join("host/lifecycle.lock"))?;
+                }
+            }
+            let mut item = anchor(&home);
+            item.target_host_id = client.identity().host_id.parse()?;
+            item.target_generation = client.identity().generation.parse()?;
+            let writer = Writer::acquire(&home).await?;
+            writer.save(std::slice::from_ref(&item))?;
+            let missing = execute(&home, probe()).await;
+            assert_eq!(missing["warnings"][0]["source"], "receipt");
+            assert_eq!(missing["requestId"], json!(item.request_id));
+            assert_eq!(missing["live"], true);
+            writer.remember(&item)?;
+            let previous = home.join(format!("host/lifecycle/{}.json", item.request_id));
+            storage::write_bytes(&previous, b"{")?;
+            let damaged = execute(&home, probe()).await;
+            assert_eq!(damaged["warnings"][0]["source"], "previous");
+            assert_eq!(damaged["settled"], false);
+            assert_eq!(damaged["generation"], client.identity().generation);
+            let explicit = execute(
+                &home,
+                Request {
+                    request_id: Some(item.request_id),
+                    ..probe()
+                },
+            )
+            .await;
+            assert_eq!(explicit["outcome"], "UNKNOWN");
+            assert_ne!(explicit["live"], true);
+            task.abort();
+            assert!(matches!(task.await, Err(e) if e.is_cancelled()));
+            Ok(())
+        })
+        .await
 }
