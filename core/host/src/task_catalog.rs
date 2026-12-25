@@ -242,14 +242,34 @@ async fn published(host: &Host, id: &str, source_thread: Option<&str>) -> Result
         .context("RESOURCE_UNAVAILABLE")?
         .registration
         .clone();
-    let (target, bound) =
-        areal_local_service::catalog_target(&registration.workspace, &registration.data_dir)?;
+    let source = source_thread.map(str::to_owned);
+    let (_, catalog) =
+        tokio::task::spawn_blocking(move || published_catalog(&registration, source.as_deref()))
+            .await??;
+    Ok(catalog)
+}
+
+pub(super) fn published_catalog(
+    registration: &crate::ProjectRegistration,
+    source_thread: Option<&str>,
+) -> Result<(areal_local_service::CatalogTarget, Value)> {
+    let (target, bound) = areal_local_service::published_catalog_target(
+        &registration.workspace,
+        &registration.data_dir,
+    )?;
     let catalog = if bound {
         serde_json::to_value(areal_engine::read_published_task_catalog(
             &target.data_dir,
             source_thread,
             1024,
         )?)?
+    } else if (matches!(registration.source, crate::ProjectSource::Gui { .. })
+        && !target.data_dir.try_exists()?)
+        || (!target.workspace_available
+            && matches!(std::fs::symlink_metadata(target.data_dir.join("desktop/task-mode.json")),Err(e) if e.kind()==std::io::ErrorKind::NotFound))
+    {
+        // GUI 预分配的槽位可能从未启动。已有未绑定数据不可当成空目录。
+        json!({"kind":"empty"})
     } else {
         json!({"kind":"requiresCore","reason":"unbound"})
     };
@@ -260,7 +280,7 @@ async fn published(host: &Host, id: &str, source_thread: Option<&str>) -> Result
         ),
         "TASK_CATALOG_READ_FAILED"
     );
-    Ok(catalog)
+    Ok((target, catalog))
 }
 /// 冷目录读取共用原 published 校验，不取得或启动 Core 连接。
 pub(super) async fn preview(host: &Rc<Host>, params: &Value) -> Result<Value> {
@@ -863,9 +883,71 @@ pub(super) async fn native_command(
     }
     result
 }
+fn cold_read(
+    registration: &crate::ProjectRegistration,
+    operation: &str,
+    params: &Value,
+) -> Result<Value> {
+    let (target, bound) = areal_local_service::published_catalog_target(
+        &registration.workspace,
+        &registration.data_dir,
+    )?;
+    ensure!(bound, "RESOURCE_UNAVAILABLE");
+    let root = &target.data_dir;
+    Ok(match operation {
+        "task" | "taskWatch" => areal_engine::read_published_task_detail(
+            root,
+            params["taskId"].as_str().context("INVALID_PARAMS")?,
+        )?,
+        "taskHistoryCapabilities" => json!({"enabled":true,"runNow":true}),
+        "taskRuns" => serde_json::to_value(areal_engine::read_published_task_runs(
+            root,
+            serde_json::from_value(read_params("areal/task/runs/list", params))?,
+        )?)?,
+        "taskRun" => serde_json::to_value(areal_engine::read_published_task_run(
+            root,
+            serde_json::from_value(read_params("areal/task/run/read", params))?,
+        )?)?,
+        "taskChannel" => areal_engine::read_published_task_channel(
+            root,
+            serde_json::from_value(read_params("areal/channel/read", params))?,
+        )?,
+        _ => bail!("INVALID_PARAMS"),
+    })
+}
+
 pub(super) async fn manage_read(host: &Rc<Host>, params: &Value) -> Result<Value> {
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let project = resolve_project(host, params).await?;
+    let non_ready = host
+        .slots
+        .borrow()
+        .get(&project)
+        .filter(|slot| slot.state != "ready")
+        .map(|slot| slot.registration.clone());
+    if matches!(
+        operation,
+        "task" | "taskWatch" | "taskHistoryCapabilities" | "taskRuns" | "taskRun" | "taskChannel"
+    ) && host
+        .schedules
+        .connections
+        .shared_identity(host, &project)
+        .is_err()
+        && let Some(registration) = non_ready
+    {
+        if operation == "taskWatch" {
+            ensure!(
+                params["viewId"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 128),
+                "INVALID_PARAMS"
+            );
+        }
+        let input = params.clone();
+        let operation = operation.to_owned();
+        return tokio::task::spawn_blocking(move || cold_read(&registration, &operation, &input))
+            .await?;
+    }
     if matches!(operation, "taskWatch" | "taskUnwatch") {
         let view = params["viewId"]
             .as_str()
@@ -1411,6 +1493,10 @@ pub(super) mod tests {
         );
     }
     pub(in crate::server) async fn publish_daily(data: &std::path::Path) {
+        publish_at(data, 4102444800).await;
+    }
+
+    pub(in crate::server) async fn publish_at(data: &std::path::Path, at: i64) {
         use areal_engine::{Engine, Limits, model::ChatModel};
         // 先用真正的引擎发布目录，再完全关闭引擎，模拟冷启动时只有磁盘记录。
         storage::private_dir(&data.join("desktop")).unwrap();
@@ -1419,8 +1505,8 @@ pub(super) mod tests {
             &json!({"version":3,"tasks":{"daily":{
             "id":"daily","revision":1,"channelSequence":0,"owner":"owner",
             "mode":"scheduled","interactionMode":"interactive","objective":"Daily review",
-            "threadId":null,"schedule":{"at":4102444800_i64,"intervalSeconds":1},
-            "nextRunAt":4102444800_i64,"paused":false,"cancelled":false,
+            "threadId":null,"schedule":{"at":at,"intervalSeconds":1},
+            "nextRunAt":at,"paused":false,"cancelled":false,
             "tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,
             "runs":[],"messages":[]
         }},"receipts":[]}),
@@ -1430,6 +1516,53 @@ pub(super) mod tests {
         let engine = Engine::open(data, std::sync::Arc::new(model), Limits::default()).unwrap();
         engine.shutdown().await;
         drop(engine);
+    }
+
+    #[tokio::test]
+    async fn non_ready_detail_and_history_do_not_admit_an_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+        publish_daily(&registration.data_dir).await;
+        for state in ["stopped", "stopping", "starting", "failed", "unavailable"] {
+            host.slots.borrow_mut().get_mut("project").unwrap().state = state.into();
+            for operation in [
+                "task",
+                "taskWatch",
+                "taskRuns",
+                "taskRun",
+                "taskChannel",
+                "taskHistoryCapabilities",
+            ] {
+                let params = json!({"projectId":"project","operation":operation,"taskId":"daily","viewId":"view","runId":"missing"});
+                let result = manage_read(&host, &params).await;
+                match operation {
+                    "task" | "taskWatch" => {
+                        assert_eq!(result.unwrap()["objective"], "Daily review")
+                    }
+                    "taskRun" => assert!(matches!(
+                        result.unwrap_err().downcast_ref::<areal_engine::Error>(),
+                        Some(areal_engine::Error::NotFound)
+                    )),
+                    "taskHistoryCapabilities" => assert_eq!(result.unwrap()["enabled"], true),
+                    _ => assert_eq!(result.unwrap()["data"], json!([])),
+                }
+            }
+            assert!(host.schedules.task_views.borrow().is_empty());
+            assert_eq!(host.slots.borrow()["project"].state, state);
+            assert_eq!(
+                std::fs::read_dir(host.home.join("host/operations"))
+                    .unwrap()
+                    .count(),
+                0
+            );
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

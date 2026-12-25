@@ -1,9 +1,11 @@
 use super::*;
-use areal_local_service::native_process::TrustedCommand;
+use areal_local_service::CatalogTarget;
 use std::{
     collections::{BTreeSet, VecDeque},
     path::Path,
 };
+
+const MISSING_WORKSPACE: &str = "scheduleWorkspaceMissing";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -211,15 +213,20 @@ impl Schedules {
             p.request_id.is_some()
                 || p.import_blocked
                 || (p.suppressed != Some(true)
-                    && (p.error.is_some() || p.preparation_error.is_some()))
+                    && (p
+                        .error
+                        .as_deref()
+                        .is_some_and(|code| code != MISSING_WORKSPACE)
+                        || p.preparation_error.is_some()))
         })
     }
     fn retry_needed(&self) -> bool {
-        self.state
-            .borrow()
-            .projects
-            .values()
-            .any(|p| p.suppressed != Some(true) && p.error.is_some())
+        self.state.borrow().projects.values().any(|p| {
+            p.suppressed != Some(true)
+                && p.error
+                    .as_deref()
+                    .is_some_and(|code| code != MISSING_WORKSPACE)
+        })
     }
 }
 
@@ -328,7 +335,7 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     if status.state == "ready" && status.service.is_some() {
         return Ok(());
     }
-    if !activation_due(&host.bin, &registration).await? {
+    if !activation_due(&registration).await? {
         return Ok(());
     }
     let inputs = host
@@ -380,52 +387,55 @@ async fn activate(host: &Host, id: &str) -> Result<()> {
     result?;
     Ok(())
 }
-pub(super) async fn enabled_catalog(
-    bin: &Path,
-    registration: &ProjectRegistration,
-) -> Result<bool> {
-    catalog_enabled(read_catalog(bin, registration).await?, registration)
+pub(super) async fn enabled_catalog(registration: &ProjectRegistration) -> Result<bool> {
+    let (target, value) = read_catalog(registration).await?;
+    let enabled = catalog_enabled(value, &target)?;
+    Ok(enabled && target.workspace_available)
 }
 
-pub(super) async fn activation_due(bin: &Path, registration: &ProjectRegistration) -> Result<bool> {
+pub(super) async fn activation_due(registration: &ProjectRegistration) -> Result<bool> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;
-    catalog_due(
-        read_catalog(bin, registration).await?,
-        registration,
-        now + 60,
-    )
+    let (target, value) = read_catalog(registration).await?;
+    if !target.workspace_available {
+        ensure!(
+            !catalog_enabled(value, &target)?,
+            error(MISSING_WORKSPACE, "scheduled workspace is missing")
+        );
+        return Ok(false);
+    }
+    catalog_due(value, &target, now + 60)
 }
 
-async fn read_catalog(bin: &Path, registration: &ProjectRegistration) -> Result<Value> {
-    let mut command = TrustedCommand::supervised(&bin.join("areal"), &[])?;
-    command
-        .env_clear()
-        .args(["service", "task-catalog", "--workspace"])
-        .arg(&registration.workspace)
-        .arg("--data-dir")
-        .arg(&registration.data_dir)
-        .args(["--limit", "1024", "--json"]);
-    for name in ["HOME", "PATH", "TMPDIR", "LANG"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
+pub(super) async fn keep_alive_due(registration: &ProjectRegistration) -> bool {
+    match activation_due(registration).await {
+        Ok(due) => due,
+        Err(err) => err
+            .downcast_ref::<wire::Error>()
+            .is_none_or(|e| e.code != MISSING_WORKSPACE),
     }
-    let output = command.output(Duration::from_secs(5)).await?;
-    ensure!(
-        output.status.success(),
+}
+
+async fn read_catalog(registration: &ProjectRegistration) -> Result<(CatalogTarget, Value)> {
+    let registration = registration.clone();
+    let (target, catalog) = tokio::task::spawn_blocking(move || {
+        super::task_catalog::published_catalog(&registration, None)
+    })
+    .await?
+    .map_err(|_| {
         error(
             "scheduleCatalogUnavailable",
-            "published catalog command failed"
+            "published catalog read failed",
         )
-    );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    })?;
+    let value = json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog});
+    Ok((target, value))
 }
 
-fn catalog_due(value: Value, registration: &ProjectRegistration, wake_before: i64) -> Result<bool> {
+fn catalog_due(value: Value, target: &CatalogTarget, wake_before: i64) -> Result<bool> {
     // 不把快照当成执行准入；缺页或旧目录缺少时间时保守唤醒，由 Core 核对原触发与 Run。
-    catalog_enabled(value.clone(), registration)?;
+    catalog_enabled(value.clone(), target)?;
     let catalog = &value["catalog"];
     Ok(catalog["hasMore"] == true
         || catalog["data"].as_array().is_some_and(|rows| {
@@ -436,9 +446,7 @@ fn catalog_due(value: Value, registration: &ProjectRegistration, wake_before: i6
             })
         }))
 }
-fn catalog_enabled(value: Value, registration: &ProjectRegistration) -> Result<bool> {
-    let (target, _) =
-        areal_local_service::catalog_target(&registration.workspace, &registration.data_dir)?;
+fn catalog_enabled(value: Value, target: &CatalogTarget) -> Result<bool> {
     ensure!(
         value["version"] == 2
             && value["source"] == "published"
@@ -564,18 +572,24 @@ pub(super) mod tests {
             credentials: BTreeMap::new(),
         }
     }
-    fn catalog(host: &Host, catalog: Value) -> Value {
+    fn catalog_target(host: &Host) -> CatalogTarget {
         let registration = host.slots.borrow()["project"].registration.clone();
-        let (target, _) =
-            areal_local_service::catalog_target(&registration.workspace, &registration.data_dir)
-                .unwrap();
+        let (target, _) = areal_local_service::published_catalog_target(
+            &registration.workspace,
+            &registration.data_dir,
+        )
+        .unwrap();
+        target
+    }
+    fn catalog(host: &Host, catalog: Value) -> Value {
+        let target = catalog_target(host);
         json!({"version":2,"source":"published","executionState":"unobserved","target":target,"catalog":catalog})
     }
     #[test]
     fn future_schedules_keep_the_host_but_only_due_or_unsettled_work_needs_core() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
-        let registration = &host.slots.borrow()["project"].registration;
+        let target = &catalog_target(&host);
         let future = catalog(
             &host,
             json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
@@ -584,35 +598,35 @@ pub(super) mod tests {
         for delay in [29, 31, 59, 86400] {
             let mut planned = future.clone();
             planned["catalog"]["data"][0]["nextRunAt"] = json!(1000 + delay);
-            assert!(catalog_enabled(planned.clone(), registration).unwrap());
+            assert!(catalog_enabled(planned.clone(), target).unwrap());
             assert_eq!(
-                catalog_due(planned.clone(), registration, 1060).unwrap(),
+                catalog_due(planned.clone(), target, 1060).unwrap(),
                 delay <= 60
             );
             planned["catalog"]["data"][0]["enabled"] = json!(false);
-            assert!(!catalog_enabled(planned, registration).unwrap());
+            assert!(!catalog_enabled(planned, target).unwrap());
         }
-        assert!(catalog_enabled(future.clone(), registration).unwrap());
-        assert!(!catalog_due(future.clone(), registration, 1999).unwrap());
-        assert!(catalog_due(future.clone(), registration, 2000).unwrap());
+        assert!(catalog_enabled(future.clone(), target).unwrap());
+        assert!(!catalog_due(future.clone(), target, 1999).unwrap());
+        assert!(catalog_due(future.clone(), target, 2000).unwrap());
         let mut unsettled = future.clone();
         unsettled["catalog"]["data"][0]["enabled"] = json!(false);
         unsettled["catalog"]["data"][0]["hasUnsettledWork"] = json!(true);
-        assert!(catalog_due(unsettled, registration, 1000).unwrap());
+        assert!(catalog_due(unsettled, target, 1000).unwrap());
         let mut incomplete = future.clone();
         incomplete["catalog"]["hasMore"] = json!(true);
-        assert!(catalog_due(incomplete, registration, 1000).unwrap());
+        assert!(catalog_due(incomplete, target, 1000).unwrap());
         let mut unknown_time = future;
         unknown_time["catalog"]["data"][0]["nextRunAt"] = Value::Null;
-        assert!(catalog_due(unknown_time, registration, 1000).unwrap());
+        assert!(catalog_due(unknown_time, target, 1000).unwrap());
     }
 
     #[test]
     fn catalog_requires_positive_published_evidence_and_keeps_incomplete_distinct() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
-        let registration = &host.slots.borrow()["project"].registration;
-        assert!(!catalog_enabled(catalog(&host, json!({"kind":"empty"})), registration).unwrap());
+        let target = &catalog_target(&host);
+        assert!(!catalog_enabled(catalog(&host, json!({"kind":"empty"})), target).unwrap());
         for (catalog_value, code) in [
             (
                 json!({"kind":"requiresCore","reason":"legacyFormat"}),
@@ -623,14 +637,14 @@ pub(super) mod tests {
                 "scheduleCatalogIncomplete",
             ),
         ] {
-            let error = catalog_enabled(catalog(&host, catalog_value), registration).unwrap_err();
+            let error = catalog_enabled(catalog(&host, catalog_value), target).unwrap_err();
             assert_eq!(error.downcast_ref::<wire::Error>().unwrap().code, code);
         }
-        assert!(catalog_enabled(catalog(&host,json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":true}]})),registration).unwrap());
+        assert!(catalog_enabled(catalog(&host,json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":true,"data":[{"mode":"scheduled","enabled":true}]})),target).unwrap());
         let mut wrong = catalog(&host, json!({"kind":"empty"}));
         wrong["target"]["workspace"] = json!("/foreign");
         assert_eq!(
-            catalog_enabled(wrong, registration)
+            catalog_enabled(wrong, target)
                 .unwrap_err()
                 .downcast_ref::<wire::Error>()
                 .unwrap()
@@ -706,22 +720,22 @@ pub(super) mod tests {
             evidence:json!({"stage":"dispatchStarted","origin":"local","registration":reg,"owner":owner,
                 "serviceId":service.identity.service_id,"fingerprint":service.identity.config_fingerprint,"previousService":null})
         }).unwrap();
-        storage::private_dir(&host.bin).unwrap();
-        let due = catalog(
-            &host,
-            json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
-            "data":[{"mode":"scheduled","enabled":true,"nextRunAt":0}]}),
-        );
-        std::fs::write(
-            host.bin.join("areal"),
-            format!("#!/bin/sh\necho '{}'\n", due),
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            host.bin.join("areal"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        storage::private_dir(&reg.data_dir).unwrap();
+        storage::write(&reg.data_dir.join("service-workspace"), &reg.workspace).unwrap();
+        let imminent = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            + 30;
+        // 发布用的 Engine 持有独立的 Store 锁，不能污染被核验的旧代清理证据。
+        let seed = root.path().join("seed");
+        storage::private_dir(&seed).unwrap();
+        super::super::task_catalog::tests::publish_at(&seed, imminent).await;
+        std::fs::rename(seed.join("desktop"), reg.data_dir.join("desktop")).unwrap();
+        assert!(storage::available(&reg.data_dir.join("service.lock")).unwrap());
+        assert!(storage::store_available(&reg.data_dir).unwrap());
+        storage::validate_service_directory(&service, &service.identity.service_id).unwrap();
+        assert!(activation_due(&reg).await.unwrap());
         let launch = host
             .home
             .join("host/launch")
@@ -783,52 +797,47 @@ pub(super) mod tests {
         );
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn published_catalog_children_obey_two_worker_limit_without_starting_projects() {
+    async fn published_scan_never_spawns_children_and_retires_deleted_cli_errors() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
         storage::private_dir(&host.bin).unwrap();
-        let meter = host.bin.join("meter.json");
-        storage::write(&meter, &json!({"active":0,"maximum":0,"calls":0})).unwrap();
-        let script = r#"#!/usr/bin/python3
-import fcntl, hashlib, json, os, pathlib, sys, time
-meter=pathlib.Path(__file__).with_name('meter.json')
-def count(delta):
-    with meter.open('r+') as file:
-        fcntl.flock(file,fcntl.LOCK_EX)
-        state=json.load(file)
-        state['active']+=delta
-        state['maximum']=max(state['maximum'],state['active'])
-        if delta>0: state['calls']+=1
-        file.seek(0); file.truncate(); json.dump(state,file); file.flush()
-count(1)
-try:
-    time.sleep(0.1)
-    workspace=str(pathlib.Path(sys.argv[sys.argv.index('--workspace')+1]).resolve())
-    data=str(pathlib.Path(sys.argv[sys.argv.index('--data-dir')+1]).resolve())
-    print(json.dumps({'version':2,'source':'published','executionState':'unobserved','target':{'workspace':workspace,'dataDir':data,'instanceId':hashlib.sha256(os.fsencode(data)).hexdigest()[:24]},'catalog':{'kind':'empty'}}))
-finally:
-    count(-1)
-"#;
-        std::fs::write(host.bin.join("areal"), script).unwrap();
+        let meter = host.bin.join("spawned");
+        std::fs::write(
+            host.bin.join("areal"),
+            "#!/bin/sh\ntouch \"$(dirname \"$0\")/spawned\"\nexit 1\n",
+        )
+        .unwrap();
         std::fs::set_permissions(
             host.bin.join("areal"),
             std::fs::Permissions::from_mode(0o700),
         )
         .unwrap();
         let registration = host.slots.borrow()["project"].registration.clone();
+        host.schedules
+            .result("project", Err(error("scheduleCatalogUnavailable", "old")))
+            .unwrap();
         for index in 0..4 {
             let mut project = registration.clone();
             project.project_id = format!("project-{index}");
             project.data_dir = host.home.join(format!("data-{index}"));
+            project.workspace = host.home.join(format!("workspace-{index}"));
+            storage::private_dir(&project.workspace).unwrap();
+            storage::private_dir(&project.data_dir).unwrap();
+            storage::write(
+                &project.data_dir.join("service-workspace"),
+                &project.workspace,
+            )
+            .unwrap();
             host.slots
                 .borrow_mut()
                 .insert(project.project_id.clone(), Slot::imported(project));
         }
+        std::fs::remove_dir(&registration.workspace).unwrap();
         scan(&host).await;
-        let meter: Value = storage::read(&meter).unwrap();
-        assert_eq!(meter["calls"], 5);
-        assert_eq!(meter["active"], 0);
-        assert!((1..=2).contains(&meter["maximum"].as_u64().unwrap()));
+        assert!(!meter.exists());
+        assert!(!host.schedules.has_unsettled_work());
+        assert!(!host.schedules.retry_needed());
+        assert!(!Schedules::load(&host.home).unwrap().has_unsettled_work());
         for id in host.slots.borrow().keys() {
             assert!(host.schedules.error(id).is_none());
             assert!(
@@ -845,6 +854,37 @@ finally:
                 .count(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn missing_schedule_workspace_retains_published_tasks_without_idle_demand() {
+        let directory = tempfile::tempdir().unwrap();
+        let host = fixture(directory.path());
+        let registration = host.slots.borrow()["project"].registration.clone();
+        storage::private_dir(&registration.data_dir).unwrap();
+        storage::write(
+            &registration.data_dir.join("service-workspace"),
+            &registration.workspace,
+        )
+        .unwrap();
+        super::super::task_catalog::tests::publish_daily(&registration.data_dir).await;
+        std::fs::remove_dir(&registration.workspace).unwrap();
+        scan(&host).await;
+        assert_eq!(
+            host.schedules.error("project").as_deref(),
+            Some(MISSING_WORKSPACE)
+        );
+        assert!(!host.schedules.has_unsettled_work());
+        assert!(!host.schedules.retry_needed());
+        assert!(!enabled_catalog(&registration).await.unwrap());
+        assert_eq!(
+            read_catalog(&registration).await.unwrap().1["catalog"]["data"][0]["id"],
+            "daily"
+        );
+        storage::private_dir(&registration.workspace).unwrap();
+        scan(&host).await;
+        assert!(host.schedules.error("project").is_none());
+        assert!(enabled_catalog(&registration).await.unwrap());
     }
 
     #[test]

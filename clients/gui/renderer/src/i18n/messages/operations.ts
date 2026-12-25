@@ -1,7 +1,7 @@
 export const operationMessages = {
-  "operations.schedules.disconnectedProjects": {
-    "zh-CN": "部分项目未连接，任务列表可能不完整。",
-    en: "Some projects are disconnected. The task list may be incomplete.",
+  "operations.schedules.workspaceMissing": {
+    "zh-CN": "项目文件夹已移除，恢复到原位置后可继续运行。",
+    en: "Restore the missing project folder to its original location to run tasks.",
   },
   "operations.openRunHistory": { "zh-CN": "查看完整运行历史", en: "Open full run history" },
   "operations.closeRunHistory": { "zh-CN": "关闭完整运行历史", en: "Close full run history" },

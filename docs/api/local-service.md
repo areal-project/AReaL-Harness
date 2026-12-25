@@ -76,6 +76,10 @@ areal service task-catalog --workspace /absolute/workspace \
 
 已发布目录不证明执行活性、完整存储可恢复或某个未知提交已成功。它不运行恢复逻辑，保存的运行状态和修订可能与随后启动的 Core 不同。GUI 的共享 owner 缓存保留已发布来源与执行状态未观察标记。任务中心和侧栏的读取不启动冷 Core；独立激活协调器在 App 运行期间为启用安排连接其执行 owner。预览不写入完整 Task 模型、不提供管理操作的修订。实时结果覆盖预览，迟到预览不能覆盖实时结果；实时读取失败保留未确认提示和重试入口。
 
+当项目尚未就绪且没有可复用的实时连接时，Host 在进程内为可信本机 GUI 读取版本 5 或 6 的任务正文、运行历史和频道消息。读取会校验工作区绑定、任务身份和不可变文件摘要，不启动 Core。此时 `manage.read(taskWatch)` 只返回磁盘上已发布的快照，不注册实时订阅。项目进入 `ready` 后，调用方须重新订阅。暂停、恢复、立即运行等操作由 Host 按原流程唤醒项目，Core 核对修订并返回回执。
+
+Host 也在进程内检查定时目录。工作区已删除且没有已发布计划时，不重试激活。仍有启用计划时，Host 报告 `scheduleWorkspaceMissing`，保留已发布内容。该状态本身不阻止 Host 闲置退出。
+
 实时有界目录和 owner watch 的参数、分页、断流恢复及通知基线见 [Task API](tasks.md#轻量目录与-owner-更新)。摘要包与 Task、收据和归属引用由同一个根提交，发布失败不能转成空目录或推翻已经确认的原操作。
 
 可信本机 GUI 可以用 `tasks.read` 的 `receipt` 操作，带原 `projectId` 和 `requestId` 查询同一调用身份的任务回执。Host 只读取原提交，结果尚不明确时返回 `submissionUnknown: true`。

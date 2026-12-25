@@ -34,41 +34,12 @@ pub fn read_published_task_catalog(
     source_thread_id: Option<&str>,
     limit: usize,
 ) -> Result<PublishedTaskCatalog> {
-    use std::os::unix::fs::OpenOptionsExt;
     if !(1..=MAX_TASKS).contains(&limit) {
         return Err(invalid("limit must be 1..1024"));
     }
-    let desktop = root.join("desktop");
-    match std::fs::symlink_metadata(&desktop) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return Err(Error::Storage("invalid Task catalog directory".into())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PublishedTaskCatalog::Empty);
-        }
-        Err(error) => return Err(Error::Storage(error.to_string())),
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(desktop.join("task-mode.json"));
-    let file = match file {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PublishedTaskCatalog::Empty);
-        }
-        Err(error) => return Err(Error::Storage(error.to_string())),
+    let Some(bytes) = published_root(root)? else {
+        return Ok(PublishedTaskCatalog::Empty);
     };
-    let metadata = file.metadata().map_err(|e| Error::Storage(e.to_string()))?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
-        return Err(Error::Storage("task store exceeds capacity".into()));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| Error::Storage(e.to_string()))?;
-    if bytes.len() > MAX_BYTES {
-        return Err(Error::Storage("task store exceeds capacity".into()));
-    }
     #[derive(Deserialize)]
     struct Header {
         version: u32,
@@ -120,4 +91,64 @@ pub fn read_published_task_catalog(
         data,
         has_more: tasks.next().is_some(),
     })
+}
+
+fn published_root(root: &Path) -> Result<Option<Vec<u8>>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let desktop = root.join("desktop");
+    match std::fs::symlink_metadata(&desktop) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Err(Error::Storage("invalid Task catalog directory".into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(Error::Storage(error.to_string())),
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(desktop.join("task-mode.json"));
+    let file = match file {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(Error::Storage(error.to_string())),
+    };
+    let metadata = file.metadata().map_err(|e| Error::Storage(e.to_string()))?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
+        return Err(Error::Storage("task store exceeds capacity".into()));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Storage("task store exceeds capacity".into()));
+    }
+    Ok(Some(bytes))
+}
+
+fn published_task(root: &Path, id: &str) -> Result<Snapshot> {
+    let bytes = published_root(root)?.ok_or(Error::NotFound)?;
+    let mut state = Snapshot::published_catalog(root, &bytes)?;
+    state.load_published_task(id)?;
+    Ok(state)
+}
+
+pub fn read_published_task_detail(root: &Path, id: &str) -> Result<Value> {
+    let state = published_task(root, id)?;
+    Ok(summary(state.task(id)?))
+}
+
+pub fn read_published_task_runs(root: &Path, request: TaskRunsList) -> Result<TaskRunsPage> {
+    published_task(root, &request.task_id)?.runs_page(request)
+}
+
+pub fn read_published_task_run(root: &Path, request: TaskRunRead) -> Result<TaskRun> {
+    published_task(root, &request.task_id)?.read_run(request)
+}
+
+pub fn read_published_task_channel(root: &Path, request: ChannelRead) -> Result<Value> {
+    published_task(root, &request.task_id)?.read_channel(request)
 }

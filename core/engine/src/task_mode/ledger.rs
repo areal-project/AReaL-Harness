@@ -396,20 +396,7 @@ impl Snapshot {
             }
         }
         for (task_key, head) in &state.catalog.tasks {
-            let loaded = (|| -> anyhow::Result<Task> {
-                let metadata = std::fs::symlink_metadata(state.leaf_path(&head.body)?)?;
-                anyhow::ensure!(
-                    metadata.is_file()
-                        && metadata.len() <= FILE_BYTES as u64
-                        && metadata.len() == head.hot_bytes as u64
-                        && head.settlement_limit >= head.hot_bytes
-                        && head.settlement_limit <= FILE_BYTES,
-                    "invalid Task hot-state bounds"
-                );
-                let task: Task = state.read_leaf(&head.body)?;
-                anyhow::ensure!(key(&task.id) == *task_key, "task ledger identity mismatch");
-                Ok(task)
-            })();
+            let loaded = state.load_body(task_key, head);
             match loaded {
                 Ok(task) => {
                     state.tasks.insert(task.id.clone(), task);
@@ -463,11 +450,16 @@ impl Snapshot {
         root: &Path,
         bytes: &[u8],
     ) -> Result<Vec<TaskDirectoryRow>> {
+        Self::published_catalog(root, bytes)?.read_schedules()
+    }
+
+    pub(super) fn published_catalog(root: &Path, bytes: &[u8]) -> Result<Self> {
         if bytes.len() > ROOT_BYTES {
             return Err(storage("task catalog exceeds capacity"));
         }
         let catalog: Catalog = serde_json::from_slice(bytes).map_err(storage)?;
-        if catalog.version != 6
+        if !matches!(catalog.version, 5..=6)
+            || (catalog.version == 6) != catalog.schedules.is_some()
             || catalog.index_version != 3
             || catalog.tasks.len() > MAX_TASKS
             || catalog.receipts.len() > 256
@@ -475,17 +467,47 @@ impl Snapshot {
         {
             return Err(storage("unsupported or oversized Task catalog"));
         }
-        let directory =
-            std::fs::symlink_metadata(root.join("desktop/task-ledger")).map_err(storage)?;
-        if !directory.is_dir() || directory.file_type().is_symlink() {
-            return Err(storage("invalid Task ledger directory"));
+        if !catalog.tasks.is_empty() {
+            let directory =
+                std::fs::symlink_metadata(root.join("desktop/task-ledger")).map_err(storage)?;
+            if !directory.is_dir() || directory.file_type().is_symlink() {
+                return Err(storage("invalid Task ledger directory"));
+            }
         }
-        Self {
+        Ok(Self {
             root: root.into(),
             catalog,
             ..Default::default()
-        }
-        .read_schedules()
+        })
+    }
+
+    fn load_body(&self, task_key: &str, head: &TaskHead) -> anyhow::Result<Task> {
+        let metadata = std::fs::symlink_metadata(self.leaf_path(&head.body)?)?;
+        anyhow::ensure!(
+            metadata.is_file()
+                && metadata.len() <= FILE_BYTES as u64
+                && metadata.len() == head.hot_bytes as u64
+                && head.settlement_limit >= head.hot_bytes
+                && head.settlement_limit <= FILE_BYTES,
+            "invalid Task hot-state bounds"
+        );
+        let task: Task = self.read_leaf(&head.body)?;
+        anyhow::ensure!(key(&task.id) == task_key, "task ledger identity mismatch");
+        Ok(task)
+    }
+
+    pub(super) fn load_published_task(&mut self, id: &str) -> Result<()> {
+        let task_key = key(id);
+        let head = self.catalog.tasks.get(&task_key).ok_or(Error::NotFound)?;
+        let mut task = self.load_body(&task_key, head).map_err(storage)?;
+        task.archived_run_count = head.archived_count;
+        task.run_count = head
+            .archived_count
+            .checked_add(task.runs.len() as u64)
+            .ok_or_else(|| storage("Task run count overflow"))?;
+        task.runs_complete = head.archived_count == 0;
+        self.tasks.insert(task.id.clone(), task);
+        Ok(())
     }
     fn read_schedules(&self) -> Result<Vec<TaskDirectoryRow>> {
         let reference = self
@@ -1710,7 +1732,27 @@ impl Engine {
         if !state.visible(&request.task_id, allowed)? {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
-        let task = state.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
+        state.runs_page(request)
+    }
+    pub async fn task_run_read(&self, request: TaskRunRead) -> Result<TaskRun> {
+        self.task_run_read_for_threads(request, None).await
+    }
+    pub async fn task_run_read_for_threads(
+        &self,
+        request: TaskRunRead,
+        allowed: Option<&BTreeSet<String>>,
+    ) -> Result<TaskRun> {
+        let state = self.task_modes.state.lock().await.clone();
+        if !state.visible(&request.task_id, allowed)? {
+            return Err(invalid("TASK_PERMISSION_DENIED"));
+        }
+        state.read_run(request)
+    }
+}
+
+impl Snapshot {
+    pub(super) fn runs_page(&self, request: TaskRunsList) -> Result<TaskRunsPage> {
+        let task = self.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
         let limit = request.limit.unwrap_or(30);
         if !(1..=100).contains(&limit) {
             return Err(invalid("limit must be 1..100"));
@@ -1744,7 +1786,7 @@ impl Engine {
         for run in &task.runs {
             add(run);
         }
-        state.visit_history(&task.id, |segment| {
+        self.visit_history(&task.id, |segment| {
             for run in &segment.runs {
                 add(run);
             }
@@ -1784,25 +1826,14 @@ impl Engine {
             data,
             next_cursor,
             has_more,
-            run_count: task.runs.len() as u64 + state.count(&task.id),
+            run_count: task.runs.len() as u64 + self.count(&task.id),
         })
     }
-    pub async fn task_run_read(&self, request: TaskRunRead) -> Result<TaskRun> {
-        self.task_run_read_for_threads(request, None).await
-    }
-    pub async fn task_run_read_for_threads(
-        &self,
-        request: TaskRunRead,
-        allowed: Option<&BTreeSet<String>>,
-    ) -> Result<TaskRun> {
-        let state = self.task_modes.state.lock().await.clone();
-        if !state.visible(&request.task_id, allowed)? {
-            return Err(invalid("TASK_PERMISSION_DENIED"));
-        }
-        let task = state.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
+    pub(super) fn read_run(&self, request: TaskRunRead) -> Result<TaskRun> {
+        let task = self.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
         let mut found = task.runs.iter().find(|r| r.id == request.run_id).cloned();
         if found.is_none() {
-            state.visit_history(&task.id, |segment| {
+            self.visit_history(&task.id, |segment| {
                 if let Some(run) = segment.runs.iter().find(|r| r.id == request.run_id) {
                     found = Some(run.clone());
                 }

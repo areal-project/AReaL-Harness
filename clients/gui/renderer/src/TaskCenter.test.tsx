@@ -92,7 +92,7 @@ describe("TaskCenter catalog diagnosis", () => {
   });
 });
 
-it("keeps scheduled rows and summarizes disconnected projects once", async () => {
+it("keeps scheduled rows and scopes catalog errors to their owners", async () => {
   const { projectCatalog } = await import("./task-center/catalogProjection.js");
   const { TaskList } = await import("./task-center/TaskList.js");
   const projects = ["a", "b"].map((id) => ({
@@ -134,10 +134,10 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
       newTaskButton={{ current: null }}
     />,
   );
-  expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
-  expect(html).not.toContain("task-catalog-error");
+  expect(html).not.toContain("Some projects are disconnected");
+  expect(html.match(/task-catalog-error/g)).toHaveLength(2);
   expect(html).toContain("Daily review");
-  expect.soft(html).toMatch(/<details[^>]*>.*<li>a<\/li><li>b<\/li>.*<\/details>/);
+  expect(html.match(/offline/g)).toHaveLength(2);
   expect(html).not.toContain("a · Once · Last saved record");
   expect(html).toContain("b · Finished · Last saved record");
   const renamed = renderToStaticMarkup(
@@ -159,13 +159,15 @@ it("keeps scheduled rows and summarizes disconnected projects once", async () =>
       newTaskButton={{ current: null }}
     />,
   );
-  expect(renamed).toContain("<li>Custom</li>");
+  expect(renamed).toContain("Custom ·");
   expect(renamed).toContain("Custom · Finished · Last saved record");
 });
 
 it.each([
   ["empty", false, true],
-  ["empty", true, false],
+  ["empty", true, true],
+  ["snapshot", true, true],
+  ["requiresCore", false, false],
   ["error", false, false],
   ["pending", false, false],
   ["partial", false, false],
@@ -199,13 +201,13 @@ it.each([
     const identity = { requestId: "offline", viewEpoch: 1 };
     if (state === "error" || state === "pending")
       catalog.offline = { status: state, identity, message: "RESOURCE_UNAVAILABLE" };
-    if (state === "partial")
+    else
       catalog.offline = {
         status: "ready",
         identity,
         value: {
           source: "published",
-          coverage: { kind: "partial" },
+          coverage: { kind: state },
           data: [],
           hasMore: false,
           readAt: 1,
@@ -226,9 +228,89 @@ it.each([
         newTaskButton={{ current: null }}
       />,
     );
-    expect(html.match(/Some projects are disconnected/g)).toHaveLength(1);
+    expect(html).not.toContain("Some projects are disconnected");
     expect(html.includes("整理每日计划")).toBe(templates);
     if (state === "pending") expect(html).toContain("Reading tasks");
-    if (state === "error" || state === "partial") expect(html).toContain("Reload tasks");
+    expect(html.includes("Reload tasks")).toBe(
+      ["error", "partial", "requiresCore"].includes(state),
+    );
   },
 );
+
+it("offers a detail retry only after the selected task fails to load", async () => {
+  const { TaskCenterWorkspace } = await import("./task-center/TaskCenterWorkspace.js");
+  const { projectCatalog } = await import("./task-center/catalogProjection.js");
+  type Props = ComponentProps<typeof TaskCenterWorkspace>;
+  const task = { id: "daily", mode: "scheduled", objective: "Daily review", projectId: "p" };
+  const project = { id: "p", state: { connected: false, tasks: { daily: task } } };
+  const action = vi.fn();
+  const view = (error: string) =>
+    renderToStaticMarkup(
+      <TaskCenterWorkspace
+        projects={[project]}
+        connected
+        navigation={null}
+        action={action}
+        onOpenThread={vi.fn()}
+        onOpenModelSettings={vi.fn()}
+        renderConversation={vi.fn()}
+        renderResources={vi.fn()}
+        creating={false}
+        setCreating={vi.fn()}
+        selected="p:daily"
+        onSelect={vi.fn()}
+        newTaskButton={{ current: null }}
+        closeDetails={vi.fn()}
+        projection={projectCatalog([project], {}, true, "", 1)}
+        catalog={{}}
+        refresh={vi.fn()}
+        error={error}
+        setError={vi.fn()}
+        creation={{} as Props["creation"]}
+        details={
+          {
+            task,
+            project,
+            detailsReady: false,
+            pending: [],
+            retryDetails: vi.fn(),
+          } as Props["details"]
+        }
+        runHistory={null}
+      />,
+    );
+  expect(view("")).not.toContain("Read again");
+  expect(view("Could not load task")).toMatch(
+    /role="alert"[^>]*>Could not load task<button[^>]*>Read again/,
+  );
+  expect(action).not.toHaveBeenCalled();
+});
+
+it("keeps the current run accessible on a cold project while Host is connected", async () => {
+  const { RunHistory } = await import("./task-center/RunHistory.js");
+  type Props = ComponentProps<typeof RunHistory>;
+  const view = (connected: boolean) =>
+    renderToStaticMarkup(
+      <RunHistory
+        task={{ id: "daily", runs: [{ id: "r", status: "running", threadId: "thread" }] }}
+        project={{ id: "p" }}
+        details={
+          {
+            taskConnected: false,
+            messages: [],
+            runs: { history: {}, displayedRuns: [] },
+          } as Props["details"]
+        }
+        selected="p:daily"
+        connected={connected}
+        action={vi.fn()}
+        onOpenThread={vi.fn()}
+        allRunsShown={false}
+        setAllRunsShown={vi.fn()}
+        refresh={vi.fn()}
+        Question={() => null}
+      />,
+    );
+  expect(view(true)).toMatch(/<button(?![^>]*disabled)[^>]*>View current run/);
+  expect(view(false)).toMatch(/<button[^>]*disabled[^>]*>View current run/);
+});

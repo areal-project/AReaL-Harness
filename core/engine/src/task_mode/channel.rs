@@ -364,36 +364,7 @@ impl Engine {
         if !state.visible(&request.task_id, allowed)? {
             return Err(invalid("TASK_PERMISSION_DENIED"));
         }
-        let task = state.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
-        let limit = request.limit.unwrap_or(50);
-        if !(1..=100).contains(&limit) {
-            return Err(invalid("limit must be 1..100"));
-        }
-        let after = request.after_sequence.unwrap_or(0);
-        if after > task.channel_sequence {
-            return Err(invalid("channel cursor is ahead of the task"));
-        }
-        let (messages, mut more) = state.message_page(&task.id, after, limit, None, false)?;
-        let mut rows = Vec::new();
-        let mut bytes = 0;
-        for message in messages {
-            let size = message_bytes(&message)?;
-            if rows.len() == limit || bytes + size > CHANNEL_PAGE_BYTES {
-                if rows.is_empty() {
-                    return Err(Error::Exhausted(
-                        "Channel message exceeds response capacity".into(),
-                    ));
-                }
-                more = true;
-                break;
-            }
-            bytes += size;
-            rows.push(message);
-        }
-        let cursor = rows.last().map_or(after, |m| m.sequence);
-        Ok(
-            json!({"taskId":task.id,"channelSequence":task.channel_sequence,"data":rows,"nextSequence":cursor,"hasMore":more}),
-        )
+        state.read_channel(request)
     }
 
     pub async fn channel_reply(
@@ -479,5 +450,40 @@ impl Engine {
             engine.start_task_scheduler();
             Ok(result)
         }).await
+    }
+}
+
+impl Snapshot {
+    pub(super) fn read_channel(&self, request: ChannelRead) -> Result<Value> {
+        let task = self.tasks.get(&request.task_id).ok_or(Error::NotFound)?;
+        let limit = request.limit.unwrap_or(50);
+        if !(1..=100).contains(&limit) {
+            return Err(invalid("limit must be 1..100"));
+        }
+        let after = request.after_sequence.unwrap_or(0);
+        if after > task.channel_sequence {
+            return Err(invalid("channel cursor is ahead of the task"));
+        }
+        let (messages, mut more) = self.message_page(&task.id, after, limit, None, false)?;
+        let mut rows = Vec::new();
+        let mut bytes = 0;
+        for message in messages {
+            let size = message_bytes(&message)?;
+            if rows.len() == limit || bytes + size > CHANNEL_PAGE_BYTES {
+                if rows.is_empty() {
+                    return Err(Error::Exhausted(
+                        "Channel message exceeds response capacity".into(),
+                    ));
+                }
+                more = true;
+                break;
+            }
+            bytes += size;
+            rows.push(message);
+        }
+        let cursor = rows.last().map_or(after, |m| m.sequence);
+        Ok(
+            json!({"taskId":task.id,"channelSequence":task.channel_sequence,"data":rows,"nextSequence":cursor,"hasMore":more}),
+        )
     }
 }

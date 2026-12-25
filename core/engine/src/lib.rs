@@ -34,6 +34,8 @@ pub use task_mode::TaskCommitFault;
 pub use task_mode::TaskRunNowAdmission;
 pub use task_mode::{
     CorruptedTask, PublishedTaskCatalog, PublishedTaskCatalogFallback, read_published_task_catalog,
+    read_published_task_channel, read_published_task_detail, read_published_task_run,
+    read_published_task_runs,
 };
 mod execution_trace;
 pub mod tools;

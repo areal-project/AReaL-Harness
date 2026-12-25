@@ -46,11 +46,14 @@ export function useTaskDetails({
     return id;
   });
   const [controlView, setControlView] = useState<Data | null>(null);
+  const [detailAttempt, setDetailAttempt] = useState(0);
   const [channelError, setChannelError] = useState("");
   const [confirmedWatch, setConfirmedWatch] = useState<{
     owner: string;
     executionProjectId?: string;
     generation: number | string;
+    live: boolean;
+    openedCold: boolean;
     task?: Data;
   } | null>(null);
   // The control receipt is the Core response for this pause or cancel. Keep it
@@ -65,11 +68,13 @@ export function useTaskDetails({
     liveTask?.executionCore?.connectionGeneration ??
     watchedProject?.core?.connectionGeneration ??
     0;
+  // 同一任务换代时保留已显示内容，直到新连接确认订阅才重新开放控制。
+  const watchedTask =
+    confirmedWatch?.owner === selected && confirmedWatch.executionProjectId === executionProjectId
+      ? confirmedWatch.task
+      : undefined;
   const watchConfirmed =
-    confirmedWatch?.owner === selected &&
-    confirmedWatch?.executionProjectId === executionProjectId &&
-    confirmedWatch?.generation === taskGeneration;
-  const watchedTask = watchConfirmed ? confirmedWatch?.task : undefined;
+    confirmedWatch?.generation === taskGeneration && confirmedWatch?.live === taskConnected;
   const task =
     controlView && taskKey(controlView) === selected
       ? controlView
@@ -79,6 +84,10 @@ export function useTaskDetails({
             projectId: listedTask.projectId,
             executionProjectId: listedTask.executionProjectId,
             executionConnected: taskConnected,
+            executionWorkspaceAvailable:
+              liveTask?.executionWorkspaceAvailable ?? listedTask.executionWorkspaceAvailable,
+            publishedDetail: !taskConnected,
+            openedCold: confirmedWatch?.openedCold,
             executionCore: liveTask?.executionCore,
             projectName: listedTask.projectName,
             scope: listedTask.scope,
@@ -86,13 +95,20 @@ export function useTaskDetails({
         : listedTask;
   const project = projects.find((p) => p.id === task?.projectId);
   const ownerFailed = !!project && failedProjects.includes(project.id);
-  const detailsReady = !!task && !!watchedTask && connected && taskConnected && !ownerFailed;
+  const readable = !!task && !!project && connected && !ownerFailed;
+  const detailsReady = readable && !!watchedTask;
   const pending =
     project?.pending?.filter(
       (p: Data) => p.method.startsWith("areal/task/") || p.method === "areal/channel/reply",
     ) ?? [];
   const disabled =
-    !detailsReady || busy || pending.length > 0 || listedTask?.revision > task?.revision;
+    !detailsReady ||
+    !watchConfirmed ||
+    (task?.executionWorkspaceAvailable ?? project?.workspaceAvailable) === false ||
+    project?.scheduling?.suppressed ||
+    busy ||
+    pending.length > 0 ||
+    listedTask?.revision > task?.revision;
   const channelEpoch = useRef(0);
   const loadedChannelOwner = useRef("");
   // 失败或迟到的读取不能替换已经显示的频道记录。
@@ -183,7 +199,7 @@ export function useTaskDetails({
   const runs = useRunHistory({
     action,
     connected,
-    detailsReady,
+    detailsReady: readable,
     project,
     executionProjectId,
     taskGeneration,
@@ -193,19 +209,25 @@ export function useTaskDetails({
     selection,
   });
   useEffect(() => {
-    if (!task || !connected || !project || !taskConnected || ownerFailed) return;
+    if (!task || !project || !readable) {
+      setConfirmedWatch(null);
+      return;
+    }
     let live = true;
     const confirmation = {
       owner: taskKey(task),
       executionProjectId,
       generation: taskGeneration,
+      live: taskConnected,
+      openedCold: !taskConnected || !!(watchedTask && confirmedWatch?.openedCold),
     };
     void action("manage", {
       projectId: project.id,
       executionProjectId,
-      operation: "taskWatch",
       taskId: task.id,
-      viewId,
+      ...(taskConnected
+        ? { operation: "taskWatch" as const, viewId }
+        : { operation: "task" as const }),
     })
       .then((watched) => {
         if (!live) return;
@@ -229,6 +251,7 @@ export function useTaskDetails({
       });
     return () => {
       live = false;
+      if (!taskConnected) return;
       void action("manage", {
         projectId: project.id,
         executionProjectId,
@@ -239,8 +262,7 @@ export function useTaskDetails({
     };
   }, [
     action,
-    connected,
-    ownerFailed,
+    readable,
     project?.id,
     executionProjectId,
     taskConnected,
@@ -249,6 +271,7 @@ export function useTaskDetails({
     listedTask?.channelSequence,
     task?.id,
     viewId,
+    detailAttempt,
   ]);
   useLayoutEffect(() => {
     const owner = task && project ? `${project.id}:${task.id}` : "";
@@ -259,12 +282,20 @@ export function useTaskDetails({
     setChannelError("");
   }, [project?.id, task?.id]);
   useEffect(() => {
-    if (!task || !project || !detailsReady) return;
+    if (!task || !project || !readable) return;
     void readChannel(project.id, task.id, executionProjectId);
     return () => {
       channelEpoch.current++;
     };
-  }, [detailsReady, project?.id, executionProjectId, readChannel, task?.channelSequence, task?.id]);
+  }, [
+    readable,
+    taskGeneration,
+    project?.id,
+    executionProjectId,
+    readChannel,
+    task?.channelSequence,
+    task?.id,
+  ]);
   return {
     task,
     project,
@@ -272,6 +303,10 @@ export function useTaskDetails({
     taskGeneration,
     executionProjectId,
     detailsReady,
+    retryDetails: () => {
+      setError("");
+      setDetailAttempt((attempt) => attempt + 1);
+    },
     ownerFailed,
     busy,
     pending,

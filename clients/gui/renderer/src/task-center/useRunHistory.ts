@@ -65,7 +65,9 @@ export function useRunHistory({
   useEffect(() => {
     const epoch = ++historyEpoch.current;
     const owner = task && project ? `${project.id}:${task.id}` : "";
-    setHistory(emptyRunHistory(owner));
+    setHistory((previous) =>
+      previous.owner === owner && detailsReady ? previous : emptyRunHistory(owner),
+    );
     readRuns.current = async () => {};
     if (!task || !project || !detailsReady) return;
     const projectId = project.id,

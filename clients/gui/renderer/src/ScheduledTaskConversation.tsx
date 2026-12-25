@@ -3,7 +3,11 @@ import { currentErrorText } from "./errors/currentErrorText.js";
 import { NavigationBackIcon } from "./interfaceIcons.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "./i18n/IntlProvider.js";
-import { ScheduledWorkspace, useScheduledTaskControl } from "./ScheduledTasks.js";
+import {
+  ScheduledTaskMenu,
+  ScheduledWorkspace,
+  useScheduledTaskControl,
+} from "./ScheduledTasks.js";
 import {
   scheduledTaskConversation,
   scheduledTaskName,
@@ -118,6 +122,9 @@ export function ScheduledTaskConversation({
           </Button>
         )}
         {thread && renderResources(project, thread)}
+        {!taskReadOnly && (!thread || effectiveRead.status === "error") && (
+          <ScheduledTaskMenu task={task} project={project} action={action} disabled={disabled} />
+        )}
       </header>
       <section
         className="scheduled-task-pinned-summary"
