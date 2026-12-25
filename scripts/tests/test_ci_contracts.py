@@ -519,22 +519,74 @@ class CiContracts(unittest.TestCase):
                 ("clients/cli", ["cli"]),
             ):
                 paths = ["docs/features.md", f"{directory}/src/lib.rs"]
-                self.assertEqual(
-                    commands(paths),
-                    [runtime]
-                    + [
+                for runner in ("cargo-nextest", None):
+                    self.assertEqual(
+                        commands(paths, runner),
                         [
-                            "cargo",
-                            "nextest",
-                            "run",
-                            "--locked",
-                            "-p",
-                            "areal-" + name,
-                            "--test-threads=2",
-                        ]
-                        for name in expected
-                    ],
-                )
+                            [
+                                "cargo",
+                                "check",
+                                "--locked",
+                                "--tests",
+                                *[arg for name in expected for arg in ("-p", "areal-" + name)],
+                            ]
+                        ],
+                    )
+            for directory, module, expected in (
+                ("core/engine", "session_name", ["cli", "engine", "host", "tui"]),
+                ("core/host", "analytics", ["cli", "host", "tui"]),
+                ("core/local-service", "spec", ["cli", "host", "local-service", "tui"]),
+                ("clients/tui", "theme", ["cli", "tui"]),
+                ("clients/cli", "models", ["cli"]),
+            ):
+                path = f"{directory}/src/{module}.rs"
+                for runner in ("cargo-nextest", None):
+                    with self.subTest(path=path, runner=runner):
+                        actual = commands([path], runner)
+                        self.assertEqual(actual[0], runtime)
+                        wanted = []
+                        for name in expected:
+                            package = "areal-" + name
+                            target = ["--bin", "areal"] if name == "cli" else ["--lib"]
+                            if package == checks.PUSH_CRATES[directory]:
+                                pattern = module + "::"
+                            else:
+                                pattern = {
+                                    "cli": "rpc::",
+                                    "host": "server::provider_probe::",
+                                    "tui": "client::",
+                                }[name]
+                            if runner:
+                                wanted.append(
+                                    [
+                                        "cargo",
+                                        "nextest",
+                                        "run",
+                                        "--locked",
+                                        "-p",
+                                        package,
+                                        *target,
+                                        "-E",
+                                        f"test(~{pattern})",
+                                        "--test-threads=2",
+                                        "--no-tests=fail",
+                                    ]
+                                )
+                            else:
+                                wanted.append(
+                                    [
+                                        "cargo",
+                                        "test",
+                                        "--locked",
+                                        "-p",
+                                        package,
+                                        *target,
+                                        "--",
+                                        "--test-threads=2",
+                                        pattern,
+                                    ]
+                                )
+                        self.assertEqual(actual[1:], wanted)
             self.assertEqual(
                 commands(["clients/cli/Cargo.toml"], None),
                 [
@@ -847,20 +899,22 @@ class CiContracts(unittest.TestCase):
                 self.assertIn("Cargo.toml", plan["paths"])
                 self.assertTrue(plan["items"])
 
-    def test_mobile_environment_keeps_the_gui_runtime_and_passes_the_relay_runtime(self):
+    def test_mobile_environment_ignores_relay_runtime_override(self):
         with patch.dict(
-            os.environ, {"PATH": "/gui-node/bin", "AREAL_RELAY_NODE_BIN": "/relay-node/bin/node"}
+            os.environ,
+            {"PATH": "/gui-node/bin", "AREAL_RELAY_NODE_BIN": "/wrong/bin/node"},
+            clear=True,
         ):
             env = preflight.environment(
                 {
                     "id": "mobile-browser",
                     "group": "mobile",
-                    "requires": ["node-24.22.1", "relay-node-24.2.0"],
+                    "requires": ["node-24.22.1"],
                 },
                 ROOT,
             )
         self.assertEqual(env["PATH"], "/gui-node/bin")
-        self.assertEqual(env["AREAL_RELAY_NODE"], "/relay-node/bin/node")
+        self.assertNotIn("AREAL_RELAY_NODE", env)
 
     def test_new_feature_acceptance_is_required_by_the_shared_gui_gate(self):
         plan, reports = self.gate_fixture(("clients/gui/renderer/src/Composer.tsx",))
@@ -2915,7 +2969,12 @@ class CiContracts(unittest.TestCase):
                 self.assertTrue(all(set(i["dependsOn"]) <= items.keys() for i in items.values()))
                 if path.startswith("services/remote-relay/"):
                     self.assertEqual(items["relay-contracts"]["command"][-1], "test:remote-relay")
-                    self.assertIn("node-24.2.0", items["relay-contracts"]["requires"])
+                    self.assertIn("node-24.22.1", items["relay-contracts"]["requires"])
+                    self.assertIn("openssl", items["relay-contracts"]["requires"])
+                    self.assertEqual(
+                        set(items["relay-contracts"]["dependsOn"]),
+                        {"relay-install", "portable:renderer", "gui-linux-core-build"},
+                    )
                     self.assertIn("relay-install", items)
                     self.assertEqual(
                         items["linux-core-contracts"]["expectedTests"]["linux"],

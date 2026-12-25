@@ -37,6 +37,7 @@ import {
 export { readScopedV2Bootstrap, readHostBootstrap, type HostBootstrap } from "./bootstrap.js";
 export type * from "./read-state.js";
 export {
+  applyConversationPatch,
   applyShellDelta,
   isTextAppendContinuation,
   readShell,

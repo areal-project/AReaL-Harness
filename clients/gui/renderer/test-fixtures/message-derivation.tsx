@@ -1,6 +1,6 @@
 import { Profiler, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { CoreTaskModel } from "@areal/workbench/core-model";
+import { applyConversationPatch, type JsonObject } from "@areal/client";
 import { ApplicationIntlProvider } from "../src/i18n/IntlProvider";
 import { TooltipProvider } from "@areal/ui-web";
 import { Messages } from "../src/Messages";
@@ -8,7 +8,6 @@ import type { Action, Data } from "../src/services";
 import "../src/styles.css";
 import "@areal/harness-ui/surfaces.css";
 
-const model = new CoreTaskModel();
 const threadId = "message-cache-thread";
 const calls: { name: string; operation?: string }[] = [];
 const empty = () => {};
@@ -81,17 +80,48 @@ function turn(index: number, status = "completed") {
     ],
   };
 }
-model.replace({
-  id: threadId,
-  turns: Array.from({ length: 101 }, (_, index) =>
-    turn(index, index === 100 ? "inProgress" : "completed"),
-  ),
-  displayHistory: { supported: true, complete: true, viewGeneration: "fixture-view" },
+
+// 复用生产 Host 对话投影补丁（applyConversationPatch），不维护独立的旧客户端模型。
+let sessionSnapshot: JsonObject = {
+  thread: {
+    id: threadId,
+    turns: Array.from({ length: 101 }, (_, index) =>
+      turn(index, index === 100 ? "inProgress" : "completed"),
+    ),
+    displayHistory: { supported: true, complete: true, viewGeneration: "fixture-view" },
+  },
+};
+const buildState = (snapshot: JsonObject) => ({
+  connected: true,
+  threads: { [threadId]: snapshot.thread as Data },
+  interactions: {},
+  queues: {},
+  error: null,
 });
-model.connection(true);
+let projectionState = buildState(sessionSnapshot);
+const listeners = new Set<() => void>();
+const projectionStore = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  getSnapshot() {
+    return projectionState;
+  },
+  applyPatch(patch: JsonObject) {
+    sessionSnapshot = applyConversationPatch(sessionSnapshot, patch);
+    projectionState = buildState(sessionSnapshot);
+    for (const listener of listeners) listener();
+  },
+  replaceSnapshot(next: JsonObject) {
+    sessionSnapshot = next;
+    projectionState = buildState(sessionSnapshot);
+    for (const listener of listeners) listener();
+  },
+};
 
 function Fixture() {
-  const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const state = useSyncExternalStore(projectionStore.subscribe, projectionStore.getSnapshot);
   const [local, setLocal] = useState(0);
   const [projectId, setProjectId] = useState("message-project");
   const project = useMemo(
@@ -108,38 +138,53 @@ function Fixture() {
     messageFixture: {
       calls,
       delta(index: number) {
-        model.event("item/agentMessage/delta", {
-          threadId,
-          turnId: "turn-100",
-          itemId: "answer-100",
-          delta: ` output-${index}`,
+        projectionStore.applyPatch({
+          turns: [
+            {
+              id: "turn-100",
+              items: [{ id: "answer-100", textAppend: ` output-${index}` }],
+            },
+          ],
         });
       },
       complete() {
-        model.event("turn/completed", {
-          threadId,
-          turn: { id: "turn-100", status: "completed", durationMs: 4000, items: [] },
+        projectionStore.applyPatch({
+          turns: [
+            {
+              id: "turn-100",
+              head: { id: "turn-100", status: "completed", durationMs: 4000 },
+              items: [],
+            },
+          ],
         });
       },
       gap(show: boolean) {
-        model.replace({
-          ...model.state.threads[threadId],
-          displayHistory: {
-            supported: true,
-            complete: true,
-            viewGeneration: "fixture-view",
-            gaps: show ? [{ id: "evicted-page", beforeItemId: "answer-50" }] : [],
+        const currentThread = sessionSnapshot.thread as JsonObject;
+        projectionStore.applyPatch({
+          head: {
+            thread: {
+              ...currentThread,
+              displayHistory: {
+                supported: true,
+                complete: true,
+                viewGeneration: "fixture-view",
+                gaps: show ? [{ id: "evicted-page", beforeItemId: "answer-50" }] : [],
+              },
+            },
           },
+          turns: [],
         });
       },
       replaceOwner() {
         setProjectId("replacement-project");
         const replacement = turn(0);
         replacement.items[replacement.items.length - 1].text = "REPLACEMENT_OWNER_RESULT";
-        model.replace({
-          id: threadId,
-          turns: [replacement],
-          displayHistory: { supported: true, complete: true, viewGeneration: "replacement-view" },
+        projectionStore.replaceSnapshot({
+          thread: {
+            id: threadId,
+            turns: [replacement],
+            displayHistory: { supported: true, complete: true, viewGeneration: "replacement-view" },
+          },
         });
       },
     },

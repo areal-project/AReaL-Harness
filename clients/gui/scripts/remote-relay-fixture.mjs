@@ -247,7 +247,7 @@ export async function relayFixture(
     }),
   );
   const cli = new URL("../../../services/remote-relay/src/cli.mjs", import.meta.url).pathname;
-  const relayNode = process.env.AREAL_RELAY_NODE || process.execPath;
+  const relayNode = process.execPath;
   let child,
     logs = "";
   const resources = {

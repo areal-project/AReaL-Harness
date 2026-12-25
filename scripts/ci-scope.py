@@ -306,11 +306,9 @@ REQUIREMENT_HINTS = {
     "container-profile": "the supported areal-ci:runtime image labeled for this source and input hash",
     "macos-tools": "codesign and hdiutil on macOS",
     "xcode": "Xcode with a Swift compiler selected through xcrun",
-    "node-24.22.1": "use the pinned GUI Node 24.22.1 runtime",
-    "node-24.2.0": "use the pinned Relay runtime or set AREAL_RELAY_NODE_BIN to Node 24.2.0",
+    "node-24.22.1": "use the pinned Node 24.22.1 runtime",
     "electron": "install the locked GUI Electron dependency",
     "browser": "install Google Chrome for the browser acceptance checks",
-    "relay-node-24.2.0": "set AREAL_RELAY_NODE_BIN to the independent Relay Node 24.2.0 runtime",
     "playwright-chromium": "install the locked playwright-core Chromium browser",
     "playwright-webkit": "install the locked playwright-core WebKit browser",
 }
@@ -372,7 +370,10 @@ HOST_PROTOCOL_EXACT_PATHS = frozenset(
     }
 )
 # test:unit 已拆入独立并行 job gui-unit，test:regressions 已由 gui-regressions 在 commit phase 单独执行。
-PORTABLE_SPLIT_SCRIPTS = frozenset({"test:unit", "test:regressions"})
+# 两项 Relay 测试还需要单独安装服务依赖，不能按共享 Node 版本筛选。
+PORTABLE_SPLIT_SCRIPTS = frozenset(
+    {"test:unit", "test:regressions", "test:remote-relay", "test:relay-service"}
+)
 # 原有 renderer 白名单只推迟 GUI 原生组。扩展策略另含 Verify 的原生 Harness。
 DEFERRED_MACOS_GROUPS = frozenset({"gui-build", "core-contracts", "gui-native-checks", "smoke"})
 ALL_MACOS_GROUPS = DEFERRED_MACOS_GROUPS | {"native"}
@@ -1586,7 +1587,6 @@ def build_plan(
                 and entry["layer"] != "e2e"
                 and entry["script"] not in PORTABLE_SPLIT_SCRIPTS
                 and "core-binary" not in entry["requires"]
-                and "node-24.2.0" not in entry["requires"]
                 and "macos-tools" not in entry["requires"]
             ]
             for platform in ("darwin", "linux")
@@ -1606,14 +1606,14 @@ def build_plan(
             "relay-install",
             ["npm", "ci", "--prefix", "services/remote-relay"],
             "relay",
-            requires=("node-24.2.0",),
+            requires=("node-24.22.1",),
         )
         add(
             "relay-contracts",
             ["pnpm", "--dir", "clients/gui", "test:remote-relay"],
             "relay",
             ("relay-install", "portable:renderer", "gui-linux-core-build"),
-            ("node-24.2.0", "openssl"),
+            ("node-24.22.1", "openssl"),
         )
     if affected["verify"]:
         # rust-lint 的 cargo clippy --workspace --all-targets 已包含全量类型检查，不再单独重复跑 cargo check。

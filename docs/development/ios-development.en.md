@@ -10,7 +10,7 @@ The mobile shell uses Capacitor 8.5.3 and Swift Package Manager. `clients/mobile
 
 Install Xcode 26 or later, an iOS Simulator runtime, and the Node and pnpm versions required by `clients/gui/package.json`. See the [official environment requirements](https://capacitorjs.com/docs/getting-started/environment-setup). Testing a newer runtime does not qualify the minimum OS version.
 
-GUI builds follow the GUI Node engines, while the Relay CLI requires Node 24.2.0. When these differ, set `AREAL_RELAY_NODE` to the Relay Node executable. The main runner and pnpm keep using the supported GUI Node. This test variable does not bypass the Relay version check; evidence records both versions.
+Use Node 24.22.1 for GUI builds and Relay fixtures. The standalone Relay CLI checks the exact version.
 
 Run installation from the repository root. The mobile package belongs to the GUI workspace and shares `clients/gui/pnpm-lock.yaml`.
 
@@ -26,7 +26,7 @@ The default Bundle ID is the development placeholder `com.example.arealharness`.
 
 ## Daily development loop
 
-Use a Node version supported by the GUI engines; Relay fixtures still require a separate Node 24.2.0 executable. Mobile commands build the shared UI package first, including in a fresh worktree.
+Use Node 24.22.1. Mobile commands build the shared UI package first, including in a fresh worktree.
 
 ```sh
 pnpm --dir clients/gui mobile:dev

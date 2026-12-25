@@ -6,7 +6,7 @@
 
 ## Relay Host/PWA 源码与严格 TLS 夹具
 
-运行 `pnpm --dir clients/gui test:remote-relay`（需 Node 24.2.0、OpenSSL 与已安装的 Relay 锁定依赖）。真实 Relay CLI/SQLite、生产 Host、wire 工厂和 Noise 经过隔离 CA 的 HTTPS/WSS，证书验证与 hostname 检查保持启用；覆盖未信任 CA、错误 SAN、过期证书拒绝、加密登记持久化、pin/room/channel、双传输共享预算、撤销、观察器、重启/替换和真实 TCP 慢读隔离。静态资源测试用实际 Remote export 并检查 CSP/内容 hash。
+运行 `pnpm --dir clients/gui test:remote-relay`（需 Node 24.22.1、OpenSSL 与已安装的 Relay 锁定依赖）。真实 Relay CLI/SQLite、生产 Host、wire 工厂和 Noise 经过隔离 CA 的 HTTPS/WSS，证书验证与 hostname 检查保持启用；覆盖未信任 CA、错误 SAN、过期证书拒绝、加密登记持久化、pin/room/channel、双传输共享预算、撤销、观察器、重启/替换和真实 TCP 慢读隔离。静态资源测试用实际 Remote export 并检查 CSP/内容 hash。
 
 连续大页 history 回归必须逐次等待响应，同时检查第二设备进度，并分别使用默认和降低的服务帧/字节限额；记录外层 JSON 的滚动秒字节/帧峰值，包含 close 和实际自动 pong 余量。并行积压测试不能替代此速率用例。另保留正常关闭的类型化拒绝、队列中撤销即时丢弃、旧代际定时器清理、缺失/错误限额声明与不可用低额度的 fail-closed 用例。浏览器状态测试覆盖 root/manifest 恢复实际 wire room、同 Host 新 room 在 ready 后更新、拒绝/事务中止保持旧绑定、旧 Direct 记录、访客不打开数据库及 forget/revision 隔离。
 

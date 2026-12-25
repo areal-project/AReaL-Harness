@@ -188,7 +188,8 @@ export async function runPortableTests(argv = process.argv.slice(2)) {
       (coreContracts
         ? entry.requires.includes("core-binary")
         : !entry.requires.includes("core-binary") &&
-          !entry.requires.includes("node-24.2.0") &&
+          entry.script !== "test:remote-relay" &&
+          entry.script !== "test:relay-service" &&
           !entry.requires.includes("macos-tools")),
   );
   const selected = item

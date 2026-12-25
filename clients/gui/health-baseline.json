@@ -408,7 +408,7 @@
     "packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.css": 3,
     "packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.tsx": 9,
     "packages/workbench/client/core-model-contract.js": 126,
-    "packages/workbench/client/core-model.js": 300,
+    "packages/workbench/client/core-model.js": 0,
     "packages/workbench/client/core-panels.js": 158,
     "packages/workbench/client/desktop-contract.cjs": 0,
     "packages/workbench/client/desktop-contract.js": 0,

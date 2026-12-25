@@ -828,8 +828,8 @@
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["remote"],
-    "requires": ["gui-build", "node-24.2.0", "openssl"],
-    "notes": "Transport contracts use a real Relay CLI and native-shaped RPC fixtures. The Relay service currently enforces exact Node 24.2.0."
+    "requires": ["gui-build", "node-24.22.1", "openssl"],
+    "notes": "Transport contracts use a real Relay CLI and native-shaped RPC fixtures."
   },
   {
     "script": "test:browser-navigation",
@@ -1114,7 +1114,7 @@
     "layer": "contract",
     "platforms": ["darwin", "linux"],
     "areas": ["remote", "mobile"],
-    "requires": ["gui-build", "openssl", "node-24.2.0"]
+    "requires": ["gui-build", "openssl", "node-24.22.1"]
   },
   {
     "script": "test:relay-service-ui",

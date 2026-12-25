@@ -142,7 +142,9 @@ GUI 的产物 job 完成必要构建后即可发布同一源码的输入包（�
 
 `check-changed` 默认运行计划的 `commit` 阶段，加上历史报告中尚未通过的项目及其依赖；`ARGS=--phase=full` 执行完整计划。推送钩子固定选择 `push` 阶段：运行适用的快速结构与静态检查及其构建依赖，完整调度器单测、慢套件和历史失败专项留在默认或完整入口与远端 CI。Clippy 已包含同范围 Rust 类型编译，推送阶段只运行其中的 lint 检查。未选项继续列为 pending，不代表通过。命令读取 `working-tree`，暂存内容影响选检和漂移检测；快检不证明部分暂存内容已执行验收。报告将未选的完整验收列为 `pendingRequired`，其他平台列为 `remoteRequired`。`passed` 只表示本轮所选项通过，`blocked`、`invalidated`、`failed` 均不得作为通过。
 
-仅修改可移植 Rust 工作区成员各自的 `tests/` 时，本地推送运行对应 crate 的完整测试、格式、Clippy 和仓库快检。修改生产代码、清单、共享测试支持或混合路径时沿用原有下游选检。`check-changed` 的子进程会移除外层继承的 `AREAL_HARNESS_HOME`，保留测试显式分配的隔离目录。
+仅修改可移植 Rust 工作区成员各自的 `tests/` 时，本地推送仍按所属包选检，保留格式、Clippy 和仓库快检。单个现存的顶层集成入口能从 Cargo 清单唯一确定时运行 `--test NAME`。夹具、嵌套文件、删除、合并入口的子模块和多文件改动保留原整包覆盖。
+
+仅改 `scripts/check-changed.py` 中登记的单个生产模块时，Engine、Host、Local Service、CLI 和 TUI 按反向依赖选包，运行改动模块及下游调用方测试。CLI 使用 `--bin areal`，先构建运行时（Linux 含 reaper），其他包用 `--lib`。单个未登记模块、平台或生命周期入口以及单个包清单仍走整包。多路径混合改动或无法确定依赖范围时，本地推送对所选下游包执行一次 `cargo check --locked --tests`，不启动整包测试或其 CLI 运行时构建。没有对应 Rust 源码变更时，修改 `Makefile`、`.node-version`、`scripts/check-changed.py` 或 `scripts/core-cache.py` 会检查五个入口包。该检查只验证测试目标能通过类型检查，完整测试由必需的 Linux CI 按原计划执行。nextest 与 cargo test 共用名称过滤和两线程上限。空命中回退整包，整包仍为空或执行失败则阻止推送。远端 CI 分片和本机专项不变。`check-changed` 的子进程会移除外层继承的 `AREAL_HARNESS_HOME`，保留测试显式分配的隔离目录。
 
 本地推送按路径追加网页冒烟。输入框发送、队列和 `queue.css` 等改动运行 `test:queue`，`ComposerModelMenu`、草稿模型选择和工作台模型选择等改动运行 `test:model-selection-core`。两者共用的会话输入框和配置逻辑会选中两项。仅修改设置页、技能或侧栏不会追加这两项。冒烟依赖本机 Core、Renderer、Chrome 和本地模型夹具，无需供应商凭据。
 
@@ -312,7 +314,7 @@ AREAL_CORE_BIN=/absolute/fixed/areal xvfb-run -a node scripts/repeat-tests.mjs -
 AREAL_CORE_BIN=/absolute/fixed/areal node scripts/repeat-tests.mjs --profile=macos-baseline
 ```
 
-先运行 `make gui-build` 准备 portable runner 所需的 Desktop/UI/Renderer 产物。该 runner 按计划运行当前平台和所属通道的全部单元与契约测试；能力缺失记录 blocked 并失败，不据此删去应跑项。记录每个结果、耗时及其他通道拥有的命令。报告默认按模式和每次运行分别写入 `target/ci/gui/portable/<run-id>/report.json` 或 `target/ci/gui/core-contracts/<run-id>/report.json`，保留失败尝试，记录源码与 diff 摘要、Core 产物哈希及 CI run/attempt；`AREAL_PORTABLE_TEST_REPORT` 可显式指定输出文件。Relay 完整传输契约另外需要其锁定的 Node 24.2.0 和 `services/remote-relay` 依赖，CI 在复用 Linux Core/GUI 构建产物的独立步骤中运行 `test:remote-relay`（含 `remote-relay-system-ca.test.mjs` 与全部通用 Relay 合同）。
+先运行 `make gui-build` 准备 portable runner 所需的 Desktop/UI/Renderer 产物。该 runner 按计划运行当前平台和所属通道的全部单元与契约测试；能力缺失记录 blocked 并失败，不据此删去应跑项。记录每个结果、耗时及其他通道拥有的命令。报告默认按模式和每次运行分别写入 `target/ci/gui/portable/<run-id>/report.json` 或 `target/ci/gui/core-contracts/<run-id>/report.json`，保留失败尝试，记录源码与 diff 摘要、Core 产物哈希及 CI run/attempt；`AREAL_PORTABLE_TEST_REPORT` 可显式指定输出文件。Relay 完整传输契约另外需要其锁定的 Node 24.22.1 和 `services/remote-relay` 依赖，CI 在复用 Linux Core/GUI 构建产物的独立步骤中运行 `test:remote-relay`（含 `remote-relay-system-ca.test.mjs` 与全部通用 Relay 合同）。在本地另跑 `pnpm --dir clients/gui test:relay-service` 验证打包和服务。两条 Relay 脚本均需单独安装依赖，均不进入 Portable。
 
 `--core-contracts` 要求可执行的 `AREAL_CORE_BIN`，运行登记的 Core 依赖契约。CI 将跨平台的 Core 依赖契约全部放到 Linux（`Linux Core contracts`，复用 `Linux Web+Core build` 与 `Linux GUI build` 产物），macOS 在共享分片的独立 `gui-native-checks` 步骤中运行依赖 macOS 工具链的 `test:macos-signing`、`test:macos-dmg` 与 `test:core-process`；Linux portable lane 保持不依赖 Core。必跑 smoke 矩阵还对匹配的设计构建执行 `test:design`，包含真实浏览器无障碍和键盘检查。活跃 `design/**` 改动会触发 GUI 检查。
 
@@ -540,7 +542,7 @@ Main 总行数和业务行数分别通过 `gui-health.mjs --check --metric=mainS
 
 `cargo test --locked -p areal-host --test host_protocol_conformance` 编译生成类型并调用真实本机 wire。准备匹配的固定路径 Core/Runtime 后，运行 `AREAL_CORE_BIN=/absolute/verified/areal pnpm --dir clients/gui test:host-protocol-conformance`，通过隔离 Host、Core、Relay 和 Noise 对照实际收发及资源边界。该检查不代表安装包、真实数据或手机真机验收。
 
-运行原生 Remote Node 测试前，先用 `make build` 和 `make gui-build` 准备完整的 Core、Runtime 和 GUI。在仓库根目录执行 `npm ci --ignore-scripts` 和 `npm ci --ignore-scripts --prefix services/remote-relay` 安装桌面 API 示例与 Relay 依赖。将 `AREAL_RELAY_NODE` 指向 Node 24.2.0，`AREAL_CORE_BIN` 指向同次构建的固定路径 `areal`，保持 `AREAL_TEST_HOST_KEYCHAIN` 未设置。Linux 直接使用 Host 文件保管库。macOS 夹具通过 Cargo 构建当前源码的 `areal-host` 库测试程序，在同一 Host 主循环中仅为本次临时 registry 启用文件保管库。测试程序和 Core 产物须来自同一份源码，空白 HOME 下仍需能访问 Rust 工具链与 Cargo 缓存。Host 退出后，夹具核对文件所有者和权限（0600），删除合成条目，并在 `evidence.json` 记录清理结果。只有明确获准验证 macOS 钥匙串契约时才设置 `AREAL_TEST_HOST_KEYCHAIN=1`，使用生产 Host 和合成钥匙串条目。
+运行原生 Remote Node 测试前，先用 `make build` 和 `make gui-build` 准备完整的 Core、Runtime 和 GUI。在仓库根目录执行 `npm ci --ignore-scripts` 和 `npm ci --ignore-scripts --prefix services/remote-relay` 安装桌面 API 示例与 Relay 依赖。使用 Node 24.22.1，将 `AREAL_CORE_BIN` 指向同次构建的固定路径 `areal`，保持 `AREAL_TEST_HOST_KEYCHAIN` 未设置。Linux 直接使用 Host 文件保管库。macOS 夹具通过 Cargo 构建当前源码的 `areal-host` 库测试程序，在同一 Host 主循环中仅为本次临时 registry 启用文件保管库。测试程序和 Core 产物须来自同一份源码，空白 HOME 下仍需能访问 Rust 工具链与 Cargo 缓存。Host 退出后，夹具核对文件所有者和权限（0600），删除合成条目，并在 `evidence.json` 记录清理结果。只有明确获准验证 macOS 钥匙串契约时才设置 `AREAL_TEST_HOST_KEYCHAIN=1`，使用生产 Host 和合成钥匙串条目。
 
 ### A1 回环状态链路
 
@@ -682,9 +684,9 @@ PR #111 在初始 G0 快照后整合历史恢复与定时任务所有权。以�
 | `renderer/src/Messages.tsx` | 1561 → 1718 | 加载早期历史时保持阅读锚点 |
 | `renderer/src/TaskCenter.tsx` | 2356 → 2380 | 观察任务目录修订与共享 owner 激活 |
 
-推送 GUI/Core 集成分支前，获取实际目标引用并准备锁定依赖；推送钩子执行 `make check-changed CI_BASE=upstream-readonly/main ARGS=--phase=push`。按实际影响运行本地专项；默认 `check-changed` 保留较广的选检和失败专项，`ARGS=--phase=full` 或 `make ci-preflight CI_BASE=upstream-readonly/main` 执行完整本机验收。共享计划包含适用的 Rust/SDK、schema、静态检查、生产构建与预算、Portable/Core 契约、原生与 Electron smoke。GUI 普通检查使用 Node 24.22.1；Relay 合同使用 Node 24.2.0，本机可通过 `AREAL_RELAY_NODE_BIN` 指定其可执行文件。完整本机验收执行当前平台全部适用项；快检仍列出未执行的完整验收项，Linux 容器和其他平台列为远端必需项，不计作本地通过。
+推送 GUI/Core 集成分支前，获取实际目标引用并准备锁定依赖；推送钩子执行 `make check-changed CI_BASE=upstream-readonly/main ARGS=--phase=push`。按实际影响运行本地专项；默认 `check-changed` 保留较广的选检和失败专项，`ARGS=--phase=full` 或 `make ci-preflight CI_BASE=upstream-readonly/main` 执行完整本机验收。共享计划包含适用的 Rust/SDK、schema、静态检查、生产构建与预算、Portable/Core 契约、原生与 Electron smoke。GUI 与 Relay 检查统一使用 Node 24.22.1。完整本机验收执行当前平台全部适用项；快检仍列出未执行的完整验收项，Linux 容器和其他平台列为远端必需项，不计作本地通过。
 
-快检只运行一套 Portable 生产构建和包体预算，Relay 与 macOS 的独立构建及原生 helper 留给完整验收。`mobile-types` 在快检执行；`mobile-browser` 与 Relay 安装在完整 `mobile` 组执行。GUI 主进程使用 Node 24.22.1，Relay 子进程通过 `AREAL_RELAY_NODE_BIN` 指定 Node 24.2.0，执行器将它传给夹具的 `AREAL_RELAY_NODE`。移动浏览器需要锁定 Playwright 的 Chromium 和 WebKit，Chrome 能力不代替这两项。类型失败不阻止独立浏览器场景收集结果。
+快检只运行一套 Portable 生产构建和包体预算，Relay 与 macOS 的独立构建及原生 helper 留给完整验收。`mobile-types` 在快检执行；`mobile-browser` 与 Relay 安装在完整 `mobile` 组执行。GUI 和 Relay 夹具共用 Node 24.22.1。移动浏览器需要锁定 Playwright 的 Chromium 和 WebKit，Chrome 能力不代替这两项。类型失败不阻止独立浏览器场景收集结果。
 
 `test:composer-files` 是文件引用的独立必需 smoke，保留普通 `test:composer` 的输入与 IME 检查。移动浏览器与文件专项都由同轮 `GUI gate` 校验，缺失结果、错误平台或 attempt 不匹配均失败。推送钩子固定执行参数，继承的 `ARGS=--plan` 不得跳过快检。
 

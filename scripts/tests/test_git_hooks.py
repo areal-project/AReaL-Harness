@@ -265,13 +265,16 @@ class GitHooks(unittest.TestCase):
     def test_prepush_preserves_preflight_failure_exit_code(self):
         self.put(
             "Makefile",
-            "fmt-check:\n\t@true\ncheck-changed:\n\t@python3 -c 'import sys; sys.exit(19)'\n",
+            "fmt-check:\n\t@true\ncheck-changed:\n"
+            '\t@test "$(ARGS)" = "--phase push"\n'
+            "\t@python3 -c \"from pathlib import Path; Path('push-failed').touch(); raise SystemExit(19)\"\n",
         )
         self.git("add", "Makefile")
         self.git("commit", "-qm", "failing preflight")
         head = self.git("rev-parse", "HEAD").stdout.strip()
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(self.hook("pre-push", self.push_input(head)).returncode, 2)
+        self.assertTrue((self.root / "push-failed").exists())
 
     def test_git_push_preflight_does_not_leak_caller_git_environment(self):
         self.put(
@@ -320,6 +323,8 @@ class GitHooks(unittest.TestCase):
         node.symlink_to(shutil.which("node"))
         for name in ("python3", "node"):
             self.put(f".local/caller-bin/{name}", "#!/bin/sh\nexit 97\n").chmod(0o755)
+        self.env["AREAL_RELAY_NODE_BIN"] = str(self.root / ".local/caller-bin/node")
+        self.env["AREAL_RELAY_NODE"] = self.env["AREAL_RELAY_NODE_BIN"]
         self.env["PATH"] = f"{self.root / '.local/caller-bin'}{os.pathsep}{self.env['PATH']}"
         self.put("format-input.txt", "formatted\n\n")
         self.git("add", "format-input.txt")

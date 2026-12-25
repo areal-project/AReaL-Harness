@@ -178,7 +178,7 @@ D/F/H 补充协议故障、观察链和历史数据形态；E/G/I 深化时间�
 
 ### 合并后的消息阅读基线
 
-`pnpm --dir clients/gui test:message-derivation` 通过生产 Messages、CoreTaskModel 和真实 Chrome 输入检查人工展开、20 次流增量中的语义正文锚点、终态、历史 gap 插入/移除与同 Thread/Turn ID 的 owner 替换。字体就绪和连续六帧几何稳定后取证，锚点偏差容差仍为 1px；修正测量夹具后的通过不代表旧基线的产品缺陷已修复。失败也尝试关闭浏览器、Vite 并写报告。
+`pnpm --dir clients/gui test:message-derivation` 通过生产 Messages、Host 对话投影（`applyConversationPatch`）和真实 Chrome 输入检查人工展开、20 次流增量中的语义正文锚点、终态、历史 gap 插入/移除与同 Thread/Turn ID 的 owner 替换。字体就绪和连续六帧几何稳定后取证，锚点偏差容差仍为 1px；修正测量夹具后的通过不代表旧基线的产品缺陷已修复。失败也尝试关闭浏览器、Vite 并写报告。
 
 测量负载为 100 个终态 Turn 加 1 个活动 Turn，每 Turn 6 个条目，含两次文件读取与命令的生产活动组。三次开发 React/Chrome 基线中，12 次无关更新产生 1,313 次分组、7,878 个处理条目，分组 CPU 合计 13.7–15.5ms，Messages 子树 Profiler 合计 434.5–707ms；20 次输出产生 2,222 次分组、13,332 个条目，对应 25.8–30.7ms 和 745.3–868.3ms。分组占比约 2–4%，Long Tasks 有明显波动，因此本轮不增加消息派生缓存，也不将这些带测量开销的开发样本作为生产延迟预算。`--baseline` 额外检查当前重算次数；默认模式仅约束功能，允许未来减少重算。
 

@@ -118,15 +118,9 @@ fn source_bundle(bin: &Path) -> Option<Bundle> {
     {
         return None;
     }
-    let runtime = std::env::var_os("AREAL_RELAY_NODE")
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-        .and_then(|path| path.canonicalize().ok())
-        .or_else(|| {
-            std::env::split_paths(&std::env::var_os("PATH")?)
-                .map(|path| path.join("node"))
-                .find_map(|path| path.is_file().then(|| path.canonicalize().ok()).flatten())
-        })?;
+    let runtime = std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|path| path.join("node"))
+        .find_map(|path| path.is_file().then(|| path.canonicalize().ok()).flatten())?;
     let assets = root.join("assets");
     Some(Bundle {
         runtime,
