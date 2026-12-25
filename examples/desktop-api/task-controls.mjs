@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, realpath, rm } from "node:fs/promises";
 import { trackedMkdtemp } from "../../clients/gui/scripts/support/host-cleanup.cjs";
 import { join, resolve } from "node:path";
 import { spawnNative } from "../../scripts/native-child.mjs";
 import { connect } from "./client.mjs";
+import { withScheduleHost } from "./schedule-host.mjs";
 import { fixture } from "./fixture.mjs";
 
-const root = await trackedMkdtemp("/tmp/areal-task-controls-");
+const root = await realpath(await trackedMkdtemp("/tmp/areal-task-controls-"));
+const workspace = join(root, "workspace");
 const data = join(root, "state"),
   ready = join(root, "ready.json");
 const model = await fixture();
@@ -48,7 +50,7 @@ async function start() {
       model.endpoint,
     ],
     {
-      cwd: root,
+      cwd: workspace,
       env: {
         PATH: process.env.PATH,
         HOME: root,
@@ -66,11 +68,7 @@ async function start() {
     assert(child.exitCode === null && child.signalCode === null, logs);
     return JSON.parse(await readFile(ready, "utf8").catch(() => "null"));
   }, Boolean);
-  c = await connect(metadata.endpoint, metadata.authFile, async (params) => {
-    assert.ok(params.intent);
-    return {};
-  });
-  await c.call("areal/task/host/ready", {});
+  c = await connect(metadata.endpoint, metadata.authFile);
 }
 async function stop() {
   await c?.close();
@@ -94,9 +92,6 @@ async function controlTask(id, action) {
         requestId: crypto.randomUUID(),
         taskId: id,
         expectedRevision: view.revision,
-        ...(["stopRun", "resumeRun"].includes(action)
-          ? { expectedRunId: view.runs.at(-1).id }
-          : {}),
       });
     } catch (error) {
       if (error.code !== -32009) throw error;
@@ -114,25 +109,24 @@ async function controlGoal(threadId, action, patch = {}) {
     ...patch,
   });
 }
-async function create(intervalSeconds) {
-  const { thread } = await c.call("areal/thread/start", {
-    requestId: crypto.randomUUID(),
-    cwd: root,
-  });
+async function create(objective = "task-controls-fixture") {
   return c.call("areal/task/create", {
     requestId: crypto.randomUUID(),
-    mode: "scheduled",
-    threadId: thread.id,
-    objective: "task-controls-fixture",
+    mode: "background",
+    interactionMode: "headless",
+    objective,
     tokenBudget: 100000,
-    schedule: {
-      at: Math.floor(Date.now() / 1000),
-      ...(intervalSeconds ? { intervalSeconds } : {}),
-    },
   });
 }
+async function savedTask(id) {
+  const { tasks } = JSON.parse(await readFile(join(data, "desktop/task-mode.json"), "utf8"));
+  const head = tasks[createHash("sha256").update(id).digest("hex")];
+  return JSON.parse(await readFile(join(data, "desktop/task-ledger", head.body), "utf8"));
+}
 try {
-  await mkdir(data);
+  await mkdir(data, { mode: 0o700 });
+  await mkdir(workspace);
+  await writeFile(join(data, "service-workspace"), JSON.stringify(workspace), { mode: 0o600 });
   await writeFile(join(root, "config.toml"), "schema_version=1\n");
   await start();
   const finished = await create();
@@ -147,17 +141,45 @@ try {
   assert.deepEqual((await task(finished.id)).runs, beforeCancel.runs);
   evidence.push("cancel preserves completed Run status, completion time and usage");
 
-  const recurring = await create(2);
-  const blocked = await waitFor(
-    () => task(recurring.id),
-    (t) => t.runs.length >= 2 && t.runs.at(-1)?.status === "blocked",
+  // 用真实的两次执行构造停机升级前的累计预算账本，当前 Core 不再受理定时任务创建。
+  const previous = await create();
+  await waitFor(
+    () => task(previous.id),
+    (t) => t.runs[0]?.status === "completed",
   );
-  assert.equal(blocked.runs.length, 2);
-  recurring.threadId = blocked.runs.at(-1).threadId;
-  await controlTask(recurring.id, "pause");
+  const recurring = await create("task-controls-blocked");
+  await waitFor(
+    () => task(recurring.id),
+    (t) => t.runs[0]?.status === "blocked",
+  );
+  await stop();
+  const blocked = await savedTask(recurring.id);
+  const prior = await savedTask(previous.id);
+  const finishedTask = await savedTask(finished.id);
+  const at = Math.floor(Date.now() / 1000) - 120;
+  Object.assign(blocked, {
+    mode: "scheduled",
+    paused: true,
+    schedule: { at, intervalSeconds: 60 },
+    nextRunAt: at + 180,
+  });
+  blocked.runs.unshift(prior.runs[0]);
+  blocked.runs[0].scheduledAt = at;
+  blocked.runs[1].scheduledAt = at + 60;
+  blocked.runs[1].startedAt = null;
+  recurring.threadId = blocked.runs[1].threadId;
+  await writeFile(
+    join(data, "desktop/task-mode.json"),
+    JSON.stringify({
+      version: 3,
+      tasks: { [finished.id]: finishedTask, [recurring.id]: blocked },
+      receipts: [],
+    }),
+  );
+  await start();
   await waitFor(
     () => goal(recurring.threadId),
-    (v) => !v.goal.activeTurnId && !v.goal.settling && v.goal.status !== "active",
+    (v) => !v.goal.activeTurnId && !v.goal.settling && v.goal.status === "blocked",
   );
   const otherUsage = blocked.runs[0].usage.tokensUsed + blocked.runs[0].usage.reservedTokens;
   const remaining = recurring.tokenBudget - otherUsage;
@@ -195,13 +217,14 @@ try {
   assert.deepEqual(comparableRuns, beforeCancel.runs);
   assert.equal((await goal(recurring.threadId)).goal.tokenBudget, remaining);
   evidence.push("restart preserves cancelled task history and accepted budget");
-  await controlTask(recurring.id, "resumeRun");
+  const beforeValidResume = model.requests.length;
+  await controlGoal(recurring.threadId, "resume");
   await waitFor(
     () => goal(recurring.threadId),
     (v) => v.goal.status === "blocked" && !v.goal.activeTurnId && !v.goal.settling,
   );
   evidence.push("Goal with valid remaining budget resumes and settles");
-  await controlTask(recurring.id, "pause");
+  assert.ok(model.requests.length > beforeValidResume);
   await stop();
 
   // 模拟旧版已保存的越界额度，验证启动后的恢复入口也会拒绝，而非仅保护新更新。
@@ -214,13 +237,13 @@ try {
   assert.equal(taskRecord.version, 6);
   const head = taskRecord.tasks[createHash("sha256").update(recurring.id).digest("hex")];
   const ledger = join(data, "desktop/task-ledger");
-  const savedTask = JSON.parse(await readFile(join(ledger, head.body), "utf8"));
-  const otherRun = savedTask.runs.find((run) => run.id === blocked.runs[0].id);
+  const persisted = JSON.parse(await readFile(join(ledger, head.body), "utf8"));
+  const otherRun = persisted.runs.find((run) => run.id === blocked.runs[0].id);
   assert.ok(otherRun, "the other Run must remain in this bounded fixture's hot window");
   otherRun.usage.reservedTokens = 17;
   otherRun.usage.accountingComplete = false;
   // Core 已停止；创建新内容寻址叶并更新隔离根，不覆盖原不可变叶。
-  const bytes = Buffer.from(JSON.stringify(savedTask));
+  const bytes = Buffer.from(JSON.stringify(persisted));
   head.body = createHash("sha256").update(bytes).digest("hex");
   head.hot_bytes = bytes.length;
   head.settlement_limit = Math.max(head.settlement_limit, bytes.length);
@@ -229,7 +252,10 @@ try {
   await start();
   const beforeResume = await goal(recurring.threadId),
     requests = model.requests.length;
-  await assert.rejects(controlGoal(recurring.threadId, "resume"), (e) => e.code === -32009);
+  await assert.rejects(
+    controlGoal(recurring.threadId, "resume"),
+    (e) => e.code === -32602 && /TASK_TOKEN_BUDGET/.test(e.message),
+  );
   const afterResume = await goal(recurring.threadId);
   assert.equal(afterResume.revision, beforeResume.revision);
   assert.equal(afterResume.goal.status, beforeResume.goal.status);
@@ -241,6 +267,31 @@ try {
   await controlGoal(recurring.threadId, "update", { tokenBudget: remaining - 17 });
   evidence.push(
     "other Run reservations reduce update/resume allowance; legacy excess cannot issue a model request",
+  );
+  await stop();
+  await withScheduleHost(model, async ({ register, read, stop, start, call }) => {
+    await register(workspace, data);
+    const imported = await read(recurring.id);
+    assert.equal(imported.runs.length, 2);
+    assert.equal(imported.reservedTokens, 17);
+    assert.equal(imported.remainingBudget, recurring.tokenBudget - imported.tokensUsed - 17);
+    assert.equal(imported.healthState, "unknown_quarantined");
+    const requestId = crypto.randomUUID();
+    const rejected = await call("runNow", {
+      requestId,
+      taskId: imported.taskId,
+      expectedRevision: imported.revision,
+    });
+    assert.equal(rejected.status, "rejected");
+    assert.equal(rejected.error, "blocked");
+    await stop();
+    await start();
+    assert.deepEqual(await call("receipt", { requestId, method: "runNow" }), rejected);
+    assert.deepEqual(await read(recurring.id), imported);
+    assert.equal(model.requests.length, requests);
+  });
+  evidence.push(
+    "Host imports the cumulative budget, quarantines the interrupted run and retains the rejection across restart",
   );
   assert.deepEqual(model.failures, []);
   console.log(

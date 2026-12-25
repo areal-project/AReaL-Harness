@@ -3,7 +3,6 @@ use anyhow::{Context, Result, ensure};
 use areal_host::Client;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Options {
@@ -60,29 +59,6 @@ pub enum TaskCommand {
         scope: Scope,
         task_id: String,
     },
-    Create {
-        #[command(flatten)]
-        scope: Scope,
-        #[arg(long)]
-        objective: String,
-        #[arg(long)]
-        schedule_file: PathBuf,
-        #[arg(long)]
-        thread_id: Option<String>,
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        #[arg(long)]
-        request_id: Option<String>,
-    },
-    Edit {
-        #[command(flatten)]
-        control: Control,
-        #[arg(long)]
-        objective: Option<String>,
-        #[arg(long)]
-        schedule_file: Option<PathBuf>,
-    },
-    Run(Control),
     Pause(Control),
     Resume(Control),
     Cancel(Control),
@@ -127,13 +103,6 @@ fn control(value: &mut Value, input: Control) -> Result<()> {
     request(value, input.request_id)?;
     scope(value, input.scope, true)
 }
-fn schedule(path: PathBuf) -> Result<Value> {
-    let bytes = std::fs::read(path)?;
-    ensure!(bytes.len() <= 64 * 1024, "schedule file exceeds 64 KiB");
-    let value: areal_protocol::tasks::ScheduleIntent = serde_json::from_slice(&bytes)?;
-    Ok(serde_json::to_value(value)?)
-}
-
 pub async fn execute(options: Options) -> Result<()> {
     let mut value = json!({});
     let mut write = false;
@@ -161,53 +130,6 @@ pub async fn execute(options: Options) -> Result<()> {
             value["operation"] = json!("task");
             value["taskId"] = json!(task_id);
             scope(&mut value, input, true)?;
-        }
-        TaskCommand::Create {
-            scope: input,
-            objective,
-            schedule_file,
-            thread_id,
-            cwd,
-            request_id,
-        } => {
-            write = true;
-            value["operation"] = json!("taskCreate");
-            value["mode"] = json!("scheduled");
-            value["objective"] = json!(objective);
-            value["scheduleV2"] = schedule(schedule_file)?;
-            value["interactionMode"] = json!("interactive");
-            if let Some(thread) = thread_id {
-                value["threadId"] = json!(thread);
-            }
-            if let Some(cwd) = cwd {
-                value["cwd"] = json!(cwd);
-            }
-            request(&mut value, request_id)?;
-            scope(&mut value, input, true)?;
-        }
-        TaskCommand::Edit {
-            control: input,
-            objective,
-            schedule_file,
-        } => {
-            ensure!(
-                objective.is_some() || schedule_file.is_some(),
-                "provide --objective or --schedule-file"
-            );
-            write = true;
-            value["operation"] = json!("taskUpdate");
-            if let Some(objective) = objective {
-                value["objective"] = json!(objective);
-            }
-            if let Some(path) = schedule_file {
-                value["scheduleV2"] = schedule(path)?;
-            }
-            control(&mut value, input)?;
-        }
-        TaskCommand::Run(input) => {
-            write = true;
-            value["operation"] = json!("taskRunNow");
-            control(&mut value, input)?;
         }
         TaskCommand::Pause(input) => {
             write = true;

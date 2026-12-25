@@ -1,268 +1,245 @@
-import { Button, DelayedVisible, Spinner, TitleTooltip } from "@areal/ui-web";
-import { observeResize } from "@areal/ui-web/observe-resize";
+import { Button } from "@areal/ui-web";
 import { useI18n } from "../i18n/IntlProvider.js";
-import {
-  useRef,
-  useState,
-  useLayoutEffect,
-  useCallback,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useState, useRef } from "react";
 import type { Data } from "../services.js";
 import type { TaskCenterProps } from "./types.js";
-import type { projectCatalog, OwnerRead } from "./catalogProjection.js";
-import type { useTaskDetails } from "./useTaskDetails.js";
-import { ScheduleCreationView, type CreationViewState } from "./ScheduleCreationView.js";
 import { TaskList } from "./TaskList.js";
 import { ScheduledWorkspace } from "../ScheduledTasks.js";
 import { WorkspaceHeader } from "../app-shell/WorkbenchShell.js";
 import { NavigationBackIcon } from "../interfaceIcons.js";
-import { scheduledTaskName } from "../scheduleText.js";
-import { ScheduledTaskConversation } from "../ScheduledTaskConversation.js";
 import { ScheduledTaskDialog } from "../ScheduledTaskEditDialog.js";
-import { TaskDraft } from "../TaskDraft.js";
-import { finished, taskStatus } from "./taskPresentation.js";
 import { errorText } from "../errors/errorCopy.js";
+import { useTaskReadOnly } from "../PlatformReadContext.js";
+import { scheduleRow, scheduleMutation, scheduleProject, scheduleTitle } from "./scheduleClient.js";
+import { useHostSchedules } from "./useTaskDetails.js";
+import { describeSchedule } from "../scheduleText.js";
+import { RunHistory } from "./RunHistory.js";
 
+export function ScheduleFailure({ error, retry }: { error: string; retry: () => void }) {
+  const { t } = useI18n();
+  return error ? (
+    <p role="alert" className="task-plan-note">
+      {error}
+      <Button variant="ghost" onClick={retry}>
+        {t("operations.schedules.retry")}
+      </Button>
+    </p>
+  ) : null;
+}
 export function TaskCenterWorkspace({
+  schedules,
   projects,
   projectTitles,
-  action,
   connected,
+  action,
   navigation,
   onOpenThread,
-  onOpenModelSettings,
-  renderConversation,
-  renderResources,
-  creating,
-  setCreating,
-  selected,
-  onSelect,
-  newTaskButton,
-  closeDetails,
-  projection,
-  catalog,
-  refresh,
-  error,
-  setError,
-  creation,
-  details,
-  revealKey,
-  runHistory,
-}: TaskCenterProps & {
-  creating: boolean;
-  setCreating: (v: boolean) => void;
-  selected: string;
-  onSelect: (key: string, button: HTMLButtonElement) => void;
-  newTaskButton: RefObject<HTMLButtonElement | null>;
-  closeDetails: () => void;
-  projection: ReturnType<typeof projectCatalog>;
-  catalog: Record<string, OwnerRead>;
-  refresh: (more?: boolean, retryProjectId?: string, executionProjectId?: string) => Promise<void>;
-  error: string;
-  setError: (text: string) => void;
-  creation: CreationViewState;
-  details: ReturnType<typeof useTaskDetails>;
-  revealKey?: string;
-  runHistory: ReactNode;
-}) {
+  target,
+  catalogRequest,
+}: TaskCenterProps) {
   const { t } = useI18n();
-  const {
-    task,
-    project,
-    detailsReady,
-
-    ownerFailed,
-    disabled,
-    control,
-    busy,
-    pending,
-  } = details;
-  const { composer, setComposer, createScheduled, beginCreate } = creation;
-  const layout = useRef<HTMLElement>(null);
-  const [narrow, setNarrow] = useState(false);
+  const readOnly = useTaskReadOnly();
+  const [selected, select] = useState(target?.taskId ?? "");
+  const [draft, setDraft] = useState<{ text: string; task?: Data }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (!layout.current) return;
-    return observeResize(layout.current, ([entry]) => setNarrow(entry.contentRect.width < 760));
-  }, []);
-  const detailOpen = creating || (!!task && !!project);
-  const updatedTask = useCallback(() => {
-    void refresh();
-  }, [refresh]);
+    select(target?.taskId ?? "");
+    setDraft(undefined);
+  }, [target, catalogRequest]);
+  const { rows, detail, warnings, failure, loaded, refresh } = useHostSchedules(
+    schedules,
+    connected,
+    selected,
+  );
+  const task = detail ? scheduleRow(detail, projects) : undefined;
+  const listed = rows.map((row) => scheduleRow(row, projects));
+  const current = task?.runs.find((r: Data) =>
+    ["pending", "held", "running", "dispatching", "cancelling", "unknown_live"].includes(r.status),
+  );
+  const mutate = async (method: string, fields: Data, base?: Data) => {
+    if (!schedules || busy) throw new Error(t("operations.schedules.disconnectedCatalog"));
+    setBusy(true);
+    setError("");
+    try {
+      const result = await scheduleMutation(schedules, method, {
+        ...fields,
+        requestId: crypto.randomUUID(),
+        expectedRevision: base?.revision ?? 0,
+        ...(base ? { taskId: base.id } : {}),
+      });
+      if (result.status !== "completed")
+        throw new Error(result.error ?? t("operations.schedules.unknown"));
+      if (method === "create") select(result.taskId);
+      if (method === "delete") select("");
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const run = (method: string, params: Data = {}) =>
+    void mutate(method, params, task).catch((e) => setError(errorText(t, e)));
   return (
     <section
-      ref={layout}
+      className={`task-center text-ui-base ${selected ? "has-detail" : ""}`}
       aria-label={t("operations.schedules.center")}
-      className={`task-center text-ui-base ${detailOpen ? "has-detail" : ""} ${narrow ? "is-narrow" : ""}`}
     >
       <WorkspaceHeader>{navigation}</WorkspaceHeader>
-      {pending.length > 0 && (
-        <div className="task-plan-note">
-          <p role="alert">{t("operations.admissionUnknown")}</p>
-          {pending.some((entry: Data) => entry.method === "areal/task/runNow") && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!connected || busy}
-              onClick={() => {
-                setError("");
-                void action("reconcile", { projectId: project?.id }).catch((cause) =>
-                  setError(errorText(t, cause)),
-                );
-              }}
-            >
-              {t("operations.checkAdmission")}
-            </Button>
-          )}
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="task-plan-note">
-          {error}
-          {task && project && !creating && !detailsReady && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!connected}
-              onClick={
-                ownerFailed
-                  ? () => void refresh(false, project.id, task.executionProjectId)
-                  : details.retryDetails
-              }
-            >
-              {t("operations.schedules.retry")}
-            </Button>
-          )}
+      <ScheduleFailure
+        error={error || failure}
+        retry={() => {
+          setError("");
+          void refresh();
+        }}
+      />
+      {warnings.map((w) => (
+        <p className="task-plan-note" key={w.projectId + w.reason}>
+          {scheduleProject(projects, w.projectId)?.name ?? w.projectId} ·{" "}
+          {t("operations.schedules.attention")}
         </p>
-      )}
+      ))}
       <ScheduledWorkspace>
         <TaskList
-          hidden={detailOpen}
-          newTaskButton={newTaskButton}
+          hidden={!!selected}
+          newTaskButton={button}
           connected={connected}
-          beginCreate={beginCreate}
-          resumeScheduling={async (projectId) => {
-            setError("");
+          beginCreate={async (text = "") => setDraft({ text })}
+          resumeScheduling={async (id) => {
             try {
-              await action("connect", { projectId, resumeScheduling: true });
+              await action("connect", { projectId: id, resumeScheduling: true });
               await refresh();
-            } catch (cause) {
-              setError(errorText(t, cause));
+            } catch (e) {
+              setError(errorText(t, e));
             }
           }}
           projects={projects}
           projectTitles={projectTitles}
-          projection={projection}
-          catalog={catalog}
-          selected={selected}
-          onSelect={onSelect}
+          catalog={{}}
+          projection={{
+            listed,
+            listedTask: task,
+            catalogSupported: !!schedules,
+            failedProjects: [],
+            loading: !loaded,
+            initialLoading: !!schedules && connected && !loaded,
+            fresh: loaded,
+            moreAvailable: false,
+          }}
+          selected=""
+          onSelect={(key) => select(listed.find((r) => r.projectId + ":" + r.id === key)?.id ?? "")}
           refresh={refresh}
         />
-        <ScheduleCreationView
-          state={creation}
-          creating={creating}
-          connected={connected}
-          setCreating={setCreating}
-        />
-        {task && project && !creating && !detailsReady && (
-          <main
-            className="task-conversation"
-            aria-label={t("operations.schedules.conversation")}
-            data-task-id={task.id}
-          >
+        {selected && (
+          <main className="task-conversation" data-task-id={selected}>
             <header>
               <Button
-                size="icon-sm"
                 variant="ghost"
                 aria-label={t("operations.schedules.backToList")}
-                onClick={closeDetails}
+                onClick={() => select("")}
               >
                 <NavigationBackIcon />
               </Button>
-              <TitleTooltip title={task.objective}>
-                <h2>{scheduledTaskName(task)}</h2>
-              </TitleTooltip>
+              <h2>{task?.title ?? t("operations.schedules.reading")}</h2>
             </header>
-            {ownerFailed || !connected ? (
-              <p role="status" className="task-plan-note">
-                {t("operations.schedules.unconfirmedStatus")}
-              </p>
-            ) : (
-              <DelayedVisible active={!error}>
-                <Spinner label={t("operations.schedules.updatingStatus")} className="size-5" />
-              </DelayedVisible>
+            {task && (
+              <div className="flex flex-col gap-field overflow-auto p-4">
+                <p>
+                  {task.scopeKind === "global_internal"
+                    ? t("operations.schedules.global")
+                    : (projects.find((p) => p.id === task.projectId)?.name ?? task.projectId)}{" "}
+                  · {describeSchedule(task, t)}
+                </p>
+                <p className="whitespace-pre-wrap break-words">{task.objective}</p>
+                <p>
+                  {t("common.schedules.usageDetails")} · {task.tokensUsed} / {task.tokenBudget}
+                </p>
+                {readOnly ? null : task.deleteRequested ? (
+                  <p>{t("operations.schedules.deleting")}</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="default"
+                      disabled={
+                        !connected ||
+                        busy ||
+                        !!current ||
+                        task.importBlocked ||
+                        task.remainingBudget === 0
+                      }
+                      onClick={() => run("runNow")}
+                    >
+                      {t("operations.runNow")}
+                    </Button>
+                    <Button
+                      disabled={!connected || busy}
+                      variant="secondary"
+                      onClick={() => setDraft({ text: "", task })}
+                    >
+                      {t("operations.schedules.editTitle")}
+                    </Button>
+                    <Button
+                      disabled={!connected || busy}
+                      variant="secondary"
+                      onClick={() => run(task.paused ? "resume" : "pause")}
+                    >
+                      {t(
+                        task.paused ? "operations.schedules.enable" : "operations.schedules.pause",
+                      )}
+                    </Button>
+                    {current && (
+                      <Button
+                        disabled={!connected || busy || current.cancelRequested}
+                        variant="secondary"
+                        onClick={() => run("stop", { expectedRunId: current.runId })}
+                      >
+                        {t("operations.schedules.stopRun")}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      disabled={!connected || busy}
+                      onClick={() => {
+                        if (window.confirm(t("operations.schedules.deleteConfirm"))) run("delete");
+                      }}
+                    >
+                      {t("operations.schedules.delete")}
+                    </Button>
+                  </div>
+                )}
+                <h3>{t("operations.runHistory")}</h3>
+                <RunHistory task={task} connected={connected} onOpenThread={onOpenThread} />
+              </div>
             )}
           </main>
         )}
-        {composer && (
-          <ScheduledTaskDialog
-            initialObjective={composer.text}
-            action={action}
-            onClose={() => setComposer(null)}
-            onSubmit={(values) => createScheduled(values, composer.requestId)}
-          />
-        )}
-        {task &&
-          project &&
-          !creating &&
-          detailsReady &&
-          (task.openedCold ||
-            task.sourceThreadId ||
-            task.delivery === "thread" ||
-            project.projectlessRequestId === "00000000-0000-4000-a000-5c4a7c400001") && (
-            <ScheduledTaskConversation
-              task={task}
-              project={project}
-              action={action}
-              disabled={disabled}
-              history={runHistory}
-              onClose={closeDetails}
-              onOpenThread={onOpenThread}
-              onResumeRun={(runId) => control({ operation: "taskResumeRun", runId })}
-              renderConversation={renderConversation}
-              renderResources={(owner, thread) =>
-                renderResources(owner, thread, { ...task, controlDisabled: disabled }, revealKey)
-              }
-            />
-          )}
-        {task &&
-          project &&
-          !creating &&
-          detailsReady &&
-          !task.openedCold &&
-          !task.sourceThreadId &&
-          task.delivery !== "thread" &&
-          project.projectlessRequestId !== "00000000-0000-4000-a000-5c4a7c400001" && (
-            <TaskDraft
-              key={selected}
-              projects={projects}
-              initialProjectId={project.id}
-              task={task}
-              action={action}
-              disabled={disabled}
-              onClose={closeDetails}
-              onCreated={updatedTask}
-              onOpenModelSettings={onOpenModelSettings}
-              renderConversation={renderConversation}
-              renderResources={(owner, thread) =>
-                renderResources(
-                  owner,
-                  thread,
-                  {
-                    ...task,
-                    controlDisabled: disabled,
-                    displayStatus:
-                      task.paused || task.cancelled || finished(task)
-                        ? taskStatus(task, t)
-                        : t("operations.schedules.enabledGroup"),
-                  },
-                  revealKey,
-                )
-              }
-            />
-          )}
       </ScheduledWorkspace>
+      {draft && (
+        <ScheduledTaskDialog
+          task={draft.task}
+          projects={projects}
+          initialObjective={draft.text}
+          action={action}
+          onClose={() => setDraft(undefined)}
+          onSubmit={async (values) => {
+            const project = values.projectId !== "global_internal";
+            await mutate(
+              draft.task ? "edit" : "create",
+              {
+                title: scheduleTitle(draft.task?.title, values.objective),
+                objective: values.objective,
+                ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
+                ...(draft.task
+                  ? {}
+                  : project
+                    ? { scopeKind: "project", projectId: values.projectId }
+                    : { scopeKind: "global_internal" }),
+              },
+              draft.task,
+            );
+          }}
+        />
+      )}
     </section>
   );
 }

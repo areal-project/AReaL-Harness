@@ -75,6 +75,8 @@ uuid.workspace = true
 ignore = "0.4.25"
 
 [dev-dependencies]
+# 集成测试只在测试构建启用显式时钟与账本推进接口。
+areal-engine = { workspace = true, features = ["test-support"] }
 tracing-subscriber.workspace = true
 axum.workspace = true
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }

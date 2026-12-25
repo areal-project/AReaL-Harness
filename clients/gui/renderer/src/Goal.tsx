@@ -8,7 +8,7 @@ import { currentErrorText } from "./errors/currentErrorText.js";
 import { goalBudgetMessage } from "./conversationPresentation.js";
 import { GoalUsageSummary } from "./GoalUsage.js";
 import { goalReportItems } from "./data-shapes.js";
-import { canRetryScheduledRun, scheduledRunTask } from "./scheduleText.js";
+import { scheduledRunTask, canRetryScheduledRun } from "./scheduleText.js";
 
 export const goalControlError = (cause: unknown) => {
   const message = cause instanceof Error ? cause.message : ""; // raw-error-ok: 仅匹配已知错误码，兜底经 currentErrorText 格式化
@@ -65,6 +65,10 @@ function taskTouchesThread(task: Data, threadId: string): boolean {
   return runs.some((run) => run?.threadId === threadId);
 }
 
+type GoalControl =
+  | { scheduled: true; executionProjectId?: string; taskId: string; request?: never }
+  | { scheduled: false; request: ManagementRequest; taskId?: never };
+
 export function resolveGoalControlRequest({
   operation,
   project,
@@ -77,31 +81,17 @@ export function resolveGoalControlRequest({
   threadId: string;
   goalId: string;
   revision: number;
-}): {
-  request: ManagementRequest;
-  scheduled: boolean;
-  executionProjectId?: string;
-  taskId?: string;
-} {
+}): GoalControl {
   const scheduledTask = scheduledRunTask(project.state?.tasks, goalId);
   const scheduledRun = Array.isArray(scheduledTask?.runs)
     ? scheduledTask.runs.find((run: Data) => run?.goalId === goalId)
     : undefined;
-  // 周期定时任务的运行由 Task 统筹恢复，必须走 taskResumeRun 写入 resumeRequested 后再拉起 Goal。
+  // 迁移后的运行只能由 Host 对账，不得通过旧 Task 或直接恢复 Goal 重新执行。
   if (operation === "goalResume" && scheduledTask && scheduledRun) {
-    const executionProjectId = executionProjectOf(scheduledTask);
     return {
       scheduled: true,
-      executionProjectId,
+      executionProjectId: executionProjectOf(scheduledTask),
       taskId: String(scheduledTask.id),
-      request: {
-        projectId: String(project.id),
-        ...(executionProjectId ? { executionProjectId } : {}),
-        operation: "taskResumeRun",
-        taskId: String(scheduledTask.id),
-        expectedRevision: Number(scheduledTask.revision),
-        expectedRunId: String(scheduledRun.id),
-      },
     };
   }
   return {
@@ -185,12 +175,7 @@ export async function resolveAuthoritativeGoalControlRequest({
   goalId: string;
   revision: number;
   action: Action;
-}): Promise<{
-  request: ManagementRequest;
-  scheduled: boolean;
-  executionProjectId?: string;
-  taskId?: string;
-}> {
+}): Promise<GoalControl> {
   const direct = resolveGoalControlRequest({ operation, project, threadId, goalId, revision });
   if (operation !== "goalResume" || direct.scheduled) return direct;
 
@@ -234,24 +219,7 @@ export async function resolveAuthoritativeGoalControlRequest({
     ? detail.runs.find((run: Data) => run?.goalId === goalId)
     : undefined;
   if (!matchedRun) return direct;
-  if (!canRetryScheduledRun(detail, matchedRun)) {
-    throw Object.assign(new Error("目标状态已更新，请刷新后重试。"), {
-      code: "TARGET_CHANGED",
-    });
-  }
-  return {
-    scheduled: true,
-    executionProjectId,
-    taskId: String(detail.id),
-    request: {
-      projectId: String(project.id),
-      ...(executionProjectId ? { executionProjectId } : {}),
-      operation: "taskResumeRun",
-      taskId: String(detail.id),
-      expectedRevision: Number(detail.revision),
-      expectedRunId: String(matchedRun.id),
-    },
-  };
+  return { scheduled: true, executionProjectId, taskId: String(detail.id) };
 }
 
 const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>
@@ -266,6 +234,7 @@ const pendingGoal = (project: Data, thread: Data, scheduledTaskId?: string) =>
 
 export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: () => void }) {
   const readOnly = useReadOnly();
+  const { t } = useI18n();
   const taskReadOnly = useTaskReadOnly();
   const { goal, revision } = stateOf(thread);
   const [busy, setBusy] = useState(false),
@@ -303,9 +272,7 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
   const scheduledRun = Array.isArray(scheduledTask?.runs)
     ? scheduledTask.runs.find((run: Data) => run?.goalId === goal.id)
     : undefined;
-  const resumeDisabled = scheduledRun
-    ? taskReadOnly || !canRetryScheduledRun(scheduledTask, scheduledRun)
-    : readOnly && (!scheduledTask || taskReadOnly);
+  const resumeDisabled = !!scheduledRun || (readOnly && (!scheduledTask || taskReadOnly));
   const disabled =
     busy ||
     pendingGoal(project, thread, scheduledTask?.id) ||
@@ -317,9 +284,9 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
     locked.current = true;
     setBusy(true);
     setError("");
-    let resolved: Awaited<ReturnType<typeof resolveAuthoritativeGoalControlRequest>> | undefined;
+
     try {
-      resolved = await resolveAuthoritativeGoalControlRequest({
+      const resolved = await resolveAuthoritativeGoalControlRequest({
         operation,
         project,
         threadId: thread.id,
@@ -327,29 +294,13 @@ export function GoalCard({ project, thread, action, onEdit }: Props & { onEdit: 
         revision,
         action,
       });
-      // 目录行可能只有 threadId。详情确认归属后，按实际写入路径再次检查权限。
-      if (resolved.scheduled ? taskReadOnly : readOnly) return;
-      await action("manage", resolved.request);
       if (resolved.scheduled) {
-        window.dispatchEvent(
-          new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
-        );
+        setError(t("operations.schedules.openInCenter"));
+        return;
       }
+      if (!readOnly) await action("manage", resolved.request);
     } catch (cause) {
       setError(goalControlError(cause));
-      if (resolved?.scheduled && resolved.taskId) {
-        await action("manage", {
-          projectId: String(project.id),
-          ...(resolved.executionProjectId
-            ? { executionProjectId: resolved.executionProjectId }
-            : {}),
-          operation: "task",
-          taskId: resolved.taskId,
-        }).catch(() => {});
-        window.dispatchEvent(
-          new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
-        );
-      }
     } finally {
       locked.current = false;
       setBusy(false);

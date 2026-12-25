@@ -1,4 +1,9 @@
 export const operationMessages = {
+  "operations.schedules.global": {
+    "zh-CN": "通用任务（不绑定项目）",
+    en: "General task (no project)",
+  },
+  "operations.schedules.scope": { "zh-CN": "任务所属项目", en: "Task project" },
   "operations.schedules.workspaceMissing": {
     "zh-CN": "项目文件夹已移除，恢复到原位置后可继续运行。",
     en: "Restore the missing project folder to its original location to run tasks.",
@@ -491,8 +496,8 @@ export const operationMessages = {
     en: "Let AReaL handle ongoing tasks on a schedule.",
   },
   "operations.schedules.backendUpdateRequired": {
-    "zh-CN": "当前版本无法读取任务目录。请前往设置 → 常规 → 应用更新，完成切换后重试。",
-    en: "This version can’t read the task catalog. Switch versions in Settings > General > App updates, then try again.",
+    "zh-CN": "当前连接不支持定时任务。请在桌面应用中管理。",
+    en: "Scheduled tasks are unavailable on this connection. Manage them in the desktop app.",
   },
   "operations.schedules.partialLoad": {
     "zh-CN": "部分任务未能加载",

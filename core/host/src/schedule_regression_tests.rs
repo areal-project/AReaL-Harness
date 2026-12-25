@@ -1,0 +1,386 @@
+use super::super::tests::fixture;
+use super::tests::{add, create};
+use super::*;
+
+fn engine(data: &Path) -> Result<Arc<Engine>> {
+    let model =
+        areal_engine::model::ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None)?;
+    Engine::open(data, Arc::new(model), Limits::default())
+}
+
+fn action(host: &Host, method: &str, id: &str, revision: i64) -> Result<Value> {
+    host.schedule_rpc(
+        "local",
+        &format!("schedules.{method}"),
+        &json!({"taskId":id,"requestId":Uuid::new_v4(),"expectedRevision":revision}),
+    )
+}
+
+#[test]
+fn rejected_create_receipt_and_clock_isolation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    let mut p = create();
+    p["title"] = json!("  ");
+    let rejected = host.schedule_rpc("local", "schedules.create", &p)?;
+    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(
+        rejected,
+        host.schedule_rpc(
+            "local",
+            "schedules.receipt",
+            &json!({"method":"create","requestId":p["requestId"]})
+        )?
+    );
+    let bad = add(&host)?;
+    let good = add(&host)?;
+    let cancelling = add(&host)?;
+    let result = action(&host, "runNow", &cancelling, 1)?;
+    let run = result["runId"].as_str().unwrap();
+    let attempt = host
+        .schedules
+        .store
+        .borrow_mut()
+        .dispatch(run, now())?
+        .unwrap();
+    host.schedule_rpc("local","schedules.stop",&json!({"requestId":Uuid::new_v4(),"taskId":cancelling,"expectedRevision":2,"expectedRunId":run}))?;
+    {
+        let mut s = host.schedules.store.borrow_mut();
+        assert_eq!(
+            attempt_state(&s, &attempt)?,
+            Some(("cancelling".into(), true))
+        );
+        let initial = s.demand()?.0;
+        let v = json!({"threadId":"thread","goalId":"goal"});
+        attach_session(&mut s, &attempt, &v)?;
+        attach_session(&mut s, &attempt, &v)?;
+        assert_eq!(s.demand()?.0, initial + 1);
+        s.db.execute(
+            "UPDATE scheduled_tasks SET schedule_json='{}',next_run_at_s=1 WHERE task_id=?",
+            [&bad],
+        )?;
+        let due = now() / 1000;
+        s.db.execute("UPDATE scheduled_tasks SET schedule_json=json_set(schedule_json,'$.rule.at',?1),next_run_at_s=?1 WHERE task_id=?2",params![due,good])?;
+    }
+    let (runs, _) = cycle(&host)?;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0], run);
+    let detail = |id: &str| host.schedule_rpc("local", "schedules.read", &json!({"taskId":id}));
+    assert_eq!(detail(&bad)?["task"]["healthReason"], "claimFailed");
+    assert_eq!(detail(&good)?["task"]["runs"][0]["status"], "pending");
+    let mut ms = 0;
+    let mut attempts = 0;
+    while ms < 900_000 {
+        ms = held_retry_at(ms, 900_000);
+        attempts += 1;
+    }
+    assert_eq!(ms, 900_000);
+    assert!(attempts <= 20);
+    assert_eq!(
+        workspace_error(Err(std::io::ErrorKind::PermissionDenied.into())),
+        Some("workspaceUnavailable")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleted_bound_thread_and_registration_drift_stay_manageable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    let r = host.registrations().remove(0);
+    storage::private_dir(&r.data_dir)?;
+    let e = engine(&r.data_dir)?;
+    let thread = e.create(r.workspace.to_string_lossy().into_owned()).await?;
+    e.shutdown().await;
+    drop(e);
+    let mut p = create();
+    p["scopeKind"] = json!("project");
+    p["projectId"] = json!("project");
+    p["threadId"] = json!(thread.id);
+    let value = host.schedule_rpc("local", "schedules.create", &p)?;
+    let id = value["taskId"].as_str().unwrap();
+    std::fs::remove_file(r.data_dir.join(format!("{}.json", thread.id)))?;
+    assert_eq!(
+        host.schedule_rpc("local", "schedules.subscribe", &json!({}))?["tasks"][0]["taskId"],
+        id
+    );
+    host.check_bound_threads().await?;
+    assert!(!host.schedules.has_unsettled_work());
+    let row = host.schedule_rpc("local", "schedules.read", &json!({"taskId":id}))?;
+    assert_eq!(row["task"]["healthState"], "orphan");
+    assert_eq!(row["task"]["healthReason"], "threadMissing");
+    assert_eq!(action(&host, "pause", id, 1)?["status"], "completed");
+    assert_eq!(action(&host, "delete", id, 2)?["status"], "completed");
+    p.as_object_mut().unwrap().remove("threadId");
+    p["requestId"] = json!(Uuid::new_v4());
+    let value = host.schedule_rpc("local", "schedules.create", &p)?;
+    host.slots.borrow_mut().remove("project");
+    let row = host.schedule_rpc("local", "schedules.list", &json!({}))?;
+    assert_eq!(row["tasks"][0]["healthReason"], "registrationChanged");
+    assert!(!host.schedules.has_unsettled_work());
+    assert_eq!(
+        action(&host, "delete", value["taskId"].as_str().unwrap(), 1)?["status"],
+        "completed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_schedule_preserves_provenance_and_model_without_binding() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    let r = host.registrations().remove(0);
+    storage::private_dir(&r.data_dir)?;
+    let e = engine(&r.data_dir)?;
+    let cwd = r.workspace.to_string_lossy().into_owned();
+    let source = e.create(cwd.clone()).await?.id;
+    let other = e.create(cwd.clone()).await?.id;
+    e.install_configured_models(areal_engine::desktop::ConfiguredModels {
+        providers:vec![serde_json::from_value(json!({"id":"fixed","revision":0,"endpoint":"http://127.0.0.1:9","protocol":"responses","models":["test"]}))?],
+        provider_ids:["fixed".to_owned()].into(),
+        ..Default::default()
+    })?;
+    let model = json!({"providerId":"fixed","modelId":"test"});
+    let call = |op: &str, params: Value| {
+        host.agent_schedule(
+            "project",
+            &json!({"source":source,"operation":op,"params":params}),
+        )
+    };
+    let created = call(
+        "create",
+        json!({"requestId":Uuid::new_v4(),"objective":"Review","expectedRevision":0,"schedule":create()["schedule"],"model":model,"parameters":{"reasoningEffort":"high"}}),
+    )?;
+    let id = &created["task"]["id"];
+    assert!(id.is_string());
+    assert_eq!(call("list", json!({}))?["tasks"][0]["id"], *id);
+    assert_eq!(
+        host.agent_schedule(
+            "project",
+            &json!({"source":other,"operation":"list","params":{}})
+        )?["tasks"],
+        json!([])
+    );
+    let result = call(
+        "runNow",
+        json!({"requestId":Uuid::new_v4(),"taskId":id,"expectedRevision":1}),
+    )?;
+    let run = result["result"]["runId"].as_str().unwrap();
+    let attempt = {
+        let mut s = host.schedules.store.borrow_mut();
+        assert!(s.db.query_row("SELECT delivery_mode='new_thread' AND bound_thread_id IS NULL AND source_thread_id=? FROM scheduled_tasks WHERE task_id=?",params![source,id.as_str()],|r|r.get::<_,bool>(0))?);
+        s.dispatch_to(run, now(), Some(("service", "g1")))?.unwrap()
+    };
+    let frozen: Value = serde_json::from_str(&attempt.frozen)?;
+    assert!(frozen["thread"].is_null());
+    assert_eq!(frozen["model"]["model"], model);
+    assert_eq!(frozen["model"]["parameters"]["reasoningEffort"], "high");
+    assert_eq!(created["task"]["sourceThreadId"], source);
+    assert!(created["task"]["threadId"].is_null());
+    let key = areal_engine::dispatch::DispatchKey {
+        owner: "desktop-owner".into(),
+        registration: cutover::binding(&r)?,
+        run_id: run.into(),
+        digest: attempt.digest,
+    };
+    assert_eq!(
+        e.dispatch_schedule(key.clone(), attempt.token, attempt.frozen, cwd)
+            .await?,
+        DispatchState::Running
+    );
+    let receipt = e
+        .schedule_command("areal/task/dispatch/receipt", json!({"key":key}), None)
+        .await?;
+    let thread = receipt["threadId"]
+        .as_str()
+        .context("missing independent execution thread")?;
+    assert_ne!(thread, source);
+    let execution = e.read(thread, true).await?;
+    let config = execution
+        .turns
+        .last()
+        .and_then(|t| t.configuration.as_ref())
+        .context("missing execution configuration")?;
+    assert_eq!(config.model.as_ref().unwrap().model_id, "test");
+    assert_eq!(config.parameters.reasoning_effort.as_deref(), Some("high"));
+    e.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn internal_global_stop_refuses_if_idle_and_drains_cancel() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = fixture(dir.path());
+    let id = add(&host)?;
+    let root = host.sandbox(&id)?;
+    let e = engine(&root.join("data"))?;
+    host.schedules.engines.borrow_mut().insert(
+        id.clone(),
+        InternalGlobal {
+            source: crate::ProjectSource::InternalGlobal { task_id: id },
+            engine: e.clone(),
+            locks: vec![],
+        },
+    );
+    let stop = |strategy| Stop {
+        request_id: Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        strategy,
+        suppress_scheduling: true,
+        project_id: None,
+        service_generation: None,
+    };
+    assert_eq!(
+        host.stop_host(stop(StopStrategy::IfIdle)).await?["hostBlocked"],
+        true
+    );
+    assert!(host.global_schedule_busy()?);
+    host.stop_host(stop(StopStrategy::Cancel)).await?;
+    assert!(host.schedules.engines.borrow().is_empty());
+    assert!(
+        e.create(root.join("work").to_string_lossy().into_owned())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn stopped_project_cutover_and_blocked_recovery_keep_original_generation() -> Result<()> {
+    use areal_protocol::service::{Identity, Service, State};
+    use fs2::FileExt;
+    let tmp = tempfile::tempdir()?;
+    let host = fixture(tmp.path());
+    let r = host.registrations().remove(0);
+    storage::private_dir(&r.data_dir)?;
+    storage::write(&r.data_dir.join("service-workspace"), &r.workspace)?;
+    crate::server::task_catalog::tests::publish_daily(&r.data_dir).await;
+    let service_id = Host::service_id(&r);
+    let dir = storage::registry(&host.home, &service_id)?;
+    storage::private_dir(&dir)?;
+    let generation = Uuid::new_v4().to_string();
+    let mut service = Service {
+        identity: Identity {
+            protocol_version: 1,
+            service_id: service_id.clone(),
+            generation: generation.clone(),
+            workspace: r.workspace.clone(),
+            data_dir: r.data_dir.clone(),
+            config_fingerprint: "test".into(),
+        },
+        owner: Some(host.owner()),
+        endpoint: String::new(),
+        web_url: String::new(),
+        auth_file: dir.join("auth.json"),
+        log_file: dir.join("host.log"),
+        host_pid: 1,
+        core_pid: 2,
+        state: State::Ready,
+    };
+    storage::write(&dir.join("service.json"), &service)?;
+    assert!(host.cutover(&r).is_err());
+    service.state = State::Stopped;
+    storage::write(&dir.join("service.json"), &service)?;
+    host.cutover(&r)?;
+    assert!(
+        crate::server::task_catalog::require_core_task(
+            &host,
+            "project",
+            &json!({"taskId":"daily"})
+        )
+        .is_err()
+    );
+    crate::server::task_catalog::require_core_task(
+        &host,
+        "project",
+        &json!({"taskId":"ordinary"}),
+    )?;
+    for retired in ["taskDraftConfirm", "taskUpdate", "taskRunNow"] {
+        assert!(crate::server::task_catalog::mutation(retired).is_none());
+    }
+    let result = action(&host, "runNow", "daily", 1)?;
+    let run = result["runId"].as_str().unwrap();
+    host.schedules
+        .store
+        .borrow_mut()
+        .dispatch_to(run, now(), Some((&service_id, &generation)))?
+        .unwrap();
+    // 模拟 dispatch 提交后、发出 RPC 前进程崩溃。重开数据库必须仍能区分原代与后继代。
+    let mut restarted = ScheduleStore::open(&host.home.join("host"), Uuid::new_v4().to_string())?;
+    assert!(!previous_core_exited(
+        &restarted,
+        run,
+        &service_id,
+        &generation
+    )?);
+    assert!(previous_core_exited(
+        &restarted,
+        run,
+        &service_id,
+        "successor"
+    )?);
+    current_attempt(&mut restarted, run)?;
+    assert!(previous_core_exited(
+        &restarted,
+        run,
+        &service_id,
+        "successor"
+    )?);
+    host.schedules.store.replace(restarted);
+    host.schedules.suppress("project", true)?;
+    let lock = storage::open_private(&r.data_dir.join("service.lock"), false)?;
+    lock.try_lock_exclusive()?;
+    tick(&host, run).await?;
+    assert!(host.schedules.has_unsettled_work());
+    drop(lock);
+    tick(&host, run).await?;
+    assert!(!host.schedules.has_unsettled_work());
+    let row = host.schedule_rpc("local", "schedules.read", &json!({"taskId":"daily"}))?;
+    assert_eq!(row["task"]["runs"][0]["status"], "unknown_historical");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cutover_seeds_watermark_and_quarantines_duplicate_slot_only() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let host = fixture(tmp.path());
+    let r = host.registrations().remove(0);
+    storage::private_dir(&r.data_dir)?;
+    storage::private_dir(&r.data_dir.join("desktop"))?;
+    storage::write(&r.data_dir.join("service-workspace"), &r.workspace)?;
+    let run = |id: &str| json!({"id":id,"threadId":null,"goalId":null,"status":"completed","reason":null,"scheduledAt":1000,"completedAt":1001,"usage":areal_protocol::goals::GoalUsage::default(),"waitRequested":false});
+    let task = |id: &str, runs: Vec<Value>| json!({"id":id,"revision":1,"channelSequence":0,"owner":"owner","mode":"scheduled","interactionMode":"interactive","objective":"\n  Daily review","threadId":null,"schedule":{"at":1000,"intervalSeconds":60},"nextRunAt":1000,"paused":false,"cancelled":id=="removed","tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,"runs":runs,"messages":[]});
+    storage::write(
+        &r.data_dir.join("desktop/task-mode.json"),
+        &json!({"version":3,"tasks":{"good":task("good",vec![run("a")]),"bad":task("bad",vec![run("b"),run("c")]),"removed":task("removed",vec![])},"receipts":[]}),
+    )?;
+    let e = engine(&r.data_dir)?;
+    e.shutdown().await;
+    drop(e);
+    host.cutover(&r)?;
+    let tasks = host.schedule_rpc("local", "schedules.list", &json!({}))?;
+    assert_eq!(tasks["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(tasks["tasks"][0]["taskId"], "good");
+    assert_eq!(tasks["tasks"][0]["title"], "Daily review");
+    assert_eq!(tasks["tasks"][0]["nextRunAt"], 1060);
+    let s = host.schedules.store.borrow();
+    assert_eq!(
+        s.db.query_row(
+            "SELECT last_decided_through_s FROM schedule_watermarks WHERE task_id='good'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1000
+    );
+    assert_eq!(
+        s.db.query_row("SELECT quarantined_tasks FROM migration_sources", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    assert_eq!(
+        s.db.query_row("SELECT count(*) FROM scheduled_task_runs", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}

@@ -439,7 +439,7 @@ async fn corrupted_scheduled_task_does_not_block_healthy_sessions_or_auto_rerun(
     let healthy_session = engine.create("/healthy".into()).await.unwrap();
     let task_thread_a = engine.create("/task-a".into()).await.unwrap();
     let task_thread_b = engine.create("/task-b".into()).await.unwrap();
-    // 两个任务均已到期（at = now - 1），但重启前尚未注册调度 Host，因此重启后由调度器真实触发到期检查。
+    // 两项旧账本任务均已到期，重启后只显式推进健康任务。
     let due_at = (std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -523,9 +523,18 @@ async fn corrupted_scheduled_task_does_not_block_healthy_sessions_or_auto_rerun(
         .unwrap();
     reopened.start_task_scheduler();
 
-    // 等待真实到期调度触发并结算：健康任务 B 必须恰有 1 个 run 且模型恰收到 1 次健康任务提示，坏任务 A 为 0 次。
+    assert!(
+        reopened
+            .task_read(&task_b_id)
+            .await
+            .unwrap()
+            .runs
+            .is_empty()
+    );
+    // 旧账本的损坏项不能妨碍健康项执行或触发坏任务重跑。
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
+            reopened.advance_schedule_fixture(&task_b_id).await.unwrap();
             let task = reopened.task_read(&task_b_id).await.unwrap();
             if let Some(run) = task.runs.first()
                 && (matches!(

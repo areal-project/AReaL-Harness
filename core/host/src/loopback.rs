@@ -100,6 +100,19 @@ const WRITE_METHODS: &[&str] = &[
     "analytics.sync",
     "library.command",
     "worktree.read",
+    "schedules.list",
+    "schedules.read",
+    "schedules.runHistory",
+    "schedules.subscribe",
+    "schedules.unsubscribe",
+    "schedules.create",
+    "schedules.edit",
+    "schedules.pause",
+    "schedules.resume",
+    "schedules.runNow",
+    "schedules.stop",
+    "schedules.delete",
+    "schedules.receipt",
     "tasks.read",
     "trajectory.read",
     "trajectory.command",
@@ -222,6 +235,11 @@ struct ClientConnection {
 }
 impl Drop for ClientConnection {
     fn drop(&mut self) {
+        self.host
+            .schedules
+            .streams
+            .borrow_mut()
+            .remove(&self.connection);
         self.host
             .loopback
             .native
@@ -457,6 +475,9 @@ impl Loopback {
             .is_some_and(|auth| auth.permits(device_id, capability))
     }
     fn browser_method_permitted(&self, device_id: &str, method: &str) -> bool {
+        if method.starts_with("schedules.") {
+            return false;
+        }
         let capability = match method {
             method if super::browser_service::is_read(method) => "observe",
             method if method.starts_with("browser.") => "submit",
@@ -1446,6 +1467,15 @@ async fn connection(
                                 send(&mut socket, &json!({"version":VERSION,"id":id,
                                     "error":error
                                 })).await?;
+                            } else if matches!(method,"schedules.subscribe"|"schedules.unsubscribe") {
+                                // 同一写循环内发布订阅基线，再允许发送首个增量。
+                                let mut local = match &device_id {
+                                    Some(device)=>super::gateway_owner::LocalSession::browser_with_key(host.clone(),connection_id.clone(),device.clone(),token_key)?,
+                                    None=>super::gateway_owner::LocalSession::new_with_key(host.clone(),connection_id.clone(),token_key)?,
+                                };
+                                let response=local_request(&host,&mut local,device_id.as_deref(),activation_errors,raw).await;
+                                ensure!(alive(),"authentication failed");
+                                send(&mut socket,&response).await?;
                             } else if lane == RemoteMethodLane::Mutation {
                                 commands.push_back(raw);
                                 #[cfg(test)]
@@ -1753,6 +1783,7 @@ async fn connection(
             }
             _=changes.changed()=>{
                 if !alive() { break; }
+                if writable && device_id.is_none(){for event in host.schedule_events(&connection_id)? {notify(&mut socket,event).await?;}}
                 // 先送出最新目录状态，再发 session.invalidated，避免客户端在过期 ready 状态下误重开正在停止的会话。
                 if let Some(active)=shell.as_mut() {
                     let refreshed = active.refresh(&host).await;

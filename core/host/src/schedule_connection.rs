@@ -1760,6 +1760,10 @@ async fn callback(
         anyhow::bail!("desktop tool host unavailable");
     }
     ensure!(method == "areal/task/prepare", unavailable());
+    if params["intent"] == "scheduleControl" {
+        ensure!(connection.shared_current(host), unavailable());
+        return host.agent_schedule(&connection.project_id, params);
+    }
     let registrations = host
         .slots
         .borrow()

@@ -1,9 +1,6 @@
-import { Button } from "@areal/ui-web";
 import { AutomationTemplateDialog } from "@areal/harness-ui/compositions";
 import { useI18n } from "../i18n/IntlProvider.js";
 import { useState, type ReactNode } from "react";
-import { FeedbackNotice } from "../FeedbackNotice.js";
-import type { useScheduleCreation } from "./useScheduleCreation.js";
 import { ScheduledWorkspace } from "../ScheduledTasks.js";
 import {
   CalendarClock,
@@ -15,76 +12,7 @@ import {
   Activity,
 } from "lucide-react";
 
-export type CreationViewState = ReturnType<typeof useScheduleCreation>;
-export function ScheduleCreationView({
-  state,
-  creating,
-  connected,
-  setCreating,
-}: {
-  state: CreationViewState;
-  creating: boolean;
-  connected: boolean;
-  setCreating: (v: boolean) => void;
-}) {
-  const {
-    creationError,
-    creationTone,
-    creationRequestId,
-    creationChecked,
-    creatingRequest,
-    beginCreate,
-    retainCreation,
-  } = state;
-  const { t } = useI18n();
-  if (!creating) return null;
-  return (
-    <main className="task-conversation" aria-label={t("operations.schedules.newLabel")}>
-      <header>
-        <h2>{t("operations.schedules.newTitle")}</h2>
-        <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>
-          {t("common.close")}
-        </Button>
-      </header>
-      {creationError && (
-        <FeedbackNotice
-          transient={false}
-          tone={creationTone}
-          requestId={creationRequestId}
-          message={creationError}
-          actions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!connected || creatingRequest.current}
-                onClick={() => void beginCreate()}
-              >
-                {t("recovery.checkOriginal")}
-              </Button>
-              {creationChecked && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={creatingRequest.current}
-                  onClick={retainCreation}
-                >
-                  {t("operations.schedules.retainCreation")}
-                </Button>
-              )}
-            </>
-          }
-        />
-      )}
-      {!creationError && (
-        <div className="task-conversation-pending">
-          <p role="status">{t("operations.schedules.opening")}</p>
-        </div>
-      )}
-    </main>
-  );
-}
-
+export type CreationViewState = { beginCreate: (text?: string) => Promise<void> };
 export function ScheduleTemplates({
   title,
   beginCreate,

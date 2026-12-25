@@ -3,6 +3,9 @@ use super::*;
 use areal_protocol::tasks::*;
 
 areal_protocol::method_catalog! {
+    "areal/task/dispatch" => Mutation, Task;
+    "areal/task/dispatch/cancel" => Mutation, Task;
+    "areal/task/dispatch/receipt" => Read;
     "areal/task/draft" => Mutation, Task;
     "areal/task/create" => Mutation, Task;
     "areal/task/schedule/preview" => Read;
@@ -69,8 +72,21 @@ pub(crate) async fn dispatch(
     ) {
         authorize_owner(principal)?;
     }
+    if method.starts_with("areal/task/dispatch") {
+        authorize_owner(principal)?;
+        if principal.id != "desktop-owner" || principal.token.is_empty() {
+            return Err(RpcError::invalid("desktop owner required"));
+        }
+        return engine
+            .schedule_command(method, params, None)
+            .await
+            .map_err(map_error);
+    }
     if method == "areal/task/draft" {
         authorize_owner(principal)?;
+        if params["operation"] == "taskDraftConfirm" {
+            return Err(RpcError::invalid("use Host schedules"));
+        }
         return engine
             .task_draft(principal.id.clone(), parse(params)?)
             .await
@@ -81,6 +97,14 @@ pub(crate) async fn dispatch(
     } else {
         None
     };
+    if (method != "areal/channel/read"
+        && authorized
+            .as_ref()
+            .is_some_and(|t| t.mode == TaskMode::Scheduled))
+        || (method == "areal/task/create" && params["mode"] == "scheduled")
+    {
+        return Err(RpcError::invalid("use Host schedules"));
+    }
     match method {
         "areal/task/directory/list" => engine
             .task_directory_list(parse(params)?)
@@ -275,9 +299,8 @@ pub(crate) async fn dispatch(
 mod tests {
     use super::*;
 
-    // 先固定保存契约：修改必须有授权、版本与幂等键，且不得改变暂停状态或已有身份。
     #[tokio::test]
-    async fn scheduled_update_is_authorized_versioned_and_durable() {
+    async fn scheduled_writes_require_host_without_touching_core() {
         let dir = tempfile::tempdir().unwrap();
         let model = Arc::new(
             areal_engine::model::ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None)
@@ -286,106 +309,40 @@ mod tests {
         let engine = Engine::open(dir.path(), model, areal_engine::Limits::default()).unwrap();
         let thread = engine.create(engine.default_cwd()).await.unwrap();
         let owner = auth::Principal::embedded();
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 86400;
-        let created = dispatch(
-            &engine,
-            &owner,
-            "areal/task/create",
-            json!({
-                "requestId":"create-edit-test", "mode":"scheduled", "objective":"original",
-                "threadId":thread.id, "schedule":{"at":at,"intervalSeconds":86400}
-            }),
-        )
-        .await
-        .unwrap();
-        let paused = dispatch(&engine, &owner, "areal/task/pause", json!({
-            "requestId":"pause-edit-test", "taskId":created["id"], "expectedRevision":created["revision"]
-        })).await.unwrap();
-        let request = json!({"requestId":"edit-test", "taskId":created["id"],
-            "expectedRevision":paused["revision"], "objective":"updated", "schedule":{"at":at+3600,"intervalSeconds":86400}});
-        let denied = auth::Principal {
-            thread_ids: Some(Default::default()),
-            ..(*owner).clone()
-        };
+        let request = json!({"requestId":"schedule","mode":"scheduled","objective":"ignored","threadId":thread.id,"schedule":{"at":4102444800_i64}});
+        validate("requests", "areal/task/create", &request);
         assert_eq!(
-            dispatch(&engine, &denied, "areal/task/update", request.clone())
+            dispatch(&engine, &owner, "areal/task/create", request)
                 .await
                 .unwrap_err()
                 .code,
-            -32003
+            -32602
         );
-        validate("requests", "areal/task/update", &request);
-        let updated = dispatch(&engine, &owner, "areal/task/update", request.clone())
+        let page = dispatch(&engine, &owner, "areal/task/list", json!({"limit":10}))
             .await
             .unwrap();
-        validate("responses", "areal/task/update", &updated);
-        assert_eq!(updated["id"], created["id"]);
-        assert_eq!(updated["threadId"], created["threadId"]);
-        assert_eq!(updated["objective"], "updated");
-        assert_eq!(updated["nextRunAt"], at + 3600);
-        assert_eq!(updated["paused"], true);
-        assert_eq!(updated["runs"], json!([]));
-        let scoped = auth::Principal {
-            thread_ids: Some([thread.id.clone()].into()),
-            ..(*owner).clone()
-        };
-        assert_eq!(
-            dispatch(&engine, &scoped, "areal/task/update", request.clone())
-                .await
-                .unwrap(),
-            updated
-        );
-        assert_eq!(dispatch(&engine,&scoped,"areal/task/pause",json!({"requestId":"pause-edit-test","taskId":created["id"],"expectedRevision":created["revision"]})).await.unwrap(),paused);
-
-        assert_eq!(
-            dispatch(&engine, &owner, "areal/task/update", request.clone())
-                .await
-                .unwrap(),
-            updated
-        );
-        let mut stale = request.clone();
-        stale["requestId"] = json!("stale-edit");
-        assert!(
-            dispatch(&engine, &owner, "areal/task/update", stale)
-                .await
-                .is_err()
-        );
-        let mut invalid = request.clone();
-        invalid["requestId"] = json!("invalid-edit");
-        invalid["expectedRevision"] = updated["revision"].clone();
-        invalid["schedule"]["intervalSeconds"] = json!(0);
-        assert!(
-            dispatch(&engine, &owner, "areal/task/update", invalid)
-                .await
-                .is_err()
-        );
+        assert_eq!(page["data"], json!([]));
+        for method in [
+            "areal/task/dispatch",
+            "areal/task/dispatch/cancel",
+            "areal/task/dispatch/receipt",
+        ] {
+            let params = json!({"key":{"owner":"desktop-owner","registration":"fixture","run_id":"run","digest":"a".repeat(64)},
+                "attempt":"attempt","frozen":"{}","cancel":if method.ends_with("/cancel") {Some("cancel")} else {None}});
+            validate("requests", method, &params);
+            validate(
+                "responses",
+                method,
+                &json!({"state":"not_found","usage":areal_protocol::goals::GoalUsage::default()}),
+            );
+            validate(
+                "responses",
+                method,
+                &json!({"state":"running","usage":areal_protocol::goals::GoalUsage::default(),"threadId":"thread","goalId":"goal"}),
+            );
+            assert!(dispatch(&engine, &owner, method, params).await.is_err());
+        }
         engine.shutdown().await;
-        drop(engine);
-        let model = Arc::new(
-            areal_engine::model::ChatModel::new("http://127.0.0.1:9".into(), "unused".into(), None)
-                .unwrap(),
-        );
-        let reopened = Engine::open(dir.path(), model, areal_engine::Limits::default()).unwrap();
-        let restored = dispatch(
-            &reopened,
-            &owner,
-            "areal/task/read",
-            json!({"taskId":created["id"]}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(restored, updated);
-        assert_eq!(
-            dispatch(&reopened, &owner, "areal/task/update", request)
-                .await
-                .unwrap(),
-            updated
-        );
-        reopened.shutdown().await;
     }
 
     fn validate(group: &str, method: &str, value: &Value) {
@@ -410,16 +367,13 @@ mod tests {
         let first = engine.create(engine.default_cwd()).await.unwrap();
         let second = engine.create(engine.default_cwd()).await.unwrap();
         let owner = auth::Principal::embedded();
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 86400;
         let mut ids = Vec::new();
         for (n, thread) in [&first, &second].into_iter().enumerate() {
-            let params = json!({"requestId":format!("scheduled-{n}"),"mode":"scheduled","objective":"Inspect workspace","threadId":thread.id,"schedule":{"at":at}});
+            // 构造尚未迁移的混合账本，隔离验证授权、订阅和频道，不启动前台目标。
+            let params = json!({"requestId":format!("snapshot-{n}"),"mode":"scheduled","objective":"Inspect workspace","threadId":thread.id,"schedule":{"at":4102444800_i64}});
             validate("requests", "areal/task/create", &params);
-            let value = dispatch(&engine, &owner, "areal/task/create", params)
+            let value = engine
+                .task_create(owner.id.clone(), serde_json::from_value(params).unwrap())
                 .await
                 .unwrap();
             validate("responses", "areal/task/create", &value);
@@ -503,7 +457,17 @@ mod tests {
             let task = engine.task_read(id).await.unwrap();
             let params = json!({"requestId":format!("pause-{id}"),"taskId":id,"expectedRevision":task.revision});
             validate("requests", "areal/task/pause", &params);
-            let value = dispatch(&engine, &owner, "areal/task/pause", params)
+            assert!(
+                dispatch(&engine, &owner, "areal/task/pause", params.clone())
+                    .await
+                    .is_err()
+            );
+            let value = engine
+                .task_control(
+                    owner.id.clone(),
+                    "pause".into(),
+                    serde_json::from_value(params).unwrap(),
+                )
                 .await
                 .unwrap();
             validate("responses", "areal/task/pause", &value);
@@ -565,6 +529,3 @@ mod manual_tests;
 
 #[cfg(test)]
 mod calendar_tests;
-
-#[cfg(test)]
-mod calendar_dispatch_tests;

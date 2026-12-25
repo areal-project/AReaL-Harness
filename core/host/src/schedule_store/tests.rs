@@ -23,6 +23,7 @@ fn plan() -> ScheduleV2 {
 }
 fn create() -> Change<'static> {
     Change::Create {
+        model: None,
         title: "title",
         objective: "objective",
         schedule: &PLAN,
@@ -367,6 +368,7 @@ async fn dropped_acceptance_and_cancel_replies_reconcile_the_original_core_run()
         "new",
         0,
         Change::Create {
+            model: None,
             title: "inspect",
             objective: "inspect",
             schedule: &PLAN,
@@ -589,6 +591,7 @@ fn blank_fields_rejected_before_create_or_edit() -> Result<()> {
                 "new",
                 0,
                 Change::Create {
+                    model: None,
                     title,
                     objective,
                     schedule: &PLAN,
@@ -655,6 +658,137 @@ fn simultaneous_initialization_shares_one_schema() -> Result<()> {
     stores[0].write(&scope(), "t", "r", 0, create(), 10000)?;
     for store in &stores {
         assert_eq!(store.demand()?, (1, true));
+    }
+    Ok(())
+}
+
+#[test]
+fn schedule_calendar_five_literal_slots_survive_reopen() -> Result<()> {
+    let literals: Value = serde_json::from_str(include_str!(
+        "../../../app-server/src/task_mode/calendar-literals.json"
+    ))
+    .unwrap();
+    for (name, rule) in [
+        (
+            "shanghai-weekdays",
+            json!({"kind":"calendar","frequency":"weekly","interval":1,"timeZone":"Asia/Shanghai","localTime":"09:00","anchorDate":"2026-10-23","weekdays":[1,2,3,4,5]}),
+        ),
+        (
+            "new-york-gap",
+            json!({"kind":"calendar","frequency":"daily","interval":1,"timeZone":"America/New_York","localTime":"02:30","anchorDate":"2026-03-07"}),
+        ),
+        (
+            "new-york-fold",
+            json!({"kind":"calendar","frequency":"daily","interval":1,"timeZone":"America/New_York","localTime":"01:30","anchorDate":"2026-10-31"}),
+        ),
+        (
+            "shanghai-month31",
+            json!({"kind":"calendar","frequency":"monthly","interval":1,"timeZone":"Asia/Shanghai","localTime":"09:00","anchorDate":"2026-01-31","monthDays":[31]}),
+        ),
+        (
+            "shanghai-last-leap",
+            json!({"kind":"calendar","frequency":"monthly","interval":1,"timeZone":"Asia/Shanghai","localTime":"09:00","anchorDate":"2028-01-31","monthDays":["last"]}),
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let expected: Vec<_> = literals["cases"][name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["at"].as_i64().unwrap())
+            .collect();
+        assert!(expected.len() >= 5);
+        let plan: ScheduleV2 = serde_json::from_value(
+            json!({"version":1,"rule":rule,"misfire":{"kind":"skip","maxLatenessSeconds":300},"overlap":"skip"}),
+        )?;
+        let mut store = ScheduleStore::open(dir.path(), "first".into())?;
+        store.write(
+            &scope(),
+            "task",
+            "create",
+            0,
+            Change::Create {
+                model: None,
+                title: name,
+                objective: name,
+                schedule: &plan,
+                thread: None,
+            },
+            (expected[0] - 1) * 1000,
+        )?;
+        for at in expected {
+            drop(store);
+            store = ScheduleStore::open(dir.path(), Uuid::new_v4().to_string())?;
+            assert_eq!(
+                number(&store, "SELECT next_run_at_s FROM scheduled_tasks"),
+                at,
+                "{name}"
+            );
+            let run = store.claim("task", at * 1000, at)?.unwrap();
+            let attempt = store.dispatch(&run, at * 1000)?.unwrap();
+            store.observe(
+                &attempt,
+                Observation::Completed(&GoalUsage::default()),
+                at * 1000,
+            )?;
+            assert_eq!(
+                number(
+                    &store,
+                    "SELECT last_decided_through_s FROM schedule_watermarks"
+                ),
+                at
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn schedule_calendar_grace_overlap_and_frozen_edit() -> Result<()> {
+    for late in [0, 1, 300, 301] {
+        let (_dir, mut s) = setup()?;
+        let timestamp = (number(&s, "SELECT next_run_at_s FROM scheduled_tasks") + late) * 1000;
+        let run = s.claim("t", timestamp, 0)?.unwrap();
+        let status: String = s.db.query_row(
+            "SELECT status FROM scheduled_task_runs WHERE run_id=?",
+            [&run],
+            |r| r.get(0),
+        )?;
+        assert_eq!(status, if late > 300 { "missed" } else { "pending" });
+        if late > 300 {
+            continue;
+        }
+        let at = number(&s, "SELECT next_run_at_s FROM scheduled_tasks");
+        s.write(
+            &scope(),
+            "t",
+            "change",
+            1,
+            Change::Edit {
+                title: "edited",
+                objective: "changed",
+                model: None,
+                schedule: None,
+            },
+            timestamp,
+        )?;
+        assert_eq!(number(&s, "SELECT next_run_at_s FROM scheduled_tasks"), at);
+        let receipt = s.write(&scope(), "t", "overlap", 2, Change::RunNow, timestamp)?;
+        assert_eq!(receipt["error"], "activeRunExists");
+        let attempt = s.dispatch(&run, timestamp)?.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&attempt.frozen)?["objective"],
+            "objective"
+        );
+        s.observe(
+            &attempt,
+            Observation::Completed(&GoalUsage::default()),
+            timestamp,
+        )?;
+        assert_eq!(
+            s.write(&scope(), "t", "overlap", 2, Change::RunNow, timestamp + 1)?,
+            receipt
+        );
     }
     Ok(())
 }

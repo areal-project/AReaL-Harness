@@ -1182,10 +1182,7 @@ impl Host {
             if project.is_some_and(|p| p != id) || self.schedules.suppressed(id) {
                 continue;
             }
-            if crate::server::schedules::enabled_catalog(&registration)
-                .await
-                .unwrap_or(false)
-            {
+            if self.schedules.project_demand(id, false).unwrap_or(false) {
                 let mut current = self.runtime_control(method, raw, loopback)?;
                 current["schedulePreflight"] = json!(current["phase"] == "missing");
                 return Ok(current);

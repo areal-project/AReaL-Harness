@@ -42,6 +42,10 @@ impl Client {
         params["expectedGeneration"] = json!(self.identity.generation);
         self.call(method, params).await
     }
+    pub async fn schedule(&self, method: &str, params: Value) -> Result<Value> {
+        anyhow::ensure!(method.starts_with("schedules."));
+        self.call(method, params).await
+    }
     pub async fn tasks_read(&self, params: Value) -> Result<Value> {
         self.call("tasks.read", params).await
     }

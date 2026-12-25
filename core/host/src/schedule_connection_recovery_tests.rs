@@ -246,7 +246,19 @@ async fn observe_recovery(fixture: Boundary, delay: Duration, after: AfterTimeou
         None
     };
     areal_local_service::probe(&fixture.service).await.unwrap();
-    let persisted: Value = storage::read(&fixture.host.home.join("host/scheduling.json")).unwrap();
+    let persisted: Value = serde_json::from_str(
+        &fixture
+            .host
+            .schedules
+            .store
+            .borrow()
+            .db
+            .query_row("SELECT value FROM meta WHERE key='controls'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
     let value = json!({"firstStatusDelayMs":delay.as_millis(),"observationBudgetMs":12000,
         "slotState":slot_state,"observedSlotStates":observed_states,"sharedAvailable":shared.is_ok(),"models":models,
         "sharedGeneration":shared.as_ref().ok().map(|(_,generation,_)|generation),

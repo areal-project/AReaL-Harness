@@ -73,8 +73,13 @@ impl tools::DynamicToolHost for ScheduleConnection {
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
-    async fn prepare_schedule(&self, _: Value, _: CancellationToken) -> anyhow::Result<Value> {
+    async fn prepare_schedule(&self, p: Value, _: CancellationToken) -> anyhow::Result<Value> {
         self.preparations.fetch_add(1, Ordering::AcqRel);
+        if p["intent"] == "scheduleControl" {
+            return Ok(
+                json!({"task":{"id":"host-task","sourceThreadId":p["source"],"delivery":"thread","objective":p["params"]["objective"]}}),
+            );
+        }
         Ok(json!({}))
     }
     async fn call(
@@ -491,21 +496,11 @@ async fn schedule_tool_uses_registered_scheduler_for_a_distinct_gui_connection()
         "objective":"inspect", "scheduleV2":{"version":1,"rule":{"kind":"once","at":now()+3600},"misfire":{"kind":"skip","maxLatenessSeconds":300},"overlap":"skip"}
     })).await;
     assert!(result.get("error").is_none(), "{result}");
-    let task = engine
-        .task_read(result["task"]["id"].as_str().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(task.owner, "owner");
-    assert_eq!(task.source_thread_id.as_deref(), Some(source.id.as_str()));
-    assert_eq!(task.delivery, TaskDelivery::Thread);
-    let anchor = engine
-        .cell(task.thread_id.as_deref().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(
-        anchor.bindings.read().await.host.as_ref().unwrap().id(),
-        scheduler.id
-    );
+    assert_eq!(result["task"]["sourceThreadId"], source.id);
+    assert_eq!(result["task"]["delivery"], "thread");
+    assert_eq!(result["task"]["objective"], "inspect");
+    assert_eq!(scheduler.preparations.load(Ordering::Acquire), 1);
+    assert!(engine.task_list().await.is_empty());
     assert_eq!(
         cell.bindings.read().await.host.as_ref().unwrap().id(),
         gui.id

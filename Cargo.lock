@@ -239,6 +239,7 @@ version = "0.1.35"
 dependencies = [
  "anyhow",
  "areal-config",
+ "areal-engine",
  "areal-mcp",
  "areal-plugins",
  "areal-protocol",

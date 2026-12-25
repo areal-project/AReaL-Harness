@@ -238,47 +238,10 @@ it.each([
 );
 
 it("offers a detail retry only after the selected task fails to load", async () => {
-  const { TaskCenterWorkspace } = await import("./task-center/TaskCenterWorkspace.js");
-  const { projectCatalog } = await import("./task-center/catalogProjection.js");
-  type Props = ComponentProps<typeof TaskCenterWorkspace>;
-  const task = { id: "daily", mode: "scheduled", objective: "Daily review", projectId: "p" };
-  const project = { id: "p", state: { connected: false, tasks: { daily: task } } };
+  const { ScheduleFailure } = await import("./task-center/TaskCenterWorkspace.js");
   const action = vi.fn();
   const view = (error: string) =>
-    renderToStaticMarkup(
-      <TaskCenterWorkspace
-        projects={[project]}
-        connected
-        navigation={null}
-        action={action}
-        onOpenThread={vi.fn()}
-        onOpenModelSettings={vi.fn()}
-        renderConversation={vi.fn()}
-        renderResources={vi.fn()}
-        creating={false}
-        setCreating={vi.fn()}
-        selected="p:daily"
-        onSelect={vi.fn()}
-        newTaskButton={{ current: null }}
-        closeDetails={vi.fn()}
-        projection={projectCatalog([project], {}, true, "", 1)}
-        catalog={{}}
-        refresh={vi.fn()}
-        error={error}
-        setError={vi.fn()}
-        creation={{} as Props["creation"]}
-        details={
-          {
-            task,
-            project,
-            detailsReady: false,
-            pending: [],
-            retryDetails: vi.fn(),
-          } as Props["details"]
-        }
-        runHistory={null}
-      />,
-    );
+    renderToStaticMarkup(<ScheduleFailure error={error} retry={action} />);
   expect(view("")).not.toContain("Read again");
   expect(view("Could not load task")).toMatch(
     /role="alert"[^>]*>Could not load task<button[^>]*>Read again/,
@@ -288,29 +251,149 @@ it("offers a detail retry only after the selected task fails to load", async () 
 
 it("keeps the current run accessible on a cold project while Host is connected", async () => {
   const { RunHistory } = await import("./task-center/RunHistory.js");
-  type Props = ComponentProps<typeof RunHistory>;
   const view = (connected: boolean) =>
     renderToStaticMarkup(
       <RunHistory
-        task={{ id: "daily", runs: [{ id: "r", status: "running", threadId: "thread" }] }}
-        project={{ id: "p" }}
-        details={
-          {
-            taskConnected: false,
-            messages: [],
-            runs: { history: {}, displayedRuns: [] },
-          } as Props["details"]
-        }
-        selected="p:daily"
+        task={{
+          id: "daily",
+          projectId: "p",
+          runs: [{ runId: "r", scheduledAt: 100, status: "running", threadId: "thread" }],
+        }}
         connected={connected}
-        action={vi.fn()}
         onOpenThread={vi.fn()}
-        allRunsShown={false}
-        setAllRunsShown={vi.fn()}
-        refresh={vi.fn()}
-        Question={() => null}
       />,
     );
   expect(view(true)).toMatch(/<button(?![^>]*disabled)[^>]*>View current run/);
   expect(view(false)).toMatch(/<button[^>]*disabled[^>]*>View current run/);
+});
+
+it("renders a general schedule with no project or stale project warning", async () => {
+  const { scheduleRow } = await import("./task-center/scheduleClient.js");
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const row = scheduleRow({
+    taskId: "daily",
+    scopeKind: "global_internal",
+    projectId: null,
+    title: "Greeting",
+    objective: "hello",
+    paused: true,
+    runs: [],
+    schedule: {
+      version: 1,
+      rule: { kind: "once", at: 2000000000 },
+      misfire: { kind: "coalesce" },
+      overlap: "skip",
+    },
+  });
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={[]}
+      catalog={{}}
+      projection={{
+        listed: [row],
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  expect(html).toContain("General task (no project)");
+  expect(html).toContain("Greeting");
+  expect(html).not.toContain("Last saved record");
+  expect(html).not.toContain("Some projects are disconnected");
+});
+it("recovers an uncertain schedule by original method and id without resubmission", async () => {
+  const { scheduleMutation } = await import("./task-center/scheduleClient.js");
+  const call = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("lost"))
+    .mockResolvedValueOnce({ status: "completed" });
+  const input = { requestId: "original", expectedRevision: 2, taskId: "id" };
+  expect(await scheduleMutation({ call, listen: vi.fn() }, "pause", input)).toEqual({
+    status: "completed",
+  });
+  expect(call.mock.calls).toEqual([
+    ["pause", input],
+    ["receipt", { method: "pause", requestId: "original" }],
+  ]);
+});
+
+it("round-trips a GUI alias through Host identity without offering virtual cloud projects", async () => {
+  const { scheduleProjectId, scheduleTarget, scheduleRow, scheduleTitle } =
+    await import("./task-center/scheduleClient.js");
+  const project = {
+    id: "local-alias",
+    hostProjectId: "registered-id",
+    name: "Rocket",
+    state: { connected: false },
+  };
+  const choices = [
+    project,
+    { id: "cloud-session:abc" },
+    { id: "cloud", kind: "cloud" },
+    { id: "remote", hostProjectId: "cloud-session:via-alias" },
+    { id: "space", projectless: true },
+  ].filter(scheduleTarget);
+  expect(choices).toEqual([project]);
+  const projectId = scheduleProjectId(choices[0]);
+  expect(projectId).toBe("registered-id");
+  const row = scheduleRow(
+    {
+      taskId: "task",
+      scopeKind: "project",
+      projectId,
+      objective: "Review",
+      title: "",
+      runs: [{ runId: "run", threadId: "thread", status: "running", scheduledAt: 100 }],
+      schedule: {
+        version: 1,
+        rule: { kind: "once", at: 2000000000 },
+        misfire: { kind: "coalesce" },
+        overlap: "skip",
+      },
+    },
+    choices,
+  );
+  expect(row.projectId).toBe(project.id);
+  expect(row.title).toBe("Review");
+  expect(scheduleTitle("  ", " Next review\nMore")).toBe("Next review");
+  const { TaskList } = await import("./task-center/TaskList.js");
+  const html = renderToStaticMarkup(
+    <TaskList
+      hidden={false}
+      connected
+      projects={[project]}
+      catalog={{}}
+      projection={{
+        listed: [row],
+        listedTask: undefined,
+        catalogSupported: true,
+        failedProjects: [],
+        loading: false,
+        initialLoading: false,
+        fresh: true,
+        moreAvailable: false,
+      }}
+      selected=""
+      onSelect={vi.fn()}
+      refresh={vi.fn()}
+      resumeScheduling={vi.fn()}
+      beginCreate={vi.fn()}
+      newTaskButton={{ current: null }}
+    />,
+  );
+  expect(html).toContain("Rocket");
+  expect(html).not.toContain("registered-id");
 });

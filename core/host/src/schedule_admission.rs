@@ -230,6 +230,7 @@ fn read_optional<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 fn reservation_file(project: &AdmissionProject) -> Result<PathBuf> {
     let id = &project.legacy_project_id;
     let valid = match project.registration.source {
+        crate::ProjectSource::InternalGlobal { .. } => false,
         crate::ProjectSource::Cli => {
             identifier(id)
                 && id

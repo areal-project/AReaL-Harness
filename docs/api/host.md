@@ -224,13 +224,17 @@ Cloud 会话由 Rust Host 管理原来源的 `cloud-sessions.json` 绑定，并�
 
 ## 定时项目激活与准备
 
-Host 经认证的 Core 连接注册 `scheduledPreparation` 并处理 `areal/task/prepare`。Core 负责任务、运行和触发。Host 校验主体、来源线程与执行目录。
+Host 负责调度时钟，在 `host/schedules.db` 保存定义、水位、用量与回执。Core 用同一准入门受理运行和取消。仅凭查无回执不能确认取消。
 
 桌面断开后，健康提供方继续支持定时浏览器工具。准备、审批及单次执行始终绑定原 Core 连接、Turn、调用、计划摘要和代次围栏。提供方失联后结算本次运行，后续运行不再发布不可用工具。定时只读 describe 仍按发现处理，显式询问预设下的 describe 走审批流程。
 
 `scheduledActivation` 能力表示 Host 承担定时项目激活。`host.status.projects` 的 `scheduleActivationSuppressed:boolean` 与可选 `scheduleActivationError:string` 是 GUI 的只读投影来源。错误仅包含领域错误码，不公开子进程 stderr 或秘密。
 
-Host 启动后及登记、迁移、启动输入变化后读取已发布任务目录。只有目录证明存在启用任务且已有保存的启动输入时才请求原项目启动；Core 继续拥有到期触发、漏执行和重叠准入。`requiresCore` 或无法证明完整性的目录返回错误，不据此启动项目。两路扫描并发，失败从 5 秒退避到最多 300 秒；受理未知时先核查原 requestId。
+本机 Unix 和不限域桌面连接通过 `schedules.list`、`read`、`subscribe`、`unsubscribe`、`receipt` 读取，项目无需启动。订阅返回基线，收到 `schedules.changed` 后重读，序号不连续或 `viewEpoch` 变化时重订。同前缀的写方法有 `create`、`edit`、`pause`、`resume`、`runNow`、`stop`、`delete`。写入携带 `requestId`、`expectedRevision`（创建为零），停止另带 `expectedRunId`。通过 `status` 识别持久拒绝。手动执行保留下次计划时间。CLI 用 `areal schedule create --global --title ... --objective ... --schedule-file plan.json`，项目任务改用 `--project <ID或路径>`。文件内容为第一版 ScheduleIntent。Host 离线时读写均返回 `HOST_OFFLINE`。
+
+项目任务的 `projectId` 使用 Host 注册 ID，桌面端在界面层转换本地别名。Agent 创建的任务通过 `sourceThreadId` 标识授权来源，每次运行使用独立会话和已保存的模型及参数。绑定会话缺失或注册发生变化时，任务标记为 `orphan`，所有者仍可查看、暂停和删除。配对浏览器和远端设备无权访问定时任务。
+
+用 `schedules.runHistory` 传入 `taskId` 和 `runId`，读取该次运行的公开回答。通用任务使用 `host/global-schedule-sandbox` 下各自的私有目录，不登记为项目，不开放文件、浏览器、MCP 和委派工具。
 
 显式 `project.stop` 在原生命周期请求中持久化定时激活抑制。维护停机传 `suppressScheduling:false`，只跳过新增抑制，不解除已有用户抑制；该字段默认 true。Host 重启、状态读取和普通 `project.ensure` 不解除抑制；显式恢复使用 `resumeScheduling:true`，与启动操作共享项目锁及回执。`host.stop` 保留全局停止意图，不把所有项目改为独立停止。旧 GUI 的 lifecycle 目标抑制通过来源与项目映射导入一次；后续状态由 Host 管理。
 

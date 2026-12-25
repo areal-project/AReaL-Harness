@@ -61,6 +61,7 @@ pub struct RetirementLocks {
     data: PathBuf,
     workspace: PathBuf,
     pub pins: Value,
+    stopped_service: Option<String>,
 }
 
 fn absent(path: &Path) -> Result<()> {
@@ -73,6 +74,23 @@ fn absent(path: &Path) -> Result<()> {
 
 impl RetirementLocks {
     pub fn acquire(registry: &Path, data: &Path, workspace: &Path) -> Result<Self> {
+        Self::acquire_inner(registry, data, workspace, None)
+    }
+    /// 调度切换允许服务在完全清理后保留同一绑定的停止证明。普通退役仍要求登记消失。
+    pub fn acquire_for_schedule(
+        registry: &Path,
+        data: &Path,
+        workspace: &Path,
+        service_id: &str,
+    ) -> Result<Self> {
+        Self::acquire_inner(registry, data, workspace, Some(service_id.to_owned()))
+    }
+    fn acquire_inner(
+        registry: &Path,
+        data: &Path,
+        workspace: &Path,
+        stopped_service: Option<String>,
+    ) -> Result<Self> {
         let pins = snapshot(registry, data, workspace)?;
         storage::check_private_dir(registry)?;
         storage::check_private_dir(data)?;
@@ -89,6 +107,7 @@ impl RetirementLocks {
             data: data.into(),
             workspace: workspace.into(),
             pins,
+            stopped_service,
         };
         held.verify()?;
         Ok(held)
@@ -109,39 +128,60 @@ impl RetirementLocks {
         {
             ensure!(bound == self.workspace, "workspace changed");
         }
-        for name in [
-            "service.json",
-            "replacement.json",
-            "recovery.json",
-            "control.sock",
-        ] {
-            absent(&dir.join(name))?;
-        }
-        let socket = storage::control_socket(dir)?;
-        if !socket.starts_with(dir) {
-            let parent = socket.parent().unwrap();
-            match fs::symlink_metadata(parent) {
-                Ok(_) => storage::check_private_dir(parent)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-            absent(&socket)?;
-        }
-        for item in fs::read_dir(dir)? {
-            let entry = item?;
-            let name = entry.file_name();
-            let name = name
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("invalid registry entry"))?;
-            ensure!(
-                !entry.file_type()?.is_symlink()
-                    && !name.starts_with(".tmp")
-                    && (name == "startup-cleanup.json" || uuid::Uuid::parse_str(name).is_err()),
-                "unresolved launch remnant"
-            );
-        }
-        Ok(())
+        verify_registry(
+            dir,
+            self.stopped_service
+                .as_deref()
+                .map(|id| (id, self.data.as_path(), self.workspace.as_path())),
+        )
     }
+}
+/// 调用方须持有启动、服务和 Store 三把锁，且在提交前再次校验。
+pub fn verify_registry(dir: &Path, stopped: Option<(&str, &Path, &Path)>) -> Result<()> {
+    let path = dir.join("service.json");
+    if let Some((id, data, workspace)) = stopped {
+        if let Some(service) = storage::read_optional::<areal_protocol::service::Service>(&path)? {
+            ensure!(
+                service.state == areal_protocol::service::State::Stopped
+                    && service.identity.service_id == id
+                    && service.identity.workspace == workspace
+                    && service.identity.data_dir == data
+                    && !service.identity.generation.is_empty(),
+                "unconfirmed schedule shutdown"
+            );
+        } else {
+            absent(&path)?;
+        }
+    } else {
+        absent(&path)?;
+    }
+    for name in ["replacement.json", "recovery.json", "control.sock"] {
+        absent(&dir.join(name))?;
+    }
+    let socket = storage::control_socket(dir)?;
+    if !socket.starts_with(dir) {
+        let parent = socket.parent().unwrap();
+        match fs::symlink_metadata(parent) {
+            Ok(_) => storage::check_private_dir(parent)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        absent(&socket)?;
+    }
+    for item in fs::read_dir(dir)? {
+        let entry = item?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid registry entry"))?;
+        ensure!(
+            !entry.file_type()?.is_symlink()
+                && !name.starts_with(".tmp")
+                && (name == "startup-cleanup.json" || uuid::Uuid::parse_str(name).is_err()),
+            "unresolved launch remnant"
+        );
+    }
+    Ok(())
 }
 
 #[test]

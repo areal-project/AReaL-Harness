@@ -1527,6 +1527,17 @@ impl Session {
         ) {
             ensure!(self.local && self.browser_device.is_none(), "FORBIDDEN");
         }
+        if method.starts_with("schedules.") {
+            ensure!(
+                self.local
+                    && self.gui_write
+                    && self.browser_device.is_none()
+                    && request.get("context").is_none(),
+                "FORBIDDEN"
+            );
+            self.authorize(None, "manage")?;
+            return self.host.schedule_rpc(&self.connection, method, params);
+        }
         if BROWSER_METHODS.contains(&method) {
             return Box::pin(self.browser_request(method, request)).await;
         }

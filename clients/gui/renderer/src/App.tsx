@@ -1,3 +1,4 @@
+import { ScheduleContext } from "./task-center/scheduleClient.js";
 import { Button } from "@areal/ui-web";
 import { AppProviders, WorkbenchProviders } from "./app-shell/WorkbenchProviders.js";
 import React, { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -603,371 +604,374 @@ function AppContent({ services }: { services: PlatformServices }) {
   );
   const [recallBugReportOpen, setRecallBugReportOpen] = React.useState(false);
   return (
-    <WorkbenchProviders
-      bridge={services.snapShots}
-      settings={library.settings}
-      ready={startupReady && snapshot.connection?.state === "ready"}
-      openSettings={panelNavigation.openSettings}
-    >
-      <WorkbenchShell
-        inert={settingsOpen && (initialReleased || projectFailureReady)}
-        data-view={
-          settingsOpen
-            ? "settings"
-            : pluginsOpen
-              ? "plugins"
-              : botsOpen
-                ? "bots"
-                : taskCenterOpen
-                  ? "tasks"
-                  : "workspace"
-        }
-        data-testid="areal-workbench"
-        data-project-id={project?.id ?? projectId}
-        data-thread-id={threadId}
-        data-startup-ready={startupReady}
-        data-shell-ready={shellReady}
+    <ScheduleContext.Provider value={services.schedules}>
+      <WorkbenchProviders
+        bridge={services.snapShots}
+        settings={library.settings}
+        ready={startupReady && snapshot.connection?.state === "ready"}
+        openSettings={panelNavigation.openSettings}
       >
-        <BugReportDialog
-          open={recallBugReportOpen}
-          onClose={() => setRecallBugReportOpen(false)}
-          services={services}
-          runtime={feedbackRuntime}
-        />
-        <UpgradeGuide
-          services={services}
-          ready={snapshot.connection?.state === "ready"}
-          onAvailable={setUpgradeAvailable}
-          openRequest={upgradeOpenRequest}
-          onModels={openModelSettings}
-        />
-        <ToastHost />
-        <DiagnosticsRecallNotice
-          recall={snapshot.diagnosticsRecall}
-          ready={initialReleased && !projectFailureReady}
-          onReport={() => setRecallBugReportOpen(true)}
-        />
-        {!session.readOnly && !isQuitting && (
-          <BackendStatusNotice
-            initialReleased={initialReleased}
-            summary={snapshot.serviceSummary}
-            connection={snapshot.connection}
-            lifecycle={snapshot.lifecycle}
-            currentCommands={
-              snapshot.desktopCapabilities?.currentCommands ??
-              project?.desktopCapabilities?.currentCommands
-            }
-            pending={backendActionPending}
-            error={backendActionError}
-            onAction={(kind) => void runBackendAction(kind)}
-          />
-        )}
-        {!initialReleased && !projectFailureReady ? (
-          <StartupScreen
+        <WorkbenchShell
+          inert={settingsOpen && (initialReleased || projectFailureReady)}
+          data-view={
+            settingsOpen
+              ? "settings"
+              : pluginsOpen
+                ? "plugins"
+                : botsOpen
+                  ? "bots"
+                  : taskCenterOpen
+                    ? "tasks"
+                    : "workspace"
+          }
+          data-testid="areal-workbench"
+          data-project-id={project?.id ?? projectId}
+          data-thread-id={threadId}
+          data-startup-ready={startupReady}
+          data-shell-ready={shellReady}
+        >
+          <BugReportDialog
+            open={recallBugReportOpen}
+            onClose={() => setRecallBugReportOpen(false)}
             services={services}
-            state={{
-              connection: snapshot.connection,
-              lifecycle: startupLifecycle,
-              lifecycleBlocked: startupLifecycleBlocked,
-              delayed: startupDelayed,
-              restoration: {
-                failed: restorationFailed,
-                refreshing: viewRefreshing,
-                error: restorationError,
-                failure: viewFailure,
-              },
-              backend: { pending: backendActionPending, error: backendActionError },
-            }}
-            settingsPage={settingsOpen ? settingsPage : undefined}
-            onCloseSettings={() => setSettingsOpen(false)}
-            onRetry={() => void retryRestoration()}
-            onBackendAction={(kind) => void runBackendAction(kind)}
-            onSettings={() => {
-              const failed =
-                restorationFailed ||
-                snapshot.connection?.state === "unavailable" ||
-                !!startupLifecycle?.error;
-              setSettingsTab(
-                (viewFailure && recoverySettings(viewFailure)) ||
-                  (failed ? "diagnostics" : "general"),
-              );
-              setSettingsOpen(true);
-            }}
-            onQuit={quitStartup}
+            runtime={feedbackRuntime}
           />
-        ) : (
-          <>
-            <UpdateIndicator services={services} reminder={settingsOpen ? "hidden" : "visible"} />
-            {!sidebar && !settingsOpen && !botsOpen && (
-              <div className="areal-update-floating">
-                <UpdateIndicator services={services} />
-              </div>
-            )}
-            <ErrorBoundary level="panel" scope="workbench.sidebar">
-              <ConversationNavigation
-                services={services}
-                setError={setError}
-                snapshot={snapshot}
-                projects={projects}
-                hiddenProjects={session.hiddenProjects}
-                summaries={summaries}
-                projectId={project?.id}
-                threadId={threadId}
-                conversationActive={conversationActive}
-                sidebar={sidebar}
-                visible
-                appearance={sidebarAppearance}
-                workspaceNavigation={workspaceNavigation}
-                applicationRail={applicationRail}
-                applicationFooter={
-                  <WorkbenchRailFooter
-                    expanded
-                    services={services}
-                    surfaces={surfaces}
-                    showPanel={showPanel}
-                  />
-                }
-                navigation={navigation}
-                action={action}
-                requestNavigation={requestNavigation}
-                choose={chooseWorkspace}
-                newTask={newTask}
-                onUpgradeHistory={onUpgradeHistory}
-                open={open}
-                closePanels={closeSidebarPanels}
-                onOpenProjectTasks={onOpenProjectTasks}
-              />
-            </ErrorBoundary>
-            {botsEnabled && (botsOpen || botsMounted) && (
-              <LazyBotsWorkspace
-                service={services.bots}
-                drafts={botDrafts.current}
-                chrome={botsOpen && !sidebar ? workspaceNavigation : undefined}
-                active={botsOpen}
-                onOpenExternal={services.openExternal}
-              />
-            )}
-            {!botsOpen && (
-              <main
-                className={`work-area ${settingsOpen ? "settings-open" : ""}`}
-                data-workspace-view={
-                  !annotationVisible &&
-                  panel &&
-                  !pluginsOpen &&
-                  !taskCenterOpen &&
-                  workspaceView !== "split"
-                    ? workspaceView
-                    : undefined
-                }
-              >
-                <WorkSurface
-                  panelOpen={Boolean(
-                    (annotationVisible || (panel && project)) && !pluginsOpen && !taskCenterOpen,
-                  )}
-                  // 切换会话时，面板在下一次布局提交才恢复。两次提交之间禁止沿用旧宽度。
-                  split={
-                    workspaceView === "split" &&
+          <UpgradeGuide
+            services={services}
+            ready={snapshot.connection?.state === "ready"}
+            onAvailable={setUpgradeAvailable}
+            openRequest={upgradeOpenRequest}
+            onModels={openModelSettings}
+          />
+          <ToastHost />
+          <DiagnosticsRecallNotice
+            recall={snapshot.diagnosticsRecall}
+            ready={initialReleased && !projectFailureReady}
+            onReport={() => setRecallBugReportOpen(true)}
+          />
+          {!session.readOnly && !isQuitting && (
+            <BackendStatusNotice
+              initialReleased={initialReleased}
+              summary={snapshot.serviceSummary}
+              connection={snapshot.connection}
+              lifecycle={snapshot.lifecycle}
+              currentCommands={
+                snapshot.desktopCapabilities?.currentCommands ??
+                project?.desktopCapabilities?.currentCommands
+              }
+              pending={backendActionPending}
+              error={backendActionError}
+              onAction={(kind) => void runBackendAction(kind)}
+            />
+          )}
+          {!initialReleased && !projectFailureReady ? (
+            <StartupScreen
+              services={services}
+              state={{
+                connection: snapshot.connection,
+                lifecycle: startupLifecycle,
+                lifecycleBlocked: startupLifecycleBlocked,
+                delayed: startupDelayed,
+                restoration: {
+                  failed: restorationFailed,
+                  refreshing: viewRefreshing,
+                  error: restorationError,
+                  failure: viewFailure,
+                },
+                backend: { pending: backendActionPending, error: backendActionError },
+              }}
+              settingsPage={settingsOpen ? settingsPage : undefined}
+              onCloseSettings={() => setSettingsOpen(false)}
+              onRetry={() => void retryRestoration()}
+              onBackendAction={(kind) => void runBackendAction(kind)}
+              onSettings={() => {
+                const failed =
+                  restorationFailed ||
+                  snapshot.connection?.state === "unavailable" ||
+                  !!startupLifecycle?.error;
+                setSettingsTab(
+                  (viewFailure && recoverySettings(viewFailure)) ||
+                    (failed ? "diagnostics" : "general"),
+                );
+                setSettingsOpen(true);
+              }}
+              onQuit={quitStartup}
+            />
+          ) : (
+            <>
+              <UpdateIndicator services={services} reminder={settingsOpen ? "hidden" : "visible"} />
+              {!sidebar && !settingsOpen && !botsOpen && (
+                <div className="areal-update-floating">
+                  <UpdateIndicator services={services} />
+                </div>
+              )}
+              <ErrorBoundary level="panel" scope="workbench.sidebar">
+                <ConversationNavigation
+                  services={services}
+                  setError={setError}
+                  snapshot={snapshot}
+                  projects={projects}
+                  hiddenProjects={session.hiddenProjects}
+                  summaries={summaries}
+                  projectId={project?.id}
+                  threadId={threadId}
+                  conversationActive={conversationActive}
+                  sidebar={sidebar}
+                  visible
+                  appearance={sidebarAppearance}
+                  workspaceNavigation={workspaceNavigation}
+                  applicationRail={applicationRail}
+                  applicationFooter={
+                    <WorkbenchRailFooter
+                      expanded
+                      services={services}
+                      surfaces={surfaces}
+                      showPanel={showPanel}
+                    />
+                  }
+                  navigation={navigation}
+                  action={action}
+                  requestNavigation={requestNavigation}
+                  choose={chooseWorkspace}
+                  newTask={newTask}
+                  onUpgradeHistory={onUpgradeHistory}
+                  open={open}
+                  closePanels={closeSidebarPanels}
+                  onOpenProjectTasks={onOpenProjectTasks}
+                />
+              </ErrorBoundary>
+              {botsEnabled && (botsOpen || botsMounted) && (
+                <LazyBotsWorkspace
+                  service={services.bots}
+                  drafts={botDrafts.current}
+                  chrome={botsOpen && !sidebar ? workspaceNavigation : undefined}
+                  active={botsOpen}
+                  onOpenExternal={services.openExternal}
+                />
+              )}
+              {!botsOpen && (
+                <main
+                  className={`work-area ${settingsOpen ? "settings-open" : ""}`}
+                  data-workspace-view={
+                    !annotationVisible &&
+                    panel &&
                     !pluginsOpen &&
                     !taskCenterOpen &&
-                    workspacePanels.isActiveOwner(panelOwner)
+                    workspaceView !== "split"
+                      ? workspaceView
+                      : undefined
                   }
                 >
-                  {!taskCenterOpen && !pluginsOpen && (
-                    <ConversationHeader
+                  <WorkSurface
+                    panelOpen={Boolean(
+                      (annotationVisible || (panel && project)) && !pluginsOpen && !taskCenterOpen,
+                    )}
+                    // 切换会话时，面板在下一次布局提交才恢复。两次提交之间禁止沿用旧宽度。
+                    split={
+                      workspaceView === "split" &&
+                      !pluginsOpen &&
+                      !taskCenterOpen &&
+                      workspacePanels.isActiveOwner(panelOwner)
+                    }
+                  >
+                    {!taskCenterOpen && !pluginsOpen && (
+                      <ConversationHeader
+                        session={session}
+                        surfaces={surfaces}
+                        workspacePanels={workspacePanels}
+                        documents={documents}
+                        tasks={tasks}
+                        sidebar={sidebar}
+                        empty={empty}
+                        currentTitle={currentTitle}
+                        mainPane={mainPane}
+                        contextReturn={contextReturn}
+                        onLink={onLink}
+                        showPanel={showPanel}
+                        hidePanel={hidePanel}
+                        rememberPanelTrigger={rememberPanelTrigger}
+                        workspaceNavigation={workspaceNavigation}
+                        taskActions={taskActions}
+                      />
+                    )}
+                    <RecoveryNotices
+                      recovery={recovery}
+                      startup={startup}
                       session={session}
                       surfaces={surfaces}
+                    />
+                    {
+                      <WorkbenchPlugins
+                        surface="workspace"
+                        active={pluginsOpen}
+                        chrome={pluginsOpen && !sidebar ? workspaceNavigation : undefined}
+                        session={session}
+                        surfaces={surfaces}
+                        navigationCommands={navigationCommands}
+                      />
+                    }
+                    {surfaces.pluginsOpen ? null : taskSurface === "inbox" ? (
+                      <ErrorBoundary level="panel" scope="workbench.inbox">
+                        <Inbox
+                          projects={snapshot.projects}
+                          connected={snapshot.connection?.state === "ready"}
+                          action={resourceAction}
+                          onClose={() => tasks.close()}
+                        />
+                      </ErrorBoundary>
+                    ) : taskCenterOpen ? (
+                      <ErrorBoundary level="panel" scope="workbench.tasks">
+                        <TaskWorkspace
+                          schedules={services.schedules}
+                          fileOpen={services.fileOpen}
+                          workspace={tasks}
+                          snapshot={snapshot}
+                          action={resourceAction}
+                          dark={dark}
+                          sidebar={sidebar}
+                          onShowSidebar={() => setSidebar(true)}
+                          onOpenThread={open}
+                          onNewTask={newTask}
+                          onPanel={showPanel}
+                          onFile={openFile}
+                          onLink={onLink}
+                          onReview={(pid, tid, turnId) => {
+                            setReviewRequest({ owner: `${pid}:${tid}`, turnId });
+                            workspacePanels.selectPanel("changes");
+                          }}
+                        />
+                      </ErrorBoundary>
+                    ) : (
+                      <ErrorBoundary
+                        level="panel"
+                        scope="workbench.conversation"
+                        resetKey={`${project?.id ?? ""}:${threadId}`}
+                      >
+                        <ConversationWorkspace
+                          session={session}
+                          services={services}
+                          action={action}
+                          dark={dark}
+                          empty={empty}
+                          admitting={admitting}
+                          mainPane={mainPane}
+                          workspacePanels={workspacePanels}
+                          side={side}
+                          fork={fork}
+                          preview={preview}
+                          documents={documents}
+                          panelNavigation={panelNavigation}
+                          composerWorkspace={composerWorkspace}
+                          annotation={annotation}
+                          surfaces={surfaces}
+                          tasks={tasks}
+                          startup={startup}
+                          navigationCommands={navigationCommands}
+                          conversationReferences={conversationReferences}
+                          readTurnReview={readTurnReview}
+                          pending={pending}
+                          setError={setError}
+                        />
+                      </ErrorBoundary>
+                    )}
+                  </WorkSurface>
+                  <ErrorBoundary
+                    level="panel"
+                    scope="workbench.panels"
+                    resetKey={`${project?.id ?? ""}:${panel}`}
+                  >
+                    <WorkspacePanels
+                      session={session}
                       workspacePanels={workspacePanels}
+                      side={side}
                       documents={documents}
-                      tasks={tasks}
-                      sidebar={sidebar}
+                      annotation={annotation}
+                      surfaces={surfaces}
+                      browserWorkspace={browserWorkspace}
+                      taskCenterOpen={taskCenterOpen}
+                      services={services}
+                      dark={dark}
                       empty={empty}
                       currentTitle={currentTitle}
-                      mainPane={mainPane}
-                      contextReturn={contextReturn}
-                      onLink={onLink}
-                      showPanel={showPanel}
-                      hidePanel={hidePanel}
-                      rememberPanelTrigger={rememberPanelTrigger}
-                      workspaceNavigation={workspaceNavigation}
+                      sidebar={sidebar}
+                      setSidebar={setSidebar}
                       taskActions={taskActions}
+                      workspaceFileTree={workspaceFileTree}
+                      panelBody={panelBody}
+                      hidePanel={hidePanel}
+                      showFiles={showFiles}
+                      openTerminal={openTerminal}
+                      openBrowser={openBrowser}
+                      setTerminalOpen={setTerminalOpen}
+                      previewOwner={previewOwner}
+                      setError={setError}
                     />
-                  )}
-                  <RecoveryNotices
-                    recovery={recovery}
-                    startup={startup}
-                    session={session}
-                    surfaces={surfaces}
+                  </ErrorBoundary>
+                </main>
+              )}
+              {settingsOpen && (
+                <SettingsModal onClose={() => setSettingsOpen(false)}>
+                  <SettingsNavigation
+                    variant="modal"
+                    activeId={["Skills", "MCP"].includes(settingsTab) ? "plugins" : settingsTab}
+                    onSelect={setSettingsTab}
+                    onBack={() => setSettingsOpen(false)}
+                    groups={settingsNavigationGroups
+                      .map((group) => ({
+                        ...group,
+                        label: t(group.label),
+                        items: group.items
+                          .filter((item) =>
+                            item.id === "Labs"
+                              ? labsAvailable
+                              : services.capabilities?.settings === undefined ||
+                                services.capabilities.settings.includes(item.id),
+                          )
+                          .map((item) => ({
+                            ...item,
+                            keywords: "keywords" in item ? t(item.keywords) : undefined,
+                            label: t(
+                              item.id === "trajectory" && trajectoryAttention
+                                ? "settings.trajectory.attentionTitle"
+                                : item.label,
+                            ),
+                          })),
+                      }))
+                      .filter((group) => group.items.length > 0)}
                   />
-                  {
-                    <WorkbenchPlugins
-                      surface="workspace"
-                      active={pluginsOpen}
-                      chrome={pluginsOpen && !sidebar ? workspaceNavigation : undefined}
-                      session={session}
-                      surfaces={surfaces}
-                      navigationCommands={navigationCommands}
-                    />
-                  }
-                  {surfaces.pluginsOpen ? null : taskSurface === "inbox" ? (
-                    <ErrorBoundary level="panel" scope="workbench.inbox">
-                      <Inbox
-                        projects={snapshot.projects}
-                        connected={snapshot.connection?.state === "ready"}
-                        action={resourceAction}
-                        onClose={() => tasks.close()}
-                      />
-                    </ErrorBoundary>
-                  ) : taskCenterOpen ? (
-                    <ErrorBoundary level="panel" scope="workbench.tasks">
-                      <TaskWorkspace
-                        fileOpen={services.fileOpen}
-                        workspace={tasks}
-                        snapshot={snapshot}
-                        action={resourceAction}
-                        dark={dark}
-                        sidebar={sidebar}
-                        onShowSidebar={() => setSidebar(true)}
-                        onOpenThread={open}
-                        onNewTask={newTask}
-                        onPanel={showPanel}
-                        onFile={openFile}
-                        onLink={onLink}
-                        onReview={(pid, tid, turnId) => {
-                          setReviewRequest({ owner: `${pid}:${tid}`, turnId });
-                          workspacePanels.selectPanel("changes");
-                        }}
-                      />
-                    </ErrorBoundary>
-                  ) : (
-                    <ErrorBoundary
-                      level="panel"
-                      scope="workbench.conversation"
-                      resetKey={`${project?.id ?? ""}:${threadId}`}
-                    >
-                      <ConversationWorkspace
+                  <div className="settings-modal-body">
+                    <div className="settings-modal-close">
+                      <Button
+                        type="button"
+                        variant="ghost-subtle"
+                        size="icon-sm"
+                        disabled={navigationBusy}
+                        aria-label={t("settings.settingsWorkspace.backToApp")}
+                        title={t("settings.settingsWorkspace.backToApp")}
+                        onClick={() => setSettingsOpen(false)}
+                      >
+                        <DismissIcon size={16} />
+                      </Button>
+                    </div>
+                    {surfaces.pluginSettingsOpen ? (
+                      <WorkbenchPlugins
+                        surface="settings"
+                        active={true}
                         session={session}
-                        services={services}
-                        action={action}
-                        dark={dark}
-                        empty={empty}
-                        admitting={admitting}
-                        mainPane={mainPane}
-                        workspacePanels={workspacePanels}
-                        side={side}
-                        fork={fork}
-                        preview={preview}
-                        documents={documents}
-                        panelNavigation={panelNavigation}
-                        composerWorkspace={composerWorkspace}
-                        annotation={annotation}
                         surfaces={surfaces}
-                        tasks={tasks}
-                        startup={startup}
                         navigationCommands={navigationCommands}
-                        conversationReferences={conversationReferences}
-                        readTurnReview={readTurnReview}
-                        pending={pending}
-                        setError={setError}
                       />
-                    </ErrorBoundary>
-                  )}
-                </WorkSurface>
-                <ErrorBoundary
-                  level="panel"
-                  scope="workbench.panels"
-                  resetKey={`${project?.id ?? ""}:${panel}`}
-                >
-                  <WorkspacePanels
-                    session={session}
-                    workspacePanels={workspacePanels}
-                    side={side}
-                    documents={documents}
-                    annotation={annotation}
-                    surfaces={surfaces}
-                    browserWorkspace={browserWorkspace}
-                    taskCenterOpen={taskCenterOpen}
-                    services={services}
-                    dark={dark}
-                    empty={empty}
-                    currentTitle={currentTitle}
-                    sidebar={sidebar}
-                    setSidebar={setSidebar}
-                    taskActions={taskActions}
-                    workspaceFileTree={workspaceFileTree}
-                    panelBody={panelBody}
-                    hidePanel={hidePanel}
-                    showFiles={showFiles}
-                    openTerminal={openTerminal}
-                    openBrowser={openBrowser}
-                    setTerminalOpen={setTerminalOpen}
-                    previewOwner={previewOwner}
-                    setError={setError}
-                  />
-                </ErrorBoundary>
-              </main>
-            )}
-            {settingsOpen && (
-              <SettingsModal onClose={() => setSettingsOpen(false)}>
-                <SettingsNavigation
-                  variant="modal"
-                  activeId={["Skills", "MCP"].includes(settingsTab) ? "plugins" : settingsTab}
-                  onSelect={setSettingsTab}
-                  onBack={() => setSettingsOpen(false)}
-                  groups={settingsNavigationGroups
-                    .map((group) => ({
-                      ...group,
-                      label: t(group.label),
-                      items: group.items
-                        .filter((item) =>
-                          item.id === "Labs"
-                            ? labsAvailable
-                            : services.capabilities?.settings === undefined ||
-                              services.capabilities.settings.includes(item.id),
-                        )
-                        .map((item) => ({
-                          ...item,
-                          keywords: "keywords" in item ? t(item.keywords) : undefined,
-                          label: t(
-                            item.id === "trajectory" && trajectoryAttention
-                              ? "settings.trajectory.attentionTitle"
-                              : item.label,
-                          ),
-                        })),
-                    }))
-                    .filter((group) => group.items.length > 0)}
-                />
-                <div className="settings-modal-body">
-                  <div className="settings-modal-close">
-                    <Button
-                      type="button"
-                      variant="ghost-subtle"
-                      size="icon-sm"
-                      disabled={navigationBusy}
-                      aria-label={t("settings.settingsWorkspace.backToApp")}
-                      title={t("settings.settingsWorkspace.backToApp")}
-                      onClick={() => setSettingsOpen(false)}
-                    >
-                      <DismissIcon size={16} />
-                    </Button>
+                    ) : (
+                      settingsPage
+                    )}
                   </div>
-                  {surfaces.pluginSettingsOpen ? (
-                    <WorkbenchPlugins
-                      surface="settings"
-                      active={true}
-                      session={session}
-                      surfaces={surfaces}
-                      navigationCommands={navigationCommands}
-                    />
-                  ) : (
-                    settingsPage
-                  )}
-                </div>
-              </SettingsModal>
-            )}
-            {fork.dialog}
-          </>
-        )}
-      </WorkbenchShell>
-    </WorkbenchProviders>
+                </SettingsModal>
+              )}
+              {fork.dialog}
+            </>
+          )}
+        </WorkbenchShell>
+      </WorkbenchProviders>
+    </ScheduleContext.Provider>
   );
 }

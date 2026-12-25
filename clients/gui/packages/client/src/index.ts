@@ -247,6 +247,13 @@ export class HostClient {
   #reads: ReadSnapshot = { shell: { state: "loading" }, session: { state: "unavailable" } };
   #listeners = new Set<() => void>();
   #readListeners = new Set<() => void>();
+  #scheduleListeners = new Set<(event: Record<string, unknown>) => void>();
+  onSchedules(listener: (event: Record<string, unknown>) => void) {
+    this.#scheduleListeners.add(listener);
+    return () => {
+      this.#scheduleListeners.delete(listener);
+    };
+  }
   #botListeners = new Set<(event: unknown) => void>();
   #epoch = 0;
   #selection = 0;
@@ -1495,6 +1502,10 @@ export class HostClient {
     return { mime: mime!, bytes: joinChunks(parts, totalBytes!) };
   }
   #onEvent(event: unknown) {
+    if (record(event) && event.event === "schedules.changed") {
+      for (const listener of this.#scheduleListeners) listener(event);
+      return;
+    }
     if (record(event) && event.event === "bots.event") {
       const state = this.#state;
       if (

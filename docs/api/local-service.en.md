@@ -61,28 +61,9 @@ Descriptor fields are defined in [local-service-v1.json](../../schemas/local-ser
 
 NSH Mode A uses a process-owned read-only loopback snapshot when the native parent negotiates `surfaceV2`. Closing the last view or losing the parent disarms the listener. A new connection binds a fresh document to its Host port. Ordinary Web stays on the Host snapshot and Electron keeps its packaged scheme. See [Mode A](../api/host.en.md#mode-a-management-windows).
 
-## Published task catalog preview
+## Scheduled tasks
 
-Trusted local callers can read the published scheduled-task catalog before connecting to the execution Core for live state:
-
-```sh
-areal service task-catalog --workspace /absolute/workspace \
-  --data-dir /absolute/state --limit 30 --json
-```
-
-This command does not start Engine, Runtime, models or plugins, restore runs, migrate older formats, or replay operations. It validates canonical workspace and data-directory identity and the `service-workspace` binding. For version 6, Core reads one atomically published root and its hash-verified immutable schedule summary pack without loading hot Tasks or Run history. Version 5 upgrade discovery retains the trusted hot-file reader and projects the same bounded rows; this first read still depends on hot-state size. The entry point is for trusted local users, not HTTP/WS or thread-restricted principals. `--source-thread-id` filters provenance; it is not an authorization parameter.
-
-The response contains `version: 2`, `target: {workspace, dataDir, instanceId}`, `source: "published"`, `executionState: "unobserved"`, and `catalog`. A `snapshot` catalog includes `rootDigest`, `data: TaskDirectoryRow[]`, and `hasMore`. A valid binding with no root returns `empty`, meaning no published catalog was observed. An unbound store, version 1–4 format, or exceeded version 5 32 MiB hot-state read budget returns `requiresCore`, with reason `unbound`, `legacyFormat`, or `readBudgetExceeded`. Corruption, unknown formats, identity mismatches and read errors do not become empty catalogs. `--limit` defaults to 30 and accepts 1–1024. The reader selects scheduled tasks, filters by source, and excludes settled deleted tasks before sorting by task ID and applying the limit. Deleted tasks with nonterminal Runs or unsettled workers remain visible. One read uses one root, without combining publication versions.
-
-A published catalog does not establish execution liveness, full-store recoverability, or acceptance of an unknown submission. It does not restore runs, so saved status and revisions can differ from the subsequently started Core. The shared GUI owner cache retains published provenance and unobserved execution status. Task-center and sidebar reads do not start cold Core instances. A separate activation coordinator connects execution owners with enabled schedules while the App runs. Previews do not enter the full Task model or supply revisions for management operations. Live results replace previews; late previews cannot replace live results. A failed live read retains an unconfirmed notice and retry action.
-
-When a project is not ready and no shared live connection is available, Host reads version 5 or 6 task bodies, run history and channel messages in process for the trusted local GUI. It checks the workspace binding, task identity and immutable file digests without starting Core. In this case, `manage.read(taskWatch)` returns the published disk snapshot without registering a live subscription. Callers must subscribe again when the project becomes `ready`. Pause, resume and run-now requests still wake the project through Host. Core checks revisions and returns the receipt.
-
-Host also checks schedules in process. A deleted workspace with no published schedules needs no activation retry. If enabled schedules remain, Host reports `scheduleWorkspaceMissing` and retains the published data. This status alone does not prevent idle Host shutdown.
-
-The trusted local GUI can use the `receipt` operation of `tasks.read` with the original `projectId` and `requestId` to read the task receipt for the same caller identity. Host reads the original submission and returns `submissionUnknown: true` when its outcome is still undetermined.
-
-See the [Task API](tasks.en.md#bounded-directory-and-owner-updates) for live bounded queries, owner watch, paging, stream recovery, and notification baselines. The summary pack, Tasks, receipts, and ownership references commit through one root. Publication errors must not become empty catalogs or reverse an already confirmed operation.
+Use `areal schedule list --json` and `areal schedule show <task-id> --json` to read the [Host schedule catalog](host.en.md). These commands require a running Host and never start project services. The service command group handles lifecycle operations only.
 
 ## Inspectable stop operations
 

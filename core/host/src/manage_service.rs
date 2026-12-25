@@ -96,8 +96,6 @@ const TASK_READ_OPS: &[&str] = &[
 
 const TASK_WRITE_OPS: &[&str] = &[
     "taskCreate",
-    "taskUpdate",
-    "taskRunNow",
     "taskPause",
     "taskResume",
     "taskStopRun",
@@ -107,7 +105,6 @@ const TASK_WRITE_OPS: &[&str] = &[
     "taskReply",
     "taskDraftStart",
     "taskDraftSend",
-    "taskDraftConfirm",
 ];
 
 #[derive(Default)]
@@ -1914,9 +1911,7 @@ async fn run_task_operation(
     if reading {
         return super::task_catalog::manage_read(host, &payload).await;
     }
-    if payload.get("requestId").is_none()
-        && !matches!(operation, "taskDraftStart" | "taskDraftConfirm")
-    {
+    if payload.get("requestId").is_none() && operation != "taskDraftStart" {
         payload["requestId"] = json!(uuid::Uuid::new_v4().to_string());
     }
     let mut value = super::task_catalog::native_command(host, principal, &payload).await?;

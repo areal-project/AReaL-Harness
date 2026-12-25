@@ -190,19 +190,6 @@ impl OutboundReceiver {
             notified.await;
         }
     }
-
-    #[cfg(test)]
-    pub fn try_recv(&mut self) -> Result<Outbound, mpsc::error::TryRecvError> {
-        let mut state = self.inner.state.lock().unwrap();
-        if let Some(item) = state.queue.pop_front() {
-            return Ok(item);
-        }
-        if self.inner.senders.load(Ordering::Acquire) == 0 {
-            Err(mpsc::error::TryRecvError::Disconnected)
-        } else {
-            Err(mpsc::error::TryRecvError::Empty)
-        }
-    }
 }
 
 pub(super) fn outbound_channel(capacity: usize) -> (OutboundSender, OutboundReceiver) {

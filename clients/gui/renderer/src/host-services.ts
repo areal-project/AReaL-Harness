@@ -2142,6 +2142,10 @@ export function createHostReadServices(
       id: id === "system" ? (dark ? "data-dense" : "soft-glass") : id,
     };
   };
+  const schedules: NonNullable<PlatformServices["schedules"]> = {
+    call: async (method, params) => (await client.workbench("schedules." + method, params)) as Data,
+    listen: (listener) => client.onSchedules(listener),
+  };
   const result: PlatformServices = {
     ...(desktop ?? {
       theme: async (id) => {
@@ -2242,6 +2246,9 @@ export function createHostReadServices(
         frame.flush();
         return workbench.call(name, params);
       },
+    },
+    get schedules() {
+      return client.writable("schedules.list") ? schedules : undefined;
     },
     bots: hostBots.bots,
     snapshot: async () => {

@@ -275,6 +275,13 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
             "migration" => op.receipt["migration"] = json!({"phase":"legacyPending"}),
             "intent" => op.evidence = json!({"schedulingIntentPending":true}),
             "schedule" => {
+                // 模拟首次启动前只有旧停调文件。
+                host.schedules
+                    .store
+                    .borrow()
+                    .db
+                    .execute("DELETE FROM meta WHERE key='controls'", [])
+                    .unwrap();
                 storage::write(
                     &host.home.join("host/scheduling.json"),
                     &json!({"projects":{"project":{"requestId":request}},"importedSources":[]}),

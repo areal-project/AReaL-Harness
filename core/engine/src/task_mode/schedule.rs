@@ -89,7 +89,7 @@ fn iso(value: &str) -> Result<i64> {
     }
     timestamp(parsed.timestamp())
 }
-pub(super) fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
+pub fn resolve(input: ScheduleIntent, now: i64) -> Result<ScheduleV2> {
     use ScheduleIntentRule as I;
     let rule = match input.rule {
         I::Once { at } => ScheduleRule::Once { at },

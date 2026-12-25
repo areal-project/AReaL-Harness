@@ -778,6 +778,7 @@ async fn admitted_unknown_goal_and_questions_settle_at_legacy_byte_and_receipt_c
     let created=engine.task_create("owner".into(),serde_json::from_value::<TaskCreate>(json!({"requestId":"real-capacity-task","mode":"scheduled","objective":"Hold an admitted invocation","threadId":anchor.id,"schedule":{"at":now-1,"intervalSeconds":3600},"tokenBudget":100000})).unwrap()).await.unwrap();
     let task_id = created["id"].as_str().unwrap().to_owned();
     engine.register_schedule_host(Arc::new(Host)).await.unwrap();
+    engine.advance_schedule_fixture(&task_id).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), model.0.acquire())
         .await
         .unwrap()
@@ -805,6 +806,7 @@ async fn admitted_unknown_goal_and_questions_settle_at_legacy_byte_and_receipt_c
     engine.wait(thread).await.unwrap();
     let task = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            engine.advance_schedule_fixture(&task_id).await.unwrap();
             let task = engine.task_read(&task_id).await.unwrap();
             if task.runs.last().unwrap().status == areal_protocol::tasks::RunStatus::Paused {
                 break task;
@@ -845,6 +847,7 @@ async fn admitted_unknown_goal_and_questions_settle_at_legacy_byte_and_receipt_c
         .unwrap();
     let settled = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            reopened.advance_schedule_fixture(&task_id).await.unwrap();
             let task = reopened.task_read(&task_id).await.unwrap();
             if task.runs.last().unwrap().status.terminal() {
                 break task;

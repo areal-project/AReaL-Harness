@@ -564,10 +564,8 @@ pub(super) async fn read_directory(
 }
 pub(super) fn mutation(operation: &str) -> Option<&'static str> {
     Some(match operation {
-        "taskDraftStart" | "taskDraftSend" | "taskDraftConfirm" => "areal/task/draft",
+        "taskDraftStart" | "taskDraftSend" => "areal/task/draft",
         "taskCreate" => "areal/task/create",
-        "taskUpdate" => "areal/task/update",
-        "taskRunNow" => "areal/task/runNow",
         "taskPause" => "areal/task/pause",
         "taskResume" => "areal/task/resume",
         "taskCancel" => "areal/task/cancel",
@@ -620,12 +618,10 @@ fn mutation_params(operation: &str, mut params: Value) -> Result<Value> {
         };
     }
     match operation {
-        "taskDraftStart" | "taskDraftSend" | "taskDraftConfirm" => {
+        "taskDraftStart" | "taskDraftSend" => {
             normalized!(areal_protocol::tasks::TaskDraftRequest)
         }
         "taskCreate" => normalized!(areal_protocol::tasks::TaskCreate),
-        "taskUpdate" => normalized!(areal_protocol::tasks::TaskUpdate),
-        "taskRunNow" => normalized!(areal_protocol::tasks::TaskRunNow),
         "taskReply" => normalized!(areal_protocol::tasks::ChannelReply),
         _ => normalized!(areal_protocol::tasks::TaskControl),
     }
@@ -701,10 +697,29 @@ fn task_thread_cwd(
     Ok((cwd, false))
 }
 
+// 通用控制方法仍服务于普通 Task。迁移前后的定时任务 ID 都不能先唤醒 Core 再拒绝。
+pub(super) fn require_core_task(host: &Host, project: &str, params: &Value) -> Result<()> {
+    let Some(id) = params["taskId"].as_str() else {
+        return Ok(());
+    };
+    // 过渡：到 0.2.0 删，旧 ID 仅用于阻止迁移前的迟到控制请求。
+    let scheduled=host.schedules.store.borrow().db.query_row(
+      "SELECT EXISTS(SELECT 1 FROM scheduled_tasks WHERE logical_project_id=?1 AND
+       (task_id=?2 OR task_id IN (SELECT new_id FROM migration_id_map WHERE kind='task' AND legacy_id=?2)))",
+      [project,id],|row|row.get::<_,bool>(0))?;
+    ensure!(!scheduled, "use Host schedules");
+    Ok(())
+}
+
 pub(super) async fn command(host: &Rc<Host>, params: &Value) -> Result<Value> {
     let operation = params["operation"].as_str().context("INVALID_PARAMS")?;
     let method = mutation(operation).context("INVALID_PARAMS")?;
+    ensure!(
+        operation != "taskCreate" || params["mode"] != "scheduled",
+        "use Host schedules"
+    );
     let project = resolve_project(host, params).await?;
+    require_core_task(host, &project, params)?;
     ensure_project(host, &project).await?;
     let mut native = params.clone();
     if method == "areal/task/draft" {
@@ -805,26 +820,13 @@ pub(super) async fn native_command(
     params: &Value,
 ) -> Result<Value> {
     let mut bound = params.clone();
-    if bound["requestId"].is_null() {
-        match bound["operation"].as_str() {
-            Some("taskDraftStart") => bound["requestId"] = bound["draftId"].clone(),
-            Some("taskDraftConfirm") => {
-                let thread = bound["threadId"].as_str().context("INVALID_PARAMS")?;
-                let turn = bound["turnId"].as_str().context("INVALID_PARAMS")?;
-                let hex = storage::digest(
-                    format!("AREAL_TASK_DRAFT_V1:{thread}:draft-confirm:{turn}").as_bytes(),
-                );
-                bound["requestId"] = json!(format!(
-                    "{}-{}-4{}-a{}-{}",
-                    &hex[..8],
-                    &hex[8..12],
-                    &hex[13..16],
-                    &hex[17..20],
-                    &hex[20..32]
-                ));
-            }
-            _ => {}
-        }
+    ensure!(
+        mutation(params["operation"].as_str().context("INVALID_PARAMS")?).is_some()
+            && !(params["operation"] == "taskCreate" && params["mode"] == "scheduled"),
+        "use Host schedules"
+    );
+    if bound["requestId"].is_null() && bound["operation"] == "taskDraftStart" {
+        bound["requestId"] = bound["draftId"].clone();
     }
     let project = resolve_project(host, &bound).await?;
     if bound["operation"] == "taskDraftStart" {
@@ -860,6 +862,7 @@ pub(super) async fn native_command(
         bail!("SUBMISSION_UNKNOWN");
     }
     host.admission()?;
+    require_core_task(host, &project, params)?;
     snapshot["pending"].as_array_mut().unwrap().push(json!({"requestId":request,"operationId":request,"method":method,"params":params,"semanticDigest":digest}));
     host.journal.native_replace(&scope, revision, snapshot)?;
     let result = command(host, params).await;

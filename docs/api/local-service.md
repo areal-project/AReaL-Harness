@@ -61,28 +61,9 @@ target/debug/areal web --json
 
 原生父连接协商 `surfaceV2` 后，NSH 模式 A 从客户端进程持有的只读回环快照加载。关闭最后一个视图或父连接断开即停止提供资源，重连后新文档绑定新连接的 Host 端口。普通 Web 仍使用 Host 内快照，Electron 沿用包内协议。详见[模式 A](../api/host.md#模式-a-独立管理页)。
 
-## 已发布任务目录预览
+## 定时任务
 
-可信本机调用方可以先读取已发布的定时任务目录，再连接原执行 Core 更新实时状态：
-
-```sh
-areal service task-catalog --workspace /absolute/workspace \
-  --data-dir /absolute/state --limit 30 --json
-```
-
-该命令不启动 Engine、Runtime、模型或插件，不恢复运行状态、不迁移旧格式，也不重放操作。它验证规范工作区、数据目录和 `service-workspace` 绑定，版本 6 由 Core 读取同一份原子发布根及其哈希校验的不可变定时摘要包，不读取热 Task 或运行历史。版本 5 的升级发现保留原可信热文件读取路径，再投影为相同的有界摘要；这一首次读取仍受热状态大小影响。入口仅供可信本机用户使用，不向 HTTP/WS 或受限 Thread principal 开放；`--source-thread-id` 是来源筛选，不是授权参数。
-
-响应包含 `version: 2`、`target: {workspace, dataDir, instanceId}`、`source: "published"`、`executionState: "unobserved"` 和 `catalog`。`catalog.kind` 为 `snapshot` 时包含 `rootDigest`、`data: TaskDirectoryRow[]` 和 `hasMore`；绑定有效但根不存在时为 `empty`，只表示尚未观察到已发布目录。未绑定、版本 1–4 的旧格式或版本 5 超出 32 MiB 热状态读取预算时返回 `requiresCore`，其 `reason` 分别为 `unbound`、`legacyFormat` 或 `readBudgetExceeded`。损坏、未知格式、身份不符和读取错误不返回空目录。`--limit` 默认为 30，范围 1–1024；只列定时任务，先按来源筛选并排除已结算的删除任务，再按任务 ID 排序截断；仍有非终态 Run 或未结算 worker 的删除任务保留。同一次读取只使用一份根，不拼接不同发布版本。
-
-已发布目录不证明执行活性、完整存储可恢复或某个未知提交已成功。它不运行恢复逻辑，保存的运行状态和修订可能与随后启动的 Core 不同。GUI 的共享 owner 缓存保留已发布来源与执行状态未观察标记。任务中心和侧栏的读取不启动冷 Core；独立激活协调器在 App 运行期间为启用安排连接其执行 owner。预览不写入完整 Task 模型、不提供管理操作的修订。实时结果覆盖预览，迟到预览不能覆盖实时结果；实时读取失败保留未确认提示和重试入口。
-
-当项目尚未就绪且没有可复用的实时连接时，Host 在进程内为可信本机 GUI 读取版本 5 或 6 的任务正文、运行历史和频道消息。读取会校验工作区绑定、任务身份和不可变文件摘要，不启动 Core。此时 `manage.read(taskWatch)` 只返回磁盘上已发布的快照，不注册实时订阅。项目进入 `ready` 后，调用方须重新订阅。暂停、恢复、立即运行等操作由 Host 按原流程唤醒项目，Core 核对修订并返回回执。
-
-Host 也在进程内检查定时目录。工作区已删除且没有已发布计划时，不重试激活。仍有启用计划时，Host 报告 `scheduleWorkspaceMissing`，保留已发布内容。该状态本身不阻止 Host 闲置退出。
-
-实时有界目录和 owner watch 的参数、分页、断流恢复及通知基线见 [Task API](tasks.md#轻量目录与-owner-更新)。摘要包与 Task、收据和归属引用由同一个根提交，发布失败不能转成空目录或推翻已经确认的原操作。
-
-可信本机 GUI 可以用 `tasks.read` 的 `receipt` 操作，带原 `projectId` 和 `requestId` 查询同一调用身份的任务回执。Host 只读取原提交，结果尚不明确时返回 `submissionUnknown: true`。
+用 `areal schedule list --json` 和 `areal schedule show <任务 ID> --json` 读取 [Host 定时任务目录](host.md)。这两个命令要求 Host 已运行，读取不启动项目服务。服务命令组只负责生命周期操作。
 
 ## 可核查的停止操作
 

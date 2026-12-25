@@ -1,3 +1,11 @@
+import {
+  type ScheduleApi,
+  scheduleRow,
+  scheduleMutation,
+  scheduleProjectId,
+  scheduleTarget,
+  scheduleTitle,
+} from "./task-center/scheduleClient.js";
 import { UiMessageError } from "./i18n/uiMessage.js";
 import { currentErrorText } from "./errors/currentErrorText.js";
 import {
@@ -12,11 +20,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch,
   Textarea,
 } from "@areal/ui-web";
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+
 import { useI18n, type MessageId } from "./i18n/IntlProvider.js";
 import {
   scheduleChanged,
@@ -27,7 +34,6 @@ import {
   type Unit,
 } from "./scheduleText.js";
 import type { Action, Data } from "./services.js";
-import { sortReasoningEfforts } from "./lib/draftModelSelection.js";
 
 class ScheduleReadbackError extends AggregateError {}
 
@@ -40,48 +46,28 @@ const weekdayIds: MessageId[] = [
   "operations.schedules.saturday",
   "operations.schedules.sunday",
 ];
-const effortIds: Record<string, MessageId> = {
-  none: "chat.composer.effort.none",
-  minimal: "chat.composer.effort.minimal",
-  low: "chat.composer.effort.low",
-  medium: "chat.composer.effort.medium",
-  high: "chat.composer.effort.high",
-  xhigh: "chat.composer.effort.xhigh",
-  max: "chat.composer.effort.max",
-};
-type CatalogModel = {
-  providerId: string | null;
-  modelId: string;
-  displayName: string;
-  available: boolean;
-  isDefault: boolean;
-  parameters?: { reasoningEffort?: string | null };
-  reasoningEffortOptions: string[];
-};
-const modelKey = (model: { providerId: string | null; modelId: string }) =>
-  JSON.stringify([model.providerId, model.modelId]);
-
 /** 创建与编辑共用的表单值；model 为 null 表示跟随当前默认模型。 */
 export type ScheduledTaskValues = {
+  projectId?: string;
   objective: string;
   scheduleV2?: NonNullable<ReturnType<typeof scheduleIntent>>;
-  delivery: "thread" | "newThread";
-  model: { providerId: string; modelId: string } | null;
-  reasoningEffort: string | null;
+  delivery?: "thread" | "newThread";
+  model?: { providerId: string; modelId: string } | null;
+  reasoningEffort?: string | null;
 };
 
-/** 定时页新建、编辑任务共用的弹框：模型与工作区始终可见，推理强度与投递方式收进“高级”。 */
+/** 仅新建时允许选择项目。编辑不能改变执行边界。 */
 export function ScheduledTaskDialog({
   task,
-  project,
+  projects,
   initialObjective = "",
   initialError,
-  action,
   onClose,
   onSubmit,
 }: {
   task?: Data;
-  project?: Data;
+
+  projects: Data[];
   initialObjective?: string;
   initialError?: UiMessageError;
   action: Action;
@@ -90,62 +76,15 @@ export function ScheduledTaskDialog({
 }) {
   const { t } = useI18n();
   const editing = !!task;
+  const [projectId, setProjectId] = useState<string>(task?.projectId ?? "global_internal");
   const [form, setForm] = useState<ScheduleForm>(() =>
     task
       ? scheduleForm(task)
       : { ...scheduleForm({}), objective: initialObjective, repeat: "daily" },
   );
   const [initialForm] = useState(form);
-  const [advanced, setAdvanced] = useState(false);
-  const [models, setModels] = useState<CatalogModel[] | null>(null);
-  const [catalogFailed, setCatalogFailed] = useState(false);
-  const [model, setModel] = useState<string>(() => (task?.model ? modelKey(task.model) : ""));
-  const [effort, setEffort] = useState<string>(task?.parameters?.reasoningEffort ?? "default");
-  const [newThread, setNewThread] = useState(editing && task.delivery !== "thread");
   const [saving, setSaving] = useState(false),
     [error, setError] = useState(() => (initialError ? currentErrorText(initialError) : ""));
-  useEffect(() => {
-    let live = true;
-    setModels(null);
-    setCatalogFailed(false);
-    void action("projectless", { operation: "catalog" })
-      .then((value) => {
-        if (!live) return;
-        const catalog = value as Data;
-        const data = ((catalog?.models ?? []) as CatalogModel[]).filter(
-          (entry) => entry.available && entry.providerId,
-        );
-        setModels(data);
-        // 定时任务显式绑定模型：新建（或未绑定模型的旧任务）按上次受理模型 > 首个可用模型预填，不再跟随全局默认。
-        if (!task?.model) {
-          const last = catalog?.lastAcceptedModel;
-          const remembered = last
-            ? data.find(
-                (entry) =>
-                  entry.providerId === last.model?.providerId && entry.modelId === last.modelId,
-              )
-            : undefined;
-          const initial = remembered ?? data[0];
-          if (initial) {
-            setModel(modelKey(initial));
-            setEffort(
-              (remembered ? last?.reasoningEffort : undefined) ??
-                initial.parameters?.reasoningEffort ??
-                "default",
-            );
-          }
-        }
-      })
-      .catch(() => {
-        if (!live) return;
-        setCatalogFailed(true);
-        setModels([]);
-      });
-    return () => {
-      live = false;
-    };
-  }, [action, task]);
-  const selected = models?.find((entry) => modelKey(entry) === model);
   const set = (patch: Partial<ScheduleForm>) => setForm((value) => ({ ...value, ...patch }));
   const needsTime = form.repeat === "daily" || form.repeat === "weekly";
   const missingTime = needsTime && !form.time;
@@ -157,23 +96,17 @@ export function ScheduledTaskDialog({
       setError(t("operations.schedules.invalidEdit"));
       return;
     }
-    if (!selected?.providerId) {
-      setAdvanced(true);
-      setError(t("operations.schedules.modelRequired"));
-      return;
-    }
     setSaving(true);
     setError("");
     try {
+      const target = projects.find((p) => p.id === projectId && scheduleTarget(p));
+      if (!target && projectId !== "global_internal")
+        throw new UiMessageError({ id: "errors.scheduleIdentity" });
       await onSubmit(
         {
+          projectId: target ? scheduleProjectId(target) : "global_internal",
           objective,
           scheduleV2,
-          delivery: newThread ? "newThread" : "thread",
-          model: selected?.providerId
-            ? { providerId: selected.providerId, modelId: selected.modelId }
-            : null,
-          reasoningEffort: selected && effort !== "default" ? effort : null,
         },
         task,
       );
@@ -198,7 +131,6 @@ export function ScheduledTaskDialog({
     ["weekly", "operations.schedules.repeatWeekly"],
     ["once", "operations.schedules.repeatOnce"],
   ];
-  const effortName = (value: string) => (effortIds[value] ? t(effortIds[value]) : value);
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent size="sm" data-scheduled-edit={task?.id ?? "new"}>
@@ -206,9 +138,27 @@ export function ScheduledTaskDialog({
           <DialogTitle>
             {t(editing ? "operations.schedules.editTitle" : "operations.schedules.newLabel")}
           </DialogTitle>
-          <div className="text-ui-sm text-foreground-subtle break-words">
-            {project && !project.projectless ? project.root : t("operations.schedules.projectless")}
-          </div>
+          <Select
+            value={projectId}
+            disabled={editing || saving}
+            onValueChange={(value) => value && setProjectId(value)}
+          >
+            <SelectTrigger aria-label={t("operations.schedules.scope")}>
+              <SelectValue>
+                {(id: string) =>
+                  projects.find((p) => p.id === id)?.name ?? t("operations.schedules.global")
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="global_internal">{t("operations.schedules.global")}</SelectItem>
+              {projects.filter(scheduleTarget).map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name ?? p.root}
+                </SelectItem>
+              ))}
+            </SelectContent>{" "}
+          </Select>
           <Textarea
             id="scheduled-edit-objective"
             aria-label={t("operations.schedules.objective")}
@@ -219,45 +169,6 @@ export function ScheduledTaskDialog({
             onChange={(event) => set({ objective: event.target.value })}
           />
           <div className="scheduled-edit-group">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-              <span id="scheduled-edit-model">{t("operations.schedules.model")}</span>
-              <Select
-                value={model}
-                disabled={!models?.length || saving}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  setModel(value);
-                  setEffort("default");
-                }}
-              >
-                <SelectTrigger aria-labelledby="scheduled-edit-model">
-                  <SelectValue>
-                    {(value: string) =>
-                      models?.find((entry) => modelKey(entry) === value)?.displayName ||
-                      t("operations.schedules.chooseModel")
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {(models ?? []).map((entry) => (
-                    <SelectItem key={modelKey(entry)} value={modelKey(entry)}>
-                      {entry.displayName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {!selected && (
-              <div role="status" className="text-ui-sm">
-                {models === null
-                  ? t("operations.schedules.reading")
-                  : catalogFailed
-                    ? t("operations.schedules.catalogFailed")
-                    : models.length
-                      ? t("operations.schedules.modelRequired")
-                      : t("chat.composer.noModelsGuidance")}
-              </div>
-            )}
             <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
               <span id="scheduled-edit-repeat">{t("operations.schedules.repeat")}</span>
               <Select
@@ -381,57 +292,6 @@ export function ScheduledTaskDialog({
               </label>
             )}
           </div>
-          <div>
-            <Button
-              size="sm"
-              variant="ghost-subtle"
-              aria-expanded={advanced}
-              aria-controls="scheduled-edit-advanced"
-              onClick={() => setAdvanced(!advanced)}
-            >
-              <span>{t("operations.schedules.advanced")}</span>
-              <ChevronDown
-                className={
-                  advanced
-                    ? "size-3.5 rotate-180 transition-transform"
-                    : "size-3.5 transition-transform"
-                }
-                aria-hidden="true"
-              />
-            </Button>
-          </div>
-          {advanced && (
-            <div id="scheduled-edit-advanced" className="scheduled-edit-group">
-              {!!selected?.reasoningEffortOptions.length && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                  <span id="scheduled-edit-effort">{t("operations.schedules.effort")}</span>
-                  <Select value={effort} onValueChange={(value) => value && setEffort(value)}>
-                    <SelectTrigger aria-labelledby="scheduled-edit-effort">
-                      <SelectValue>
-                        {(value: string) =>
-                          value === "default"
-                            ? t("chat.composer.serviceDefault")
-                            : effortName(value)
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="default">{t("chat.composer.serviceDefault")}</SelectItem>
-                      {sortReasoningEfforts(selected.reasoningEffortOptions).map((option) => (
-                        <SelectItem key={option} value={option}>
-                          {effortName(option)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <label className="flex flex-wrap items-center justify-between gap-2 text-ui-sm">
-                <span>{t("operations.schedules.newThreadEachRun")}</span>
-                <Switch checked={newThread} onCheckedChange={setNewThread} />
-              </label>
-            </div>
-          )}
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
             <Button variant="secondary" shape="pill" disabled={saving} onClick={onClose}>
@@ -440,7 +300,7 @@ export function ScheduledTaskDialog({
             <Button
               shape="pill"
               variant="default"
-              disabled={saving || missingTime || !form.objective.trim() || !selected?.providerId}
+              disabled={saving || missingTime || !form.objective.trim()}
               onClick={() => void save()}
             >
               {saving
@@ -456,12 +316,14 @@ export function ScheduledTaskDialog({
 
 /** 编辑已有任务：只提交改动过的字段，版本冲突时载入最新内容让用户重试。 */
 export function ScheduledTaskEditDialog({
+  schedules,
   task,
   project,
   action,
   onClose,
   onChanged,
 }: {
+  schedules: ScheduleApi;
   task: Data;
   project: Data;
   action: Action;
@@ -476,53 +338,34 @@ export function ScheduledTaskEditDialog({
       key={base.revision}
       task={base}
       initialError={conflict}
-      project={project}
+      projects={[project]}
       action={action}
       onClose={onClose}
       onSubmit={async (values) => {
-        const modelChanged =
-          values.model?.providerId !== base.model?.providerId ||
-          values.model?.modelId !== base.model?.modelId ||
-          values.reasoningEffort !== (base.parameters?.reasoningEffort ?? null);
-        const changes = {
-          ...(values.objective !== (base.objective ?? "").trim()
-            ? { objective: values.objective }
-            : {}),
-          ...(values.scheduleV2 ? { scheduleV2: values.scheduleV2 } : {}),
-          ...(values.delivery !== (base.delivery ?? "newThread")
-            ? { delivery: values.delivery }
-            : {}),
-          ...(modelChanged && values.model
-            ? {
-                model: values.model,
-                parameters: modelParameters(values.reasoningEffort),
-              }
-            : {}),
-        };
-        if (!Object.keys(changes).length) return;
-        const target = {
-          projectId: project.id,
-          ...(task.executionProjectId ? { executionProjectId: task.executionProjectId } : {}),
-          taskId: base.id,
-        };
+        if (values.objective === (base.objective ?? "").trim() && !values.scheduleV2) return;
+        const target = { taskId: base.id };
         try {
-          const result = await action("manage", {
+          const result = await scheduleMutation(schedules, "edit", {
             ...target,
-            operation: "taskUpdate",
+            requestId: crypto.randomUUID(),
             expectedRevision: base.revision,
-            ...changes,
+            title: scheduleTitle(base.title, values.objective),
+            objective: values.objective,
+            ...(values.scheduleV2 ? { schedule: values.scheduleV2 } : {}),
           });
-          if (result && "id" in result && result.id === base.id) onChanged?.(result as Data);
+          if (result.status !== "completed") throw new Error(result.error);
+          if (onChanged)
+            onChanged(scheduleRow((await schedules.call("read", target)).task, [project]));
           window.dispatchEvent(
             new CustomEvent("areal-scheduled-tasks-changed", { detail: project.id }),
           );
         } catch (cause) {
-          const latest = await action("manage", {
-            ...target,
-            operation: "task",
-          }).catch((failure) => {
-            throw new ScheduleReadbackError([cause, failure]);
-          });
+          const latest = await schedules
+            .call("read", target)
+            .then((value) => scheduleRow(value.task, [project]))
+            .catch((failure) => {
+              throw new ScheduleReadbackError([cause, failure]);
+            });
           if (latest && latest.revision !== base.revision) {
             // 版本变化会重建表单，新表单也需要显示这次冲突。
             const conflict = new UiMessageError({ id: "operations.schedules.conflict" });
@@ -534,9 +377,4 @@ export function ScheduledTaskEditDialog({
       }}
     />
   );
-}
-
-/** Core 的 ModelParameters 要求列出可空字段；只固定推理强度。 */
-export function modelParameters(reasoningEffort: string | null) {
-  return { temperature: null, maxOutputTokens: null, reasoningEffort };
 }

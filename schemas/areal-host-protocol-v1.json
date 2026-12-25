@@ -63817,6 +63817,2186 @@
           "state": "unknown"
         }
       ]
+    },
+    "ScheduleRunRecord": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "scheduledAt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completedAt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "status",
+        "scheduledAt",
+        "cancelRequested",
+        "trigger",
+        "threadId",
+        "completedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleRecord": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "scopeKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "schedule": {
+          "$ref": "#/$defs/WorkbenchDirectoryScheduleDefinition"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "nextRunAt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "healthState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "healthReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "importBlocked": {
+          "type": "boolean"
+        },
+        "sourceThreadId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokenBudget": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxActiveSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokensUsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reservedTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "remainingBudget": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleRunRecord"
+          }
+        },
+        "deleteRequested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "taskId",
+        "scopeKind",
+        "projectId",
+        "revision",
+        "title",
+        "objective",
+        "schedule",
+        "paused",
+        "nextRunAt",
+        "healthState",
+        "healthReason",
+        "importBlocked",
+        "threadId",
+        "tokenBudget",
+        "maxTurns",
+        "maxActiveSeconds",
+        "tokensUsed",
+        "reservedTokens",
+        "remainingBudget",
+        "runs",
+        "deleteRequested"
+      ],
+      "additionalProperties": false
+    },
+    "SchedulesListParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "SchedulesListResult": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleRecord"
+          }
+        },
+        "streamSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "viewEpoch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "subscriptionId": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "projectId",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "tasks",
+        "streamSeq",
+        "viewEpoch",
+        "subscriptionId",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "tasks": [],
+          "streamSeq": 0,
+          "viewEpoch": "v",
+          "subscriptionId": "",
+          "warnings": []
+        }
+      ]
+    },
+    "LocalSchedulesListRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.list"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesListParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.list",
+          "params": {}
+        }
+      ]
+    },
+    "WorkbenchSchedulesListRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.list"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesListParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.list",
+          "params": {}
+        }
+      ]
+    },
+    "SchedulesReadParams": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t"
+        }
+      ]
+    },
+    "SchedulesReadResult": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/ScheduleRecord"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "task": {
+            "taskId": "t",
+            "scopeKind": "global_internal",
+            "projectId": null,
+            "revision": 1,
+            "title": "t",
+            "objective": "o",
+            "schedule": {
+              "version": 1,
+              "rule": {
+                "kind": "once",
+                "at": 2000000000
+              },
+              "misfire": {
+                "kind": "coalesce"
+              },
+              "overlap": "skip"
+            },
+            "paused": false,
+            "nextRunAt": null,
+            "healthState": "healthy",
+            "healthReason": null,
+            "importBlocked": false,
+            "threadId": null,
+            "tokenBudget": 100,
+            "maxTurns": 1,
+            "maxActiveSeconds": 10,
+            "tokensUsed": 0,
+            "reservedTokens": 0,
+            "remainingBudget": 100,
+            "runs": [],
+            "deleteRequested": false
+          }
+        }
+      ]
+    },
+    "LocalSchedulesReadRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.read"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesReadParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.read",
+          "params": {
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesReadRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.read"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesReadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.read",
+          "params": {
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "SchedulesSubscribeParams": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "SchedulesSubscribeResult": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleRecord"
+          }
+        },
+        "streamSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "viewEpoch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "subscriptionId": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "projectId",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "tasks",
+        "streamSeq",
+        "viewEpoch",
+        "subscriptionId",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "tasks": [],
+          "streamSeq": 0,
+          "viewEpoch": "v",
+          "subscriptionId": "",
+          "warnings": []
+        }
+      ]
+    },
+    "LocalSchedulesSubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.subscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesSubscribeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.subscribe",
+          "params": {}
+        }
+      ]
+    },
+    "WorkbenchSchedulesSubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.subscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesSubscribeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.subscribe",
+          "params": {}
+        }
+      ]
+    },
+    "SchedulesUnsubscribeParams": {
+      "type": "object",
+      "properties": {
+        "subscriptionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "subscriptionId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "subscriptionId": "s"
+        }
+      ]
+    },
+    "SchedulesUnsubscribeResult": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "closed"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "closed": true
+        }
+      ]
+    },
+    "LocalSchedulesUnsubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.unsubscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesUnsubscribeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.unsubscribe",
+          "params": {
+            "subscriptionId": "s"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesUnsubscribeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.unsubscribe"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesUnsubscribeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.unsubscribe",
+          "params": {
+            "subscriptionId": "s"
+          }
+        }
+      ]
+    },
+    "SchedulesCreateParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scopeKind": {
+          "type": "string",
+          "enum": [
+            "global_internal",
+            "project"
+          ]
+        },
+        "schedule": {
+          "$ref": "#/$defs/WorkbenchManageInputScheduleDefinition"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "scopeKind",
+        "schedule",
+        "title",
+        "objective"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "scopeKind": "global_internal",
+          "schedule": {
+            "version": 1,
+            "rule": {
+              "kind": "once",
+              "at": 2000000000
+            },
+            "misfire": {
+              "kind": "coalesce"
+            },
+            "overlap": "skip"
+          },
+          "title": "t",
+          "objective": "o"
+        }
+      ]
+    },
+    "SchedulesCreateResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesCreateRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.create"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesCreateParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.create",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "scopeKind": "global_internal",
+            "schedule": {
+              "version": 1,
+              "rule": {
+                "kind": "once",
+                "at": 2000000000
+              },
+              "misfire": {
+                "kind": "coalesce"
+              },
+              "overlap": "skip"
+            },
+            "title": "t",
+            "objective": "o"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesCreateRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.create"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesCreateParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.create",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "scopeKind": "global_internal",
+            "schedule": {
+              "version": 1,
+              "rule": {
+                "kind": "once",
+                "at": 2000000000
+              },
+              "misfire": {
+                "kind": "coalesce"
+              },
+              "overlap": "skip"
+            },
+            "title": "t",
+            "objective": "o"
+          }
+        }
+      ]
+    },
+    "SchedulesEditParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schedule": {
+          "$ref": "#/$defs/WorkbenchManageInputScheduleDefinition"
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId",
+        "title",
+        "objective"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t",
+          "title": "t",
+          "objective": "o"
+        }
+      ]
+    },
+    "SchedulesEditResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesEditRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.edit"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesEditParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.edit",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t",
+            "title": "t",
+            "objective": "o"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesEditRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.edit"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesEditParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.edit",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t",
+            "title": "t",
+            "objective": "o"
+          }
+        }
+      ]
+    },
+    "SchedulesPauseParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t"
+        }
+      ]
+    },
+    "SchedulesPauseResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesPauseRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.pause"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesPauseParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.pause",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesPauseRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.pause"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesPauseParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.pause",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "SchedulesResumeParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t"
+        }
+      ]
+    },
+    "SchedulesResumeResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesResumeRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.resume"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesResumeParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.resume",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesResumeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.resume"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesResumeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.resume",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "SchedulesRunNowParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t"
+        }
+      ]
+    },
+    "SchedulesRunNowResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesRunNowRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.runNow"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesRunNowParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.runNow",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesRunNowRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.runNow"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesRunNowParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.runNow",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "SchedulesStopParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRunId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId",
+        "expectedRunId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t",
+          "expectedRunId": "u"
+        }
+      ]
+    },
+    "SchedulesStopResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesStopRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.stop"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesStopParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.stop",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t",
+            "expectedRunId": "u"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesStopRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.stop"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesStopParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.stop",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t",
+            "expectedRunId": "u"
+          }
+        }
+      ]
+    },
+    "SchedulesDeleteParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "requestId",
+        "expectedRevision",
+        "taskId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "requestId": "r",
+          "expectedRevision": 0,
+          "taskId": "t"
+        }
+      ]
+    },
+    "SchedulesDeleteResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesDeleteRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.delete"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesDeleteParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.delete",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesDeleteRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.delete"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesDeleteParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.delete",
+          "params": {
+            "requestId": "r",
+            "expectedRevision": 0,
+            "taskId": "t"
+          }
+        }
+      ]
+    },
+    "SchedulesReceiptParams": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "method",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "method": "create",
+          "requestId": "r"
+        }
+      ]
+    },
+    "SchedulesReceiptResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "status"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "status": "completed",
+          "revision": 1
+        }
+      ]
+    },
+    "LocalSchedulesReceiptRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.receipt"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesReceiptParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.receipt",
+          "params": {
+            "method": "create",
+            "requestId": "r"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesReceiptRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.receipt"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesReceiptParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.receipt",
+          "params": {
+            "method": "create",
+            "requestId": "r"
+          }
+        }
+      ]
+    },
+    "LocalSchedulesChanged": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.changed"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "schedules.changed"
+            },
+            "subscriptionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "viewEpoch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "streamSeq": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "prevStreamSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "event",
+            "subscriptionId",
+            "viewEpoch",
+            "streamSeq",
+            "prevStreamSeq"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "method": "schedules.changed",
+          "params": {
+            "event": "schedules.changed",
+            "subscriptionId": "s",
+            "viewEpoch": "e",
+            "streamSeq": 1,
+            "prevStreamSeq": 0
+          }
+        }
+      ]
+    },
+    "SchedulesRunHistoryParams": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskId",
+        "runId"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "runId": "r"
+        }
+      ]
+    },
+    "SchedulesRunHistoryResult": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "taskId",
+        "runId",
+        "messages"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "taskId": "t",
+          "runId": "r",
+          "messages": [
+            "Hello"
+          ]
+        }
+      ]
+    },
+    "LocalSchedulesRunHistoryRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.runHistory"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesRunHistoryParams"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "version": 1,
+          "id": "fixture",
+          "method": "schedules.runHistory",
+          "params": {
+            "taskId": "t",
+            "runId": "r"
+          }
+        }
+      ]
+    },
+    "WorkbenchSchedulesRunHistoryRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "method": {
+          "type": "string",
+          "const": "schedules.runHistory"
+        },
+        "params": {
+          "$ref": "#/$defs/SchedulesRunHistoryParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "fixture",
+          "method": "schedules.runHistory",
+          "params": {
+            "taskId": "t",
+            "runId": "r"
+          }
+        }
+      ]
     }
   },
   "x-current": {
@@ -64319,6 +66499,84 @@
           "request": "#/$defs/LocalSetupReceiptRequest",
           "result": "#/$defs/LocalSetupReceiptResult",
           "source": "core/host/src/migration/setup.rs"
+        },
+        "schedules.list": {
+          "request": "#/$defs/LocalSchedulesListRequest",
+          "result": "#/$defs/SchedulesListResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.read": {
+          "request": "#/$defs/LocalSchedulesReadRequest",
+          "result": "#/$defs/SchedulesReadResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.subscribe": {
+          "request": "#/$defs/LocalSchedulesSubscribeRequest",
+          "result": "#/$defs/SchedulesSubscribeResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.unsubscribe": {
+          "request": "#/$defs/LocalSchedulesUnsubscribeRequest",
+          "result": "#/$defs/SchedulesUnsubscribeResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.create": {
+          "request": "#/$defs/LocalSchedulesCreateRequest",
+          "result": "#/$defs/SchedulesCreateResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.edit": {
+          "request": "#/$defs/LocalSchedulesEditRequest",
+          "result": "#/$defs/SchedulesEditResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.pause": {
+          "request": "#/$defs/LocalSchedulesPauseRequest",
+          "result": "#/$defs/SchedulesPauseResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.resume": {
+          "request": "#/$defs/LocalSchedulesResumeRequest",
+          "result": "#/$defs/SchedulesResumeResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.runNow": {
+          "request": "#/$defs/LocalSchedulesRunNowRequest",
+          "result": "#/$defs/SchedulesRunNowResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.stop": {
+          "request": "#/$defs/LocalSchedulesStopRequest",
+          "result": "#/$defs/SchedulesStopResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.delete": {
+          "request": "#/$defs/LocalSchedulesDeleteRequest",
+          "result": "#/$defs/SchedulesDeleteResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.receipt": {
+          "request": "#/$defs/LocalSchedulesReceiptRequest",
+          "result": "#/$defs/SchedulesReceiptResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
+        },
+        "schedules.runHistory": {
+          "request": "#/$defs/LocalSchedulesRunHistoryRequest",
+          "result": "#/$defs/SchedulesRunHistoryResult",
+          "source": "core/host/src/server.rs",
+          "x-owner": "host"
         }
       },
       "framing": {
@@ -64354,6 +66612,11 @@
         },
         "browser.native.exec": {
           "schema": "#/$defs/BrowserNativeExec",
+          "direction": "hostToClient",
+          "x-owner": "host"
+        },
+        "schedules.changed": {
+          "schema": "#/$defs/LocalSchedulesChanged",
           "direction": "hostToClient",
           "x-owner": "host"
         }
@@ -64833,6 +67096,110 @@
           "request": "#/$defs/RemoteProjectModelsPageRequest",
           "result": "#/$defs/RemoteProjectModelsPageResult",
           "source": "core/host/src/gateway/adapter.rs"
+        },
+        "schedules.list": {
+          "request": "#/$defs/WorkbenchSchedulesListRequest",
+          "result": "#/$defs/SchedulesListResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
+        },
+        "schedules.read": {
+          "request": "#/$defs/WorkbenchSchedulesReadRequest",
+          "result": "#/$defs/SchedulesReadResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
+        },
+        "schedules.subscribe": {
+          "request": "#/$defs/WorkbenchSchedulesSubscribeRequest",
+          "result": "#/$defs/SchedulesSubscribeResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
+        },
+        "schedules.unsubscribe": {
+          "request": "#/$defs/WorkbenchSchedulesUnsubscribeRequest",
+          "result": "#/$defs/SchedulesUnsubscribeResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
+        },
+        "schedules.create": {
+          "request": "#/$defs/WorkbenchSchedulesCreateRequest",
+          "result": "#/$defs/SchedulesCreateResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.edit": {
+          "request": "#/$defs/WorkbenchSchedulesEditRequest",
+          "result": "#/$defs/SchedulesEditResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.pause": {
+          "request": "#/$defs/WorkbenchSchedulesPauseRequest",
+          "result": "#/$defs/SchedulesPauseResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.resume": {
+          "request": "#/$defs/WorkbenchSchedulesResumeRequest",
+          "result": "#/$defs/SchedulesResumeResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.runNow": {
+          "request": "#/$defs/WorkbenchSchedulesRunNowRequest",
+          "result": "#/$defs/SchedulesRunNowResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.stop": {
+          "request": "#/$defs/WorkbenchSchedulesStopRequest",
+          "result": "#/$defs/SchedulesStopResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.delete": {
+          "request": "#/$defs/WorkbenchSchedulesDeleteRequest",
+          "result": "#/$defs/SchedulesDeleteResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "mutation"
+        },
+        "schedules.receipt": {
+          "request": "#/$defs/WorkbenchSchedulesReceiptRequest",
+          "result": "#/$defs/SchedulesReceiptResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
+        },
+        "schedules.runHistory": {
+          "request": "#/$defs/WorkbenchSchedulesRunHistoryRequest",
+          "result": "#/$defs/SchedulesRunHistoryResult",
+          "source": "core/host/src/server.rs",
+          "capability": "gui-write-v1",
+          "x-owner": "workbench",
+          "x-lane": "query"
         }
       },
       "hello": "#/$defs/RemoteHello",
@@ -65130,7 +67497,8 @@
         "session.invalidated": "#/$defs/LoopbackNotification",
         "bots.event": "#/$defs/LoopbackNotification",
         "browser.updated": "#/$defs/BrowserUpdatedNotification",
-        "browser.invalidated": "#/$defs/BrowserInvalidatedNotification"
+        "browser.invalidated": "#/$defs/BrowserInvalidatedNotification",
+        "schedules.changed": "#/$defs/LocalSchedulesChanged"
       }
     }
   },
@@ -65203,6 +67571,87 @@
     },
     {
       "$ref": "#/$defs/LocalRecoveryProviderImportRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesListRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesListRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesReadRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesReadRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesSubscribeRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesSubscribeRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesUnsubscribeRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesUnsubscribeRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesCreateRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesCreateRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesEditRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesEditRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesPauseRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesPauseRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesResumeRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesResumeRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesRunNowRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesRunNowRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesStopRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesStopRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesDeleteRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesDeleteRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesReceiptRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesReceiptRequest"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesChanged"
+    },
+    {
+      "$ref": "#/$defs/LocalSchedulesRunHistoryRequest"
+    },
+    {
+      "$ref": "#/$defs/WorkbenchSchedulesRunHistoryRequest"
     }
   ],
   "x-proposals": {

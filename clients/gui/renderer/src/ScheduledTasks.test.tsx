@@ -1,3 +1,4 @@
+import { ScheduleContext } from "./task-center/scheduleClient.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vite-plus/test";
@@ -301,18 +302,22 @@ test("ScheduledTaskCards hydrates cached scheduled task synchronously on remount
 test("a connected execution worktree can pause even when its parent is stopped", () => {
   const row = (executionConnected: boolean) =>
     renderToStaticMarkup(
-      <ScheduledTaskRow
-        variant="compact"
-        task={{
-          id: "worktree",
-          executionProjectId: "child",
-          executionConnected,
-          objective: "Review",
-          nextRunAt: 2000000000,
-        }}
-        project={{ id: "parent", state: { connected: false } }}
-        action={vi.fn()}
-      />,
+      <ScheduleContext.Provider
+        value={executionConnected ? { call: vi.fn(), listen: vi.fn() } : undefined}
+      >
+        <ScheduledTaskRow
+          variant="compact"
+          task={{
+            id: "worktree",
+            executionProjectId: "child",
+            executionConnected,
+            objective: "Review",
+            nextRunAt: 2000000000,
+          }}
+          project={{ id: "parent", state: { connected: false } }}
+          action={vi.fn()}
+        />
+      </ScheduleContext.Provider>,
     );
   expect(row(true)).toMatch(/<button(?![^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);
   expect(row(false)).toMatch(/<button(?=[^>]*disabled)[^>]*data-scheduled-task-toggle="worktree"/);
@@ -346,4 +351,33 @@ test("threadless cold details retain the task menu and explain a missing executi
   expect(view(false)).toContain("operations.schedules.workspaceMissing");
   expect(view(false)).not.toContain("operations.schedules.enabled");
   expect(action).not.toHaveBeenCalled();
+});
+
+test("cold task cards and sidebar share a Host push feed and release it on unmount", async () => {
+  const { watchSchedules } = await import("./task-center/scheduleClient.js");
+  let changed: ((event: Record<string, unknown>) => void) | undefined;
+  const off = vi.fn();
+  const api = {
+    call: vi.fn(async () => ({ subscriptionId: "active" })),
+    listen: (listener: (event: Record<string, unknown>) => void) => {
+      changed = listener;
+      return off;
+    },
+  };
+  const card = vi.fn(),
+    sidebar = vi.fn();
+  const closeCard = watchSchedules(api, card);
+  await Promise.resolve();
+  const closeSidebar = watchSchedules(api, sidebar);
+  expect(api.call).toHaveBeenCalledTimes(1);
+  changed?.({ subscriptionId: "other" });
+  expect(card).toHaveBeenCalledTimes(1);
+  changed?.({ subscriptionId: "active" });
+  expect(card).toHaveBeenCalledTimes(2);
+  expect(sidebar).toHaveBeenCalledTimes(2);
+  closeCard();
+  expect(off).not.toHaveBeenCalled();
+  closeSidebar();
+  expect(off).toHaveBeenCalledTimes(1);
+  expect(api.call).toHaveBeenCalledWith("unsubscribe", { subscriptionId: "active" });
 });

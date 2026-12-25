@@ -27,6 +27,7 @@ _EXACT_SOURCE_INPUTS = frozenset(
         "scripts/prepare-runtime-shell.py",
         "scripts/verification.py",
         "scripts/core-cache.py",
+        "core/host/src/schedule_store/schema.sql",
     }
 )
 

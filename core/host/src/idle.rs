@@ -122,19 +122,17 @@ async fn try_release(host: &Rc<Host>) -> Result<&'static str> {
     if !activity.complete || !activity.projects.iter().all(crate::activity::idle_allowed) {
         return Ok("activityUnknownOrBusy");
     }
-    for registration in host.registrations() {
-        if !host.schedules.suppressed(&registration.project_id)
-            && schedules::enabled_catalog(&registration).await?
-        {
-            return Ok("enabledSchedule");
-        }
+    let (seq, demand) = host.schedules.store.borrow().demand()?;
+    if demand {
+        return Ok("enabledSchedule");
     }
     let guard = host.host_stop_gate.lock().await;
     // 本代在整个运行期持有 host.lock。异步扫描期间准入若发生变化，丢弃整轮观察。
     host.admission()?;
     let lock = host.recovery.lease.upgrade().context("Host lease lost")?;
     storage::check_lock_identity(&lock, &host.home.join("host.lock"))?;
-    if epoch != *host.changes.borrow()
+    if seq != host.schedules.store.borrow().demand()?.0
+        || epoch != *host.changes.borrow()
         || host.has_external_clients()
         || storage::read_optional::<ReleasePolicy>(&path)?.is_none_or(|current| {
             current.generation != policy.generation
@@ -323,7 +321,7 @@ pub(super) async fn run(host: Rc<Host>) {
                 continue;
             }
             // 只为即将到期或尚未结算的任务保活；未来计划由 Host 提前唤醒。
-            if !host.schedules.suppressed(&id) && schedules::keep_alive_due(&registration).await {
+            if host.schedules.project_demand(&id, true).unwrap_or(true) {
                 if let Some(slot) = host.slots.borrow_mut().get_mut(&id) {
                     slot.idle.reset();
                 }
@@ -515,8 +513,26 @@ mod tests {
             "backgroundConnectionOrService"
         );
         Rc::get_mut(&mut host).unwrap().stop_admission.managed = false;
-        // 项目存在但目录读取程序不可用，不能当作空目录。
-        assert!(try_release(&host).await.is_err());
+        // 调度需求由 Host 库给出。读不到序号时不能把未知需求当作空库。
+        host.schedules
+            .store
+            .borrow()
+            .db
+            .execute_batch("SAVEPOINT unreadable_demand; DELETE FROM meta WHERE key='global_seq';")
+            .unwrap();
+        assert!(host.schedules.store.borrow().demand().is_err());
+        assert_eq!(
+            try_release(&host).await.unwrap(),
+            "backgroundConnectionOrService"
+        );
+        assert!(host.stop.borrow().is_none());
+        host.schedules
+            .store
+            .borrow()
+            .db
+            .execute_batch("ROLLBACK TO unreadable_demand; RELEASE unreadable_demand;")
+            .unwrap();
+        assert!(!host.schedules.store.borrow().demand().unwrap().1);
         host.slots.borrow_mut().clear();
         for withdraw in [true, false] {
             host.dispatch("host.release", json!({"requestId":uuid::Uuid::new_v4().to_string(),"expectedGeneration":host.identity.generation})).await.unwrap();
@@ -589,7 +605,8 @@ mod tests {
         )
         .unwrap();
         super::super::task_catalog::tests::publish_daily(&registration.data_dir).await;
-        assert!(schedules::enabled_catalog(&registration).await.unwrap());
+        host.cutover(&registration).unwrap();
+        assert!(host.schedules.project_demand("project", false).unwrap());
         // 模拟就绪槽位的服务已释放锁，空闲巡检仍需完成原代的停机确认。
         let host = Rc::new(host);
         let id = Host::service_id(&registration);
@@ -627,7 +644,8 @@ mod tests {
         assert!(host.slots.borrow()["project"].service.is_none());
         assert!(!host.schedules.suppressed("project"));
         std::fs::write(registration.data_dir.join("desktop/task-mode.json"), b"bad").unwrap();
-        assert!(schedules::keep_alive_due(&registration).await);
+        host.cutover(&registration).unwrap();
+        assert!(!host.schedules.project_demand("project", true).unwrap());
     }
 
     #[test]

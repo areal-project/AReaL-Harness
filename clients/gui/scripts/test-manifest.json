@@ -1016,6 +1016,14 @@
     "requires": []
   },
   {
+    "script": "test:schedules-host",
+    "layer": "contract",
+    "platforms": ["darwin", "linux"],
+    "areas": ["service", "testing"],
+    "requires": ["core-binary"],
+    "testFiles": ["scripts/schedules-host.test.mjs"]
+  },
+  {
     "script": "test:unit",
     "layer": "unit",
     "platforms": ["darwin", "linux"],

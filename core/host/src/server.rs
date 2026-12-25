@@ -400,6 +400,7 @@ struct ConnectionGuard {
 }
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
+        self.host.schedules.streams.borrow_mut().remove(&self.id);
         self.host.loopback.revoke_native(&self.id);
         self.host.browsers().router.disconnect(&self.id);
         self.host.clients.borrow_mut().remove(&self.id);
@@ -476,8 +477,6 @@ struct Hello {
     capabilities: Vec<String>,
     auth_token: String,
 }
-#[cfg(test)]
-use std::os::unix::fs::PermissionsExt;
 #[cfg(test)]
 use tokio::net::UnixListener;
 
@@ -888,7 +887,7 @@ async fn run_local_mode_inner(
         }
     }
     let registrations = host.registrations();
-    host.schedules.import(&host.migration, &registrations)?;
+    host.import_schedules(&registrations)?;
     plugins::import(&host, &registrations);
     // 先恢复待生效的调度意图和中断的启动；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
     let startup_operations = match storage::json_records(&directory.join("operations"), true) {
@@ -1397,6 +1396,9 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
     if nsh && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("nativeNshDesktopV1"));
     }
+    if let Some(caps) = response["result"]["capabilities"].as_array_mut() {
+        caps.push(json!("schedulesV2"));
+    }
     if native && let Some(caps) = response["result"]["capabilities"].as_array_mut() {
         caps.push(json!("browserNativeV1"));
     }
@@ -1656,7 +1658,7 @@ async fn connection_loop(host: Rc<Host>, stream: UnixStream) -> Result<()> {
                 let event=event.context("desktop attachment closed")?;
                 write_local_frame(&mut writer,&json!({"version":VERSION,"method":"desktop.core.event","params":event}),frame_limit).await?;
             },
-            _=changes.changed(),if subscription.is_some() || gateway_subscription.is_some()=>{refresh_subscription = true;},
+            _=changes.changed()=>{for event in host.schedule_events(&connection.id)? {write_local_frame(&mut writer,&json!({"version":VERSION,"method":"schedules.changed","params":event}),frame_limit).await?;} refresh_subscription = subscription.is_some() || gateway_subscription.is_some();},
             _=tick.tick(),if subscription.is_some() || gateway_subscription.is_some()=>{refresh_subscription = true;}
         }
         if !refresh_subscription {
@@ -1836,8 +1838,7 @@ impl Host {
                         .entry(registration.project_id.clone())
                         .or_insert_with(|| Slot::imported(registration));
                 }
-                self.schedules
-                    .import(&self.migration, &self.registrations())?;
+                self.import_schedules(&self.registrations())?;
                 self.schedules.wake.notify_one();
                 self.changed();
                 Ok(result)
@@ -2465,6 +2466,22 @@ impl Host {
         if is_concurrent_local_method(method) {
             return self.dispatch_concurrent_local(method, params).await;
         }
+        if method == "schedules.list"
+            || method == "schedules.read"
+            || method == "schedules.runHistory"
+            || method == "schedules.subscribe"
+            || method == "schedules.unsubscribe"
+            || method == "schedules.create"
+            || method == "schedules.edit"
+            || method == "schedules.pause"
+            || method == "schedules.resume"
+            || method == "schedules.runNow"
+            || method == "schedules.stop"
+            || method == "schedules.delete"
+            || method == "schedules.receipt"
+        {
+            return self.schedule_rpc(&connection.id, method, &params);
+        }
         if method == "desktop.core.terminals.settle" {
             let input: areal_protocol::host::LocalDesktopCoreTerminalsSettleParams =
                 serde_json::from_value(params).context("INVALID_PARAMS")?;
@@ -2877,6 +2894,18 @@ impl Host {
 
     // 单线程 Host 在一个同步临界区内独占登记表。禁止在检查、绑定和发布之间挂起。
     fn commit_registration(&self, r: ProjectRegistration, bind_existing: bool) -> Result<Value> {
+        ensure!(
+            !matches!(r.source, crate::ProjectSource::InternalGlobal { .. })
+                && !r.project_id.starts_with("internal-global:")
+                && r.project_id != "global_internal"
+                && !r
+                    .workspace
+                    .starts_with(self.home.join("host/global-schedule-sandbox"))
+                && !r
+                    .data_dir
+                    .starts_with(self.home.join("host/global-schedule-sandbox")),
+            "reserved schedule workspace"
+        );
         let mut slots = self.slots.borrow_mut();
         self.migration
             .check_registration_reservations(&r, slots.values().map(|s| &s.registration))?;
@@ -2922,6 +2951,8 @@ impl Host {
                 slots.insert(r.project_id.clone(), Slot::imported(r.clone()));
             }
         }
+        drop(slots);
+        self.import_schedules(std::slice::from_ref(&r))?;
         Ok(json!({"registration":r,"created":created}))
     }
 
@@ -4652,6 +4683,7 @@ impl Host {
     }
     async fn stop_after_owner_exit(&self) -> Result<()> {
         let guard = self.host_stop_gate.lock().await;
+        self.drain_global_engines().await;
         if let Some(original) = self.stop.borrow().as_ref().filter(|r| !settled_refusal(r)) {
             ensure!(
                 ReceiptState::is(original, ReceiptState::Completed),
@@ -4754,6 +4786,22 @@ impl Host {
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         self.gateway.local_relay.quiesce(true);
         self.changed();
+        if matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()? {
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!("Host has an active general task");
+            self.save_host_refusal(
+                &input.request_id,
+                &digest,
+                &receipt,
+                json!({"activeWork":true}),
+            )?;
+            return Ok(receipt);
+        }
         if matches!(input.strategy, StopStrategy::IfIdle) && self.browsers().blocks_idle_stop() {
             // 浏览器忙态属于 Host 自身的准入边界，不能伪装成某个项目拒绝，
             // 也不能关闭页面或改变现有 cancel 语义。
@@ -4794,6 +4842,7 @@ impl Host {
             return Ok(receipt);
         }
         if matches!(input.strategy, StopStrategy::Cancel) {
+            self.drain_global_engines().await;
             self.gateway.workbench.windows.cancel_all(self).await;
         }
         let ids: Vec<_> = self.slots.borrow().keys().cloned().collect();

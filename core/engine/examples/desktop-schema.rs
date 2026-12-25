@@ -243,6 +243,24 @@ fn desktop_schema() -> Value {
         methods.insert(method.into(), empty.clone());
     }
     let object = |properties: Value, required: Vec<&str>| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
+    let dispatch_key = object(
+        json!({"owner":{"const":"desktop-owner"},"registration":string,"run_id":{"type":"string","minLength":1},"digest":{"type":"string","pattern":"^[a-f0-9]{64}$"}}),
+        vec!["owner", "registration", "run_id", "digest"],
+    );
+    for (method, required) in [
+        ("areal/task/dispatch", vec!["key", "attempt", "frozen"]),
+        ("areal/task/dispatch/receipt", vec!["key"]),
+        ("areal/task/dispatch/cancel", vec!["key", "cancel"]),
+    ] {
+        let cancel = if method.ends_with("/cancel") {
+            string.clone()
+        } else {
+            json!({"type":["string","null"]})
+        };
+        methods.insert(method.into(), object(
+            json!({"key":dispatch_key,"attempt":{"type":"string","minLength":1},"frozen":string,"cancel":cancel}), required,
+        ));
+    }
     methods.insert(
         "areal/task/host/ready".into(),
         object(json!({"prepareCreate":{"type":"boolean"}, "recoveredAt":{"type":"integer","minimum":0,"maximum":i64::MAX}}), vec![]),

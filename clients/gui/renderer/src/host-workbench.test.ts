@@ -1009,13 +1009,21 @@ describe("task management Host routing", () => {
       });
     }
     const count = requests.length;
-    for (const operation of ["pluginArchivePick", "taskReply", "taskCreate", "unknown"]) {
+    for (const operation of [
+      "pluginArchivePick",
+      "taskReply",
+      "taskCreate",
+      "taskRunNow",
+      "taskUpdate",
+      "taskDraftConfirm",
+      "unknown",
+    ]) {
       expect(await routes.call("manage", { operation, projectId: "project" })).toBeUndefined();
     }
     expect(requests).toHaveLength(count);
   });
 
-  it.each(["processStart", "taskRunNow", "taskResumeRun"])(
+  it.each(["processStart", "taskStopRun", "taskResumeRun"])(
     "preserves %s request identity and does not replay an uncertain submission",
     async (operation) => {
       const requests: Array<{ method: string; params: unknown; commandId?: string }> = [];

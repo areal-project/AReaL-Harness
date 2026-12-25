@@ -11,6 +11,7 @@ import { TaskCenter } from "../TaskCenter.js";
 import { TaskResourcesPopover } from "./TaskResourcesPopover.js";
 
 type Props = {
+  schedules?: PlatformServices["schedules"];
   fileOpen?: PlatformServices["fileOpen"];
   workspace: ReturnType<typeof createTaskWorkspace>;
   snapshot: Snapshot;
@@ -27,6 +28,7 @@ type Props = {
 };
 
 export function TaskWorkspace({
+  schedules,
   workspace,
   fileOpen,
   snapshot,
@@ -46,6 +48,7 @@ export function TaskWorkspace({
   const library = snapshot.library;
   return (
     <TaskCenter
+      schedules={schedules}
       target={view.target}
       catalogRequest={view.target ? undefined : view}
       projectTitles={library?.projects}

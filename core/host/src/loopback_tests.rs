@@ -1178,6 +1178,7 @@ async fn browser_write_scopes_are_explicit_enforced_and_revocable() {
             let hello = read(&mut socket).await["result"].clone();
             assert_eq!(hello["scopes"], json!(["observe", scope]));
             let methods = hello["writeMethods"].as_array().unwrap();
+            assert!(!methods.iter().any(|m|m.as_str().is_some_and(|name|name.starts_with("schedules."))));
             assert_eq!(methods.contains(&json!("library.command")), scope == "manage");
             for method in ["worktree.read", "tasks.read", "trajectory.read", "trajectory.command", "feedback.read", "feedback.command", "manage.read", "manage.command", "providers.read", "providers.command", "bots.read", "bots.command"] {
                 assert_eq!(methods.contains(&json!(method)), scope == "manage");

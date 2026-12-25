@@ -198,10 +198,13 @@ fn create(mode: TaskMode, thread_id: Option<String>) -> TaskCreate {
         max_active_seconds: Some(60),
     }
 }
-async fn until(engine: &Engine, id: &str, status: RunStatus) -> Task {
+async fn until(engine: &Arc<Engine>, id: &str, status: RunStatus) -> Task {
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let task = engine.task_read(id).await.unwrap();
+            if task.mode == TaskMode::Scheduled {
+                engine.advance_schedule_fixture(id).await.unwrap();
+            }
             if task.runs.last().is_some_and(|r| r.status == status) {
                 return task;
             }
@@ -415,7 +418,13 @@ async fn scheduled_task_is_durable_and_runs_at_its_timestamp() {
         .register_schedule_host(Arc::new(DesktopHost))
         .await
         .unwrap();
+    let due = reopened.task_read(&id).await.unwrap().next_run_at.unwrap();
+    reopened.set_schedule_time(due - 1).unwrap();
+    reopened.advance_schedule_fixture(&id).await.unwrap();
+    assert!(reopened.task_read(&id).await.unwrap().runs.is_empty());
+    reopened.set_schedule_time(due).unwrap();
     let task = until(&reopened, &id, RunStatus::Completed).await;
+    assert_eq!(task.runs[0].scheduled_at, due);
     assert_eq!(task.runs.len(), 1);
     assert!(task.next_run_at.is_none());
     assert_eq!(task.interaction_mode, InteractionMode::Interactive);
@@ -905,8 +914,14 @@ async fn recurring_schedule_keeps_channel_identity_and_uses_distinct_runs_and_go
     });
     let accepted = e.task_create("owner".into(), request).await.unwrap();
     let id = accepted["id"].as_str().unwrap();
+    let due = e.task_read(id).await.unwrap().next_run_at.unwrap();
+    e.set_schedule_time(due).unwrap();
+    let first = until(&e, id, RunStatus::Completed).await;
+    assert_eq!(first.runs.len(), 1);
+    e.set_schedule_time(first.next_run_at.unwrap()).unwrap();
     let task = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            e.advance_schedule_fixture(id).await.unwrap();
             let task = e.task_read(id).await.unwrap();
             if task
                 .runs
@@ -1177,8 +1192,10 @@ async fn budget_limited_scheduled_run_rejects_resume_and_allows_next_trigger() {
     )
     .await
     .unwrap();
+    e.set_schedule_time(at).unwrap();
     let next = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            e.advance_schedule_fixture(id).await.unwrap();
             let task = e.task_read(id).await.unwrap();
             if task.runs.len() >= 2 {
                 break task;
