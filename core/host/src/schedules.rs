@@ -711,22 +711,22 @@ pub(super) mod tests {
             evidence:json!({"stage":"dispatchStarted","origin":"local","registration":reg,"owner":owner,
                 "serviceId":service.identity.service_id,"fingerprint":service.identity.config_fingerprint,"previousService":null})
         }).unwrap();
-        storage::private_dir(&host.bin).unwrap();
-        let due = catalog(
-            &host,
-            json!({"kind":"snapshot","rootDigest":"a".repeat(64),"hasMore":false,
-            "data":[{"mode":"scheduled","enabled":true,"nextRunAt":0}]}),
-        );
-        std::fs::write(
-            host.bin.join("areal"),
-            format!("#!/bin/sh\necho '{}'\n", due),
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            host.bin.join("areal"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        storage::private_dir(&reg.data_dir).unwrap();
+        storage::write(&reg.data_dir.join("service-workspace"), &reg.workspace).unwrap();
+        let imminent = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            + 30;
+        // 发布用的 Engine 持有独立的 Store 锁，不能污染被核验的旧代清理证据。
+        let seed = root.path().join("seed");
+        storage::private_dir(&seed).unwrap();
+        super::super::task_catalog::tests::publish_at(&seed, imminent).await;
+        std::fs::rename(seed.join("desktop"), reg.data_dir.join("desktop")).unwrap();
+        assert!(storage::available(&reg.data_dir.join("service.lock")).unwrap());
+        assert!(storage::store_available(&reg.data_dir).unwrap());
+        storage::validate_service_directory(&service, &service.identity.service_id).unwrap();
+        assert!(activation_due(&reg).await.unwrap());
         let launch = host
             .home
             .join("host/launch")

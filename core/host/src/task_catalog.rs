@@ -1493,6 +1493,10 @@ pub(super) mod tests {
         );
     }
     pub(in crate::server) async fn publish_daily(data: &std::path::Path) {
+        publish_at(data, 4102444800).await;
+    }
+
+    pub(in crate::server) async fn publish_at(data: &std::path::Path, at: i64) {
         use areal_engine::{Engine, Limits, model::ChatModel};
         // 先用真正的引擎发布目录，再完全关闭引擎，模拟冷启动时只有磁盘记录。
         storage::private_dir(&data.join("desktop")).unwrap();
@@ -1501,8 +1505,8 @@ pub(super) mod tests {
             &json!({"version":3,"tasks":{"daily":{
             "id":"daily","revision":1,"channelSequence":0,"owner":"owner",
             "mode":"scheduled","interactionMode":"interactive","objective":"Daily review",
-            "threadId":null,"schedule":{"at":4102444800_i64,"intervalSeconds":1},
-            "nextRunAt":4102444800_i64,"paused":false,"cancelled":false,
+            "threadId":null,"schedule":{"at":at,"intervalSeconds":1},
+            "nextRunAt":at,"paused":false,"cancelled":false,
             "tokenBudget":100000,"maxTurns":null,"maxActiveSeconds":null,
             "runs":[],"messages":[]
         }},"receipts":[]}),
