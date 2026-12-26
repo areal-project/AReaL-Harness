@@ -101,7 +101,27 @@ pub(super) struct Gateway {
     completions: RefCell<BTreeMap<String, push::Completion>>,
     completion_changed: Notify,
     sending: Rc<RefCell<std::collections::BTreeSet<String>>>,
-    pub(super) pending_creations: RefCell<BTreeMap<(String, String), Rc<PendingCreationEntry>>>,
+    pub(super) pending_creations: RefCell<BTreeMap<PendingCreationKey, Rc<PendingCreationEntry>>>,
+}
+
+/// 待结算建会表按主体、项目与小写命令 ID 隔离，与持久化命令日志的归属范围一致。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PendingCreationKey {
+    host_peer: String,
+    device_peer: String,
+    project: String,
+    command_id: String,
+}
+
+impl PendingCreationKey {
+    pub(super) fn new(host_peer: &str, device_peer: &str, project: &str, command_id: &str) -> Self {
+        Self {
+            host_peer: host_peer.to_owned(),
+            device_peer: device_peer.to_owned(),
+            project: project.to_owned(),
+            command_id: command_id.to_ascii_lowercase(),
+        }
+    }
 }
 
 /// 等待中的会话创建与绑定追发消息的 FIFO 协调态（仅存于 Host 运行态，最终由 Core 落盘回执为准）。
@@ -132,26 +152,29 @@ pub(super) struct PendingCreationEntry {
 impl Gateway {
     pub(super) fn register_pending_creation(
         &self,
-        project: &str,
-        command_id: &str,
         host_peer: &str,
         device_peer: &str,
+        project: &str,
+        command_id: &str,
     ) -> Rc<PendingCreationEntry> {
         let mut map = self.pending_creations.borrow_mut();
-        // 清理最旧的已结算条目，避免长时间运行后无界增长。
+        // 清理最旧的已结算且无待发追发项的条目，避免长时间运行后无界增长。
         while map.len() >= 128 {
             let oldest = map
                 .iter()
                 .filter(|(_, entry)| {
                     !matches!(*entry.outcome.borrow(), PendingCreationOutcome::InFlight)
+                        && entry.fifo.borrow().is_empty()
                 })
                 .min_by_key(|(_, entry)| entry.created_at)
                 .map(|(k, _)| k.clone());
             let Some(oldest) = oldest else { break };
             map.remove(&oldest);
         }
-        let key = (project.to_owned(), command_id.to_ascii_lowercase());
-        if let Some(existing) = map.get(&key) {
+        let key = PendingCreationKey::new(host_peer, device_peer, project, command_id);
+        if let Some(existing) = map.get(&key)
+            && matches!(*existing.outcome.borrow(), PendingCreationOutcome::InFlight)
+        {
             return existing.clone();
         }
         let entry = Rc::new(PendingCreationEntry {
@@ -169,13 +192,57 @@ impl Gateway {
 
     pub(super) fn get_pending_creation(
         &self,
+        host_peer: &str,
+        device_peer: &str,
         project: &str,
         command_id: &str,
     ) -> Option<Rc<PendingCreationEntry>> {
-        self.pending_creations
-            .borrow()
-            .get(&(project.to_owned(), command_id.to_ascii_lowercase()))
-            .cloned()
+        let key = PendingCreationKey::new(host_peer, device_peer, project, command_id);
+        self.pending_creations.borrow().get(&key).cloned()
+    }
+
+    /// 当 command.read 或日志对账确认了原先 UNKNOWN 的创建结果时，同步刷新缓存条目，避免后续追发继续被误判。
+    pub(super) fn resolve_pending_creation_from_record(
+        &self,
+        host_peer: &str,
+        device_peer: &str,
+        project: &str,
+        command_id: &str,
+        record: &Value,
+    ) {
+        let outcome = match record["admissionState"].as_str() {
+            Some("accepted") => {
+                let Some(thread_id) = record["threadId"].as_str().filter(|id| !id.is_empty())
+                else {
+                    return;
+                };
+                let execution_project = record["receipt"]["result"]["executionProjectId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or(project)
+                    .to_owned();
+                PendingCreationOutcome::Accepted {
+                    thread_id: thread_id.to_owned(),
+                    execution_project,
+                }
+            }
+            Some("rejected") => PendingCreationOutcome::Rejected {
+                code: record["error"]["code"]
+                    .as_str()
+                    .unwrap_or("CREATION_FAILED")
+                    .to_owned(),
+                message: record["error"]["message"]
+                    .as_str()
+                    .unwrap_or("会话创建失败，待发消息已保留。")
+                    .to_owned(),
+            },
+            _ => return,
+        };
+        let key = PendingCreationKey::new(host_peer, device_peer, project, command_id);
+        if let Some(entry) = self.pending_creations.borrow().get(&key).cloned() {
+            *entry.outcome.borrow_mut() = outcome;
+            entry.notify.notify_waiters();
+        }
     }
 }
 struct Invite {

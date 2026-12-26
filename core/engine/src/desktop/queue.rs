@@ -63,7 +63,7 @@ impl Engine {
             let _ordinary = engine.ordinary_admission(&state.thread).await?;
             if state.thread.is_read_only_side() || (!message && state.thread.goals.goal.is_some())
                 || state.thread.goal_owner.is_some()
-                || state.poisoned || state.compacting || data.archived
+                || state.poisoned || (!message && state.compacting) || data.archived
                 || data.configuration.revision != request.expected_config_revision
                 || state.active.as_ref().is_some_and(|active| active.cancel.is_cancelled() || active.sealed)
             { return Err(Error::Conflict); }
@@ -118,7 +118,7 @@ impl Engine {
                     (vec![Input::text("Continue the unfinished work in this conversation using the recorded history and the current workspace. Check the current state before acting. Do not replay operations whose outcomes are unknown.")], Some(expected_turn_id))
                 }
             };
-            let queued = pending || state.active.is_some();
+            let queued = pending || state.active.is_some() || state.compacting;
             let mut result;
             let mut accepted_configuration = None;
             let mut candidate;
@@ -378,6 +378,9 @@ impl Engine {
             }
             drop(gate);
             let input=data.queue.items[index].input.clone();
+            if Self::is_compacting(&state) || Self::is_thread_mutating_slash_command_input(&input) {
+                return Err(Error::Conflict);
+            }
             drop(engine.prepare_steer(&state,&request.expected_turn_id,input.clone())?);
             let cancel=state.active.as_ref().ok_or(Error::Conflict)?.cancel.clone();
             drop(state);
@@ -686,5 +689,280 @@ impl Engine {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod compaction_and_queue_steer_tests {
+    use super::*;
+    use crate::model::{
+        Message, Model, ModelCapabilities, ModelEvent, ModelStream, RequestPurpose,
+    };
+    use std::sync::Mutex;
+    use tokio::sync::{mpsc, oneshot};
+
+    type TurnGate = mpsc::UnboundedSender<(String, oneshot::Sender<()>)>;
+
+    struct CompactionAndTurnModel {
+        summary_entered: mpsc::UnboundedSender<oneshot::Sender<()>>,
+        turn_entered: Mutex<Option<TurnGate>>,
+        hold_turns: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl Model for CompactionAndTurnModel {
+        fn name(&self) -> &str {
+            "compaction-queue-fixture"
+        }
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities {
+                context_window_tokens: Some(128_000),
+                summary_output_tokens: Some(30_000),
+                ..ModelCapabilities::text()
+            }
+        }
+        async fn stream(&self, _: Vec<Message>) -> anyhow::Result<ModelStream> {
+            unreachable!()
+        }
+        async fn chat_for(
+            &self,
+            messages: Vec<Message>,
+            _: Vec<Value>,
+            purpose: RequestPurpose,
+        ) -> anyhow::Result<ModelStream> {
+            if purpose == RequestPurpose::Summary {
+                let (tx, rx) = oneshot::channel();
+                let _ = self.summary_entered.send(tx);
+                let _ = rx.await;
+                return Ok(Box::pin(futures_util::stream::iter([Ok(
+                    ModelEvent::TextDelta(
+                        "Compact summary of prior work; ready to continue.".into(),
+                    ),
+                )])));
+            }
+            let prompt = messages
+                .last()
+                .map(|m| m.text_content())
+                .unwrap_or_default();
+            let sender = self
+                .hold_turns
+                .then(|| self.turn_entered.lock().unwrap().clone())
+                .flatten();
+            if let Some(sender) = sender {
+                let (tx, rx) = oneshot::channel();
+                let _ = sender.send((prompt.clone(), tx));
+                let _ = rx.await;
+            }
+            let reply = if prompt.starts_with("seed") {
+                "recorded work ".repeat(3500)
+            } else {
+                format!("ack:{prompt}")
+            };
+            Ok(Box::pin(futures_util::stream::iter([Ok(
+                ModelEvent::TextDelta(reply),
+            )])))
+        }
+    }
+
+    #[tokio::test]
+    async fn submit_turn_enqueues_during_manual_compaction_and_drains_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let (summary_tx, mut summary_rx) = mpsc::unbounded_channel();
+        let model = Arc::new(CompactionAndTurnModel {
+            summary_entered: summary_tx,
+            turn_entered: Mutex::new(None),
+            hold_turns: false,
+        });
+        let engine = Engine::open(
+            dir.path(),
+            model,
+            Limits {
+                context_auto_compaction: false,
+                context_recent_bytes: 256,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap().id;
+        for prompt in ["seed-1", "seed-2"] {
+            engine
+                .start(&thread, vec![Input::text(prompt)])
+                .await
+                .unwrap();
+            engine.wait(&thread).await.unwrap();
+        }
+        let compacting = {
+            let engine = engine.clone();
+            let thread = thread.clone();
+            tokio::spawn(async move { engine.context_compact(thread).await })
+        };
+        let release_summary = tokio::time::timeout(Duration::from_secs(5), summary_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // 确认真实压缩标记已落到 trace.activities 且 state.compacting 为真。
+        let during = engine.read(&thread, true).await.unwrap();
+        assert!(during.turns.iter().any(|turn| {
+            turn.trace
+                .activities
+                .iter()
+                .any(|a| a.kind == "compaction" && a.status == "running")
+        }));
+
+        // 手动压缩期间普通消息 submit_turn 不应冲突，而应原子入队到 FIFO。
+        let revision = desktop(&during).configuration.revision;
+        let submitted = engine
+            .submit_turn(
+                "owner".into(),
+                TurnSubmit {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    thread_id: thread.clone(),
+                    expected_config_revision: revision,
+                    intent: TurnSubmitIntent::Message {
+                        input: vec![Input::text("queued-during-compaction")],
+                        command: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert!(submitted["queueItemId"].is_string());
+        assert!(submitted["turn"].is_null());
+
+        // 压缩完成后，排队中的消息应自动出队并执行完毕。
+        release_summary.send(()).unwrap();
+        compacting.await.unwrap().unwrap();
+        let queue_item_id = submitted["queueItemId"].as_str().unwrap().to_owned();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let snapshot = engine.read(&thread, true).await.unwrap();
+            let item = snapshot
+                .desktop
+                .as_ref()
+                .and_then(|d| d.queue.items.iter().find(|i| i.id == queue_item_id));
+            if let Some(turn_id) = item.and_then(|i| i.turn_id.as_deref())
+                && let Some(turn) = snapshot.turns.iter().find(|t| t.id == turn_id)
+                && turn.status != TurnStatus::InProgress
+            {
+                assert_eq!(
+                    turn.status,
+                    TurnStatus::Completed,
+                    "drained turn failed: {:?}",
+                    turn.error
+                );
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "queued message did not drain after compaction: {:?}",
+                snapshot.desktop.as_ref().map(|d| &d.queue)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queue_steer_refuses_thread_mutating_slash_commands_into_active_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let (summary_tx, _summary_rx) = mpsc::unbounded_channel();
+        let (turn_tx, mut turn_rx) = mpsc::unbounded_channel();
+        let model = Arc::new(CompactionAndTurnModel {
+            summary_entered: summary_tx,
+            turn_entered: Mutex::new(Some(turn_tx)),
+            hold_turns: true,
+        });
+        let engine = Engine::open(dir.path(), model, Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap().id;
+        let revision = desktop(&engine.read(&thread, false).await.unwrap())
+            .configuration
+            .revision;
+        let started = engine
+            .submit_turn(
+                "owner".into(),
+                TurnSubmit {
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    thread_id: thread.clone(),
+                    expected_config_revision: revision,
+                    intent: TurnSubmitIntent::Message {
+                        input: vec![Input::text("active-turn")],
+                        command: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let active_turn_id = started["turn"]["id"].as_str().unwrap().to_owned();
+        let (_prompt, release_turn) = tokio::time::timeout(Duration::from_secs(5), turn_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        for slash in ["/compact", "/clear", "/fork branch-a"] {
+            let queued = engine
+                .submit_turn(
+                    "owner".into(),
+                    TurnSubmit {
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                        thread_id: thread.clone(),
+                        expected_config_revision: revision,
+                        intent: TurnSubmitIntent::Message {
+                            input: vec![Input::text(slash)],
+                            command: None,
+                        },
+                    },
+                )
+                .await
+                .unwrap();
+            let queue_item_id = queued["queueItemId"].as_str().unwrap().to_owned();
+            let queue_revision = queued["queueRevision"].as_u64().unwrap();
+            let err = engine
+                .steer_queue(
+                    "owner".into(),
+                    QueueSteer {
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                        thread_id: thread.clone(),
+                        expected_revision: queue_revision,
+                        queue_item_id: queue_item_id.clone(),
+                        expected_turn_id: active_turn_id.clone(),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, Error::Conflict),
+                "expected Conflict for queueSteer of {slash}, got {err:?}"
+            );
+            let snapshot = engine.read(&thread, true).await.unwrap();
+            let item = snapshot
+                .desktop
+                .as_ref()
+                .unwrap()
+                .queue
+                .items
+                .iter()
+                .find(|item| item.id == queue_item_id)
+                .unwrap();
+            assert_eq!(item.status, "pending");
+            let active_turn = snapshot
+                .turns
+                .iter()
+                .find(|turn| turn.id == active_turn_id)
+                .unwrap();
+            assert!(
+                !active_turn.items.iter().any(|item| matches!(
+                    item,
+                    Item::UserMessage { content, .. }
+                        if content.iter().any(|part| matches!(part, Input::Text { text, .. } if text == slash))
+                )),
+                "{slash} must never be injected into active turn"
+            );
+        }
+
+        engine.interrupt(&thread, &active_turn_id).await.unwrap();
+        let _ = release_turn.send(());
+        engine.wait(&thread).await.unwrap();
+        engine.shutdown().await;
     }
 }

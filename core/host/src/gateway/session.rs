@@ -2116,6 +2116,15 @@ impl Session {
             let adapter::Receipt::Native(row) = receipt else {
                 return Err(fail("INVALID_RESPONSE"));
             };
+            if row["remote"]["method"] == "session.create" {
+                self.host.gateway.resolve_pending_creation_from_record(
+                    &self.host_peer,
+                    &self.peer,
+                    project,
+                    command,
+                    &row,
+                );
+            }
             recovered = row;
             Some(&recovered)
         } else {

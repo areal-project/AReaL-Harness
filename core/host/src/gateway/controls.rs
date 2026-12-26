@@ -24,16 +24,60 @@ fn is_slash_command_text(text: &str) -> bool {
             .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
+fn is_thread_mutating_slash_command_text(text: &str) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let command = rest
+        .split(|ch: char| ch.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    command.eq_ignore_ascii_case("compact")
+        || command.eq_ignore_ascii_case("clear")
+        || command.eq_ignore_ascii_case("fork")
+}
+
+fn queue_item_is_thread_mutating_slash_command(
+    thread: &Value,
+    state: &Value,
+    queue_item_id: &str,
+) -> bool {
+    let item = thread["desktop"]["queue"]["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == queue_item_id))
+        .or_else(|| {
+            state["queue"]["items"]
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["id"] == queue_item_id))
+        });
+    let Some(item) = item else {
+        return false;
+    };
+    item["input"]
+        .as_array()
+        .and_then(|parts| {
+            parts.iter().find_map(|part| {
+                (part["type"] == "text")
+                    .then(|| part["text"].as_str())
+                    .flatten()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+            })
+        })
+        .is_some_and(is_thread_mutating_slash_command_text)
+}
+
 fn thread_is_compacting(thread: &Value) -> bool {
+    // 真实压缩标记由 Engine 写入 turn.trace.activities（自动压缩挂在活动轮，手动压缩挂在最后一轮）。
     thread["turns"].as_array().is_some_and(|turns| {
         turns.iter().any(|turn| {
-            turn["status"] == "inProgress"
-                && turn["items"].as_array().is_some_and(|items| {
-                    items.iter().any(|item| {
-                        matches!(
-                            item["type"].as_str(),
-                            Some("contextCompaction" | "compaction" | "contextCompact")
-                        )
+            turn["trace"]["activities"]
+                .as_array()
+                .is_some_and(|activities| {
+                    activities.iter().any(|activity| {
+                        activity["kind"] == "compaction"
+                            && activity["status"] == "running"
+                            && activity.get("completedAtMs").is_none_or(Value::is_null)
                     })
                 })
         })
@@ -384,6 +428,7 @@ impl Session {
                 "TARGET_CHANGED"
             );
         }
+        let compacting = thread_is_compacting(&native["thread"]);
         let can_degrade_steer_to_queue = params.operation == "steer"
             && caps["features"]["ordinaryTurnSubmit"] == true
             && caps["methods"]
@@ -393,7 +438,7 @@ impl Session {
         let degrade_steer = can_degrade_steer_to_queue
             && (state["activeTurnId"].is_null()
                 || state["activeTurnId"] != params.values["expectedTurnId"]
-                || thread_is_compacting(&native["thread"])
+                || compacting
                 || is_slash_command_text(steer_text));
         if degrade_steer {
             ensure!(
@@ -401,14 +446,32 @@ impl Session {
                 "TARGET_CHANGED"
             );
         } else if matches!(params.operation.as_str(), "steer" | "queueSteer") {
+            let idle_queue_target = params.operation == "queueSteer"
+                && params.values["expectedTurnId"] == areal_engine::desktop::IDLE_QUEUE_TARGET;
             ensure!(
                 state["activeTurnId"] == params.values["expectedTurnId"]
-                    || (params.operation == "queueSteer"
-                        && params.values["expectedTurnId"]
-                            == areal_engine::desktop::IDLE_QUEUE_TARGET
-                        && state["activeTurnId"].is_null()),
+                    || (idle_queue_target && state["activeTurnId"].is_null()),
                 "TARGET_CHANGED"
             );
+            // 压缩进行中禁止直接向活动轮注入；会改写线程结构的斜杠命令也绝不能以普通文本注入活动轮。
+            if !idle_queue_target {
+                ensure!(!compacting, "TARGET_CHANGED");
+                if params.operation == "steer" {
+                    ensure!(
+                        !is_thread_mutating_slash_command_text(steer_text),
+                        "TARGET_CHANGED"
+                    );
+                } else {
+                    ensure!(
+                        !queue_item_is_thread_mutating_slash_command(
+                            &native["thread"],
+                            &state,
+                            params.values["queueItemId"].as_str().unwrap_or_default(),
+                        ),
+                        "TARGET_CHANGED"
+                    );
+                }
+            }
         }
         if params.operation == "queueUpdate" {
             let item = state["queue"]["items"]

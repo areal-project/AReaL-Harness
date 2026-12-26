@@ -8035,144 +8035,275 @@
       ]
     },
     "RemoteSessionSendParams": {
-      "type": "object",
       "description": "Provide either (threadId + expectedConfigRevision) for an existing session, or creationCommandId to bind in strict FIFO order to an in-flight session.create.",
-      "properties": {
-        "threadId": {
-          "type": "string",
-          "minLength": 1,
-          "x-maxUtf8Bytes": 128
-        },
-        "creationCommandId": {
-          "type": "string",
-          "format": "uuid",
-          "description": "In-flight session.create commandId to bind this follow-up send in strict FIFO order before threadId is assigned; omit threadId and expectedConfigRevision."
-        },
-        "expectedConfigRevision": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "text": {
-          "type": "string",
-          "description": "Released clients must send non-whitespace text; gui-write-v1 clients may send empty text with other input or a plugin command.",
-          "x-maxUtf8Bytes": 65536
-        },
-        "command": {
-          "description": "gui-write-v1 only. Core selects immediate submission or queueing for the installed command; omit enqueue and expectedTurnId.",
+      "oneOf": [
+        {
           "type": "object",
           "properties": {
-            "pluginId": {
+            "threadId": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "x-maxUtf8Bytes": 128
             },
-            "componentId": {
-              "type": "string",
-              "minLength": 1
+            "expectedConfigRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
-            "installedDigest": {
+            "text": {
               "type": "string",
-              "minLength": 1
-            },
-            "arguments": {
-              "type": "string",
+              "description": "Released clients must send non-whitespace text; gui-write-v1 clients may send empty text with other input or a plugin command.",
               "x-maxUtf8Bytes": 65536
+            },
+            "command": {
+              "description": "gui-write-v1 only. Core selects immediate submission or queueing for the installed command; omit enqueue and expectedTurnId.",
+              "type": "object",
+              "properties": {
+                "pluginId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "componentId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "installedDigest": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "arguments": {
+                  "type": "string",
+                  "x-maxUtf8Bytes": 65536
+                }
+              },
+              "required": [
+                "pluginId",
+                "componentId",
+                "installedDigest",
+                "arguments"
+              ],
+              "additionalProperties": false
+            },
+            "enqueue": {
+              "description": "With ordinaryTurnSubmit, omission or true lets Core atomically start when idle and empty, otherwise append and resume the queue. False requires idle and no pending items. Without this feature, omission follows the observed active Turn and true requires an exact active target.",
+              "type": "boolean"
+            },
+            "expectedTurnId": {
+              "description": "Required for explicit enqueue on Cores without ordinaryTurnSubmit. Atomic message submission retains this hint in command identity but does not bind the active Turn.",
+              "type": "string",
+              "x-maxUtf8Bytes": 128
+            },
+            "attachments": {
+              "type": "array",
+              "description": "gui-write-v1 only. Blob references from attachment upload.",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "image",
+                      "audio",
+                      "file"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^areal://blob/[A-Za-z0-9_-]+$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "mimeType": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "url"
+                ],
+                "additionalProperties": true,
+                "description": "May also carry _meta, which Host forwards as an MCP resource_link block."
+              }
+            },
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "capabilitiesRevision": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
-            "pluginId",
-            "componentId",
-            "installedDigest",
-            "arguments"
+            "threadId",
+            "expectedConfigRevision",
+            "text"
           ],
           "additionalProperties": false
         },
-        "enqueue": {
-          "description": "With ordinaryTurnSubmit, omission or true lets Core atomically start when idle and empty, otherwise append and resume the queue. False requires idle and no pending items. Without this feature, omission follows the observed active Turn and true requires an exact active target.",
-          "type": "boolean"
-        },
-        "expectedTurnId": {
-          "description": "Required for explicit enqueue on Cores without ordinaryTurnSubmit. Atomic message submission retains this hint in command identity but does not bind the active Turn.",
-          "type": "string",
-          "x-maxUtf8Bytes": 128
-        },
-        "attachments": {
-          "type": "array",
-          "description": "gui-write-v1 only. Blob references from attachment upload.",
-          "maxItems": 16,
-          "items": {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "enum": [
-                  "image",
-                  "audio",
-                  "file"
-                ]
+        {
+          "type": "object",
+          "properties": {
+            "creationCommandId": {
+              "type": "string",
+              "format": "uuid",
+              "description": "In-flight session.create commandId to bind this follow-up send in strict FIFO order before threadId is assigned; omit threadId and expectedConfigRevision."
+            },
+            "text": {
+              "type": "string",
+              "description": "Released clients must send non-whitespace text; gui-write-v1 clients may send empty text with other input or a plugin command.",
+              "x-maxUtf8Bytes": 65536
+            },
+            "command": {
+              "description": "gui-write-v1 only. Core selects immediate submission or queueing for the installed command; omit enqueue and expectedTurnId.",
+              "type": "object",
+              "properties": {
+                "pluginId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "componentId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "installedDigest": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "arguments": {
+                  "type": "string",
+                  "x-maxUtf8Bytes": 65536
+                }
               },
-              "url": {
-                "type": "string",
-                "pattern": "^areal://blob/[A-Za-z0-9_-]+$"
-              },
-              "name": {
-                "type": "string"
-              },
-              "mimeType": {
-                "type": "string"
+              "required": [
+                "pluginId",
+                "componentId",
+                "installedDigest",
+                "arguments"
+              ],
+              "additionalProperties": false
+            },
+            "enqueue": {
+              "description": "With ordinaryTurnSubmit, omission or true lets Core atomically start when idle and empty, otherwise append and resume the queue. False requires idle and no pending items. Without this feature, omission follows the observed active Turn and true requires an exact active target.",
+              "type": "boolean"
+            },
+            "expectedTurnId": {
+              "description": "Required for explicit enqueue on Cores without ordinaryTurnSubmit. Atomic message submission retains this hint in command identity but does not bind the active Turn.",
+              "type": "string",
+              "x-maxUtf8Bytes": 128
+            },
+            "attachments": {
+              "type": "array",
+              "description": "gui-write-v1 only. Blob references from attachment upload.",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "image",
+                      "audio",
+                      "file"
+                    ]
+                  },
+                  "url": {
+                    "type": "string",
+                    "pattern": "^areal://blob/[A-Za-z0-9_-]+$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "mimeType": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "url"
+                ],
+                "additionalProperties": true,
+                "description": "May also carry _meta, which Host forwards as an MCP resource_link block."
               }
             },
-            "required": [
-              "type",
-              "url"
-            ],
-            "additionalProperties": true,
-            "description": "May also carry _meta, which Host forwards as an MCP resource_link block."
-          }
-        },
-        "conversationQuotes": {
-          "type": "array",
-          "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
-          "maxItems": 8,
-          "items": {
-            "type": "object",
-            "properties": {
-              "text": {
-                "type": "string",
-                "pattern": "\\S"
+            "conversationQuotes": {
+              "type": "array",
+              "description": "gui-write-v1 only. At most 16000 UTF-16 units in total.",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
               }
             },
-            "required": [
-              "text"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "mcpContent": {
-          "type": "array",
-          "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
-          "maxItems": 32,
-          "items": {
-            "type": "object"
-          }
-        },
-        "contextParts": {
-          "type": "array",
-          "description": "gui-write-v1 only. Structured context parts retained with the user message.",
-          "maxItems": 32,
-          "items": {
-            "$ref": "#/$defs/ContextPart"
-          }
-        },
-        "capabilitiesRevision": {
-          "type": "string",
-          "minLength": 1
+            "mcpContent": {
+              "type": "array",
+              "description": "gui-write-v1 only. MCP content blocks, each at most 64 KiB, 512 KiB in total.",
+              "maxItems": 32,
+              "items": {
+                "type": "object"
+              }
+            },
+            "contextParts": {
+              "type": "array",
+              "description": "gui-write-v1 only. Structured context parts retained with the user message.",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/ContextPart"
+              }
+            },
+            "capabilitiesRevision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "creationCommandId",
+            "text"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "text"
-      ],
-      "additionalProperties": false
+      ]
     },
     "ContextPart": {
       "type": "object",
@@ -8320,6 +8451,18 @@
             "text": "example"
           },
           "commandId": "11111111-1111-4111-8111-111111111111",
+          "context": {
+            "projectId": "example"
+          }
+        },
+        {
+          "id": "example-bound",
+          "method": "session.send",
+          "params": {
+            "creationCommandId": "22222222-2222-4222-8222-222222222222",
+            "text": "example"
+          },
+          "commandId": "33333333-3333-4333-8333-333333333333",
           "context": {
             "projectId": "example"
           }

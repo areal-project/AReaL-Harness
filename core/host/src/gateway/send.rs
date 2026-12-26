@@ -187,7 +187,12 @@ impl NativeSession<'_> {
                 && request["context"]["serviceGeneration"] == generation,
             "RESYNC_REQUIRED"
         );
-        if let Some(entry) = self.host.gateway.get_pending_creation(project, creation_id) {
+        if let Some(entry) = self.host.gateway.get_pending_creation(
+            &self.host_peer,
+            &self.peer,
+            project,
+            creation_id,
+        ) {
             ensure!(
                 entry.host_peer == self.host_peer && entry.device_peer == self.peer,
                 "FORBIDDEN"
@@ -234,61 +239,110 @@ impl NativeSession<'_> {
                 }
                 notified.await;
             };
-            match outcome {
+            let resolved_creation = match outcome {
                 gateway_owner::PendingCreationOutcome::Accepted {
                     thread_id,
                     execution_project,
-                } => {
-                    // 严格 FIFO：依次等待成为队首后再向 Core 提交，确保 turnId 与 queueItemId 顺序确定。
-                    if _slot.is_some() {
-                        loop {
-                            let notified = entry.fifo_notify.notified();
-                            if entry
-                                .fifo
-                                .borrow()
-                                .front()
-                                .is_none_or(|(head, _)| head == command)
-                            {
-                                break;
-                            }
-                            notified.await;
-                        }
-                    }
-                    let target_project = if execution_project.is_empty() {
-                        project
-                    } else {
-                        execution_project.as_str()
-                    };
-                    if let Some(record) = self.command_record(target_project, command)? {
-                        ensure!(
-                            record["remote"]["method"] == "session.send"
-                                && record["remote"]["semanticDigest"] == digest,
-                            "COMMAND_CONFLICT"
-                        );
-                        return self
-                            .command_result(target_project, Some(&record), command)
-                            .await;
-                    }
-                    let (_, target_generation) = self.project(target_project)?;
-                    let mut resolved = params.clone();
-                    resolved.thread_id = Some(thread_id);
-                    return self
-                        .admit_send(
-                            target_project,
-                            &target_generation,
-                            request,
-                            &resolved,
-                            command,
-                            digest,
-                        )
-                        .await;
-                }
-                gateway_owner::PendingCreationOutcome::Rejected { .. }
-                | gateway_owner::PendingCreationOutcome::Unknown
-                | gateway_owner::PendingCreationOutcome::InFlight => {
-                    // 建会未产出可用线程，本次 send 尚未派发给 Core，明确拒绝而非标记 send 未知。
+                } => Some((thread_id, execution_project)),
+                gateway_owner::PendingCreationOutcome::Rejected { .. } => {
+                    // 建会已明确拒绝，本次 send 尚未派发给 Core，返回确定性 CREATION_FAILED。
                     anyhow::bail!("CREATION_FAILED");
                 }
+                gateway_owner::PendingCreationOutcome::Unknown
+                | gateway_owner::PendingCreationOutcome::InFlight => {
+                    // 建会结果未知时不可毒化为终态失败，优先查持久日志并尝试对账。
+                    let Some(creation) = self.command_record(project, creation_id)? else {
+                        anyhow::bail!("SUBMISSION_UNKNOWN");
+                    };
+                    ensure!(
+                        creation["remote"]["method"] == "session.create",
+                        "TARGET_CHANGED"
+                    );
+                    let reconciled = if creation.get("admissionState").is_none() {
+                        self.reconcile_creation(project, &creation).await?
+                    } else {
+                        creation
+                    };
+                    self.host.gateway.resolve_pending_creation_from_record(
+                        &self.host_peer,
+                        &self.peer,
+                        project,
+                        creation_id,
+                        &reconciled,
+                    );
+                    match reconciled["admissionState"].as_str() {
+                        Some("accepted") => {
+                            let thread_id = reconciled["threadId"]
+                                .as_str()
+                                .filter(|id| !id.is_empty())
+                                .context("SUBMISSION_UNKNOWN")?
+                                .to_owned();
+                            let execution_project =
+                                reconciled["receipt"]["result"]["executionProjectId"]
+                                    .as_str()
+                                    .filter(|id| !id.is_empty())
+                                    .unwrap_or(project)
+                                    .to_owned();
+                            Some((thread_id, execution_project))
+                        }
+                        Some("rejected") => anyhow::bail!("CREATION_FAILED"),
+                        _ => anyhow::bail!("SUBMISSION_UNKNOWN"),
+                    }
+                }
+            };
+            if let Some((thread_id, execution_project)) = resolved_creation {
+                // 严格 FIFO：依次等待成为队首后再向 Core 提交，确保 turnId 与 queueItemId 顺序确定。
+                if _slot.is_some() {
+                    loop {
+                        let notified = entry.fifo_notify.notified();
+                        if entry
+                            .fifo
+                            .borrow()
+                            .front()
+                            .is_none_or(|(head, _)| head == command)
+                        {
+                            break;
+                        }
+                        notified.await;
+                    }
+                }
+                // 等待建会或 FIFO 排队期间服务或网关代际发生漂移时，必须拒绝陈旧请求，不得切到新代际派发。
+                self.authorize(Some(project), "submit")?;
+                let (_, current_project_generation) = self.project(project)?;
+                ensure!(current_project_generation == generation, "RESYNC_REQUIRED");
+                let target_project = if execution_project.is_empty() {
+                    project
+                } else {
+                    execution_project.as_str()
+                };
+                if let Some(record) = self.command_record(target_project, command)? {
+                    ensure!(
+                        record["remote"]["method"] == "session.send"
+                            && record["remote"]["semanticDigest"] == digest,
+                        "COMMAND_CONFLICT"
+                    );
+                    return self
+                        .command_result(target_project, Some(&record), command)
+                        .await;
+                }
+                let target_generation = if target_project == project {
+                    generation.to_owned()
+                } else {
+                    self.authorize(Some(target_project), "submit")?;
+                    self.project(target_project)?.1
+                };
+                let mut resolved = params.clone();
+                resolved.thread_id = Some(thread_id);
+                return self
+                    .admit_send(
+                        target_project,
+                        &target_generation,
+                        request,
+                        &resolved,
+                        command,
+                        digest,
+                    )
+                    .await;
             }
         }
         // 已完成的 session.create 不在内存表时，从持久化命令日志核对原创建结果。
@@ -299,18 +353,31 @@ impl NativeSession<'_> {
             creation["remote"]["method"] == "session.create",
             "TARGET_CHANGED"
         );
+        let creation = if creation.get("admissionState").is_none() {
+            self.reconcile_creation(project, &creation).await?
+        } else {
+            creation
+        };
         match creation["admissionState"].as_str() {
             Some("accepted") => {
                 let thread_id = creation["threadId"]
                     .as_str()
                     .filter(|id| !id.is_empty())
-                    .context("CREATION_FAILED")?
+                    .context("SUBMISSION_UNKNOWN")?
                     .to_owned();
+                self.authorize(Some(project), "submit")?;
+                let (_, current_project_generation) = self.project(project)?;
+                ensure!(current_project_generation == generation, "RESYNC_REQUIRED");
                 let target_project = creation["receipt"]["result"]["executionProjectId"]
                     .as_str()
                     .filter(|id| !id.is_empty())
                     .unwrap_or(project);
-                let (_, target_generation) = self.project(target_project)?;
+                let target_generation = if target_project == project {
+                    generation.to_owned()
+                } else {
+                    self.authorize(Some(target_project), "submit")?;
+                    self.project(target_project)?.1
+                };
                 let mut resolved = params.clone();
                 resolved.thread_id = Some(thread_id);
                 self.admit_send(
@@ -323,8 +390,11 @@ impl NativeSession<'_> {
                 )
                 .await
             }
-            _ => {
+            Some("rejected") => {
                 anyhow::bail!("CREATION_FAILED");
+            }
+            _ => {
+                anyhow::bail!("SUBMISSION_UNKNOWN");
             }
         }
     }
@@ -341,16 +411,19 @@ impl NativeSession<'_> {
         ensure!(
             request["context"]["gatewayGeneration"] == self.generation
                 && request["context"]["grantRevision"] == self.grant["revision"]
-                && (params.creation_command_id.is_some()
-                    || request["context"]["serviceGeneration"] == generation),
+                && (request["context"]["serviceGeneration"] == generation
+                    || (params.creation_command_id.is_some()
+                        && request["context"]["projectId"] != project)),
             "RESYNC_REQUIRED"
         );
-        let (id, _) = self.project(project)?;
+        let (id, current_generation) = self.project(project)?;
+        ensure!(current_generation == generation, "RESYNC_REQUIRED");
         let scope = self
             .host
             .schedules
             .connections
             .shared_identity(&self.host, &id)?;
+        ensure!(scope.1 == generation, "RESYNC_REQUIRED");
         let caps = self
             .rpc(project, generation, "areal/capabilities", json!({}))
             .await?;

@@ -494,6 +494,36 @@ impl Engine {
         Ok(())
     }
 
+    pub(crate) fn is_compacting(state: &State) -> bool {
+        state.compacting
+            || state.thread.turns.iter().any(|turn| {
+                turn.trace.activities.iter().any(|activity| {
+                    activity.kind == "compaction"
+                        && activity.status == "running"
+                        && activity.completed_at_ms.is_none()
+                })
+            })
+    }
+
+    pub(crate) fn is_thread_mutating_slash_command_input(input: &[Input]) -> bool {
+        input
+            .iter()
+            .find_map(|part| match part {
+                Input::Text { text, .. } => {
+                    let trimmed = text.trim();
+                    (!trimmed.is_empty()).then_some(trimmed)
+                }
+                _ => None,
+            })
+            .and_then(|text| text.strip_prefix('/'))
+            .and_then(|rest| rest.split(|ch: char| ch.is_whitespace()).next())
+            .is_some_and(|command| {
+                command.eq_ignore_ascii_case("compact")
+                    || command.eq_ignore_ascii_case("clear")
+                    || command.eq_ignore_ascii_case("fork")
+            })
+    }
+
     // 通道容量、附件和历史上限在持有同一 Thread 锁时校验，供普通引导与队列转移共用。
     pub(crate) fn prepare_steer(
         &self,
@@ -501,6 +531,9 @@ impl Engine {
         turn_id: &str,
         input: Vec<Input>,
     ) -> Result<(Thread, Item, tokio::sync::mpsc::OwnedPermit<bool>)> {
+        if Self::is_compacting(state) || Self::is_thread_mutating_slash_command_input(&input) {
+            return Err(Error::Conflict);
+        }
         let active = state
             .active
             .as_ref()

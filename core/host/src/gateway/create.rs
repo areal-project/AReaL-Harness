@@ -309,10 +309,10 @@ impl NativeSession<'_> {
         ensure!(scope.1 == generation, "RESYNC_REQUIRED");
         let mut pending_guard =
             PendingCreationGuard::new(self.host.gateway.register_pending_creation(
-                project,
-                &command,
                 &self.host_peer,
                 &self.peer,
+                project,
+                &command,
             ));
         let outcome = self
             .create_session_inner(
@@ -821,7 +821,17 @@ impl NativeSession<'_> {
                 return Ok(record.clone());
             }
             self.authorize(Some(project), "submit")?;
-            return self.settle_command(&id, settled);
+            let settled = self.settle_command(&id, settled)?;
+            if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+                self.host.gateway.resolve_pending_creation_from_record(
+                    &self.host_peer,
+                    &self.peer,
+                    project,
+                    command_id,
+                    &settled,
+                );
+            }
+            return Ok(settled);
         }
         let Ok((service, generation, connection)) = self
             .host
@@ -926,7 +936,17 @@ impl NativeSession<'_> {
         {
             let mut settled = record.clone();
             settled["admissionState"] = json!("rejected");
-            return self.settle_command(&id, settled);
+            let settled = self.settle_command(&id, settled)?;
+            if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+                self.host.gateway.resolve_pending_creation_from_record(
+                    &self.host_peer,
+                    &self.peer,
+                    project,
+                    command_id,
+                    &settled,
+                );
+            }
+            return Ok(settled);
         }
         let Some(receipt) = candidate else {
             return Ok(record.clone());
@@ -961,6 +981,16 @@ impl NativeSession<'_> {
         settled["receipt"] = Self::creation_receipt(operation, thread);
         Self::creation_turn_receipt(&mut settled);
         settled["admissionState"] = json!("accepted");
-        self.settle_command(&id, settled)
+        let settled = self.settle_command(&id, settled)?;
+        if let Some(command_id) = settled["remote"]["commandId"].as_str() {
+            self.host.gateway.resolve_pending_creation_from_record(
+                &self.host_peer,
+                &self.peer,
+                project,
+                command_id,
+                &settled,
+            );
+        }
+        Ok(settled)
     }
 }
