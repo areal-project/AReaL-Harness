@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { pendingMessageProjected, type PendingMessage } from "./pendingMessage.js";
+import {
+  duplicatesPendingText,
+  pendingMessageProjected,
+  type PendingMessage,
+} from "./pendingMessage.js";
 
 function pending(overrides: Partial<PendingMessage> = {}): PendingMessage {
   return {
@@ -81,49 +85,44 @@ describe("pendingMessageProjected strict identity reconciliation", () => {
     ).toBe(false);
   });
 
-  it("matches only when exact commandId/turnId/messageId projects a new user message", () => {
-    const turns = [
-      {
-        id: "t1",
-        requestId: "req-1",
-        items: [
-          { id: "u-old", type: "userMessage" },
-          { id: "u-new", type: "userMessage", commandId: "req-steer" },
-        ],
-      },
-    ];
-    expect(
-      pendingMessageProjected(turns, pending({ commandId: "req-1", previousUserIds: ["u-old"] })),
-    ).toBe(true);
-    expect(
-      pendingMessageProjected(
-        turns,
-        pending({ commandId: "req-steer", turnId: "t1", steer: true, previousUserIds: ["u-old"] }),
-      ),
-    ).toBe(true);
-    expect(pendingMessageProjected(turns, pending({ messageId: "u-new" }))).toBe(true);
-    expect(pendingMessageProjected(turns, pending({ messageId: "u-missing" }))).toBe(false);
+  it("reconciles untagged steer items only by the message identity returned by Core", () => {
+    const receipt = { commandId: "req-steer-a", turnId: "t1", messageId: "u-a" };
+    const preview = pending({ ...receipt, steer: true, previousUserIds: ["u-old"] });
+    const turn = {
+      id: "t1",
+      items: [
+        { id: "u-old", type: "userMessage" },
+        { id: "u-b", type: "userMessage" },
+      ],
+    };
+    expect(pendingMessageProjected([turn], preview)).toBe(false);
+    turn.items.push({ id: "u-a", type: "userMessage" });
+    expect(pendingMessageProjected([turn], preview)).toBe(true);
+    expect(pendingMessageProjected([turn], pending({ ...preview, messageId: "u-old" }))).toBe(
+      false,
+    );
+    expect(pendingMessageProjected([{ ...turn, id: "other" }], preview)).toBe(false);
   });
 
-  it("reconciles untagged snapshot-first turns while rejecting mismatched item identities", () => {
-    const untaggedTurn = [
-      {
-        id: "turn-1",
-        items: [{ id: "user-1", type: "userMessage" }],
-      },
-    ];
+  it("waits for the exact normal send identity when an untagged snapshot arrives first", () => {
+    const turn = { id: "turn-1", items: [{ id: "user-1", type: "userMessage" }] };
+    const preview = pending({ commandId: "req-local-1", accepted: false });
+    expect(pendingMessageProjected([turn], preview)).toBe(false);
+    const identical = {
+      ...turn,
+      items: [{ ...turn.items[0], content: [{ type: "text", text: preview.text }] }],
+    };
+    expect(duplicatesPendingText([identical], preview)).toBe(true);
+    expect(pendingMessageProjected([identical], preview)).toBe(false);
+    expect(duplicatesPendingText([identical], { ...preview, text: "different" })).toBe(false);
+    expect(duplicatesPendingText([identical], { ...preview, accepted: true })).toBe(false);
     expect(
-      pendingMessageProjected(
-        untaggedTurn,
-        pending({ commandId: "req-local-1", accepted: false, previousUserIds: [] }),
-      ),
-    ).toBe(true);
-    expect(
-      pendingMessageProjected(
-        untaggedTurn,
-        pending({ commandId: "req-local-1", accepted: false, previousUserIds: ["user-1"] }),
-      ),
+      pendingMessageProjected([turn], pending({ ...preview, accepted: true, turnId: "other" })),
     ).toBe(false);
+    expect(
+      pendingMessageProjected([turn], pending({ ...preview, accepted: true, turnId: "turn-1" })),
+    ).toBe(true);
+    expect(pendingMessageProjected([{ ...turn, requestId: "req-local-1" }], preview)).toBe(true);
 
     const conflictingItemTurn = [
       {

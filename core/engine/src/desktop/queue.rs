@@ -388,7 +388,8 @@ impl Engine {
             let mut state=cell.state.lock().await;
             let data=desktop(&state.thread);
             if let Some(result)=receipt(&data,&identity,&request.request_id,method,&hash)?{return Ok(result);}
-            if state.poisoned || data.archived || data.queue.revision!=request.expected_revision {return Err(Error::Conflict);}
+            // UserPromptSubmit 释放会话锁期间，同一轮可能已进入自动压缩。
+            if state.poisoned || data.archived || data.queue.revision!=request.expected_revision || Self::is_compacting(&state) {return Err(Error::Conflict);}
             let index=data.queue.items.iter().position(|item|item.id==request.queue_item_id&&item.status=="pending").ok_or(Error::Conflict)?;
             let (mut candidate, item, permit) = engine.prepare_steer(&state, &request.expected_turn_id, data.queue.items[index].input.clone())?;
             let next = candidate.desktop.get_or_insert_with(Default::default);
@@ -860,6 +861,80 @@ mod compaction_and_queue_steer_tests {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queue_steer_rechecks_compaction_started_during_user_prompt_submit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (summary_tx, _) = mpsc::unbounded_channel();
+        let (turn_tx, mut turn_rx) = mpsc::unbounded_channel();
+        let model = Arc::new(CompactionAndTurnModel {
+            summary_entered: summary_tx,
+            turn_entered: Mutex::new(Some(turn_tx)),
+            hold_turns: true,
+        });
+        let engine = Engine::open(dir.path(), model, Limits::default()).unwrap();
+        let thread = engine.create("/workspace".into()).await.unwrap().id;
+        let active = engine
+            .start(&thread, vec![Input::text("active")])
+            .await
+            .unwrap();
+        let (_, release_turn) = turn_rx.recv().await.unwrap();
+        let cell = engine.cell(&thread).await.unwrap();
+        let revision = desktop(&cell.state.lock().await.thread)
+            .configuration
+            .revision;
+        let queued = engine
+            .submit_turn(
+                "owner".into(),
+                TurnSubmit {
+                    request_id: id(),
+                    thread_id: thread.clone(),
+                    expected_config_revision: revision,
+                    intent: TurnSubmitIntent::Message {
+                        input: vec![Input::text("pending")],
+                        command: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let request = QueueSteer {
+            request_id: id(),
+            thread_id: thread.clone(),
+            expected_revision: queued["queueRevision"].as_u64().unwrap(),
+            queue_item_id: queued["queueItemId"].as_str().unwrap().to_owned(),
+            expected_turn_id: active.id.clone(),
+        };
+        let before = engine.queue(&thread).await.unwrap();
+        // Tokio 互斥锁按 FIFO 唤醒。先让 cell() 排队，再紧跟其后取锁，
+        // 让压缩恰好排在 turn_admission 之后、UserPromptSubmit 读取活动轮之前。
+        let guard = cell.state.lock().await;
+        let original_items = json!(guard.thread.turns.last().unwrap().items);
+        let steer = engine.steer_queue("owner".into(), request);
+        tokio::pin!(steer);
+        assert!(futures_util::poll!(&mut steer).is_pending());
+        tokio::task::yield_now().await;
+        drop(guard);
+        assert!(cell.state.try_lock().is_err());
+        let guard = cell.state.lock().await;
+        assert!(!Engine::is_compacting(&guard));
+        drop(guard);
+        assert!(cell.state.try_lock().is_err());
+        let mut timer = engine
+            .trace_begin(&cell, "compaction", "上下文压缩", None, None)
+            .await
+            .unwrap();
+        assert!(timer.is_some());
+        assert!(matches!(steer.await, Err(Error::Conflict)));
+        assert_eq!(json!(engine.queue(&thread).await.unwrap()), json!(before));
+        let snapshot = engine.read(&thread, true).await.unwrap();
+        assert_eq!(json!(snapshot.turns.last().unwrap().items), original_items);
+        engine.trace_finish(&cell, &mut timer, None).await.unwrap();
+        engine.interrupt(&thread, &active.id).await.unwrap();
+        let _ = release_turn.send(());
+        engine.wait(&thread).await.unwrap();
         engine.shutdown().await;
     }
 

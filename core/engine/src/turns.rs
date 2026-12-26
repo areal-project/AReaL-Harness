@@ -431,6 +431,17 @@ impl Engine {
         turn_id: &str,
         input: Vec<Input>,
     ) -> Result<()> {
+        self.steer_with_item_id(thread_id, turn_id, input)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn steer_with_item_id(
+        self: &Arc<Self>,
+        thread_id: &str,
+        turn_id: &str,
+        input: Vec<Input>,
+    ) -> Result<String> {
         let thread_id = thread_id.to_owned();
         let turn_id = turn_id.to_owned();
         if self.read(&thread_id, false).await?.is_read_only_side() {
@@ -458,7 +469,7 @@ impl Engine {
         // 读取回执和持久化输入之间子任务可能已封闭；不启动新 Turn 或重放修订。
         // 只有目标生命周期冲突属于未送达回执，其余校验/存储/额度错误仍向上传播。
         match result {
-            Ok(()) => Ok(true),
+            Ok(_) => Ok(true),
             Err(Error::Conflict) => Ok(false),
             Err(error) => Err(error),
         }
@@ -470,7 +481,7 @@ impl Engine {
         turn_id: &str,
         input: Vec<Input>,
         settle_request: bool,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let cell = self.cell(thread_id).await?;
         if !settle_request {
             let cancel = {
@@ -491,7 +502,7 @@ impl Engine {
         emit_item(&cell, "item/completed", thread_id, turn_id, &item);
         self.goal_emit(&cell, &state.thread);
         permit.send(settle_request);
-        Ok(())
+        Ok(item.id().to_owned())
     }
 
     pub(crate) fn is_compacting(state: &State) -> bool {

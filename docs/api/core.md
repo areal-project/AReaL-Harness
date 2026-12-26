@@ -53,7 +53,7 @@ GUI 默认开启，可在“预测下一条提示词”设置中关闭。关闭�
 | `thread/resume` | `{threadId,mode?:"bounded",maxBytes?}` |
 | `areal/thread/tools/set` | `{threadId,expectedToolsetRevision,dynamicTools}`；当前工具宿主替换空闲普通 Thread 的完整工具列表 |
 | `turn/start` | `{threadId,input}` |
-| `turn/steer` | `{threadId,expectedTurnId,input}` |
+| `turn/steer` | `{threadId,expectedTurnId,input}` → `{turnId,itemId}` |
 | `areal/thread/prediction` | `{threadId,sourceTurnId,operation:"request"|"cancel"}` |
 | `turn/interrupt` | `{threadId,turnId,admissionGuard?}` |
 

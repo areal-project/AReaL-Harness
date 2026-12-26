@@ -2163,10 +2163,12 @@ async fn steer_request(
                 parameters,
                 move |engine| async move {
                     match engine
-                        .steer(&p.thread_id, &p.expected_turn_id, p.input)
+                        .steer_with_item_id(&p.thread_id, &p.expected_turn_id, p.input)
                         .await
                     {
-                        Ok(()) => json!({"result":{"turnId":p.expected_turn_id}}),
+                        Ok(item_id) => {
+                            json!({"result":{"turnId":p.expected_turn_id,"itemId":item_id}})
+                        }
                         Err(error) => json!({"error":map_error(error)}),
                     }
                 },
@@ -2182,11 +2184,11 @@ async fn steer_request(
         }
         return Ok(reply["result"].clone());
     }
-    engine
-        .steer(&p.thread_id, &p.expected_turn_id, p.input)
+    let item_id = engine
+        .steer_with_item_id(&p.thread_id, &p.expected_turn_id, p.input)
         .await
         .map_err(map_error)?;
-    Ok(json!({"turnId":p.expected_turn_id}))
+    Ok(json!({"turnId":p.expected_turn_id,"itemId":item_id}))
 }
 
 #[cfg(test)]

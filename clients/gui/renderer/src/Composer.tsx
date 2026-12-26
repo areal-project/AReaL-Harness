@@ -507,6 +507,7 @@ function useComposerCommands(context: ComposerContext, session: ComposerSession)
           commandId: sent.commandId ?? sendRequestId,
           operationId: sent.operationId,
           turnId: sent.turnId ?? turnId,
+          messageId: sent.messageId,
           queueItemId: sent.queueItemId,
         });
     } catch (e) {

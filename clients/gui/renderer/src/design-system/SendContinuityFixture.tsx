@@ -144,7 +144,7 @@ export function SendContinuityFixture() {
       pending.current = { resolve, text, index, attachments: params.attachments ?? [] };
     });
     setPhase("receipt");
-    return { threadId: thread.id };
+    return { threadId: thread.id, turnId: `turn-${index}` };
   }) as Action;
   const snapshot = () => {
     const request = pending.current;

@@ -24,7 +24,7 @@ import type { ComposerContext } from "./types.js";
 import type { ComposerSession } from "./useComposerSession.js";
 
 export function useComposerRecovery(
-  { project, thread, readAction }: ComposerContext,
+  { project, thread, readAction, action }: ComposerContext,
   session: ComposerSession,
 ) {
   const { key, unknown, t, setDeliveryNotice, draft } = session;
@@ -77,6 +77,22 @@ export function useComposerRecovery(
 
     if (queued) {
       forgetPendingDraft(key, unknown);
+      // 建会时已请求停止，只有原发送的权威回执能指定要中断的轮次。
+      if (
+        queued.stopOnAcceptance &&
+        outcome.accepted === true &&
+        outcome.threadId === thread.id &&
+        outcome.operation?.method === "turn/start" &&
+        typeof outcome.turnId === "string" &&
+        outcome.turnId
+      ) {
+        void action("stop", {
+          projectId: project.id,
+          threadId: thread.id,
+          turnId: outcome.turnId,
+          requestId: crypto.randomUUID(),
+        }).catch(session.showDeliveryNotice);
+      }
       updateDraft(
         key,
         queued.id,

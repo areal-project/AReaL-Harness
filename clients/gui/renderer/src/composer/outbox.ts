@@ -17,6 +17,7 @@ export type OutgoingDraft = {
   context: ReturnType<typeof captureMessageContext>;
   status: "waiting" | "active" | "queued" | "failed" | "unknown";
   requestId?: string;
+  stopOnAcceptance?: boolean;
   queueItemId?: string;
   creationCommandId?: string;
   reason?: string;
@@ -135,6 +136,7 @@ export function retryDraft(key: string, id: string) {
         ...item,
         status: "waiting",
         requestId: undefined,
+        stopOnAcceptance: undefined,
         queueItemId: undefined,
         reason: undefined,
       },

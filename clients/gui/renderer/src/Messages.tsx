@@ -13,7 +13,12 @@ import { attachHoldingAnchor, detachToHolding, navigateToTurn } from "./conversa
 import * as readingDom from "./conversationReadingDom.js";
 import { PendingMessageView } from "./UserMessageBody.js";
 import { cancelTurnStart, hydrateReadingViews, readingViews } from "./readingViews.js";
-import { pendingMessageProjected, setPendingMessage, usePendingMessage } from "./pendingMessage.js";
+import {
+  duplicatesPendingText,
+  pendingMessageProjected,
+  setPendingMessage,
+  usePendingMessage,
+} from "./pendingMessage.js";
 import type { ConversationSelectionReference } from "./conversationSelectionReference.js";
 import { useI18n } from "./i18n/IntlProvider.js";
 import { WorktreeStatus } from "./WorktreeStatus.js";
@@ -288,12 +293,13 @@ export function Messages({
   const { t } = useI18n();
   const draftKey = `areal-gui:draft:${project.id}:${localThread.id}`;
   const outgoing = usePendingMessage(draftKey);
+  const projected = outgoing && pendingMessageProjected(localThread.turns, outgoing);
   const outgoingVisible =
-    !readOnly && outgoing && !pendingMessageProjected(localThread.turns, outgoing);
+    !readOnly && outgoing && !projected && !duplicatesPendingText(localThread.turns, outgoing);
   useEffect(() => {
     // 回执先于历史投影到达时保留预览，真实用户消息出现后才释放本地文件。
-    if (!readOnly && outgoing?.accepted && !outgoingVisible) setPendingMessage(draftKey);
-  }, [draftKey, readOnly, outgoing, outgoingVisible]);
+    if (!readOnly && outgoing?.accepted && projected) setPendingMessage(draftKey);
+  }, [draftKey, readOnly, outgoing, projected]);
   hydrateReadingViews();
   const inherited = useForkHistory(project.id, localThread, action);
   const history = useConversationHistory(project.id, localThread, action, searching);
